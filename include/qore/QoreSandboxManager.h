@@ -605,11 +605,10 @@ public:
 
     //! Marks the manager as governing code: its isolation domain is fixed from then on
     DLLLOCAL void setGoverns() {
+        // after a concurrent setIsolationDomain() has written the domain
+        std::lock_guard<std::mutex> lck(domain_lock);
         governs.store(true, std::memory_order_release);
     }
-
-    //! Gives a new manager the isolation domain of the sandbox that governs the code that creates it, if any
-    DLLLOCAL void inheritIsolationDomain();
 
     //! Sets the wall-clock time limit of each call into the sandbox in milliseconds
     /** @param ms the limit in milliseconds; 0 (or a negative value) = unlimited

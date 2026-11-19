@@ -40,6 +40,13 @@ auto sub call(code c, *softlist<auto> args) {
 code sub returning(code c) {
     return code sub () { return c; };
 }
+hash<auto> sub mk_counter() {
+    int n = 0;
+    return {
+        \"inc\": sub () { n += 1; },
+        \"get\": int sub () { return n; },
+    };
+}
 *string sub caller_domain() {
     return Qore::SandboxManager::getCallerIsolationDomain();
 }
@@ -100,6 +107,45 @@ auto sub build_nested(code cap, code c, softlist<auto> args) {
     return cap(c, args);
 }
 
+#! trusted code that a build runs: calls the code that the caller gives it directly, in a loop
+nothing sub build_call_loop(code c, int n) {
+    for (int i = 0; i < n; ++i) {
+        c();
+    }
+}
+
+#! trusted code that a build runs: parses code in a Program that the caller gives it
+nothing sub build_parse(Program p, string src) {
+    p.parse(src, "build-parse");
+}
+
+#! trusted code that a build runs: starts the worker of a shared pool (a library's lazily started worker)
+ThreadPool sub build_start_pool() {
+    ThreadPool tp(1, 1, 1);
+    Queue q();
+    tp.submit(sub () { q.push(True); });
+    q.get();
+    return tp;
+}
+
+#! trusted code that a build runs: runs the code that the caller gives it on the shared pool and returns the result or
+#! the error
+auto sub build_on_pool(ThreadPool tp, code c, softlist<auto> args) {
+    Queue q();
+    tp.submit(sub () {
+        try {
+            q.push({"result": call_function_args(c, args)});
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({"err": ex.err});
+        }
+    });
+    hash<auto> h = q.get();
+    if (h.err) {
+        throw h.err, "in the pool";
+    }
+    return h.result;
+}
+
 #! trusted code that a build runs: calls a function of a Program that the caller gives it
 auto sub build_call_pgm(Program p, string f, softlist<auto> args) {
     return p.callFunctionArgs(f, args);
@@ -126,6 +172,10 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
         code BuildThreadCall;
         code BuildNested;
         code BuildCallPgm;
+        code BuildCallLoop;
+        code BuildStartPool;
+        code BuildOnPool;
+        code BuildParse;
 
         #! tenant A's interface, its second interface (same domain), tenant B's interface
         Program a;
@@ -138,7 +188,13 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
         addTestCase("the code of another tenant does not run in a build that a tenant called", \refused());
         addTestCase("the same tenant's code, the build's own code and host code run", \allowed());
         addTestCase("a build that trusted code enters may run any tenant's code", \trustedCaller());
+        addTestCase("the code of the Program that created the build runs in it, whatever its domain",
+            \creatorCode());
         addTestCase("sandboxes without a domain refuse nothing", \noDomain());
+        addTestCase("the code of another tenant has no effect: direct calls, nested and lost calls, parsing",
+            \noEffect());
+        addTestCase("a worker started in a tenant's build runs other work under its submitter's isolation",
+            \sharedWorker());
         set_return_value(main());
     }
 
@@ -150,6 +206,10 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
         BuildThreadCall = SandboxManager::createTrustedBuildCall(\build_thread_call());
         BuildNested = SandboxManager::createTrustedBuildCall(\build_nested());
         BuildCallPgm = SandboxManager::createTrustedBuildCall(\build_call_pgm());
+        BuildCallLoop = SandboxManager::createTrustedBuildCall(\build_call_loop());
+        BuildStartPool = SandboxManager::createTrustedBuildCall(\build_start_pool());
+        BuildOnPool = SandboxManager::createTrustedBuildCall(\build_on_pool());
+        BuildParse = SandboxManager::createTrustedBuildCall(\build_parse());
 
         a = tenant("a", "tenant-a");
         a2 = tenant("a", "tenant-a2");
@@ -247,6 +307,39 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
         assertEq(10, BuildNested(BuildCallArgs, b.getCallReference("make"), 10).size());
     }
 
+    creatorCode() {
+        # a capability created by the code of a trusted Program, which the host then gives a sandbox of another
+        # domain: the build's own code, and the creator's code that the caller's code calls in the build, run
+        Program creator(PO_MODERN);
+        creator.parse("%modern
+list<string> sub make(int n) {
+    list<string> l = ();
+    for (int i = 0; i < n; ++i) {
+        l += \"c\";
+    }
+    return l;
+}
+auto sub run(code c, softlist<auto> args) {
+    return call_function_args(c, args);
+}
+code sub mk() {
+    return Qore::SandboxManager::createTrustedBuildCall(\\run());
+}
+", "creator");
+        code cap = creator.callFunction("mk");
+        SandboxManager mc();
+        mc.setUncontrolledApiPolicy(True);
+        mc.setIsolationDomain("c");
+        creator.setSandboxManager(mc);
+        # the build's own code
+        assertEq(10, a.callFunction("call", cap, (creator.getCallReference("make"), 10)).size());
+        # the creator's code that the caller's code calls in the build
+        assertEq(10, a.callFunction("call", cap, (a.getCallReference("call"), (creator.getCallReference("make"),
+            10))).size());
+        # another tenant's code is still refused there
+        assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("call", cap, (b.getCallReference("make"), 10)));
+    }
+
     noDomain() {
         Program x = tenant(NOTHING, "no-domain-x");
         Program y = tenant(NOTHING, "no-domain-y");
@@ -255,6 +348,79 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
         assertEq(10, x.callFunction("call", BuildCallArgs, (b.getCallReference("make"), 10)).size());
         # the code of a sandbox without a domain runs for a tenant
         assertEq(10, a.callFunction("call", BuildCallArgs, (y.getCallReference("make"), 10)).size());
+    }
+
+    noEffect() {
+        # tenant B's counter, warmed up by calls of the host (which may call any tenant's code), so that the calls run
+        # on the fast paths of each execution mode
+        hash<auto> counter = b.callFunction("mk_counter");
+        for (int i = 0; i < 20; ++i) {
+            counter.inc();
+        }
+        assertEq(20, counter.get());
+
+        # a direct call of the closure by the build's code, in a loop: the host's build (which may run any tenant's
+        # code) warms up the build's call site first, so that the tenant's call takes its fast paths
+        BuildCallLoop(counter.inc, 50);
+        assertEq(70, counter.get());
+        assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("call", BuildCallLoop, (counter.inc, 50)));
+        assertEq(70, counter.get());
+
+        # a nested build that a sandbox without a domain enters inside the tenant's build: the tenant's isolation
+        # still holds
+        Program y = tenant(NOTHING, "nested-no-domain");
+        assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("call", BuildCallArgs,
+            (y.getCallReference("call"), (BuildCallArgs, (counter.inc,)))));
+        assertEq(70, counter.get());
+
+        # parsing code in the other tenant's Program
+        assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("call", BuildParse,
+            (b, "our int build_parse_x = make(1).size();")));
+        assertNothing(b.getGlobalVariable("build_parse_x"));
+
+        # a call whose limits cannot be enforced (its budget could not be recorded) keeps the isolation
+        try {
+            call_function("dbg_sandbox_fail_next_budgets", 0);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "NO-FUNCTION" || ex.err == "UNDEFINED-FUNCTION-CALL") {
+                return;
+            }
+            rethrow;
+        }
+        SandboxManager mw();
+        mw.setUncontrolledApiPolicy(True);
+        mw.setWallTimeLimit(600000);
+        mw.setIsolationDomain("a");
+        Program aw(PO_MODERN);
+        aw.setSandboxManager(mw);
+        aw.parse(TenantSource, "tenant-a-limited");
+        code aw_call = aw.getCallReference("call");
+        call_function("dbg_sandbox_fail_next_budgets", 1);
+        on_exit call_function("dbg_sandbox_fail_next_budgets", 0);
+        try {
+            a.callFunction("call", BuildCallArgs, (aw_call, (counter.inc,)));
+            assertTrue(False, "the call was not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            # the isolation error, or the error of the call whose limits cannot be enforced; the counter is unchanged
+            assertTrue(ex.err == "SANDBOX-ISOLATION-ERROR" || ex.err == "SANDBOX-ERROR", ex.err);
+        }
+        assertEq(70, counter.get());
+    }
+
+    sharedWorker() {
+        # the worker of a shared pool starts in tenant A's build (a library that starts it lazily)
+        ThreadPool tp = a.callFunction("call", BuildStartPool);
+        on_exit tp.stop();
+        code b_make = b.getCallReference("make");
+        # a task of the host runs tenant B's code on it: the host may run any tenant's code
+        Queue q();
+        tp.submit(sub () { q.push(b_make(3).size()); });
+        assertEq(3, q.get());
+        # tenant A's task in its build still cannot run tenant B's code there
+        assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("call", BuildOnPool, (tp, b_make, 3)));
+        # and the host's tasks are not affected by it
+        tp.submit(sub () { q.push(b_make(4).size()); });
+        assertEq(4, q.get());
     }
 
     #! the number of call budget frames of the thread, or -1 in a release build

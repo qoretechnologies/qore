@@ -769,6 +769,19 @@ DLLLOCAL QoreSandboxManager* qore_module_init_lift_manager_ref();
 //! (see QoreSandboxBudgetStack::isIsolationRefused()), else returns 0 (qore#6536)
 DLLLOCAL int qore_sandbox_check_isolation(ExceptionSink* xsink, const char* operation);
 
+//! Returns the isolation domain of the caller of the innermost trusted build of the thread, or nullptr (qore#6536)
+DLLLOCAL const std::string* qore_sandbox_build_caller_domain();
+
+//! Raises \c SANDBOX-ISOLATION-ERROR and returns -1 if the isolation of the thread's trusted build refuses the
+//! sandboxes of \a pgm, else returns 0 (qore#6536)
+DLLLOCAL int qore_sandbox_check_program_isolation(QoreProgram* pgm, ExceptionSink* xsink, const char* operation);
+
+//! Returns true if the thread entered the code of another tenant in a trusted build: a fast path that would run code
+//! inline declines, so that the regular call path raises the error (qore#6536)
+DLLLOCAL inline bool qore_sandbox_isolation_refused() {
+    return qore_sandbox_refused_threads.load(std::memory_order_relaxed) && qore_sandbox_check_isolation(nullptr, "");
+}
+
 class QoreTrustedBuildChargeHelper {
 public:
     //! Starts it; established() is false if it could not be recorded for lack of memory
@@ -960,7 +973,16 @@ class ProgramThreadCountContextHelper;
 class QoreSandboxContextHelper {
 public:
     //! Applies the context; the context must remain valid while the helper exists
-    DLLLOCAL QoreSandboxContextHelper(const QoreSandboxContext& ctx);
+    /** @param ctx the context
+        @param join true if the operation continues inline in the current call, so that the isolation of a trusted
+        build that the thread runs holds as well; false for work that a thread runs for its submitter (a pool task, a
+        step of an async operation), governed by the submitter's isolation only (see QoreSandboxBudgetStack::attach();
+        qore#6536)
+
+        A context without a sandbox (one that only keeps the isolation of a trusted build) is not made the thread's
+        sandbox context, so that the sandbox lookups of the thread resolve as without it
+    */
+    DLLLOCAL QoreSandboxContextHelper(const QoreSandboxContext& ctx, bool join = true);
 
     DLLLOCAL ~QoreSandboxContextHelper();
 
@@ -971,6 +993,8 @@ private:
     const QoreSandboxContext* old_ctx = nullptr;
     const ProgramThreadCountContextHelper* old_pgm_ctx = nullptr;
     bool active = false;
+    //! true if the context was made the thread's sandbox context
+    bool applied = false;
 };
 
 //! The sandbox that a new thread inherits from the code that starts it
