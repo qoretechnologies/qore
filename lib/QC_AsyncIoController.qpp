@@ -35,6 +35,23 @@
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QC_Socket.h"
 
+// returns the operation info that the calling code submits, with the owner of its tenant (qore#6750); the caller owns
+// the reference returned
+static QoreHashNode* tenant_operation_info(const QoreHashNode* info, ExceptionSink* xsink) {
+    QoreValue v = info->getKeyValue("owner");
+    if (v.getType() == NT_STRING) {
+        const QoreStringNode* owner = v.get<const QoreStringNode>();
+        std::string tenant_owner = qore_async_io_caller_owner(owner->c_str());
+        if (tenant_owner != owner->c_str()) {
+            ReferenceHolder<QoreHashNode> rv(info->copy(), xsink);
+            rv->setKeyValue("owner", new QoreStringNode(tenant_owner.c_str(), tenant_owner.size(), QCS_DEFAULT),
+                xsink);
+            return rv.release();
+        }
+    }
+    return info->hashRefSelf();
+}
+
 extern qore_classid_t CID_QUEUE;
 extern qore_classid_t CID_ASYNCIOCONTROLLER;
 extern QoreClass* QC_QUEUE;
@@ -356,7 +373,7 @@ static *Queue<hash<SocketPollResultInfo>> AsyncIoController::submit(hash<SocketP
     // AsyncIoControllerPriv::submit that plugs the per-call leak); our
     // QPP-generated caller still owns its own ref on the method arg, so
     // hand submit() an explicit self-ref via hashRefSelf().
-    return ctrl->submit(obj, operation_info->hashRefSelf(), replace_existing, xsink);
+    return ctrl->submit(obj, tenant_operation_info(operation_info, xsink), replace_existing, xsink);
 }
 
 //! Executes an async I/O operation on the global singleton and waits for its result
@@ -384,7 +401,7 @@ static hash<SocketPollResultInfo> AsyncIoController::exec(hash<SocketPollOperati
     }
     ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
     ReferenceHolder<QoreObject> obj_holder(obj, xsink);
-    return ctrl->exec(obj, operation_info->hashRefSelf(), replace_existing, xsink);
+    return ctrl->exec(obj, tenant_operation_info(operation_info, xsink), replace_existing, xsink);
 }
 
 //! Cancels an operation by socket on the global singleton
@@ -444,7 +461,9 @@ static bool AsyncIoController::cancelByKey(string key) [flags=NAMED_ARGS] {
     }
     ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
     ReferenceHolder<QoreObject> obj_holder(obj, xsink);
-    return ctrl->cancelByKey(key, xsink);
+    // sandboxed code cancels only the operations of its own tenant (qore#6750)
+    std::string tenant = qore_caller_tenant_id();
+    return ctrl->cancelByKey(key, xsink, tenant.empty() ? nullptr : &tenant);
 }
 
 //! Cancels all operations for an owner on the global singleton
@@ -460,7 +479,11 @@ static int AsyncIoController::cancelByOwner(string owner) [flags=NAMED_ARGS] {
     }
     ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
     ReferenceHolder<QoreObject> obj_holder(obj, xsink);
-    return ctrl->cancelByOwner(owner, xsink);
+    // sandboxed code names only the owners of its own tenant (qore#6750)
+    std::string owner_str = qore_async_io_caller_owner(owner->c_str());
+    SimpleRefHolder<QoreStringNode> tenant_owner(new QoreStringNode(owner_str.c_str(), owner_str.size(),
+        QCS_DEFAULT));
+    return ctrl->cancelByOwner(*tenant_owner, xsink);
 }
 
 //! Wakes the I/O thread for a specific socket with pending data
@@ -533,7 +556,8 @@ static nothing AsyncIoController::flushCallbacksByOwner(string owner) [flags=NAM
     }
     ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
     ReferenceHolder<QoreObject> obj_holder(obj, xsink);
-    ctrl->flushCallbacksByOwner(std::string(owner->c_str()));
+    // sandboxed code names only the owners of its own tenant (qore#6750)
+    ctrl->flushCallbacksByOwner(qore_async_io_caller_owner(owner->c_str()));
 }
 
 //! Waits for the global singleton's I/O thread to be ready
@@ -657,7 +681,9 @@ static hash<auto> AsyncIoController::getInfo() {
     }
     ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
     ReferenceHolder<QoreObject> obj_holder(obj, xsink);
-    return ctrl->getInfo(xsink);
+    // sandboxed code gets only the operations of its own tenant (qore#6750)
+    std::string tenant = qore_caller_tenant_id();
+    return ctrl->getInfo(xsink, tenant.empty() ? nullptr : &tenant);
 }
 
 //! Sets the logger on the global singleton
@@ -810,7 +836,8 @@ static int AsyncIoController::addTimer(date deadline, auto udata, string owner)
     }
     ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
     ReferenceHolder<QoreObject> obj_holder(obj, xsink);
-    return ctrl->addTimer(deadline, udata, xsink, owner->c_str());
+    // the owner of sandboxed code is the owner of its own tenant (qore#6750)
+    return ctrl->addTimer(deadline, udata, xsink, qore_async_io_caller_owner(owner->c_str()).c_str());
 }
 
 //! Adds a timer on the global singleton that fires after the given delay
@@ -898,7 +925,8 @@ static int AsyncIoController::addTimerDelay(timeout delay, auto udata, string ow
     }
     ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
     ReferenceHolder<QoreObject> obj_holder(obj, xsink);
-    return ctrl->addTimerDelay(delay * 1000, udata, xsink, owner->c_str());
+    // the owner of sandboxed code is the owner of its own tenant (qore#6750)
+    return ctrl->addTimerDelay(delay * 1000, udata, xsink, qore_async_io_caller_owner(owner->c_str()).c_str());
 }
 
 //! Cancels a timer on the global singleton

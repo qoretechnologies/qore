@@ -101,6 +101,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Sandboxed Code Sees Only the Runtime Activity of Its Own Tenant
+    The async I/O controller's operations, timers and owners and the process's threads that belong to other tenants
+    are neither reported to nor acted on by sandboxed code (see @ref sandbox_isolation_domains;
+    <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
+
     @par An Encoding That Is Not Predefined Has One Canonical Name
     The name of an encoding that is not predefined is the standard spelling of a standard character set (ex:
     \c "Shift_JIS") or the name in upper case (ex: \c "CP1047"), not the spelling with which the program first used

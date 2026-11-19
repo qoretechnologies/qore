@@ -1105,9 +1105,70 @@ void QoreNetworkSecurityManager::copyFrom(const QoreNetworkSecurityManager& othe
 // Sandbox Manager - Public Implementation
 //------------------------------------------------------------------------------
 
+namespace {
+//! the serial number of each manager, which identifies the tenant of a sandbox without an isolation domain
+//! (qore#6750); kept apart from QoreSandboxManager, so that its layout, which is part of the C++ API, does not change
+struct QoreSandboxSerials {
+    std::mutex lck;
+    std::unordered_map<const QoreSandboxManager*, uint64_t> map;
+    uint64_t next = 0;
+};
+
+QoreSandboxSerials& qore_sandbox_serials() {
+    // never destroyed: managers can be destroyed after static destruction has begun
+    static QoreSandboxSerials* serials = new QoreSandboxSerials;
+    return *serials;
+}
+}
+
 QoreSandboxManager::QoreSandboxManager()
     : max_threads(0), interrupt_flags(0), wall_time_limit(0), cpu_time_limit(0), max_stack_size(0),
     mem_account(new QoreSandboxMemoryAccount), active_threads(0) {
+    QoreSandboxSerials& serials = qore_sandbox_serials();
+    std::lock_guard<std::mutex> lck(serials.lck);
+    serials.map[this] = ++serials.next;
+}
+
+static uint64_t qore_sandbox_manager_serial(const QoreSandboxManager* sm) {
+    QoreSandboxSerials& serials = qore_sandbox_serials();
+    std::lock_guard<std::mutex> lck(serials.lck);
+    auto i = serials.map.find(sm);
+    return i == serials.map.end() ? 0 : i->second;
+}
+
+std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm) {
+    if (!sm) {
+        return std::string();
+    }
+    std::string domain = sm->getIsolationDomain();
+    if (!domain.empty()) {
+        return "d:" + domain;
+    }
+    // a sandbox without a domain is a tenant of its own (fails closed); a combination of sandboxes is the tenant of
+    // all of its members, identified by their serial numbers, as a combination is made anew on each lookup
+    std::vector<uint64_t> ids;
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+        for (const QoreSandboxManager* member : *members) {
+            ids.push_back(qore_sandbox_manager_serial(member));
+        }
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    } else {
+        ids.push_back(qore_sandbox_manager_serial(sm));
+    }
+    std::string rv = "s:";
+    for (size_t i = 0; i < ids.size(); ++i) {
+        if (i) {
+            rv += ',';
+        }
+        rv += std::to_string(ids[i]);
+    }
+    return rv;
+}
+
+std::string qore_caller_tenant_id() {
+    QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
+    return governing ? qore_sandbox_tenant_id(governing.get()) : std::string();
 }
 
 namespace {
@@ -1152,6 +1213,11 @@ int qore_sandbox_manager_check_change(const QoreSandboxManager* sm, const char* 
 }
 
 QoreSandboxManager::~QoreSandboxManager() {
+    {
+        QoreSandboxSerials& serials = qore_sandbox_serials();
+        std::lock_guard<std::mutex> lck(serials.lck);
+        serials.map.erase(this);
+    }
     // an interrupt requested of a manager that is destroyed is no longer pending anywhere
     if (interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED) {
         qore_sandbox_interrupt_count.fetch_sub(1, std::memory_order_seq_cst);

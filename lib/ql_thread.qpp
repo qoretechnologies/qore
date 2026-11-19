@@ -34,6 +34,8 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/ql_thread.h"
+#include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreHashKeyHelper.h"
 #include "qore/intern/QC_TimeZone.h"
 #include "qore/intern/qore_program_private.h"
@@ -287,7 +289,8 @@ int num = num_threads();
     @ref on_exit code has run; use @ref thread_join() to wait until a thread is gone (see the teardown order there)
 */
 int num_threads() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
-    return thread_list.getNumThreads();
+    // sandboxed code counts the threads of its own tenant (qore#6750)
+    return qore_get_visible_thread_count();
 }
 
 //! Waits until the background thread with the given TID has terminated
@@ -333,6 +336,13 @@ assert(!thread_list().find(tid));
     @since %Qore 3.0
 */
 bool thread_join(int tid, *timeout limit) [dom=THREAD_CONTROL] {
+    // a thread of another tenant does not exist for sandboxed code, as for thread_list() (qore#6750)
+    {
+        std::string tenant = qore_caller_tenant_id();
+        if (!tenant.empty() && !qore_thread_visible_to((int)tid, tenant)) {
+            return true;
+        }
+    }
     int64 ms = limit == 0 ? -1 : (limit < 0 ? 0 : limit);
     int rc = thread_list.joinThread(tid, ms, xsink);
     if (*xsink) {
@@ -1197,6 +1207,13 @@ hash<string, *string> names = map {$1: get_thread_name($1)}, thread_list();
     @since %Qore 3.0
 */
 *string get_thread_name(softint tid) [dom=THREAD_INFO;flags=RET_VALUE_ONLY] {
+    // a thread of another tenant does not exist for sandboxed code, as for thread_list() (qore#6750)
+    {
+        std::string tenant = qore_caller_tenant_id();
+        if (!tenant.empty() && !qore_thread_visible_to((int)tid, tenant)) {
+            return QoreValue();
+        }
+    }
 #ifdef QORE_HAVE_THREAD_NAME
     SimpleRefHolder<QoreStringNode> rv(new QoreStringNode);
     if (q_get_thread_name((int)tid, **rv)) {

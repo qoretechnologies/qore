@@ -85,6 +85,7 @@
 #include "qore/intern/QC_AbstractSmartLock.h"
 #include "qore/intern/QC_AbstractThreadResource.h"
 #include "qore/intern/QC_AbstractConnectionPool.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <string.h>
 
@@ -1786,6 +1787,7 @@ void ThreadEntry::abandonAfterFork() {
 void ThreadEntry::cleanup() {
     //printf("ThreadEntry::cleanup() TID %d\n", tidnode ? tidnode->tid : 0);
     assert(status != QTS_AVAIL);
+    tenant.clear();
     // delete tidnode from tid_list
     delete tidnode;
 
@@ -9920,16 +9922,49 @@ void delete_qore_threads() {
 #endif
 }
 
-QoreListNode* get_thread_list() {
-    QoreListNode* l = new QoreListNode(bigIntTypeInfo);
+std::string qore_thread_creator_tenant() {
+    return thread_data.get() ? qore_caller_tenant_id() : std::string();
+}
 
+bool qore_thread_visible_to(int tid, const std::string& tenant) {
+    QoreThreadListIterator i;
+    while (i.next()) {
+        if ((int)*i == tid) {
+            return i.visibleTo(tenant);
+        }
+    }
+    return false;
+}
+
+QoreListNode* get_thread_list() {
+    ReferenceHolder<QoreListNode> l(new QoreListNode(bigIntTypeInfo), nullptr);
+
+    // sandboxed code gets the threads of its own tenant (qore#6750); taken before the list lock
+    std::string tenant = qore_caller_tenant_id();
     QoreThreadListIterator i;
 
     while (i.next()) {
-        l->push(*i, nullptr);
+        if (i.visibleTo(tenant)) {
+            l->push(*i, nullptr);
+        }
     }
 
-    return l;
+    return l.release();
+}
+
+unsigned qore_get_visible_thread_count() {
+    std::string tenant = qore_caller_tenant_id();
+    if (tenant.empty()) {
+        return thread_list.getNumThreads();
+    }
+    unsigned rv = 0;
+    QoreThreadListIterator i;
+    while (i.next()) {
+        if (i.visibleTo(tenant)) {
+            ++rv;
+        }
+    }
+    return rv;
 }
 
 QoreHashNode* getAllCallStacks() {
@@ -9956,9 +9991,15 @@ QoreHashNode* QoreThreadList::getAllCallStacks() {
 
     ThreadData* own_td = thread_data.get();
 
+    // sandboxed code gets the stacks of the threads of its own tenant (qore#6750); taken before the list lock
+    std::string tenant = qore_caller_tenant_id();
+
     // the thread list lock keeps the data of each listed thread in place while its stack is walked
     QoreThreadListIterator i;
     while (i.next()) {
+        if (!i.visibleTo(tenant)) {
+            continue;
+        }
         // get call stack; a thread that has not registered yet has none, and a foreign thread that is being
         // deregistered (no longer active) is left out as well
         ThreadData* td = getThreadData(*i);

@@ -3319,6 +3319,9 @@ DLLLOCAL void init_qore_threads();
 DLLLOCAL QoreNamespace* get_thread_ns(QoreNamespace& qorens);
 DLLLOCAL void delete_qore_threads();
 DLLLOCAL QoreListNode* get_thread_list();
+//! Returns the number of threads that the calling code sees: all for trusted code, those of its own tenant for
+//! sandboxed code (qore#6750)
+DLLLOCAL unsigned qore_get_visible_thread_count();
 DLLLOCAL QoreHashNode* getAllCallStacks();
 DLLLOCAL QoreListNode* qore_get_thread_call_stack();
 

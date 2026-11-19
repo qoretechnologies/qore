@@ -291,6 +291,45 @@ class QoreSandboxContext;
 */
 typedef std::shared_ptr<const QoreSandboxContext> AsyncIoSandboxContext;
 
+//! The separator of the tenant prefix of an owner identifier given by sandboxed code (qore#6750)
+/** The owner identifier that sandboxed code gives to the async I/O controller (with an operation, a timer, or to
+    cancelByOwner() and flushCallbacksByOwner()) is prefixed with the caller's tenant (qore_caller_tenant_id()) as
+    <tt>"\x1e<tenant>\x1e<owner>"</tt>, so that one tenant cannot cancel, flush or discard the work of another by
+    naming its owner; trusted code gives owners without a prefix, and its owner matches the owner of any tenant, as
+    work that a tenant submitted can be canceled by library code that runs for no tenant (a destructor, for example)
+*/
+constexpr char QORE_ASYNC_IO_TENANT_SEP = '\x1e';
+
+//! Returns the owner identifier that the calling code gives to the controller, with its tenant prefix if any
+DLLLOCAL std::string qore_async_io_caller_owner(const char* owner);
+
+//! Returns \a owner without its tenant prefix, or nullptr if it has none
+DLLLOCAL inline const char* qore_async_io_owner_base(const std::string& owner) {
+    if (owner.empty() || owner[0] != QORE_ASYNC_IO_TENANT_SEP) {
+        return nullptr;
+    }
+    size_t p = owner.find(QORE_ASYNC_IO_TENANT_SEP, 1);
+    return p == std::string::npos ? nullptr : owner.c_str() + p + 1;
+}
+
+//! Returns true if the \a stored owner of a piece of work is the owner that \a query names
+/** A query with a tenant prefix (sandboxed code) names only the owner of its own tenant; one without (trusted code)
+    names the owner of any tenant as well
+*/
+DLLLOCAL inline bool qore_async_io_owner_matches(const std::string& stored, const std::string& query) {
+    if (stored == query) {
+        return true;
+    }
+    if (query.empty() || query[0] == QORE_ASYNC_IO_TENANT_SEP) {
+        return false;
+    }
+    const char* base = qore_async_io_owner_base(stored);
+    return base && query == base;
+}
+
+//! Returns true if the work of the sandbox context \a ctx belongs to \a tenant (qore_sandbox_tenant_id())
+DLLLOCAL bool qore_async_io_ctx_in_tenant(const AsyncIoSandboxContext& ctx, const std::string& tenant);
+
 //! The run-time parse options of the code that registered a callback that is not run in a Program (a timer's), which
 //! the callback runs with; empty if none were captured (qore#6208)
 /** A callback that is a call reference to builtin code sets no options of its own; one that module code registered
@@ -596,6 +635,14 @@ public:
     //! Remove an owner from the shutting-down set
     DLLLOCAL void clearOwnerShuttingDown(const std::string& owner);
 
+    //! Returns true if the work of \a owner is discarded by a flush: one of its own, or, for an owner with a tenant
+    //! prefix, one of trusted code that names it without the prefix (qore#6750); call with \c m held
+    DLLLOCAL bool ownerShuttingDown(const std::string& owner) const;
+
+    //! Returns true if work of an owner that \a owner names (qore_async_io_owner_matches()) is queued or running;
+    //! call with \c m held
+    DLLLOCAL bool ownerActive(const std::string& owner) const;
+
     //! Wait for in-flight callbacks belonging to a specific owner to complete
     /** Unlike waitForIdle() which waits for ALL callbacks, this only waits for
         callbacks tagged with \a owner.  This avoids deadlock when the caller
@@ -887,7 +934,8 @@ public:
         @param xsink for exception handling
         @return true if an operation was found and canceled
     */
-    DLLLOCAL bool cancelByKey(const QoreStringNode* key, ExceptionSink* xsink);
+    //! @param tenant if set, the tenant of sandboxed code, which cancels only an operation of its own (qore#6750)
+    DLLLOCAL bool cancelByKey(const QoreStringNode* key, ExceptionSink* xsink, const std::string* tenant = nullptr);
 
     //! Returns the index of the calling thread among this controller's I/O threads, or -1 if it is not one of them
     /** A thread that is an I/O thread of another controller also gets -1.
@@ -1073,7 +1121,11 @@ public:
     DLLLOCAL bool getAutostop() const;
 
     //! Returns info about the controller state
-    DLLLOCAL QoreHashNode* getInfo(ExceptionSink* xsink);
+    //! Returns information about the controller
+    /** @param tenant if set, the tenant of sandboxed code (qore_caller_tenant_id()), which gets only the operations of
+        its own tenant and no counts that include the operations of other tenants (qore#6750)
+    */
+    DLLLOCAL QoreHashNode* getInfo(ExceptionSink* xsink, const std::string* tenant = nullptr);
 
     //! Sets the logger
     /** @param logger_obj the LoggerInterface Qore object (or nullptr to clear)
@@ -1255,6 +1307,10 @@ private:
         */
         const QoreObject* cancel_spop_obj = nullptr;
         std::string owner;              //!< For CancelOwner / SubmitOp: the owner string
+        //! For Cancel / GetInfo: the tenant of the sandboxed code that sent the command (see @ref filter_tenant)
+        std::string tenant;
+        //! For Cancel / GetInfo: if true, only the operations of @ref tenant are canceled or reported (qore#6750)
+        bool filter_tenant = false;
         //! For SubmitOp: the owner of the poll op whose continuePoll() was
         //! running on this (worker) thread when submit() was called — the
         //! op's *inherited* cancel scope.  cancelByOwner() of this owner also
@@ -2132,7 +2188,8 @@ private:
         @return true if the operation was found on the calling thread, or a Cancel was queued for another I/O thread
         (or, during a continuePoll() batch, for the calling thread)
     */
-    DLLLOCAL bool cancelByKeyOnIoThread(const std::string& uh, int own_idx, ExceptionSink* xsink);
+    DLLLOCAL bool cancelByKeyOnIoThread(const std::string& uh, int own_idx, ExceptionSink* xsink,
+        const std::string* tenant = nullptr);
 
     //! cancelByKey() from a non-I/O thread with several I/O threads: searches every live I/O thread and waits
     /** @param uh the operation key
@@ -2142,7 +2199,7 @@ private:
         @return true if an operation was found and canceled
     */
     DLLLOCAL bool cancelByKeyOnAllThreads(const std::string& uh, ExceptionSink* xsink,
-        const QoreObject* only_spop_obj = nullptr);
+        const QoreObject* only_spop_obj = nullptr, const std::string* tenant = nullptr);
 
     //! Remove cancel_cond_map[key] (if present), broadcast its cond, and drop
     //! the map's ref.  Caller must hold m.

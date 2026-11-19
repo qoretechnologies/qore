@@ -129,6 +129,14 @@ constexpr unsigned QCR_SANDBOX_LIMIT = (1u << 1);
 constexpr unsigned QCR_ALL = QCR_THREAD_CANCEL | QCR_SANDBOX_LIMIT;
 
 // this structure holds all thread data that can be addressed with the qore tid
+//! Returns the tenant of the code that starts a thread (qore_caller_tenant_id()), or an empty string if the calling
+//! thread has no thread data yet (qore#6750)
+DLLLOCAL std::string qore_thread_creator_tenant();
+
+//! Returns true if the thread with the given TID exists and is visible to code of \a tenant (see
+//! QoreThreadListIterator::visibleTo()); qore#6750
+DLLLOCAL bool qore_thread_visible_to(int tid, const std::string& tenant);
+
 class ThreadEntry {
 public:
     pthread_t ptid;
@@ -136,6 +144,10 @@ public:
     ThreadData* thread_data;
     unsigned char status;
     bool joined; // if set to true then pthread_detach should not be called on exit
+
+    //! the tenant of the code that started the thread (qore_caller_tenant_id()), or empty; only changed under
+    //! thread_list.lck (qore#6750)
+    std::string tenant;
 
     //! incremented each time the entry is released, so a waiter can tell a TID's reuse from the thread it waits for
     /** only changed under thread_list.lck */
@@ -322,6 +334,8 @@ public:
 
     DLLLOCAL int get(int status = QTS_NA, bool reuse_last = false) {
         int tid = -1;
+        // the tenant of the code that starts the thread, taken before the lock, as it takes the sandbox's own locks
+        std::string tenant = qore_thread_creator_tenant();
         AutoLocker al(lck);
 
         if (current_tid == MAX_QORE_THREADS) {
@@ -357,6 +371,7 @@ public:
         assert(entry[tid].available());
 
         entry[tid].allocate(new tid_node(tid), status);
+        entry[tid].tenant = std::move(tenant);
         ++num_threads;
         //printf("t%d cs=0\n", tid);
 
@@ -791,6 +806,13 @@ public:
     DLLLOCAL unsigned operator*() const {
         assert(w);
         return w->tid;
+    }
+
+    //! Returns true if the current thread is visible to code of \a tenant (qore#6750): to trusted code (an empty
+    //! tenant) every thread is, to sandboxed code the threads of its own tenant and its own thread
+    DLLLOCAL bool visibleTo(const std::string& tenant) const {
+        assert(w);
+        return tenant.empty() || thread_list.entry[w->tid].tenant == tenant || (int)w->tid == q_gettid();
     }
 
 protected:

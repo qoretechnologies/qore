@@ -452,6 +452,14 @@ authenticate();
     @note Isolation domains decide which code runs where; they do not by themselves keep a tenant from obtaining
     another tenant's objects through state that the process shares (see @ref sandbox_module_state)
 
+    The runtime APIs that report on or act on process-wide activity give sandboxed code only the activity of its own
+    tenant: its isolation domain, or, for a sandbox without one, the sandbox itself.  The operations, timers and
+    owners of the @ref Qore::AsyncIoController "AsyncIoController" (@ref Qore::AsyncIoController::getInfo() "getInfo()",
+    \c cancelByKey(), \c cancelByOwner(), \c flushCallbacksByOwner(), \c cancelTimer()) and the threads of the
+    process (@ref Qore::thread_list() "thread_list()", @ref Qore::num_threads() "num_threads()",
+    @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()", \c get_thread_name(), \c thread_join())
+    of other tenants do not exist for it; trusted code sees and acts on all of them (qore#6750).
+
     @subsection sandbox_caller_domains Operations That Module Code Performs for Its Caller
 
     A module is a capability: once it is loaded, its code runs with its own %Program's options, whatever the

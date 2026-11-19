@@ -60,6 +60,7 @@
 #include <limits>
 #include <memory>
 #include <unistd.h>
+#include "qore/intern/QoreSandboxProvenance.h"
 
 //! the deadline of an operation's timeout; saturated, as the timeout can be up to the largest int (qore#6212)
 static inline int64 qore_io_timeout_date_us(int64 now_us, int64 timeout_us) {
@@ -1953,6 +1954,24 @@ QoreCallDispatcher::QoreCallDispatcher(int max_workers, AsyncIoControllerPriv* c
 QoreCallDispatcher::~QoreCallDispatcher() {
 }
 
+std::string qore_async_io_caller_owner(const char* owner) {
+    std::string tenant = qore_caller_tenant_id();
+    if (tenant.empty() || !*owner) {
+        return owner;
+    }
+    std::string rv;
+    rv.reserve(tenant.size() + strlen(owner) + 2);
+    rv += QORE_ASYNC_IO_TENANT_SEP;
+    rv += tenant;
+    rv += QORE_ASYNC_IO_TENANT_SEP;
+    rv += owner;
+    return rv;
+}
+
+bool qore_async_io_ctx_in_tenant(const AsyncIoSandboxContext& ctx, const std::string& tenant) {
+    return qore_sandbox_tenant_id(ctx ? ctx->manager : nullptr) == tenant;
+}
+
 AsyncIoSandboxContext capture_async_io_sandbox_context() {
     std::shared_ptr<QoreSandboxContext> ctx = std::make_shared<QoreSandboxContext>();
     if (ctx->manager || ctx->policy_manager || ctx->module_cleanup_delegate) {
@@ -2164,7 +2183,7 @@ void QoreCallDispatcher::enqueue(AsyncWorkItem&& item) {
         // clearOwnerShuttingDown() no longer sees the mark and so runs the user
         // callback past the barrier.
         bool owner_shutting_down_now = !item.owner.empty()
-            && shutting_down_owners.count(item.owner) > 0;
+            && ownerShuttingDown(item.owner);
 
         if (stopping || pgm_shutting_down_now || owner_shutting_down_now) {
             // Cannot dispatch — the references are released below, outside the lock.
@@ -2521,7 +2540,7 @@ void QoreCallDispatcher::markOwnerShuttingDown(const std::string& owner) {
         // one scan and no allocation.
         size_t matches = 0;
         for (const auto& qi : async_queue) {
-            if (qi.owner == owner) {
+            if (qore_async_io_owner_matches(qi.owner, owner)) {
                 ++matches;
             }
         }
@@ -2529,7 +2548,7 @@ void QoreCallDispatcher::markOwnerShuttingDown(const std::string& owner) {
             drained.reserve(matches);
             std::deque<AsyncWorkItem> keep;
             for (auto& qi : async_queue) {
-                if (qi.owner != owner) {
+                if (!qore_async_io_owner_matches(qi.owner, owner)) {
                     keep.push_back(std::move(qi));
                     continue;
                 }
@@ -2537,7 +2556,9 @@ void QoreCallDispatcher::markOwnerShuttingDown(const std::string& owner) {
                 // decrement must happen here for drained items, or waitForOwnerIdle()
                 // would hang on items that will never be popped.  active_per_program
                 // is NOT decremented: it is only incremented when a worker pops an item.
-                auto oit = active_per_owner.find(owner);
+                // the count is kept by the item's own owner, which a query without a tenant prefix can match for
+                // several tenants (qore#6750)
+                auto oit = active_per_owner.find(qi.owner);
                 if (oit != active_per_owner.end()) {
                     if (--oit->second <= 0) {
                         active_per_owner.erase(oit);
@@ -2557,6 +2578,29 @@ void QoreCallDispatcher::markOwnerShuttingDown(const std::string& owner) {
     for (auto& item : drained) {
         releaseWorkItem(item, &xsink);
     }
+}
+
+bool QoreCallDispatcher::ownerShuttingDown(const std::string& owner) const {
+    if (shutting_down_owners.count(owner) > 0) {
+        return true;
+    }
+    // a flush by trusted code names the owner without the tenant prefix of sandboxed code (qore#6750)
+    const char* base = qore_async_io_owner_base(owner);
+    return base && shutting_down_owners.count(base) > 0;
+}
+
+bool QoreCallDispatcher::ownerActive(const std::string& owner) const {
+    if (owner.empty() || owner[0] == QORE_ASYNC_IO_TENANT_SEP) {
+        auto it = active_per_owner.find(owner);
+        return it != active_per_owner.end() && it->second > 0;
+    }
+    // trusted code waits for the owner of every tenant as well (qore#6750)
+    for (const auto& [key, count] : active_per_owner) {
+        if (count > 0 && qore_async_io_owner_matches(key, owner)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void QoreCallDispatcher::clearOwnerShuttingDown(const std::string& owner) {
@@ -2589,11 +2633,7 @@ void QoreCallDispatcher::waitForOwnerIdle(const std::string& owner) {
         return;
     }
     AutoLocker al(m);
-    while (true) {
-        auto it = active_per_owner.find(owner);
-        if (it == active_per_owner.end() || it->second == 0) {
-            break;
-        }
+    while (ownerActive(owner)) {
         owner_idle_cond.wait(m);
     }
 }
@@ -2755,7 +2795,7 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                 pgm_shutting_down = shutting_down_programs.count(async_item.pgm) > 0;
             }
             if (!async_item.owner.empty()) {
-                owner_shutting_down = shutting_down_owners.count(async_item.owner) > 0;
+                owner_shutting_down = ownerShuttingDown(async_item.owner);
             }
         }
 
@@ -2811,7 +2851,7 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                         {
                             AutoLocker al(m);
                             shutting_down = (async_item.pgm && shutting_down_programs.count(async_item.pgm) > 0)
-                                || (!async_item.owner.empty() && shutting_down_owners.count(async_item.owner) > 0);
+                                || (!async_item.owner.empty() && ownerShuttingDown(async_item.owner));
                         }
                         // the task gets a sink of its own: an exception of abort() is reported below
                         ExceptionSink task_xsink;
@@ -4914,7 +4954,7 @@ int AsyncIoControllerPriv::closeSocketOnController(AbstractPollableIoObjectBase*
     return *xsink ? -1 : 0;
 }
 
-bool AsyncIoControllerPriv::cancelByKey(const QoreStringNode* key, ExceptionSink* xsink) {
+bool AsyncIoControllerPriv::cancelByKey(const QoreStringNode* key, ExceptionSink* xsink, const std::string* tenant) {
     if (checkForked("cancelByKey", xsink)) {
         return false;
     }
@@ -4924,7 +4964,7 @@ bool AsyncIoControllerPriv::cancelByKey(const QoreStringNode* key, ExceptionSink
     // threads every thread is searched
     int own_idx = ownIoThreadIndex();
     if (own_idx >= 0) {
-        return cancelByKeyOnIoThread(uh, own_idx, xsink);
+        return cancelByKeyOnIoThread(uh, own_idx, xsink, tenant);
     }
 
     bool multi;
@@ -4933,7 +4973,7 @@ bool AsyncIoControllerPriv::cancelByKey(const QoreStringNode* key, ExceptionSink
         multi = io_threads.size() > 1;
     }
     if (multi) {
-        return cancelByKeyOnAllThreads(uh, xsink);
+        return cancelByKeyOnAllThreads(uh, xsink, nullptr, tenant);
     }
 
     bool rv = false;
@@ -4971,6 +5011,10 @@ bool AsyncIoControllerPriv::cancelByKey(const QoreStringNode* key, ExceptionSink
             Command cmd;
             cmd.cmd = IoCommand::Cancel;
             cmd.key = uh;
+            if (tenant) {
+                cmd.tenant = *tenant;
+                cmd.filter_tenant = true;
+            }
             cmd.cancel_count = count_ref;
             target->cmdq.push(std::move(cmd));
             // Bump submit_seq so the I/O thread's pre-poll catch-up covers
@@ -5001,7 +5045,8 @@ bool AsyncIoControllerPriv::cancelByKey(const QoreStringNode* key, ExceptionSink
     return rv;
 }
 
-bool AsyncIoControllerPriv::cancelByKeyOnIoThread(const std::string& uh, int own_idx, ExceptionSink* xsink) {
+bool AsyncIoControllerPriv::cancelByKeyOnIoThread(const std::string& uh, int own_idx, ExceptionSink* xsink,
+        const std::string* tenant) {
     // The calling I/O thread's own cache is searched directly unless a continuePoll() batch is running: the batch
     // holds raw spop_base / spop_obj pointers captured from the cache, and erasing + cleaning up an entry now would
     // leave the remaining batch entries with dangling pointers (a UAF on the next iteration's
@@ -5019,7 +5064,8 @@ bool AsyncIoControllerPriv::cancelByKeyOnIoThread(const std::string& uh, int own
     if (!inside_continue_poll_batch) {
         IoThreadContext& t = *io_threads[own_idx];
         auto it = t.cache.find(uh);
-        if (it != t.cache.end()) {
+        // sandboxed code cancels only the operations of its own tenant (qore#6750)
+        if (it != t.cache.end() && (!tenant || qore_async_io_ctx_in_tenant(it->second.sandbox_ctx, *tenant))) {
             rv = true;
             direct_cancel = true;
             ASYNC_IO_TRACE("cache.erase CANCEL_DIRECT key='%s' owner='%s'\n",
@@ -5043,6 +5089,10 @@ bool AsyncIoControllerPriv::cancelByKeyOnIoThread(const std::string& uh, int own
                 Command cmd;
                 cmd.cmd = IoCommand::Cancel;
                 cmd.key = uh;
+                if (tenant) {
+                    cmd.tenant = *tenant;
+                    cmd.filter_tenant = true;
+                }
                 cmd.cancel_count = nullptr;
                 tp.cmdq.push(std::move(cmd));
                 ++submit_seq;
@@ -5063,7 +5113,7 @@ bool AsyncIoControllerPriv::cancelByKeyOnIoThread(const std::string& uh, int own
 }
 
 bool AsyncIoControllerPriv::cancelByKeyOnAllThreads(const std::string& uh, ExceptionSink* xsink,
-        const QoreObject* only_spop_obj) {
+        const QoreObject* only_spop_obj, const std::string* tenant) {
     // Send a Cancel command to every live I/O thread and wait until all have processed it.  A stopped thread's
     // cache is empty: a thread only stops by autostop once every cache is empty, or after its exit cleanup has
     // canceled its operations.
@@ -5084,6 +5134,10 @@ bool AsyncIoControllerPriv::cancelByKeyOnAllThreads(const std::string& uh, Excep
                     cmd.cmd = IoCommand::Cancel;
                     cmd.key = uh;
                     cmd.cancel_spop_obj = only_spop_obj;
+                    if (tenant) {
+                        cmd.tenant = *tenant;
+                        cmd.filter_tenant = true;
+                    }
                     completion->ROreference();  // one ref per cmd
                     cmd.completion = completion;
                     tp->cmdq.push(std::move(cmd));
@@ -5167,15 +5221,15 @@ int AsyncIoControllerPriv::cancelByOwner(const QoreStringNode* owner, ExceptionS
                         // Dead thread — walk its cache directly.
                         std::vector<std::string> keys;
                         for (auto& [key, pinfo] : tp.cache) {
-                            if (pinfo.owner == owner_str || pinfo.inherited_owner == owner_str) {
+                            if (qore_async_io_owner_matches(pinfo.owner, owner_str) || qore_async_io_owner_matches(pinfo.inherited_owner, owner_str)) {
                                 keys.push_back(key);
                             }
                         }
                         for (auto& key : keys) {
                             auto it = tp.cache.find(key);
                             if (it != tp.cache.end()
-                                    && (it->second.owner == owner_str
-                                        || it->second.inherited_owner == owner_str)) {
+                                    && (qore_async_io_owner_matches(it->second.owner, owner_str)
+                                        || qore_async_io_owner_matches(it->second.inherited_owner, owner_str))) {
                                 ASYNC_IO_TRACE("cache.erase CANCEL_BY_OWNER_DEAD_THREAD "
                                     "key='%s' owner='%s'\n",
                                     key.c_str(), owner_str.c_str());
@@ -5222,7 +5276,7 @@ int AsyncIoControllerPriv::cancelByOwner(const QoreStringNode* owner, ExceptionS
             IoThreadContext& tp = *io_threads[my_idx];
             std::vector<std::string> keys;
             for (auto& [key, pinfo] : tp.cache) {
-                if (pinfo.owner == owner_str || pinfo.inherited_owner == owner_str) {
+                if (qore_async_io_owner_matches(pinfo.owner, owner_str) || qore_async_io_owner_matches(pinfo.inherited_owner, owner_str)) {
                     keys.push_back(key);
                 }
             }
@@ -5280,15 +5334,15 @@ int AsyncIoControllerPriv::cancelByOwner(const QoreStringNode* owner, ExceptionS
                         // tid==0 under m (startIntern also takes m).
                         std::vector<std::string> keys;
                         for (auto& [key, pinfo] : tp->cache) {
-                            if (pinfo.owner == owner_str || pinfo.inherited_owner == owner_str) {
+                            if (qore_async_io_owner_matches(pinfo.owner, owner_str) || qore_async_io_owner_matches(pinfo.inherited_owner, owner_str)) {
                                 keys.push_back(key);
                             }
                         }
                         for (auto& key : keys) {
                             auto it = tp->cache.find(key);
                             if (it != tp->cache.end()
-                                    && (it->second.owner == owner_str
-                                        || it->second.inherited_owner == owner_str)) {
+                                    && (qore_async_io_owner_matches(it->second.owner, owner_str)
+                                        || qore_async_io_owner_matches(it->second.inherited_owner, owner_str))) {
                                 ASYNC_IO_TRACE("cache.erase CANCEL_BY_OWNER_DEAD_THREAD "
                                     "key='%s' owner='%s'\n",
                                     key.c_str(), owner_str.c_str());
@@ -6164,7 +6218,7 @@ bool AsyncIoControllerPriv::getAutostop() const {
     return autostop_flag;
 }
 
-QoreHashNode* AsyncIoControllerPriv::getInfo(ExceptionSink* xsink) {
+QoreHashNode* AsyncIoControllerPriv::getInfo(ExceptionSink* xsink, const std::string* tenant) {
     if (checkForked("getInfo", xsink)) {
         return nullptr;
     }
@@ -6189,14 +6243,21 @@ QoreHashNode* AsyncIoControllerPriv::getInfo(ExceptionSink* xsink) {
         if (own_idx >= 0) {
             IoThreadContext& t = *io_threads[own_idx];
             for (auto& it : t.cache) {
+                // sandboxed code sees only the operations of its own tenant (qore#6750)
+                if (tenant && !qore_async_io_ctx_in_tenant(it.second.sandbox_ctx, *tenant)) {
+                    continue;
+                }
                 keys->push(new QoreStringNode(it.first), xsink);
             }
             ReferenceHolder<QoreHashNode> entry(new QoreHashNode(autoTypeInfo), xsink);
             entry->setKeyValue("index", (int64)own_idx, xsink);
             entry->setKeyValue("tid", (int64)t.tid, xsink);
             entry->setKeyValue("cache_keys", keys->listRefSelf(), xsink);
-            entry->setKeyValue("timeouts", (int64)t.timeout_heap.size(), xsink);
-            setRegistrationInfo(*entry, t, xsink);
+            // the counts of the thread's timeouts and registrations include the operations of every tenant
+            if (!tenant) {
+                entry->setKeyValue("timeouts", (int64)t.timeout_heap.size(), xsink);
+                setRegistrationInfo(*entry, t, xsink);
+            }
             threads->push(entry.release(), xsink);
         }
         rv->setKeyValue("cache_keys", keys.release(), xsink);
@@ -6224,6 +6285,10 @@ QoreHashNode* AsyncIoControllerPriv::getInfo(ExceptionSink* xsink) {
                     }
                     Command cmd;
                     cmd.cmd = IoCommand::GetInfo;
+                    if (tenant) {
+                        cmd.tenant = *tenant;
+                        cmd.filter_tenant = true;
+                    }
                     completion->ROreference();  // one ref per cmd
                     cmd.completion = completion;
                     tp->cmdq.push(std::move(cmd));
@@ -6283,6 +6348,12 @@ QoreHashNode* AsyncIoControllerPriv::getInfo(ExceptionSink* xsink) {
         }
         rv->setKeyValue("cache_keys", keys.release(), xsink);
         rv->setKeyValue("threads", threads.release(), xsink);
+    }
+    // the size of the cache counts the operations of every tenant: sandboxed code gets the number of its own
+    if (tenant) {
+        QoreValue kv = rv->getKeyValue("cache_keys");
+        rv->setKeyValue("cache_size", (int64)(kv.getType() == NT_LIST ? kv.get<const QoreListNode>()->size() : 0),
+            xsink);
     }
 
     {
@@ -6439,6 +6510,9 @@ bool AsyncIoControllerPriv::cancelTimer(int64_t id, ExceptionSink* xsink) {
     // module code running for an application with restrictions can cancel only the timers added for it
     qore_program_id_t app_pgm_id = 0;
     bool for_app = runtime_get_module_caller_app(app_pgm_id);
+    // sandboxed code cancels only the timers of its own tenant (qore#6750); taken before the lock, as it takes the
+    // sandbox's own locks
+    std::string tenant = qore_caller_tenant_id();
 
     {
         AutoLocker al(m);
@@ -6448,6 +6522,10 @@ bool AsyncIoControllerPriv::cancelTimer(int64_t id, ExceptionSink* xsink) {
             return false;
         }
         if (for_app && (!it->second.for_app || it->second.app_pgm_id != app_pgm_id)) {
+            return false;
+        }
+        // the sandbox's locks are leaf locks: comparing under m cannot deadlock
+        if (!tenant.empty() && !qore_async_io_ctx_in_tenant(it->second.sandbox_ctx, tenant)) {
             return false;
         }
         found = true;
@@ -8625,7 +8703,9 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
 
                     // Cache access is I/O-thread-only (no lock)
                     auto it = t.cache.find(cmd.key);
-                    if (it != t.cache.end() && (!cmd.cancel_spop_obj || it->second.spop_obj == cmd.cancel_spop_obj)) {
+                    // sandboxed code cancels only the operations of its own tenant (qore#6750)
+                    if (it != t.cache.end() && (!cmd.cancel_spop_obj || it->second.spop_obj == cmd.cancel_spop_obj)
+                            && (!cmd.filter_tenant || qore_async_io_ctx_in_tenant(it->second.sandbox_ctx, cmd.tenant))) {
                         found = true;
                         ASYNC_IO_TRACE("cache.erase IO_CMD_CANCEL key='%s' owner='%s'\n",
                             cmd.key.c_str(), it->second.owner.c_str());
@@ -8836,7 +8916,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                         // cancelByOwner() also cancels async work spawned by
                         // this owner's continuePoll() (e.g. a blocked nested
                         // waitForNotifier()) — see PollInfo::inherited_owner
-                        if (pinfo.owner == cmd.owner || pinfo.inherited_owner == cmd.owner) {
+                        if (qore_async_io_owner_matches(pinfo.owner, cmd.owner) || qore_async_io_owner_matches(pinfo.inherited_owner, cmd.owner)) {
                             keys.push_back(key);
                         }
                     }
@@ -8853,8 +8933,8 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                         // a socket can go with the hold of its descriptor
                         auto it = t.cache.find(key);
                         if (it != t.cache.end()
-                                && (it->second.owner == cmd.owner
-                                    || it->second.inherited_owner == cmd.owner)) {
+                                && (qore_async_io_owner_matches(it->second.owner, cmd.owner)
+                                    || qore_async_io_owner_matches(it->second.inherited_owner, cmd.owner))) {
                             found = true;
                             ASYNC_IO_TRACE("cache.erase IO_CMD_CANCEL_OWNER key='%s' owner='%s'\n",
                                 key.c_str(), cmd.owner.c_str());
@@ -8993,6 +9073,10 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     ExceptionSink info_xsink;
                     ReferenceHolder<QoreListNode> keys(new QoreListNode(stringTypeInfo), &info_xsink);
                     for (auto& [key, pinfo] : t.cache) {
+                        // sandboxed code sees only the operations of its own tenant (qore#6750)
+                        if (cmd.filter_tenant && !qore_async_io_ctx_in_tenant(pinfo.sandbox_ctx, cmd.tenant)) {
+                            continue;
+                        }
                         keys->push(new QoreStringNode(key), &info_xsink);
                     }
 
@@ -9020,8 +9104,11 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             entry->setKeyValue("index", (int64)t.thread_idx, &info_xsink);
                             entry->setKeyValue("tid", (int64)t.tid, &info_xsink);
                             entry->setKeyValue("cache_keys", keys.release(), &info_xsink);
-                            entry->setKeyValue("timeouts", (int64)t.timeout_heap.size(), &info_xsink);
-                            setRegistrationInfo(*entry, t, &info_xsink);
+                            // the counts include the operations of every tenant (qore#6750)
+                            if (!cmd.filter_tenant) {
+                                entry->setKeyValue("timeouts", (int64)t.timeout_heap.size(), &info_xsink);
+                                setRegistrationInfo(*entry, t, &info_xsink);
+                            }
                             QoreValue tv = cmd.completion->info_result->getKeyValue("threads");
                             assert(tv.getType() == NT_LIST);
                             tv.get<QoreListNode>()->push(entry.release(), &info_xsink);
@@ -9132,6 +9219,13 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     // submit, not a stale racing resubmit.
                     {
                         auto co_it = t.cancelled_owners.find(cmd.owner);
+                        // a cancel by trusted code names the owner without the tenant prefix of sandboxed code
+                        // (qore#6750)
+                        if (co_it == t.cancelled_owners.end()) {
+                            if (const char* base = qore_async_io_owner_base(cmd.owner)) {
+                                co_it = t.cancelled_owners.find(base);
+                            }
+                        }
                         if (co_it != t.cancelled_owners.end()
                                 && cmd.seq_at_push <= co_it->second.seq) {
                             // Reset TTL — keep blocking further stale submits
