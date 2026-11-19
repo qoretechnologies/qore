@@ -11,6 +11,43 @@
 
 %exec-class TenantRuntimeIsolationTest
 
+#! a wait on an event notifier that never completes until canceled (the host's, for the trusted builds)
+class HostWaitOp inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier notifier;
+        bool canceled = False;
+    }
+    constructor(EventNotifier notifier) {
+        self.notifier = notifier;
+    }
+    string getGoal() { return "wait"; }
+    string getState() { return canceled ? "canceled" : "waiting"; }
+    bool goalReached() { return False; }
+    *hash<SocketPollInfo> continuePoll() {
+        return canceled ? NOTHING : <SocketPollInfo>{"events": SOCK_POLLIN, "socket": notifier};
+    }
+    abort() {
+        canceled = True;
+    }
+}
+
+our list<EventNotifier> host_notifiers;
+our Queue host_thread_queue;
+
+#! submitted in a trusted build that a tenant enters: the operation works for that tenant (qore#6536)
+nothing sub build_submit(string key) {
+    EventNotifier n();
+    push host_notifiers, n;
+    AsyncIoController::submit(<SocketPollOperationInfo>{"sock": n, "spop": new HostWaitOp(n), "key": key,
+        "owner": "tri-build-owner", "to": -1});
+}
+
+#! started in a trusted build that a tenant enters: the thread works for that tenant
+int sub build_thread() {
+    Queue q = host_thread_queue;
+    return background q.get();
+}
+
 #! process-wide runtime APIs give sandboxed code only the activity of its own tenant (qore#6750)
 /** The operations of the async I/O controller (getInfo(), cancelByKey(), cancelByOwner()), its timers
     (cancelTimer()) and the threads of the process (thread_list(), num_threads(), get_all_thread_call_stacks(),
@@ -92,6 +129,9 @@ list<string> sub stackTids() {
 *string sub threadName(int tid) {
     return get_thread_name(tid);
 }
+auto sub callCode(code c, *softlist<auto> args) {
+    return call_function_args(c, args);
+}
 bool sub joinThread(int tid) {
     return thread_join(tid, 10ms);
 }
@@ -113,6 +153,7 @@ bool sub joinThread(int tid) {
         addTestCase("async I/O operations", \asyncIoTest());
         addTestCase("timers", \timerTest());
         addTestCase("threads", \threadTest());
+        addTestCase("an operation and a thread of a trusted build that a tenant entered", \trustedBuildTest());
         set_return_value(main());
     }
 
@@ -164,6 +205,26 @@ bool sub joinThread(int tid) {
         # the thread does not exist for B, so B's join returns at once
         assertTrue(b.callFunction("joinThread", tid));
         assertFalse(a.callFunction("joinThread", tid), "A's join times out");
+    }
+
+    trustedBuildTest() {
+        code submit = SandboxManager::createTrustedBuildCall(\build_submit());
+        code start = SandboxManager::createTrustedBuildCall(\build_thread());
+        a.callFunction("callCode", submit, "tri-6750-build");
+        assertTrue(inlist("tri-6750-build", a.callFunction("infoKeys")), "A");
+        assertTrue(inlist("tri-6750-build", a2.callFunction("infoKeys")), "A's domain");
+        assertFalse(inlist("tri-6750-build", b.callFunction("infoKeys")), "B");
+        assertFalse(b.callFunction("cancelKey", "tri-6750-build"), "B cannot cancel it");
+        assertTrue(a.callFunction("cancelKey", "tri-6750-build"), "A cancels it");
+
+        host_thread_queue = new Queue();
+        int tid = a.callFunction("callCode", start);
+        on_exit {
+            host_thread_queue.push(1);
+            thread_join(tid);
+        }
+        assertTrue(inlist(tid, a.callFunction("threadList")), "A: thread");
+        assertFalse(inlist(tid, b.callFunction("threadList")), "B: thread");
     }
 
     #! Returns a tenant: a Program with a sandbox and the given isolation domain, if any

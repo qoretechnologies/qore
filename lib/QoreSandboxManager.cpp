@@ -1136,13 +1136,17 @@ static uint64_t qore_sandbox_manager_serial(const QoreSandboxManager* sm) {
     return i == serials.map.end() ? 0 : i->second;
 }
 
-std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm) {
-    if (!sm) {
-        return std::string();
+std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm, const std::string* build_domain) {
+    std::string domain = sm ? sm->getIsolationDomain() : std::string();
+    // code in a trusted build that a tenant entered works for that tenant (qore#6536)
+    if (domain.empty() && build_domain) {
+        domain = *build_domain;
     }
-    std::string domain = sm->getIsolationDomain();
     if (!domain.empty()) {
         return "d:" + domain;
+    }
+    if (!sm) {
+        return std::string();
     }
     // a sandbox without a domain is a tenant of its own (fails closed); a combination of sandboxes is the tenant of
     // all of its members, identified by their serial numbers, as a combination is made anew on each lookup
@@ -1168,7 +1172,9 @@ std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm) {
 
 std::string qore_caller_tenant_id() {
     QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
-    return governing ? qore_sandbox_tenant_id(governing.get()) : std::string();
+    // the domain as qore_caller_isolation_domain() resolves it: the governing sandbox's, else that of the tenant
+    // that entered the trusted build that the code runs in
+    return qore_sandbox_tenant_id(governing ? governing.get() : nullptr, qore_sandbox_build_caller_domain());
 }
 
 namespace {

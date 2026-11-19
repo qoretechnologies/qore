@@ -61,6 +61,7 @@
 #include <memory>
 #include <unistd.h>
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreSandboxLimits.h"
 
 //! the deadline of an operation's timeout; saturated, as the timeout can be up to the largest int (qore#6212)
 static inline int64 qore_io_timeout_date_us(int64 now_us, int64 timeout_us) {
@@ -1969,7 +1970,9 @@ std::string qore_async_io_caller_owner(const char* owner) {
 }
 
 bool qore_async_io_ctx_in_tenant(const AsyncIoSandboxContext& ctx, const std::string& tenant) {
-    return qore_sandbox_tenant_id(ctx ? ctx->manager : nullptr) == tenant;
+    // an operation that a trusted build submitted for a tenant (an isolation-only context) is that tenant's (qore#6536)
+    const std::string* build_domain = ctx && ctx->isolation ? ctx->isolation->callerDomain() : nullptr;
+    return qore_sandbox_tenant_id(ctx ? ctx->manager : nullptr, build_domain) == tenant;
 }
 
 AsyncIoSandboxContext capture_async_io_sandbox_context() {

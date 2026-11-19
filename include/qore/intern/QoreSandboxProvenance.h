@@ -52,7 +52,10 @@ DLLLOCAL QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCa
 /** The runtime APIs that report on or act on process-wide state (the operations of the async I/O controller, threads)
     give sandboxed code only the state of its own tenant (qore#6750)
 */
-DLLLOCAL std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm);
+/** @param build_domain the domain of the tenant that entered the trusted build that the code runs in, if any: it
+    counts when the sandbox has no domain of its own (qore#6536)
+*/
+DLLLOCAL std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm, const std::string* build_domain = nullptr);
 
 //! Returns the tenant (qore_sandbox_tenant_id()) of the sandbox that governs the calling code, or an empty string
 DLLLOCAL std::string qore_caller_tenant_id();
