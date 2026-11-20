@@ -4300,6 +4300,8 @@
     - @ref WebSocketUtil::ws_read_message() "ws_read_message()" read a 64-bit WebSocket frame length with its most
       significant bit set as a negative length, and then read the socket until the peer closed it, buffering without
       limit; such a frame is now an error (issue #5878)
+    - @ref WebSocketUtil::ws_read_message() now reads WebSocket text as UTF-8 on sockets in every encoding and
+      rejects invalid UTF-8 in complete, unextended text frames.
     - @ref WebSocketUtil::ws_read_message() "ws_read_message()" accepted a close frame with a one-byte payload or a
       close code that a close frame may not have (ex: 1005, 1006, 999); it is now an error (issue #6755)
     - the parse result types of the @ref plus_operator "+", @ref minus_operator "-", @ref multiplication_operator "*"

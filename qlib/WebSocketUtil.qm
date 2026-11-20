@@ -345,6 +345,10 @@ hash<WsMsgInfo> h = ws_read_message(sock);
         @throw WEBSOCKET-INVALID-PAYLOAD the reason of a close frame is not valid UTF-8: the connection fails with
         @ref WSCC_InvalidData
 
+        Text frames use UTF-8 regardless of the socket encoding. A complete text frame without extensions
+        raises \c WEBSOCKET-INVALID-PAYLOAD for invalid UTF-8. For fragmented or extension-encoded messages,
+        validate the complete text after reassembly and extension decoding.
+
         @since WebSocketUtil 1.5 added \c rsv1, \c rsv2, \c rsv3 fields
         @since WebSocketUtil 1.6 added the \c max_frame_size parameter
     */
@@ -415,8 +419,13 @@ hash<WsMsgInfo> h = ws_read_message(sock);
         h.info{"b1"} = b1;
         if (h.op == WSOP_Close) {
             data = ws_parse_close_payload(\h, data);
-        } else if (op == WSOP_Text)
-            data = data.toString(sock.getEncoding());
+        } else if (op == WSOP_Text) {
+            string text = (data ?? binary()).toString("UTF-8");
+            if (fin && !(rsv1 || rsv2 || rsv3) && !text.isEncodingValid()) {
+                throw "WEBSOCKET-INVALID-PAYLOAD", "WebSocket text frame is not valid UTF-8";
+            }
+            data = text;
+        }
 
         #printf("DEBUG: h: %y data: %y\n", h, data);
         h.msg = data;
