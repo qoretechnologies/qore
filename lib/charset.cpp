@@ -1477,6 +1477,8 @@ const decode_only_family decode_only_families[] = {
     // EUC: the bytes of a multi-byte character are all above 0x7f
     {"EUCKR", 0, "\xb0\xa1", "\xea\xb0\x80"},         // 가
     {"CSEUCKR", 0, "\xb0\xa1", "\xea\xb0\x80"},
+    {"KSC5601", 0, "\xb0\xa1", "\xea\xb0\x80"},       // musl's names of its EUC-KR decoder
+    {"KSX1001", 0, "\xb0\xa1", "\xea\xb0\x80"},
     {"EUCJP", 0, "\xc6\xfc", "\xe6\x97\xa5"},         // 日
     {"EUCCN", 0, "\xd6\xd0", "\xe4\xb8\xad"},         // 中
     {"GB2312", 0, "\xd6\xd0", "\xe4\xb8\xad"},
@@ -1487,6 +1489,7 @@ const decode_only_family decode_only_families[] = {
     {"UHC", 1, "\x81\x41", "\xea\xb0\x82"},
     {"BIG5", 1, "\xa4\x40", "\xe4\xb8\x80"},          // 一
     {"CSBIG5", 1, "\xa4\x40", "\xe4\xb8\x80"},
+    {"BIGFIVE", 1, "\xa4\x40", "\xe4\xb8\x80"},       // musl's name of its Big5 decoder
     {"CP950", 1, "\xa4\x40", "\xe4\xb8\x80"},
     {"BIG5HKSCS", 1, "\xa4\x40", "\xe4\xb8\x80"},
     // GB18030: four-byte characters

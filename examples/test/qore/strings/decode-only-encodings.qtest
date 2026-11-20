@@ -34,6 +34,9 @@ class DecodeOnlyEncodingsTest inherits QUnit::Test {
             ("CP950", "a一b", <61a44062>),
             ("GB18030", "a😀b", <619439fc3662>),
             ("CP949", "a갂b", <61814162>),
+            # musl's other names of its EUC-KR and Big5 decoders
+            ("KSC5601", "a가b", <61b0a162>),
+            ("BIGFIVE", "a一b", <61a44062>),
         );
     }
 
