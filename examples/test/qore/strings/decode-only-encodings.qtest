@@ -26,7 +26,8 @@ class DecodeOnlyEncodingsTest inherits QUnit::Test {
         const Cases = (
             ("EUC-KR", "a가b", <61b0a162>),
             ("GBK", "a丂b", <61814062>),
-            ("CP936", "a丂b", <61814062>),
+            ("Big5//TRANSLIT", "a功b", <61a55c62>),
+            ("GBK//IGNORE", "a丂b", <61814062>),
             ("GB2312", "a中b", <61d6d062>),
             ("Big5", "a功b", <61a55c62>),
             ("BIG5-HKSCS", "a一b", <61a44062>),

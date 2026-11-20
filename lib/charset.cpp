@@ -1471,7 +1471,8 @@ struct decode_only_family {
 };
 
 // the encodings that musl's iconv can only decode (EUC-KR, GBK, GB2312, GB18030 and Big5) and their aliases, and the
-// other names of these families; each character is a multi-byte one of the family
+// other names of these families (CP936 is the built-in WINDOWS-936); each character is a multi-byte one of the
+// family
 const decode_only_family decode_only_families[] = {
     // EUC: the bytes of a multi-byte character are all above 0x7f
     {"EUCKR", 0, "\xb0\xa1", "\xea\xb0\x80"},         // 가
@@ -1482,9 +1483,6 @@ const decode_only_family decode_only_families[] = {
     {"CSGB2312", 0, "\xd6\xd0", "\xe4\xb8\xad"},
     // DBCS: the second byte of a double-byte character can be an ASCII byte
     {"GBK", 1, "\x81\x40", "\xe4\xb8\x82"},           // 丂
-    {"CP936", 1, "\x81\x40", "\xe4\xb8\x82"},
-    {"MS936", 1, "\x81\x40", "\xe4\xb8\x82"},
-    {"WINDOWS936", 1, "\x81\x40", "\xe4\xb8\x82"},
     {"CP949", 1, "\x81\x41", "\xea\xb0\x82"},         // 갂
     {"UHC", 1, "\x81\x41", "\xea\xb0\x82"},
     {"BIG5", 1, "\xa4\x40", "\xe4\xb8\x80"},          // 一
@@ -1500,8 +1498,9 @@ const decode_only_family decode_only_families[] = {
 // character; returns nullptr otherwise
 template <typename F>
 const multibyte_family* get_decode_only_family(const std::string& code, F& decode) {
+    // the name without any conversion flags after "//" (ex: "Big5//TRANSLIT")
     std::string name;
-    for (char c : code) {
+    for (char c : code.substr(0, code.find("//"))) {
         if (c != '-' && c != '_' && c != ' ') {
             name += static_cast<char>(toupper(static_cast<unsigned char>(c)));
         }
@@ -1724,10 +1723,14 @@ void qore_encoding_private::setCharFunctions(const form_functions& f) {
 void qore_encoding_private::probe() {
     // a name with conversion flags that iconv does not accept is given to iconv without them (musl; GNU libiconv for
     // empty flags)
+    // a name that iconv can only decode is known too (musl's EUC-KR, GBK, GB2312, GB18030 and Big5), so that such an
+    // encoding named with flags (ex: "Big5//TRANSLIT") is given to iconv without them where they are not accepted
+    // (qore#6812)
     iconv_code = iconvCodeWithoutFlags(code, [](const std::string& name) -> bool {
         ProbeConverter to(name.c_str(), "UTF-8");
+        bool no_encoder = !to.valid() && errno == EINVAL;
         ProbeConverter from("UTF-8", name.c_str());
-        return to.valid() && from.valid();
+        return from.valid() && (to.valid() || no_encoder);
     });
     // Select the named Shift_JIS forms directly. A probe of the platform converter can accept malformed
     // pairs or identify the extended Windows repertoire as Shift_JIS.
