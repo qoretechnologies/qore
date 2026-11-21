@@ -2363,13 +2363,24 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     firstDeliveryTaskTest(string proto) {
         LifecycleCtx ctx = makeCtx(proto);
         ctx.wsc.gate_next_task = True;
-        connectChecked(ctx, proto);
+        # the server sends a frame as soon as the connection is registered (X-Greet), so that frames arrive with the
+        # handshake; without it, the first frame would be the server's heartbeat ping, 20 seconds later
+        ctx.wsc.connect({"hdr": {"X-Greet": "1"}});
+        if (proto == "h2" && !ctx.wsc.isHttp2()) {
+            testSkip("HTTP/2 was not negotiated");
+        }
+        if (proto == "h3" && !ctx.wsc.isHttp3()) {
+            testSkip("HTTP/3 was not negotiated");
+        }
+        assertTrue(ctx.wsc.isOpen(), "the connection is open");
         # the delivery task scheduled for the frames received with the handshake runs after connect() returned
         assertEq("task-gated", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
         assertTrue(ctx.wsc.deliveryActive(), "the connection's first delivery task is still running");
-        # it is released once the echo of the next message is queued: it delivers it, the connection being open
+        # it is released once the echo of the next message is queued: it delivers the greeting and the echo, the
+        # connection being open
         ctx.wsc.release_gate_on_schedule = True;
         ctx.wsc.send("one");
+        assertEq("HELLO", ctx.msgs.get(LifecycleWsClient::HandoffTimeout));
         assertEq("ECHO:one", ctx.msgs.get(LifecycleWsClient::HandoffTimeout));
         ctx.wsc.waitDeliveryIdle();
         assertFalse(ctx.wsc.deliveryActive(), "no delivery task of the connection runs");
