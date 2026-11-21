@@ -3,7 +3,7 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# Regression tests for the connection lifecycle of WebSocketClient: part 1, every case (see
+# Regression tests for the connection lifecycle of WebSocketClient: part 1, the HTTP/1.1 cases (see
 # WebSocketClientStaleShutdown.qc)
 
 %modern
@@ -32,7 +32,7 @@
 
 %exec-class WebSocketClientStaleShutdownPart1
 
-#! runs part 1 of 2 of the cases of WebSocketClientStaleShutdownBase: every case
+#! runs part 1 of 5 of the cases of WebSocketClientStaleShutdownBase: the HTTP/1.1 cases
 class WebSocketClientStaleShutdownPart1 inherits WebSocketClientStaleShutdownBase {
     constructor() : WebSocketClientStaleShutdownBase("WebSocketClientStaleShutdownPart1", 1) {
     }

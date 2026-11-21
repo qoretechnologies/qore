@@ -1,12 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket connects whose TCP connection attempts race two address families, with a listener whose accept queue is full
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# Regression tests for the connection lifecycle of WebSocketClient: part 2, the HTTP/1.1 and HTTP/2 connect, reconnect
-# and teardown cases with connects that race two address families, as every connect to "localhost" does on macOS
-# (qore#7054; see WebSocketClientStaleShutdown.qc and examples/test/HappyEyeballsRace.qm)
+# Regression tests for the connection lifecycle of WebSocketClient: part 2, the HTTP/2 cases (see
+# WebSocketClientStaleShutdown.qc)
 
 %modern
 
@@ -34,7 +32,7 @@
 
 %exec-class WebSocketClientStaleShutdownPart2
 
-#! runs part 2 of 2 of the cases of WebSocketClientStaleShutdownBase: the cases with connects that race
+#! runs part 2 of 5 of the cases of WebSocketClientStaleShutdownBase: the HTTP/2 cases
 class WebSocketClientStaleShutdownPart2 inherits WebSocketClientStaleShutdownBase {
     constructor() : WebSocketClientStaleShutdownBase("WebSocketClientStaleShutdownPart2", 2) {
     }
