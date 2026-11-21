@@ -1013,6 +1013,10 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         *HappyEyeballsRace race;
         #! part 2: the reason that the race cannot be made here, if any
         *string race_skip;
+        #! part 2: the attempt counters of each race case
+        hash<string, hash<auto>> race_counts();
+        #! part 2: the number of race cases
+        int race_case_count;
 
         #! the cases of part 1 that part 2 runs again with connects that race (the connect, reconnect and teardown
         #! paths of HTTP/1.1 and HTTP/2 that hung on macOS, where every connect to "localhost" races)
@@ -1027,6 +1031,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             "disconnect while a reconnect is about to connect": True,
             "close cause in a nested closing report": True,
             "destructor while a reconnect connects": True,
+            # the destructor cancels the reconnect's handshake, after its TCP connect
             "destructor cancels a reconnect's handshake": True,
         };
     }
@@ -1290,8 +1295,33 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         addPartCase(1, name, call, args);
         (*string proto, *string case_name) = (name =~ x/^(h[123]): (.*)$/);
         if ((proto == "h1" || proto == "h2") && RaceCases{case_name}) {
-            addPartCase(2, name, call, args);
+            addPartCase(2, name, \raceCase(), (name, call, args));
+            ++race_case_count;
         }
+    }
+
+    #! Part 2: runs a case and checks that each of its connects raced the two address families
+    /** The counters are reset before the case; the case's clients have ended when it returns, so the counters are
+        those of its own connects.  Each IPv4 attempt must have started while the IPv6 attempt was in progress, each
+        IPv6 attempt must have been given up in progress, none may have won, and each connect has an IPv4 attempt: no
+        case ends a connect within its TCP connect, so the counts of a case are always the same.
+    */
+    private raceCase(string name, code call, *softlist<auto> args) {
+        if (race_skip) {
+            testSkip(race_skip);
+        }
+        race.resetCounters();
+        call_function_args(call, args);
+        hash<auto> c = race.getCounters();
+        race_counts{name} = c;
+        assertGt(0, c.started.inet6, "the case made connects");
+        assertEq(c.started.inet6, c.started.inet, "each connect of the case started an IPv4 attempt as well");
+        assertEq(c.started.inet, c.started_while_racing.inet,
+            "each IPv4 attempt started while the IPv6 attempt was in progress (if not, the silent port did not hold "
+            "the IPv6 attempt in progress)");
+        assertEq(c.started.inet6, c.lost_in_progress.inet6 + c.ended_in_progress.inet6,
+            "each IPv6 attempt was given up in progress");
+        assertEq(0, c.lost_in_progress.inet + c.started_while_racing.inet6, "no IPv6 attempt won");
     }
 
     #! Part 2: listens on 127.0.0.1 on ports that never answer on ::1, and connects to a name with both addresses
@@ -1347,25 +1377,20 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         return NOTHING;
     }
 
-    #! Part 2: the connects of the cases raced the two address families
+    #! Part 2: the cases made connects, and every connect raced (each case checks its own connects; see raceCase())
     raceRanTest() {
         if (race_skip) {
             testSkip(race_skip);
         }
-        hash<auto> c = race.getCounters();
-        assertGt(0, c.started.inet6, "the cases made connects");
-        # every IPv6 attempt went to a silent port: the IPv4 attempt of each connect started while it was in progress,
-        # and won
-        # a connect that a case ends before the stagger (a destructor or a disconnect during the connect) has an IPv6
-        # attempt only
-        assertGt(0, c.started.inet, "the connects started IPv4 attempts");
-        assertGe(c.started.inet, c.started.inet6, "no connect started more IPv4 attempts than IPv6 attempts");
-        assertEq(c.started.inet, c.started_while_racing.inet,
-            "each IPv4 attempt started while the IPv6 attempt was in progress (if not, the silent port did not hold "
-            "the IPv6 attempt in progress)");
-        assertEq(c.started.inet6, c.lost_in_progress.inet6 + c.ended_in_progress.inet6,
-            "each IPv6 attempt was given up in progress");
-        assertEq(0, c.lost_in_progress.inet + c.started_while_racing.inet6, "no IPv6 attempt won");
+        int connects;
+        foreach hash<auto> i in (race_counts.pairIterator()) {
+            connects += i.value.started.inet6;
+            if (m_options.verbose > 1) {
+                printf("%s: %y\n", i.key, i.value);
+            }
+        }
+        assertGt(0, connects, "the race cases made connects");
+        assertEq(race_case_count, race_counts.size(), "every race case ran and checked its connects");
     }
 
     #! creates the client of a test case; skips the case when the protocol is not available
