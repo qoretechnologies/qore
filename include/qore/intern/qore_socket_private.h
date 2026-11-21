@@ -5038,6 +5038,23 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_connect_complete_before_immediate_che
 */
 DLLLOCAL extern std::atomic<void (*)()> qore_dbg_connect_before_check_attempts;
 
+//! Debug builds: the counts of the attempts of happy-eyeballs connects, by address family (index 0: IPv4, 1: IPv6)
+/** For the tests that make a connect race two address families (qore#7054): they show that the race ran, with the
+    attempt of one family started while the attempt of the other was still in progress and given up in progress when
+    the other one won.  Process-wide; read and reset with the dbg_happy_eyeballs_counters*() functions.
+*/
+struct QoreDbgHappyEyeballsCounters {
+    //! the attempts started (connect() called)
+    std::atomic<int64_t> started[2] = {};
+    //! the attempts started while another attempt of the same connect was in progress
+    std::atomic<int64_t> started_while_racing[2] = {};
+    //! the attempts that were still in progress when another attempt won
+    std::atomic<int64_t> lost_in_progress[2] = {};
+    //! the attempts that were still in progress when the connect ended without a winner (closed, canceled, failed)
+    std::atomic<int64_t> ended_in_progress[2] = {};
+};
+DLLLOCAL extern QoreDbgHappyEyeballsCounters qore_dbg_he_counters;
+
 #ifndef _Q_WINDOWS
 //! Debug builds: if not 0, the connect checked fails with this error after its pending error was read as 0
 /** For the C++ unit tests of the error that a failed connect reports (issue #6119): makes the interleaving of

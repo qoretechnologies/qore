@@ -27948,6 +27948,37 @@ static QoreValue f_dbg_cares_set_hosts_file(const QoreListNode* params, RuntimeC
     return new QoreStringNode(qore_dbg_cares_set_hosts_file(path->c_str()));
 }
 
+//! returns the counts of the attempts of happy-eyeballs connects since the last reset (qore#7054)
+/** @return a hash with the keys \c started, \c started_while_racing, \c lost_in_progress and \c ended_in_progress,
+    each a hash with the keys \c inet and \c inet6 (see QoreDbgHappyEyeballsCounters)
+*/
+static QoreValue f_dbg_happy_eyeballs_counters(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    auto pair = [](const std::atomic<int64_t>* counts) {
+        QoreHashNode* h = new QoreHashNode(bigIntTypeInfo);
+        h->setKeyValue("inet", counts[0].load(std::memory_order_relaxed), nullptr);
+        h->setKeyValue("inet6", counts[1].load(std::memory_order_relaxed), nullptr);
+        return h;
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("started", pair(qore_dbg_he_counters.started), xsink);
+    rv->setKeyValue("started_while_racing", pair(qore_dbg_he_counters.started_while_racing), xsink);
+    rv->setKeyValue("lost_in_progress", pair(qore_dbg_he_counters.lost_in_progress), xsink);
+    rv->setKeyValue("ended_in_progress", pair(qore_dbg_he_counters.ended_in_progress), xsink);
+    return rv.release();
+}
+
+//! resets the counts of the attempts of happy-eyeballs connects (qore#7054)
+static QoreValue f_dbg_happy_eyeballs_counters_reset(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    for (int i = 0; i < 2; ++i) {
+        qore_dbg_he_counters.started[i].store(0, std::memory_order_relaxed);
+        qore_dbg_he_counters.started_while_racing[i].store(0, std::memory_order_relaxed);
+        qore_dbg_he_counters.lost_in_progress[i].store(0, std::memory_order_relaxed);
+        qore_dbg_he_counters.ended_in_progress[i].store(0, std::memory_order_relaxed);
+    }
+    return QoreValue();
+}
+
 //! makes the next Program get at least the given ID
 /** Program IDs are never reused, so the ID that the next Program gets is only moved forward; a test uses it to create
     Programs whose IDs do not fit in 32 bits.
@@ -29371,6 +29402,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, hashTypeInfo, QORE_PARAM_NO_ARG, "opts");
     qns.addBuiltinVariant("dbg_cares_set_hosts_file", f_dbg_cares_set_hosts_file, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         stringTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "path");
+    qns.addBuiltinVariant("dbg_happy_eyeballs_counters", f_dbg_happy_eyeballs_counters, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_happy_eyeballs_counters_reset", f_dbg_happy_eyeballs_counters_reset, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_set_next_program_id", f_dbg_set_next_program_id, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "id");
     qns.addBuiltinVariant("dbg_check_parse_diagnostic_lookup", f_dbg_check_parse_diagnostic_lookup, QCF_NO_FLAGS,

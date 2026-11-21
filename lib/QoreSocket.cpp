@@ -9176,6 +9176,15 @@ void QoreCaresNameInfoResolver::complete(int new_status, char* node) {
 
 // --- Happy Eyeballs (RFC 8305) async poll state ---
 
+#ifdef DEBUG
+QoreDbgHappyEyeballsCounters qore_dbg_he_counters;
+
+//! the index of an address family in QoreDbgHappyEyeballsCounters
+static int qore_dbg_he_family_idx(int family) {
+    return family == AF_INET6 ? 1 : 0;
+}
+#endif
+
 SocketConnectInetHappyEyeballsPollState::SocketConnectInetHappyEyeballsPollState(ExceptionSink* xsink,
         qore_socket_private* sock, const char* host, const char* service, int family, int type, int protocol,
         QoreSandboxManager* sandbox_manager)
@@ -9564,6 +9573,18 @@ int SocketConnectInetHappyEyeballsPollState::startNextConnect(ExceptionSink* xsi
             throw;
         }
 
+#ifdef DEBUG
+        {
+            int fi = qore_dbg_he_family_idx(p.family);
+            qore_dbg_he_counters.started[fi].fetch_add(1, std::memory_order_relaxed);
+            for (const auto& other : active_attempts) {
+                if (other.fd != QORE_INVALID_SOCKET) {
+                    qore_dbg_he_counters.started_while_racing[fi].fetch_add(1, std::memory_order_relaxed);
+                    break;
+                }
+            }
+        }
+#endif
         int rc;
         while (true) {
             rc = ::connect(fd, reinterpret_cast<const struct sockaddr*>(&p.addr), p.addrlen);
@@ -9628,6 +9649,16 @@ void SocketConnectInetHappyEyeballsPollState::assignWinner(ExceptionSink* xsink)
     assert(winner.fd != QORE_INVALID_SOCKET);
 
     SocketResolvedAddrInfo& wp = addrs[sorted_addrs[winner.addr_idx]];
+
+#ifdef DEBUG
+    // the other attempts still active are in progress: an attempt that failed has been given up already
+    for (size_t i = 0; i < active_attempts.size(); ++i) {
+        if ((int)i != winning_idx && active_attempts[i].fd != QORE_INVALID_SOCKET) {
+            qore_dbg_he_counters.lost_in_progress[qore_dbg_he_family_idx(
+                addrs[sorted_addrs[active_attempts[i].addr_idx]].family)].fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+#endif
 
     // a winner that the socket took over and no longer has: the socket was closed while the attempt was in progress,
     // and the attempt has the descriptor only by its hold; the socket must not take it again, as its close has given
@@ -9726,6 +9757,13 @@ void SocketConnectInetHappyEyeballsPollState::releasePrimaryFd(int fd, ConnAttem
 void SocketConnectInetHappyEyeballsPollState::closeAllFds() {
     for (auto& a : active_attempts) {
         if (a.fd != QORE_INVALID_SOCKET) {
+#ifdef DEBUG
+            // after a winner, its losers were counted when it was assigned (assignWinner())
+            if (he_state != HEBS_CONNECTED) {
+                qore_dbg_he_counters.ended_in_progress[qore_dbg_he_family_idx(
+                    addrs[sorted_addrs[a.addr_idx]].family)].fetch_add(1, std::memory_order_relaxed);
+            }
+#endif
             // Don't close the fd if the socket took it over (the socket closes it, also when it has closed it
             // already and the number can belong to another descriptor: qore#6962); the others are extra fds of the
             // operation, which an async I/O thread that has them registered closes when it has removed them

@@ -1716,7 +1716,7 @@ examples/test/qlib/WebSocketClient/WebSocketClientConnectRetry.qtest	1.0	0.0	-	1
 examples/test/qlib/WebSocketClient/WebSocketClientExtConnectUnsupported.qtest	2.0	1.0	-	1.0	2.0	1.0	-	1.0	1.0	0.0
 examples/test/qlib/WebSocketClient/WebSocketClientNarrowedCallerHash.qtest	1.0	1.0	-	0.0	1.0	-	-	0.0	1.0	1.0
 examples/test/qlib/WebSocketClient/WebSocketClientPollOperation.qtest	3.0	1.0	-	2.0	2.0	-	-	3.0	3.0	2.0
-examples/test/qlib/WebSocketClient/WebSocketClientStaleShutdown.qtest	61.0	48.0	-	35.0	47.0	-	-	29.0	50.0	46.0
+examples/test/qlib/WebSocketClient/WebSocketClientStaleShutdown-1.qtest	61.0	48.0	-	35.0	47.0	-	-	29.0	50.0	46.0
 examples/test/qlib/WebSocketClient/WebSocketControlFrameQueue.qtest	12.0	13.0	-	12.0	11.0	11.0	-	12.0	13.0	11.0
 examples/test/qlib/WebSocketClient/WebSocketFirstCloseWins.qtest	1.0	1.0	-	1.0	1.0	1.0	-	1.0	0.0	0.0
 examples/test/qlib/WebSocketClient/WebSocketFrameHeaderLimit.qtest	1.0	1.0	-	1.0	1.0	1.0	-	1.0	1.0	0.0
