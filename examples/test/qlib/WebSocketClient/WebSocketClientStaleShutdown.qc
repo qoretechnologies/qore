@@ -3,9 +3,10 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The cases of the WebSocketClientStaleShutdown-<n>.qtest tests (see addPartCase()), so that each part fits the time
-# limit of a test also when the loopback interface is slow: parts 1, 2 and 3 run the cases of HTTP/1.1, HTTP/2 and
-# HTTP/3, part 4 the other cases; part 5 runs the HTTP/1.1 and HTTP/2 connect, reconnect and teardown cases again with
-# connects that race two address families
+# limit of a test also when the loopback interface is slow (on a loaded macOS host each TLS connect and close can take
+# seconds, the lossy-loopback effect of qore#7059): part 1 runs the cases of HTTP/1.1, parts 2 to 5 those of HTTP/2 and
+# parts 6 to 9 those of HTTP/3 (about 13 cases each, in their order), part 10 the other cases; part 11 runs the
+# HTTP/1.1 and HTTP/2 connect, reconnect and teardown cases again with connects that race two address families
 # (qore#7054): the clients connect to a name that resolves to ::1, then 127.0.0.1, and the IPv6 address never answers,
 # as every connect to "localhost" does on macOS (see examples/test/HappyEyeballsRace.qm).
 
@@ -1009,20 +1010,24 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
 
         #! the part of the cases that this test runs (see addPartCase())
         int part;
-        #! the host of the clients' URLs: "localhost", or in part 5 a name with both address families
+        #! the number of cases added so far per protocol (see addProtoCase())
+        hash<string, int> proto_case_count = {"h1": 0, "h2": 0, "h3": 0};
+        #! the index within its protocol of the first case of each of the four parts of HTTP/2 and of HTTP/3
+        const ProtoPartFirstCase = (0, 14, 28, 41);
+        #! the host of the clients' URLs: "localhost", or in part 11 a name with both address families
         string host = "localhost";
-        #! part 5: the name, the silent IPv6 ports and the attempt counters of the race
+        #! part 11: the name, the silent IPv6 ports and the attempt counters of the race
         *HappyEyeballsRace race;
-        #! part 5: the reason that the race cannot be made here, if any (the cases skip)
+        #! part 11: the reason that the race cannot be made here, if any (the cases skip)
         *string race_skip;
-        #! part 5: the reason that the race does not hold on this platform, if any (the cases fail)
+        #! part 11: the reason that the race does not hold on this platform, if any (the cases fail)
         *string race_error;
-        #! part 5: the attempt counters of each race case
+        #! part 11: the attempt counters of each race case
         hash<string, hash<auto>> race_counts();
-        #! part 5: the number of race cases
+        #! part 11: the number of race cases
         int race_case_count;
 
-        #! the cases of parts 1 and 2 that part 5 runs again with connects that race (the connect, reconnect and teardown
+        #! the cases of HTTP/1.1 and HTTP/2 that part 11 runs again with connects that race (the connect, reconnect and teardown
         #! paths of HTTP/1.1 and HTTP/2 that hung on macOS, where every connect to "localhost" races)
         const RaceCases = {
             "stale teardown after the next connect": True,
@@ -1121,116 +1126,116 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             addProtoCase(proto + ": connection ID in nested closing callbacks", \nestedClosingEventCidTest(), proto);
             addProtoCase(proto + ": pong and error events carry the connection ID", \pongErrorCidTest(), proto);
         }
-        addPartCase(4, "Discord HELLO handled in the connect report", \discordHelloTest());
-        addPartCase(4, "connect observer on the delivery task waits for a reply", \observerOnDeliveryTaskTest());
-        addPartCase(4, "start failing after the connection was reported open", \startFailsAfterOpenTest());
-        addPartCase(4, "replaced connection reported closed before a connection that failed to start",
+        addPartCase(10, "Discord HELLO handled in the connect report", \discordHelloTest());
+        addPartCase(10, "connect observer on the delivery task waits for a reply", \observerOnDeliveryTaskTest());
+        addPartCase(10, "start failing after the connection was reported open", \startFailsAfterOpenTest());
+        addPartCase(10, "replaced connection reported closed before a connection that failed to start",
             \replacedClosedBeforeUnstartedTest());
-        addPartCase(4, "Discord: concurrent stops of a heartbeat leave the new connection's heartbeat",
+        addPartCase(10, "Discord: concurrent stops of a heartbeat leave the new connection's heartbeat",
             \discordHeartbeatStopRaceTest());
-        addPartCase(4, "Discord: a superseded reconnect keeps the HELLO watchdog of the new connection",
+        addPartCase(10, "Discord: a superseded reconnect keeps the HELLO watchdog of the new connection",
             \discordWatchdogSupersededReconnectTest());
-        addPartCase(4, "Discord: a connect that fails keeps the HELLO watchdog of the connection",
+        addPartCase(10, "Discord: a connect that fails keeps the HELLO watchdog of the connection",
             \discordWatchdogFailedConnectTest());
-        addPartCase(4, "Discord: an older connection's close during a handshake keeps the new HELLO watchdog",
+        addPartCase(10, "Discord: an older connection's close during a handshake keeps the new HELLO watchdog",
             \discordWatchdogCloseDuringHandshakeTest());
-        addPartCase(4, "a connect failing once its connection was published leaves no connection",
+        addPartCase(10, "a connect failing once its connection was published leaves no connection",
             \publishFailsTest());
-        addPartCase(4, "a poll connect failing once its connection was published leaves no connection",
+        addPartCase(10, "a poll connect failing once its connection was published leaves no connection",
             \pollPublishFailsTest());
-        addPartCase(4, "Discord: a HELLO watchdog that cannot be armed does not fail the connect",
+        addPartCase(10, "Discord: a HELLO watchdog that cannot be armed does not fail the connect",
             \discordArmFailsTest());
-        addPartCase(4, "Discord: a connect that publishes and fails cancels its HELLO watchdog",
+        addPartCase(10, "Discord: a connect that publishes and fails cancels its HELLO watchdog",
             \discordPublishedConnectFailsTest());
-        addPartCase(4, "Discord: a forced reconnect does not replace a newer connection",
+        addPartCase(10, "Discord: a forced reconnect does not replace a newer connection",
             \discordForcedReconnectNewerConnectionTest());
-        addPartCase(4, "Discord: a forced reconnect does not reopen a disconnected client",
+        addPartCase(10, "Discord: a forced reconnect does not reopen a disconnected client",
             \discordForcedReconnectAfterDisconnectTest());
-        addPartCase(4, "Discord: a HELLO watchdog timer of an earlier generation does nothing",
+        addPartCase(10, "Discord: a HELLO watchdog timer of an earlier generation does nothing",
             \discordStaleHelloFireTest());
-        addPartCase(4, "Discord: a RESUME watchdog timer of an earlier generation does nothing",
+        addPartCase(10, "Discord: a RESUME watchdog timer of an earlier generation does nothing",
             \discordStaleResumeFireTest());
-        addPartCase(4, "Discord: a RESUME watchdog is canceled only for its connection", \discordResumeKeyedTest());
-        addPartCase(4, "Discord: a heartbeat whose zombie reconnect is not made is cleared",
+        addPartCase(10, "Discord: a RESUME watchdog is canceled only for its connection", \discordResumeKeyedTest());
+        addPartCase(10, "Discord: a heartbeat whose zombie reconnect is not made is cleared",
             \discordZombieHandoffFailsTest());
-        addPartCase(4, "Discord: EVENT_WS_CLOSED and the data provider's connection events", \discordClosedEventTest());
-        addPartCase(4, "Discord: a gateway data provider going out of scope is destroyed and stops observing",
+        addPartCase(10, "Discord: EVENT_WS_CLOSED and the data provider's connection events", \discordClosedEventTest());
+        addPartCase(10, "Discord: a gateway data provider going out of scope is destroyed and stops observing",
             \discordProviderScopeTest());
-        addPartCase(4, "Discord: a deleted gateway data provider stops observing", \discordProviderDeleteTest());
-        addPartCase(4, "Discord: two gateway data providers on one client", \discordTwoProvidersTest());
-        addPartCase(4, "Discord: the destructor waits for a forced reconnect", \discordDestructorWaitsReconnectTest());
-        addPartCase(4, "Discord: the last reference released on the heartbeat thread",
+        addPartCase(10, "Discord: a deleted gateway data provider stops observing", \discordProviderDeleteTest());
+        addPartCase(10, "Discord: two gateway data providers on one client", \discordTwoProvidersTest());
+        addPartCase(10, "Discord: the destructor waits for a forced reconnect", \discordDestructorWaitsReconnectTest());
+        addPartCase(10, "Discord: the last reference released on the heartbeat thread",
             \discordLastRefOnHeartbeatThreadTest());
-        addPartCase(4, "Discord: dropping the last reference to a connected client destroys it",
+        addPartCase(10, "Discord: dropping the last reference to a connected client destroys it",
             \discordDropConnectedClientTest());
-        addPartCase(4, "Discord: the destructor on a cancelled thread stops the heartbeat thread",
+        addPartCase(10, "Discord: the destructor on a cancelled thread stops the heartbeat thread",
             \discordDestructorOnCancelledThreadTest());
-        addPartCase(4, "Discord: EVENT_WS_CLOSED is raised when a closing step fails", \discordClosedOnStepErrorTest());
-        addPartCase(4, "Discord: a failed handoff on the heartbeat thread does not wait for itself",
+        addPartCase(10, "Discord: EVENT_WS_CLOSED is raised when a closing step fails", \discordClosedOnStepErrorTest());
+        addPartCase(10, "Discord: a failed handoff on the heartbeat thread does not wait for itself",
             \discordHandoffOnHeartbeatThreadTest());
-        addPartCase(4, "Discord: a heartbeat started with start_thread does not keep the client alive",
+        addPartCase(10, "Discord: a heartbeat started with start_thread does not keep the client alive",
             \discordStartThreadHeartbeatDropTest());
-        addPartCase(4, "Discord: the destructor on the heartbeat thread and a forced reconnect do not wait for each "
+        addPartCase(10, "Discord: the destructor on the heartbeat thread and a forced reconnect do not wait for each "
             "other", \discordDestructorOnHeartbeatWithReconnectTest());
-        addPartCase(4, "Discord: the destructor on the heartbeat thread and a forced reconnect do not wait for each "
+        addPartCase(10, "Discord: the destructor on the heartbeat thread and a forced reconnect do not wait for each "
             "other, with the heartbeat's first beat before its start returns",
             \discordDestructorOnHeartbeatWithReconnectTest(), True);
-        addPartCase(4, "Discord: a failing closing step does not skip the heartbeat stop", \discordClosingStepsGuardedTest());
-        addPartCase(4, "library thread accounting", \libraryThreadAccountingTest());
-        addPartCase(4, "no library thread is started once the destructor runs", \noLibraryThreadOnDestroyTest());
-        addPartCase(4, "a cancelled thread of the client is not waited for", \cancelledLibraryThreadTest());
-        addPartCase(4, "a cancelled thread whose code the hook deferred is not waited for", \cancelledDeferredThreadTest());
-        addPartCase(4, "Discord: a cancelled heartbeat thread is not waited for", \cancelledHeartbeatThreadTest());
-        addPartCase(4, "Discord: a heartbeat wait of less than a millisecond does not wait for a wakeup",
+        addPartCase(10, "Discord: a failing closing step does not skip the heartbeat stop", \discordClosingStepsGuardedTest());
+        addPartCase(10, "library thread accounting", \libraryThreadAccountingTest());
+        addPartCase(10, "no library thread is started once the destructor runs", \noLibraryThreadOnDestroyTest());
+        addPartCase(10, "a cancelled thread of the client is not waited for", \cancelledLibraryThreadTest());
+        addPartCase(10, "a cancelled thread whose code the hook deferred is not waited for", \cancelledDeferredThreadTest());
+        addPartCase(10, "Discord: a cancelled heartbeat thread is not waited for", \cancelledHeartbeatThreadTest());
+        addPartCase(10, "Discord: a heartbeat wait of less than a millisecond does not wait for a wakeup",
             \heartbeatShortSleepTest());
-        addPartCase(4, "the handoff of an action is decided once", \actionHandoffDecisionTest());
-        addPartCase(4, "a cancelled connectAsync() worker does not keep the action", \cancelledConnectAsyncWorkerTest());
-        addPartCase(4, "a cancelled connectAsync() caller and its cancelled worker do not keep the action",
+        addPartCase(10, "the handoff of an action is decided once", \actionHandoffDecisionTest());
+        addPartCase(10, "a cancelled connectAsync() worker does not keep the action", \cancelledConnectAsyncWorkerTest());
+        addPartCase(10, "a cancelled connectAsync() caller and its cancelled worker do not keep the action",
             \cancelledConnectAsyncCallerAndWorkerTest());
-        addPartCase(4, "an action released while its waiter checked and did not wait yet is not missed",
+        addPartCase(10, "an action released while its waiter checked and did not wait yet is not missed",
             \orphanedActionWakeupTest(), "wait");
-        addPartCase(4, "an action released while its waiter checked and did not register yet is not missed",
+        addPartCase(10, "an action released while its waiter checked and did not register yet is not missed",
             \orphanedActionWakeupTest(), "register");
-        addPartCase(4, "Discord: a destructor on another thread waits for a heartbeat thread reconnecting itself",
+        addPartCase(10, "Discord: a destructor on another thread waits for a heartbeat thread reconnecting itself",
             \discordDeleteDuringInlineReconnectTest());
-        addPartCase(4, "Discord: a destructor on another thread waits for a heartbeat thread that stopped its own record",
+        addPartCase(10, "Discord: a destructor on another thread waits for a heartbeat thread that stopped its own record",
             \discordDeleteAfterInlineStopTest());
-        addPartCase(4, "Discord: the destructor does not wait for a forced reconnect whose code the hook dropped",
+        addPartCase(10, "Discord: the destructor does not wait for a forced reconnect whose code the hook dropped",
             \discordDroppedStartTest());
-        addPartCase(4, "Discord: the destructor on the heartbeat thread does not wait for a forced reconnect whose code "
+        addPartCase(10, "Discord: the destructor on the heartbeat thread does not wait for a forced reconnect whose code "
             "was released unrun", \discordDestructorOnHeartbeatDroppedReconnectTest());
-        addPartCase(4, "an action wait ends when the client is destroyed", \actionWaitEndsOnDestroyTest());
-        addPartCase(4, "an action wait ended by the destructor gets WEBSOCKET-ERROR when the destructor is first",
+        addPartCase(10, "an action wait ends when the client is destroyed", \actionWaitEndsOnDestroyTest());
+        addPartCase(10, "an action wait ended by the destructor gets WEBSOCKET-ERROR when the destructor is first",
             \actionWaitDestructorFirstTest());
-        addPartCase(4, "the destructor in a call that waited for the action does not wait for itself",
+        addPartCase(10, "the destructor in a call that waited for the action does not wait for itself",
             \destructorInWaitedCallTest());
-        addPartCase(4, "a waiter cancelled after the action was released to it wakes the next waiter",
+        addPartCase(10, "a waiter cancelled after the action was released to it wakes the next waiter",
             \cancelledActionWaiterPassesWakeupTest());
-        addPartCase(4, "the waiter registry completes its bookkeeping on a cancelled thread",
+        addPartCase(10, "the waiter registry completes its bookkeeping on a cancelled thread",
             \actionWaitersOnCancelledThreadTest());
-        addPartCase(4, "an explicit disconnect cancelled in its subclass step releases its action",
+        addPartCase(10, "an explicit disconnect cancelled in its subclass step releases its action",
             \cancelledExplicitDisconnectTest());
-        addPartCase(4, "connections taken by a thread cancelled while it reports them closed are all released",
+        addPartCase(10, "connections taken by a thread cancelled while it reports them closed are all released",
             \cancelledReleaseAndNotifyTest());
-        addPartCase(4, "a handshake in progress is canceled when the client is destroyed",
+        addPartCase(10, "a handshake in progress is canceled when the client is destroyed",
             \handshakeCanceledOnDestroyTest());
         foreach string proto in ("h2", "h3") {
             addProtoCase(proto + ": raw callback during the initial drain", \rawCallbackInitialDrainTest(), proto);
             addProtoCase(proto + ": raw callback exception during the initial drain",
                 \rawCallbackInitialDrainErrorTest(), proto);
         }
-        addPartCase(4, "HTTP/1.1 connection whose HttpClientIo operation ended", \endedHttpClientIoOperationTest());
-        addPartCase(4, "HTTP/1.1 connection whose HttpClientIo operation completes after the upgrade",
+        addPartCase(10, "HTTP/1.1 connection whose HttpClientIo operation ended", \endedHttpClientIoOperationTest());
+        addPartCase(10, "HTTP/1.1 connection whose HttpClientIo operation completes after the upgrade",
             \completedHttpClientIoOperationTest());
-        addPartCase(4, "disconnect from the raw frame callback", \rawCallbackDisconnectTest());
-        addPartCase(4, "startPollConnect lifecycle", \startPollConnectTest());
-        addPartCase(4, "startPollConnect closed before its event loop", \startPollConnectClosedTest());
-        addPartCase(4, "startEventLoop without a connection", \startEventLoopFailureTest());
-        addPartCase(4, "connectAsync lifecycle", \connectAsyncTest());
-        addPartCase(4, "failed connectAsync", \connectAsyncFailureTest());
-        addPartCase(4, "connectAsync followed by disconnect", \connectAsyncOrderTest());
-        addPartCase(4, "action timeout rules", \actionTimeoutRulesTest());
-        addPartCase(4, "disconnect timing out keeps automatic reconnects", \disconnectTimeoutKeepsReconnectTest());
+        addPartCase(10, "disconnect from the raw frame callback", \rawCallbackDisconnectTest());
+        addPartCase(10, "startPollConnect lifecycle", \startPollConnectTest());
+        addPartCase(10, "startPollConnect closed before its event loop", \startPollConnectClosedTest());
+        addPartCase(10, "startEventLoop without a connection", \startEventLoopFailureTest());
+        addPartCase(10, "connectAsync lifecycle", \connectAsyncTest());
+        addPartCase(10, "failed connectAsync", \connectAsyncFailureTest());
+        addPartCase(10, "connectAsync followed by disconnect", \connectAsyncOrderTest());
+        addPartCase(10, "action timeout rules", \actionTimeoutRulesTest());
+        addPartCase(10, "disconnect timing out keeps automatic reconnects", \disconnectTimeoutKeepsReconnectTest());
 
         logger = new Logger("test", LoggerLevel::getLevelInfo());
         if (m_options.verbose > 2) {
@@ -1238,7 +1243,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         }
         server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
         server.setDefaultHandler("ws-handler", new LifecycleWsHandler());
-        if (part == 5) {
+        if (part == 11) {
             startRaceListeners();
         } else {
             ports.h1 = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
@@ -1264,19 +1269,19 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             }
         }
 
-        addPartCase(4, "Discord: a heartbeat that reconnects on its own thread is not detached",
+        addPartCase(10, "Discord: a heartbeat that reconnects on its own thread is not detached",
             \discordInlineReconnectNotDetachedTest());
-        addPartCase(4, "a canceled HTTP/2 WebSocket handshake does not fall back to HTTP/1.1",
+        addPartCase(10, "a canceled HTTP/2 WebSocket handshake does not fall back to HTTP/1.1",
             \destroyDuringTunnelHandshakeTest());
         foreach string hv in (("auto", "1.1", "2.0")) {
-            addPartCase(4, sprintf("the destructor ends a connect in its TLS handshake (HTTP version %s)", hv),
+            addPartCase(10, sprintf("the destructor ends a connect in its TLS handshake (HTTP version %s)", hv),
                 \destroyDuringTlsHandshakeTest(), hv);
         }
-        addPartCase(4, "the destructor ends a connect in its QUIC handshake (HTTP/3)", \destroyDuringQuicHandshakeTest());
+        addPartCase(10, "the destructor ends a connect in its QUIC handshake (HTTP/3)", \destroyDuringQuicHandshakeTest());
         # last: an exception that no thread of the tests handled fails the run
-        addPartCase(4, "no unhandled exception in a thread of the tests", \noUnhandledThreadExceptionsTest());
-        # part 5: the connects of the cases raced the two address families
-        addPartCase(5, "every connect raced the two address families", \raceRanTest());
+        addPartCase(10, "no unhandled exception in a thread of the tests", \noUnhandledThreadExceptionsTest());
+        # part 11: the connects of the cases raced the two address families
+        addPartCase(11, "every connect raced the two address families", \raceRanTest());
         set_return_value(main());
 
         server.stop();
@@ -1294,22 +1299,53 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         }
     }
 
-    #! Adds a case of a protocol to the part of its protocol, and an HTTP/1.1 or HTTP/2 case of RaceCases to part 5
-    #! as well
+    #! Adds a case of a protocol to its part, and an HTTP/1.1 or HTTP/2 case of RaceCases to part 11 as well
+    /** The HTTP/1.1 cases are in part 1; the HTTP/2 and HTTP/3 cases are in four parts each (2 to 5 and 6 to 9), in
+        their order: ProtoPartFirstCase gives the index of the first case of each part within its protocol
+    */
     private addProtoCase(string name, code call, *softlist<auto> args) {
         (*string proto, *string case_name) = (name =~ x/^(h[123]): (.*)$/);
+        int index = proto_case_count{proto}++;
+        int case_part;
         switch (proto) {
-            case "h1": addPartCase(1, name, call, args); break;
-            case "h2": addPartCase(2, name, call, args); break;
-            default: addPartCase(3, name, call, args); break;
+            case "h1": case_part = 1; break;
+            case "h2": case_part = 2 + protoChunk(index); break;
+            default: case_part = 6 + protoChunk(index); break;
         }
+        addNumberedPartCase(case_part, name, call, args);
         if ((proto == "h1" || proto == "h2") && RaceCases{case_name}) {
-            addPartCase(5, name, \raceCase(), (name, call, args));
+            addPartCase(11, name, \raceCase(), (name, call, args));
             ++race_case_count;
         }
     }
 
-    #! Part 5: runs a case and checks that each of its connects raced the two address families
+    #! Returns the chunk (0 to 3) of the case with the given index within its protocol (see ProtoPartFirstCase)
+    private static int protoChunk(int index) {
+        int chunk = 0;
+        foreach int first in (ProtoPartFirstCase) {
+            if (index >= first) {
+                chunk = $#;
+            }
+        }
+        return chunk;
+    }
+
+    #! Adds a case to the given protocol part (see addPartCase())
+    private addNumberedPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        switch (case_part) {
+            case 1: addPartCase(1, name, call, args); break;
+            case 2: addPartCase(2, name, call, args); break;
+            case 3: addPartCase(3, name, call, args); break;
+            case 4: addPartCase(4, name, call, args); break;
+            case 5: addPartCase(5, name, call, args); break;
+            case 6: addPartCase(6, name, call, args); break;
+            case 7: addPartCase(7, name, call, args); break;
+            case 8: addPartCase(8, name, call, args); break;
+            case 9: addPartCase(9, name, call, args); break;
+        }
+    }
+
+    #! Part 11: runs a case and checks that each of its connects raced the two address families
     /** The counters are reset before the case; the case's clients have ended when it returns, so the counters are
         those of its own connects.  Each IPv4 attempt must have started while the IPv6 attempt was in progress, each
         IPv6 attempt must have been given up in progress, none may have won, and each connect has an IPv4 attempt: no
@@ -1336,7 +1372,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         assertEq(0, c.lost_in_progress.inet + c.started_while_racing.inet6, "no IPv6 attempt won");
     }
 
-    #! Part 5: listens on 127.0.0.1 on ports that never answer on ::1, and connects to a name with both addresses
+    #! Part 11: listens on 127.0.0.1 on ports that never answer on ::1, and connects to a name with both addresses
     /** Where the race cannot be made (a release build, no IPv6 loopback address, a platform without a silent-port
         mechanism), @ref race_skip says why, and the cases skip.  On Linux and macOS, one race to the HTTP/1.1 listener
         must be won by IPv4 after racing (HappyEyeballsRace::checkRace()); if not, or if no free port is found,
@@ -1376,7 +1412,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         race.resetCounters();
     }
 
-    #! Part 5: starts a listener on 127.0.0.1 on a port that is silent on ::1; returns its port
+    #! Part 11: starts a listener on 127.0.0.1 on a port that is silent on ::1; returns its port
     private *int raceListener(*hash<auto> opts) {
         for (int i = 0; i < 5; ++i) {
             *int port = race.makeSilentPort("::1");
@@ -1395,7 +1431,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         return NOTHING;
     }
 
-    #! Part 5: the cases made connects, and every connect raced (each case checks its own connects; see raceCase())
+    #! Part 11: the cases made connects, and every connect raced (each case checks its own connects; see raceCase())
     raceRanTest() {
         if (race_skip) {
             testSkip(race_skip);
@@ -1431,9 +1467,9 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         } else {
             o += {
                 "url": "wss://" + host + ":" + ports{proto},
-                # part 5: the HTTP/2 cases connect with HTTP/2 only, so that only the TCP attempts race (nothing
+                # part 11: the HTTP/2 cases connect with HTTP/2 only, so that only the TCP attempts race (nothing
                 # listens on UDP there)
-                "http_version": part == 5 && proto == "h2" ? "2.0" : "auto",
+                "http_version": part == 11 && proto == "h2" ? "2.0" : "auto",
                 "ssl_verify_cert": False,
             };
         }
