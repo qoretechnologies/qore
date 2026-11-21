@@ -1013,8 +1013,10 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         string host = "localhost";
         #! part 5: the name, the silent IPv6 ports and the attempt counters of the race
         *HappyEyeballsRace race;
-        #! part 5: the reason that the race cannot be made here, if any
+        #! part 5: the reason that the race cannot be made here, if any (the cases skip)
         *string race_skip;
+        #! part 5: the reason that the race does not hold on this platform, if any (the cases fail)
+        *string race_error;
         #! part 5: the attempt counters of each race case
         hash<string, hash<auto>> race_counts();
         #! part 5: the number of race cases
@@ -1317,6 +1319,9 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         if (race_skip) {
             testSkip(race_skip);
         }
+        if (race_error) {
+            fail(race_error);
+        }
         race.resetCounters();
         call_function_args(call, args);
         hash<auto> c = race.getCounters();
@@ -1332,7 +1337,10 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     }
 
     #! Part 5: listens on 127.0.0.1 on ports that never answer on ::1, and connects to a name with both addresses
-    /** Where the race cannot be made, @ref race_skip says why, and the cases skip
+    /** Where the race cannot be made (a release build, no IPv6 loopback address, a platform without a silent-port
+        mechanism), @ref race_skip says why, and the cases skip.  On Linux and macOS, one race to the HTTP/1.1 listener
+        must be won by IPv4 after racing (HappyEyeballsRace::checkRace()); if not, or if no free port is found,
+        @ref race_error says why, and every race case fails.
     */
     private startRaceListeners() {
         race_skip = HappyEyeballsRace::skipReason();
@@ -1343,6 +1351,10 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         host = HappyEyeballsRace::Host;
         *int h1 = raceListener();
         if (!h1) {
+            return;
+        }
+        race_error = race.checkRace(h1);
+        if (race_error) {
             return;
         }
         ports.h1 = h1;
@@ -1369,9 +1381,8 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         for (int i = 0; i < 5; ++i) {
             *int port = race.makeSilentPort("::1");
             if (!port) {
-                race_skip = "no silent IPv6 port can be made here: the IPv6 loopback address answers every "
-                    "connection request";
-                return NOTHING;
+                # the port is used on ::1: another one is tried
+                continue;
             }
             try {
                 return server.addListener(cast<hash<HttpListenerOptionInfo>>({"node": "127.0.0.1", "service": port}
@@ -1380,7 +1391,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
                 # the port is used on 127.0.0.1: another one is tried
             }
         }
-        race_skip = "no port that is silent on ::1 is free on 127.0.0.1";
+        race_error = "no port that is free on ::1 and 127.0.0.1 was found in 5 tries";
         return NOTHING;
     }
 
@@ -1388,6 +1399,9 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     raceRanTest() {
         if (race_skip) {
             testSkip(race_skip);
+        }
+        if (race_error) {
+            fail(race_error);
         }
         int connects;
         foreach hash<auto> i in (race_counts.pairIterator()) {
@@ -1417,7 +1431,9 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         } else {
             o += {
                 "url": "wss://" + host + ":" + ports{proto},
-                "http_version": "auto",
+                # part 5: the HTTP/2 cases connect with HTTP/2 only, so that only the TCP attempts race (nothing
+                # listens on UDP there)
+                "http_version": part == 5 && proto == "h2" ? "2.0" : "auto",
                 "ssl_verify_cert": False,
             };
         }

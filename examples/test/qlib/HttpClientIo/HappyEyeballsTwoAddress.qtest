@@ -79,22 +79,27 @@ public class HappyEyeballsTwoAddressTest inherits QUnit::Test {
         return tmp_location();
     }
 
-    #! starts a server on 127.0.0.1 on a port that is silent on ::1; returns its port
+    #! starts a server on 127.0.0.1 on a port that is silent on ::1, and checks one race to it; returns its port
+    /** On Linux and macOS a race that is not won by IPv4 after racing fails the test (see
+        HappyEyeballsRace::checkRace())
+    */
     private int startRaceServer(HappyEyeballsRace race, HttpServer server) {
         for (int i = 0; i < PortTries; ++i) {
             *int port = race.makeSilentPort("::1");
             if (!port) {
-                testSkip("no silent IPv6 port can be made here: the IPv6 loopback address answers every connection "
-                    "request");
+                # the port is used on ::1: another one is tried
+                continue;
             }
             try {
                 server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": port});
-                return port;
             } catch (hash<ExceptionInfo> ex) {
                 # the port is used on 127.0.0.1: another one is tried
+                continue;
             }
+            assertEq(NOTHING, race.checkRace(port), "one race to the server is won by IPv4 after racing");
+            return port;
         }
-        testSkip(sprintf("no port that is silent on ::1 is free on 127.0.0.1 after %d tries", PortTries));
+        fail(sprintf("no port that is free on ::1 and 127.0.0.1 was found in %d tries", PortTries));
     }
 
     raceTest() {
@@ -132,19 +137,17 @@ public class HappyEyeballsTwoAddressTest inherits QUnit::Test {
         HappyEyeballsRace race(tmpDir());
         on_exit race.close();
         # both families are silent: both attempts stay in progress
+        # whether the ports really do not answer is shown by the connect events and the attempt counters asserted
+        # below: the connect must still be in progress, with both attempts started, when the socket is closed
         *int port;
         for (int i = 0; i < PortTries && !port; ++i) {
             *int p6 = race.makeSilentPort("::1");
-            if (!p6) {
-                testSkip("no silent IPv6 port can be made here: the IPv6 loopback address answers every connection "
-                    "request");
-            }
-            if (race.makeSilentPort("127.0.0.1", p6)) {
+            if (p6 && race.makeSilentPort("127.0.0.1", p6)) {
                 port = p6;
             }
         }
         if (!port) {
-            testSkip(sprintf("no port is silent on both loopback addresses after %d tries", PortTries));
+            fail(sprintf("no port that is free on ::1 and 127.0.0.1 was found in %d tries", PortTries));
         }
 
         race.resetCounters();
