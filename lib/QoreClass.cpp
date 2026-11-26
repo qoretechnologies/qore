@@ -7916,7 +7916,9 @@ extern "C" DLLEXPORT int qore_dbg_copy_and_resolve_classes(const QoreClass* cons
         nsp->classList.add(nc);
         copies.emplace_back(classes[i], nc);
     }
-    nsp->classList.resolveCopy();
+    if (nsp->classList.resolveCopy(xsink)) {
+        return -1;
+    }
     if (check) {
         for (auto& i : copies) {
             check(i.first, i.second, arg);
@@ -12533,10 +12535,50 @@ const qore_class_private* qore_class_private_get_new_copy(const qore_class_priva
     return qore_class_private::get(*qc->new_copy);
 }
 
+int qore_class_private::checkResolveCopy(ExceptionSink* xsink) const {
+    // this class and the copies of its base classes, which resolveCopy() resolves with it
+    std::vector<const qore_class_private*> work = {this};
+    std::unordered_set<const qore_class_private*> seen = {this};
+    while (!work.empty()) {
+        const qore_class_private* qc = work.back();
+        work.pop_back();
+        if (qc->resolve_copy_done) {
+            continue;
+        }
+        if (!qc->ancestryFinal()) {
+            xsink->raiseException("CLASS-COPY-ERROR", "cannot resolve the copy of class '%s': it was copied while the "
+                "ancestry of the class or of a parent class in its hierarchy was not complete, so the copy would not "
+                "get the ancestors that the class gets afterwards; copy it again once its ancestry is complete",
+                qc->name.c_str());
+            return -1;
+        }
+        if (!qc->scl) {
+            continue;
+        }
+        for (BCNode* n : *qc->scl) {
+            if (!n->sclass) {
+                continue;
+            }
+            const QoreClass* bc = n->sclass->priv->new_copy;
+            if (!bc) {
+                xsink->raiseException("CLASS-COPY-ERROR", "cannot resolve the copy of class '%s': its base class "
+                    "'%s' has not been copied", qc->name.c_str(), n->sclass->getName());
+                return -1;
+            }
+            if (seen.insert(bc->priv).second) {
+                work.push_back(bc->priv);
+            }
+        }
+    }
+    return 0;
+}
+
 void qore_class_private::resolveCopy() {
     if (resolve_copy_done)
         return;
 
+    // the caller checked the copy with checkResolveCopy() (qore#7704)
+    assert(ancestryFinal());
     resolve_copy_done = true;
 
     // resolve inheritance lists in methods
@@ -12553,13 +12595,11 @@ void qore_class_private::resolveCopy() {
             assert((*i).sclass->priv->new_copy);
             (*i).sclass->priv->new_copy->priv->resolveCopy();
         }
+        // the ancestry of the class is final: it is registered with no parent class, so no other thread completing an
+        // ancestry reads its base classes or its list of ancestors (qore#7704)
+        assert(!ancestry_linked.load(std::memory_order_acquire));
         std::vector<QoreClass*> released;
-        {
-            // the base classes and the list of ancestors can be read by another thread completing an ancestry; the
-            // lock is held only while they are changed: the classes replaced are released without it
-            std::unique_lock<std::mutex> al = lockAncestryIfLinked(*this);
-            scl->resolveCopy(released);
-        }
+        scl->resolveCopy(released);
         for (QoreClass* c : released) {
             qore_class_private::derefClass(*c, false, false, false);
         }

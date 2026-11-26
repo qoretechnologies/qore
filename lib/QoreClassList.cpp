@@ -183,10 +183,17 @@ int QoreClassList::importSystemClasses(const QoreClassList& source, qore_ns_priv
     return cnt;
 }
 
-void QoreClassList::resolveCopy() {
+int QoreClassList::resolveCopy(ExceptionSink* xsink) {
+    // all copies are checked before any is resolved (qore#7704)
+    for (auto& i : hm) {
+        if (qore_class_private::get(*i.second.cls)->checkResolveCopy(xsink)) {
+            return -1;
+        }
+    }
     for (auto& i : hm) {
         qore_class_private::resolveCopy(*(i.second.cls));
     }
+    return 0;
 }
 
 int QoreClassList::parseInit() {

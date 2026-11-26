@@ -132,7 +132,13 @@ public:
     DLLLOCAL int add(QoreClass* ot);
     DLLLOCAL QoreClass* find(const char* name);
     DLLLOCAL const QoreClass* find(const char* name) const;
-    DLLLOCAL void resolveCopy();
+    //! resolves the copies of the classes of a copied namespace (qore_class_private::resolveCopy())
+    /** Nothing is resolved if a copy cannot be (qore_class_private::checkResolveCopy(): a class copied while a parent
+        class in its hierarchy was still getting base classes; qore#7704)
+
+        @return 0 if the copies were resolved, -1 if \c CLASS-COPY-ERROR was raised
+    */
+    DLLLOCAL int resolveCopy(ExceptionSink* xsink);
     DLLLOCAL void parseResolveHierarchy();
     DLLLOCAL void parseResolveClassMembers();
     DLLLOCAL int parseInit();
