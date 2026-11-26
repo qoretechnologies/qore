@@ -3172,8 +3172,10 @@ public:
             has_internal_inheritance(old.has_internal_inheritance) {
         assert(old.valid);
         reserve(old.size());
-        for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i)
+        for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
+            QORE_CLASS_COPY_FAULT_POINT();
             push_back(new BCNode(*(*i)));
+        }
     }
 
     DLLLOCAL ~BCList() {
@@ -7744,6 +7746,11 @@ public:
     //! returns the declaration sequence number of the method
     DLLLOCAL static uint64_t getDeclSeq(const QoreMethod& m) {
         return m.priv->decl_seq;
+    }
+
+    //! returns the function of the method
+    DLLLOCAL static const MethodFunctionBase* getMethodFunction(const QoreMethod& m) {
+        return m.priv->func;
     }
 
     DLLLOCAL ~qore_method_private() {

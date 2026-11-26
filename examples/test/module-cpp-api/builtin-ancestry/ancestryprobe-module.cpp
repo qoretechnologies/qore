@@ -34,6 +34,13 @@
     - <tt>AncestryProbe::gapProgram(code cb)</tt>: the classes are created in a namespace of the calling Program;
       \c cb is called in the gap with the path of \c B (to import \c B into another Program and to parse a subclass
       of it there); <tt>AncestryProbe::checkObject(object o)</tt> checks an object of such a class afterwards
+    - <tt>AncestryProbe::copyFault(Program target, Program source, string path, *string new_name, bool inject,
+      int step)</tt>: imports a class with a fault (std::bad_alloc) at the numbered point \a step of its copy, with the
+      libqore debug function \c qore_dbg_class_copy_fault(), which returns the state of the source class before and
+      after the import (qore#7708)
+    - <tt>AncestryProbe::copyFaultGap(Program target, int step)</tt>: as copyFault(), for a builtin class with managed
+      user data, a system constructor, methods, a member and a static variable, imported while its parent class is
+      still getting base classes
 
     Qore Programming Language
 
@@ -1001,6 +1008,140 @@ QoreValue f_check_object(const QoreListNode* args, RuntimeConfig&, ExceptionSink
     }
     return rv.release();
 }
+
+typedef QoreHashNode* (*copy_fault_t)(QoreProgram*, QoreProgram*, const char*, const char*, bool, int,
+    ExceptionSink*);
+
+//! returns the libqore function that imports a class with a fault of its copy (debug builds only), or nullptr
+copy_fault_t get_copy_fault() {
+    return reinterpret_cast<copy_fault_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_copy_fault"));
+}
+
+//! the number of the managed user data objects of copyFaultGap() that exist
+std::atomic<int64> user_data_live{0};
+
+//! the managed user data of the class copied by copyFaultGap(): each copy is a new object, freed by doDeref()
+class CountedUserData : public AbstractQoreClassUserData {
+public:
+    CountedUserData() {
+        ++user_data_live;
+    }
+
+    ~CountedUserData() override {
+        --user_data_live;
+    }
+
+    AbstractQoreClassUserData* copy() const override {
+        return new CountedUserData;
+    }
+
+    void doDeref() override {
+        delete this;
+    }
+};
+
+void copy_system_constructor(QoreObject*, int, va_list) {
+}
+
+QoreValue copy_method(QoreObject*, AbstractPrivateData*, const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    return QoreValue(1);
+}
+
+QoreValue copy_static_method(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    return QoreValue(2);
+}
+
+//! returns the Program of a Program object, referenced
+QoreProgram* get_program(QoreObject* obj, ExceptionSink* xsink) {
+    return static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink));
+}
+
+//! AncestryProbe::copyFault(Program target, Program source, string path, *string new_name, bool inject, int step):
+//! imports the class \a path of \a source into \a target with the fault point \a step of the copy armed (qore#7708);
+//! returns the hash of qore_dbg_class_copy_fault(), or nothing in a release build
+QoreValue f_copy_fault(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    copy_fault_t copy_fault = get_copy_fault();
+    if (!copy_fault) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> target(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> source(get_program(HARD_QORE_VALUE_OBJECT(args, 1), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(path, const QoreStringNode, args, 2);
+    QoreValue nn = get_param_value(args, 3);
+    const char* new_name = nn.getType() == NT_STRING ? nn.get<const QoreStringNode>()->c_str() : nullptr;
+    bool inject = HARD_QORE_VALUE_BOOL(args, 4);
+    int step = static_cast<int>(HARD_QORE_VALUE_INT(args, 5));
+    return copy_fault(*target, *source, path->c_str(), new_name, inject, step, xsink);
+}
+
+//! AncestryProbe::copyFaultGap(Program target, int step): a builtin class B with managed user data, a system
+//! constructor, methods, a static method, a member and a static variable, whose parent class A is still getting base
+//! classes, is created in a namespace of the calling Program and imported into \a target twice while A is open: once
+//! without a fault, then with the fault point \a step of the copy armed (qore#7708); A is completed afterwards
+/** Returns the hash of qore_dbg_class_copy_fault() for the second import with the number of the managed user data
+    objects before (\c user_data_before) and after it (\c user_data_after), and \c b_linked (if B is registered with
+    A), or nothing in a release build
+*/
+QoreValue f_copy_fault_gap(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    copy_fault_t copy_fault = get_copy_fault();
+    if (!copy_fault) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> target(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    int step = static_cast<int>(HARD_QORE_VALUE_INT(args, 1));
+    QoreProgram* pgm = getProgram();
+    QoreNamespace* ns = pgm->getRootNS()->findCreateNamespacePath("AncestryProbeCopy");
+    Scenario s(ns);
+    QoreClass* early = s.create("Early");
+    s.add(early);
+    QoreClass* late = s.createLate(nullptr);
+    QoreClass* a = s.create("A");
+    a->addBaseClass(early, true);
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a, true);
+    b->setManagedUserData(new CountedUserData);
+    b->setSystemConstructor(copy_system_constructor);
+    b->addConstructor(nullptr, late_constructor);
+    b->setDestructor(late_destructor);
+    b->addMethod("copyMethod", copy_method, Public, QCF_CONSTANT, QDOM_DEFAULT, bigIntTypeInfo);
+    b->addMethod("copyMethod2", copy_method, Public, QCF_CONSTANT, QDOM_DEFAULT, bigIntTypeInfo);
+    b->addStaticMethod("copyStaticMethod", copy_static_method, Public, QCF_CONSTANT, QDOM_DEFAULT, bigIntTypeInfo);
+    b->addMember("copyMember", Public, bigIntTypeInfo, QoreValue(3));
+    b->addBuiltinStaticVar("copyVar", new QoreStringNode("copy"), Public, stringTypeInfo);
+    b->initializeBuiltin();
+    s.add(b);
+    std::string path = s.path(b);
+    // the first copy sets the new_copy pointers that the failed one must restore
+    std::string pre_name = std::string("Pre") + b->getName();
+    ReferenceHolder<QoreHashNode> pre(copy_fault(*target, pgm, path.c_str(), pre_name.c_str(), false, 0, xsink),
+        xsink);
+    ReferenceHolder<QoreHashNode> rv(xsink);
+    int64 before = user_data_live.load();
+    if (!*xsink) {
+        rv = copy_fault(*target, pgm, path.c_str(), b->getName(), false, step, xsink);
+    }
+    int64 after = user_data_live.load();
+    // A is completed also if the import raised an exception
+    a->addBaseClass(late, true);
+    a->initializeBuiltin();
+    s.add(a);
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("user_data_before", before, xsink);
+    rv->setKeyValue("user_data_after", after, xsink);
+    rv->setKeyValue("b_late", has_ancestor(b, late), xsink);
+    return rv.release();
+}
 }
 
 static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
@@ -1024,6 +1165,13 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
         codeTypeInfo, QORE_PARAM_NO_ARG, "cb");
     module_ns->addBuiltinVariant("checkObject", f_check_object, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 1,
         objectTypeInfo, QORE_PARAM_NO_ARG, "o");
+    module_ns->addBuiltinVariant("copyFault", f_copy_fault, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo,
+        6, objectTypeInfo, QORE_PARAM_NO_ARG, "target", objectTypeInfo, QORE_PARAM_NO_ARG, "source", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "path", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "new_name", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "inject", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step");
+    module_ns->addBuiltinVariant("copyFaultGap", f_copy_fault_gap, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "target", bigIntTypeInfo, QORE_PARAM_NO_ARG,
+        "step");
 }
 
 static void ancestryprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

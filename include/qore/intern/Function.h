@@ -2564,6 +2564,18 @@ public:
 //! returns the copy of a class made when its Program's classes were copied (the class's \c new_copy)
 DLLLOCAL const qore_class_private* qore_class_private_get_new_copy(const qore_class_private* qc);
 
+#ifdef DEBUG
+//! A numbered fault point of the copy of an imported class, for the fault-injection test of its exception safety
+//! (qore#7708); debug builds only
+/** Throws std::bad_alloc when the current thread armed the fault for this point (see qore_dbg_class_copy_fault()),
+    and does nothing otherwise
+*/
+DLLLOCAL void qore_class_copy_fault_point();
+#define QORE_CLASS_COPY_FAULT_POINT() qore_class_copy_fault_point()
+#else
+#define QORE_CLASS_COPY_FAULT_POINT()
+#endif
+
 //! The classes of the private:internal edges of the paths in a class hierarchy, indexed for the sets of them
 //! (InternalOwnerSet) computed for the hierarchy of a class (qore#7410)
 /** A class has the index of its class ID, so that a class and its copies (which keep the ID) have the same one, as
@@ -3827,6 +3839,7 @@ public:
 
         // set a pointer to the new function
         old.new_copy = this;
+        QORE_CLASS_COPY_FAULT_POINT();
 
         // copy ilist, will be adjusted for new class pointers after all classes have been copied
         ilist.reserve(old.ilist.size());
@@ -3836,6 +3849,11 @@ public:
             ilist.push_back(*i);
         }
         has_generic_class_ancestor = old.has_generic_class_ancestor;
+    }
+
+    //! returns the copy of the function made by the last copy of its class (only valid while the copy is made)
+    DLLLOCAL MethodFunctionBase* getNewCopy() const {
+        return new_copy;
     }
 
     DLLLOCAL void resolveCopy() {
