@@ -3837,7 +3837,8 @@ public:
             implemented_access(old.implemented_access) {
         //printd(5, "MethodFunctionBase() copying old=%p -> new=%p %p %s::%s() %p %s::%s()\n",& old, this, old.qc, old.qc->getName(), old.getName(), qc, qc->getName(), old.getName());
 
-        // set a pointer to the new function
+        // set a pointer to the new function; the copy of the class restores the pointer that it replaces if it fails,
+        // also when this constructor fails afterwards (qore#7708)
         old.new_copy = this;
         QORE_CLASS_COPY_FAULT_POINT();
 
@@ -3854,6 +3855,11 @@ public:
     //! returns the copy of the function made by the last copy of its class (only valid while the copy is made)
     DLLLOCAL MethodFunctionBase* getNewCopy() const {
         return new_copy;
+    }
+
+    //! restores the pointer to the copy of the function that a failed copy of its class replaced (qore#7708)
+    DLLLOCAL void restoreNewCopy(MethodFunctionBase* prev) const {
+        new_copy = prev;
     }
 
     DLLLOCAL void resolveCopy() {

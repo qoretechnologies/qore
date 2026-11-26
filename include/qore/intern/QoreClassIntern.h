@@ -3172,9 +3172,18 @@ public:
             has_internal_inheritance(old.has_internal_inheritance) {
         assert(old.valid);
         reserve(old.size());
-        for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
-            QORE_CLASS_COPY_FAULT_POINT();
-            push_back(new BCNode(*(*i)));
+        // the destructor does not run if the constructor fails: the nodes copied are freed here (qore#7708)
+        try {
+            for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
+                QORE_CLASS_COPY_FAULT_POINT();
+                push_back(new BCNode(*(*i)));
+            }
+        } catch (...) {
+            for (BCNode* n : *this) {
+                delete n;
+            }
+            clear();
+            throw;
         }
     }
 
@@ -3591,7 +3600,7 @@ public:
     const QoreProgramLocation* loc; // location of declaration
     std::string name;               // the name of the class
     std::string path;               // the full namespace path for the class
-    QoreClass* cls;                 // parent class
+    QoreClass* cls = nullptr;       // parent class
     //! parent namespace; cleared by namespaceDeleted() when that namespace is destroyed
     /** A class can outlive its namespace: the namespace tree is destroyed with the owning
         Program's data (qore_program_private::del()), while an object of the class keeps only a
@@ -4052,8 +4061,15 @@ public:
     DLLLOCAL qore_class_private(QoreClass* n_cls, std::string&& nme, std::string&& path, int64 dom = QDOM_DEFAULT,
             QoreClassTypeInfo* n_typeinfo = nullptr);
 
-    // only called while the parse lock for the QoreProgram owning "old" is held
-    // called for injected classes only
+    //! makes the import copy of a class (Program::importClass())
+    /** Only called while the parse lock for the QoreProgram owning \a old is held.
+
+        Strong exception guarantee (qore#7708): if the copy fails (an allocation, or the copy of the class's managed
+        user data), the parts made are released, and \a old and what it references are as they were: the
+        \c new_copy pointers of \a old and of the functions of its methods, the reference counts of \a old, of its
+        source Program and of \a injectedClass, and the registry of ancestries (relinkCopiedAncestry() undoes its own
+        changes).
+    */
     DLLLOCAL qore_class_private(const qore_class_private& old, qore_ns_private* ns, QoreProgram* spgm,
             const char* nme, bool inject, const qore_class_private* injectedClass, q_setpub_t set_pub);
 

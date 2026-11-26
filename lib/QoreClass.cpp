@@ -2113,7 +2113,6 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         selfid(old.selfid),
         hash(old.hash),
         ptr(old.ptr),
-        mud(old.mud ? old.mud->copy() : nullptr),
         // Cross-program imports must hold the source program alive: when this
         // copy lives in a different program from `old.spgm`, downstream code
         // (e.g. module-jni's canonical-classloader cache, consumers calling
@@ -2122,15 +2121,115 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         // the import exists.  In-program copies share the source's lifetime
         // by construction and stay weak (deref_source_program=false) — exactly
         // the existing semantics for namespace-tree copies inside one Program.
-        spgm(old.spgm && (old.deref_source_program
-                || (ns && ns->getProgram() != old.spgm.load()))
-            ? old.spgm.load()->programRefSelf() : old.spgm.load()),
+        // The reference is taken in the body, where it is released if the copy fails (qore#7708).
         deref_source_program(old.spgm && (old.deref_source_program
                 || (ns && ns->getProgram() != old.spgm.load()))),
         sandbox_ctx(old.sandbox_ctx),
         sandbox_private_members(old.sandbox_private_members),
         from_module(old.from_module),
         lang(old.lang) {
+    // the parts of the copy made so far are released if the constructor fails, as the destructor does not run then,
+    // and the source class is left as it was: the new_copy pointers that the copy sets in the source class and in the
+    // functions of its methods are restored (qore#7708)
+    struct CopyUndo {
+        qore_class_private& c;
+        const qore_class_private& old;
+        //! the new_copy pointer of the source class before the copy, restored if set is true
+        QoreClass* old_new_copy;
+        bool new_copy_set = false;
+        //! the functions of the methods of the source class whose copy was started and the new_copy pointers that
+        //! they had before
+        std::vector<std::pair<const MethodFunctionBase*, MethodFunctionBase*>> method_copies;
+        bool committed = false;
+
+        CopyUndo(qore_class_private& c, const qore_class_private& old) : c(c), old(old), old_new_copy(old.new_copy) {
+        }
+
+        CopyUndo(const CopyUndo&) = delete;
+        CopyUndo& operator=(const CopyUndo&) = delete;
+
+        ~CopyUndo() {
+            if (!committed) {
+                undo();
+            }
+        }
+
+        //! releases the parts of the copy in the reverse order of their creation; relinkCopiedAncestry(), which is
+        //! called last, undoes its own changes if it fails
+        void undo() {
+            if (!c.vars.empty()) {
+                // the copies of the static variables hold references to the values of those of the source class
+                ExceptionSink xsink;
+                c.vars.del(&xsink);
+            }
+            for (hm_method_t* m : {&c.shm, &c.hm}) {
+                for (auto& i : *m) {
+                    delete i.second;
+                }
+                m->clear();
+            }
+            // the method copies are deleted: the source functions get the pointers that they had back
+            for (auto i = method_copies.rbegin(), e = method_copies.rend(); i != e; ++i) {
+                i->first->restoreNewCopy(i->second);
+            }
+            delete c.scl;
+            c.scl = nullptr;
+            if (new_copy_set) {
+                old.new_copy = old_new_copy;
+            }
+            delete c.system_constructor;
+            c.system_constructor = nullptr;
+            if (c.cls) {
+                qore_purge_derived_types(c.cls, c.owns_typeinfo ? c.typeInfo : nullptr,
+                    c.owns_ornothingtypeinfo ? c.orNothingTypeInfo : nullptr);
+            }
+            if (c.owns_typeinfo) {
+                delete c.typeInfo;
+                c.typeInfo = nullptr;
+                c.owns_typeinfo = false;
+            }
+            if (c.owns_ornothingtypeinfo) {
+                delete c.orNothingTypeInfo;
+                c.orNothingTypeInfo = nullptr;
+                c.owns_ornothingtypeinfo = false;
+            }
+            if (c.import_source) {
+                c.import_source->deref(false, false, false);
+                c.import_source = nullptr;
+            }
+            if (c.cls) {
+                // the class object does not release the private data, which is freed as the constructor failed
+                c.cls->priv = nullptr;
+                delete c.cls;
+                c.cls = nullptr;
+            }
+            if (c.mud) {
+                try {
+                    c.mud->doDeref();
+                } catch (AbstractException& e) {
+                    // as in the destructor: there is no way to handle these exceptions
+#ifdef DEBUG
+                    ExceptionSink xsink;
+                    e.convert(&xsink);
+#endif
+                }
+                c.mud = nullptr;
+            }
+            QoreProgram* p = c.spgm.exchange(nullptr);
+            if (p) {
+                c.releaseSourceProgram(p, nullptr);
+            }
+        }
+    } undo(*this, old);
+
+    // the reference to the source Program, released by the destructor (releaseMethodsAndData())
+    {
+        QoreProgram* p = old.spgm.load();
+        this->spgm.store(deref_source_program ? p->programRefSelf() : p, std::memory_order_relaxed);
+    }
+    if (old.mud) {
+        mud = old.mud->copy();
+    }
     QORE_CLASS_COPY_FAULT_POINT();
     // the import copy of a builtin class is owned by the importing Program's namespace and freed with it: it is mortal
     // (qore#7540)
@@ -2168,7 +2267,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
 
     printd(5, "qore_class_private::qore_class_private() this: %p creating copy of '%s' (old: '%s') ID:%d cls: %p " \
         "old: %p sys: %d pgm: %p -> %p\n", this, name.c_str(), old.name.c_str(), classID, cls, old.cls, sys,
-        old.spgm.load(), spgm);
+        old.spgm.load(), this->spgm.load());
 
     // issue #3368: create new type info objects as the class ptr is derived from the typeInfo object in some cases
     typeInfo = new QoreClassTypeInfo(cls, name.c_str(), path.c_str(), instance_serial);
@@ -2183,6 +2282,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
 
     // set pointer to new copy
     old.new_copy = cls;
+    undo.new_copy_set = true;
     QORE_CLASS_COPY_FAULT_POINT();
 
     // copy parent class list, if any, after new_copy is set in old
@@ -2195,11 +2295,22 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     ns_copy = true;
     declaration_owner_known = old.declaration_owner_known;
 
+    // the copy of a method sets the new_copy pointer of its function first: the pointer that it replaces is saved
+    // before, in a list that does not grow while the methods are copied
+    undo.method_copies.reserve(old.hm.size() + old.shm.size());
+    // returns the copy of a method of the source class; the method is added to the map by the caller
+    auto copy_method = [&undo, this] (const QoreMethod* m) -> std::unique_ptr<QoreMethod> {
+        const MethodFunctionBase* f = qore_method_private::getMethodFunction(*m);
+        undo.method_copies.emplace_back(f, f->getNewCopy());
+        return std::unique_ptr<QoreMethod>(qore_method_ops(m).copy(cls));
+    };
+
     // copy methods and maintain method pointers
     for (auto& i : old.hm) {
-        QoreMethod* nf = qore_method_ops(i.second).copy(cls);
+        std::unique_ptr<QoreMethod> holder = copy_method(i.second);
+        QoreMethod*& slot = hm[holder->getName()];
+        QoreMethod* nf = slot = holder.release();
 
-        hm[nf->getName()] = nf;
         if (i.second == old.constructor)
             constructor  = nf;
         else if (i.second == old.destructor)
@@ -2223,21 +2334,44 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
 
     // copy static methods
     for (auto& i : old.shm) {
-        QoreMethod* nf = qore_method_ops(i.second).copy(cls);
-        shm[nf->getName()] = nf;
+        std::unique_ptr<QoreMethod> holder = copy_method(i.second);
+        QoreMethod*& slot = shm[holder->getName()];
+        slot = holder.release();
         QORE_CLASS_COPY_FAULT_POINT();
     }
 
+    // adds the copy of a member or of a static variable to its map, which frees it and its name when it is destroyed;
+    // they are freed here if they are not added
+    auto add_copy = [] (auto& map, const auto& list, const char* name, auto* info) {
+        std::unique_ptr<std::remove_pointer_t<decltype(info)>> holder(info);
+        char* n = strdup(name);
+        if (!n) {
+            throw std::bad_alloc();
+        }
+        try {
+            map.addNoCheck(n, info);
+        } catch (...) {
+            // a member map whose index fails to be updated keeps the entry, which it owns then
+            if (list.empty() || list.back().first != n) {
+                free(n);
+            } else {
+                holder.release();
+            }
+            throw;
+        }
+        holder.release();
+    };
+
     // copy member list
     for (auto& i : old.members.getList()) {
-        members.addNoCheck(strdup(i.first), i.second ? new QoreMemberInfo(*i.second, this) : nullptr);
+        add_copy(members, members.getList(), i.first, i.second ? new QoreMemberInfo(*i.second, this) : nullptr);
         QORE_CLASS_COPY_FAULT_POINT();
     }
 
     // copy static var list
     for (auto& i : old.vars.member_list) {
         i.second->parseInit(i.first);
-        vars.addNoCheck(strdup(i.first), i.second ? new QoreVarInfo(*i.second) : nullptr);
+        add_copy(vars, vars.member_list, i.first, i.second ? new QoreVarInfo(*i.second) : nullptr);
         QORE_CLASS_COPY_FAULT_POINT();
     }
 
@@ -2258,10 +2392,12 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         reachable.store(true, std::memory_order_release);
     }
     // a class whose ancestry is not final gets ancestors later: the copy is registered with the same parent classes
-    // (qore#7614); last, so that the registry never refers to a copy whose construction failed
+    // (qore#7614); last but for the reference below, so that the registry never refers to a copy whose construction
+    // failed; it undoes the registration if it fails, and nothing that can fail follows it
     if (!old.ancestryFinal()) {
         relinkCopiedAncestry(old);
     }
+    undo.committed = true;
     // the class that this class is injected in place of is kept as long as this class: its Program can be deleted
     // first (qore#7664); taken last, as the destructor, which releases it, does not run if the constructor throws
     if (injectedClass) {
@@ -8749,8 +8885,16 @@ bool qore_method_ops::inMethodImpl(QoreMethod* b, const QoreObject* self) {
 
 QoreMethod* qore_method_ops::copyImpl(QoreMethod* b, const QoreClass* p_class) {
     MethodFunctionBase* f = b->priv->func->copy(p_class);
-    QORE_CLASS_COPY_FAULT_POINT();
-    std::unique_ptr<QoreMethod> m(new QoreMethod(p_class, f, b->priv->static_flag));
+    // the method takes over the reference to the function; it is released here if the method cannot be made
+    // (qore#7708)
+    std::unique_ptr<QoreMethod> m;
+    try {
+        QORE_CLASS_COPY_FAULT_POINT();
+        m.reset(new QoreMethod(p_class, f, b->priv->static_flag));
+    } catch (...) {
+        f->deref();
+        throw;
+    }
     // the copy is declared where the method that it is a copy of is (issue #7169)
     m->priv->decl_seq = b->priv->decl_seq;
     return m.release();
