@@ -998,6 +998,8 @@ QoreValue qore_object_private::runSharedUpdate(const ResolvedCallReferenceNode* 
         ? static_cast<const QoreClosureBase*>(update) : nullptr;
     const qore_class_private* closure_class = closure ? closure->getClassContext() : nullptr;
     ClassAccess access;
+    // sandbox_ctx is set for a class of restricted code (qore#7635); the closure's code is that of pgm, which no
+    // sandbox governs (checked above), which keeps the rule for a class of any sandboxed code
     if (!closure_class || closure_class->sandbox_ctx
         || !qore_class_private::get(*theclass)->getAccessClass(*closure_class, access)
         || qore_closure_code_program(closure) != pgm) {
@@ -1044,6 +1046,8 @@ int qore_object_private::checkSharedCallback(const ResolvedCallReferenceNode* ca
         ? static_cast<const QoreClosureBase*>(callback) : nullptr;
     const qore_class_private* closure_class = closure ? closure->getClassContext() : nullptr;
     const QoreProgram* code_pgm = closure ? qore_closure_code_program(closure) : nullptr;
+    // sandbox_ctx is set for a class of restricted code (qore#7635); qore_program_is_sandboxed() refuses the closures
+    // of any sandboxed Program
     if (closure_class && !closure_class->sandbox_ctx && code_pgm && !qore_program_is_sandboxed(code_pgm)) {
         return 0;
     }
@@ -2780,7 +2784,8 @@ void qore_object_private::addVirtualPrivateData(qore_classid_t key, AbstractPriv
     if (!sml)
         return;
 
-    for (class_list_t::const_iterator i = sml->begin(), e = sml->end(); i != e; ++i) {
+    BCSMList::View v = sml->view();
+    for (BCSMList::const_iterator i = v.begin(), e = v.end(); i != e; ++i) {
         //printd(5, "qore_object_private::addVirtualPrivateData() this: %p i: %p '%s' key: %d virt: %s\n", this,
         //  i->first, i->first->getName(), i->first->getID(), i->second ? "true" : "false");
         if (i->second)

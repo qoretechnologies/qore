@@ -848,6 +848,7 @@ examples/test/qlib/AsyncSocketIo/AsyncSocketIoControllerSandbox.qtest	0.0	0.0	-	
 examples/test/qlib/AsyncSocketIo/CallbackWorkerStarvation.qtest	2.0	2.0	-	3.0	2.0	-	-	2.0	-	2.0	2.0
 examples/test/qlib/AsyncSocketIo/SocketConfigAsyncIo.qtest	0.0	0.0	-	0.0	0.0	-	-	0.0	-	0.0	1.0
 examples/test/qlib/AsyncSocketIo/SocketControllerRoundTrips.qtest	0.0	0.0	-	0.0	0.0	-	-	0.0	-	1.0	0.0
+examples/test/qlib/AsyncSocketIo/StreamContextClosedSocket.qtest	1.0	1.0	-	0.0	0.0	-	-	0.0	-	1.0	1.0
 examples/test/qlib/AsyncSocketIo/StreamContextSendTimeout.qtest	0.0	1.0	-	0.0	0.0	-	-	1.0	-	0.0	1.0
 examples/test/qlib/AsyncSocketIo/TimerClockStep.qtest	3.0	3.0	-	3.0	3.0	0.0	-	3.0	-	3.0	3.0
 examples/test/qlib/AsyncSocketIo/TimerDispatch.qtest	2.0	1.0	-	2.0	1.0	-	-	2.0	-	2.0	1.0
@@ -909,6 +910,7 @@ examples/test/qlib/ConfluenceDataProvider/ConfluenceDataProvider.qtest	2.0	2.0	-
 examples/test/qlib/Connect/Connect.qtest	3.0	2.0	-	3.0	3.0	-	-	2.0	-	2.0	2.0
 examples/test/qlib/Connect/ConnectDatagram.qtest	6.0	6.0	-	5.0	5.0	5.0	-	6.0	-	5.0	6.0
 examples/test/qlib/Connect/ConnectGrpc.qtest	0.0	0.0	-	0.0	0.0	-	-	1.0	-	1.0	0.0
+examples/test/qlib/Connect/ConnectHandlerCredentials.qtest	1.0	0.0	-	0.0	1.0	-	-	0.0	-	1.0	0.0
 examples/test/qlib/Connect/ConnectReflection.qtest	1.0	0.0	-	1.0	1.0	-	-	0.0	-	1.0	1.0
 examples/test/qlib/Connect/ConnectSendStall.qtest	1.0	1.0	-	1.0	2.0	1.0	-	1.0	-	2.0	1.0
 examples/test/qlib/Connect/ConnectStreaming.qtest	2.0	2.0	-	1.0	4.0	-	-	2.0	-	2.0	3.0
@@ -1289,6 +1291,7 @@ examples/test/qlib/HttpClientIo/HttpClientIoH2SubmitFailure.qtest	1.0	0.0	-	0.0	
 examples/test/qlib/HttpClientIo/HttpClientIoH3ClosedSession.qtest	5.0	0.0	-	0.0	1.0	-	-	1.0	-	0.0	5.0
 examples/test/qlib/HttpClientIo/HttpClientIoH3FamilyRace.qtest	1.0	1.0	-	1.0	0.0	0.0	-	0.0	-	0.0	1.0
 examples/test/qlib/HttpClientIo/HttpClientIoHttp1Race.qtest	6.0	6.0	-	5.0	5.0	-	-	6.0	-	6.0	5.0
+examples/test/qlib/HttpClientIo/HttpClientIoLentPooledSocket.qtest	1.0	1.0	-	1.0	1.0	0.0	-	1.0	-	1.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoLentSwitchedSocket.qtest	0.0	0.0	-	1.0	0.0	0.0	-	0.0	-	0.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoNarrowedCallerHash.qtest	1.0	0.0	-	0.0	0.0	-	-	0.0	-	0.0	1.0
 examples/test/qlib/HttpClientIo/HttpClientIoRace.qtest	9.0	9.0	-	9.0	9.0	-	-	9.0	-	8.0	8.0
@@ -1382,6 +1385,7 @@ examples/test/qlib/HttpServer/HttpServerH3StopDrain.qtest	0.0	0.0	-	0.0	0.0	1.0	
 examples/test/qlib/HttpServer/HttpServerH3Streaming.qtest	4.0	3.0	-	4.0	4.0	-	-	3.0	-	2.0	3.0
 examples/test/qlib/HttpServer/HttpServerHandlerAsyncCancel.qtest	0.0	0.0	-	0.0	0.0	0.0	-	0.0	-	0.0	1.0
 examples/test/qlib/HttpServer/HttpServerHandlerAsyncCtrl.qtest	1.0	1.0	-	1.0	1.0	1.0	-	1.0	-	1.0	1.0
+examples/test/qlib/HttpServer/HttpServerHandlerCredentials.qtest	1.0	0.0	-	0.0	1.0	-	-	1.0	-	1.0	1.0
 examples/test/qlib/HttpServer/HttpServerHandlerListenerView.qtest	61.0	61.0	-	61.0	62.0	60.0	-	61.0	-	61.0	62.0
 examples/test/qlib/HttpServer/HttpServerHead.qtest	1.0	1.0	-	1.0	0.0	-	-	1.0	-	1.0	0.0
 examples/test/qlib/HttpServer/HttpServerHeaderLineEnds.qtest	0.0	0.0	-	0.0	0.0	0.0	-	0.0	-	1.0	0.0
@@ -1496,6 +1500,7 @@ examples/test/qlib/JsonRpcClientIo/EndpointUrls.qtest	1.0	2.0	-	2.0	2.0	-	-	2.0	
 examples/test/qlib/JsonRpcClientIo/JsonRpcClientIo.qtest	1.0	0.0	-	1.0	1.0	-	-	1.0	-	1.0	0.0
 examples/test/qlib/JsonRpcConnection/JsonRpcClient.qtest	0.0	0.0	-	1.0	0.0	-	-	1.0	-	1.0	0.0
 examples/test/qlib/JsonRpcHandler/JsonRpcHandler.qtest	1.0	1.0	-	0.0	0.0	-	-	0.0	-	1.0	0.0
+examples/test/qlib/JsonRpcHandler/JsonRpcHandlerCredentials.qtest	0.0	0.0	-	0.0	0.0	-	-	0.0	-	0.0	0.0
 examples/test/qlib/KatanaDataProvider/KatanaDataProvider.qtest	3.0	3.0	-	3.0	4.0	-	-	3.0	-	2.0	2.0
 examples/test/qlib/KeapDataProvider/KeapDataProvider.qtest	2.0	1.0	-	2.0	2.0	-	-	3.0	-	2.0	2.0
 examples/test/qlib/KitDataProvider/KitDataProvider.qtest	3.0	2.0	-	2.0	2.0	-	-	2.0	-	2.0	1.0
@@ -1850,6 +1855,7 @@ examples/test/qlib/SchemaReverse/schema-reverse.qtest	1.0	0.0	-	2.0	1.0	-	-	1.0	
 examples/test/qlib/SegmentDataProvider/SegmentDataProvider.qtest	1.0	1.0	-	1.0	1.0	-	-	1.0	-	0.0	0.0
 examples/test/qlib/SendCloudDataProvider/SendCloudDataProvider.qtest	2.0	1.0	-	1.0	2.0	-	-	1.0	-	1.0	1.0
 examples/test/qlib/SendCloudDataProvider/SendCloudRestClientOAuth2.qtest	1.0	1.0	-	1.0	1.0	-	-	2.0	-	0.0	1.0
+examples/test/qlib/ServerSentEventHandler/SseHandlerCredentials.qtest	1.0	1.0	-	1.0	1.0	-	-	1.0	-	1.0	0.0
 examples/test/qlib/ServerSentEventsHandler/ServerSentEventsHandler.qtest	17.0	17.0	-	17.0	18.0	-	-	17.0	-	17.0	17.0
 examples/test/qlib/ServerSentEventsHandler/SseAllProtocols.qtest	14.0	14.0	-	14.0	14.0	14.0	-	14.0	-	14.0	14.0
 examples/test/qlib/ServerSentEventsHandler/SseAsyncApiValidation.qtest	1.0	0.0	-	0.0	0.0	-	-	1.0	-	0.0	1.0
@@ -2157,6 +2163,7 @@ examples/test/qlib/WebSocketHandler/WebSocketFrameStateClose.qtest	1.0	1.0	-	1.0
 examples/test/qlib/WebSocketHandler/WebSocketH2PerfTest.qtest	-	-	-	-	-	-	5.0	-	-	-	-
 examples/test/qlib/WebSocketHandler/WebSocketH2SendOrder.qtest	2.0	1.0	-	1.0	1.0	-	-	1.0	-	1.0	1.0
 examples/test/qlib/WebSocketHandler/WebSocketHandler.qtest	14.0	14.0	-	13.0	14.0	6.0	-	13.0	-	14.0	14.0
+examples/test/qlib/WebSocketHandler/WebSocketHandlerCredentials.qtest	0.0	1.0	-	0.0	2.0	1.0	-	1.0	-	0.0	0.0
 examples/test/qlib/WebSocketHandler/WebSocketHandlerPool.qtest	6.0	4.0	-	4.0	3.0	2.0	-	2.0	-	2.0	4.0
 examples/test/qlib/WebSocketHandler/WebSocketHandlerRestrictedTimers.qtest	8.0	7.0	-	-	-	7.0	-	-	-	8.0	7.0
 examples/test/qlib/WebSocketHandler/WebSocketHandlerSandbox.qtest	1.0	0.0	-	0.0	0.0	-	-	0.0	-	1.0	0.0
@@ -2421,6 +2428,7 @@ examples/test/qore/classes/SQLStatement/stmt-handoff.qtest	0.0	0.0	0.0	0.0	0.0	-
 examples/test/qore/classes/SSLCertificate/SSLCertificate.qtest	0.0	0.0	0.0	0.0	1.0	-	-	0.0	-	0.0	0.0
 examples/test/qore/classes/SSLTrustStore/SSLTrustStore.qtest	1.0	1.0	3.0	0.0	1.0	1.0	-	2.0	-	0.0	1.0
 examples/test/qore/classes/SandboxManager/check-network-connect.qtest	1.0	1.0	1.0	0.0	0.0	0.0	-	0.0	-	0.0	0.0
+examples/test/qore/classes/SandboxManager/is-code-from-restricted-program.qtest	0.0	0.0	0.0	0.0	1.0	-	-	0.0	-	0.0	1.0
 examples/test/qore/classes/SandboxManager/is-from-restricted-program.qtest	0.0	0.0	1.0	0.0	0.0	-	-	1.0	-	0.0	0.0
 examples/test/qore/classes/SandboxManager/is-from-sandboxed-program.qtest	1.0	1.0	1.0	0.0	0.0	-	-	0.0	-	0.0	0.0
 examples/test/qore/classes/SandboxManager/is-sandboxed.qtest	0.0	0.0	0.0	0.0	0.0	-	-	0.0	-	0.0	0.0
