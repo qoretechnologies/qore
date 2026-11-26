@@ -46,6 +46,7 @@ class BuiltinAncestryTest inherits QUnit::Test {
         addTestCase("a failed import copy of a user class", \copyFaultTest());
         addTestCase("a failed injected import copy of a user class", \copyFaultInjectTest());
         addTestCase("a failed import copy of a builtin class in the gap", \copyFaultGapTest());
+        addTestCase("resolving copies of classes whose ancestry is not complete", \copyResolveTest());
         set_return_value(main());
     }
 
@@ -348,6 +349,22 @@ class CopyImpl inherits CopyBase {
         }
         assertLt(MaxCopySteps, step);
         assertGt(10, step);
+    }
+
+    copyResolveTest() {
+        *hash<auto> h = AncestryProbe::copyResolve();
+        if (!h) {
+            testSkip("the libqore debug function is only available in debug builds");
+        }
+        # the copies are refused while A is open: the copy of A would never get the later base classes of A, nor
+        # the copy of B, which is resolved to it (qore#7704)
+        assertEq("CLASS-COPY-ERROR", h.open_error);
+        assertFalse(h.open_b_late);
+        assertTrue(h.b_late);
+        # once A is complete, the copies are resolved and the copy of B has the later ancestors of A
+        assertEq("", h.complete_error);
+        assertTrue(h.complete_b_late);
+        assertTrue(h.complete_b_late_parent);
     }
 
     gapProgramTest() {

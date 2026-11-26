@@ -7882,6 +7882,48 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_copy_fault(QoreProgram* target
     rv->setKeyValue("injected_refs_after", after.injected_refs, xsink);
     return rv.release();
 }
+
+//! makes import copies of \a count classes in a namespace of their own and resolves them as the copy of a whole
+//! namespace does (QoreClassList::resolveCopy()) (qore#7704); debug builds only, for tests (see dlsym())
+/** @param classes the classes to copy; the base classes of each must be among them
+    @param count the number of classes
+    @param check if not nullptr, called for each class and its copy after the copies are resolved
+    @param arg passed to \a check
+    @param xsink for the exceptions of the resolution
+
+    @return 0 if the copies were resolved, -1 if an exception was raised; the copies are destroyed before this
+    returns
+*/
+extern "C" DLLEXPORT int qore_dbg_copy_and_resolve_classes(const QoreClass* const* classes, size_t count,
+        void (*check)(const QoreClass* orig, const QoreClass* copy, void* arg), void* arg, ExceptionSink* xsink) {
+    // the namespace destroys the copies
+    std::unique_ptr<QoreNamespace> ns(new QoreNamespace("AncestryCopy"));
+    qore_ns_private* nsp = qore_ns_private::get(*ns);
+    {
+        std::set<std::string> names;
+        for (size_t i = 0; i < count; ++i) {
+            if (!names.insert(classes[i]->getName()).second) {
+                xsink->raiseException("CLASS-COPY-ERROR", "class '%s' given twice", classes[i]->getName());
+                return -1;
+            }
+        }
+    }
+    std::vector<std::pair<const QoreClass*, const QoreClass*>> copies;
+    copies.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        QoreClass* nc = qore_class_private::makeImportClass(*classes[i], nullptr, nullptr, false, nullptr, nsp,
+            CSP_UNCHANGED);
+        nsp->classList.add(nc);
+        copies.emplace_back(classes[i], nc);
+    }
+    nsp->classList.resolveCopy();
+    if (check) {
+        for (auto& i : copies) {
+            check(i.first, i.second, arg);
+        }
+    }
+    return 0;
+}
 #endif
 
 std::unique_lock<std::mutex> qore_class_private::lockAncestry() {

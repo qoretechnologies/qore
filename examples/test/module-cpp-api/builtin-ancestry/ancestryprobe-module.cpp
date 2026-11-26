@@ -41,6 +41,9 @@
     - <tt>AncestryProbe::copyFaultGap(Program target, int step)</tt>: as copyFault(), for a builtin class with managed
       user data, a system constructor, methods, a member and a static variable, imported while its parent class is
       still getting base classes
+    - <tt>AncestryProbe::copyResolve()</tt>: the classes of a scenario are copied and the copies are resolved as the
+      copy of a whole namespace does, with the libqore debug function \c qore_dbg_copy_and_resolve_classes(), while
+      the parent class of a class is still getting base classes and once it is complete (qore#7704)
 
     Qore Programming Language
 
@@ -1142,6 +1145,87 @@ QoreValue f_copy_fault_gap(const QoreListNode* args, RuntimeConfig&, ExceptionSi
     rv->setKeyValue("b_late", has_ancestor(b, late), xsink);
     return rv.release();
 }
+
+typedef int (*copy_resolve_t)(const QoreClass* const*, size_t, void (*)(const QoreClass*, const QoreClass*, void*),
+    void*, ExceptionSink*);
+
+//! returns the libqore function that copies classes and resolves the copies (debug builds only), or nullptr
+copy_resolve_t get_copy_resolve() {
+    return reinterpret_cast<copy_resolve_t>(dlsym(RTLD_DEFAULT, "qore_dbg_copy_and_resolve_classes"));
+}
+
+//! what copyResolve() checks in the copies of a resolution
+struct CopyResolveCheck {
+    const QoreClass* b = nullptr;
+    const QoreClass* late = nullptr;
+    const QoreClass* late_parent = nullptr;
+    bool b_late = false;
+    bool b_late_parent = false;
+};
+
+void copy_resolve_check(const QoreClass* orig, const QoreClass* copy, void* arg) {
+    CopyResolveCheck& c = *static_cast<CopyResolveCheck*>(arg);
+    if (orig == c.b) {
+        c.b_late = has_ancestor(copy, c.late);
+        c.b_late_parent = has_ancestor(copy, c.late_parent);
+    }
+}
+
+//! copies the classes of copyResolve() and resolves the copies; adds the results to \a rv with the prefix \a prefix:
+//! \c error (the error of the exception raised, if any) and \c b_late, \c b_late_parent (if the copy of B has the
+//! later ancestors of A)
+void copy_resolve(copy_resolve_t copy_and_resolve, const std::vector<const QoreClass*>& classes,
+        CopyResolveCheck& c, const std::string& prefix, QoreHashNode& rv, ExceptionSink* xsink) {
+    c.b_late = false;
+    c.b_late_parent = false;
+    ExceptionSink xs;
+    std::string error;
+    if (copy_and_resolve(classes.data(), classes.size(), copy_resolve_check, &c, &xs)) {
+        QoreValue err = xs.getExceptionErr();
+        error = err.getType() == NT_STRING ? err.get<const QoreStringNode>()->c_str() : "?";
+        xs.clear();
+    }
+    rv.setKeyValue(prefix + "_error", new QoreStringNode(error), xsink);
+    rv.setKeyValue(prefix + "_b_late", c.b_late, xsink);
+    rv.setKeyValue(prefix + "_b_late_parent", c.b_late_parent, xsink);
+}
+
+//! AncestryProbe::copyResolve(): the classes of a scenario are copied and the copies resolved as the copy of a whole
+//! namespace does (qore#7704): while A, the parent class of B, is still getting base classes (\c open_*), and once A
+//! is complete (\c complete_*); returns nothing in a release build
+QoreValue f_copy_resolve(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
+    copy_resolve_t copy_and_resolve = get_copy_resolve();
+    if (!copy_and_resolve) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* early = s.create("Early");
+    s.add(early);
+    QoreClass* late_parent = s.createLate(nullptr);
+    QoreClass* late = s.createLate(late_parent);
+    QoreClass* a = s.create("A");
+    a->addBaseClass(early, true);
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a, true);
+    b->initializeBuiltin();
+    s.add(b);
+    CopyResolveCheck c;
+    c.b = b;
+    c.late = late;
+    c.late_parent = late_parent;
+    std::vector<const QoreClass*> classes = {early, late_parent, late, a, b};
+    // A is open: the copy of A is a snapshot that never gets the later base classes of A, and the copy of B is
+    // registered with A
+    copy_resolve(copy_and_resolve, classes, c, "open", **rv, xsink);
+    a->addBaseClass(late, true);
+    a->initializeBuiltin();
+    s.add(a);
+    rv->setKeyValue("b_late", has_ancestor(b, late), xsink);
+    // A is complete: the copies have the ancestors of the classes that they are copies of
+    copy_resolve(copy_and_resolve, classes, c, "complete", **rv, xsink);
+    return rv.release();
+}
 }
 
 static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
@@ -1172,6 +1256,7 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("copyFaultGap", f_copy_fault_gap, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "target", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "step");
+    module_ns->addBuiltinVariant("copyResolve", f_copy_resolve, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo);
 }
 
 static void ancestryprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
