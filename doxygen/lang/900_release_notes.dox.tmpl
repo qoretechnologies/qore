@@ -3025,6 +3025,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a class injected with @ref Qore::Program::importClass() "Program::importClass()" keeps the class that it
+      replaces alive, so its type checks no longer read freed memory once that class's Program is deleted, and a
+      compiled program or module that injects a class in place of itself or through a cycle is no longer loaded
+      (<a href="https://github.com/qoretechnologies/qore/issues/7664">issue 7664</a>)
     - storing a value whose @ref reference_complex_type "reference" elements need a type check of the variables they
       refer to (ex: <tt>o.r = (\\x,)</tt> with \c r declared as <tt>list<reference<int>></tt>) no longer deadlocks when
       two threads store into targets referring to each other, or hangs when the reference refers to the target's own
