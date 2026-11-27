@@ -151,7 +151,9 @@ public class GraphQLExecutor {
         while no change of state could restrict its code, and a sandbox policy tightened after the executor was
         created counts; it fails closed: @ref True if it cannot be decided.
 
-        @param epoch set to the restriction epoch at which the executor is trusted, or 0 if it is restricted
+        @param epoch set to the restriction epoch at which the executor is trusted, or 0 if it is restricted or if
+        the calling code is restricted (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()",
+        failing closed), as the epoch tells of the changes of state of every %Program
 
         The method is final, so that a subclass cannot change the decision; the handlers of the module check the class
         of the executor themselves as well
@@ -167,7 +169,7 @@ public class GraphQLExecutor {
         # the decision kept while the restriction epoch does not change
         int kept = trusted_epoch;
         if (kept && kept == SandboxManager::getRestrictionEpoch()) {
-            epoch = kept;
+            epoch = GraphQLExecutor::callerIsRestricted() ? 0 : kept;
             return False;
         }
         int self_epoch;
@@ -183,8 +185,18 @@ public class GraphQLExecutor {
         # kept only when both answers were made at the same epoch
         int e = (!rv && self_epoch && self_epoch == code_epoch) ? self_epoch : 0;
         trusted_epoch = e;
-        epoch = e;
+        # the epoch is given only to trusted code: it tells of the changes of state of every Program (qore#7303)
+        epoch = (e && !GraphQLExecutor::callerIsRestricted()) ? e : 0;
         return rv;
+    }
+
+    #! Returns @ref True if the calling code is restricted; fails closed
+    private:internal static bool callerIsRestricted() {
+        try {
+            return SandboxManager::isRestricted();
+        } catch (hash<ExceptionInfo> ex) {
+            return True;
+        }
     }
 
     #! enables or disables pre-execution document validation and sets the complexity budget

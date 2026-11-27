@@ -2292,9 +2292,10 @@ static bool SandboxManager::isFromRestrictedProgram(object obj) [flags=RET_VALUE
     compares it with this method, a check that costs a load of the epoch, and makes the check again when the epoch
     changed.
 
-    The epoch of the process changes with the state of every %Program, so restricted code (isRestricted()) gets 0,
-    which no answer that can be kept has, and the checks give it no epoch either; library code that it calls gets 0
-    as well, and checks the code again each time.
+    The epoch of the process changes with the state of every %Program, so restricted code (isRestricted()) that asks
+    for it gets 0, which no answer that can be kept has, and the checks give it no epoch either.  The code of a
+    library that restricted code calls is that library's: it gets the epoch, and library code that gives an epoch to
+    its caller gives it only to trusted code.
 
     @return the restriction epoch of the process, or 0 for restricted code
 
