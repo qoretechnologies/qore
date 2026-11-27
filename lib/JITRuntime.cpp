@@ -16770,7 +16770,7 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_call_ref_plain_closure(const QoreC
 //! calls a closure through the call-reference entry of its native fast entry if the call allows it (qore#5578 A2)
 /** The entry is the closure body's <tt>\<closure\>_direct_fast(params..., captures..., ctx, xsink)</tt> (a
     context-independent fast entry), which an AOT image registers for the closure's standard native entry; it replaces
-    the closure call path without an argument list (execClosureDirect_t()) for these closures: the arguments are passed
+    the closure call path without an argument list (execClosureDirect_t) for these closures: the arguments are passed
     natively, with no parameter instantiation on the stack of local variables, no instantiation of the captured
     variables (CVecInstantiator), no closure environment and no class or call Program context
     (CalleeProgramContextHelper), which a context-independent body observes none of.
@@ -16792,7 +16792,7 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_call_ref_plain_closure(const QoreC
       (not a reference); the values are read under the variables' locks now and given to the entry (see below).
 
     The refusal of a call that the expression of the background operator makes itself, of code of a Program that may
-    not control threads (qore#7087), is the one of execClosureDirect_t(): before the Program is entered.
+    not control threads (qore#7087), is the one of execClosureDirect_t: before the Program is entered.
 
     \par Captured values
     The image gives a closure with captured variables a call-reference entry only if its body makes no call and has
@@ -16884,7 +16884,7 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
         }
     }
     // a call that the expression of the background operator makes itself, of code of a Program that may not control
-    // threads, is refused before the Program is entered, as execClosureDirect_t() refuses it (qore#7087)
+    // threads, is refused before the Program is entered, as execClosureDirect_t refuses it (qore#7087)
     if (qore_check_background_direct_entry(td, uvb->pgm, false, xsink)) {
         // a refused call releases the temporaries given to it, as the generic call path does
         if (arg_cleanups) {
