@@ -38513,6 +38513,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 iterable_boxed = boxIntInline(iterable_val);
             } else if (iterable_val->getType() == double_type) {
                 iterable_boxed = boxFloatTemp(iterable_val);
+            } else if (iterable_val->getType() == i1_type) {
+                // a bool, which the operator iterates as a single value, as the other execution modes do (qore#7819)
+                iterable_boxed = boxBool(iterable_val);
             } else {
                 error = "unsupported iterable type for IteratorCreateReverse";
                 return false;
@@ -42318,6 +42321,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 iterable_boxed = boxIntInline(iterable_val);
             } else if (iterable_val->getType() == double_type) {
                 iterable_boxed = boxFloatTemp(iterable_val);
+            } else if (iterable_val->getType() == i1_type) {
+                // a bool, which the operator iterates as a single value, as the other execution modes do (qore#7819)
+                iterable_boxed = boxBool(iterable_val);
             } else {
                 error = "unsupported iterable type for IteratorCreate";
                 return false;
