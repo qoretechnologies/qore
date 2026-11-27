@@ -23,7 +23,8 @@
     methods, closures and call references), in loops that assign the local again, and with exceptions raised by the
     call that takes the value and by the destructor of the value.  Its objects print their destruction, so that the
     output shows when each value is released; every mode and the qcc executables at -O0 and -O3 must print the AST
-    interpreter's output (remove-local.expected).
+    interpreter's output (remove-local.expected).  remove-local-debugger.q runs the same code in a Program that allows
+    a debugger, whose functions keep their locals on the runtime stack and whose qcc code has no private root scope.
 */
 class RemoveLocalTest inherits QUnit::Test {
     public {
@@ -34,7 +35,8 @@ class RemoveLocalTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string dir = get_script_dir();
-        string src = dir + "/remove-local.q";
+        #! the scripts, which print the same output
+        list<string> srcs = (dir + "/remove-local.q", dir + "/remove-local-debugger.q");
         string libdir;
         string env;
     }
@@ -52,20 +54,24 @@ class RemoveLocalTest inherits QUnit::Test {
         return ReadOnlyFile::readTextFile(dir + "/remove-local.expected");
     }
 
-    private string run(string mode) {
+    private string run(string mode, string src) {
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b --enable-debug "
             "--exec-mode=%s %s", env, qore_bin, mode, src));
-        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", mode, r.out));
+        assertEq(0, r.rc, sprintf("%s %s: exit status (output: %y)", mode, basename(src), r.out));
         return r.stdout;
     }
 
     testAst() {
-        assertEq(expected(), run("ast"));
+        foreach string src in (srcs) {
+            assertEq(expected(), run("ast", src), basename(src));
+        }
     }
 
     testModes() {
-        foreach string mode in (("ir", "jit", "tiered")) {
-            assertEq(expected(), run(mode), mode);
+        foreach string src in (srcs) {
+            foreach string mode in (("ir", "jit", "tiered")) {
+                assertEq(expected(), run(mode, src), mode + " " + basename(src));
+            }
         }
     }
 
@@ -75,16 +81,19 @@ class RemoveLocalTest inherits QUnit::Test {
             testSkip("qcc is not available");
         }
         TmpDir tmp("qore-remove-local-");
-        foreach string opt in (OptLevels) {
-            string exe = sprintf("%s/remove-local-O%s", tmp.path, opt);
-            int rc;
-            string out = backquote(sprintf("%s %s -O%s -o %s %s 2>&1", env, qcc_bin, opt, exe, src), \rc);
-            assertEq(0, rc, sprintf("qcc -O%s: %s", opt, out));
-            assertTrue(is_file(exe), sprintf("qcc -O%s made no executable: %s", opt, out));
-            # -b must be the first argument of a compiled program
-            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
-            assertEq(0, r.rc, sprintf("-O%s: exit status (output: %y)", opt, r.out));
-            assertEq(expected(), r.stdout, "-O" + opt);
+        foreach string src in (srcs) {
+            string name = basename(src).substr(0, -2);
+            foreach string opt in (OptLevels) {
+                string exe = sprintf("%s/%s-O%s", tmp.path, name, opt);
+                int rc;
+                string out = backquote(sprintf("%s %s -O%s -o %s %s 2>&1", env, qcc_bin, opt, exe, src), \rc);
+                assertEq(0, rc, sprintf("qcc -O%s %s: %s", opt, name, out));
+                assertTrue(is_file(exe), sprintf("qcc -O%s %s made no executable: %s", opt, name, out));
+                # -b must be the first argument of a compiled program
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
+                assertEq(0, r.rc, sprintf("-O%s %s: exit status (output: %y)", opt, name, r.out));
+                assertEq(expected(), r.stdout, sprintf("-O%s %s", opt, name));
+            }
         }
     }
 }

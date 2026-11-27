@@ -165,4 +165,8 @@ reads after remove:
   hash param: RUNTIME-OVERLOAD-ERROR
   call: REFERENCE-CALL-ERROR
   string size: 0
+no root locals:
+  nested string: "abc" null
+  nested hash: {n: 1} null
+  call outside try: REFERENCE-CALL-ERROR
 done

@@ -370,6 +370,36 @@ sub reads_after_remove() {
     }
 }
 
+#! a call through a removed code local, outside a try block
+sub call_removed_code() {
+    code c = \one();
+    remove c;
+    printf("  never printed: %y\n", c());
+}
+
+#! a function whose root block declares no locals: a removed string local of a nested block
+sub nested_block_string() {
+    if (True) {
+        string s = "abc";
+        auto r = remove s;
+        printf("  nested string: %y %y\n", r, s);
+    }
+    if (True) {
+        hash<auto> h = {"n": 1};
+        printf("  nested hash: %y %y\n", remove h, h);
+    }
+}
+
+sub no_root_locals() {
+    print("no root locals:\n");
+    nested_block_string();
+    try {
+        call_removed_code();
+    } catch (hash<ExceptionInfo> ex) {
+        printf("  call outside try: %s\n", ex.err);
+    }
+}
+
 untyped();
 typed();
 scalars();
@@ -381,4 +411,5 @@ weak();
 references();
 closures();
 reads_after_remove();
+no_root_locals();
 print("done\n");
