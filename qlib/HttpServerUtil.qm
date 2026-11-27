@@ -197,7 +197,11 @@ module HttpServerUtil {
     (@ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()"),
     and the handler gets the user that the authenticator identifies and the new keys that it adds to the request
     context, not its changes of the keys of the request or of the server.  The authenticator of restricted code of a
-    handler of restricted code gets the request as the handler's own code does, with the handler's state and keys.  A handler that overrides
+    handler of restricted code, of the handler's own %Program, gets the request as the handler's own code does, with
+    the handler's state and keys, when the server authenticates the request of the handler
+    (@ref HttpServer::AbstractHttpRequestHandler::authenticateRestrictedRequest() "authenticateRestrictedRequest()");
+    an authenticator of another %Program, and one that other code calls with the raw request, gets the request without
+    the handler's state as well.  A handler that overrides
     @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "authenticateRequest()" calls the method of
     the base class for its authenticator: one that calls the authenticator itself skips this filter.
     A stream request of a class of a restricted %Program that a trusted handler creates without filtering the request
@@ -551,9 +555,15 @@ class HttpPlatformAuthentication {
     }
 
     #! Marks the request of the handler on this thread
-    constructor(object handler, hash<auto> cx) {
+    /** @param handler the handler
+        @param cx the request context
+        @param platform @ref True if the platform's trusted authenticator authenticated the request, @ref False if
+        the mark only tells that authenticateRestrictedRequest() dispatches the request to the handler's own
+        authenticateRequest() (qore#7303)
+    */
+    constructor(object handler, hash<auto> cx, bool platform = True) {
         AutoLock al(lock);
-        push marks{tid}, {"token": token, "handler": handler.uniqueHash(), "id": cx.id};
+        push marks{tid}, {"token": token, "handler": handler.uniqueHash(), "id": cx.id, "platform": platform};
     }
 
     #! Removes the mark
@@ -573,8 +583,9 @@ class HttpPlatformAuthentication {
         }
     }
 
-    #! Returns @ref True if the innermost mark of this thread is that of the request of the handler
-    static bool active(object handler, hash<auto> cx) {
+    #! Returns @ref True if the innermost mark of this thread is that of the request of the handler, made by
+    #! authenticateRestrictedRequest() whether or not the platform authenticated the request (qore#7303)
+    static bool dispatched(object handler, hash<auto> cx) {
         AutoLock al(lock);
         *list<hash<auto>> l = marks{string(gettid())};
         if (!l) {
@@ -582,6 +593,18 @@ class HttpPlatformAuthentication {
         }
         hash<auto> top = l.last();
         return top.handler == handler.uniqueHash() && top.id == cx.id;
+    }
+
+    #! Returns @ref True if the innermost mark of this thread is that of the request of the handler, which the
+    #! platform's trusted authenticator authenticated
+    static bool active(object handler, hash<auto> cx) {
+        AutoLock al(lock);
+        *list<hash<auto>> l = marks{string(gettid())};
+        if (!l) {
+            return False;
+        }
+        hash<auto> top = l.last();
+        return top.platform && top.handler == handler.uniqueHash() && top.id == cx.id;
     }
 
     #! Returns the raw value with the changes that a handler made to its copy without the credentials of the request
@@ -5550,10 +5573,8 @@ public class AbstractHttpRequestHandler {
                 || trust.epoch != SandboxManager::getRestrictionEpoch()) {
             restricted = authenticatorIsRestricted(authenticator);
         }
-        # a handler of restricted code gives its authenticator the request that it got: without the credentials, but
-        # with its own state and keys (see authenticateRestrictedRequest())
-        if (*hash<HttpResponseInfo> ah = (restricted && !handlerClassIsRestricted())
-                ? authenticateRestrictedAuthenticator(authenticator, listener, hdr, \cx)
+        if (*hash<HttpResponseInfo> ah = restricted
+                ? authenticateWithRestrictedAuthenticator(authenticator, listener, hdr, \cx)
                 : authenticator.authenticateRequest(listener, hdr, \cx)) {
             return ah;
         }
@@ -5581,6 +5602,33 @@ public class AbstractHttpRequestHandler {
         }
         auth_trust = epoch ? {"authenticator": authenticator, "epoch": epoch} : NOTHING;
         return restricted;
+    }
+
+    #! Authenticates the request with an authenticator of restricted code (qore#7303)
+    /** The handler's own request, without its credentials but with the handler's state and keys, is given only to the
+        authenticator of the handler's own %Program, and only when authenticateRestrictedRequest() dispatches the
+        request to the handler's authenticateRequest(), which gives it that request (see
+        HttpPlatformAuthentication::dispatched()); any other authenticator of restricted code (of a trusted handler,
+        of another %Program than the handler's, or called with the raw request by other code) gets the request as the
+        code that a trusted handler dispatches a request to does (authenticateRestrictedAuthenticator())
+    */
+    private:internal *hash<HttpResponseInfo> authenticateWithRestrictedAuthenticator(
+            AbstractAuthenticator authenticator, HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        if (HttpPlatformAuthentication::dispatched(self, cx) && authenticatorIsOfHandlerProgram(authenticator)) {
+            return authenticator.authenticateRequest(listener, hdr, \cx);
+        }
+        return authenticateRestrictedAuthenticator(authenticator, listener, hdr, \cx);
+    }
+
+    #! Returns @ref True if the authenticator is of the sandboxed %Program of the handler; fails closed
+    private:internal bool authenticatorIsOfHandlerProgram(AbstractAuthenticator authenticator) {
+        try {
+            *int own = SandboxManager::getSandboxedProgramId(self);
+            return exists own && own == SandboxManager::getSandboxedProgramId(authenticator);
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
     }
 
     #! Authenticates the request with the authenticator of restricted code of a trusted handler (qore#7303)
@@ -6107,6 +6155,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
                 return ah;
             }
             mark = new HttpPlatformAuthentication(self, cx);
+        } else {
+            # the handler's own authenticateRequest() gets the request that the handler gets, also for its authenticator
+            # of restricted code (see authenticateRequest()); the mark tells it so, for this call only (qore#7303)
+            mark = new HttpPlatformAuthentication(self, cx, False);
         }
         # the filter of the request for the handler's code, for the rest of the request (see
         # withholdCredentialsForDispatch())
