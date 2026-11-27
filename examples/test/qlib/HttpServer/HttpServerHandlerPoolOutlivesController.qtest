@@ -223,6 +223,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         addTestCase("h1: a queued request runs on the pool after the controller is restarted", \restartTest());
         addTestCase("h1: a queued request that runs after the controller was deleted ends its count",
             \deletedControllerTest());
+        addTestCase("h1: a request whose controller is deleted after its result was handled ends its count",
+            \deletedAfterResultTest());
         set_return_value(main());
     }
 
@@ -422,5 +424,64 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
         assertEq("SOCKET-CLOSED", readEnd(s.b), "the connection of request B is closed");
         assertEq(0, h.handled.size(), "the handler of request B does not run");
+    }
+
+    deletedAfterResultTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for the test hooks of the controller");
+        }
+        StopHandler h();
+        TestServer srv(<HttpServerOptionInfo>{
+            "logger": new Logger("pool-outlives-controller", LoggerLevel::getLevelError()),
+        });
+        on_exit stopServer(srv);
+        srv.setHandler("stop", "", NOTHING, h);
+        srv.setDefaultHandler("stop", h);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        # the request's result has been handled: once its connection is closed, and no callback of the controller
+        # runs any more, the controller is deleted, before the request's dispatch ends
+        Queue closed();
+        Queue deleted();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                closed.push(uh);
+            });
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                try {
+                    string closed_uh = closed.get(HangTimeout);
+                    if (closed_uh != uh) {
+                        throw "TEST-ERROR", sprintf("connection %y was closed, not %y", closed_uh, uh);
+                    }
+                    # no callback of the controller runs any more
+                    AsyncIoController::flushCallbacks();
+                    delete c;
+                    deleted.push(uh);
+                } catch (hash<ExceptionInfo> ex) {
+                    deleted.push(sprintf("ERROR: %s: %s", ex.err, ex.desc));
+                }
+            });
+        on_exit {
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook");
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook");
+        }
+
+        Socket sock();
+        on_exit sock.close();
+        sock.connect("127.0.0.1:" + li.port, HangTimeout);
+        sock.send("GET /req HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        HttpServer::HttpListenerInterface l = srv.lt.req_listener.get(HangTimeout);
+        hash<auto> resp = sock.readHTTPHeader(HangTimeout);
+        assertEq(200, resp.status_code, "the request is answered");
+        assertEq("ok", sock.recv(resp."content-length".toInt(), HangTimeout), "the response is complete");
+        assertEq("req", h.handled.get(HangTimeout), "the handler of the request ran");
+        # the client closes its side, which ends the server's lingering close of the connection
+        sock.close();
+        string uh = deleted.get(HangTimeout);
+        assertFalse(uh =~ /^ERROR: /, "the controller is deleted after the result was handled: " + uh);
+        # the dispatch ends with the controller gone
+        assertEq(0, l.dispatch_counter.waitForZero(HangTimeout), "the count of the request ends");
     }
 }
