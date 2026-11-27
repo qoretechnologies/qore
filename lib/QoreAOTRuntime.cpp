@@ -15339,6 +15339,15 @@ extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v1(const QoreAOTCa
         return;
     }
     // called by a destructor function of the image: nothing may escape
+    //
+    // Only the rows of the registry are removed: a variant that has published one of these entries
+    // (UserVariantBase::aot_callref_entry, which is never cleared) keeps pointing into the image's table, and the
+    // call-reference helpers read it (QoreAOTCallRefEntry::fn and cref_fn) as they read the variant's native entry
+    // (cached_aot_fn) of the same image.  This relies on the invariant that an AOT image is never unmapped while
+    // code can run: Qore's binary module loader never dlcloses a loaded module, even on reinjection or shutdown
+    // (see getAOTMetadataStorage() and ~QoreBuiltinModule()), and an executable's own image lives as long as the
+    // process, so the destructor functions run only at process exit.  A loader that unmaps images must clear the
+    // published entries of the variants of the image first.
     try {
         QoreAOTCallRefRegistry& reg = QoreAOTCallRefRegistry::get();
         QoreAutoRWWriteLocker al(reg.lock);
