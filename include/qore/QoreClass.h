@@ -1128,22 +1128,26 @@ public:
         builds it, with the ancestors that this class got afterwards; until then the subclass has only the
         ancestors that this class had when the subclass inherited it.
 
-        The completion fixes only the list of ancestors of the subclass: what is decided from it (instanceof and
-        QoreClass::getClass() with a class ID, the private data shared with virtual ancestors, and the base classes
-        whose destructors and copy methods run).  What was derived from the hierarchy when the subclass was
-        registered before this class was complete is not computed again: the member initialization list of the
-        subclass, the resolution of its abstract methods, and those of this class, which the initialization of the
-        subclass initializes early (its builtin parent classes are initialized with it), so the members with
-        initial values and the abstract methods of the ancestors that this class gets afterwards are not reflected
-        in them.
+        The members that the subclass derives from this class are completed later, when this class is finalized:
+        registered with QoreNamespace::addSystemClass(), or finalized with finalizeBuiltinWithoutRegistration() if it
+        is not registered (not by this call: a module can add methods and members to this class between the two, as
+        the \c jni module does), and when the members of all of its parent classes are complete.  The members of the
+        subclass are then built again with the members of the ancestors that this class got afterwards and the
+        members that this class got itself, with a new member initialization list, so that its objects initialize
+        them and find them by name; an import copy of the subclass made before then (Program::importClass()) is
+        completed in the same way.  Until then the subclass has the members that this class had itself when the
+        subclass was registered; the initialization of the subclass does not resolve the members of this class while
+        its base classes are still being added (they are resolved when it is finalized).
 
         No object of the subclass may be created before the ancestry of this class is complete: the virtual flags
         of the ancestors of the subclass can change when its list is built again (when an ancestor is reached
         through a virtual and a non-virtual path), and the destructors that run for an object would then not match
         the constructors that ran for it.  This class, whose base classes and methods are still being added, is not
-        safe to use from other threads before this call, nor is the subclass, whose lookups reach it; only the list
-        of ancestors of the subclass can be read by other threads while it is completed: the module that creates the
-        classes must not let other threads use them before then.
+        safe to use from other threads before it is finalized, nor is the subclass, whose lookups reach it: the
+        module that creates the classes must not let other threads use them before then.  Only the list of
+        ancestors of the subclass and its members (with its member initialization list) can be read by other
+        threads while they are completed (a reader keeps reading the members that it found, which are kept until the
+        class is destroyed).
 
         If this function is never called for this class (and it is never registered in a namespace), the ancestry of
         this class and of its subclasses is never complete: the subclasses keep the ancestors that they have, and
@@ -1157,6 +1161,18 @@ public:
         rescanParents()); but a QoreClass that inherits a QoreBuiltinClass whose ancestry is not complete is
         completed like any other subclass.
 
+        Limits: the abstract methods of the subclass are not completed: the initialization of the subclass
+        initializes this class early (its builtin parent classes are initialized with it), which merges the abstract
+        methods of the parent classes that this class has then into this class and the subclass, so the abstract
+        methods of the ancestors that this class gets afterwards are not reflected in them (qore#7702).  A class that
+        is closed with this call but never finalized (registered, or finalized with
+        finalizeBuiltinWithoutRegistration()) never completes the members of its subclasses (they keep what they
+        have); a subclass parsed from %Qore code (or imported from compiled code) while this class is not complete
+        gets only the completion of its list of ancestors; a member gate or member write gate that this class gets
+        after a subclass inherited it is not inherited by the subclass; a QoreClass (not a QoreBuiltinClass) that
+        inherits this class is completed like a builtin subclass, but its own subclasses registered before it are
+        not.
+
         Safe to call multiple times: once the ancestry of the class is complete, subsequent calls do nothing; while
         it is not (the class is registered with a parent class whose ancestry is not complete), each call takes a
         global lock, and a class that is closed but not complete and has no such parent class (after a completion
@@ -1166,6 +1182,25 @@ public:
         @since %Qore 3.0
     */
     DLLEXPORT void initializeBuiltin();
+
+    //! finalizes a builtin class that is not registered in a namespace, as QoreNamespace::addSystemClass() does
+    /** Call this for a class whose base classes, methods and members have all been added (after initializeBuiltin()
+        and after the methods and members are added) when the class is not registered in a namespace with
+        QoreNamespace::addSystemClass(), for example when a module abandons a class that it created because another
+        class of the same name was created meanwhile, and subclasses of it may have been created before it was
+        complete (see initializeBuiltin()): the class is finalized as addSystemClass() finalizes it (its members are
+        resolved and frozen, its member initialization list is built) without being added to a namespace, and the
+        subclasses that inherited it before it was complete get its members and those of its later ancestors.
+        Without this call (or addSystemClass()), such subclasses never get them.
+
+        Calling it again, or registering the class with QoreNamespace::addSystemClass() afterwards, does not
+        finalize the class again.
+
+        @see _QORE_HAS_QORECLASS_FINALIZE_WITHOUT_REGISTRATION
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void finalizeBuiltinWithoutRegistration();
 
     //! call this function if your builtin class requires *all* methods (except the constructor) to be run in an RMutex lock
     /** use this for classes that require exclusive access to the private data in all functions
