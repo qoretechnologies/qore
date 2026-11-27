@@ -218,7 +218,8 @@ takes the call only for a closure of exactly `QoreClosureNode` (an object closur
 generic type context, whose variant has the image's native code with an entry for it that takes the arguments and as
 many captured values as the closure has, which runs in the Program that defined its code (`QoreClosureNode::getProgram()
 == uvb->pgm`; a closure created in another Program than its code's takes the generic path), that Program being the
-caller's or a module's (module lifetime), not being deleted and without a debugger, with a plain call Program context,
+caller's or a module's (module lifetime), without fast-call blocks (`UserVariantBase::fastCallBlocked()`: its
+Program's deletion started, or a closure of its code runs in another Program) and without a debugger, with a plain call Program context,
 no sandbox provenance or origin restriction recorded for the closure, no thread entry handler to run and no exception
 pending.  It reads each captured value under its variable's lock (`ClosureVarValue::tryReadNativeInt()`,
 `tryReadNativeFloat()`, `tryReadNativeBool()`); a variable that holds no value of its type (emptied with `delete`, or

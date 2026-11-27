@@ -15374,7 +15374,7 @@ struct QoreRtCrossModuleCallState {
             }
         }
         // the thread holds a count of the Program now, so a deletion that started is seen
-        if (check_deleted && uvb->pgm_deleted.load(std::memory_order_acquire)) {
+        if (check_deleted && uvb->pgmDeleted()) {
             xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
                 "cannot be accessed at runtime");
             return -1;
@@ -16856,7 +16856,9 @@ static QORE_INTERN_NOINLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(const 
         return QoreCallRefOutcome::Miss;
     }
     // a debugger attached to the closure's Program, which is allocated (the caller's, or a module's)
-    if (uvb->pgm_deleted.load(std::memory_order_acquire) || qore_rt_debugger_attached(uvb)
+    // the variant's fast-call blocks: its Program's deletion has started, or a closure of its code runs in another
+    // Program (qore#7202)
+    if (uvb->fastCallBlocked() || qore_rt_debugger_attached(uvb)
             || !runtime_call_context_is_plain(call.td, call.caller_pgm) || *xsink) {
         return QoreCallRefOutcome::Miss;
     }
