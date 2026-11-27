@@ -5754,12 +5754,14 @@ public:
             QoreProgram* expected = const_cast<QoreProgram*>(pgm);
             bool taken;
             {
-                // a class whose sandboxed source Program is released is restricted from now on (qore#7303)
-                QoreRestrictionChangeHelper rch;
+                // a class whose sandboxed source Program is released is restricted from now on (qore#7303): the state
+                // is decided once, and the restriction epoch changes only when it can make the class restricted
+                const bool sandboxed = qore_program_is_sandboxed(pgm);
+                std::unique_ptr<QoreRestrictionChangeHelper> rch(sandboxed ? new QoreRestrictionChangeHelper : nullptr);
                 // see getReferencedSourceProgram()
                 std::lock_guard<std::mutex> al(dataLock());
                 released_spgm_id.store(pgm->getProgramId());
-                released_sandboxed.store(qore_program_is_sandboxed(pgm));
+                released_sandboxed.store(sandboxed);
                 taken = spgm.compare_exchange_strong(expected, nullptr);
             }
             if (taken) {
@@ -5773,14 +5775,19 @@ public:
             vars.del(xsink);
             QoreProgram* p;
             {
-                // a class whose sandboxed source Program is released is restricted from now on (qore#7303)
-                QoreRestrictionChangeHelper rch;
+                // a class whose sandboxed source Program is released is restricted from now on (qore#7303); the state
+                // is decided once, and the restriction epoch changes only when it can make the class restricted
+                std::unique_ptr<QoreRestrictionChangeHelper> rch;
                 // see getReferencedSourceProgram()
                 std::lock_guard<std::mutex> al(dataLock());
                 p = spgm.load();
                 if (p) {
+                    const bool sandboxed = qore_program_is_sandboxed(p);
+                    if (sandboxed) {
+                        rch.reset(new QoreRestrictionChangeHelper);
+                    }
                     released_spgm_id.store(p->getProgramId());
-                    released_sandboxed.store(qore_program_is_sandboxed(p));
+                    released_sandboxed.store(sandboxed);
                     p = spgm.exchange(nullptr);
                 }
             }

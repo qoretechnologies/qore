@@ -56,6 +56,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <condition_variable>
+#include <chrono>
 #include <unordered_map>
 #include <string>
 #include <vector>
@@ -2434,6 +2436,56 @@ int64 qore_restriction_epoch() {
     return qore_restriction_epoch_value.load(std::memory_order_acquire);
 }
 
+#ifdef DEBUG
+namespace {
+// the pause of a change of state that can make code restricted after its first change of the epoch (tests only):
+// 0: no pause, 1: the next change pauses, 2: a change is paused
+std::mutex dbg_restriction_change_lock;
+std::condition_variable dbg_restriction_change_cond;
+int dbg_restriction_change_state = 0;
+// the Qore thread whose next change pauses
+int dbg_restriction_change_tid = 0;
+// the number of checks made by the checks that give an epoch (tests only)
+std::atomic<int64> dbg_restriction_checks{0};
+}
+
+void qore_dbg_restriction_change_pause() {
+    std::unique_lock<std::mutex> lck(dbg_restriction_change_lock);
+    if (dbg_restriction_change_state != 1 || dbg_restriction_change_tid != q_gettid()) {
+        return;
+    }
+    dbg_restriction_change_state = 2;
+    dbg_restriction_change_cond.notify_all();
+    dbg_restriction_change_cond.wait(lck, [] () { return dbg_restriction_change_state != 2; });
+}
+
+void qore_dbg_restriction_change_arm(int tid) {
+    std::lock_guard<std::mutex> lck(dbg_restriction_change_lock);
+    dbg_restriction_change_state = 1;
+    dbg_restriction_change_tid = tid;
+}
+
+bool qore_dbg_restriction_change_wait_paused(int64 timeout_ms) {
+    std::unique_lock<std::mutex> lck(dbg_restriction_change_lock);
+    return dbg_restriction_change_cond.wait_for(lck, std::chrono::milliseconds(timeout_ms),
+        [] () { return dbg_restriction_change_state == 2; });
+}
+
+void qore_dbg_restriction_change_resume() {
+    std::lock_guard<std::mutex> lck(dbg_restriction_change_lock);
+    dbg_restriction_change_state = 0;
+    dbg_restriction_change_cond.notify_all();
+}
+
+void qore_dbg_restriction_check_inc() {
+    dbg_restriction_checks.fetch_add(1, std::memory_order_relaxed);
+}
+
+int64 qore_dbg_restriction_check_count() {
+    return dbg_restriction_checks.load(std::memory_order_relaxed);
+}
+#endif
+
 void qore_restriction_epoch_bump() {
     // release: the state changes before the bump can be seen by a reader that sees the new epoch; acquire: the bump
     // is ordered after the state changes that come before it in the writer (QoreRestrictionChangeHelper)
@@ -2710,11 +2762,12 @@ int qore_program_private::commitPendingCreatorSandbox(ExceptionSink* xsink) {
     }
     dropPendingCreatorSandbox();
     commit_restricted_caller = restricted;
-    // the committed code and the sandbox attached for it can make the Program and its classes restricted (qore#7303)
-    QoreRestrictionChangeHelper rch;
     // restricted code commits code with no restricting sandbox that the Program keeps: restricted for good
-    // (qore#7737); set only when the code is committed, so a parse that fails or is rolled back does not mark it
+    // (qore#7737); set only when the code is committed, so a parse that fails or is rolled back does not mark it.  The
+    // mark makes the Program and its classes restricted (qore#7303); the sandbox attached for the code changed the
+    // epoch in addCreatorSandbox(), and the classes that the commit commits are new
     if (mark) {
+        QoreRestrictionChangeHelper rch;
         restricted_marked.store(true, std::memory_order_release);
     }
     return 0;

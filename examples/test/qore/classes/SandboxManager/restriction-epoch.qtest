@@ -35,6 +35,33 @@ code sub get_code() {
     return sub () {};
 }
 
+int sub get_epoch() {
+    return SandboxManager::getRestrictionEpoch();
+}
+
+int sub check_epoch(object o) {
+    int epoch = -1;
+    SandboxManager::isFromRestrictedProgram(o, \\epoch);
+    return epoch;
+}
+
+# a Program that uses the class Made of this Program
+Program sub make_user() {
+    Program u(PO_NO_CHILD_PO_RESTRICTIONS);
+    u.importClass(\"Made\");
+    u.parse(\"%modern\\nobject sub make_imported() { return new Made(); }\\n\", \"user\");
+    return u;
+}
+
+# calls the code with the Program: restricted code on the call stack of the code that it calls
+string sub run(code c, Program p) {
+    return c(p);
+}
+
+code sub get_parse_into() {
+    return \\parse_into();
+}
+
 string sub parse_into(Program p) {
     try {
         p.parsePending(\"%modern\\nint sub added() { return 1; }\\n\", \"added\");
@@ -55,6 +82,11 @@ string sub parse_into(Program p) {
         addTestCase("code parsed by restricted code", \parseTest());
         addTestCase("restricted code is never kept as trusted", \restrictedTest());
         addTestCase("threads checking while another restricts", \concurrencyTest());
+        addTestCase("an answer made while a change is made is not kept", \midChangeTest());
+        addTestCase("the source Program of a class released", \classReleaseTest());
+        addTestCase("code committed by code whose domains are restricted", \restrictedMarkTest());
+        addTestCase("the epoch is not given to restricted code", \sideChannelTest());
+        addTestCase("a kept answer is used without a check", \keptTest());
         set_return_value(main());
     }
 
@@ -66,7 +98,7 @@ string sub parse_into(Program p) {
         int epoch;
         assertFalse(SandboxManager::isFromRestrictedProgram(o, \epoch), "trusted");
         assertEq(SandboxManager::getRestrictionEpoch(), epoch, "the answer is kept at the current epoch");
-        # a kept answer is given at once while the epoch does not change
+        # checked again while the epoch does not change: the same epoch is given
         int kept = epoch;
         assertFalse(SandboxManager::isFromRestrictedProgram(o, \epoch));
         assertEq(kept, epoch, "the kept epoch is left as it is");
@@ -203,6 +235,110 @@ string sub parse_into(Program p) {
         for (int i = 0; i < threads; ++i) {
             assertTrue(results.get(HangGuard), sprintf("thread %d refuses the object after the restriction", i));
         }
+    }
+
+    #! An answer made between the changes of the epoch of a change of state (from the state before the change, at the
+    #! epoch that the first change gave) is not used once the change is made: the second change of the epoch makes it
+    #! invalid (qore#7303)
+    midChangeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the pause of a change of state needs a debug build of the library");
+        }
+        SandboxManager sm = permissiveManager();
+        Program p = getProgram(sm);
+        object o = p.callFunction("make");
+        Queue tids();
+        Queue go();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            tids.push(gettid());
+            go.get(HangGuard);
+            sm.setUncontrolledApiPolicy(False);
+        }();
+        int tid = tids.get(HangGuard);
+        call_function("dbg_restriction_change_arm", tid);
+        go.push(True);
+        assertTrue(call_function("dbg_restriction_change_wait_paused", 20000), "the change is paused");
+        # the state has not changed yet: the answer is trusted, made at the epoch that the first change gave
+        int epoch;
+        bool restricted = SandboxManager::isFromRestrictedProgram(o, \epoch);
+        int mid = SandboxManager::getRestrictionEpoch();
+        call_function("dbg_restriction_change_resume");
+        done.waitForZero(HangGuard);
+        assertFalse(restricted, "the state before the change");
+        assertEq(mid, epoch, "the answer is kept at the epoch of the paused change");
+        assertNeq(epoch, SandboxManager::getRestrictionEpoch(), "the epoch changed again after the change");
+        assertTrue(SandboxManager::isFromRestrictedProgram(o, \epoch), "the object is refused after the change");
+    }
+
+    #! A class whose sandboxed source Program is released is judged by the recorded state of that Program: a kept
+    #! answer for an object of the class in another Program is not used (qore#7303)
+    classReleaseTest() {
+        Program src = getProgram(permissiveManager());
+        # a Program that the trusted code of a trusting sandbox creates, which uses the class of the source Program
+        Program user = src.callFunction("make_user");
+        object o = user.callFunction("make_imported");
+        int epoch;
+        assertFalse(SandboxManager::isFromRestrictedProgram(o, \epoch), "an object of a class of a trusted sandbox");
+        delete src;
+        assertNeq(epoch, SandboxManager::getRestrictionEpoch());
+        assertTrue(SandboxManager::isFromRestrictedProgram(o, \epoch), "refused once the source Program is gone");
+    }
+
+    #! Code that is committed for restricted code in a Program by code that no restricting sandbox governs marks the
+    #! Program restricted for good (qore#7737): a kept answer is not used
+    restrictedMarkTest() {
+        Program t(PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        t.parse(Source, "trusted");
+        object o = t.callFunction("make");
+        int epoch;
+        assertFalse(SandboxManager::isFromRestrictedProgram(o, \epoch));
+        # the code of a sandbox that trusts its code parses code into the Program for restricted code: the Program
+        # keeps no restricting sandbox, and is marked restricted (qore#7737)
+        Program s = getProgram(permissiveManager());
+        Program r = getProgram(new SandboxManager());
+        assertEq("OK", r.callFunction("run", s.callFunction("get_parse_into"), t),
+            "code parses code into the Program for restricted code");
+        assertNeq(epoch, SandboxManager::getRestrictionEpoch());
+        assertTrue(SandboxManager::isFromRestrictedProgram(o, \epoch), "the object is refused");
+    }
+
+    #! The epoch of the process tells of the changes of state of every Program: restricted code gets 0, also from the
+    #! checks (qore#7303)
+    sideChannelTest() {
+        assertGt(0, SandboxManager::getRestrictionEpoch(), "trusted code gets the epoch");
+        Program r = getProgram(new SandboxManager());
+        assertEq(0, r.callFunction("get_epoch"), "restricted code gets 0");
+        Program t(PO_NO_CHILD_PO_RESTRICTIONS);
+        t.parse(Source, "trusted");
+        assertEq(0, r.callFunction("check_epoch", t.callFunction("make")), "and no epoch from a check");
+    }
+
+    #! An answer that is kept is used without a check while the epoch does not change (debug builds count the checks)
+    keptTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the checks are counted by a debug build of the library");
+        }
+        Program p = getProgram(permissiveManager());
+        object o = p.callFunction("make");
+        int epoch;
+        SandboxManager::isFromRestrictedProgram(o, \epoch);
+        int checks = call_function("dbg_restriction_check_count");
+        # what a caller that keeps the answer does
+        bool restricted = False;
+        if (!epoch || epoch != SandboxManager::getRestrictionEpoch()) {
+            restricted = SandboxManager::isFromRestrictedProgram(o, \epoch);
+        }
+        assertFalse(restricted);
+        assertEq(checks, call_function("dbg_restriction_check_count"), "no check for a kept answer");
+        # a change of state: checked again
+        Program q(PO_NO_CHILD_PO_RESTRICTIONS);
+        q.setSandboxManager(permissiveManager());
+        if (!epoch || epoch != SandboxManager::getRestrictionEpoch()) {
+            restricted = SandboxManager::isFromRestrictedProgram(o, \epoch);
+        }
+        assertEq(checks + 1, call_function("dbg_restriction_check_count"), "checked again after a change");
     }
 
     #! returns a sandbox that allows everything, with which a host only interrupts and limits its trusted code
