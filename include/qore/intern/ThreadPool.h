@@ -131,13 +131,35 @@ public:
         return sandbox_context.module_cleanup_delegate;
     }
 
-    DLLLOCAL void cancel(ExceptionSink* xsink) {
+    //! Runs the cancel callbacks of a task that its pool cancels: the task's own, then the pool's
+    /** Both run with the context of the task's submission (its sandbox scope, run-time parse options and caller
+        Program), as the task's own code would have.  The pool's callback gets the task's callable as its only
+        argument and runs with a sink of its own, so that it runs also when the task's own callback raises an
+        exception; its exceptions are then added to \a xsink.
+
+        @param pool_cb the pool's callback for every canceled task (ThreadPool::setTaskCancelCallback()), or nullptr
+        @param xsink the sink for the exceptions of both callbacks
+    */
+    DLLLOCAL void cancel(const ResolvedCallReferenceNode* pool_cb, ExceptionSink* xsink) {
+        if (!cancelCode && !pool_cb) {
+            return;
+        }
+        QoreModuleCleanupDelegateHelper delegate(sandbox_context.module_cleanup_delegate);
+        QoreThreadRuntimeParseOptionsHelper po_helper(&runtime_po);
+        SandboxScope sandbox_scope(sandbox_context);
+        QoreCallerProgramScope caller_scope(&caller);
         if (cancelCode) {
-            QoreModuleCleanupDelegateHelper delegate(sandbox_context.module_cleanup_delegate);
-            QoreThreadRuntimeParseOptionsHelper po_helper(&runtime_po);
-            SandboxScope sandbox_scope(sandbox_context);
-            QoreCallerProgramScope caller_scope(&caller);
             cancelCode->invoke(0, xsink).discard(xsink);
+        }
+        if (pool_cb) {
+            ExceptionSink pool_xsink;
+            {
+                // the argument list is released in the submitter's context, before the scopes above end
+                ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &pool_xsink);
+                args->push(code->refRefSelf(), &pool_xsink);
+                pool_cb->invoke(*args, &pool_xsink).discard(&pool_xsink);
+            }
+            xsink->assimilate(pool_xsink);
         }
     }
 
@@ -306,6 +328,12 @@ protected:
     bool manager_ref = false;
     //! see dbgHoldDispatch()
     bool dbg_hold_dispatch = false;
+
+    //! The callback called for every task that the pool cancels (setTaskCancelCallback()), or nullptr
+    /** Read and written with \a m held; the manager thread takes it over when it marks the pool stopped (worker()) and
+        releases it after the cancellations, and it cannot be set once the pool has stopped
+    */
+    ResolvedCallReferenceNode* task_cancel_cb = nullptr;
 
     int max,        // maximum number of threads in pool (if <= 0 then unlimited)
         minidle,     // minimum number of idle threads
@@ -565,9 +593,36 @@ public:
         assert(fh.empty());
         assert(dh.empty());
         assert(!reserved);
+        // the manager thread released it, or it was never set (setTaskCancelCallback() fails once the pool stopped)
+        assert(!task_cancel_cb);
         if (sbx) {
             sbx->deref(nullptr);
         }
+    }
+
+    //! Sets the callback called for every task that the pool cancels, replacing any; see QC_ThreadPool.qpp
+    /** @param cb the callback, whose reference the pool takes over (also on error), or nullptr to clear it
+        @param xsink for the exception raised and for the release of the callback that was replaced
+
+        @return 0 for OK, -1 if the pool has stopped (an exception is raised)
+    */
+    DLLLOCAL int setTaskCancelCallback(ResolvedCallReferenceNode* cb, ExceptionSink* xsink) {
+        // the new callback, until the pool takes it, then the one that it replaces; released without the lock, as its
+        // release can run destructors
+        ReferenceHolder<ResolvedCallReferenceNode> holder(cb, xsink);
+        ResolvedCallReferenceNode* old;
+        {
+            AutoLocker al(m);
+            if (stopped) {
+                xsink->raiseException("THREADPOOL-ERROR", "ThreadPool::setTaskCancelCallback() cannot be called "
+                    "after the ThreadPool has stopped");
+                return -1;
+            }
+            old = task_cancel_cb;
+            task_cancel_cb = holder.release();
+        }
+        holder = old;
+        return 0;
     }
 
     DLLLOCAL void toString(QoreString& str) {

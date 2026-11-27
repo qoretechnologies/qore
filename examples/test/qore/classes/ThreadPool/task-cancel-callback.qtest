@@ -1,0 +1,327 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread pool workers and manager threads, cancellation in the manager thread and sandbox policy on sockets
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    ThreadPool::setTaskCancelCallback() (qore#7784): the pool calls the callback once for each task that it cancels,
+    with the task's callable, after the task's own cancel callback, in its own thread with the context of the task's
+    submission, and releases it after the last canceled task.  The tests synchronize on queues and counters: a
+    callback reports its release from the destructor of an object that only it holds, after which the pool calls no
+    callback any more; timeouts only bound a failing run.  The exceptions of the callback are tested in
+    task-cancel-callback-errors.qtest, as the pool reports them on the process's standard error.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class TaskCancelCallbackTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Records the calls of a pool's task cancel callback, and its release
+class CancelRecorder {
+    private {
+        Queue q;
+        string id;
+        *Counter released;
+    }
+
+    constructor(Queue q, string id, *Counter released) {
+        self.q = q;
+        self.id = id;
+        self.released = released;
+    }
+
+    destructor() {
+        q.push("released " + id);
+        if (released) {
+            released.dec();
+        }
+    }
+
+    #! Returns an empty string: a closure that calls it holds the object
+    string getSuffix() {
+        return "";
+    }
+
+    canceled(code task) {
+        q.push("callback " + id);
+        # the argument is the callable of the canceled task, which reports the call
+        task(True);
+    }
+}
+
+#! Connects to a port, for the sandbox policy of the context that the callback runs with
+class PolicyProbe {
+    static string connect(int port) {
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, HangTimeout);
+            s.close();
+            return "CONNECTED";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+class TaskCancelCallbackTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ThreadPool task cancel callback", "1.0") {
+        addTestCase("called once per task canceled by a task of the pool releasing it", \ownWorkerTest());
+        addTestCase("called once per task canceled by stop()", \stopTest());
+        addTestCase("called once per task canceled by the destructor", \destructorTest());
+        addTestCase("not called for the tasks that ran", \ranTest());
+        addTestCase("cleared with NOTHING", \clearTest());
+        addTestCase("set concurrently from many threads", \concurrentSetTest());
+        addTestCase("refused after the pool stopped", \stoppedTest());
+        addTestCase("refused for code that may not use the thread classes", \permissionTest());
+        addTestCase("runs with the sandbox of the task's submission", \sandboxContextTest());
+        set_return_value(main());
+    }
+
+    #! Returns the callback of a CancelRecorder, which only the callback holds
+    private static code makeCallback(Queue q, string id = "pool", *Counter released) {
+        CancelRecorder rec(q, id, released);
+        return sub (code task) { rec.canceled(task); };
+    }
+
+    #! Submits a task that reports whether it ran or its callable was called by a cancel callback, and its own cancel
+    #! callback
+    private static submitTask(ThreadPool tp, Queue q, int n) {
+        tp.submit(sub (*bool canceled) { q.push((canceled ? "canceled " : "ran ") + n); },
+            sub () { q.push("own " + n); });
+    }
+
+    #! As submitTask(), with a task callable that reports its release
+    private static submitTrackedTask(ThreadPool tp, Queue q, int n) {
+        CancelRecorder rel(q, "task " + n);
+        tp.submit(sub (*bool canceled) { q.push((canceled ? "canceled " : "ran ") + n + rel.getSuffix()); },
+            sub () { q.push("own " + n); });
+    }
+
+    #! Returns the next items of the queue
+    private list<string> getItems(Queue q, int n) {
+        list<string> rv = ();
+        while (n--) {
+            rv += q.get(HangTimeout);
+        }
+        return rv;
+    }
+
+    #! The cancellations of three tasks, each with its own callback first, then the pool's, and the pool's release
+    private static list<string> canceledItems(string id = "pool") {
+        list<string> rv = ();
+        foreach int n in (1..3) {
+            rv += ("own " + n, "callback " + id, "canceled " + n);
+        }
+        rv += "released " + id;
+        return rv;
+    }
+
+    #! Holds the queued tasks of a pool, or skips the test where the hook is not available
+    private holdOrSkip(ThreadPool tp) {
+        if (!qore_test_thread_pool_hold_dispatch(tp, True)) {
+            testSkip("needs a debug build of the library to keep the tasks queued");
+        }
+    }
+
+    ownWorkerTest() {
+        Queue q();
+        Counter go(1);
+        ThreadPool tp(1);
+        tp.setTaskCancelCallback(TaskCancelCallbackTest::makeCallback(q));
+        # the only worker runs this task while the others are queued: it deletes the pool, which the pool's own
+        # thread then stops (ThreadPool::stopFromOwnWorker()), canceling the queued tasks
+        tp.submit(sub () {
+            go.waitForZero(HangTimeout);
+            q.push("ran 0");
+            delete tp;
+        });
+        map TaskCancelCallbackTest::submitTask(tp, q, $1), 1..3;
+        go.dec();
+        assertEq(("ran 0",) + canceledItems(), getItems(q, 11));
+        assertEq(0, q.size(), "no callback is called after the pool released it");
+    }
+
+    stopTest() {
+        Queue q();
+        ThreadPool tp(1);
+        holdOrSkip(tp);
+        tp.setTaskCancelCallback(TaskCancelCallbackTest::makeCallback(q));
+        map TaskCancelCallbackTest::submitTask(tp, q, $1), 1..3;
+        # the cancellations run in the pool's thread, also after stop() returned
+        tp.stop();
+        assertEq(canceledItems(), getItems(q, 10));
+        assertEq(0, q.size(), "no callback is called after the pool released it");
+    }
+
+    destructorTest() {
+        Queue q();
+        ThreadPool tp(1);
+        holdOrSkip(tp);
+        tp.setTaskCancelCallback(TaskCancelCallbackTest::makeCallback(q));
+        map TaskCancelCallbackTest::submitTask(tp, q, $1), 1..3;
+        delete tp;
+        assertEq(canceledItems(), getItems(q, 10));
+        assertEq(0, q.size(), "no callback is called after the pool released it");
+    }
+
+    ranTest() {
+        Queue q();
+        ThreadPool tp(1);
+        tp.setTaskCancelCallback(TaskCancelCallbackTest::makeCallback(q));
+        map TaskCancelCallbackTest::submitTask(tp, q, $1), 1..3;
+        # every queued task runs: none is canceled
+        tp.stopWait();
+        assertEq(("ran 1", "ran 2", "ran 3", "released pool"), getItems(q, 4));
+        assertEq(0, q.size(), "the callback is not called for a task that ran");
+    }
+
+    clearTest() {
+        Queue q();
+        Counter go(1);
+        ThreadPool tp(1);
+        tp.setTaskCancelCallback(TaskCancelCallbackTest::makeCallback(q));
+        tp.setTaskCancelCallback();
+        # the replaced callback is released by the call
+        assertEq("released pool", q.get(0), "the cleared callback is released at once");
+        tp.submit(sub () {
+            go.waitForZero(HangTimeout);
+            delete tp;
+            q.push("deleted");
+        });
+        map TaskCancelCallbackTest::submitTask(tp, q, $1), 1..2;
+        TaskCancelCallbackTest::submitTrackedTask(tp, q, 3);
+        go.dec();
+        # only the tasks' own callbacks run; the last task's callable is released after its cancel callbacks, when the
+        # pool's thread has no other callback to call
+        assertEq(("deleted", "own 1", "own 2", "own 3", "released task 3"), getItems(q, 5));
+        assertEq(0, q.size(), "no pool callback runs");
+    }
+
+    concurrentSetTest() {
+        Queue q();
+        Counter go(1);
+        ThreadPool tp(1);
+        tp.submit(sub () {
+            go.waitForZero(HangTimeout);
+            delete tp;
+        });
+        map TaskCancelCallbackTest::submitTask(tp, q, $1), 1..3;
+        # threads replace the callback while tasks are queued; each callback reports its release
+        int Threads = 8;
+        int Sets = 25;
+        Counter released(Threads * Sets);
+        Counter setters(Threads);
+        Queue errors();
+        for (int t = 0; t < Threads; ++t) {
+            int tn = t;
+            background sub () {
+                on_exit setters.dec();
+                try {
+                    for (int i = 0; i < Sets; ++i) {
+                        tp.setTaskCancelCallback(TaskCancelCallbackTest::makeCallback(q, sprintf("%d-%d", tn, i),
+                            released));
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+        }
+        assertEq(0, setters.waitForZero(HangTimeout), "the setters end");
+        assertEq(0, errors.size(), "no setter raises an exception");
+        # every callback but the one that is set has been released; it is released after the cancellations
+        assertEq(1, released.getCount(), "the replaced callbacks are released");
+        go.dec();
+        assertEq(0, released.waitForZero(HangTimeout), "the pool releases the last callback");
+        # the items: the releases of the replaced callbacks, and the cancellations, all with the callback that was set
+        # when the pool stopped, which is released last
+        list<string> items = getItems(q, Threads * Sets + 9);
+        list<string> calls = select items, $1 =~ /^callback /;
+        assertEq(3, calls.size(), "the pool calls one callback for each canceled task");
+        string id = (calls[0] =~ x/^callback (.*)$/)[0];
+        assertEq((map "callback " + id, 1..3), calls, "the canceled tasks get the same callback");
+        assertEq("released " + id, items.last(), "the callback that was used is released last");
+        assertEq(("canceled 1", "canceled 2", "canceled 3"), (select items, $1 =~ /^canceled /),
+            "each canceled task's callable is the callback's argument");
+        assertEq(0, q.size(), "no callback is called after the pool released it");
+    }
+
+    stoppedTest() {
+        Queue q();
+        ThreadPool tp(1);
+        tp.stop();
+        assertThrows("THREADPOOL-ERROR", "after the ThreadPool has stopped", \tp.setTaskCancelCallback(),
+            TaskCancelCallbackTest::makeCallback(q));
+        # the callback that was refused is released
+        assertEq("released pool", q.get(0), "the refused callback is released");
+        assertThrows("THREADPOOL-ERROR", "after the ThreadPool has stopped", \tp.setTaskCancelCallback());
+    }
+
+    permissionTest() {
+        Program p(PO_NEW_STYLE | PO_NO_THREAD_CLASSES);
+        p.parse("code sub cb() { return sub (code task) {}; }", "no-thread-classes");
+        code cb = p.callFunction("cb");
+        ThreadPool tp(1);
+        on_exit tp.stop();
+        assertThrows("PERMISSION-DENIED", \tp.setTaskCancelCallback(), cb);
+    }
+
+    sandboxContextTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo().port;
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        Program governed(PO_NEW_STYLE);
+        governed.setSandboxManager(sm);
+        governed.parse("", "governed");
+
+        Queue q();
+        Counter go(1);
+        ThreadPool tp(1);
+        # the callback is set by unsandboxed code: the sandbox of each task's submission applies to its call
+        tp.setTaskCancelCallback(sub (code task) {
+            q.push(PolicyProbe::connect(port));
+        });
+        tp.submit(sub () {
+            go.waitForZero(HangTimeout);
+            delete tp;
+        });
+        # a task submitted by this code, and one submitted for the governed Program, whose sandbox denies network
+        # access
+        tp.submit(sub () {});
+        SandboxManager::callGoverned(sub () {
+            tp.submit(sub () {});
+        }, governed);
+        go.dec();
+        assertEq("CONNECTED", q.get(HangTimeout), "the callback of a task submitted by unsandboxed code");
+        assertEq("NETWORK-ACCESS-DENIED", q.get(HangTimeout), "the callback of a task submitted for the sandbox");
+    }
+}

@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary, whose standard error it reads
+# test-platform: macos - thread pool workers and manager threads, and the report of their unhandled exceptions
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    ThreadPool::setTaskCancelCallback() (qore#7784): an exception of the pool's callback for its canceled tasks, or of
+    a task's own cancel callback, is reported as an unhandled exception of the pool's thread before the next task is
+    canceled, and the callbacks of the other canceled tasks still run.  The child stops the pool from a task of its
+    own (no test hook is needed) and prints the calls on its standard output; its standard error has the reports.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class TaskCancelCallbackErrorsTest
+
+class TaskCancelCallbackErrorsTest inherits QUnit::Test {
+    private {
+        const ChildCode = "%modern
+const HangTimeout = 30s;
+Queue q();
+Counter go(1);
+ThreadPool tp(1);
+# the pool's callback raises an exception for task 2, after the call was recorded
+tp.setTaskCancelCallback(sub (code task) {
+    int n = task();
+    q.push(\"pool \" + n);
+    if (n == 2) {
+        throw \"POOL-CANCEL-CALLBACK-ERROR\", \"task 2\";
+    }
+});
+tp.submit(sub () {
+    go.waitForZero(HangTimeout);
+    delete tp;
+});
+foreach int i in (1..3) {
+    int n = i;
+    # the task's own cancel callback raises an exception for task 1
+    tp.submit(int sub () { return n; }, sub () {
+        q.push(\"own \" + n);
+        if (n == 1) {
+            throw \"OWN-CANCEL-CALLBACK-ERROR\", \"task 1\";
+        }
+    });
+}
+go.dec();
+for (int i = 0; i < 6; ++i) {
+    printf(\"%s\\n\", q.get(HangTimeout));
+}
+";
+    }
+
+    constructor() : QUnit::Test("ThreadPool task cancel callback errors", "1.0") {
+        addTestCase("an exception of a cancel callback is reported and contained", \errorTest());
+        set_return_value(main());
+    }
+
+    errorTest() {
+        TmpDir tmp("qore-task-cancel-callback-errors-");
+        string script = tmp.path + "/child.q";
+        File f();
+        f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(ChildCode);
+        f.close();
+        string err_file = tmp.path + "/stderr.txt";
+        int rc;
+        string out = backquote(sprintf("%s %s 2>%s", TestInterpreter::qore_interpreter(), script, err_file), \rc);
+        string err = ReadOnlyFile::readTextFile(err_file);
+        assertEq(0, rc, "the child ends normally: " + err);
+        # every callback is called once, each task's own one first, also after the exceptions
+        assertEq("own 1\npool 1\nown 2\npool 2\nown 3\npool 3\n", out, err);
+        # both exceptions are reported, each one once, the own callback's first, as it was raised first
+        list<string> errs = (err =~ x/(OWN-CANCEL-CALLBACK-ERROR|POOL-CANCEL-CALLBACK-ERROR)/g) ?? ();
+        assertEq(("OWN-CANCEL-CALLBACK-ERROR", "POOL-CANCEL-CALLBACK-ERROR"), errs, err);
+    }
+}

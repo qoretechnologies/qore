@@ -338,6 +338,11 @@ void ThreadPool::worker(ExceptionSink* xsink) {
     taskq_t q_copy = q;
     q.clear();
 
+    // the pool's callback for the canceled tasks is taken over by this thread, which releases it after the
+    // cancellations; it cannot be set again, as the pool is stopped
+    ReferenceHolder<ResolvedCallReferenceNode> pool_cancel_cb(task_cancel_cb, xsink);
+    task_cancel_cb = nullptr;
+
     sl.unlock();
 
     if (notify_sbx) {
@@ -348,14 +353,18 @@ void ThreadPool::worker(ExceptionSink* xsink) {
     // cancel tasks if any; decrement thread_counter for each cancelled task
     // (it was incremented at submit time)
     for (auto& i : q_copy) {
-        // each cancel callback runs with a sink of its own, so that one that raises an exception does not keep the
-        // cancel callbacks of the other tasks from running; its exceptions are added to the pool's
+        // the cancel callbacks of each task run with a sink of their own, so that one that raises an exception does
+        // not keep the cancel callbacks of the other tasks from running; its exceptions are reported as unhandled
+        // exceptions of this thread before the next task is canceled, as a worker reports the exceptions of a task
         ExceptionSink cancel_xsink;
-        i->cancel(&cancel_xsink);
+        i->cancel(*pool_cancel_cb, &cancel_xsink);
         i->del(&cancel_xsink);
-        xsink->assimilate(cancel_xsink);
+        cancel_xsink.handleExceptions();
         qore_counter_ops(thread_counter).dec();
     }
+
+    // released before the pool can be destroyed below
+    pool_cancel_cb = nullptr;
 
     // the last use of the pool by this thread
     if (release_pool) {
@@ -390,7 +399,8 @@ void ThreadPool::worker(ExceptionSink* xsink) {
 
     If the ThreadPool is stopped when tasks are still in the queue, then any cancellation @ref closure "closure" or
     @ref call_reference "call reference" for the task is executed; see @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()"
-    for more information.
+    for more information; the owner of the pool can also set a callback for every canceled task with
+    @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()".
 
     @par Example:
     @code{.py}
@@ -566,7 +576,9 @@ tp.submit(task: sub () { call_function(arg); });
     @param cancel_callback an optional  @ref closure "closure" or @ref call_reference "call reference" to
     execute if the ThreadPool is stopped before the task can be executed; note that cancellation code is run
     serially for each task in order of submission in the ThreadPool's worker thread after the ThreadPool has
-    been shut down
+    been shut down, with the context of the submission (see
+    @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()", whose callback is
+    called after this one)
 
     @throw THREAD-CREATION-FAILURE the pool was created by a Program with a sandbox, the pool has no worker, and the
     thread limit of the sandbox is reached (see @ref sandbox_resources)
@@ -584,6 +596,65 @@ ThreadPool::submit(code task, *code cancel_callback) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     tp->submit(task->refRefSelf(), cancel_callback ? cancel_callback->refRefSelf() : 0, xsink);
+}
+
+//! sets a callback that the pool calls for every task that it cancels, replacing any callback set before
+/** @par Example:
+    @code{.py}
+Counter queued();
+tp.setTaskCancelCallback(sub (code task) { queued.dec(); });
+queued.inc();
+tp.submit(sub () { queued.dec(); doWork(); });
+    @endcode
+
+    The callback is for the owner of the pool, which sees every task that the pool cancels with it, whichever code
+    submitted the task: for example, to release a resource that the owner keeps for each queued task.  A pool cancels
+    the tasks that are still queued when it is stopped with @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()"
+    or destroyed (also when a task of the pool releases the last reference to it, see
+    @ref Qore::Thread::ThreadPool::destructor() "the destructor");
+    @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()" runs every queued task and cancels none.
+
+    The callback is called:
+    - exactly once for each canceled task, with the task's callable (the \a task argument of
+      @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()") as its only argument; never for a task that a
+      worker took, whether or not it ran to its end
+    - serially, in order of submission, in the pool's own thread after the pool has stopped, so it can be called after
+      @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()" or the destructor has returned
+    - after the task's own \a cancel_callback given to
+      @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()", if any, also when that callback raises an
+      exception
+    - with the context of the task's submission, as the task and its own \a cancel_callback would run: the sandbox
+      of the code that submitted the task (see @ref sandbox_resources), its run-time parse options and its caller
+      @ref Qore::Program "Program"
+
+    An exception raised by the callback is contained: it is reported as an unhandled exception of the pool's thread
+    (on standard error) before the next task is canceled, as is one of a task's own \a cancel_callback, and the
+    callback is still called for the remaining canceled tasks.
+
+    The callback that is set when the pool stops is used for all of its canceled tasks; the pool releases it after it
+    has called it for the last of them.  The pool holds a reference to the callback, so a callback that refers to the
+    pool (for example, a closure that captures it) keeps the pool from being destroyed until it is stopped.
+
+    @param cancel_callback the @ref closure "closure" or @ref call_reference "call reference" to call for each
+    canceled task, taking the task's callable as its only argument; @ref nothing clears the callback that is set
+
+    @throw THREADPOOL-ERROR the pool has stopped
+    @throw PERMISSION-DENIED \a cancel_callback was authored by code that may not use the thread classes
+    (@ref Qore::PO_NO_THREAD_CLASSES "PO_NO_THREAD_CLASSES"), also through other code (see
+    @ref sandbox_thread_callables)
+
+    @note the method can be called from any thread at any time, also while tasks are being submitted; a task that the
+    pool cancels after the call returned gets the new callback
+
+    @since %Qore 3.0
+ */
+nothing ThreadPool::setTaskCancelCallback(*code cancel_callback) {
+    // the callback runs in the pool's thread: code that may not control threads cannot have its code run there
+    if (cancel_callback && qore_check_thread_callable(cancel_callback, QDOM_THREAD_CLASS,
+            "ThreadPool::setTaskCancelCallback()", xsink)) {
+        return QoreValue();
+    }
+    tp->setTaskCancelCallback(cancel_callback ? cancel_callback->refRefSelf() : nullptr, xsink);
 }
 
 //! takes the worker thread that runs the calling task out of the pool
