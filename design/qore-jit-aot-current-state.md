@@ -238,7 +238,7 @@ is published on the variant.  `QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRIES` disable
 `QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRY_EMISSION` the closures' entries (testing only).
 
 A function or a closure of a module's Program (module lifetime) called from another Program takes its entry too: the
-helper (`qore_rt_call_ref_invoke()`) enters the module's Program with the state of a direct cross-module call
+helper (`qore_rt_call_ref_invoke_cross()`) enters the module's Program with the state of a direct cross-module call
 (`QoreRtCrossModuleCallState::enter()`, built from the variant and the reference's explicit Program instead of an AOT
 call slot): the Program with the thread's count taken before its deletion is checked (qore#5822; a deletion that
 started is refused as the call path refuses it), the runtime parse options of its code (`QoreRtUserCallOverrideHelper`),

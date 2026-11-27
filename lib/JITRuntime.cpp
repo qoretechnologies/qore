@@ -16554,31 +16554,6 @@ enum class QoreCallRefOutcome {
     Called,
 };
 
-//! a call through a call-reference entry that its admission (qore_rt_call_ref_t()) allowed
-struct QoreCallRefNativeCall {
-    const UserVariantBase* uvb = nullptr;
-    const QoreAOTCallRefEntry* entry = nullptr;
-    //! the AOT context of the variant, which is the callee's Program's
-    QoreAOTContext* callee_ctx = nullptr;
-    //! the current thread's data
-    ThreadData* td = nullptr;
-    //! the Program of the caller, the thread's current Program
-    QoreProgram* caller_pgm = nullptr;
-    //! the explicit Program of the call of a function (the reference's Program), or nullptr
-    QoreProgram* explicit_pgm = nullptr;
-    //! true if the callee runs in another Program than the caller's (a module's Program)
-    bool cross_pgm = false;
-    //! the name of the call's frame
-    const std::string* call_name = nullptr;
-    //! the statements of the call's frame, or nullptr
-    const StatementBlock* statements = nullptr;
-    //! the cleanup slots of the temporaries among the arguments that the call gives to the callee, or nullptr (see
-    //! qore_rt_call_ref_t())
-    uint64_t** arg_cleanups = nullptr;
-    //! the number of arguments
-    int nargs = 0;
-};
-
 //! returns the AOT context of the variant of an admitted call, building it for a lazily registered function, or
 //! nullptr if it has none
 static QORE_INTERN_ALWAYS_INLINE QoreAOTContext* qore_rt_call_ref_callee_context(const UserVariantBase* uvb) {
@@ -16592,27 +16567,27 @@ static QORE_INTERN_ALWAYS_INLINE QoreAOTContext* qore_rt_call_ref_callee_context
 }
 
 //! makes an admitted call through a call-reference entry with its raw arguments (qore#5578)
-/** A call of a callee that runs in another Program (a module's function or closure, \a call.cross_pgm) enters that
-    Program first, as AOT code enters it for a direct call of another module's function (QoreRtCrossModuleCallState,
-    qore#6035): with the thread's count in it taken before its deletion is checked (qore#5822), the runtime parse options
-    of its code (QoreRtUserCallOverrideHelper), its call Program context (QoreFunctionCallProgramContextHelper,
-    qore#7394), and the caller's Program for the frame of the call (qore#7101); a refusal there (a Program being
-    deleted) is the one of the generic call path.  Then the frame of the call is pushed in this function's own storage,
-    as AOT code pushes it for a direct call of a native fast entry, the entry is called, and the frame is popped before
-    the Program is left.
+/** The frame of the call is pushed in this function's own storage, as AOT code pushes it for a direct call of a native
+    fast entry (named \a call_name, with \a statements, at the caller's current location, recording the caller's
+    Program: the current one, or the one that the Program entry of qore_rt_call_ref_invoke_cross() set for it), the
+    entry is called with the AOT context of the variant in the callee's Program, and the frame is popped.
+
+    @param arg_cleanups the cleanup slots of the temporaries among the arguments that the call gives to the callee, or
+    nullptr (see qore_rt_call_ref_t())
+
+    The call's facts are passed one by one, so that they stay in registers (a structure holding them was kept in memory)
 */
-static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_invoke_entered(
-        const QoreCallRefNativeCall& call, const uint64_t* raw_args, uint64_t& raw_result, uint8_t& ret_kind,
-        ExceptionSink* xsink) {
+static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_invoke_entered(ThreadData* td,
+        const std::string& call_name, const StatementBlock* statements, const QoreAOTCallRefEntry* entry,
+        QoreAOTContext* callee_ctx, uint64_t** arg_cleanups, int nargs, const uint64_t* raw_args,
+        uint64_t& raw_result, uint8_t& ret_kind, ExceptionSink* xsink) {
 #ifdef DEBUG
     qore_dbg_function_reference_native_calls.fetch_add(1, std::memory_order_relaxed);
 #endif
-    ret_kind = call.entry->retKind();
-    // the frame of the call, as AOT code pushes it for a direct call of a native fast entry: at the caller's current
-    // location, recording the caller's Program (the current one, or the one that the Program entry above set for it)
-    QoreAOTNativeCallStackLocation frame(call.td, *call.call_name, call.statements);
+    ret_kind = entry->retKind();
+    QoreAOTNativeCallStackLocation frame(td, call_name, statements);
     try {
-        raw_result = call.entry->cref_fn(raw_args, call.callee_ctx, xsink);
+        raw_result = entry->cref_fn(raw_args, callee_ctx, xsink);
     } catch (const QoreJITException&) {
         // the exception is in xsink already (see UserVariantBase::execCachedFunction())
         assert(*xsink);
@@ -16624,34 +16599,29 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_invoke_ente
         raw_result = 0;
     }
     // the temporaries given to the call are released in its frame
-    if (call.arg_cleanups) {
-        qore_rt_clear_given_arg_cleanups(call.arg_cleanups, call.nargs, xsink);
+    if (arg_cleanups) {
+        qore_rt_clear_given_arg_cleanups(arg_cleanups, nargs, xsink);
     }
     return QoreCallRefOutcome::Called;
 }
 
-//! qore_rt_call_ref_invoke() for a callee in another Program, which is entered first (out of line, so that the calls
-//! within the caller's Program do not carry the state of the Program's entry)
-/** The call's facts are passed one by one, so that the caller's call within its Program never has to store them in
-    memory for this call (a QoreCallRefNativeCall passed by reference or by value would be)
+//! qore_rt_call_ref_invoke_entered() for a callee in another Program (a module's function or closure), which is
+//! entered first (qore#5578 A2)
+/** The Program is entered as AOT code enters it for a direct call of another module's function
+    (QoreRtCrossModuleCallState, qore#6035): with the thread's count in it taken before its deletion is checked
+    (qore#5822), the runtime parse options of its code (QoreRtUserCallOverrideHelper), its call Program context
+    (QoreFunctionCallProgramContextHelper, qore#7394), and the caller's Program for the frame of the call (qore#7101); a
+    refusal there (a Program being deleted) is the one of the generic call path.  The frame is popped before the
+    Program is left.  Out of line, so that the calls within the caller's Program do not carry the state of the
+    Program's entry.
+
+    @param explicit_pgm the explicit Program of the call of a function (the reference's Program), or nullptr
 */
 static QORE_INTERN_NOINLINE QoreCallRefOutcome qore_rt_call_ref_invoke_cross(const UserVariantBase* uvb,
-        const QoreAOTCallRefEntry* entry, QoreAOTContext* callee_ctx, ThreadData* td, QoreProgram* caller_pgm,
-        QoreProgram* explicit_pgm, const std::string* call_name, const StatementBlock* statements,
+        QoreProgram* caller_pgm, QoreProgram* explicit_pgm, ThreadData* td, const std::string& call_name,
+        const StatementBlock* statements, const QoreAOTCallRefEntry* entry, QoreAOTContext* callee_ctx,
         uint64_t** arg_cleanups, int nargs, const uint64_t* raw_args, uint64_t& raw_result, uint8_t& ret_kind,
         ExceptionSink* xsink) {
-    QoreCallRefNativeCall call;
-    call.uvb = uvb;
-    call.entry = entry;
-    call.callee_ctx = callee_ctx;
-    call.td = td;
-    call.caller_pgm = caller_pgm;
-    call.explicit_pgm = explicit_pgm;
-    call.cross_pgm = true;
-    call.call_name = call_name;
-    call.statements = statements;
-    call.arg_cleanups = arg_cleanups;
-    call.nargs = nargs;
     // destroyed after the frame
     QoreRtCrossModuleCallState cross;
     if (cross.enter(explicit_pgm, uvb, caller_pgm, true, xsink)) {
@@ -16661,17 +16631,8 @@ static QORE_INTERN_NOINLINE QoreCallRefOutcome qore_rt_call_ref_invoke_cross(con
         }
         return QoreCallRefOutcome::Refused;
     }
-    return qore_rt_call_ref_invoke_entered(call, raw_args, raw_result, ret_kind, xsink);
-}
-
-static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_invoke(const QoreCallRefNativeCall& call,
-        const uint64_t* raw_args, uint64_t& raw_result, uint8_t& ret_kind, ExceptionSink* xsink) {
-    if (call.cross_pgm) {
-        return qore_rt_call_ref_invoke_cross(call.uvb, call.entry, call.callee_ctx, call.td, call.caller_pgm,
-            call.explicit_pgm, call.call_name, call.statements, call.arg_cleanups, call.nargs, raw_args, raw_result,
-            ret_kind, xsink);
-    }
-    return qore_rt_call_ref_invoke_entered(call, raw_args, raw_result, ret_kind, xsink);
+    return qore_rt_call_ref_invoke_entered(td, call_name, statements, entry, callee_ctx, arg_cleanups, nargs,
+        raw_args, raw_result, ret_kind, xsink);
 }
 
 //! reads a captured value of the given native kind (BatchCalleeParamKind) under its variable's lock into \a raw
@@ -16873,18 +16834,17 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
             || entry->ncaptures != ncaptures) {
         return QoreCallRefOutcome::Miss;
     }
-    QoreCallRefNativeCall call;
-    call.td = qore_get_thread_data();
-    call.caller_pgm = runtime_get_program(call.td);
+    ThreadData* td = qore_get_thread_data();
+    QoreProgram* caller_pgm = runtime_get_program(td);
     // the closure runs in the Program that created it, which is the one that defined its code
     QoreProgram* exec_pgm = closure->QoreClosureNode::getProgram();
-    if (!call.caller_pgm || exec_pgm != uvb->pgm) {
+    if (!caller_pgm || exec_pgm != uvb->pgm) {
         return QoreCallRefOutcome::Miss;
     }
     // the Program of another Program's closure must have module lifetime, so that the variant can be read before the
     // Program is entered, without a count in it, and a miss leaves no trace
-    call.cross_pgm = exec_pgm != call.caller_pgm;
-    if (call.cross_pgm ? !qore_rt_closure_program_has_module_lifetime(uvb)
+    const bool cross_pgm = exec_pgm != caller_pgm;
+    if (cross_pgm ? !qore_rt_closure_program_has_module_lifetime(uvb)
             : exec_pgm->getProgramId() != uvb->pgm_id) {
         return QoreCallRefOutcome::Miss;
     }
@@ -16892,7 +16852,7 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
     // the variant's fast-call blocks: its Program's deletion has started, or a closure of its code runs in another
     // Program (qore#7202)
     if (uvb->fastCallBlocked() || qore_rt_debugger_attached(uvb)
-            || !runtime_call_context_is_plain(call.td, call.caller_pgm) || *xsink) {
+            || !runtime_call_context_is_plain(td, caller_pgm) || *xsink) {
         return QoreCallRefOutcome::Miss;
     }
     // sandbox provenance or origin restrictions recorded for the closure (qore#6520), which the generic path applies
@@ -16908,8 +16868,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
             || (qore_program_private::hasThreadEntryHandlers(*exec_pgm) && thread_entry_pending(exec_pgm))) {
         return QoreCallRefOutcome::Miss;
     }
-    call.callee_ctx = qore_rt_call_ref_callee_context(uvb);
-    if (!call.callee_ctx) {
+    QoreAOTContext* callee_ctx = qore_rt_call_ref_callee_context(uvb);
+    if (!callee_ctx) {
         return QoreCallRefOutcome::Miss;
     }
     uint64_t raw_args[QORE_AOT_CALLREF_MAX_PARAMS];
@@ -16925,20 +16885,20 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
     }
     // a call that the expression of the background operator makes itself, of code of a Program that may not control
     // threads, is refused before the Program is entered, as execClosureDirect_t() refuses it (qore#7087)
-    if (qore_check_background_direct_entry(call.td, uvb->pgm, false, xsink)) {
+    if (qore_check_background_direct_entry(td, uvb->pgm, false, xsink)) {
         // a refused call releases the temporaries given to it, as the generic call path does
         if (arg_cleanups) {
             clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
         }
         return QoreCallRefOutcome::Refused;
     }
-    call.uvb = uvb;
-    call.entry = entry;
-    call.arg_cleanups = arg_cleanups;
-    call.nargs = nargs;
-    call.call_name = &qore_rt_closure_call_name;
     fill(raw_args, *entry);
-    return qore_rt_call_ref_invoke(call, raw_args, raw_result, ret_kind, xsink);
+    if (cross_pgm) {
+        return qore_rt_call_ref_invoke_cross(uvb, caller_pgm, nullptr, td, qore_rt_closure_call_name, nullptr, entry,
+            callee_ctx, arg_cleanups, nargs, raw_args, raw_result, ret_kind, xsink);
+    }
+    return qore_rt_call_ref_invoke_entered(td, qore_rt_closure_call_name, nullptr, entry, callee_ctx, arg_cleanups,
+        nargs, raw_args, raw_result, ret_kind, xsink);
 }
 
 //! calls a reference to an AOT function or an AOT closure through its call-reference entry if the call allows it
@@ -16948,10 +16908,11 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
     the native code of its image (an AOT function) with a call-reference entry for it
     (UserVariantBase::getAOTCallRefEntry(), found by the identity of the standard native entry), whose parameter kinds
     take the arguments (\a kinds_ok), and no thread entry handler of the Program must run first.  The entry is then
-    called as AOT code calls the native fast entry of a function directly (QoreIRToLLVM::emitAotBatchFastEntryOrFallback())
-    by qore_rt_call_ref_invoke(): a function of a module's Program (module lifetime; any other Program's function takes
-    the generic call path) is called after its Program has been entered, as for a direct call of another module's
-    function (qore#5578 A2); the AOT context is the variant's in the callee's Program, which this takes for each call.
+    called as AOT code calls the native fast entry of a function directly
+    (QoreIRToLLVM::emitAotBatchFastEntryOrFallback()) by qore_rt_call_ref_invoke_entered(); a function of a module's
+    Program (module lifetime; any other Program's function takes the generic call path) is called after its Program has
+    been entered (qore_rt_call_ref_invoke_cross()), as for a direct call of another module's function (qore#5578 A2);
+    the AOT context is the variant's in the callee's Program, which this takes for each call.
     The entry checks the stack, and the callee raises its exceptions in \a xsink, as for a direct call.
 
     Like a direct call of a native fast entry, and unlike the runtime's fast call (qore_rt_call_fast()), this sets no
@@ -17056,31 +17017,30 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
             break;
     }
     assert(entry);
-    QoreCallRefNativeCall call;
-    call.uvb = admitted.uvb;
-    call.entry = entry;
     // the context of a lazily registered function of a module's Program is built before that Program is entered, in
     // that Program (ensureAOTContext()); a failure is a miss that leaves only its cleared sink
-    call.callee_ctx = qore_rt_call_ref_callee_context(admitted.uvb);
-    if (!call.callee_ctx) {
+    QoreAOTContext* callee_ctx = qore_rt_call_ref_callee_context(admitted.uvb);
+    if (!callee_ctx) {
         return QoreCallRefOutcome::Miss;
     }
-    call.td = admitted.td;
-    call.caller_pgm = admitted.caller_pgm;
-    call.explicit_pgm = admitted.ref_pgm;
-    call.cross_pgm = admitted.cross_pgm;
-    // named by the function, at the caller's current location, as AOT code names the frame of a direct call
-    call.call_name = &admitted.uvb->getCallName();
-    call.statements = admitted.uvb->getStatementBlock();
-    call.arg_cleanups = arg_cleanups;
-    call.nargs = nargs;
     uint64_t raw_args[QORE_AOT_CALLREF_MAX_PARAMS];
     fill(raw_args, *entry);
     // the reference's sandbox provenance is not applied (QoreSandboxProvenanceHelper): the admission found none
     // recorded for it (creatorContextIsCurrent(), which looks it up in the same registry; a reference has it from its
     // construction on, or never), so the helper would apply nothing
     assert(!qore_call_reference_has_provenance(admitted.ref));
-    return qore_rt_call_ref_invoke(call, raw_args, raw_result, ret_kind, xsink);
+    // the frame is named by the function, at the caller's current location, as AOT code names the frame of a direct
+    // call
+    // the function runs in another Program than the caller's (admitted.cross_pgm), tested on the Programs themselves
+    if (admitted.uvb->pgm != admitted.caller_pgm) [[unlikely]] {
+        assert(admitted.cross_pgm);
+        return qore_rt_call_ref_invoke_cross(admitted.uvb, admitted.caller_pgm, admitted.ref_pgm, admitted.td,
+            admitted.uvb->getCallName(), admitted.uvb->getStatementBlock(), entry, callee_ctx, arg_cleanups, nargs,
+            raw_args, raw_result, ret_kind, xsink);
+    }
+    return qore_rt_call_ref_invoke_entered(admitted.td, admitted.uvb->getCallName(),
+        admitted.uvb->getStatementBlock(), entry, callee_ctx, arg_cleanups, nargs, raw_args, raw_result, ret_kind,
+        xsink);
 }
 
 //! the kind of value of qore_rt_call_ref_candidate()
