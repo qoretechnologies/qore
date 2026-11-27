@@ -214,19 +214,11 @@ sub checks(string pfx, any v) {
         x = v;
         printf("%slocal-softlist=%s\n", pfx, desc(x));
     }
-    # a weak assignment of no value to a softlist variable is refused, as the type would convert it to a new empty
-    # list, which the reference would designate (qore#7619)
-    {
-        softlist x = (0,);
-        string r;
-        try {
-            x := v;
-            r = desc(x);
-        } catch (hash<ExceptionInfo> ex) {
-            r = ex.err;
-        }
-        printf("%slocal-softlist-weak-assign=%s\n", pfx, r);
-    }
+    # a weak store whose softlist conversion would create a new list is an error (qore#7619): the reference to the
+    # deleted object reads as no value, which softlist converts to a new empty list
+    check(pfx + "local-softlist-weak-assign", string sub () { softlist x = (0,); x := v; return desc(x); });
+    # *softlist gives an empty list for a deleted object (qore#7760), which is a new list as well: refused
+    check(pfx + "local-opt-softlist-weak-assign", string sub () { *softlist x = (0,); x := v; return desc(x); });
     {
         softlist<int> x = (0,);
         x = v;

@@ -123,6 +123,11 @@ enum QoreForkLockRank : int {
     //! leaf locks: caches and registries whose critical sections take no other registered lock (but the ones below),
     //! also the leaf locks of modules (QFR_MODULE_LEAF)
     QFLR_LEAF = 1000,
+    //! the class data locks (qore_class_data_locks): taken with the complex types lock (a leaf lock) held, when a
+    //! class is referenced under it (QoreTypeDeclRefs::addMortalDecls() -> qore_class_private::refClass()); their
+    //! holders take no other registered lock (qore#7812: at the leaf rank, a fork() took them before the complex
+    //! types lock while a thread that held that lock waited for one of them)
+    QFLR_CLASS_DATA = 1010,
     //! the registry of the generic caches by the types their keys name: taken with the complex types lock held, its
     //! holders take only the locks of the caches themselves (not registered)
     QFLR_GENERIC_CACHE_REGISTRY = 1020,
@@ -142,6 +147,12 @@ enum QoreForkLockRank : int {
     QFLR_LLVM_TARGET_INIT = 1100,
     //! the process environment (SystemEnvironment): its holders take no other registered lock (but the ones below)
     QFLR_ENVIRONMENT = 1500,
+    //! the creation of the secret key of the keyed hashes (qore#7750): taken when the key is first needed, which can
+    //! be under any lock above (an insert into a hash can need it); its holder only stores the key
+    QFLR_HASH_PROCESS_KEY = 1600,
+    //! the registry of the keyed hash sites of debug builds (qore#7750): taken when a container with a keyed hash is
+    //! constructed, also with the locks above held; its holder only records the site
+    QFLR_KEYED_HASH_SITES = 1610,
     //! the debug output lock (printd())
     QFLR_DEBUG_OUTPUT = 1900,
     //! the allocation tracking locks (only with ENABLE_ALLOC_TRACKING), which malloc() and free() take

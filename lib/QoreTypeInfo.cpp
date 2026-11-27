@@ -1543,7 +1543,7 @@ public:
     //! \a retiring: the declaration being retired, if any; \a skip_key, \a skip1 and \a skip2: the key and the
     //! types of a declaration being destroyed, whose pointers are left; compared without being read, as the
     //! declaration can be partly destroyed
-    DLLLOCAL QoreDerivedTypeOrphaner(QoreTypeOwner* retiring, const void* skip_key = nullptr,
+    QoreDerivedTypeOrphaner(QoreTypeOwner* retiring, const void* skip_key = nullptr,
             const QoreTypeInfo* skip1 = nullptr, const QoreTypeInfo* skip2 = nullptr) : retiring(retiring),
             skip_key(skip_key), skip1(skip1), skip2(skip2) {
         // an enum has no key: its declaration is found in its type, which is destroyed after the purge
@@ -1557,7 +1557,7 @@ public:
     //! the other user declarations that the derived types name, with the derived types
     std::vector<std::pair<QoreTypeOwner*, const QoreTypeInfo*>> named;
 
-    DLLLOCAL void orphan(const QoreTypeInfo* ti, int depth = 0) {
+    void orphan(const QoreTypeInfo* ti, int depth = 0) {
         if (!ti || depth > 4) {
             return;
         }
@@ -1629,12 +1629,12 @@ private:
     const QoreTypeInfo* skip2;
     const QoreEnumDecl* skip_enum = nullptr;
 
-    DLLLOCAL bool isSkipped(const void* p) const {
+    bool isSkipped(const void* p) const {
         return p && p == skip_key;
     }
 
     //! Returns true if the pointer to \a o is orphaned; otherwise it is recorded
-    DLLLOCAL bool isRetiring(QoreTypeOwner* o) {
+    bool isRetiring(QoreTypeOwner* o) {
         if (o == retiring) {
             return true;
         }
@@ -1642,11 +1642,11 @@ private:
         return false;
     }
 
-    DLLLOCAL bool isSkippedType(const QoreTypeInfo* ti) const {
+    bool isSkippedType(const QoreTypeInfo* ti) const {
         return ti && (ti == skip1 || ti == skip2);
     }
 
-    DLLLOCAL const QoreTypeInfo* tombType(const QoreTypeInfo* ti, QoreTypeOwner* o) {
+    const QoreTypeInfo* tombType(const QoreTypeInfo* ti, QoreTypeOwner* o) {
         bool ok;
         const QoreTypeInfo* t = qore_type_tombstone(ti, ok);
         if (!ok || t == ti) {
@@ -1656,7 +1656,7 @@ private:
         return t;
     }
 
-    DLLLOCAL void orphanType(const QoreOrphanablePtr<const QoreTypeInfo>& p) {
+    void orphanType(const QoreOrphanablePtr<const QoreTypeInfo>& p) {
         const QoreTypeInfo* ti = p.get();
         if (isSkippedType(ti)) {
             return;
@@ -1670,7 +1670,7 @@ private:
         }
     }
 
-    DLLLOCAL void orphanSpec(const QoreTypeSpec& spec) {
+    void orphanSpec(const QoreTypeSpec& spec) {
         switch (spec.getTypeSpec()) {
             case QTS_CLASS: {
                 const QoreClass* qc = spec.getClass();
@@ -6500,6 +6500,12 @@ struct DefaultTypeFilterPolicy : DefaultTypeMatchPolicy {
         accept.map(n, xsink);
     }
 
+    //! returns true if the empty list that an optional soft list type gives for a value that it takes as no value
+    //! (qore#7760; QoreTypeInfo::acceptDeadValue()) is refused, with an exception raised
+    bool refuseDeadValueList(const QoreTypeInfo* target, ExceptionSink* xsink) const {
+        return false;
+    }
+
     //! returns true if the iterator \a n is not materialized to a new list, with an exception raised
     bool refuseIteratorList(const QoreValue& n, ExceptionSink* xsink) const {
         return false;
@@ -6545,6 +6551,12 @@ struct LexicalTypeFilterPolicy : LexicalTypeMatchPolicy {
         } else {
             accept.map(n, xsink);
         }
+    }
+
+    //! returns true if the empty list that an optional soft list type gives for a value that it takes as no value
+    //! (qore#7760; QoreTypeInfo::acceptDeadValue()) is refused, with an exception raised
+    bool refuseDeadValueList(const QoreTypeInfo* target, ExceptionSink* xsink) const {
+        return false;
     }
 
     //! returns true if the iterator \a n is not materialized to a new list, with an exception raised
@@ -6593,6 +6605,15 @@ struct WeakStoreFilterPolicy : Base {
                     ? QoreWeakWrapKind::NoValue
                     : QoreWeakWrapKind::Value));
         }
+    }
+
+    //! the empty list that an optional soft list type gives for a deleted object or a freed container, which is no
+    //! value (qore#7760), is a new list, which the reference would designate: refused as for no value
+    bool refuseDeadValueList(const QoreTypeInfo*, ExceptionSink* xsink) const {
+        assert(xsink);
+        xsink->raiseException("RUNTIME-TYPE-ERROR", qore_weak_store_wrap_desc(weak,
+            QoreTypeInfo::getName(nothingTypeInfo), QoreTypeInfo::getName(target), QoreWeakWrapKind::NoValue));
+        return true;
     }
 
     //! an iterator that a list type would materialize to a new list is refused before it is iterated
@@ -8119,13 +8140,13 @@ namespace {
 struct QoreCallArgWeakTarget {
     AbstractQoreNode* target = nullptr;
 
-    DLLLOCAL ~QoreCallArgWeakTarget() {
+    ~QoreCallArgWeakTarget() {
         if (target) [[unlikely]] {
             release(target);
         }
     }
 
-    DLLLOCAL static QORE_INTERN_NOINLINE void release(AbstractQoreNode* target) {
+    static QORE_INTERN_NOINLINE void release(AbstractQoreNode* target) {
         ExceptionSink xsink;
         target->deref(&xsink);
     }
@@ -11115,6 +11136,10 @@ void QoreTypeInfo::acceptDeadValue(ExceptionSink* xsink, const char* arg_type, b
     if (n.isNothing() && !(xsink && *xsink) && !isUnion()) {
         const QoreTypeInfo* elem_ti = getReturnComplexSoftListOrNothing(this);
         if (elem_ti || this == softListOrNothingTypeInfo) {
+            // a weak or opaque store refuses the new list, which the reference would designate (qore#7619)
+            if (policy.refuseDeadValueList(this, xsink)) {
+                return;
+            }
             n = elem_ti ? new QoreListNode(elem_ti) : new QoreListNode();
         }
     }

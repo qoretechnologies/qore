@@ -31,7 +31,10 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         #! reference to the deleted object
         const Expected = {
             "local-softlist": "list:0",
+            # a weak store that would create a new list is refused (qore#7619)
             "local-softlist-weak-assign": "RUNTIME-TYPE-ERROR",
+            # the empty list that *softlist gives for a deleted object is a new list too (qore#7619, qore#7760)
+            "local-opt-softlist-weak-assign": "RUNTIME-TYPE-ERROR",
             "local-softlist-int": "list<int>:0",
             "local-softlist-class": "list<object<Obj>>:0",
             "closure-softlist": "list:0",
