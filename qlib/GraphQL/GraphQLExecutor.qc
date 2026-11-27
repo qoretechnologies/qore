@@ -64,6 +64,13 @@ public class GraphQLExecutor {
         bool validate_documents = True;
         #! the maximum query complexity (total field count); @ref NOTHING uses the validator default
         *int max_complexity;
+        #! the resolvers that the executor was given, which get the context value (see runsRestrictedCode())
+        list<code> resolver_code = ();
+    }
+
+    private:internal {
+        #! the restriction epoch at which the executor and its resolvers were found trusted, or 0 (qore#7303)
+        int trusted_epoch = 0;
     }
 
     #! creates the executor for the given schema and resolver map
@@ -98,6 +105,19 @@ public class GraphQLExecutor {
             };
         }
 
+        # the resolvers that the executor was given, for runsRestrictedCode() (qore#7303)
+        foreach hash<auto> type in (n_resolvers.pairIterator()) {
+            if (type.value.typeCode() != NT_HASH) {
+                continue;
+            }
+            foreach string field in (keys type.value) {
+                auto resolver = type.value{field};
+                if (resolver.callp()) {
+                    push resolver_code, resolver;
+                }
+            }
+        }
+
         # merge user resolvers with introspection resolvers, per type (field maps merged so that
         # user field resolvers on the query type are preserved alongside the meta-field resolvers)
         effective_resolvers = n_resolvers;
@@ -109,6 +129,50 @@ public class GraphQLExecutor {
     #! returns the schema this executor runs against
     GraphQLSchema getSchema() {
         return schema;
+    }
+
+    #! Returns @ref True if the executor runs the code of a restricted %Program with the context value (qore#7303)
+    /** The executor is of a restricted %Program
+        (@ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()": a subclass
+        that restricted code declares, or an executor that restricted code created), or one of the resolvers that it
+        was given is
+        (@ref Qore::SandboxManager::isCodeFromRestrictedProgram() "SandboxManager::isCodeFromRestrictedProgram()").
+        A decision that the executor is trusted is kept with the restriction epoch
+        (@ref sandbox_restriction_epoch "SandboxManager::getRestrictionEpoch()"), so a call costs a load of the epoch
+        while no change of state could restrict its code, and a sandbox policy tightened after the executor was
+        created counts; it fails closed: @ref True if it cannot be decided.
+
+        @param epoch set to the restriction epoch at which the executor is trusted, or 0 if it is restricted
+
+        A caller that passes a context value with credentials, such as the request context of an HTTP request, gives
+        such an executor the context without them (see @ref graphqlhandler_credentials)
+
+        @return @ref True if the executor runs the code of a restricted %Program with the context value
+
+        @since GraphQL 1.0
+    */
+    bool runsRestrictedCode(*reference<int> epoch) {
+        # the decision kept while the restriction epoch does not change
+        int kept = trusted_epoch;
+        if (kept && kept == SandboxManager::getRestrictionEpoch()) {
+            epoch = kept;
+            return False;
+        }
+        int self_epoch;
+        int code_epoch;
+        bool rv;
+        try {
+            rv = SandboxManager::isFromRestrictedProgram(self, \self_epoch)
+                || SandboxManager::isCodeFromRestrictedProgram(resolver_code, \code_epoch);
+        } catch (hash<ExceptionInfo> ex) {
+            # fails closed
+            rv = True;
+        }
+        # kept only when both answers were made at the same epoch
+        int e = (!rv && self_epoch && self_epoch == code_epoch) ? self_epoch : 0;
+        trusted_epoch = e;
+        epoch = e;
+        return rv;
     }
 
     #! enables or disables pre-execution document validation and sets the complexity budget

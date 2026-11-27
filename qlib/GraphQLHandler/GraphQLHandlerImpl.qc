@@ -111,6 +111,19 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         return executor;
     }
 
+    #! Returns the request context that the executor gets as the context value of its resolvers (qore#7303)
+    /** The request context without its credentials when the executor runs the code of a restricted %Program
+        (@ref GraphQLHandler::GraphQLExecutor::runsRestrictedCode() "GraphQLExecutor::runsRestrictedCode()"; see
+        @ref graphqlhandler_credentials), else \a cx as given
+
+        @param cx the request context
+
+        @return the context value of the resolvers
+    */
+    private hash<auto> getExecutionContext(hash<auto> cx) {
+        return executor.runsRestrictedCode() ? filterRequestForCode(cx, cx.hdr ?? {}).cx : cx;
+    }
+
     #! handles an HTTP request carrying a GraphQL operation
     /** @param cx the HTTP call context (passed to resolvers as the context value)
         @param hdr the request headers (including \c method and \c path)
@@ -265,7 +278,8 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
 
         *string opType = executor.getOperationType(query, req.operationName);
         if (opType == "subscription") {
-            hash<auto> subr = executor.executeSubscription(query, req.variables, req.operationName, cx);
+            hash<auto> subr = executor.executeSubscription(query, req.variables, req.operationName,
+                getExecutionContext(cx));
             if (exists subr.errors) {
                 return new GraphQLSseStream(executor, NOTHING, {"errors": subr.errors});
             }
@@ -279,7 +293,7 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         }
         hash<auto> env;
         try {
-            env = executor.executeDocument(doc, req.variables, req.operationName, cx);
+            env = executor.executeDocument(doc, req.variables, req.operationName, getExecutionContext(cx));
         } catch (hash<ExceptionInfo> ex) {
             env = {"errors": ({"message": ex.desc},)};
         }
@@ -336,7 +350,8 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         *string require_op = hdr.method == "GET" ? "query" : NOTHING;
         # any unexpected exception becomes an error envelope rather than leaking as an HTTP 500
         try {
-            return executor.executeDocument(doc, req.variables, req.operationName, cx, require_op);
+            return executor.executeDocument(doc, req.variables, req.operationName, getExecutionContext(cx),
+                require_op);
         } catch (hash<ExceptionInfo> ex) {
             return {"errors": ({"message": ex.desc},)};
         }

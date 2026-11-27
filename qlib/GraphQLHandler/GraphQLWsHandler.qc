@@ -94,6 +94,19 @@ public class GraphQLWsHandler inherits WebSocketHandler::WebSocketHandler {
     WebSocketHandler::WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
         return new GraphQLWsConnection(self, executor, cx, max_subscriptions);
     }
+
+    #! Returns the request context that the executor gets as the context value of its resolvers (qore#7303)
+    /** The request context without its credentials when the executor runs the code of a restricted %Program
+        (@ref GraphQLHandler::GraphQLExecutor::runsRestrictedCode() "GraphQLExecutor::runsRestrictedCode()"; see
+        @ref graphqlhandler_credentials), else \a cx as given; the connection calls it for each operation
+
+        @param cx the request context of the connection
+
+        @return the context value of the resolvers
+    */
+    hash<auto> getExecutionContext(hash<auto> cx) {
+        return executor.runsRestrictedCode() ? filterRequestForCode(cx, cx.hdr ?? {}).cx : cx;
+    }
 }
 
 #! A single graphql-transport-ws client connection
@@ -121,6 +134,17 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
         executor = n_executor;
         gctx = n_ctx;
         max_subscriptions = n_max_subscriptions;
+    }
+
+    #! returns the context value of the resolvers of an operation (qore#7303)
+    /** The request context of the connection, without its credentials when the executor runs the code of a
+        restricted %Program (see GraphQLWsHandler::getExecutionContext())
+    */
+    private auto getExecutionContext() {
+        if (gctx.typeCode() != NT_HASH) {
+            return gctx;
+        }
+        return cast<GraphQLWsHandler>(handler).getExecutionContext(gctx);
     }
 
     #! handles an incoming text protocol message
@@ -223,7 +247,7 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
                     }
                 }
                 hash<auto> subr = executor.executeSubscription(query, payload.variables,
-                    payload.operationName, gctx);
+                    payload.operationName, getExecutionContext());
                 if (exists subr.errors) {
                     sendMsg({"type": "error", "id": id, "payload": subr.errors});
                     return;
@@ -237,7 +261,8 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
                 background streamLoop(id, subr.subscription);
             } else {
                 # query or mutation: execute once, then complete
-                hash<auto> result = executor.execute(query, payload.variables, payload.operationName, gctx);
+                hash<auto> result = executor.execute(query, payload.variables, payload.operationName,
+                    getExecutionContext());
                 sendMsg({"type": "next", "id": id, "payload": result});
                 sendMsg({"type": "complete", "id": id});
             }
