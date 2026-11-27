@@ -96,14 +96,28 @@ module WebUtil {
       include @ref WebUtil::StaticTextTemplateBase::RestrictedTemplateParseOptions "RestrictedTemplateParseOptions"
       and are locked (see @ref Qore::Program::lockOptions() "Program::lockOptions()"), so the parse options that the
       caller gives can only add restrictions, and template code cannot load modules
-    - after the setup code has run, the @ref Qore::Program "Program" must still have the manager and the restricted
-      parse options, otherwise the template is refused with \c TEMPLATE-SANDBOX-ERROR
+    - the manager must have a wall time limit (see @ref Qore::SandboxManager::setWallTimeLimit()
+      "SandboxManager::setWallTimeLimit()"), so that a template cannot run forever; a manager without one is refused
+      (\c FILE-HANDLER-OPTION-ERROR for @ref WebUtil::FileHandler "FileHandler", \c TEMPLATE-SANDBOX-ERROR
+      otherwise)
+    - after the setup code has run, the @ref Qore::Program "Program" must still have the manager, the manager must
+      have the configuration that it had before the setup code ran, and the Program must have the restricted parse
+      options, otherwise the template is refused with \c TEMPLATE-SANDBOX-ERROR
     - templates are rendered only with plain data (no objects, closures, call references or references at any
       depth): any other value in the context raises \c TEMPLATE-SANDBOX-ERROR;
       @ref WebUtil::FileHandler "FileHandler" renders its templates with a
       @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo" hash instead of the request context, and the
       application adds its own data to it with
       @ref WebUtil::FileHandler::getTemplateData() "FileHandler::getTemplateData()"
+    - the template gets only the request header fields in
+      @ref WebUtil::FileHandler::TemplateHeaders "FileHandler::TemplateHeaders" and those added with the
+      \c template_headers option; the URI query parameters of the request are given to the template as they are, as
+      data of the application
+    - @ref WebUtil::FileHandler "FileHandler" serves and compiles only the files, and lists only the directories,
+      whose real path is under the real path of its file root; a path that leads outside of it through a symbolic
+      link is answered with status 404; the files are opened by their real paths in a sandbox that allows only
+      reads under the file root, which checks the file that is opened, so a path that is changed after it was
+      checked cannot lead outside of the root either
     - a template whose setup or compilation fails is not kept, and @ref WebUtil::FileHandler "FileHandler" answers
       the request with status 500; the description of a \c TEMPLATE-ERROR does not contain the source of the
       template, which is in the \c source key of the exception's \c arg, so the client gets it only with an
@@ -111,15 +125,25 @@ module WebUtil {
     - the directory listing of @ref WebUtil::FileHandler "FileHandler" is the handler's own template and stays
       trusted, but it is also rendered with a @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo" hash
 
-    The sandbox manager governs the template code at run time, wherever it runs; give it the policies that the
-    templates need, for example no filesystem and no network access:
+    The sandbox manager governs the template code at run time, wherever it runs; give it the policies and limits
+    that the templates need, for example no filesystem and no network access, and limits for the time and memory of
+    each template:
 
     @code{.py}
 SandboxManager sm();
 sm.setFilesystemDefaultPolicy(False);
 sm.setNetworkDefaultPolicy(False);
+# wall time and CPU time limits for each rendering in milliseconds, and a memory limit
+sm.setWallTimeLimit(5000);
+sm.setCPUTimeLimit(2000);
+sm.setMemoryLimit(64 * 1024 * 1024);
 FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
     @endcode
+
+    @warning the authors of restricted templates must not be able to create symbolic links or hard links under the
+    file root: a symbolic link that leads outside of the root is refused, but a hard link to a file outside of the
+    root is that file and cannot be told apart from it; outside of restricted mode,
+    @ref WebUtil::FileHandler "FileHandler" follows symbolic links as before
 
     @warning code that sets up a template @ref Qore::Program "Program" (the \c psetup code or
     @ref WebUtil::StaticTemplateManager::setupProgram() "setupProgram()") gives the templates everything that it
@@ -134,7 +158,10 @@ FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
       @ref WebUtil::FileHandler "FileHandler" and the \a template_sandbox argument of
       @ref WebUtil::TemplateFileManager "TemplateFileManager" and
       @ref WebUtil::StaticTemplateManager "StaticTemplateManager" (see @ref webutil_restricted_templates)
-      (<a href="https://github.com/qoretechnologies/qore/issues/7857">issue 7857</a>)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7857">issue 7857</a>); in restricted mode,
+      @ref WebUtil::FileHandler "FileHandler" serves only files whose real path is under its file root, gives
+      templates only the request header fields of an allowlist (\c template_headers adds to it), and requires a
+      wall time limit on the sandbox manager
     - documented that templates are trusted code (see @ref webutil_template_trust)
 
     @subsection webutil_v1_8_1 WebUtil v1.8.1
@@ -235,11 +262,13 @@ public hashdecl TemplateRequestInfo {
     string url_root;
 
     #! the URI query parameters of the request (see @ref HttpServer::parse_uri_query())
+    /** the values of the query string of the request are given to the template as they are
+    */
     hash<auto> params = {};
 
-    #! the header fields of the request with lower-case names, without the fields that hold credentials
-    /** the fields listed in @ref WebUtil::FileHandler::TemplateExcludedHeaders "FileHandler::TemplateExcludedHeaders"
-        are not given
+    #! the header fields of the request in the allowlist of the handler, with lower-case names
+    /** only the fields listed in @ref WebUtil::FileHandler::TemplateHeaders "FileHandler::TemplateHeaders" and those
+        added with the \c template_headers option of the handler are given
     */
     hash<auto> headers = {};
 
@@ -433,6 +462,7 @@ public class StaticTextTemplateBase {
     */
     private static Program createTemplateProgram(int po, *SandboxManager template_sandbox, string class_name) {
         if (template_sandbox) {
+            StaticTextTemplateBase::checkTemplateSandbox(template_sandbox, "TEMPLATE-SANDBOX-ERROR");
             po |= RestrictedTemplateParseOptions;
         }
         Program p(po);
@@ -454,23 +484,61 @@ public class StaticTextTemplateBase {
         return p;
     }
 
-    #! verifies that a restricted template Program still has its sandbox manager and restrictions after its setup
-    /** @param p the template Program
-        @param template_sandbox the sandbox manager of restricted templates; no check is made if not set
+    #! verifies that the given sandbox manager can be used for restricted templates
+    /** @param template_sandbox the sandbox manager of restricted templates
+        @param err the exception code to raise
 
-        @throw TEMPLATE-SANDBOX-ERROR the Program does not have the sandbox manager or the restricted parse options
+        @throw err the manager has no wall time limit (see @ref Qore::SandboxManager::setWallTimeLimit())
 
         @since WebUtil 1.9
     */
-    private static checkTemplateProgram(Program p, *SandboxManager template_sandbox) {
+    static checkTemplateSandbox(SandboxManager template_sandbox, string err) {
+        if (template_sandbox.getWallTimeLimit() <= 0) {
+            throw err, "the sandbox manager of restricted templates must have a wall time limit, so that a template "
+                "cannot run forever; set one with SandboxManager::setWallTimeLimit()";
+        }
+    }
+
+    #! returns the configuration of a sandbox manager to compare it before and after the setup of a template Program
+    /** @param template_sandbox the sandbox manager of restricted templates
+
+        @return the configuration without the state that changes without a change of the configuration (an interrupt
+        request), or @ref nothing if \a template_sandbox is not set
+
+        @since WebUtil 1.9
+    */
+    private static *hash<auto> getSandboxSnapshot(*SandboxManager template_sandbox) {
         if (!template_sandbox) {
             return;
+        }
+        return template_sandbox.getConfiguration() - "interrupt_requested";
+    }
+
+    #! verifies that a restricted template Program still has its sandbox manager and restrictions after its setup
+    /** @param p the template Program
+        @param template_sandbox the sandbox manager of restricted templates; no check is made if not set
+        @param snapshot the configuration of the manager taken before the setup code ran (see getSandboxSnapshot())
+
+        @throw TEMPLATE-SANDBOX-ERROR the Program does not have the sandbox manager or the restricted parse options,
+        or the configuration of the manager changed during the setup
+
+        @since WebUtil 1.9
+    */
+    private static checkTemplateProgram(Program p, *SandboxManager template_sandbox, *hash<auto> snapshot) {
+        if (!template_sandbox) {
+            return;
+        }
+        # the configuration of the caller's manager is compared with the one it had before the setup code ran, so
+        # that setup code that loosens the manager itself is refused
+        if (StaticTextTemplateBase::getSandboxSnapshot(template_sandbox) != snapshot) {
+            throw "TEMPLATE-SANDBOX-ERROR", "the setup code of a restricted template Program changed its sandbox "
+                "manager";
         }
         # a manager cannot be removed from a Program, but trusted setup code can replace it; a replacement with a
         # different configuration is refused, and the manager is set again, so that the Program has the caller's
         # manager (whose interrupts and limits apply) also if the setup code replaced it with an equal one
         *SandboxManager sm = p.getSandboxManager();
-        if (!sm || sm.getConfiguration() != template_sandbox.getConfiguration()) {
+        if (!sm || StaticTextTemplateBase::getSandboxSnapshot(sm) != snapshot) {
             throw "TEMPLATE-SANDBOX-ERROR", "the setup code of a restricted template Program replaced its sandbox "
                 "manager";
         }
@@ -545,9 +613,19 @@ StaticTextTemplateBase::add(p, "/html/index.qhtml", qhtml, "t0");
         The \a ctx hash variable is always present in the template code; this is the call context variable, and is set to the same value as the \a cx argument in @ref HttpServer::AbstractHttpRequestHandler::handleRequest() plus any context added by the actual handler handing the request.  In the example above, a \c "workflows" key assigned to a hash has been added to the call context variable.
 
         @return the source code of the generated template (without @ref Qore::Program "Program" overhead)
+
+        @throw TEMPLATE-ERROR the template cannot be compiled; if \a p has a sandbox manager of its own (see
+        @ref Qore::Program::setSandboxManager() "Program::setSandboxManager()"), the template is restricted, and the
+        description does not contain the source of the template, which is in the \c source key of the exception's
+        \c arg (see @ref webutil_restricted_templates)
+
+        @since WebUtil 1.9: the source of the template of a Program with a sandbox manager of its own is not in the
+        description of a \c TEMPLATE-ERROR
     */
     static string add(Qore::Program p, string fn, string name, string src) {
-        return StaticTextTemplateBase::addIntern(p, fn, name, src, False);
+        # a Program with a sandbox manager of its own is restricted: the source of the template is not given in the
+        # description of an error
+        return StaticTextTemplateBase::addIntern(p, fn, name, src, exists p.getSandboxManager());
     }
 
     #! adds a template function to a template Program object
@@ -744,6 +822,9 @@ public class FileTemplate inherits AbstractTemplate, TextTemplateBase {
 
         #! @ref True if no code has been parsed in the Program created by the constructor
         bool pristine = True;
+
+        #! reads the source of the template file, if set
+        *code reader;
     }
 
     public {
@@ -757,21 +838,28 @@ public class FileTemplate inherits AbstractTemplate, TextTemplateBase {
         template @ref Qore::Program "Program" gets this sandbox manager before \a pgm_setup is called, and it is
         rendered only with plain data
 
-        @throw TEMPLATE-SANDBOX-ERROR \a pgm_setup replaced the sandbox manager or removed restricted parse options
+        @param source_reader an optional @ref closure "closure" or @ref call_reference "call reference" taking the
+        path of the template file and returning its source; if not given, the file is read with
+        @ref Qore::ReadOnlyFile::readTextFile() "ReadOnlyFile::readTextFile()"
+
+        @throw TEMPLATE-SANDBOX-ERROR \a template_sandbox has no wall time limit, or \a pgm_setup replaced or changed
+        the sandbox manager or removed restricted parse options
 
         @since
-        - WebUtil 1.9: the \a template_sandbox argument
+        - WebUtil 1.9: the \a template_sandbox and \a source_reader arguments
     */
     constructor(string resource_path, int parse_opts = DefaultProgramOptions, *code pgm_setup,
-            *SandboxManager template_sandbox) : TextTemplateBase(parse_opts, template_sandbox) {
+            *SandboxManager template_sandbox, *code source_reader) : TextTemplateBase(parse_opts, template_sandbox) {
         po = parse_opts;
         psetup = pgm_setup;
         path = resource_path;
+        reader = source_reader;
         ct = StaticTextTemplateBase::getContentType(path);
+        *hash<auto> snapshot = StaticTextTemplateBase::getSandboxSnapshot(template_sandbox);
         if (pgm_setup) {
             pgm_setup(p);
         }
-        StaticTextTemplateBase::checkTemplateProgram(p, template_sandbox);
+        StaticTextTemplateBase::checkTemplateProgram(p, template_sandbox, snapshot);
     }
 
     #! returns @ref True if the template has been compiled from its file
@@ -838,13 +926,15 @@ hash<HttpResponseInfo> h = qft.render(ctx);
             pristine = False;
         } else {
             np = StaticTextTemplateBase::createTemplateProgram(po, template_sandbox, self.className());
+            *hash<auto> snapshot = StaticTextTemplateBase::getSandboxSnapshot(template_sandbox);
             if (psetup) {
                 call_function(psetup, np);
             }
-            StaticTextTemplateBase::checkTemplateProgram(np, template_sandbox);
+            StaticTextTemplateBase::checkTemplateProgram(np, template_sandbox, snapshot);
         }
 
-        StaticTextTemplateBase::addIntern(np, TemplateFunc, path, File::readTextFile(path), exists template_sandbox);
+        string src = reader ? call_function(reader, path) : File::readTextFile(path);
+        StaticTextTemplateBase::addIntern(np, TemplateFunc, path, src, exists template_sandbox);
         p = np;
         mtime = new_mtime;
     }
@@ -872,6 +962,11 @@ public class TemplateFileManager {
         /** @since WebUtil 1.9
         */
         *SandboxManager template_sandbox;
+
+        #! reads the source of template files, if set (see @ref WebUtil::FileTemplate::constructor() "FileTemplate")
+        /** @since WebUtil 1.9
+        */
+        *code source_reader;
     }
 
     #! creates the object with optional @ref Qore::Program "Program" options
@@ -880,15 +975,20 @@ public class TemplateFileManager {
         @param pgm_setup an optional @ref closure "closure" or @ref call_reference "call reference" taking a single @ref Qore::Program "Program" argument to be called when initializing template @ref Qore::Program "programs" to set up a custom template API, etc
         @param template_sandbox if set, the templates are restricted (see @ref webutil_restricted_templates): each
         template @ref Qore::Program "Program" gets this sandbox manager before \a pgm_setup is called, and the
-        templates are rendered only with plain data
+        templates are rendered only with plain data; the manager must have a wall time limit
 
         @note templates are trusted code unless \a template_sandbox is set (see @ref webutil_template_trust)
+
+        @throw TEMPLATE-SANDBOX-ERROR \a template_sandbox has no wall time limit
 
         @since
         - WebUtil 1.9: the \a template_sandbox argument
     */
     constructor(int parse_opts = StaticTextTemplateBase::DefaultProgramOptions, *code pgm_setup,
             *SandboxManager template_sandbox) {
+        if (template_sandbox) {
+            StaticTextTemplateBase::checkTemplateSandbox(template_sandbox, "TEMPLATE-SANDBOX-ERROR");
+        }
         po = parse_opts;
         psetup = pgm_setup;
         self.template_sandbox = template_sandbox;
@@ -951,7 +1051,7 @@ hash<auto> h = tm.render(resource_path, path, mtime, ctx);
         on_exit rwl.writeUnlock();
 
         if (!th{tname}) {
-            th{tname} = new FileTemplate(path, po, psetup, template_sandbox);
+            th{tname} = new FileTemplate(path, po, psetup, template_sandbox, source_reader);
         }
 
         return th{tname}.render(mtime, ctx, code, hdr);
@@ -1021,12 +1121,18 @@ public class StaticTemplateManager inherits public WebUtil::StaticTextTemplateBa
     /** @param po the @ref parse_options "parse options" of the template @ref Qore::Program "Programs"
         @param template_sandbox if set, the templates are restricted (see @ref webutil_restricted_templates): each
         template @ref Qore::Program "Program" gets this sandbox manager before setupProgram() is called, its parse
-        options include @ref RestrictedTemplateParseOptions, and the templates are rendered only with plain data
+        options include @ref RestrictedTemplateParseOptions, and the templates are rendered only with plain data;
+        the manager must have a wall time limit
+
+        @throw TEMPLATE-SANDBOX-ERROR \a template_sandbox has no wall time limit
 
         @since
         - WebUtil 1.9: the \a template_sandbox argument
     */
     constructor(int po = DefaultProgramOptions, *SandboxManager template_sandbox) {
+        if (template_sandbox) {
+            StaticTextTemplateBase::checkTemplateSandbox(template_sandbox, "TEMPLATE-SANDBOX-ERROR");
+        }
         self.po = po;
         self.template_sandbox = template_sandbox;
     }
@@ -1067,8 +1173,8 @@ tm.add("/html/index.qhtml", qhtml);
         A template that cannot be set up or compiled is not added, and a template with the same name that was added
         before is kept.
 
-        @throw TEMPLATE-SANDBOX-ERROR the templates are restricted, and setupProgram() replaced the sandbox manager
-        or removed restricted parse options
+        @throw TEMPLATE-SANDBOX-ERROR the templates are restricted, and setupProgram() replaced or changed the sandbox
+        manager or removed restricted parse options
         @throw TEMPLATE-ERROR the template cannot be compiled
     */
     string add(string name, string src, *string ct) {
@@ -1076,10 +1182,11 @@ tm.add("/html/index.qhtml", qhtml);
         string fn = sprintf("t%d", seq.next());
 
         TextTemplateBase ttb(self.po, template_sandbox);
+        *hash<auto> snapshot = StaticTextTemplateBase::getSandboxSnapshot(template_sandbox);
 
         # allow for the contained Program container to be customized
         setupProgram(ttb.getProgram());
-        StaticTextTemplateBase::checkTemplateProgram(ttb.getProgram(), template_sandbox);
+        StaticTextTemplateBase::checkTemplateProgram(ttb.getProgram(), template_sandbox, snapshot);
 
         src = StaticTextTemplateBase::addIntern(ttb.getProgram(), fn, name, src, exists template_sandbox);
 
@@ -1362,12 +1469,15 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             "ChunkSize": 65536,
         };
 
-        #! the request header fields that are not given to restricted templates
-        /** @see @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo"
+        #! the request header fields that are given to restricted templates
+        /** Only these fields, and those named in the \c template_headers option (see constructor()), are given to
+            restricted templates in the \c headers key of the @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo"
+            hash; field names are compared in lower case
 
             @since WebUtil 1.9
         */
-        const TemplateExcludedHeaders = ("authorization", "cookie", "proxy-authorization", "set-cookie");
+        const TemplateHeaders = ("accept", "accept-language", "accept-encoding", "content-type", "content-length",
+            "host", "user-agent", "referer", "if-none-match", "if-modified-since");
 
         #! dirlisting template
         /** The template is trusted code, also in restricted mode; it is rendered with the \c dir_path, \c dir_url and
@@ -1426,6 +1536,17 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         hash<string, hash<auto>> stat_cache;
     }
 
+    private:internal {
+        #! the request header fields given to restricted templates, in lower case
+        hash<string, bool> template_headers;
+
+        #! the real path of the file root, in restricted mode
+        *string real_root;
+
+        #! in restricted mode, the Program whose sandbox confines the file operations of the handler to the file root
+        *Program fs_pgm;
+    }
+
     #! create the object optionally with the given HttpServer::AbstractAuthenticator
     /** @param new_file_root the filesystem root directory for serving files
         @param url_root the root part of the URL path without the leading \c "/"
@@ -1443,8 +1564,17 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         - \c template_sandbox: a @ref Qore::SandboxManager "SandboxManager" to compile the templates in restricted
             mode (see @ref webutil_restricted_templates): each template @ref Qore::Program "Program" gets it before
             \c psetup is called, and the templates are rendered with a
-            @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo" hash instead of the request context; without
-            it, templates are trusted code (see @ref webutil_template_trust)
+            @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo" hash instead of the request context; the manager
+            must have a wall time limit (see @ref Qore::SandboxManager::setWallTimeLimit()
+            "SandboxManager::setWallTimeLimit()"); in restricted mode, the handler serves and compiles only files
+            whose real path is under the real path of the file root; without it, templates are trusted code (see
+            @ref webutil_template_trust)
+        - \c template_headers: a list of the names of additional request header fields to give to restricted
+            templates in the \c headers key of the @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo" hash
+            (see @ref TemplateHeaders); names are compared in lower case
+            @warning a field added here is given to every template; do not add fields that carry credentials or
+            session data (such as \c Authorization, \c Cookie, \c Proxy-Authorization or API key fields) unless the
+            template authors may see them
         - \c auth: the authentication object to use to authenticate connections (see
             HttpServer::AbstractAuthenticator); if no HttpServer::AbstractAuthenticator object is passed, then by
             default no authentication will be required
@@ -1463,9 +1593,11 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         - \c enable_etag, \c enable_last_modified, \c default_cache_control, \c cache_control_by_ext,
           \c serve_precompressed, \c enable_range, \c max_compress_size, \c stat_cache_ttl options
           added in WebUtil 1.8
-        - \c template_sandbox option added in WebUtil 1.9
+        - \c template_sandbox and \c template_headers options added in WebUtil 1.9
 
-        @throw FILE-HANDLER-OPTION-ERROR \c template_sandbox is not a @ref Qore::SandboxManager "SandboxManager"
+        @throw FILE-HANDLER-OPTION-ERROR \c template_sandbox is not a @ref Qore::SandboxManager "SandboxManager" or
+        has no wall time limit, \c template_headers is not a list of strings, or the file root cannot be resolved in
+        restricted mode
     */
     constructor(string new_file_root, string url_root = "/", *hash<auto> opt)
             : HttpServer::AbstractUrlHandler(url_root, opt.auth), TemplateFileManager(opt.po, opt.psetup,
@@ -1509,6 +1641,9 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         if (opt.hasKey("stat_cache_ttl")) {
             stat_cache_ttl = opt.stat_cache_ttl;
         }
+        if (template_sandbox) {
+            setupRestrictedMode(opt.template_headers);
+        }
 
         # setup :dirlisting template
         stm.add(":dirlisting", getDirlistingTemplate(), MimeTypeHtml);
@@ -1528,11 +1663,138 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
     #! returns the \c template_sandbox option
     private static *SandboxManager getTemplateSandboxOption(*hash<auto> opt) {
         auto sm = opt.template_sandbox;
-        if (exists sm && !(sm instanceof SandboxManager)) {
+        if (!exists sm) {
+            return;
+        }
+        if (!(sm instanceof SandboxManager)) {
             throw "FILE-HANDLER-OPTION-ERROR", sprintf("the template_sandbox option must be a SandboxManager; got "
                 "type %y", sm.fullType());
         }
+        StaticTextTemplateBase::checkTemplateSandbox(sm, "FILE-HANDLER-OPTION-ERROR");
         return sm;
+    }
+
+    #! sets up the restricted mode of the handler: the header allowlist and the file root confinement
+    private:internal setupRestrictedMode(auto extra_headers) {
+        foreach string name in (TemplateHeaders) {
+            template_headers{name} = True;
+        }
+        if (exists extra_headers) {
+            if (extra_headers.typeCode() != NT_LIST) {
+                throw "FILE-HANDLER-OPTION-ERROR", sprintf("the template_headers option must be a list of strings; "
+                    "got type %y", extra_headers.fullType());
+            }
+            foreach auto name in (extra_headers) {
+                if (name.typeCode() != NT_STRING) {
+                    throw "FILE-HANDLER-OPTION-ERROR", sprintf("the template_headers option must be a list of "
+                        "strings; got an element of type %y", name.fullType());
+                }
+                template_headers{name.lwr()} = True;
+            }
+        }
+
+        # files are served and compiled only if their real path is under the real path of the file root
+        try {
+            real_root = realpath(file_root);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "FILE-HANDLER-OPTION-ERROR", sprintf("the file root %y cannot be resolved: %s: %s", file_root,
+                ex.err, ex.desc);
+        }
+
+        # the file operations run in a Program whose sandbox allows only reads under the file root: the sandbox
+        # checks the file that is opened, so a path that is changed to lead outside of the root after it was
+        # checked is refused as well
+        SandboxManager fs_sm();
+        fs_sm.setFilesystemDefaultPolicy(False);
+        fs_sm.addFilesystemAllowedPath(real_root, QSEC_READ);
+        fs_sm.setNetworkDefaultPolicy(True);
+        fs_sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(fs_sm);
+        p.parse("auto sub webutil_fs_call(code c, *softlist<auto> args) { return call_function_args(c, args); }",
+            "Qore::WebUtil::FileHandler file root");
+        fs_pgm = p;
+
+        # template files are read in the confinement; the closure does not reference this object
+        source_reader = string sub (string path) {
+            try {
+                return p.callFunction("webutil_fs_call", string sub (string fp) {
+                    return ReadOnlyFile::readTextFile(fp);
+                }, path);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "FILESYSTEM-ACCESS-DENIED") {
+                    throw "TEMPLATE-FILE-ERROR", "the template file cannot be read";
+                }
+                rethrow;
+            }
+        };
+    }
+
+    #! runs the given code in the file root confinement in restricted mode, otherwise directly
+    private:internal auto fsCall(code c, ...) {
+        return fs_pgm
+            ? fs_pgm.callFunction("webutil_fs_call", c, argv)
+            : call_function_args(c, argv);
+    }
+
+    #! returns the real path of the given path if it is under the real path of the file root
+    private:internal *string getRealPathUnderRoot(string path) {
+        string rp;
+        try {
+            rp = realpath(path);
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+        string prefix = real_root[real_root.size() - 1] == DirSep ? real_root : real_root + DirSep;
+        if (rp == real_root || rp.substr(0, prefix.size()) == prefix) {
+            return rp;
+        }
+    }
+
+    #! opens a file to serve it
+    private:internal ReadOnlyFile openServedFile(string path) {
+        if (!fs_pgm) {
+            return new ReadOnlyFile(path);
+        }
+        try {
+            return fsCall(ReadOnlyFile sub (string fp) { return new ReadOnlyFile(fp); }, path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "FILESYSTEM-ACCESS-DENIED" || ex.err == "READONLYFILE-OPEN-ERROR") {
+                throw "FILE-OPEN2-ERROR", "the file cannot be opened";
+            }
+            rethrow;
+        }
+    }
+
+    #! opens a stream to serve a file
+    private:internal FileInputStream openServedStream(string path) {
+        if (!fs_pgm) {
+            return new FileInputStream(path, DefaultFileReadTimeout);
+        }
+        try {
+            return fsCall(FileInputStream sub (string fp) { return new FileInputStream(fp, DefaultFileReadTimeout); },
+                path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "FILESYSTEM-ACCESS-DENIED") {
+                throw "FILE-OPEN2-ERROR", "the file cannot be opened";
+            }
+            rethrow;
+        }
+    }
+
+    #! returns the status of a file to serve
+    private:internal *hash<StatInfo> statServedFile(string path) {
+        if (!fs_pgm) {
+            return hstat(path);
+        }
+        try {
+            return fsCall(*hash<StatInfo> sub (string fp) { return hstat(fp); }, path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "FILESYSTEM-ACCESS-DENIED") {
+                return;
+            }
+            rethrow;
+        }
     }
 
     #! returns the data of the application for a restricted template
@@ -1563,10 +1825,14 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         *hash<auto> data = getTemplateData(cx);
         StaticTextTemplateBase::checkTemplateData(data, "the value returned by getTemplateData()");
 
-        # the fields of a hash built by user code are at its top level, with the parsed query
-        hash<auto> fields = http_get_fields(hdr);
-        if (hdr.headers.typeCode() != NT_HASH) {
-            remove fields.params;
+        # only the fields in the allowlist are given, compared in lower case; the fields of a hash built by user code
+        # are at its top level, with the parsed query, which is not a field
+        hash<auto> headers();
+        foreach hash<auto> i in (http_get_fields(hdr).pairIterator()) {
+            string name = i.key.lwr();
+            if (template_headers{name} && (hdr.headers.typeCode() == NT_HASH || name != "params")) {
+                headers{name} = i.value;
+            }
         }
         hash<TemplateRequestInfo> rv = <TemplateRequestInfo>{
             "method": hdr.method ?? "",
@@ -1574,7 +1840,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             "resource_path": cx.resource_path ?? "",
             "url_root": cx.url_root ?? url_root,
             "params": hdr.params ?? {},
-            "headers": fields - TemplateExcludedHeaders,
+            "headers": headers,
             "user": cx.user,
             "ssl": boolean(cx.ssl),
             "data": data,
@@ -1776,17 +2042,33 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
                 }
             }
             if (!found) {
+                # in restricted mode, a directory is listed only if its real path is under the file root; the listing
+                # runs in the file root confinement (see renderDirectory())
+                if (real_root && !getRealPathUnderRoot(path)) {
+                    return makeResponse(404, "The requested page cannot be found");
+                }
                 return renderDirectory(cx, path);
             }
         } else if (stat_hash.type != "REGULAR") {
             return fileError(cx, stat_hash);
         }
 
+        # in restricted mode, a file is served or compiled only if its real path is under the file root; the file is
+        # opened by its real path, in the file root confinement
+        string tname = cx.resource_path;
+        if (real_root) {
+            *string real_path = getRealPathUnderRoot(path);
+            if (!real_path) {
+                return makeResponse(404, "The requested page cannot be found");
+            }
+            path = tname = real_path;
+        }
+
         # see if we should handle as a template
         *string ext = (cx.resource_path =~ x/\.([a-z0-9]+)$/i)[0];
         if (ext && template_extensions{ext}) {
             # restricted templates get only plain data
-            return render(cx.resource_path, path, stat_hash.mtime, template_sandbox
+            return render(tname, path, stat_hash.mtime, template_sandbox
                 ? getTemplateRequestInfo(cx)
                 : cx);
         }
@@ -1926,7 +2208,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         if (encoding && stat_hash.size > CompressionThreshold && stat_hash.size <= max_compress_size) {
             binary file_data;
             try {
-                ReadOnlyFile f(path);
+                ReadOnlyFile f = openServedFile(path);
                 file_data = f.readBinary(stat_hash.size);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "FILE-OPEN2-ERROR") {
@@ -1946,7 +2228,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         # default: stream via FileInputStream
         InputStream stream;
         try {
-            stream = new FileInputStream(path, DefaultFileReadTimeout);
+            stream = openServedStream(path);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "FILE-OPEN2-ERROR") {
                 return;
@@ -2159,7 +2441,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         }
         foreach string encoding in (encodings) {
             string comp_path = path + PrecompressedExtensions{encoding};
-            *hash<StatInfo> comp_stat = hstat(comp_path);
+            *hash<StatInfo> comp_stat = statServedFile(comp_path);
             if (!comp_stat || comp_stat.type != "REGULAR" || comp_stat.mtime < orig_stat.mtime) {
                 continue;
             }
@@ -2178,7 +2460,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             # serve the pre-compressed file
             FileInputStream stream;
             try {
-                stream = new FileInputStream(comp_path, DefaultFileReadTimeout);
+                stream = openServedStream(comp_path);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "FILE-OPEN2-ERROR") {
                     continue;
@@ -2289,7 +2571,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
 
         ReadOnlyFile f;
         try {
-            f = new ReadOnlyFile(path);
+            f = openServedFile(path);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "FILE-OPEN2-ERROR") {
                 return makeResponse(404, "File not found");
@@ -2407,7 +2689,8 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         if (template_sandbox) {
             hash<TemplateRequestInfo> ctx = getTemplateRequestInfo(cx);
             ctx += dir_info;
-            return stm.render(":dirlisting", ctx);
+            # the listing runs in the file root confinement: entries that lead outside of the root are not listed
+            return fsCall(hash<HttpResponseInfo> sub () { return stm.render(":dirlisting", ctx); });
         }
         cx += dir_info + {"path": path};
         return stm.render(":dirlisting", cx);
