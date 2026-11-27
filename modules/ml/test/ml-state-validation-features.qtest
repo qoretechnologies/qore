@@ -406,8 +406,7 @@ class MlStateValidationFeaturesTest inherits QUnit::Test {
     roundTripNullPipelineTest() {
         ML::MLPipeline p();
         p.addKNNClassification("model", new ML::KNN({"k": 1}));
-        # finite data: the neighbor search of the KNN step orders NaN distances only with qore#7824
-        p.fitMatrixWithTarget(((0.0, 0.0), (1.0, 1.0), (5.0, 5.0)), (0, 0, 1));
+        p.fitMatrixWithTarget(((0.0, NOTHING), (1.0, 1.0), (5.0, 5.0)), (0, 0, 1));
         ML::MLPipeline rp = cast<ML::MLPipeline>(ML::ml_deserialize(ML::ml_serialize(p)));
         assertEq(("model",), rp.getStepNames());
         assertEq(1, rp.predictMatrix(((5.0, 5.0),))[0].predicted_class);

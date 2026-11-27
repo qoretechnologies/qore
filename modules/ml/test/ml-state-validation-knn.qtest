@@ -84,12 +84,11 @@ class MlStateValidationKnnTest inherits QUnit::Test {
     }
 
     roundTripTest() {
-        # a fit on data with a null cell; the model is only restored, as its neighbor search orders NaN distances
-        # only with qore#7824
+        # a fit on data with a null cell
         ML::KNN knn({"k": 1, "task": "classification"});
         knn.fitMatrix(((0.0, 0.0), (NOTHING, 1.0), (5.0, 5.0)), (0, 1, 2));
         ML::KNN r = cast<ML::KNN>(ML::ml_deserialize(ML::ml_serialize(knn)));
-        assertEq(1, r.getK(), "data with a null cell");
+        assertEq(2, r.predictClassificationMatrix(((5.0, 5.0),))[0].predicted_class, "data with a null cell");
         # field names from a fit on hashes, then a fit on a matrix of another width
         knn.fit(({"a": 0.0, "b": 0.0, "c": 0}, {"a": 5.0, "b": 5.0, "c": 1}), "c");
         knn.fitMatrix(((0.0, 0.0, 0.0), (5.0, 5.0, 5.0)), (0, 1));
