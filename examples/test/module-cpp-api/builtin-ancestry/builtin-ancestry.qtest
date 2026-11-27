@@ -51,6 +51,7 @@ class BuiltinAncestryTest inherits QUnit::Test {
             \copyFaultCycleTest());
         addTestCase("resolving copies of classes whose ancestry is not complete", \copyResolveTest());
         addTestCase("a failed import into a Program whose class data is released", \importReleasedFaultTest());
+        addTestCase("a failed copy of the classes of a namespace", \copyListFaultTest());
         set_return_value(main());
     }
 
@@ -532,6 +533,36 @@ object sub make_concrete() { return new CopyConcrete(); }", "copy-abstract-targe
         assertLt(MaxCopySteps, step);
         # the point after the copy is published, and one before each release
         assertEq(3, released_points);
+    }
+
+    #! the copy of the classes of a namespace (the copy of a Program's namespaces) that fails at each of its fault
+    #! points releases the copies made (qore#7841)
+    copyListFaultTest() {
+        Program src(PO_NEW_STYLE);
+        src.parse("public class ListBase { public { int x = 1; static int s = 1; } }
+public class ListImpl inherits ListBase { public { static string t = \"t\"; } }
+public class ListPlain { int m() { return 1; } }", "list-copy-source");
+        *hash<auto> pre = AncestryProbe::copyListFault(src, 0);
+        if (!pre) {
+            testSkip("the libqore fault injection is only available in debug builds");
+        }
+        assertFalse(pre.fault);
+        assertEq(3, pre.classes);
+        assertEq(pre.state_before, pre.state_after);
+        int step;
+        for (step = 1; step < MaxCopySteps; ++step) {
+            hash<auto> h = AncestryProbe::copyListFault(src, step);
+            assertEq(h.state_before, h.state_after, sprintf("step %d", step));
+            if (!h.fault) {
+                assertEq(step - 1, h.points);
+                assertEq(3, h.classes);
+                break;
+            }
+            assertEq(step, h.points);
+        }
+        assertLt(MaxCopySteps, step);
+        # each copy has fault points in the copy of the class and when it is added to the list
+        assertGt(6, step);
     }
 
     copyResolveTest() {
