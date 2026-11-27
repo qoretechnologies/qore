@@ -4032,6 +4032,15 @@ public:
     */
     bool sandbox_private_members = false;
 
+    //! true if the class or a base class has a non-public member that a class protected from sandboxed serialization
+    //! declares (see sandboxSerializationProtected(), qore#7146); set in parseCommit(), copied with the class
+    bool sandbox_serial_state = false;
+
+    //! true if the class or a base class has a non-transient non-public member that a class protected from sandboxed
+    //! serialization declares: sandboxed code cannot deserialize the class (qore#7146); set in parseCommit(), copied
+    //! with the class
+    bool sandbox_deserial_refused = false;
+
     //! true while the wrapper that created the class (cls) holds the reference to the values in var_refs that it
     //! took with the class; see takeWrapperVarRef()
     bool cls_var_ref = true;
@@ -5826,7 +5835,9 @@ public:
     /** As isSandboxedCode(), with the trust rule of SandboxManager::isRestricted(): a sandbox that allows uncontrolled
         APIs trusts its code; fails closed.  Once the source Program has released the class, its state is not known
         and isSandboxedCode()'s is used, which is true whenever this is.  It decides whether the class is declared by
-        sandboxed code for the private access to the declarations of trusted classes (isSandboxDeclared())
+        sandboxed code for the private access to the declarations of trusted classes (isSandboxDeclared()), which
+        trusts builtin classes itself.  Unlike isSandboxedCode(), a builtin class is judged by its source Program too
+        (qore#7677): one without a source Program, as most are, is not restricted
     */
     DLLLOCAL QORE_INTERN_NOINLINE bool isRestrictedCode() const;
 
@@ -5842,6 +5853,40 @@ public:
         class that declares it, so that the access is refused either way
     */
     DLLLOCAL QORE_INTERN_NOINLINE bool isSandboxDeclared(bool unknown) const;
+
+    //! Returns true if the class lists Qore::SandboxSerializable among its direct parent classes (qore#7146)
+    DLLLOCAL bool isSandboxSerializable() const;
+
+    //! Returns true if sandboxed code may not serialize or set by deserialization the non-public members and static
+    //! variables that the class declares (qore#7146)
+    /** True for a class that trusted code declared (see isSandboxDeclared()) and that does not opt in with
+        Qore::SandboxSerializable (see isSandboxSerializable()); a builtin class is protected
+    */
+    DLLLOCAL bool sandboxSerializationProtected() const {
+        // a class whose declaring code cannot be told is protected (fails closed)
+        return !isSandboxDeclared(false) && !isSandboxSerializable();
+    }
+
+    //! Returns true if the class or a base class has a non-public member that sandboxed code may not serialize
+    //! (qore#7146)
+    DLLLOCAL bool hasSandboxSerialState() const {
+        return sandbox_serial_state;
+    }
+
+    //! Returns true if sandboxed code may not deserialize an object of the class (qore#7146)
+    DLLLOCAL bool sandboxDeserializationRefused() const {
+        return sandbox_deserial_refused;
+    }
+
+    //! Returns the class that declares the member \a mname non-public, as the class or a base class sees it, if that
+    //! class is protected from sandboxed serialization (see sandboxSerializationProtected(), qore#7146), else nullptr
+    /** @param internal set to true if the member is a \c private:internal member of this class
+    */
+    DLLLOCAL const qore_class_private* sandboxSerialProtectedDecl(const char* mname, bool& internal) const;
+
+    //! Returns true if the class or a base class has a non-public static variable or a non-public member that the
+    //! class declares (qore#7146)
+    DLLLOCAL bool hasNonPublicState() const;
 
     //! Returns true if the code of \a class_ctx cannot use the private declarations of \a decl (qore#6843)
     /** A class that sandboxed code declared has no private access to the members, methods and static variables that
@@ -5872,6 +5917,9 @@ public:
     */
     DLLLOCAL static int parseCheckSandboxMethodAccess(const QoreProgramLocation* loc, const QoreMethod* m,
             const qore_class_private* class_ctx, bool base_call);
+
+    //! Sets sandbox_serial_state and sandbox_deserial_refused when the class is committed (qore#7146)
+    DLLLOCAL void initSandboxSerialization();
 
     //! Sets sandbox_ctx and sandbox_private_members when the class is committed (qore#6843)
     DLLLOCAL void initSandboxAccess();
@@ -6200,6 +6248,12 @@ public:
     DLLLOCAL QoreObject* execCopy(LexicalSemanticPolicy policy, QoreObject* old, ExceptionSink* xsink) const;
     template <bool Lexical>
     DLLLOCAL QoreObject* execCopyImpl(LexicalSemanticPolicy policy, QoreObject* old, ExceptionSink* xsink) const;
+
+    //! Returns true if the class or one of the base classes whose copy methods run declares copy() in Qore code
+    /** A class that copies a shared object for sandboxed code needs one (qore#7667; see
+        qore_object_private::checkSharedCopy()): a builtin copy method does not count
+    */
+    DLLLOCAL bool hasUserCopyMethod() const;
 
     // returns a non-static method if it exists in the local class
     DLLLOCAL QoreMethod* parseFindLocalMethod(const char* nme) {
@@ -7463,6 +7517,22 @@ protected:
     }
 
 public:
+    //! Makes the import copy of a class reference its source if the source is a builtin class that a binary module
+    //! added to another Program (or the import copy of a builtin class there), unless it references it already
+    //! (import_source; qore#7680)
+    /** The copy shares the types of its source (of its methods' signatures, members and base classes), which is freed
+        with its Program otherwise; a source of a user class is referenced when it has a source Program that is not the
+        importing one (see the copy constructor).  Called before the copy is published; \a other_program is true if
+        the source does not belong to the importing Program
+    */
+    DLLLOCAL void refMortalImportSource(const qore_class_private& src, bool other_program) {
+        if (import_source || !other_program || !src.sys || src.type_owner.isTypeOwnerSystem()) {
+            return;
+        }
+        src.ref();
+        import_source = const_cast<qore_class_private*>(&src);
+    }
+
     //! Marks a builtin class as owned by the Program to whose namespace it is added; returns true if it was marked now
     //! and adds its types to \a marked_types (qore#7540)
     /** A class made with a type of its module (QoreClass(..., const QoreTypeInfo*)) is not marked and stays immortal:
@@ -7503,6 +7573,11 @@ protected:
     //! Calls \a f with each type of the members, static variables, method signatures and type parameters
     template <typename F>
     DLLLOCAL void forEachTypeOwnerType(F&& f) const;
+
+    //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
+    DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
+        return ns;
+    }
 
     //! The base classes (the special method list of the class holds a reference to each) and the source of an imported
     //! class

@@ -179,6 +179,11 @@ public:
         return xsink;
     }
 
+    //! Returns the sink of the module's initialization (qore#7680)
+    DLLLOCAL ExceptionSink& getXSink() {
+        return xsink;
+    }
+
     DLLLOCAL void commit();
 
     DLLLOCAL void rollback() {
@@ -643,6 +648,18 @@ DLLLOCAL bool qore_builtin_caller_is_sandboxed();
 //! is not the innermost one
 DLLLOCAL QoreProgram* qore_builtin_caller_program();
 
+//! Returns true if the innermost frame of the thread is the frame of a builtin function or method (qore#7146)
+/** In such a frame, the class context of the code that called the builtin is runtime_get_caller_class()
+*/
+DLLLOCAL bool qore_innermost_frame_is_builtin();
+
+//! Adds the current Program and the Programs of the thread's stack of Program contexts to \a pgms, each once
+//! (qore#7146)
+/** The Programs whose views of the names of classes the code on the thread uses, such as the application's for library
+    code that runs for it
+*/
+DLLLOCAL void qore_thread_program_stack(std::vector<QoreProgram*>& pgms);
+
 #ifdef DEBUG
 //! Debug-only: like qore_find_thread_sandbox_manager_ref(), and sets @a pgm_id to the ID of the Program the manager
 //! was found on (0 if none); for the unit tests
@@ -748,6 +765,62 @@ DLLLOCAL QoreParseOptions runtime_get_effective_parse_options_for(ThreadData* td
     otherwise it is \a caller_pgm, or 0 if there is none
 */
 DLLLOCAL qore_program_id_t runtime_get_module_call_app_id(const QoreProgram* caller_pgm);
+
+//! Returns true if the current thread's code has elevated explicitly out of the sandbox of its callers
+/** True inside SandboxManager::callWithSystemPolicy() or a capability of SandboxManager::createSystemPolicyCall() (a
+    policy barrier), unless a sandboxed Program was entered inside the barrier or the policy of a sandbox governs the
+    code that runs there (the provenance of code created by sandboxed code) (qore#7148)
+*/
+DLLLOCAL bool qore_sandbox_policy_elevated();
+
+//! Returns true if trusted code that is not module code acts for the application of the sandboxed code it runs for
+/** Host Program code that runs for sandboxed code acts for the application of that sandboxed code (qore#7148), set in
+    \a app_id, which is, in this order:
+    - the sandboxed caller that a parse, a commit, a call reference or a module load hid (QoreCallerSandboxHelper,
+      the application that its caller acted for), as in qore_caller_is_sandboxed(), and then the innermost sandboxed
+      Program entered on the thread's call stack: the sandboxed code that called the host code
+    - none (QORE_NO_PROGRAM_ID) in a thread that module code started, whose work can serve every caller of the module,
+      unless it continues an operation or a task, and in work that continues a context captured for no application
+      (QoreSandboxContext::app_id)
+    - the application of the innermost provenance frame: that which the code that created the object or the closure
+      that runs acted for (QoreSandboxContext::app_id)
+    - \a callback_app: the application of the operation whose callback runs, if any
+    - the application that the code that submitted the operation or the task that the thread continues, or that started
+      the thread, acted for (QoreSandboxContext::app_id)
+    - none (QORE_NO_PROGRAM_ID) if a sandbox governs the code that names no Program
+
+    It returns false (the code acts for its own Program's application) if no sandbox governs the code and no callback of
+    an operation runs (\a callback_app), if it runs for a SandboxManager::callGoverned() call, whose application it
+    has, or if it elevated explicitly (qore_sandbox_policy_elevated()); qore_host_code_app_id() checks the explicit
+    elevation first.
+
+    @param app_id set to the application if the function returns true
+    @param host the host Program whose code runs or calls module code (the current Program can be the module's)
+    @param callback_app the application of the operation whose callback runs on the thread, or nullptr
+    @param sandboxed the result of qore_caller_is_sandboxed() if the caller has it, or -1
+*/
+DLLLOCAL bool qore_host_code_sandboxed_app_id(qore_program_id_t& app_id, const QoreProgram* host,
+        const qore_program_id_t* callback_app, int sandboxed = -1);
+
+//! Returns the application that the code of the given host Program (not a module, not sandboxed) acts for (qore#7148)
+/** Its own Program's application where it elevated explicitly (qore_sandbox_policy_elevated()), otherwise that of the
+    sandboxed code that it runs for (qore_host_code_sandboxed_app_id()), or its own Program's application where it runs
+    for none; also for the module code that it calls (the application that a module call records), so that host code
+    cannot act for its own application by delegating to module code
+
+    @param host the host Program whose code runs or calls
+    @param sandboxed the result of qore_caller_is_sandboxed() if the caller has it, or -1
+*/
+DLLLOCAL qore_program_id_t qore_host_code_app_id(const QoreProgram* host, int sandboxed = -1);
+
+//! Returns the application of the operation whose callback runs on the thread, or nullptr if none runs (qore#7010)
+DLLLOCAL const qore_program_id_t* qore_aio_callback_app_id();
+
+//! Returns the application that the calling code acts for in the ownership checks of the async I/O controller
+/** AsyncIoControllerPriv::callerAppId(): the application Program's ID, QORE_NO_PROGRAM_ID for no application; recorded
+    in the contexts that the code captures, so that the work that it hands off acts for the same application (qore#7148)
+*/
+DLLLOCAL qore_program_id_t qore_aio_caller_app_id(int sandboxed = -1);
 
 //! returns true if module code runs in its own Program for an application with restrictions
 /** @param app_pgm_id set to the ID of the application Program that the module code runs for
@@ -1114,6 +1187,9 @@ public:
     /** The code that runs under it is trusted library code built by trusted code, whoever called the capability: no
         sandbox of the code below the barrier is seen, and none is recorded as the loader's (the capability was created
         by code that no sandbox governed, and runs a fixed callback)
+
+        @note anything that this barrier hides from the code below it must make qore_trusted_build_hides_nothing()
+        false, which LazySharedValue and LazySharedMap use to skip it (qore#7684); keep the two in step
     */
     DLLLOCAL explicit QoreModuleInitSandboxBarrierHelper(const struct QoreTrustedBuildTag&);
 
@@ -1393,6 +1469,17 @@ public:
     //! host code created), not the API of a host that starts a thread for a sandboxed caller.  The thread-start
     //! context of such a thread counts for qore_scope_creator_is_sandboxed()
     bool capturer_sandboxed = false;
+    //! True if the capturing code's current Program is a module's Program: for the context that a thread starts with,
+    //! the thread was started by module code, whose work can serve every caller of the module and so runs for no
+    //! application (qore#7010), also the host code that it calls (qore#7148)
+    bool capturer_module = false;
+    //! The application that the capturing code acted for (see qore_aio_caller_app_id()), QORE_NO_PROGRAM_ID for none,
+    //! or 0 if no sandbox governed it (qore#7148)
+    /** The host's code that continues the context (in a thread or a task that the capturing code started or submitted,
+        in the callback of its operation, or in an object or closure that it created) acts for this application: the
+        work that code hands off acts for the application that the code acted for when it handed it off
+    */
+    qore_program_id_t app_id = 0;
 };
 
 //! Makes the sandbox manager lookups of the current thread return a captured context while the object exists
@@ -2522,6 +2609,17 @@ DLLLOCAL int qore_sandbox_manager_check_change(const QoreSandboxManager* sm, con
 */
 DLLLOCAL bool qore_caller_is_sandboxed(qore_program_id_t* pgm_id = nullptr);
 
+//! Returns true if the barrier of a trusted build (SandboxManager::createTrustedBuildCall()) would hide nothing of the
+//! calling code: no sandboxed caller recorded by a parse or module load, no sandbox that governs the code or that it
+//! acts for, and no restrictions of the calling code that what the code creates would record (qore#7684)
+/** For LazySharedValue and LazySharedMap, which run their builder without the barrier only then, so that what it
+    creates never takes the sandbox or the restrictions of the caller that needs the value first
+
+    @note anything that the barrier of a trusted build (QoreModuleInitSandboxBarrierHelper with a QoreTrustedBuildTag,
+    entered by SandboxBoundCallReference::enterBuild()) hides must make this function false; keep the two in step
+*/
+DLLLOCAL bool qore_trusted_build_hides_nothing();
+
 //! Returns true and sets \a pgm_id if the code that raises an exception or sets an error now is sandboxed or acts for
 //! sandboxed code: the origin that a QoreExceptionOriginScope sets (work that the library does on the async I/O thread
 //! for a sandboxed submitter), else qore_caller_is_sandboxed() (qore#7139, qore#7232)
@@ -2730,6 +2828,15 @@ public:
         return sandboxed_pgm_id;
     }
 
+    //! Returns the application that the caller acted for (see qore_aio_caller_app_id()), QORE_NO_PROGRAM_ID for none
+    /** The host's code that runs in the target Program for the caller acts for it (qore#7148); it is not always the
+        application of the sandboxed Program of the caller (getSandboxedProgramId()): the work of a thread that module
+        code started, which only the sandbox inherited from the code that started the thread governs, acts for none
+    */
+    DLLLOCAL qore_program_id_t getAppId() const {
+        return app_id;
+    }
+
     DLLLOCAL QoreCallerSandboxHelper(const QoreCallerSandboxHelper&) = delete;
     DLLLOCAL QoreCallerSandboxHelper& operator=(const QoreCallerSandboxHelper&) = delete;
 
@@ -2743,6 +2850,8 @@ private:
     bool pushed = false;
     //! see isRestricted()
     bool restricted = false;
+    //! the application that the caller acted for (see getAppId())
+    qore_program_id_t app_id = 0;
 };
 
 //! The generation of the sandbox managers of all Programs: incremented after a manager is set on any Program
@@ -3903,6 +4012,12 @@ private:
 
 public:
    DLLLOCAL ObjectSubstitutionHelper(QoreObject* obj, const qore_class_private* c);
+
+   //! As the constructor above, but keeps the current class context if \a keep_class is true (\a c is then ignored)
+   /** For a static method call that gives no class context (a variant resolved at run time), which keeps the caller's,
+       without a second lookup of the thread data (qore#7146)
+   */
+   DLLLOCAL ObjectSubstitutionHelper(QoreObject* obj, const qore_class_private* c, bool keep_class);
 
    //! Substitutes the object and class context of a method of \a c run with \a obj and sets the call Program context
    //! of its frame (see QoreSetCallProgramContext)

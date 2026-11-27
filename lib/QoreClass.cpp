@@ -50,6 +50,7 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/FastRouteGuard.h"
+#include "qore/intern/QC_SandboxSerializable.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 
 #include <algorithm>
@@ -1980,6 +1981,8 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         deref_source_program(old.deref_source_program),
         sandbox_ctx(old.sandbox_ctx),
         sandbox_private_members(old.sandbox_private_members),
+        sandbox_serial_state(old.sandbox_serial_state),
+        sandbox_deserial_refused(old.sandbox_deserial_refused),
         from_module(old.from_module),
         lang(old.lang) {
     // the bare references option of the declaration (issue #3286)
@@ -2126,6 +2129,8 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
                 || (ns && ns->getProgram() != old.spgm.load()))),
         sandbox_ctx(old.sandbox_ctx),
         sandbox_private_members(old.sandbox_private_members),
+        sandbox_serial_state(old.sandbox_serial_state),
+        sandbox_deserial_refused(old.sandbox_deserial_refused),
         from_module(old.from_module),
         lang(old.lang) {
     // the parts of the copy made so far are released if the constructor fails, as the destructor does not run then,
@@ -4361,6 +4366,8 @@ void qore_class_private::parseCommit() {
     // the class's Program is now (qore#6843)
     if (!sys) {
         initSandboxAccess();
+        // the declarations that sandboxed code may not serialize (qore#7146)
+        initSandboxSerialization();
     }
     // the committed class is visible to running code, which reads its members without a lock (#6272); a module cannot
     // add members to it (#6422)
@@ -10670,10 +10677,8 @@ bool qore_class_private::isSandboxedCode() const {
 }
 
 bool qore_class_private::isRestrictedCode() const {
-    // builtin classes are trusted, also when a module created them while a sandboxed Program was current
-    if (sys) {
-        return false;
-    }
+    // a builtin class is judged by its source Program like any other class: a builtin class without one (as most are)
+    // has no released state either and is not restricted; one that a module created for a Program has that Program's
     QoreProgram* p = spgm.load();
     if (!p) {
         // the state of a released Program is not known: the sandbox state is true whenever it would be
@@ -10697,7 +10702,10 @@ bool qore_class_private::isRestrictedCode() const {
         QoreProgram* p;
     } ref(getReferencedSourceProgram());
     if (!ref.p) {
-        return released_sandboxed.load();
+        // a Program that is being deleted (no reference can be taken while spgm is still set) fails closed; a
+        // released one has its recorded state
+        std::lock_guard<std::mutex> al(dataLock());
+        return spgm.load() ? true : released_sandboxed.load();
     }
     return qore_program_is_restricted(ref.p);
 }
@@ -10777,6 +10785,81 @@ void qore_class_private::initSandboxAccess() {
             return;
         }
     }
+}
+
+bool qore_class_private::isSandboxSerializable() const {
+    if (!scl || !QC_SANDBOXSERIALIZABLE) {
+        return false;
+    }
+    for (const BCNode* bc : *scl) {
+        if (bc->sclass && qore_class_private::get(*bc->sclass) == qore_class_private::get(*QC_SANDBOXSERIALIZABLE)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void qore_class_private::initSandboxSerialization() {
+    QoreClassHierarchyIterator ci(*cls);
+    while (ci.next()) {
+        if (ci.isVirtual()) {
+            continue;
+        }
+        const qore_class_private* qc = qore_class_private::get(ci.get());
+        if (qc->sys || !qc->sandboxSerializationProtected()) {
+            continue;
+        }
+        QoreClassMemberIterator mi(ci.get());
+        while (mi.next()) {
+            const QoreExternalNormalMember& m = mi.getMember();
+            if (m.getAccess() == Public) {
+                continue;
+            }
+            sandbox_serial_state = true;
+            if (!m.isTransient()) {
+                sandbox_deserial_refused = true;
+                return;
+            }
+        }
+    }
+}
+
+const qore_class_private* qore_class_private::sandboxSerialProtectedDecl(const char* mname, bool& internal) const {
+    const QoreMemberInfo* mi = members.find(mname);
+    if (!mi || !mi->declaredNonPublic()) {
+        return nullptr;
+    }
+    internal = mi->isLocalInternal();
+    // a local member is declared by this class
+    const qore_class_private* decl = mi->getClass();
+    if (!decl) {
+        decl = this;
+    }
+    return decl->sandboxSerializationProtected() ? decl : nullptr;
+}
+
+bool qore_class_private::hasNonPublicState() const {
+    QoreClassHierarchyIterator ci(*cls);
+    while (ci.next()) {
+        if (ci.isVirtual()) {
+            continue;
+        }
+        {
+            QoreClassMemberIterator mi(ci.get());
+            while (mi.next()) {
+                if (mi.getMember().getAccess() != Public) {
+                    return true;
+                }
+            }
+        }
+        QoreClassStaticMemberIterator si(ci.get());
+        while (si.next()) {
+            if (si.getMember().getAccess() != Public) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const {
@@ -10919,13 +11002,21 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         return nullptr;
     }
 
+    qore_object_private* old_priv = qore_object_private::get(*old);
+    // a shared object is copied for sandboxed code only by a class that declares copy() (qore#7667); checked before
+    // anything is made, so that a refused copy runs no code
+    if (old_priv->isShared()) [[unlikely]] {
+        if (old_priv->checkSharedCopy(*this, xsink)) {
+            return nullptr;
+        }
+    }
+
     QoreProgram* object_pgm = cls->getProgram();
     if (!object_pgm) {
         object_pgm = old->getProgram();
     }
     ReferenceHolder<QoreObject> self(new QoreObject(cls, object_pgm, (QoreHashNode*)nullptr), xsink);
     qore_object_private* self_priv = qore_object_private::get(**self);
-    qore_object_private* old_priv = qore_object_private::get(*old);
     if (self_priv->copyData(xsink, *old_priv)) {
         return nullptr;
     }
@@ -10939,6 +11030,24 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     }
 
     return *xsink ? nullptr : self.release();
+}
+
+bool qore_class_private::hasUserCopyMethod() const {
+    if (copyMethod && copyMethod->isUser()) {
+        return true;
+    }
+    // the copy methods of the base classes that run (see BCSMList::execCopyMethodsImpl())
+    if (scl) {
+        for (const class_virt_pair_t& i : scl->sml.view()) {
+            if (!i.second) {
+                const QoreMethod* m = i.first->priv->copyMethod;
+                if (m && m->isUser()) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 int qore_class_private::addBaseClassesToSubclass(QoreClass* child, bool is_virtual) {
@@ -15430,8 +15539,9 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodFunction::evalMethodImpl(Lexical
     if (check_self && qore_check_static_call_receiver(check_self, variant, mname, xsink)) {
         return QoreValue();
     }
-    // issue #4964: set class ctx
-    ObjectSubstitutionHelper osh(nullptr, qore_given_class_ctx(cctx));
+    // issue #4964: set class ctx; a call that gives none (a variant resolved at run time) keeps the caller's, as
+    // CodeEvaluationHelper does, so that a builtin static method sees its caller's class context (qore#7146)
+    ObjectSubstitutionHelper osh(nullptr, qore_given_class_ctx(cctx), !cctx);
     if constexpr (Lexical) return METHV_const(variant)->evalLexicalMethod(nullptr, ceh, xsink);
     else return METHV_const(variant)->evalMethod(nullptr, ceh, xsink);
 }
@@ -15465,8 +15575,9 @@ QoreValue StaticMethodFunction::evalMethodGivenArgs(ExceptionSink* xsink, Runtim
     if (*xsink) {
         return QoreValue();
     }
-    // issue #4964: set class ctx
-    ObjectSubstitutionHelper osh(nullptr, qore_given_class_ctx(cctx));
+    // issue #4964: set class ctx; a call that gives none (a variant resolved at run time) keeps the caller's, as
+    // CodeEvaluationHelper does, so that a builtin static method sees its caller's class context (qore#7146)
+    ObjectSubstitutionHelper osh(nullptr, qore_given_class_ctx(cctx), !cctx);
     return METHV_const(variant)->evalMethod(nullptr, ceh, xsink);
 }
 
@@ -15599,8 +15710,9 @@ static QoreValue eval_static_method_named(const StaticMethodFunction& f, Excepti
     if (check_self && qore_check_static_call_receiver(check_self, variant, f.getName(), xsink)) {
         return QoreValue();
     }
-    // issue #4964: set class ctx
-    ObjectSubstitutionHelper osh(nullptr, qore_given_class_ctx(cctx));
+    // issue #4964: set class ctx; a call that gives none (a variant resolved at run time) keeps the caller's, as
+    // CodeEvaluationHelper does, so that a builtin static method sees its caller's class context (qore#7146)
+    ObjectSubstitutionHelper osh(nullptr, qore_given_class_ctx(cctx), !cctx);
     // a legacy AST call runs a builtin variant with its own semantic policy
     return policy.isDefault() ? METHV_const(variant)->evalMethod(nullptr, ceh, xsink)
         : METHV_const(variant)->evalLexicalMethod(nullptr, ceh, xsink);
