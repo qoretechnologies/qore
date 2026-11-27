@@ -4028,6 +4028,21 @@ bool QoreIRFunction::collectHandlerBodyLocals(const StatementBlock* code,
     return !unknown_node_found;
 }
 
+//! Returns true if a body local that a remove expression removes itself can keep its IR storage (qore#7791)
+/** The engines move the value out of the local's IR storage, as the AST interpreter moves it out of the variable
+    (LocalVarValue::remove()), and leave the storage without a value; a local whose type has a native representation
+    in the engines' storage (a plain int, float or bool), which cannot hold NOTHING, keeps the runtime path, as does a
+    local of a reference type, a closure-bound, top-level, read-only local and \c self
+*/
+static bool qore_ir_remove_root_keeps_storage(const LocalVar* lv) {
+    if (!lv || lv->closureUse() || lv->isTopLevel() || lv->isSelf() || lv->isReadOnly()) {
+        return false;
+    }
+    const QoreTypeInfo* ti = lv->getTypeInfo();
+    return !QoreTypeInfo::isReference(ti) && !QoreTypeInfo::isPlainType(ti, NT_INT)
+        && !QoreTypeInfo::isPlainType(ti, NT_FLOAT) && !QoreTypeInfo::isPlainType(ti, NT_BOOLEAN);
+}
+
 void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
     // the write inventories are recomputed: the take-over analysis cached from them for the AOT IR is computed again
     // when it is needed (see take_over_params_state)
@@ -4040,9 +4055,12 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
     reference_slot_locals.clear();
     real_reference_locals.clear();
     real_reference_ir_only_locals.clear();
+    remove_slot_locals.clear();
     cow_container_locals.clear();
     lvalue_path_locals.clear();
     std::unordered_set<const void*> ensure_unique_roots;
+    // the body locals that a remove expression removes itself, which keep their IR storage if they have one (qore#7791)
+    std::unordered_set<const void*> remove_roots;
     weak_store_locals.clear();
     element_store_locals.clear();
     stored_locals.clear();
@@ -4173,6 +4191,18 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
                                 ensure_unique_roots.insert(step.ref_ptr);
                                 continue;
                             }
+                        }
+                        // the remove of a body local itself (qore#7791) does not move the local to the runtime stack
+                        // either: the local keeps its IR storage if it has one, and the engines move the value out of
+                        // that storage (see qore_ir_remove_root_keeps_storage())
+                        if (pi->path.size() == 1 && step.kind == LVPathStepKind::LocalVar
+                                && pi->unary_op == LVUnaryOp::Remove && inst->opcode == QoreIROpcode::LValuePathUnary
+                                && handler_body_local_keys.count(step.ref_ptr)
+                                && qore_ir_remove_root_keeps_storage(static_cast<const LocalVar*>(step.ref_ptr))) {
+                            remove_roots.insert(step.ref_ptr);
+                            // the remove writes the local
+                            stored_locals.insert(step.ref_ptr);
+                            continue;
                         }
                         lvalue_path_locals.insert(step.ref_ptr);
                     }
@@ -4407,6 +4437,12 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
             printd(5, "  local '%s' (%p): lvalue path (non-IR-only)\n", lv->getName(), key);
             continue;
         }
+        // the variable of a foreach loop is assigned each element as it is, also a reference, which a remove of the
+        // variable removes the referenced lvalue of: the root of a remove keeps the runtime path then (qore#7791)
+        if (remove_roots.count(key) && element_store_locals.count(key)) {
+            printd(5, "  local '%s' (%p): removed foreach variable (non-IR-only)\n", lv->getName(), key);
+            continue;
+        }
         // Weak (":=") store targets are assigned through LValueHelper, which
         // resolves the variable on the runtime local stack; LocalVar::getLValue()
         // fails for a local that was never instantiated there.
@@ -4446,9 +4482,11 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
             // writes through (see reference_slot_locals); no variable of the function can be the referenced
             // lvalue, as a reference to one is created only by \var in the function.  The variable of a foreach
             // loop, assigned each element as it is, keeps the runtime path.
+            // the root of a remove keeps the runtime path: its storage would hold a reference, whose referenced
+            // lvalue the remove removes (qore#7791)
             if (!reference_created && !QoreTypeInfo::isReference(lv->getTypeInfo()) && !lv->isTopLevel()
                     && body_local_keys.count(key) && reference_store_locals.count(key)
-                    && !element_store_locals.count(key)) {
+                    && !element_store_locals.count(key) && !remove_roots.count(key)) {
                 printd(5, "  local '%s' (%p): reference slot (IR storage)\n", lv->getName(), key);
                 reference_slot_locals.insert(key);
                 continue;
@@ -4468,8 +4506,14 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
             }
             continue;
         }
-        printd(5, "  local '%s' (%p): IR-ONLY\n", lv->getName(), key);
-        ir_only_locals.insert(key);
+        if (remove_roots.count(key)) {
+            // removed itself: IR storage, outside the IR-only set (see remove_slot_locals, qore#7791)
+            printd(5, "  local '%s' (%p): removed local (IR storage)\n", lv->getName(), key);
+            remove_slot_locals.insert(key);
+        } else {
+            printd(5, "  local '%s' (%p): IR-ONLY\n", lv->getName(), key);
+            ir_only_locals.insert(key);
+        }
         // a body local of no type can hold an object, which then has a real reference from its storage, as on the
         // runtime stack (see real_reference_ir_only_locals)
         const QoreTypeInfo* lti = lv->getTypeInfo();
@@ -4485,6 +4529,15 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
             lvalue_path_locals.insert(key);
             ast_referenced_locals.insert(key);
         }
+    }
+    // the same for the root of a remove (qore#7791); a root with IR storage never holds a reference there: it is not a
+    // reference slot local, nor the variable of a foreach loop
+    for (const void* key : remove_roots) {
+        if (!hasIRStorage(key)) {
+            lvalue_path_locals.insert(key);
+            ast_referenced_locals.insert(key);
+        }
+        assert(!reference_slot_locals.count(key));
     }
 
     // the handlers' locals that keep their value in IR storage: those that are on the runtime stack are found there by

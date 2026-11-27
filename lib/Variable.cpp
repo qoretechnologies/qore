@@ -224,6 +224,25 @@ void qore_release_real_reference_value(QoreValue& v, ExceptionSink* xsink) {
     v.discard(xsink);
 }
 
+// out of line: QoreIRInterpreter::execute() calls it, whose frame does not take the remove helper's (see
+// qore/stack/recursion-frame-budget.qtest)
+QORE_INTERN_NOINLINE QoreValue qore_ir_remove_storage_value(QoreValue& storage, bool real, ExceptionSink* xsink) {
+    if (storage.getType() == NT_REFERENCE) {
+        // the referenced lvalue is removed, as LocalVarValue::remove() removes it; the storage keeps the reference
+        LValueRemoveHelper lvrh(*storage.get<const ReferenceNode>(), xsink, false);
+        if (!lvrh) {
+            return QoreValue();
+        }
+        return lvrh.removeValue();
+    }
+    QoreValue rv = storage;
+    storage = QoreValue();
+    if (real && rv.getType() == NT_OBJECT) {
+        qore_object_private::get(*rv.get<QoreObject>())->unsetRealReference();
+    }
+    return rv;
+}
+
 static bool is_no_narrow_container_type(const QoreTypeInfo* ti) {
     return QoreTypeInfo::isNoNarrowContainer(ti);
 }
@@ -6202,6 +6221,16 @@ QoreValue LValueHelper::remove(bool& static_assignment) {
 LValueRemoveHelper::LValueRemoveHelper(const QoreValue& exp, ExceptionSink* n_xsink, bool fd) : xsink(n_xsink), for_del(fd) {
     try {
         doRemove(exp);
+    } catch (...) {
+        // the destructor does not run when the constructor is left with an exception (qore#7763)
+        releaseRemoved();
+        throw;
+    }
+}
+
+LValueRemoveHelper::LValueRemoveHelper(LocalVar& var, ExceptionSink* n_xsink, bool fd) : xsink(n_xsink), for_del(fd) {
+    try {
+        var.remove(*this);
     } catch (...) {
         // the destructor does not run when the constructor is left with an exception (qore#7763)
         releaseRemoved();

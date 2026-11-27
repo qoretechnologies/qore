@@ -21863,6 +21863,55 @@ load_local_done:
                     cleanupLocalCaches();
                     return exitAfterUnwind();
                 }
+                // the remove of a local that keeps its value in its slot (qore#7791): the value is moved out of the
+                // slot, which is left without a value, as the AST interpreter moves it out of the variable
+                if (path_inst->unary_op == LVUnaryOp::Remove && path_inst->path.size() == 1
+                        && path_inst->path[0].kind == LVPathStepKind::LocalVar
+                        && path_inst->lvalue_slot_id < locals_ir_only.size() && locals_ir_only[path_inst->lvalue_slot_id]
+                        && path_inst->lvalue_slot_id < locals_slot_cache.size()) {
+                    uint32_t sid = path_inst->lvalue_slot_id;
+                    // the interpreter's own references to the value (the slots of earlier loads of the local and the
+                    // value of its initializer) are released, as for the remove of a variable on the runtime stack
+                    clearLoadSlots(sid);
+                    if (sid < local_init_slots.size() && local_init_slots[sid] != UINT32_MAX) {
+                        uint32_t init_slot = local_init_slots[sid];
+                        if (init_slot < values.size()) {
+                            removeCleanupEntry(cleanup, init_slot);
+                            values[init_slot].discard(xsink);
+                            values[init_slot] = QoreValue();
+                        }
+                        local_init_slots[sid] = UINT32_MAX;
+                    }
+                    QoreValue res = qore_ir_remove_storage_value(locals_slot_cache.storage(sid),
+                        locals_slot_cache.isRealSlot(sid), xsink);
+                    // the slot holds the value of the local, also when it is NOTHING
+                    if (sid < locals_instantiated.size()) {
+                        locals_instantiated[sid] = true;
+                    }
+                    if (sid < locals_lvar_cache.size()) {
+                        locals_lvar_cache[sid] = nullptr;
+                    }
+                    markParentLValuePathDirty(path_inst);
+                    if (path_inst->result.isValid() && !*xsink) {
+                        setValueSlot(values, path_inst->result.id, res, xsink);
+                        if (res.needsRef()) {
+                            cleanup.push_back(path_inst->result.id);
+                        }
+                    } else {
+                        // the value of a remove statement is released by the statement (qore#6823)
+                        res.discard(xsink);
+                    }
+                    if (*xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
+                    ++ip;
+                    break;
+                }
                 // Per-invocation private path copy; see patchLVPathLocal for why
                 // mutating path_inst->path directly is a data race.  This is the
                 // site where the race was first observed — under concurrent HTTP/2
