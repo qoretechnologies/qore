@@ -264,8 +264,8 @@ class PoolController inherits HttpAsyncSocketIoController {
         return handler_pool;
     }
 
-    private submitHandlerTask(ThreadPool pool, code task) {
-        HttpAsyncSocketIoController::submitHandlerTask(pool, task);
+    private submitHandlerTask(ThreadPool pool, code task, *object cancel_data) {
+        HttpAsyncSocketIoController::submitHandlerTask(pool, task, cancel_data);
         submitted.push("submitted");
     }
 }

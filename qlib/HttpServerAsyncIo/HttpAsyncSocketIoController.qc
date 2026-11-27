@@ -1307,9 +1307,10 @@ public class HttpAsyncSocketIoController {
             # (qore#7769) or the task does not run at all (qore#7784, see Priv::HttpHandlerPool::cancelTask()).
             # The counts are not ended here, nor checked: a count that is left need not belong to this pool, or need
             # not have ended yet.  The queued tasks of a pool that was stopped from outside with ThreadPool::stop()
-            # are canceled in the pool's thread, and end their counts there, before that stop() returns (and
-            # stopWait() then returns at once); a pool that outlived an earlier stop of the controller (stopped in a task of its
-            # own, the thread that stops it could not be started) runs or cancels its tasks later, on the listeners'
+            # are canceled in the pool's thread, and end their counts there, before that stop() returns (the pool has
+            # a task cancel callback; stopWait() then returns at once); a pool that outlived an earlier stop of the
+            # controller (stopped in a task of its own, the thread that stops it could not be started) runs or
+            # cancels its tasks later, on the listeners'
             # Counters, which the listeners keep across a restart; and a stop in a dispatch that runs in this thread
             # (an inline request, the preparation of a request) can run beside other dispatches on the other callback
             # dispatcher workers
@@ -1578,7 +1579,9 @@ public class HttpAsyncSocketIoController {
         body = AsyncIoController::wrapModuleCleanupWork(body);
         Priv::HttpHandlerPool pool = handler_pool;
         Priv::HttpHandlerHandoff handoff(target, body);
-        submitHandlerTask(pool, dispatchTaskRunner(pool, handoff));
+        # the handoff is the task's cancel data, with which the pool's task cancel callback ends the dispatch of a task
+        # that the pool cancels (qore#7784)
+        submitHandlerTask(pool, dispatchTaskRunner(pool, handoff), handoff);
     }
 
     #! Submits a task that runs a work item of submitToHandlerPool() to the handler pool
@@ -1591,11 +1594,13 @@ public class HttpAsyncSocketIoController {
 
         @param pool the handler pool
         @param task the task to submit
+        @param cancel_data the handoff of an HTTP/1.1 dispatch, which the pool's task cancel callback gets if the pool
+        cancels the task (see Priv::HttpHandlerPool::cancelTask())
 
         @throw any exception raised by ThreadPool::submit() (e.g. when stopping)
     */
-    private submitHandlerTask(Qore::Thread::ThreadPool pool, code task) {
-        pool.submit(task);
+    private submitHandlerTask(Qore::Thread::ThreadPool pool, code task, *object cancel_data) {
+        pool.submit(task, NOTHING, cancel_data);
     }
 
     #! Takes the handler-pool thread that runs the calling task out of the handler pool
@@ -1618,29 +1623,19 @@ public class HttpAsyncSocketIoController {
     #! Binds the worker to this generation of the pool and to the handoff of its own submission (qore#7494). The
     #! submitted closure captures the handoff, not the request and body: the worker takes them out of it, so that they
     #! are released when the worker's task ends, not with the closure.
-    #! The pool calls the runner with the named argument \c handler_pool_task_canceled set to @ref True when it
-    #! cancels the task (Priv::HttpHandlerPool::cancelTask()): the task is then not run.
-    private code<nothing(*bool)> handlerTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
-        return sub (*bool handler_pool_task_canceled) {
-            if (!handler_pool_task_canceled) {
-                runHandlerPoolTask(pool, handoff);
-            }
-        };
+    private code<nothing()> handlerTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
+        return sub () { runHandlerPoolTask(pool, handoff); };
     }
 
     #! The runner of the task of an HTTP/1.1 dispatch (see submitDispatchToHandlerPool())
-    /** The pool calls the runner with the named argument \c handler_pool_task_canceled set to @ref True when it
-        cancels the task (Priv::HttpHandlerPool::cancelTask()): the dispatch then ends without its request (Priv::HttpHandlerHandoff::abortDispatch(), qore#7784).  A run that
-        raises an exception before it took the work item (it could not call the controller, which was deleted: the
-        pool outlived it) ends the dispatch the same way; a run that took it ended its dispatch, and the abort finds
-        no work item
+    /** A run that raises an exception before it took the work item (it could not call the controller, which was
+        deleted: the pool outlived it) ends the dispatch without its request (Priv::HttpHandlerHandoff::abortDispatch(),
+        qore#7784); a run that took it ended its dispatch, and the abort finds no work item.  A task that the pool
+        cancels ends its dispatch in the pool's task cancel callback, which gets the task's handoff as its cancel data
+        (Priv::HttpHandlerPool::cancelTask())
     */
-    private code<nothing(*bool)> dispatchTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
-        return sub (*bool handler_pool_task_canceled) {
-            if (handler_pool_task_canceled) {
-                handoff.abortDispatch();
-                return;
-            }
+    private code<nothing()> dispatchTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
+        return sub () {
             try {
                 runDispatchPoolTask(pool, handoff);
             } catch (hash<ExceptionInfo> ex) {
@@ -7896,10 +7891,8 @@ public class HttpAsyncSocketIoController {
 #! @cond nodoc
 namespace Priv {
 #! The pool stays until the last worker of that generation returns.
-/** The controller submits tasks to it (HttpAsyncSocketIoController::submitHandlerTask()), each one a runner of
-    HttpAsyncSocketIoController::handlerTaskRunner() or HttpAsyncSocketIoController::dispatchTaskRunner(), which takes
-    the optional argument \c handler_pool_task_canceled: @ref True when the pool cancels the task (see cancelTask());
-    a subclass of the controller can submit other tasks
+/** The controller submits tasks to it (HttpAsyncSocketIoController::submitHandlerTask()); the task of an HTTP/1.1
+    dispatch has its handoff as its cancel data (see cancelTask())
 */
 class HttpHandlerPool inherits ThreadPool {
     public {
@@ -7916,28 +7909,20 @@ class HttpHandlerPool inherits ThreadPool {
     #! Called by the pool for each task that it cancels (qore#7784)
     /** The pool cancels the tasks that are still queued when it is stopped with ThreadPool::stop() or deleted (also
         when it outlived the controller: the controller was stopped in a task of its own pool and the thread that
-        stops the pool could not be started).  The task's runner is called with @ref True: the runner of an HTTP/1.1
-        dispatch ends the dispatch without its request (HttpHandlerHandoff::abortDispatch()), any other runner
-        returns.  This runs in the pool's own thread after the pool has stopped, which can be after the controller
-        was deleted, with the context of the task's submission (its sandbox scope, run-time parse options and caller
-        Program), as the task would have run; see
+        stops the pool could not be started).  The task of an HTTP/1.1 dispatch has its handoff as its cancel data:
+        its dispatch ends without its request (HttpHandlerHandoff::abortDispatch()).  No task is called: another
+        task (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is released with
+        nothing done, as by a pool without the callback.  This runs in the pool's own thread after the pool has
+        stopped, which can be after the controller was deleted, with the context of the task's submission (its
+        sandbox scope, run-time parse options and caller Program), as the task would have run; see
         @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"
 
-        A task that is not a runner of the controller (submitted by a subclass) is not called: it is called with the
-        argument by name, which only the controller's runners take, and a callable without it raises
-        \c RUNTIME-OVERLOAD-ERROR before any of its code runs; the task is then released with nothing done, as by a
-        pool without the callback.
-
         @param task the callable of the canceled task
+        @param cancel_data the task's cancel data: the handoff of an HTTP/1.1 dispatch
     */
-    static cancelTask(code task) {
-        try {
-            task(handler_pool_task_canceled: True);
-        } catch (hash<ExceptionInfo> ex) {
-            # not a runner of the controller: it is not run
-            if (ex.err != "RUNTIME-OVERLOAD-ERROR") {
-                rethrow;
-            }
+    static cancelTask(code task, auto cancel_data) {
+        if (cancel_data instanceof HttpHandlerHandoff) {
+            cast<HttpHandlerHandoff>(cancel_data).abortDispatch();
         }
     }
 }
@@ -7963,11 +7948,11 @@ class HttpHandlerHandoff {
     }
 
     #! Ends the HTTP/1.1 dispatch of a task that cannot take the work item (qore#7784)
-    /** Called by the runner of the dispatch's task (HttpAsyncSocketIoController::dispatchTaskRunner()) when the pool
-        canceled the task (HttpHandlerPool::cancelTask()), and when its run raised an exception, which, before the
-        work item was taken, means that the runner could not call the controller, which was deleted (the pool
-        outlived it).  A work item that a run took is not here any more: the run ended the dispatch, and nothing is
-        done.  The body, which is the request's dispatch closure, is called with \c aborting_dispatch set, in this
+    /** Called by the pool's task cancel callback when the pool canceled the task (HttpHandlerPool::cancelTask()), and
+        by the runner of the dispatch's task (HttpAsyncSocketIoController::dispatchTaskRunner()) when its run raised
+        an exception, which, before the work item was taken, means that the runner could not call the controller,
+        which was deleted (the pool outlived it).  A work item that a run took is not here any more: the run ended
+        the dispatch, and nothing is done.  The body, which is the request's dispatch closure, is called with \c aborting_dispatch set, in this
         thread only, so a body that a task runs never takes it for an abort: it ends the dispatch without the request
         (the target's preparation of the request is canceled and the connection closed, then the count ends), through
         static methods that do so also when the controller was deleted.
