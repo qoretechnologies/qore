@@ -142,6 +142,31 @@ HostHolder sub host_logger_holder() {
     return h;
 }
 
+#! objects of the host that exist before the tenant's lazy values are built
+our HostHolder lazy_holder;
+our Queue lazy_queue;
+our list<code> lazy_capture;
+
+#! the host gives its caller its existing holder object
+HostHolder sub host_lazy_holder() {
+    return lazy_holder;
+}
+
+#! the host gives its caller its existing queue
+Queue sub host_lazy_queue() {
+    return lazy_queue;
+}
+
+#! the host gives its caller the setter of a value that its existing closure captured
+code sub host_lazy_capture_set() {
+    return lazy_capture[1];
+}
+
+#! the host gives its caller its existing closure that returns the captured value
+code sub host_lazy_capture_get() {
+    return lazy_capture[0];
+}
+
 #! the host creates a holder object for its caller
 HostHolder sub host_holder() {
     return new HostHolder();
@@ -585,6 +610,53 @@ string sub logger_member() {
     }
 }
 
+string sub lazy_private_closure() {
+    return run(sub () {
+        LazySharedValue v(sub () {
+            object o = host_lazy_holder();
+            o.setPrivate(sub () {});
+            return o;
+        }, True);
+        keep(v.get());
+        return 'published';
+    });
+}
+
+string sub lazy_captured_closure() {
+    return run(sub () {
+        LazySharedValue v(sub () {
+            host_lazy_capture_set()(sub () {});
+            return host_lazy_capture_get();
+        }, True);
+        keep(v.get());
+        return 'published';
+    });
+}
+
+string sub lazy_queue_closure() {
+    return run(sub () {
+        LazySharedValue v(sub () {
+            object q = host_lazy_queue();
+            q.push(sub () {});
+            return q;
+        }, True);
+        keep(v.get());
+        return 'published';
+    });
+}
+
+string sub lazy_holder_data() {
+    return run(sub () {
+        LazySharedValue v(sub () {
+            object o = host_lazy_holder();
+            o.setPrivate({'a': (1, 'two')});
+            return o;
+        }, True);
+        keep(v.get());
+        return 'published';
+    });
+}
+
 string sub too_deep() {
     return run(sub () {
         list<auto> v = ();
@@ -629,6 +701,7 @@ string sub check_no_value() {
         addTestCase("the members of objects", \memberTest());
         addTestCase("isolation domains and the module blacklist", \domainRegistrationTest());
         addTestCase("the private data of builtin classes", \privateDataTest());
+        addTestCase("the publication of lazy values of governed code", \lazyDeepTest());
         addTestCase("the value-aware checks", \checkOfTest());
         addTestCase("a sandbox that cannot be resolved fails closed", \resolutionFailureTest());
         set_return_value(main());
@@ -670,7 +743,8 @@ string sub check_no_value() {
         Program p(PO_NEW_STYLE);
         foreach string f in (("keep", "host_new", "host_factory", "host_closure", "interrupt_me",
                 "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_wrap", "host_queue", "host_lazy", "host_lazy_data", "host_treemap",
-                "host_mutex_holder", "host_logger_holder", "host_deregister_exit_hook", "fail_resolutions",
+                "host_mutex_holder", "host_logger_holder", "host_lazy_holder", "host_lazy_queue", "host_lazy_capture_set",
+                "host_lazy_capture_get", "host_deregister_exit_hook", "fail_resolutions",
                 "kept_box")) {
             p.importFunction(f);
         }
@@ -924,6 +998,37 @@ string sub check_no_value() {
             p.callFunction("logger_member"));
         remove current_sm;
         assertNothing(get_app_registry("q7745-logger-member"));
+    }
+
+    #! a process-shared lazy value that code which a trusted (governed) sandbox governs created is checked in depth when
+    #! it is published, also when its build is not detached (under an isolation domain); a host's value keeps the
+    #! earlier rule
+    lazyDeepTest() {
+        foreach *string domain in ((NOTHING, "q7745-lazy-domain")) {
+            string what = domain ? "with a domain" : "without a domain";
+            foreach string func in (("lazy_private_closure", "lazy_captured_closure", "lazy_queue_closure")) {
+                lazy_holder = new HostHolder();
+                lazy_queue = new Queue();
+                auto v;
+                lazy_capture = (auto sub () { return v; }, sub (auto nv) { v = nv; });
+                current_sm = manager("trusted", NOTHING, domain);
+                Program p = tenant(current_sm);
+                assertEq("error: SHARED-INIT-ERROR", p.callFunction(func), func + " " + what);
+                remove current_sm;
+            }
+            lazy_holder = new HostHolder();
+            current_sm = manager("trusted", NOTHING, domain);
+            Program p = tenant(current_sm);
+            assertEq("\"published\"", p.callFunction("lazy_holder_data"), "data " + what);
+            remove current_sm;
+        }
+        remove kept;
+        remove lazy_holder;
+        remove lazy_queue;
+        remove lazy_capture;
+        # a value that the host created holds a logger: published
+        LazySharedValue hv(Logger sub () { return new Logger("q7745-lazy"); }, True);
+        assertEq("Logger", hv.get().className());
     }
 
     #! code that a sandbox with an isolation domain governs is refused every process-wide registration and setting,
