@@ -34,6 +34,7 @@
 #include <qore/QoreFuture.h>
 #include <qore/AsyncCompletionAction.h>
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QoreObjectIntern.h"
@@ -1237,6 +1238,31 @@ static QoreValue f_dbg_module_load_waiters(const QoreListNode* params, RuntimeCo
     int64 timeout_ms = HARD_QORE_VALUE_INT(params, 2);
     return QMM.dbgWaitLoadWaiters(name->c_str(), count > 0 ? static_cast<unsigned>(count) : 0u,
         static_cast<int>(timeout_ms));
+#else
+    return false;
+#endif
+}
+
+//! Reserves the name of a module as a load in progress of the calling thread until dbg_module_load_release() (#7808)
+/** The name stays reserved after the thread has ended: a load of the name in another thread waits until it is
+    released, and a compilation of the name fails; returns false if the name is being loaded already
+*/
+static QoreValue f_dbg_module_load_hold(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreStringValueHelper name(get_hard_value_param(params, 0));
+    return QMM.dbgHoldLoad(name->c_str());
+#else
+    return false;
+#endif
+}
+
+//! Releases the reservation of dbg_module_load_hold() as a load that registered no module (#7808)
+/** returns false if the name is not reserved as a load in progress
+*/
+static QoreValue f_dbg_module_load_release(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreStringValueHelper name(get_hard_value_param(params, 0));
+    return QMM.dbgReleaseLoad(name->c_str());
 #else
     return false;
 #endif
@@ -17362,6 +17388,70 @@ static void ut_debug_skips_foreign_thread_callbacks(UnitTestCounters& c, QorePro
     UT_ASSERT(c, !xsink, "foreign debug target program cleanup succeeds");
 }
 
+//! A context of a thread, task or continued operation that records restricted code counts for the update scopes of
+//! shared objects when it was applied since the scope opened; one that the thread had when the scope opened, or one
+//! of trusted code, does not (qore#7737)
+static void ut_restricted_contexts_count_for_scopes(UnitTestCounters& c, QoreProgram* parent) {
+    ExceptionSink xsink;
+    QoreProgram* host = parent ? new QoreProgram(parent, QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS))
+        : new QoreProgram(QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS));
+    // a trusted (governed) manager: its code is not restricted
+    QoreSandboxManager* trusted_sm = new QoreSandboxManager;
+    trusted_sm->setUncontrolledApiPolicy(true);
+    {
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        UT_ASSERT(c, !xsink, "contexts: the host is entered");
+        QoreThreadProgramMarker marker = qore_thread_program_marker();
+        UT_ASSERT(c, !qore_thread_sandboxed_entered_since(marker), "contexts: nothing is entered at first");
+        // the context of an operation continued for restricted code
+        {
+            QoreSandboxContext ctx;
+            ctx.restricted = true;
+            QoreSandboxContextHelper sch(ctx);
+            UT_ASSERT(c, qore_thread_sandboxed_entered_since(marker),
+                "contexts: a restricted operation context applied since the scope opened counts");
+            // a scope opened under it: the context is that of the code that opened it
+            QoreThreadProgramMarker inner = qore_thread_program_marker();
+            UT_ASSERT(c, !qore_thread_sandboxed_entered_since(inner),
+                "contexts: a restricted operation context that the scope opened under does not count");
+        }
+        UT_ASSERT(c, !qore_thread_sandboxed_entered_since(marker), "contexts: the operation context has ended");
+        // the context that a thread or task of restricted code inherited
+        {
+            QoreSandboxContext ctx;
+            ctx.restricted = true;
+            QoreInheritedSandboxHelper ish(&ctx);
+            UT_ASSERT(c, qore_thread_sandboxed_entered_since(marker),
+                "contexts: a restricted inherited context applied since the scope opened counts");
+            QoreThreadProgramMarker inner = qore_thread_program_marker();
+            UT_ASSERT(c, !qore_thread_sandboxed_entered_since(inner),
+                "contexts: a restricted inherited context that the scope opened under does not count");
+        }
+        UT_ASSERT(c, !qore_thread_sandboxed_entered_since(marker), "contexts: the inherited context has ended");
+        // the context of trusted (governed) code
+        {
+            QoreSandboxContext ctx;
+            trusted_sm->ref();
+            ctx.manager = trusted_sm;
+            QoreSandboxContextHelper sch(ctx);
+            UT_ASSERT(c, !qore_thread_sandboxed_entered_since(marker),
+                "contexts: the operation context of a trusted manager does not count");
+            QoreInheritedSandboxHelper ish(&ctx);
+            UT_ASSERT(c, !qore_thread_sandboxed_entered_since(marker),
+                "contexts: the inherited context of a trusted manager does not count");
+            // the manager is tightened: its code is restricted now
+            trusted_sm->setUncontrolledApiPolicy(false);
+            UT_ASSERT(c, qore_thread_sandboxed_entered_since(marker),
+                "contexts: the context of a manager that refuses uncontrolled APIs counts");
+            trusted_sm->setUncontrolledApiPolicy(true);
+        }
+    }
+    UT_ASSERT(c, !xsink, "contexts: no exception");
+    trusted_sm->deref(nullptr);
+    host->waitForTerminationAndDeref(&xsink);
+    UT_ASSERT(c, !xsink, "contexts: the Program is destroyed");
+}
+
 //! Code compiled in a sandboxed Program that runs in another Program counts as the code of the sandboxed Program
 //! for the update scopes of shared objects (also while it runs the code that it called and after the scope opened),
 //! the per-Program cache, the check of a builtin's caller and the Program of the calling code (qore#7202)
@@ -17369,6 +17459,76 @@ static void ut_debug_skips_foreign_thread_callbacks(UnitTestCounters& c, QorePro
     of the Program that compiled the code and the override that records it), and as the options of a callback install
     it (a hold and the override)
 */
+//! the immediate caller of library code counts code compiled in a restricted or sandboxed Program that runs in
+//! another Program (a foreign code entry, which enters no Program context) as restricted, in the frame that it runs
+//! in, also when the override that it set was cleared by the host code that it called (qore#7302 with qore#7202)
+static void ut_immediate_caller_foreign_code(UnitTestCounters& c, QoreProgram* parent) {
+    ExceptionSink xsink;
+    auto make_pgm = [parent](const QoreParseOptions& po) -> QoreProgram* {
+        return parent ? new QoreProgram(parent, QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS) | po)
+            : new QoreProgram(QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS) | po);
+    };
+    QoreProgram* host = make_pgm(QoreParseOptions());
+    QoreProgram* tenant = make_pgm(QoreParseOptions());
+    QoreProgram* restricted = make_pgm(QoreParseOptions(PO_NO_FILESYSTEM));
+    // the library code that asks for its immediate caller
+    QoreProgram* lib = new QoreProgram(QoreParseOptions(PO_IN_MODULE));
+    qore_program_private::get(*lib)->module_program.store(true, std::memory_order_release);
+    qore_program_private::get(*lib)->library_module = true;
+    QoreSandboxManager* sm = new QoreSandboxManager;
+    tenant->setSandboxManager(sm);
+    auto foreign_override = [](const QoreProgram* code_pgm) -> QoreCallParseOptionsOverride {
+        QoreCallParseOptionsOverride o;
+        o.code_pgm = code_pgm;
+        return o;
+    };
+    // the immediate caller of the library code entered now
+    auto ask = [&xsink, lib](QoreImmediateCallerInfo& info) -> int {
+        ProgramThreadCountContextHelper lib_ctx(&xsink, lib, true);
+        return qore_get_immediate_caller(info);
+    };
+    {
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        UT_ASSERT(c, !xsink, "immediate caller: the host is entered");
+        QoreImmediateCallerInfo info;
+        UT_ASSERT(c, !ask(info) && info.pgm == host && !info.restricted && info.trusted_frame >= 0,
+            "immediate caller: the host's own code is trusted");
+        for (QoreProgram* code_pgm : {tenant, restricted}) {
+            const char* what = code_pgm == tenant ? "sandboxed" : "restricted";
+            {
+                // the code compiled in the other Program runs in the host, as a call of a user variant runs it
+                ProgramThreadCountContextHelper foreign_ctx(&xsink, host, true);
+                UT_ASSERT(c, !foreign_ctx.holdForeignCodeProgram(code_pgm, &xsink), "immediate caller: held");
+                RuntimeParseOptionsOverrideHelper po(foreign_override(code_pgm));
+                QoreImmediateCallerInfo in_foreign;
+                UT_ASSERT(c, !ask(in_foreign) && in_foreign.restricted && in_foreign.trusted_frame < 0,
+                    (std::string("immediate caller: the foreign code itself is restricted: ") + what).c_str());
+                {
+                    // host code that the foreign code calls clears the override; the foreign code stays below it
+                    RuntimeParseOptionsOverrideHelper cleared;
+                    cleared.setCleared();
+                    QoreImmediateCallerInfo below;
+                    std::string msg = std::string("immediate caller: the frame that runs the foreign code is "
+                        "restricted: ") + what;
+                    UT_ASSERT(c, !ask(below) && below.pgm == host && below.restricted && below.trusted_frame < 0,
+                        msg.c_str());
+                }
+            }
+            QoreImmediateCallerInfo after;
+            UT_ASSERT(c, !ask(after) && !after.restricted && after.trusted_frame >= 0,
+                (std::string("immediate caller: trusted again once the foreign code has been left: ") + what).c_str());
+        }
+    }
+    UT_ASSERT(c, !xsink, "immediate caller: no exception");
+    xsink.clear();
+    sm->deref(nullptr);
+    lib->waitForTerminationAndDeref(&xsink);
+    restricted->waitForTerminationAndDeref(&xsink);
+    tenant->waitForTerminationAndDeref(&xsink);
+    host->waitForTerminationAndDeref(&xsink);
+    xsink.clear();
+}
+
 static void ut_foreign_code_counts_for_scopes(UnitTestCounters& c, QoreProgram* parent) {
     ExceptionSink xsink;
     auto make_pgm = [parent](const QoreParseOptions& po) -> QoreProgram* {
@@ -28872,6 +29032,19 @@ static QoreValue f_dbg_run_method_cache_lifetime_tests(const QoreListNode* param
 }
 
 // defined in JITRuntime.cpp
+DLLLOCAL int64 qore_rt_dbg_missing_return_coercion_error_count();
+
+//! Debug-only: returns the number of missing return values that the fast entries of native code have rejected in the
+//! current thread (qore#7787)
+/** A test uses it to check that the error of a missing return value came from the fast entry of native code, whose
+    location it checks, and not from the caller of a standard entry
+*/
+static QoreValue f_dbg_get_missing_return_coercion_error_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_missing_return_coercion_error_count();
+}
+
+// defined in JITRuntime.cpp
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stats();
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stress(QoreObject* target, int64 threads, int64 iterations,
         ExceptionSink* xsink);
@@ -30092,6 +30265,10 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             if (a.r.getHeader().version >= QORE_AOT_SOURCE_LOCATIONS_VERSION) {
                 e.u32(0).u32(0).i64(0).u32(str).u32(str);
             }
+            // the location of its signature (QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION): none
+            if (a.r.getHeader().version >= QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION) {
+                e.u32(0).u32(0).i64(0).u32(str).u32(str);
+            }
             // return type, one parameter with a default
             e.u32(str).u16(1).u32(str).u32(str).u8(1);
             if (bad_default) {
@@ -30612,6 +30789,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_jit_debug_flow_block_fail_closed(c);
     ut_callback_caller_parse_options(c, rc.getProgram());
     ut_foreign_code_counts_for_scopes(c, rc.getProgram());
+    ut_immediate_caller_foreign_code(c, rc.getProgram());
     ut_self_call_without_method(c, rc.getProgram());
     ut_old_background_self_call_helper(c);
     ut_variant_takes_call_arity(c);
@@ -31536,6 +31714,8 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_jit_debug_flow_block_fail_closed(c);
     ut_callback_caller_parse_options(c, rc.getProgram());
     ut_foreign_code_counts_for_scopes(c, rc.getProgram());
+    ut_immediate_caller_foreign_code(c, rc.getProgram());
+    ut_restricted_contexts_count_for_scopes(c, rc.getProgram());
 #ifdef DEBUG
     ut_sandbox_context_inner_program_id(c, rc.getProgram());
     ut_sandbox_context_continued_walk(c, rc.getProgram());
@@ -32480,6 +32660,24 @@ static QoreValue f_dbg_closure_call_cache_program_misses(const QoreListNode* par
     return qore_dbg_closure_call_cache_program_misses.load(std::memory_order_relaxed);
 }
 
+// defined in JITRuntime.cpp
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_fast_calls;
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_native_calls;
+
+//! returns the number of calls through references to user functions that the runtime made without the generic call
+//! path (qore#5578; see qore_rt_try_call_function_reference())
+static QoreValue f_dbg_function_reference_fast_calls(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_function_reference_fast_calls.load(std::memory_order_relaxed);
+}
+
+//! returns the number of calls through references to AOT functions that AOT code made through the functions'
+//! call-reference entries (qore#5578; see qore_rt_call_ref_t())
+static QoreValue f_dbg_function_reference_native_calls(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_function_reference_native_calls.load(std::memory_order_relaxed);
+}
+
 //! runs the return analysis of a function's IR in a native thread without Qore thread data, as the background JIT
 //! compilation thread runs it, and returns its result (qore#5750)
 /** The analysis (qore_ir_function_returns_pass_through()) checks the types of the function's returned values against
@@ -33403,7 +33601,9 @@ static QoreValue f_dbg_get_list_create_count(const QoreListNode* params, Runtime
 //! returns the number of cancellation checks (qore_check_cancel()) that the current thread has made
 /** Code that checks for cancellation at a fixed interval of the work it does - every 100 nodes of a syntax tree in
     the astparser module, for example - makes a number of checks that grows with that work, so tests use this to
-    verify that the work grows linearly with the size of the input.
+    verify that the work grows linearly with the size of the input.  The inline polls of the loops of native (JIT,
+    tiered, AOT) code are not counted, only the full checks that they make: one per invocation of a loop without a
+    request.
 */
 static QoreValue f_dbg_get_cancel_check_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return q_get_cancel_check_count();
@@ -38428,8 +38628,18 @@ static QoreValue f_dbg_release_thread_start(const QoreListNode* params, RuntimeC
 //! thread fail with std::bad_alloc; 0 disarms it (qore#7466)
 static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 min_size = get_param_value(params, 1).getAsBigInt();
+    // a negative size makes the creation of a hash member fail instead (qore#7466)
+    if (min_size < 0) {
+        qore_dbg_fail_hash_member(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     qore_dbg_fail_allocation(get_param_value(params, 0).getAsBigInt(), min_size > 0 ? (size_t)min_size : 0);
     return QoreValue();
+}
+
+//! Returns the number of hashes that exist in the process (qore#7763)
+static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
 }
 
 static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, RuntimeConfig& rc,
@@ -38988,6 +39198,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_module_load_waiters", f_dbg_module_load_waiters, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name", bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_module_load_hold", f_dbg_module_load_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "name");
+    qns.addBuiltinVariant("dbg_module_load_release", f_dbg_module_load_release, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "name");
     qns.addBuiltinVariant("dbg_type_wait_entered", f_dbg_type_wait_entered, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
@@ -39104,6 +39318,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "target");
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stats", f_dbg_aot_dispatch_reclaim_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_get_missing_return_coercion_error_count",
+        f_dbg_get_missing_return_coercion_error_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stress", f_dbg_aot_dispatch_reclaim_stress, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "target", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo, QORE_PARAM_NO_ARG, "iterations");
@@ -39158,6 +39374,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fail_allocation", f_dbg_fail_allocation,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");
+    qns.addBuiltinVariant("dbg_live_hash_count", f_dbg_live_hash_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site");
@@ -39550,6 +39768,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_jit_recompile_native_code", f_dbg_jit_recompile_native_code, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_closure_call_cache_program_misses", f_dbg_closure_call_cache_program_misses,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_function_reference_fast_calls", f_dbg_function_reference_fast_calls,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_function_reference_native_calls", f_dbg_function_reference_native_calls,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_program_registered_with_id", f_dbg_program_registered_with_id, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",

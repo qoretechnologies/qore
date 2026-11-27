@@ -9790,6 +9790,8 @@ bool serializeSymbolIndex(QoreAOTBinaryWriter& writer, qore_ns_private* root_ns,
     context.emplace_back("symbol_index_version", std::to_string(QORE_AOT_SYMBOL_INDEX_VERSION));
     context.emplace_back("feature_flags", aotHashHex(writer.feature_flags));
     context.emplace_back("max_opcode_id", std::to_string(QORE_IR_MAX_OPCODE));
+    // compiled with debugging (qcc -g; qore#7676): a change of the choice changes the compile and declaration contracts
+    context.emplace_back("debugging", QORE_ENV_IS_SET("QORE_AOT_DEBUGGING") ? "1" : "0");
     context.emplace_back("module_filter", module_name ? module_name : "");
     context.emplace_back("compile_file", qore_aot_map_source_path(compile_file));
     context.emplace_back("compile_file_count", std::to_string(compile_files ? compile_files->size() : 0));
@@ -13107,6 +13109,8 @@ QoreIRFunction* lowerClosureForSerialization(const UserClosureVariant* variant, 
     // it has the debugger's events of its statements, as the debug IR of a function (#5816); without a debugger, the
     // closure runs its native code
     ir->emit_debug_statements = pgm && qore_program_private::get(*pgm)->checkAllowDebugging(nullptr);
+    // the calls that the serialized IR cannot express as pseudo-method instructions stay calls (qore#7733)
+    ir->lower_call_forms_for_debug_ir = true;
     QoreParseContext parse_context(pgm);
     QoreIRLowering lowering(builder, &parse_context);
     // the object of the calls through self in a closure created in a method (issue #5823)
@@ -13454,6 +13458,19 @@ const QoreProgramLocation* qore_aot_closure_location(const UserClosureFunction* 
         return b->loc;
     }
     return const_cast<UserVariantBase*>(uvb)->getUserSignature()->getParseLocation();
+}
+
+void qore_aot_write_closure_locations(QoreAOTBinaryWriter& writer, const UserClosureFunction* ucf) {
+    if (writer.omit_source_locations) {
+        qore_aot_write_source_location(writer, nullptr);
+        qore_aot_write_source_location(writer, nullptr);
+        return;
+    }
+    qore_aot_write_source_location(writer, qore_aot_closure_location(ucf));
+    const AbstractQoreFunctionVariant* variant = ucf ? ucf->first() : nullptr;
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    qore_aot_write_source_location(writer, uvb
+        ? const_cast<UserVariantBase*>(uvb)->getUserSignature()->getParseLocation() : nullptr);
 }
 
 //! Classify and write a QoreValue expression in AOTExprKind format, without the source location of a call
@@ -14818,9 +14835,8 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
                     // slot carries the native key when one is available.
                     writer.writeStringRef("");
                 }
-                // the location of the closure (see v26)
-                qore_aot_write_source_location(writer, writer.omit_source_locations ? nullptr
-                    : qore_aot_closure_location(ucf));
+                // the locations of the closure's block (see v26) and signature (see v54)
+                qore_aot_write_closure_locations(writer, ucf);
 
                 // Write return type
                 writeTypePathRef(writer, sig->getReturnTypeInfo());
@@ -15681,11 +15697,11 @@ bool serializeSlotMaps(QoreAOTBinaryWriter& writer, const std::vector<AOTCompile
             std::vector<uint32_t>* string_refs = aotDebugIRDigestRequested() ? &payload_string_refs : nullptr;
             struct StringRefTracking {
                 QoreAOTBinaryWriter& writer;
-                DLLLOCAL StringRefTracking(QoreAOTBinaryWriter& writer, std::vector<uint32_t>* positions)
+                StringRefTracking(QoreAOTBinaryWriter& writer, std::vector<uint32_t>* positions)
                         : writer(writer) {
                     writer.string_ref_positions = positions;
                 }
-                DLLLOCAL ~StringRefTracking() {
+                ~StringRefTracking() {
                     writer.string_ref_positions = nullptr;
                 }
             } string_ref_tracking(writer, string_refs);
