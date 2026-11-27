@@ -17483,6 +17483,7 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                 info.num_params = num_params;
                 info.param_kinds = std::move(param_kinds);
                 info.param_rejects_nothing = std::move(param_rejects_nothing);
+                info.param_dead_value_checks = qore_ir_get_fast_entry_param_dead_value_checks(sig);
                 aot_batch_callee_map[variant] = std::move(info);
                 context_candidates.emplace_back(variant, std::unique_ptr<QoreIRFunction>(ir_func));
                 ir_func = nullptr;
@@ -17698,6 +17699,7 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                     info.num_params = num_params;
                     info.param_kinds = std::move(param_kinds);
                     info.param_rejects_nothing = std::move(param_rejects_nothing);
+                    info.param_dead_value_checks = qore_ir_get_fast_entry_param_dead_value_checks(sig);
                     aot_batch_callee_map[variant] = std::move(info);
                     method_requires_exact_class.emplace(variant, !isAOTNonOverridableMethodTarget(qc, variant));
                     context_candidates.emplace_back(variant,
