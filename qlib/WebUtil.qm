@@ -33,7 +33,7 @@
 %modern
 
 module WebUtil {
-    version = "1.8.1";
+    version = "1.9";
     desc = "user module supporting web server operations";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -71,7 +71,71 @@ module WebUtil {
       URL; also uses @ref WebUtil::TemplateFileManager "TemplateFileManager" to automatically manage any template
       files found; supports automatic compilation of and rendering from template files
 
+    @section webutil_template_trust Template Code Is Trusted Code
+
+    Templates are compiled into @ref Qore::Program "Program" objects that this module creates as trusted code:
+    template code can use every API that the parse options of its @ref Qore::Program "Program" allow (by default
+    files, the network, processes and the other system APIs), and it is given the request context, including the
+    objects in it, such as the server's logger.  Whoever can write a template file under the \c file_root of a
+    @ref WebUtil::FileHandler "FileHandler", or supply the source of a template to a
+    @ref WebUtil::StaticTemplateManager "StaticTemplateManager", can therefore run trusted code in the server.  The
+    \c file_root must be writable only by those who are trusted to change the application.
+
+    To serve templates whose authors are not fully trusted, use restricted templates (see
+    @ref webutil_restricted_templates).
+
+    @subsection webutil_restricted_templates Restricted Templates
+
+    A @ref Qore::SandboxManager "SandboxManager" given as the \c template_sandbox option of
+    @ref WebUtil::FileHandler::constructor() "FileHandler", or as the \a template_sandbox argument of
+    @ref WebUtil::TemplateFileManager::constructor() "TemplateFileManager" and
+    @ref WebUtil::StaticTemplateManager::constructor() "StaticTemplateManager", compiles the templates in restricted
+    mode:
+    - each template @ref Qore::Program "Program" gets the manager right after it is created, before the \c psetup
+      code or @ref WebUtil::StaticTemplateManager::setupProgram() "setupProgram()" sets it up; its parse options
+      include @ref WebUtil::StaticTextTemplateBase::RestrictedTemplateParseOptions "RestrictedTemplateParseOptions"
+      and are locked (see @ref Qore::Program::lockOptions() "Program::lockOptions()"), so the parse options that the
+      caller gives can only add restrictions, and template code cannot load modules
+    - after the setup code has run, the @ref Qore::Program "Program" must still have the manager and the restricted
+      parse options, otherwise the template is refused with \c TEMPLATE-SANDBOX-ERROR
+    - templates are rendered only with plain data (no objects, closures, call references or references at any
+      depth): any other value in the context raises \c TEMPLATE-SANDBOX-ERROR;
+      @ref WebUtil::FileHandler "FileHandler" renders its templates with a
+      @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo" hash instead of the request context, and the
+      application adds its own data to it with
+      @ref WebUtil::FileHandler::getTemplateData() "FileHandler::getTemplateData()"
+    - a template whose setup or compilation fails is not kept, and @ref WebUtil::FileHandler "FileHandler" answers
+      the request with status 500; the description of a \c TEMPLATE-ERROR does not contain the source of the
+      template, which is in the \c source key of the exception's \c arg, so the client gets it only with an
+      \c error_level of 2 (see @ref WebUtil::FileHandler::error_level "FileHandler::error_level")
+    - the directory listing of @ref WebUtil::FileHandler "FileHandler" is the handler's own template and stays
+      trusted, but it is also rendered with a @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo" hash
+
+    The sandbox manager governs the template code at run time, wherever it runs; give it the policies that the
+    templates need, for example no filesystem and no network access:
+
+    @code{.py}
+SandboxManager sm();
+sm.setFilesystemDefaultPolicy(False);
+sm.setNetworkDefaultPolicy(False);
+FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
+    @endcode
+
+    @warning code that sets up a template @ref Qore::Program "Program" (the \c psetup code or
+    @ref WebUtil::StaticTemplateManager::setupProgram() "setupProgram()") gives the templates everything that it
+    imports into it: a function, a class or a @ref Qore::Program "Program" object that template code can reach runs
+    with the freedom of the code that defined it (see @ref sandbox_program_capability), so import only what the
+    template authors may use
+
     @section webutil_relnotes Release Notes
+
+    @subsection webutil_v1_9 WebUtil v1.9
+    - added restricted templates for template authors who are not fully trusted: the \c template_sandbox option of
+      @ref WebUtil::FileHandler "FileHandler" and the \a template_sandbox argument of
+      @ref WebUtil::TemplateFileManager "TemplateFileManager" and
+      @ref WebUtil::StaticTemplateManager "StaticTemplateManager" (see @ref webutil_restricted_templates)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7857">issue 7857</a>)
+    - documented that templates are trusted code (see @ref webutil_template_trust)
 
     @subsection webutil_v1_8_1 WebUtil v1.8.1
     - reads the fields of a request from the \c "headers" key of its header hash, or from the top level of a hash
@@ -151,6 +215,55 @@ module WebUtil {
 
 #! the WebUtil namespace contains all the objects in the WebUtil module
 public namespace WebUtil {
+#! the context of a restricted template rendered by FileHandler
+/** In restricted mode (see @ref webutil_restricted_templates), @ref WebUtil::FileHandler "FileHandler" renders its
+    templates with this hash as the \c ctx variable instead of the request context.  It holds plain data only.
+
+    @since WebUtil 1.9
+*/
+public hashdecl TemplateRequestInfo {
+    #! the HTTP method of the request (ex: \c "GET")
+    string method;
+
+    #! the URI path of the request after URL decoding the resource path; the query string remains percent-encoded
+    string path;
+
+    #! the path of the resource relative to the URL root of the handler, without any query arguments
+    string resource_path;
+
+    #! the URL root of the handler
+    string url_root;
+
+    #! the URI query parameters of the request (see @ref HttpServer::parse_uri_query())
+    hash<auto> params = {};
+
+    #! the header fields of the request with lower-case names, without the fields that hold credentials
+    /** the fields listed in @ref WebUtil::FileHandler::TemplateExcludedHeaders "FileHandler::TemplateExcludedHeaders"
+        are not given
+    */
+    hash<auto> headers = {};
+
+    #! the user name if the request was authenticated to a specific user
+    *string user;
+
+    #! @ref True if the request was encrypted with HTTPS
+    bool ssl = False;
+
+    #! the data of the application for the template, as returned by @ref WebUtil::FileHandler::getTemplateData()
+    *hash<auto> data;
+
+    #! the filesystem path of the directory listed; set only for the directory listing of the handler
+    *string dir_path;
+
+    #! the absolute URL path of the directory listed with a trailing \c "/", to which the names of its entries are
+    #! appended; set only for the directory listing of the handler
+    *string dir_url;
+
+    #! the absolute URL path of the parent directory of the directory listed with a trailing \c "/"; set only for the
+    #! directory listing of the handler, and not for the directory of its URL root
+    *string parent_url;
+}
+
 #! this class handles chunked file sends
 public class FileStreamRequest inherits HttpServer::AbstractStreamRequest {
     public {}
@@ -283,6 +396,127 @@ public class StaticTextTemplateBase {
         #! default parse options for template Programs
         const DefaultProgramOptions = PO_REQUIRE_OUR|PO_NO_TOP_LEVEL_STATEMENTS|PO_NO_INHERIT_USER_FUNC_VARIANTS
             |PO_NO_INHERIT_GLOBAL_VARS|PO_NO_USER_CLASSES|PO_NO_TERMINAL_IO;
+
+        #! the parse options that restricted template Programs always have
+        /** Restricted templates (see @ref webutil_restricted_templates) get these parse options in addition to the
+            ones given by the caller: @ref DefaultProgramOptions plus @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN" (no
+            external access, threads, I/O or reflection) without
+            @ref Qore::PO_NO_SUBROUTINE_DEFS "PO_NO_SUBROUTINE_DEFS" (a template is compiled to a function), plus:
+            - @ref Qore::PO_NO_MODULES "PO_NO_MODULES": templates cannot load modules
+            - @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS"
+            - @ref Qore::PO_NO_GLOBAL_VARS "PO_NO_GLOBAL_VARS": templates cannot keep state across requests in
+              global variables
+            - @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC": templates cannot create
+              @ref Qore::Program "Program" objects or parse code at run time
+            - @ref Qore::PO_NO_LOCALE_CONTROL "PO_NO_LOCALE_CONTROL" and @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING"
+            - @ref Qore::PO_NO_INHERIT_USER_CLASSES "PO_NO_INHERIT_USER_CLASSES",
+              @ref Qore::PO_NO_INHERIT_USER_HASHDECLS "PO_NO_INHERIT_USER_HASHDECLS",
+              @ref Qore::PO_NO_INHERIT_USER_CONSTANTS "PO_NO_INHERIT_USER_CONSTANTS" and
+              @ref Qore::PO_NO_INHERIT_PROGRAM_DATA "PO_NO_INHERIT_PROGRAM_DATA": templates do not get the user
+              symbols and module data of the Program that creates them
+
+            @since WebUtil 1.9
+        */
+        const RestrictedTemplateParseOptions = DefaultProgramOptions | (PO_LOCKDOWN & ~PO_NO_SUBROUTINE_DEFS)
+            | PO_NO_MODULES | PO_NO_UNCONTROLLED_APIS | PO_NO_GLOBAL_VARS | PO_NO_EMBEDDED_LOGIC
+            | PO_NO_LOCALE_CONTROL | PO_NO_DEBUGGING | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS
+            | PO_NO_INHERIT_USER_CONSTANTS | PO_NO_INHERIT_PROGRAM_DATA;
+    }
+
+    #! creates a template Program with the given parse options; in restricted mode it gets the sandbox manager
+    /** @param po the parse options of the template Program
+        @param template_sandbox the sandbox manager of restricted templates; if set, the Program gets it before any
+        setup code runs, its parse options include @ref RestrictedTemplateParseOptions, and they are locked
+        @param class_name the name of the class for the script path of the Program
+
+        @since WebUtil 1.9
+    */
+    private static Program createTemplateProgram(int po, *SandboxManager template_sandbox, string class_name) {
+        if (template_sandbox) {
+            po |= RestrictedTemplateParseOptions;
+        }
+        Program p(po);
+        if (template_sandbox) {
+            p.setSandboxManager(template_sandbox);
+        }
+        p.setScriptPath(sprintf("Qore::WebUtil::%s", class_name));
+        # ensure old style for embedded Programs
+        if (!(po & PO_ALLOW_BARE_REFS)) {
+            p.disableParseOptions(PO_ALLOW_BARE_REFS);
+        }
+        if (!(po & PO_ASSUME_LOCAL)) {
+            p.disableParseOptions(PO_ASSUME_LOCAL);
+        }
+        if (template_sandbox) {
+            # the setup code can only add restrictions
+            p.lockOptions();
+        }
+        return p;
+    }
+
+    #! verifies that a restricted template Program still has its sandbox manager and restrictions after its setup
+    /** @param p the template Program
+        @param template_sandbox the sandbox manager of restricted templates; no check is made if not set
+
+        @throw TEMPLATE-SANDBOX-ERROR the Program does not have the sandbox manager or the restricted parse options
+
+        @since WebUtil 1.9
+    */
+    private static checkTemplateProgram(Program p, *SandboxManager template_sandbox) {
+        if (!template_sandbox) {
+            return;
+        }
+        # a manager cannot be removed from a Program, but trusted setup code can replace it; a replacement with a
+        # different configuration is refused, and the manager is set again, so that the Program has the caller's
+        # manager (whose interrupts and limits apply) also if the setup code replaced it with an equal one
+        *SandboxManager sm = p.getSandboxManager();
+        if (!sm || sm.getConfiguration() != template_sandbox.getConfiguration()) {
+            throw "TEMPLATE-SANDBOX-ERROR", "the setup code of a restricted template Program replaced its sandbox "
+                "manager";
+        }
+        if ((p.getParseOptions() & RestrictedTemplateParseOptions) != RestrictedTemplateParseOptions) {
+            throw "TEMPLATE-SANDBOX-ERROR", "the setup code of a restricted template Program removed restricted parse "
+                "options";
+        }
+        p.setSandboxManager(template_sandbox);
+    }
+
+    #! verifies that the given value is plain data that can be given to restricted templates
+    /** @param val the value to check: a hash or list is checked at every depth
+        @param what a description of the value for the exception
+
+        @throw TEMPLATE-SANDBOX-ERROR the value is or contains a value that is not plain data (an object, a closure,
+        a call reference or a reference)
+
+        @since WebUtil 1.9
+    */
+    static checkTemplateData(auto val, string what) {
+        switch (val.typeCode()) {
+            case NT_NOTHING:
+            case NT_NULL:
+            case NT_BOOLEAN:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_STRING:
+            case NT_DATE:
+            case NT_BINARY:
+                return;
+
+            case NT_HASH:
+                foreach string key in (keys val) {
+                    StaticTextTemplateBase::checkTemplateData(val{key}, sprintf("%s.%s", what, key));
+                }
+                return;
+
+            case NT_LIST:
+                foreach auto elem in (val) {
+                    StaticTextTemplateBase::checkTemplateData(elem, sprintf("%s[%d]", what, $#));
+                }
+                return;
+        }
+        throw "TEMPLATE-SANDBOX-ERROR", sprintf("%s has type %y; restricted templates can only be given plain data",
+            what, val.type());
     }
 
     #! adds a template function to a template @ref Qore::Program "Program" object
@@ -313,6 +547,23 @@ StaticTextTemplateBase::add(p, "/html/index.qhtml", qhtml, "t0");
         @return the source code of the generated template (without @ref Qore::Program "Program" overhead)
     */
     static string add(Qore::Program p, string fn, string name, string src) {
+        return StaticTextTemplateBase::addIntern(p, fn, name, src, False);
+    }
+
+    #! adds a template function to a template Program object
+    /** @param p the Program object to add the template function to
+        @param fn the name of the template function
+        @param name the name of the template
+        @param src the source of the template
+        @param restricted if @ref True, the template is restricted (see @ref webutil_restricted_templates): the
+        description of a \c TEMPLATE-ERROR does not contain the source of the template, which is given in the
+        \c source key of the exception's \c arg
+
+        @return the source code of the generated template (without @ref Qore::Program "Program" overhead)
+
+        @since WebUtil 1.9
+    */
+    private static string addIntern(Qore::Program p, string fn, string name, string src, bool restricted) {
         # break down source into components
         list<hash> l();
 
@@ -369,6 +620,11 @@ StaticTextTemplateBase::add(p, "/html/index.qhtml", qhtml, "t0");
         try {
             p.parse(tpl, name);
         } catch (hash<ExceptionInfo> ex) {
+            if (restricted) {
+                # the source of a restricted template is not in the description, which FileHandler sends to the
+                # client with an error level of 1
+                throw "TEMPLATE-ERROR", sprintf("%s: %s", ex.err, ex.desc), {"source": tpl};
+            }
             throw "TEMPLATE-ERROR", sprintf("%s: %s: template source: %y", ex.err, ex.desc, tpl);
         }
 
@@ -424,25 +680,41 @@ public class TextTemplateBase inherits StaticTextTemplateBase {
     private {
         #! Holds the template generation function
         Program p;
+
+        #! the sandbox manager of restricted templates
+        /** @since WebUtil 1.9
+        */
+        *SandboxManager template_sandbox;
     }
 
     #! sets up the object
-    constructor(int po = DefaultProgramOptions) {
-        # create Program
-        p = new Program(po);
-        p.setScriptPath(sprintf("Qore::WebUtil::%s", self.className()));
-        # ensure old style for embedded Programs
-        if (!(po & PO_ALLOW_BARE_REFS)) {
-            p.disableParseOptions(PO_ALLOW_BARE_REFS);
-        }
-        if (!(po & PO_ASSUME_LOCAL)) {
-            p.disableParseOptions(PO_ASSUME_LOCAL);
-        }
+    /** @param po the @ref parse_options "parse options" of the template @ref Qore::Program "Program"
+        @param template_sandbox if set, the template is restricted (see @ref webutil_restricted_templates): the
+        @ref Qore::Program "Program" gets this sandbox manager as soon as it is created, its parse options include
+        @ref WebUtil::StaticTextTemplateBase::RestrictedTemplateParseOptions "RestrictedTemplateParseOptions", and
+        they are locked
+
+        @since
+        - WebUtil 1.9: the \a template_sandbox argument
+    */
+    constructor(int po = DefaultProgramOptions, *SandboxManager template_sandbox) {
+        self.template_sandbox = template_sandbox;
+        p = StaticTextTemplateBase::createTemplateProgram(po, template_sandbox, self.className());
     }
 
     #! returns the contained Program object
+    /** @warning the Program object is a capability (see @ref sandbox_program_capability): do not give it to code
+        that may not use everything that the template may use
+    */
     Program getProgram() {
         return p;
+    }
+
+    #! returns @ref True if the template is restricted (see @ref webutil_restricted_templates)
+    /** @since WebUtil 1.9
+    */
+    bool isRestricted() {
+        return exists template_sandbox;
     }
 }
 
@@ -467,8 +739,11 @@ public class FileTemplate inherits AbstractTemplate, TextTemplateBase {
         #! to ensure atomicity regarding contention between setup/recompiles and rendering requests
         RWLock rwl();
 
-        #! file's modification time
+        #! file's modification time; set when the template has been compiled
         *date mtime;
+
+        #! @ref True if no code has been parsed in the Program created by the constructor
+        bool pristine = True;
     }
 
     public {
@@ -478,14 +753,32 @@ public class FileTemplate inherits AbstractTemplate, TextTemplateBase {
     /** @param resource_path the path to the resource
         @param parse_opts the @ref parse_options "Program parse options" for the template file @ref Qore::Program "programs"
         @param pgm_setup an optional @ref closure "closure" or @ref call_reference "call reference" taking a single @ref Qore::Program "Program" argument to be called when initializing template @ref Qore::Program "programs" to set up a custom template API, etc
+        @param template_sandbox if set, the template is restricted (see @ref webutil_restricted_templates): each
+        template @ref Qore::Program "Program" gets this sandbox manager before \a pgm_setup is called, and it is
+        rendered only with plain data
+
+        @throw TEMPLATE-SANDBOX-ERROR \a pgm_setup replaced the sandbox manager or removed restricted parse options
+
+        @since
+        - WebUtil 1.9: the \a template_sandbox argument
     */
-    constructor(string resource_path, int parse_opts = DefaultProgramOptions, *code pgm_setup) : TextTemplateBase(parse_opts) {
+    constructor(string resource_path, int parse_opts = DefaultProgramOptions, *code pgm_setup,
+            *SandboxManager template_sandbox) : TextTemplateBase(parse_opts, template_sandbox) {
         po = parse_opts;
         psetup = pgm_setup;
         path = resource_path;
         ct = StaticTextTemplateBase::getContentType(path);
-        if (pgm_setup)
+        if (pgm_setup) {
             pgm_setup(p);
+        }
+        StaticTextTemplateBase::checkTemplateProgram(p, template_sandbox);
+    }
+
+    #! returns @ref True if the template has been compiled from its file
+    /** @since WebUtil 1.9
+    */
+    bool isCompiled() {
+        return exists mtime;
     }
 
     #! explicitly renders the given template with the given argument
@@ -503,8 +796,14 @@ hash<HttpResponseInfo> h = qft.render(ctx);
         - \c code: the HTTP response code corresponding to the \a code argument
         - \c body: the rendered template
         - \c hdr: a hash of headers corresponding to the \a hdr argument plus the \c "Content-Type" key set from the template's \c "Content-Type" value)
+
+        @throw TEMPLATE-SANDBOX-ERROR the template is restricted, and \a ctx is not plain data
     */
     private hash<HttpResponseInfo> renderImpl(date new_mtime, hash<auto> ctx, int http_code = 200, *hash<auto> hdr) {
+        if (template_sandbox) {
+            StaticTextTemplateBase::checkTemplateData(ctx, "the template context");
+        }
+
         rwl.readLock();
         on_exit rwl.readUnlock();
 
@@ -525,25 +824,28 @@ hash<HttpResponseInfo> h = qft.render(ctx);
     }
 
     private setupTemplateIntern(date new_mtime) {
-        if (new_mtime <= mtime)
+        if (new_mtime <= mtime) {
             return;
-
-        # delete the Program object and create a new one
-        if (mtime) {
-            delete p;
-            p = new Program(po);
-            p.setScriptPath(sprintf("Qore::WebUtil::%s", self.className()));
-            # ensure old style for embedded Programs
-            if (!(po & PO_ALLOW_BARE_REFS))
-                p.disableParseOptions(PO_ALLOW_BARE_REFS);
-            if (!(po & PO_ASSUME_LOCAL))
-                p.disableParseOptions(PO_ASSUME_LOCAL);
-
-            if (psetup)
-                call_function(psetup, p);
         }
 
-        StaticTextTemplateBase::add(p, TemplateFunc, path, File::readTextFile(path));
+        # the template is compiled in the Program that the constructor set up, if no code has been parsed in it,
+        # otherwise in a new Program; the Program replaces the current one only once the template is compiled, and
+        # mtime is set only then, so a template whose setup or compilation fails is set up again for the next request
+        Program np;
+        if (pristine) {
+            np = p;
+            # a Program in which parsing failed is not used again
+            pristine = False;
+        } else {
+            np = StaticTextTemplateBase::createTemplateProgram(po, template_sandbox, self.className());
+            if (psetup) {
+                call_function(psetup, np);
+            }
+            StaticTextTemplateBase::checkTemplateProgram(np, template_sandbox);
+        }
+
+        StaticTextTemplateBase::addIntern(np, TemplateFunc, path, File::readTextFile(path), exists template_sandbox);
+        p = np;
         mtime = new_mtime;
     }
 }
@@ -565,16 +867,38 @@ public class TemplateFileManager {
 
         #! code to perform Program initialization when creating a new Program object (inport API, etc)
         *code psetup;
+
+        #! the sandbox manager of restricted templates
+        /** @since WebUtil 1.9
+        */
+        *SandboxManager template_sandbox;
     }
 
     #! creates the object with optional @ref Qore::Program "Program" options
     /**
         @param parse_opts the @ref parse_options "Program parse options" for the template file @ref Qore::Program "programs"
         @param pgm_setup an optional @ref closure "closure" or @ref call_reference "call reference" taking a single @ref Qore::Program "Program" argument to be called when initializing template @ref Qore::Program "programs" to set up a custom template API, etc
+        @param template_sandbox if set, the templates are restricted (see @ref webutil_restricted_templates): each
+        template @ref Qore::Program "Program" gets this sandbox manager before \a pgm_setup is called, and the
+        templates are rendered only with plain data
+
+        @note templates are trusted code unless \a template_sandbox is set (see @ref webutil_template_trust)
+
+        @since
+        - WebUtil 1.9: the \a template_sandbox argument
     */
-    constructor(int parse_opts = StaticTextTemplateBase::DefaultProgramOptions, *code pgm_setup) {
+    constructor(int parse_opts = StaticTextTemplateBase::DefaultProgramOptions, *code pgm_setup,
+            *SandboxManager template_sandbox) {
         po = parse_opts;
         psetup = pgm_setup;
+        self.template_sandbox = template_sandbox;
+    }
+
+    #! returns @ref True if the templates are restricted (see @ref webutil_restricted_templates)
+    /** @since WebUtil 1.9
+    */
+    bool isRestricted() {
+        return exists template_sandbox;
     }
 
     #! explicitly renders the given template with the given path and context argument
@@ -594,23 +918,54 @@ hash<auto> h = tm.render(resource_path, path, mtime, ctx);
         - \c code: the HTTP response code corresponding to the \a code argument
         - \c body: the rendered template
         - \c hdr: a hash of headers corresponding to the \a hdr argument plus the \c "Content-Type" key set from the template's "Content-Type" value)
+
+        A template whose setup or compilation fails is not kept.
+
+        @throw TEMPLATE-SANDBOX-ERROR the templates are restricted, and the setup code replaced the sandbox manager
+        or removed restricted parse options, or \a ctx is not plain data
+        @throw TEMPLATE-ERROR the template cannot be compiled
     */
     hash<HttpResponseInfo> render(string tname, string path, date mtime, hash<auto> ctx, int code = 200, *hash<auto> hdr) {
+        try {
+            return renderIntern(tname, path, mtime, ctx, code, hdr);
+        } catch (hash<ExceptionInfo> ex) {
+            # a template that was not compiled is not kept (the locks are released here)
+            purgeUncompiled(tname);
+            rethrow;
+        }
+    }
+
+    #! renders the given template
+    private hash<HttpResponseInfo> renderIntern(string tname, string path, date mtime, hash<auto> ctx, int code,
+            *hash<auto> hdr) {
         {
             rwl.readLock();
             on_exit rwl.readUnlock();
 
-            if (th{tname})
+            if (th{tname}) {
                 return th{tname}.render(mtime, ctx, code, hdr);
+            }
         }
 
         rwl.writeLock();
         on_exit rwl.writeUnlock();
 
-        if (!th{tname})
-            th{tname} = new FileTemplate(path, po, psetup);
+        if (!th{tname}) {
+            th{tname} = new FileTemplate(path, po, psetup, template_sandbox);
+        }
 
         return th{tname}.render(mtime, ctx, code, hdr);
+    }
+
+    #! removes the given template if it has not been compiled
+    private purgeUncompiled(string tname) {
+        rwl.writeLock();
+        on_exit rwl.writeUnlock();
+
+        *AbstractTemplate t = th{tname};
+        if (t instanceof FileTemplate && !cast<FileTemplate>(t).isCompiled()) {
+            remove th{tname};
+        }
     }
 
     #! this method can be called when a resource is requested that no longer exists in case a template is stored for a file that was deleted
@@ -635,6 +990,12 @@ hash<auto> h = tm.render(resource_path, path, mtime, ctx);
     - @ref Qore::Program::importClass()
     - @ref Qore::Program::importFunction()
     - @ref Qore::Program::importGlobalVariable()
+
+    Templates are trusted code unless a sandbox manager is given to the constructor (see
+    @ref webutil_template_trust and @ref webutil_restricted_templates).
+
+    @warning what is imported into the template @ref Qore::Program "Program" can be used by every template; see
+    @ref webutil_restricted_templates
     */
 public class StaticTemplateManager inherits public WebUtil::StaticTextTemplateBase {
     private {
@@ -649,11 +1010,32 @@ public class StaticTemplateManager inherits public WebUtil::StaticTextTemplateBa
 
         #! parse options for template containers
         int po;
+
+        #! the sandbox manager of restricted templates
+        /** @since WebUtil 1.9
+        */
+        *SandboxManager template_sandbox;
     }
 
     #! sets up the object
-    constructor(int po = DefaultProgramOptions) {
+    /** @param po the @ref parse_options "parse options" of the template @ref Qore::Program "Programs"
+        @param template_sandbox if set, the templates are restricted (see @ref webutil_restricted_templates): each
+        template @ref Qore::Program "Program" gets this sandbox manager before setupProgram() is called, its parse
+        options include @ref RestrictedTemplateParseOptions, and the templates are rendered only with plain data
+
+        @since
+        - WebUtil 1.9: the \a template_sandbox argument
+    */
+    constructor(int po = DefaultProgramOptions, *SandboxManager template_sandbox) {
         self.po = po;
+        self.template_sandbox = template_sandbox;
+    }
+
+    #! returns @ref True if the templates are restricted (see @ref webutil_restricted_templates)
+    /** @since WebUtil 1.9
+    */
+    bool isRestricted() {
+        return exists template_sandbox;
     }
 
     #! adds a template to the object
@@ -681,23 +1063,33 @@ tm.add("/html/index.qhtml", qhtml);
         The \a ctx hash variable is always present in the template code; this is the call context variable, and is set to the same value as the \a cx argument in @ref HttpServer::AbstractHttpRequestHandler::handleRequest() plus any context added by the actual handler handing the request.  In the example above, a \c "workflows" key assigned to a hash has been added to the call context variable.
 
         @return the source code of the generated template (without @ref Qore::Program "Program" overhead)
+
+        A template that cannot be set up or compiled is not added, and a template with the same name that was added
+        before is kept.
+
+        @throw TEMPLATE-SANDBOX-ERROR the templates are restricted, and setupProgram() replaced the sandbox manager
+        or removed restricted parse options
+        @throw TEMPLATE-ERROR the template cannot be compiled
     */
     string add(string name, string src, *string ct) {
         # generate function name
         string fn = sprintf("t%d", seq.next());
 
-        TextTemplateBase ttb(self.po);
-        toh{name} = ttb;
+        TextTemplateBase ttb(self.po, template_sandbox);
 
         # allow for the contained Program container to be customized
         setupProgram(ttb.getProgram());
+        StaticTextTemplateBase::checkTemplateProgram(ttb.getProgram(), template_sandbox);
 
-        src = StaticTextTemplateBase::add(ttb.getProgram(), fn, name, src);
+        src = StaticTextTemplateBase::addIntern(ttb.getProgram(), fn, name, src, exists template_sandbox);
 
         # derive content type if necessary
-        if (!ct)
+        if (!ct) {
             ct = StaticTextTemplateBase::getContentType(name);
+        }
 
+        # the template is stored only once it is compiled
+        toh{name} = ttb;
         # add entry in template hash
         th{name} = {
             "func": fn,
@@ -730,11 +1122,16 @@ hash<HttpResponseInfo> h = tm.render("html/index.qhtml", ctx);
         - \c hdr: a hash of headers corresponding to the \a hdr argument plus the \c "Content-Type" key set from the template's "Content-Type" value)
 
         @throw TEMPLATE-ERROR the given template does not exist
+        @throw TEMPLATE-SANDBOX-ERROR the templates are restricted, and \a ctx is not plain data
     */
     hash<HttpResponseInfo> render(string tname, hash<auto> ctx, int code = 200, *hash<auto> hdr) {
         *hash<auto> vth = th{tname};
-        if (!vth)
+        if (!vth) {
             throw "TEMPLATE-ERROR", sprintf("no template %y exists; known templates: %y", tname, keys th);
+        }
+        if (template_sandbox) {
+            StaticTextTemplateBase::checkTemplateData(ctx, "the template context");
+        }
 
         return <HttpResponseInfo>{
             "code": code,
@@ -758,11 +1155,16 @@ hash<HttpResponseInfo> h = tm.render("html/index.qhtml", ctx);
         - \c code: the HTTP response code corresponding to the \a code argument
         - \c body: the rendered template
         - \c hdr: a hash of headers corresponding to the \a hdr argument plus the \c "Content-Type" key set from the template's "Content-Type" value)
+
+        @throw TEMPLATE-SANDBOX-ERROR the templates are restricted, and \a ctx is not plain data
     */
     *hash<HttpResponseInfo> tryRender(string tname, hash<auto> ctx, int code = 200, *hash<auto> hdr) {
         *hash<auto> vth = th{tname};
         if (!vth) {
             return;
+        }
+        if (template_sandbox) {
+            StaticTextTemplateBase::checkTemplateData(ctx, "the template context");
         }
 
         return <HttpResponseInfo>{
@@ -788,6 +1190,12 @@ hash<HttpResponseInfo> h = tm.render("html/index.qhtml", ctx);
 }
 
 #! this class serves files from the file system based on a root location
+/** Files with an extension in @ref template_extensions are compiled as templates and rendered.
+
+    @warning templates are trusted code unless the \c template_sandbox option is given: whoever can write a file
+    under @ref file_root can run trusted code in the server, so @ref file_root must be writable only by those who are
+    trusted to change the application; see @ref webutil_template_trust and @ref webutil_restricted_templates
+*/
 public class FileHandler inherits public HttpServer::AbstractUrlHandler, private WebUtil::TemplateFileManager {
     public {
         #! root directory for serving files
@@ -816,6 +1224,10 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             - 0: no details
             - 1: error summary info
             - 2: complete error details including stack trace (can expose internal implementation details)
+
+            With restricted templates (see @ref webutil_restricted_templates), the source of a template that cannot be
+            compiled is given only at level 2; at level 1, the description of the \c TEMPLATE-ERROR is given without
+            it
             */
         softint error_level = 0;
 
@@ -950,11 +1362,21 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             "ChunkSize": 65536,
         };
 
+        #! the request header fields that are not given to restricted templates
+        /** @see @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo"
+
+            @since WebUtil 1.9
+        */
+        const TemplateExcludedHeaders = ("authorization", "cookie", "proxy-authorization", "set-cookie");
+
         #! dirlisting template
-        const Dirlisting = "<html lang=\"en\" >"
+        /** The template is trusted code, also in restricted mode; it is rendered with the \c dir_path, \c dir_url and
+            \c parent_url keys of the context (see @ref renderDirectory())
+        */
+        const Dirlisting ="<html lang=\"en\" >"
 "{%"
 "    my Dir $d();"
-"    $d.chdir($ctx.path);"
+"    $d.chdir($ctx.dir_path);"
 "    my string $title = sprintf(\"Index of /%s\", $ctx.resource_path);"
 "%}"
 "    <head>"
@@ -978,17 +1400,13 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
 "                </tr>"
 "                {% } %}"
 "                {% foreach my string $dir in (sort($d.listDirs())) { %}"
-"                {% if ($dir[0]!=\".\") {"
-"                    my string $path = replace($ctx.path, $ctx.file_root, \"\");"
-"                %}"
-"                <tr><td><a href=\"{{ $ctx.url_root + $path + \"/\" + $dir }}\">{{ $dir }}</a></td><td width=\"40\">Directory</td></tr>"
+"                {% if ($dir[0]!=\".\") { %}"
+"                <tr><td><a href=\"{{ $ctx.dir_url + $dir }}\">{{ $dir }}</a></td><td width=\"40\">Directory</td></tr>"
 "                {% } %}"
 "                {% } %}"
 "                {% foreach my string $file in (sort($d.listFiles())) { %}"
-"                {% if ($file[0]!=\".\") {"
-"                    my string $path = replace($ctx.path, $ctx.file_root, \"\");"
-"                %}"
-"                <tr><td><a href=\"{{ $ctx.url_root + $path + \"/\" + $file }}\">{{ $file }}</a></td><td width=\"40\">File</td><td align=\"right\">{{hstat($ctx.path + \"/\" + $file).size }}</td></tr>"
+"                {% if ($file[0]!=\".\") { %}"
+"                <tr><td><a href=\"{{ $ctx.dir_url + $file }}\">{{ $file }}</a></td><td width=\"40\">File</td><td align=\"right\">{{ hstat($ctx.dir_path + \"/\" + $file).size }}</td></tr>"
 "                {% } %}"
 "                {% } %}"
 "            </table>"
@@ -1014,10 +1432,19 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         @param opt an optional with one or more of the following option keys:
         - \c default_target: the default relative path to use if a request cannot be satisfied
         - \c po: the @ref parse_options "Program parse options" for the template file
-            @ref Qore::Program "programs"
+            @ref Qore::Program "programs"; restricting parse options are one of the ways to restrict what templates
+            can do (see @ref webutil_template_trust); with \c template_sandbox, they can only add restrictions to
+            @ref WebUtil::StaticTextTemplateBase::RestrictedTemplateParseOptions "RestrictedTemplateParseOptions"
         - \c psetup: an optional @ref closure "closure" or @ref call_reference "call reference" taking a single
             @ref Qore::Program "Program" argument to be called when initializing template
-            @ref Qore::Program "programs" to set up a custom template API, etc
+            @ref Qore::Program "programs" to set up a custom template API, etc; it is called before each template
+            file is compiled, also when it is compiled again after it changed; everything that it imports into the
+            @ref Qore::Program "Program" can be used by the templates
+        - \c template_sandbox: a @ref Qore::SandboxManager "SandboxManager" to compile the templates in restricted
+            mode (see @ref webutil_restricted_templates): each template @ref Qore::Program "Program" gets it before
+            \c psetup is called, and the templates are rendered with a
+            @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo" hash instead of the request context; without
+            it, templates are trusted code (see @ref webutil_template_trust)
         - \c auth: the authentication object to use to authenticate connections (see
             HttpServer::AbstractAuthenticator); if no HttpServer::AbstractAuthenticator object is passed, then by
             default no authentication will be required
@@ -1036,9 +1463,13 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         - \c enable_etag, \c enable_last_modified, \c default_cache_control, \c cache_control_by_ext,
           \c serve_precompressed, \c enable_range, \c max_compress_size, \c stat_cache_ttl options
           added in WebUtil 1.8
+        - \c template_sandbox option added in WebUtil 1.9
+
+        @throw FILE-HANDLER-OPTION-ERROR \c template_sandbox is not a @ref Qore::SandboxManager "SandboxManager"
     */
     constructor(string new_file_root, string url_root = "/", *hash<auto> opt)
-            : HttpServer::AbstractUrlHandler(url_root, opt.auth), TemplateFileManager(opt.po, opt.psetup) {
+            : HttpServer::AbstractUrlHandler(url_root, opt.auth), TemplateFileManager(opt.po, opt.psetup,
+                FileHandler::getTemplateSandboxOption(opt)) {
         file_root = normalize_dir(new_file_root);
         # make sure file_root ends in a directory separator character
         if (file_root[file_root.size() - 1] != DirSep) {
@@ -1085,6 +1516,72 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
 
     private string getDirlistingTemplate() {
         return Dirlisting;
+    }
+
+    #! returns @ref True if the templates are restricted (see @ref webutil_restricted_templates)
+    /** @since WebUtil 1.9
+    */
+    bool isRestricted() {
+        return exists template_sandbox;
+    }
+
+    #! returns the \c template_sandbox option
+    private static *SandboxManager getTemplateSandboxOption(*hash<auto> opt) {
+        auto sm = opt.template_sandbox;
+        if (exists sm && !(sm instanceof SandboxManager)) {
+            throw "FILE-HANDLER-OPTION-ERROR", sprintf("the template_sandbox option must be a SandboxManager; got "
+                "type %y", sm.fullType());
+        }
+        return sm;
+    }
+
+    #! returns the data of the application for a restricted template
+    /** Reimplement this method in a subclass to give restricted templates (see @ref webutil_restricted_templates)
+        data of the application; it is given to them in the \c data key of the
+        @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo" hash.  This method is called only in restricted mode.
+
+        @param cx the request context (see @ref httpserverutil_request_context)
+
+        @return the data for the template, which must be plain data: no objects, closures, call references or
+        references at any depth; the default implementation returns @ref nothing
+
+        @note a value that is not plain data is refused with \c TEMPLATE-SANDBOX-ERROR, and the request is answered
+        with status 500
+
+        @since WebUtil 1.9
+    */
+    private *hash<auto> getTemplateData(hash<auto> cx) {
+    }
+
+    #! returns the context of a restricted template
+    /** @param cx the request context; the request headers are in its \c hdr key (see preprocessRequest())
+
+        @throw TEMPLATE-SANDBOX-ERROR getTemplateData() returned a value that is not plain data
+    */
+    private:internal hash<TemplateRequestInfo> getTemplateRequestInfo(hash<auto> cx) {
+        *hash<auto> hdr = cx.hdr;
+        *hash<auto> data = getTemplateData(cx);
+        StaticTextTemplateBase::checkTemplateData(data, "the value returned by getTemplateData()");
+
+        # the fields of a hash built by user code are at its top level, with the parsed query
+        hash<auto> fields = http_get_fields(hdr);
+        if (hdr.headers.typeCode() != NT_HASH) {
+            remove fields.params;
+        }
+        hash<TemplateRequestInfo> rv = <TemplateRequestInfo>{
+            "method": hdr.method ?? "",
+            "path": hdr.path ?? "",
+            "resource_path": cx.resource_path ?? "",
+            "url_root": cx.url_root ?? url_root,
+            "params": hdr.params ?? {},
+            "headers": fields - TemplateExcludedHeaders,
+            "user": cx.user,
+            "ssl": boolean(cx.ssl),
+            "data": data,
+        };
+        # the request values are plain data from the request; the whole context is checked so that it fails closed
+        StaticTextTemplateBase::checkTemplateData(rv, "the template context");
+        return rv;
     }
 
     #! Preproecsses a request before authentication
@@ -1288,7 +1785,10 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         # see if we should handle as a template
         *string ext = (cx.resource_path =~ x/\.([a-z0-9]+)$/i)[0];
         if (ext && template_extensions{ext}) {
-            return render(cx.resource_path, path, stat_hash.mtime, cx);
+            # restricted templates get only plain data
+            return render(cx.resource_path, path, stat_hash.mtime, template_sandbox
+                ? getTemplateRequestInfo(cx)
+                : cx);
         }
 
         return sendFilePath(listener, s, cx, hdr, body, path, stat_hash);
@@ -1874,13 +2374,54 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
     #! this method is called when a directory should be rendered
     /** if this method returns @ref nothing then any \a default_target will be used, so to turn off directory rendering,
         subclass this class and have the reimplemented method return @ref nothing
+
+        The directory listing template (see getDirlistingTemplate()) is the handler's own template and is trusted
+        code.  It is rendered with the request context plus the following keys, or, with restricted templates (see
+        @ref webutil_restricted_templates), with a @ref WebUtil::TemplateRequestInfo "TemplateRequestInfo" hash that
+        has them:
+        - \c dir_path: the filesystem path of the directory (in the request context, also \c path)
+        - \c dir_url: the absolute URL path of the directory with a trailing \c "/", to which the names of its
+          entries are appended
+        - \c parent_url: the absolute URL path of the parent directory with a trailing \c "/"; not set for the
+          directory of the URL root of the handler
+
+        @since WebUtil 1.9: the \c dir_path and \c dir_url keys; the entries of a directory are linked with the URL
+        root of the handler and one \c "/" between the path segments, and the parent directory is the parent of the
+        directory listed
     */
     *hash<HttpResponseInfo> renderDirectory(hash<auto> cx, string path) {
-        cx += {
-            "path": path,
-            "parent_url": "/" + dirname(cx.hdr.path),
+        # the URL path segments of the directory: those of the URL root, then those of its path under the file root
+        list<string> root_segs = FileHandler::getUrlSegments(cx.url_root ?? url_root, "/");
+        list<string> segs = root_segs
+            + FileHandler::getUrlSegments(replace(path, cx.file_root ?? file_root, ""), DirSep);
+        hash<auto> dir_info = {
+            "dir_path": path,
+            "dir_url": "/" + (segs ? segs.join("/") + "/" : ""),
+            "parent_url": NOTHING,
         };
+        if (segs.size() > root_segs.size()) {
+            list<string> parent_segs = segs;
+            pop parent_segs;
+            dir_info.parent_url = "/" + (parent_segs ? parent_segs.join("/") + "/" : "");
+        }
+        if (template_sandbox) {
+            hash<TemplateRequestInfo> ctx = getTemplateRequestInfo(cx);
+            ctx += dir_info;
+            return stm.render(":dirlisting", ctx);
+        }
+        cx += dir_info + {"path": path};
         return stm.render(":dirlisting", cx);
+    }
+
+    #! returns the non-empty segments of the given path
+    private static list<string> getUrlSegments(string path, string sep) {
+        list<string> rv = ();
+        foreach string seg in (path.split(sep)) {
+            if (seg.val()) {
+                rv += seg;
+            }
+        }
+        return rv;
     }
 
     #! this method is called by this class's handleRequest() before trying to service the request automatically based on file resources
