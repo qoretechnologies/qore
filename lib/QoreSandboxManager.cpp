@@ -60,6 +60,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
@@ -3099,6 +3100,37 @@ std::atomic<qore_classid_t> sandbox_class_descriptor_cid{0};
 std::atomic<q_sandbox_described_class_t> sandbox_class_descriptor_fn{nullptr};
 }
 
+namespace {
+//! how the value-aware registration checks judge the private data of a builtin class (qore#7745): value-free
+//! (nullptr visitor) or visited; a class that has no entry is refused
+std::shared_mutex private_data_rule_lock;
+std::unordered_map<qore_classid_t, q_private_data_values_t> private_data_rules;
+
+//! returns 1 if the private data of the class is value-free, 2 if it has a visitor (set in \a visitor), 0 if it has
+//! no rule (it is refused)
+int private_data_rule(qore_classid_t cid, q_private_data_values_t& visitor) {
+    std::shared_lock<std::shared_mutex> l(private_data_rule_lock);
+    auto i = private_data_rules.find(cid);
+    if (i == private_data_rules.end()) {
+        return 0;
+    }
+    visitor = i->second;
+    return visitor ? 2 : 1;
+}
+}
+
+void qore_class_set_private_data_value_free(const QoreClass* cls) {
+    assert(cls);
+    std::unique_lock<std::shared_mutex> l(private_data_rule_lock);
+    private_data_rules[cls->getID()] = nullptr;
+}
+
+void qore_class_set_private_data_visitor(const QoreClass* cls, q_private_data_values_t visitor) {
+    assert(cls && visitor);
+    std::unique_lock<std::shared_mutex> l(private_data_rule_lock);
+    private_data_rules[cls->getID()] = visitor;
+}
+
 void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sandbox_described_class_t fn) {
     sandbox_class_descriptor_cid.store(cid, std::memory_order_relaxed);
     sandbox_class_descriptor_fn.store(fn, std::memory_order_release);
@@ -3120,7 +3152,8 @@ public:
     //! the most values that are checked
     static constexpr size_t MaxValues = 1000000;
 
-    QoreDetachedValueCheck(std::string* desc) : desc(desc) {
+    //! \a deep: also what objects, closures and the private data of builtin classes hold
+    QoreDetachedValueCheck(std::string* desc, bool deep = true) : desc(desc), deep(deep) {
     }
 
     //! returns true if the value passes; may throw std::bad_alloc
@@ -3187,7 +3220,23 @@ private:
         }
     };
 
+    //! referenced private data of the builtin classes of an object, released when it is destroyed
+    struct PrivateDataList {
+        std::vector<std::pair<qore_classid_t, AbstractPrivateData*>> data;
+        ~PrivateDataList() {
+            ExceptionSink xsink;
+            for (auto& i : data) {
+                i.second->deref(&xsink);
+            }
+            xsink.clear();
+        }
+    };
+
     std::string* desc;
+    //! true to check what objects, closures and the private data of builtin classes hold (the registration checks and
+    //! the detached build of a lazy value); false for the publication of a lazy value that no trusted (governed)
+    //! sandbox built, which checks the value, its lists and hashes and their objects and call references only
+    bool deep;
     //! the containers, objects and call references visited
     std::unordered_set<const void*> visited;
     size_t count = 0;
@@ -3237,9 +3286,14 @@ private:
                 }
             }
         }
-        // the members at every access level, which the object's methods use for every later caller
+        if (!deep) {
+            return true;
+        }
+        // the members at every access level, which the object's methods use for every later caller, and the private
+        // data of its builtin classes
         ValueList members;
-        if (qore_object_private::get(*obj)->getMemberValuesForCheck(members.values)) {
+        PrivateDataList pdl;
+        if (qore_object_private::get(*obj)->getMemberValuesForCheck(members.values, &pdl.data)) {
             return failObject(obj, " whose members cannot be read now");
         }
         for (const QoreValue& m : members.values) {
@@ -3247,7 +3301,50 @@ private:
                 return false;
             }
         }
+        // the private data of a builtin class is checked only through its rule: value-free, or the values that its
+        // visitor gives; the private data of a class without a rule can hold anything and is refused (fails closed)
+        std::vector<const AbstractPrivateData*> visited_pd;
+        for (const auto& i : pdl.data) {
+            q_private_data_values_t visitor = nullptr;
+            int rule = private_data_rule(i.first, visitor);
+            if (!rule) {
+                return failPrivateData(obj, i.first);
+            }
+            if (rule == 1) {
+                continue;
+            }
+            // virtual private data of a base class is the same as that of the class that it was created for
+            if (std::find(visited_pd.begin(), visited_pd.end(), i.second) != visited_pd.end()) {
+                continue;
+            }
+            visited_pd.push_back(i.second);
+            // an exception of a destructor that a released value runs is not the check's
+            ExceptionSink xs;
+            ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+            ReferenceHolder<QoreListNode> values(visitor(i.second), &xs);
+            if (!values) {
+                return failPrivateData(obj, i.first);
+            }
+            ConstListIterator li(*values);
+            while (li.next()) {
+                if (!check(li.getValue(), depth + 1)) {
+                    return false;
+                }
+            }
+        }
         return true;
+    }
+
+    bool failPrivateData(const QoreObject* obj, qore_classid_t cid) {
+        if (desc) {
+            const QoreClass* pc = obj->getClass()->getClass(cid);
+            *desc = "an object of class '";
+            *desc += obj->getClassName();
+            *desc += "' with data of builtin class '";
+            *desc += pc ? pc->getName() : "<unknown>";
+            *desc += "' that cannot be checked";
+        }
+        return false;
     }
 
     bool checkCallReference(const QoreValue v, size_t depth) {
@@ -3264,6 +3361,9 @@ private:
         if (creation || !qore_callable_origin_restrictions_po(v).empty()
                 || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
             return fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
+        }
+        if (!deep) {
+            return true;
         }
         // the values that a closure captured (and the object that it is bound to), which it runs with for every
         // later caller
@@ -3359,8 +3459,8 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
 }
 }
 
-bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc) {
-    QoreDetachedValueCheck check(desc);
+bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep) {
+    QoreDetachedValueCheck check(desc, deep);
     return check.check(v, 0);
 }
 

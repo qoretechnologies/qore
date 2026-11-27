@@ -61,7 +61,7 @@ RegexExtract numbers("(\\d+)", RE_Global);
 
     @since %Qore 3.0
  */
-qclass RegexExtract [arg=QoreRegexExtractClass* r; dom=DEFAULT];
+qclass RegexExtract [arg=QoreRegexExtractClass* r; dom=DEFAULT; flags=noQoreValues];
 
 //! Creates a compiled regular expression extractor from the given pattern
 /** @param pattern the regular expression pattern with capturing groups

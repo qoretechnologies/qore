@@ -847,7 +847,8 @@ bool qore_object_private::scanRegisteredPrivateData(RSetHelper& rsh, ExceptionSi
     return false;
 }
 
-int qore_object_private::getMemberValuesForCheck(std::vector<QoreValue>& values) const {
+int qore_object_private::getMemberValuesForCheck(std::vector<QoreValue>& values,
+        std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>* private_data) const {
     // the members cannot be read consistently while the current thread changes them or holds the object's recursive
     // section (and the read lock would wait for the thread itself): fails closed
     int tid = q_gettid();
@@ -874,6 +875,9 @@ int qore_object_private::getMemberValuesForCheck(std::vector<QoreValue>& values)
             for (const auto& i : *cdmap) {
                 add(i.second);
             }
+        }
+        if (private_data && privateData) {
+            privateData->getReferencedEntries(*private_data);
         }
     } catch (std::bad_alloc&) {
         return -1;

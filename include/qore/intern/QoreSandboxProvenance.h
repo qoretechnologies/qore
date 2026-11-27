@@ -161,7 +161,7 @@ private:
 
     @return true if the value passes
 */
-DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr);
+DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true);
 
 //! Returns true if qore_check_process_wide_registration_of() would allow the registration, without an exception
 //! (SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); fails closed

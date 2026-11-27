@@ -128,6 +128,19 @@ public:
         return keymap.find(key) != keymap.end();
     }
 
+    //! gives references to the private data with their class IDs (qore#7745), not the virtual entries of base classes,
+    //! which share the private data of the class that created it; each entry is referenced once it is in the vector,
+    //! so that the caller releases every entry given, also when an allocation fails
+    DLLLOCAL void getReferencedEntries(std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>& entries) const {
+        for (const auto& i : keymap) {
+            if (!i.second.first || i.second.second) {
+                continue;
+            }
+            entries.push_back({i.first, i.second.first});
+            i.second.first->ref();
+        }
+    }
+
     DLLLOCAL void addToString(QoreString* str) const {
         for (keymap_t::const_iterator i = keymap.begin(), e = keymap.end(); i != e; ++i)
             str->sprintf("%d=<%p>, ", i->first, i->second.first);
@@ -1176,10 +1189,14 @@ public:
     //! (also the members of each class, private:internal members), for the value-aware registration checks (qore#7745)
     /** The caller releases the values.  Nothing for a deleted object.
 
+        @param private_data if not nullptr, also gives references to the private data of the object's builtin
+        classes, with their class IDs (the caller releases them)
+
         @return 0 for OK, -1 if the members cannot be read now: the current thread holds the object's write lock, or
         an allocation failed (the values given so far are in \a values)
     */
-    DLLLOCAL int getMemberValuesForCheck(std::vector<QoreValue>& values) const;
+    DLLLOCAL int getMemberValuesForCheck(std::vector<QoreValue>& values,
+            std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>* private_data = nullptr) const;
 
     DLLLOCAL QoreSandboxContext* getSandboxOwner() const {
         return sandbox_owner.load(std::memory_order_acquire);

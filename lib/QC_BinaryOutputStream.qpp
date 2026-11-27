@@ -52,7 +52,7 @@
 
     @since %Qore 0.8.13
  */
-qclass BinaryOutputStream [arg=BinaryOutputStream* os; ns=Qore; vparent=OutputStream; flags=final];
+qclass BinaryOutputStream [arg=BinaryOutputStream* os; ns=Qore; vparent=OutputStream; flags=final,noQoreValues];
 
 //! Creates the BinaryOutputStream
 /**

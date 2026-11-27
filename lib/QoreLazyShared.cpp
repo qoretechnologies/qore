@@ -134,12 +134,12 @@ private:
     objects) that sandboxed code created or that records the restrictions of the code that created it, or of a class
     of a sandboxed Program, is refused, so that no value that a tenant made becomes the value of every caller
 */
-int lazy_shared_check_value(const QoreValue v, const char* what, ExceptionSink* xsink) {
+int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, ExceptionSink* xsink) {
     // the rule of the process-wide registrations of trusted (governed) code (qore#7745): no sandbox provenance, no
     // restrictions of the creating code, no code of a sandboxed Program; fails closed
     try {
         std::string desc;
-        if (qore_sandbox_value_is_detached(v, &desc)) {
+        if (qore_sandbox_value_is_detached(v, &desc, deep)) {
             return 0;
         }
         xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that is sandboxed or "
@@ -328,7 +328,9 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         }
     }
     if (!*xsink && build_cap) {
-        lazy_shared_check_value(*value, what, xsink);
+        // the build that was detached from a trusted (governed) sandbox: also what the value holds, as for a
+        // process-wide registration of such code (qore#7745)
+        lazy_shared_check_value(*value, what, detach_ctx, xsink);
     }
     sl.lock();
     entry->builder_tid.store(0, std::memory_order_release);
@@ -448,4 +450,23 @@ void QoreLazySharedMap::cleanup(ExceptionSink* xsink) {
     }
     entries.clear();
     QoreLazySharedBase::cleanup(xsink);
+}
+
+QoreListNode* QoreLazySharedBase::getValuesForCheck() const {
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        AutoLocker al(l);
+        // the builder runs for whoever builds the value
+        if (builder) {
+            rv->push(builder->refSelf(), nullptr);
+        }
+        addValuesForCheck(**rv);
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_lazy_shared_check_values(AbstractPrivateData* pd) {
+    return static_cast<QoreLazySharedBase*>(pd)->getValuesForCheck();
 }

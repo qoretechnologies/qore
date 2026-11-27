@@ -40,7 +40,7 @@
 
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option.
  */
-qclass Counter [dom=THREAD_CLASS; arg=Counter* c; ns=Qore::Thread];
+qclass Counter [dom=THREAD_CLASS; arg=Counter* c; ns=Qore::Thread; flags=noQoreValues];
 
 //! Creates the Counter object
 /** @param initial_value the initial counter value; if not supplied, the Counter is initialized with 0

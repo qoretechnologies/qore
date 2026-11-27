@@ -49,6 +49,10 @@ DLLLOCAL extern qore_classid_t CID_LAZYSHAREDMAP;
 DLLLOCAL extern QoreClass* QC_LAZYSHAREDMAP;
 
 DLLLOCAL QoreClass* initLazySharedValueClass(QoreNamespace& ns);
+
+//! the values that the private data of a LazySharedValue or LazySharedMap holds, for the value-aware registration
+//! checks (qore#7745)
+DLLLOCAL QoreListNode* qore_lazy_shared_check_values(AbstractPrivateData* pd);
 DLLLOCAL QoreClass* initLazySharedMapClass(QoreNamespace& ns);
 
 #ifdef DEBUG
@@ -110,6 +114,12 @@ public:
         return build_cap;
     }
 
+    //! returns a new list of the builder and the published values, referenced, or nullptr for lack of memory
+    //! (qore#7745)
+    /** Taken under the lock of the build state, which no thread holds while it runs a builder or waits
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck() const;
+
 protected:
     //! the builder, run directly when the trusted build barrier would hide nothing of the caller
     ResolvedCallReferenceNode* builder = nullptr;
@@ -132,6 +142,9 @@ protected:
 
     //! Releases the values and the builder when the object is destroyed
     DLLLOCAL virtual void cleanup(ExceptionSink* xsink);
+
+    //! Adds the published values to \a l, referenced; called with the lock held (qore#7745)
+    DLLLOCAL virtual void addValuesForCheck(QoreListNode& l) const = 0;
 
     //! Returns the value of \a entry, building it on this thread or waiting for the thread that builds it
     /** Called with the lock held; the lock is held again when it returns.
@@ -176,6 +189,12 @@ public:
 protected:
     //! the entry of the value
     std::shared_ptr<QoreLazySharedEntry> entry;
+
+    DLLLOCAL void addValuesForCheck(QoreListNode& l) const override {
+        if (entry->built) {
+            l.push(entry->value.refSelf(), nullptr);
+        }
+    }
     //! set once the value is published
     std::atomic<bool> built{false};
 
@@ -206,6 +225,14 @@ public:
 protected:
     //! the entries by key (UTF-8)
     std::map<std::string, std::shared_ptr<QoreLazySharedEntry>> entries;
+
+    DLLLOCAL void addValuesForCheck(QoreListNode& l) const override {
+        for (const auto& i : entries) {
+            if (i.second->built) {
+                l.push(i.second->value.refSelf(), nullptr);
+            }
+        }
+    }
     //! the most entries, 0 for no limit
     int64 max_size;
 
