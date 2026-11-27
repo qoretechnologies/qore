@@ -35,7 +35,10 @@
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreSandboxPollOps.h"
 
+#include <condition_variable>
 #include <deque>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <qore/qlist>
 
@@ -335,6 +338,83 @@ protected:
     */
     ResolvedCallReferenceNode* task_cancel_cb = nullptr;
 
+    //! The ID of the Program that created the pool, the only one that can set \a task_cancel_cb
+    qore_program_id_t owner_pgm_id;
+
+    //! true if stopFromOwnWorker() counted the cancellations in \a thread_counter, which the manager thread ends
+    bool cancel_count = false;
+
+    //! The end of the manager thread's work: set when it has run the cancel callbacks of the canceled tasks
+    /** Shared with the manager thread, which signals it after its last use of the pool: a thread that stops or
+        destroys the pool (stop(), stopWait(), the destructor) waits for it and releases \a task_cancel_cb itself,
+        which the manager hands over to it, so that the release, which can run Qore code of the callback's Program
+        (the destructors of the objects that it holds), runs in that thread, which the end of a Program (its own
+        thread, which destroys the Program's global variables) or the code that stops the pool keeps running, and
+        never in the manager thread after the Program was closed to other threads (qore#7784)
+    */
+    struct FinishState {
+        std::mutex mx;
+        std::condition_variable cv;
+        //! true once the manager thread has run the cancellations
+        bool finished = false;
+        //! the number of threads waiting for \a finished
+        int waiters = 0;
+        //! the pool's task cancel callback, which the manager hands over to a waiting thread to release
+        ResolvedCallReferenceNode* cb = nullptr;
+
+        DLLLOCAL ~FinishState() {
+            // a waiting thread takes it
+            assert(!cb);
+        }
+    };
+    std::shared_ptr<FinishState> finish_state = std::make_shared<FinishState>();
+
+    //! The pool whose manager thread is the current thread, or nullptr
+    DLLLOCAL static thread_local const ThreadPool* current_manager;
+
+    //! Waits for the pool to stop, and unless called by the manager thread (a cancel callback), for the end of its
+    //! work, and releases the pool's task cancel callback if the manager handed it over; \a sl holds \a m, which is
+    //! released while waiting
+    /** @param xsink for the exceptions of the release of the callback; nullptr to report them
+    */
+    DLLLOCAL void waitStopped(SafeLocker& sl, ExceptionSink* xsink) {
+        // a cancel callback that stops the pool, in the manager thread, does not wait for that thread
+        std::shared_ptr<FinishState> fs;
+        if (current_manager != this) {
+            fs = finish_state;
+            // registered before the pool can stop, so that the manager hands the callback over to this thread
+            std::lock_guard<std::mutex> lg(fs->mx);
+            ++fs->waiters;
+        }
+        while (!stopped) {
+            stopCond.wait(m);
+        }
+        if (!fs) {
+            return;
+        }
+        sl.unlock();
+        ResolvedCallReferenceNode* cb;
+        {
+            std::unique_lock<std::mutex> l(fs->mx);
+            while (!fs->finished) {
+                fs->cv.wait(l);
+            }
+            --fs->waiters;
+            cb = fs->cb;
+            fs->cb = nullptr;
+        }
+        if (cb) {
+            if (xsink) {
+                cb->deref(xsink);
+            } else {
+                ExceptionSink release_xsink;
+                cb->deref(&release_xsink);
+                release_xsink.handleExceptions();
+            }
+        }
+        sl.lock();
+    }
+
     int max,        // maximum number of threads in pool (if <= 0 then unlimited)
         minidle,     // minimum number of idle threads
         maxidle,     // maximum number of idle threads
@@ -580,9 +660,12 @@ public:
     //! Creates the pool
     /** @param n_sbx the sandbox manager of the Program that creates the pool, which the pool takes over the reference
         of, or nullptr if the Program has none; the workers of the pool count against its thread limit
+        @param n_owner_pgm_id the ID of the Program that creates the pool, the only one that can set its task cancel
+        callback (setTaskCancelCallback())
     */
     DLLLOCAL ThreadPool(ExceptionSink* xsink, int n_max = 0, int n_minidle = 0, int m_maxidle = 0,
-        int n_release_ms = QTP_DEFAULT_RELEASE_MS, QoreSandboxManager* n_sbx = nullptr);
+        int n_release_ms = QTP_DEFAULT_RELEASE_MS, QoreSandboxManager* n_sbx = nullptr,
+        qore_program_id_t n_owner_pgm_id = 0);
 
     DLLLOCAL ~ThreadPool() {
         if (!stopped) {
@@ -602,14 +685,24 @@ public:
 
     //! Sets the callback called for every task that the pool cancels, replacing any; see QC_ThreadPool.qpp
     /** @param cb the callback, whose reference the pool takes over (also on error), or nullptr to clear it
+        @param caller_pgm_id the ID of the Program of the calling code, which must be the one that created the pool
         @param xsink for the exception raised and for the release of the callback that was replaced
 
-        @return 0 for OK, -1 if the pool has stopped (an exception is raised)
+        @return 0 for OK, -1 if the caller is not the Program that created the pool or if the pool has stopped (an
+        exception is raised)
     */
-    DLLLOCAL int setTaskCancelCallback(ResolvedCallReferenceNode* cb, ExceptionSink* xsink) {
+    DLLLOCAL int setTaskCancelCallback(ResolvedCallReferenceNode* cb, qore_program_id_t caller_pgm_id,
+            ExceptionSink* xsink) {
         // the new callback, until the pool takes it, then the one that it replaces; released without the lock, as its
         // release can run destructors
         ReferenceHolder<ResolvedCallReferenceNode> holder(cb, xsink);
+        // the callback gets the callables of every submitter's tasks: only the pool's owner sets it, not code that
+        // the pool is lent to
+        if (caller_pgm_id != owner_pgm_id) {
+            xsink->raiseException("PERMISSION-DENIED", "ThreadPool::setTaskCancelCallback() can only be called by "
+                "code of the Program that created the ThreadPool");
+            return -1;
+        }
         ResolvedCallReferenceNode* old;
         {
             AutoLocker al(m);
@@ -666,7 +759,9 @@ public:
     //! stops the pool from a worker of its own without waiting for its workers (qore#6253)
     /** Called by the destructor of the pool's object when a task of the pool releases the last reference to it: the
         manager thread, which stops the workers, takes a reference to the pool, which it releases at the end of
-        worker(), as it uses the pool until then
+        worker(), as it uses the pool until then.  No thread waits for the manager's work then, so the cancellations
+        and the release of the task cancel callback are counted in \a thread_counter from here, while the calling
+        task still counts, until the manager has done them (qore#7784)
     */
     DLLLOCAL void stopFromOwnWorker() {
         AutoLocker al(m);
@@ -674,6 +769,10 @@ public:
         assert(!stopped);
         ref();
         manager_ref = true;
+        if (!cancel_count) {
+            thread_counter.inc();
+            cancel_count = true;
+        }
         if (!stopflag) {
             detach = true;
             shutdown = true;
@@ -690,9 +789,10 @@ public:
         cond.signal();
     }
 
-    // does not return until the thread pool has been stopped
-    DLLLOCAL void stop() {
-        AutoLocker al(m);
+    //! does not return until the thread pool has been stopped, and, unless called by a cancel callback of the pool,
+    //! until its queued tasks have been canceled and its task cancel callback released (see waitStopped())
+    DLLLOCAL void stop(ExceptionSink* xsink = nullptr) {
+        SafeLocker sl(m);
         if (!stopflag) {
             detach = true;
             shutdown = true;
@@ -700,13 +800,11 @@ public:
             cond.signal();
         }
 
-        while (!stopped) {
-            stopCond.wait(m);
-        }
+        waitStopped(sl, xsink);
     }
 
     DLLLOCAL int stopWait(ExceptionSink* xsink) {
-        AutoLocker al(m);
+        SafeLocker sl(m);
         if (detach && !stopped) {
             xsink->raiseException("THREADPOOL-ERROR", "cannot call ThreadPool::stopWait() after ThreadPool::stop() " \
                 "has been called since worker threads have been detached and can no longer be traced");
@@ -718,10 +816,7 @@ public:
             cond.signal();
         }
 
-        while (!stopped) {
-            stopCond.wait(m);
-        }
-
+        waitStopped(sl, xsink);
         return 0;
     }
 
