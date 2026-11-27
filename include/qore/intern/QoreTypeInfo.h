@@ -235,14 +235,22 @@ public:
     //! returns true if \a ti is a union with an enum type that accepts the enum value \a n (qore#6277, qore#6407)
     DLLLOCAL static bool unionHasEnumTypeFor(const QoreTypeInfo* ti, const QoreValue& n);
 
-    DLLLOCAL bool acceptsRuntimeValueWithoutFilter(const QoreValue& n) const {
+    //! inlined explicitly: the fast path of the parameters of every call (see acceptInputParam())
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool acceptsRuntimeValueWithoutFilter(const QoreValue& n) const {
         if (n.isEnum()) {
             return false;
         }
 
         qore_type_t t = n.getType();
-        if (t == NT_OBJECT) {
-            return false;
+        // an object is always checked; so is a list or hash freed under a weak reference, which a type takes as no
+        // value (qore#7760); one comparison for a scalar value, as for the object test alone
+        if (mayBeDeadType(t)) {
+            if (t == NT_OBJECT) {
+                return false;
+            }
+            if (t <= NT_HASH && isDeadValue(n, t)) {
+                return false;
+            }
         }
 
         for (const QoreAcceptSpec& as : accept_vec) {
@@ -253,6 +261,28 @@ public:
         }
         return false;
     }
+
+    //! Returns false if a value of base type \a t cannot be a value that a type takes as no value (see isDeadValue())
+    /** true for every type from NT_LIST on, so that a scalar value costs one comparison: only an object, a list and a
+        hash can be such a value
+    */
+    DLLLOCAL static constexpr bool mayBeDeadType(qore_type_t t) {
+        static_assert(NT_HASH == NT_LIST + 1 && NT_OBJECT == NT_LIST + 2);
+        return t >= NT_LIST;
+    }
+
+    //! Returns true if \a n is a value that a type takes as no value (qore#7760)
+    /** A deleted object, held by a strong or a weak reference, and a list or hash freed under a weak reference (the
+        empty stand-in read through it, or a copy of one: see qore_list_private::getFreedStandIn()) are no value for a
+        type: a type that accepts no value takes them as no value, and converts them as it converts no value (an
+        optional soft list type gives an empty list, as the soft list type does); any other type raises a type error.
+        A class type, though, takes a deleted object of its class as an object of its class (issue #6159; see
+        qore#7779).
+    */
+    DLLLOCAL static bool isDeadValue(const QoreValue& n);
+
+    //! Returns true if \a n, whose base type is \a t, is a value that a type takes as no value (see isDeadValue())
+    DLLLOCAL static bool isDeadValue(const QoreValue& n, qore_type_t t);
 
     //! Returns true if this is a typed callable type (code<...> or *code<...>; see QoreComplexCodeTypeInfo)
     /** A flag that the constructor of QoreComplexCodeTypeInfo sets, so that the type comparisons can ask it on every
@@ -1234,6 +1264,15 @@ public:
         return hasType(second);
     }
 
+    //! Returns true if the value can be stored as it is in a slot of type \a ti without the slot's type check: its type
+    //! is a subset of \a ti, and it is not a value that a type takes as no value (see isDeadValue())
+    /** a deleted object, or a list or hash freed under a weak reference, has the type of its class or container, but
+        is no value for the slot's type, which checks it (qore#7760)
+    */
+    DLLLOCAL static bool storesValueUnchecked(const QoreTypeInfo* ti, const QoreValue& n) {
+        return superSetOf(ti, n.getTypeInfo()) && !(n.isPointer() && isDeadValue(n));
+    }
+
     // returns true if first's output is a superset of second's output with a strict interpretation that the order of return declarations must also be the same
     DLLLOCAL static bool outputSuperSetOf(const QoreTypeInfo* first, const QoreTypeInfo* second) {
         if (!hasType(first))
@@ -1455,6 +1494,14 @@ public:
     DLLLOCAL void acceptInputIntern(ExceptionSink* xsink, const char* arg_type, bool obj, int param_num,
             const char* param_name, QoreValue& n, LexicalSemanticPolicy policy, LValueHelper* lvhelper = nullptr,
             q_lvalue_vts_e vts = QLVTS_None) const;
+
+    //! accepts a value that the type takes as no value (see isDeadValue()): a deleted object as it is for a class type
+    //! of its class, otherwise as no value, which is then accepted as any other value, or with a type error if the
+    //! type does not accept no value
+    template <typename FilterPolicy>
+    DLLLOCAL __attribute__((noinline, cold)) void acceptDeadValue(ExceptionSink* xsink, const char* arg_type,
+            bool obj, int param_num, const char* param_name, QoreValue& n, LValueHelper* lvhelper,
+            FilterPolicy policy) const;
 
     template <typename FilterPolicy>
     DLLLOCAL void acceptInputInternImpl(ExceptionSink* xsink, const char* arg_type, bool obj, int param_num,

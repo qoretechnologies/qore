@@ -3,11 +3,12 @@
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
-# a value made from a list or hash freed under a weak reference with another type (a cast, or the value given to a
-# variable, parameter, member, list element or return value of another type) and a new expression made from it are new
-# containers, which can be changed; a value that stays the same container (a cast to the identical type or to its
-# or-nothing type, auto, hash<auto>, list<auto>, *list<int> for a list<int>) keeps the freed state and cannot be
-# changed, in every mode (qore#7199); see ../weak-reference-freed-conversions.qtest
+# a value made from a list or hash freed under a weak reference by a cast to another type and a new expression made
+# from it are new containers, which can be changed, while a cast to the identical type or to its or-nothing type and
+# auto keep the freed state, which cannot be changed (qore#7199); a type that checks the freed container at run time
+# (a variable, parameter, member, list element or return value) takes it as no value: a type that accepts no value
+# gives no value (*list<int>) or converts it as no value (softlist<softint>: an empty list), and any other type
+# refuses it (qore#7760); in every mode; see ../weak-reference-freed-conversions.qtest
 
 %modern
 %allow-weak-references
@@ -22,7 +23,22 @@ hashdecl HD2 {
     int b = 3;
 }
 
-sub try_hash(string label, hash<auto> h) {
+# the value is given as auto, which keeps a freed hash or list as it is: a freed container is no value for a type
+# that checks it at run time (qore#7760), so a parameter of type hash<auto> or list<auto> would refuse it
+#! runs a conversion and the check of its result; prints the error raised by the conversion
+sub conv(string label, code c) {
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s\n", label, ex.err);
+    }
+}
+
+sub try_hash(string label, auto h) {
+    if (!exists h) {
+        printf("%s: no value\n", label);
+        return;
+    }
     try {
         h.a = 5;
         printf("%s: changed %y type %s\n", label, h, h.fullType());
@@ -31,7 +47,11 @@ sub try_hash(string label, hash<auto> h) {
     }
 }
 
-sub try_list(string label, list<auto> l) {
+sub try_list(string label, auto l) {
+    if (!exists l) {
+        printf("%s: no value\n", label);
+        return;
+    }
     try {
         l += 9;
         printf("%s: changed %y type %s\n", label, l, l.fullType());
@@ -136,52 +156,48 @@ sub test(string kind) {
     try_hash("new hash<HD>", new hash<HD>(wd));
 
     # variables of another type
-    hash h1 = wh;
-    try_hash("hash var", h1);
-    hash<string, softint> h2 = wh;
-    try_hash("hash<string, softint> var", h2);
-    list l1 = wl;
-    try_list("list var", l1);
-    list<softint> l2 = wl;
-    try_list("list<softint> var", l2);
-    softlist<softint> l3 = wl;
-    try_list("softlist<softint> var", l3);
+    conv("hash var", sub () { hash h1 = wh; try_hash("hash var", h1); });
+    conv("hash<string, softint> var", sub () {
+        hash<string, softint> h2 = wh;
+        try_hash("hash<string, softint> var", h2);
+    });
+    conv("list var", sub () { list l1 = wl; try_list("list var", l1); });
+    conv("list<softint> var", sub () { list<softint> l2 = wl; try_list("list<softint> var", l2); });
+    conv("softlist<softint> var", sub () { softlist<softint> l3 = wl; try_list("softlist<softint> var", l3); });
     # variables that hold the same container
-    hash<auto> h3 = wh;
-    try_hash("hash<auto> var", h3);
-    auto h4 = wh;
-    try_hash("auto var (hash)", h4);
-    list<auto> l4 = wl;
-    try_list("list<auto> var", l4);
-    *list<int> l5 = wl;
-    try_list("*list<int> var", l5);
-    hash<string, softint> h5 = wph;
-    try_hash("hash<string, softint> var of plain hash", h5);
-    list<softint> l6 = wpl;
-    try_list("list<softint> var of plain list", l6);
+    conv("hash<auto> var", sub () { hash<auto> h3 = wh; try_hash("hash<auto> var", h3); });
+    conv("auto var (hash)", sub () { auto h4 = wh; try_hash("auto var (hash)", h4); });
+    conv("list<auto> var", sub () { list<auto> l4 = wl; try_list("list<auto> var", l4); });
+    conv("*list<int> var", sub () { *list<int> l5 = wl; try_list("*list<int> var", l5); });
+    conv("hash<string, softint> var of plain hash", sub () {
+        hash<string, softint> h5 = wph;
+        try_hash("hash<string, softint> var of plain hash", h5);
+    });
+    conv("list<softint> var of plain list", sub () {
+        list<softint> l6 = wpl;
+        try_list("list<softint> var of plain list", l6);
+    });
 
     # return values, members and elements of another type
-    try_hash("return hash", ret_plain_hash(wh));
-    try_list("return list<softint>", ret_soft_list(wl));
-    try_list("return list<auto>", ret_auto_list(wl));
-    Holder o();
-    o.hm = wh;
-    try_hash("member hash", o.hm);
-    o.ham = wh;
-    try_hash("member hash<auto>", o.ham);
-    o.lm = wl;
-    try_list("member list<softint>", o.lm);
-    list<list<softint>> ll = ();
-    ll[0] = wl;
-    try_list("element list<softint>", ll[0]);
+    conv("return hash", sub () { try_hash("return hash", ret_plain_hash(wh)); });
+    conv("return list<softint>", sub () { try_list("return list<softint>", ret_soft_list(wl)); });
+    conv("return list<auto>", sub () { try_list("return list<auto>", ret_auto_list(wl)); });
+    conv("member hash", sub () { Holder o(); o.hm = wh; try_hash("member hash", o.hm); });
+    conv("member hash<auto>", sub () { Holder o(); o.ham = wh; try_hash("member hash<auto>", o.ham); });
+    conv("member list<softint>", sub () { Holder o(); o.lm = wl; try_list("member list<softint>", o.lm); });
+    conv("element list<softint>", sub () {
+        list<list<softint>> ll = ();
+        ll[0] = wl;
+        try_list("element list<softint>", ll[0]);
+    });
 
     # parameters
-    param_plain_hash(wh);
-    param_soft_hash(wh);
-    param_auto_hash(wh);
-    param_plain_list(wl);
-    param_soft_list(wl);
-    param_auto_list(wl);
+    conv("param hash", sub () { param_plain_hash(wh); });
+    conv("param hash<string, softint>", sub () { param_soft_hash(wh); });
+    conv("param hash<auto>", sub () { param_auto_hash(wh); });
+    conv("param list", sub () { param_plain_list(wl); });
+    conv("param list<softint>", sub () { param_soft_list(wl); });
+    conv("param list<auto>", sub () { param_auto_list(wl); });
 
     # the container of the weak reference itself
     try {

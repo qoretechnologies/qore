@@ -9781,7 +9781,8 @@ bool QoreIRToLLVM::buildAotFastEntryArgs(const QoreIRInstruction* inst,
         bool needs_boxed = !lazy_boxing
             || getFastEntryParamKind(callee_info, static_cast<unsigned>(i))
                 == BatchCalleeParamKind::Boxed
-            || fastEntryArgumentNeedsNothingGuard(callee_info, static_cast<unsigned>(i), value_id);
+            || fastEntryArgumentNeedsNothingGuard(callee_info, static_cast<unsigned>(i), value_id)
+            || fastEntryArgumentNeedsLiveGuard(value_id);
         boxed_args.push_back(needs_boxed ? boxValue(raw, value_id) : nullptr);
     }
 
@@ -11056,7 +11057,8 @@ bool QoreIRToLLVM::fastEntryNativeArgsNeedNothingGuard(const BatchCalleeInfo& in
                     "AOT fast-entry native argument guard analysis")) {
             return true;
         }
-        if (fastEntryArgumentNeedsNothingGuard(info, i, raw_arg_ids[i])) {
+        if (fastEntryArgumentNeedsNothingGuard(info, i, raw_arg_ids[i])
+                || fastEntryArgumentNeedsLiveGuard(raw_arg_ids[i])) {
             return true;
         }
     }
@@ -11080,6 +11082,48 @@ bool QoreIRToLLVM::fastEntryArgumentNeedsNothingGuard(const BatchCalleeInfo& cal
         return false;
     }
     return !fastEntryArgumentKnownNotNothing(value_id);
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::fastEntryArgumentNeedsLiveGuard(uint32_t value_id) const {
+    if (!current_ir_func) {
+        return true;
+    }
+    // only a list or a hash can be freed under a weak reference
+    const QoreIRValueFacts* facts = current_ir_func->getValueFacts(QoreIRValue(value_id));
+    const QoreTypeInfo* ti = facts ? facts->type_info : nullptr;
+    if (ti && QoreTypeInfo::hasType(ti) && QoreTypeInfo::parseReturns(ti, NT_LIST) == QTI_NOT_EQUAL
+            && QoreTypeInfo::parseReturns(ti, NT_HASH) == QTI_NOT_EQUAL) {
+        return false;
+    }
+    auto it = value_definitions.find(value_id);
+    if (it == value_definitions.end() || !it->second) {
+        return true;
+    }
+    const QoreIRInstruction* def = it->second;
+    switch (def->opcode) {
+        // a value that the function makes
+        case QoreIROpcode::MakeList:
+        case QoreIROpcode::MakeHash:
+        // the result of a call, whose return type is checked
+        case QoreIROpcode::Call:
+        case QoreIROpcode::CallDirect:
+        case QoreIROpcode::CallIndirect:
+        case QoreIROpcode::CallMethod:
+        case QoreIROpcode::CallMethodDirect:
+        case QoreIROpcode::CallStatic:
+        case QoreIROpcode::CallStaticDirect:
+        case QoreIROpcode::CallClosureDirect:
+            return false;
+        // the read of a local that is never assigned with :=, here or in a closure
+        case QoreIROpcode::LoadLocal:
+        case QoreIROpcode::LoadClosure: {
+            const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(def)->local;
+            return !local || local->isWeakAssigned() || weak_assigned_locals.count(local);
+        }
+        default:
+            return true;
+    }
 }
 
 bool QoreIRToLLVM::fastEntryArgumentKnownNotNothing(uint32_t value_id) const {
@@ -13934,6 +13978,26 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             llvm::Value* not_nothing = builder->CreateICmpNE(
                     boxed_args[i], llvm::ConstantInt::get(i64_type, VAL_NOTHING));
             can_use_fast_entry = builder->CreateAnd(can_use_fast_entry, not_nothing);
+        }
+        // a list or hash freed under a weak reference is no value for the parameter (qore#7760): the generic call
+        // raises the parameter's error
+        if (i < raw_arg_ids.size() && fastEntryArgumentNeedsLiveGuard(raw_arg_ids[i])) {
+            assert(boxed_args[i]);
+            auto live = module.getOrInsertFunction("qore_rt_value_is_live",
+                llvm::FunctionType::get(i32_type, {i64_type}, false));
+            if (auto* live_fn = llvm::dyn_cast<llvm::Function>(live.getCallee())) {
+                // it only reads the value
+                live_fn->addFnAttr(llvm::Attribute::NoUnwind);
+                live_fn->addFnAttr(llvm::Attribute::WillReturn);
+                live_fn->setMemoryEffects(llvm::MemoryEffects::readOnly());
+            }
+            llvm::Value* ok = builder->CreateCall(live, {boxed_args[i]});
+            can_use_fast_entry = builder->CreateAnd(can_use_fast_entry,
+                builder->CreateICmpNE(ok, llvm::ConstantInt::get(i32_type, 0)));
+            if (aot_mode && current_ir_func && QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
+                fprintf(stderr, "AOT: native fast-entry argument %u has a live-container guard for SSA value %u in "
+                    "'%s'\n", i, raw_arg_ids[i], current_ir_func->getDisplayName().c_str());
+            }
         }
     }
     if (date_kind_guards && !date_kind_guards->empty()) {
@@ -27115,7 +27179,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         || getFastEntryParamKind(*selective_summary_callee,
                             static_cast<unsigned>(i)) == BatchCalleeParamKind::Boxed
                         || fastEntryArgumentNeedsNothingGuard(*selective_summary_callee,
-                            static_cast<unsigned>(i), raw_arg_ids[i]);
+                            static_cast<unsigned>(i), raw_arg_ids[i])
+                        || fastEntryArgumentNeedsLiveGuard(raw_arg_ids[i]);
                     boxed_args.push_back(needs_boxed
                         ? boxValue(raw_args[i], raw_arg_ids[i]) : nullptr);
                 }

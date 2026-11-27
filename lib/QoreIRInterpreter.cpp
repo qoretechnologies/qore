@@ -15626,7 +15626,7 @@ load_local_done:
                             // an untyped element (list, softlist, list<any>) strips the complex type of a container,
                             // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
                             if (QoreTypeInfo::hasType(vti)) {
-                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+                                if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
                                     QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
                                 }
                             } else if (entry.isPointer()) {
@@ -15695,7 +15695,7 @@ load_local_done:
                             // an untyped element (list, softlist, list<any>) strips the complex type of a container,
                             // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
                             if (QoreTypeInfo::hasType(vti)) {
-                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+                                if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
                                     QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
                                 }
                             } else if (entry.isPointer()) {

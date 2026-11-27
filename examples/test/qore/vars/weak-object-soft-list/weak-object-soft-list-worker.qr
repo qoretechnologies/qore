@@ -3,9 +3,13 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # converts references to deleted objects to soft list types; run by weak-object-soft-list.qtest
 
-/** An object that has been deleted, held by a weak or a strong reference, reads as no value, so a soft list type
-    converts it as it converts no value: softlist and softlist<T> give an empty list (qore#7759).  Each check prints
-    "name=result", where the result is the full type and size of the list stored, or the error raised.
+/** An object that has been deleted, held by a weak or a strong reference, is no value for a type: a type that accepts
+    no value takes it as no value and converts it as it converts no value (softlist, softlist<T>, *softlist and
+    *softlist<T> give an empty list, another optional type gives no value), and any other type refuses it, also for a
+    parameter of a function whose variant is selected at run time, as for a closure (qore#7759, qore#7760); a class type
+    takes it as an object of its class (issue #6159; see qore#7779). A list or hash freed under a weak reference follows
+    the same rule. Each check prints "name=result", where the result is the full type (and the size of a list) of the
+    value stored, "deleted-object" for a deleted object, or the error raised.
 */
 
 %allow-weak-references
@@ -28,6 +32,10 @@ class SoftListMember {
 }
 
 string sub desc(auto v) {
+    # a pseudo-method of a deleted object raises OBJECT-ALREADY-DELETED
+    if (type(v) == Type::Object && !boolean(v)) {
+        return "deleted-object";
+    }
     if (v.typeCode() != NT_LIST) {
         return v.fullType();
     }
@@ -72,8 +80,135 @@ softlist<int> sub return_softlist_int(any v) {
     return v;
 }
 
+string sub f_softlist_auto(softlist<auto> l) { return desc(l); }
+string sub f_optsoftlist_auto(*softlist<auto> l) { return desc(l); }
+string sub f_softlist_object(softlist<object> l) { return desc(l); }
+string sub f_optsoftlist(*softlist l) { return desc(l); }
+string sub f_optlist(*list l) { return desc(l); }
+string sub f_optint(*int l) { return desc(l); }
+string sub f_opthash(*hash l) { return desc(l); }
+string sub f_optobject(*object l) { return desc(l); }
+string sub f_optsoftint(*softint l) { return desc(l); }
+string sub f_optobj(*Obj l) { return desc(l); }
+string sub f_list_auto(list<auto> l) { return desc(l); }
+string sub f_object(object l) { return desc(l); }
+string sub f_obj(Obj l) { return desc(l); }
+string sub f_int(int l) { return desc(l); }
+string sub f_list(list l) { return desc(l); }
+string sub f_hash(hash l) { return desc(l); }
+
+#! the types checked as a variable, a parameter of a function whose variant is selected at run time and a parameter of
+#! a closure, which give the same result (qore#7760)
+const TypeChecks = {
+    "softlist-auto": {
+        "var": string sub (auto v) { softlist<auto> x = (0,); x = v; return desc(x); },
+        "func": \f_softlist_auto(),
+        "closure": string sub (softlist<auto> l) { return desc(l); },
+    },
+    "optsoftlist-auto": {
+        "var": string sub (auto v) { *softlist<auto> x = (0,); x = v; return desc(x); },
+        "func": \f_optsoftlist_auto(),
+        "closure": string sub (*softlist<auto> l) { return desc(l); },
+    },
+    "softlist-object": {
+        "var": string sub (auto v) { softlist<object> x = (); x = v; return desc(x); },
+        "func": \f_softlist_object(),
+        "closure": string sub (softlist<object> l) { return desc(l); },
+    },
+    "softlist-int": {
+        "var": string sub (auto v) { softlist<int> x = (0,); x = v; return desc(x); },
+        "func": \param_softlist_int(),
+        "closure": string sub (softlist<int> l) { return desc(l); },
+    },
+    "optsoftlist": {
+        "var": string sub (auto v) { *softlist x = (0,); x = v; return desc(x); },
+        "func": \f_optsoftlist(),
+        "closure": string sub (*softlist l) { return desc(l); },
+    },
+    "optlist": {
+        "var": string sub (auto v) { *list x = (0,); x = v; return desc(x); },
+        "func": \f_optlist(),
+        "closure": string sub (*list l) { return desc(l); },
+    },
+    "optint": {
+        "var": string sub (auto v) { *int x = 1; x = v; return desc(x); },
+        "func": \f_optint(),
+        "closure": string sub (*int l) { return desc(l); },
+    },
+    "opthash": {
+        "var": string sub (auto v) { *hash x = {}; x = v; return desc(x); },
+        "func": \f_opthash(),
+        "closure": string sub (*hash l) { return desc(l); },
+    },
+    "optobject": {
+        "var": string sub (auto v) { *object x = new Obj(); x = v; return desc(x); },
+        "func": \f_optobject(),
+        "closure": string sub (*object l) { return desc(l); },
+    },
+    "optsoftint": {
+        "var": string sub (auto v) { *softint x = 1; x = v; return desc(x); },
+        "func": \f_optsoftint(),
+        "closure": string sub (*softint l) { return desc(l); },
+    },
+    "optobj": {
+        "var": string sub (auto v) { *Obj x = new Obj(); x = v; return desc(x); },
+        "func": \f_optobj(),
+        "closure": string sub (*Obj l) { return desc(l); },
+    },
+    "list-auto": {
+        "var": string sub (auto v) { list<auto> x = (); x = v; return desc(x); },
+        "func": \f_list_auto(),
+        "closure": string sub (list<auto> l) { return desc(l); },
+    },
+    "object": {
+        "var": string sub (auto v) { object x = new Obj(); x = v; return desc(x); },
+        "func": \f_object(),
+        "closure": string sub (object l) { return desc(l); },
+    },
+    "obj": {
+        "var": string sub (auto v) { Obj x(); x = v; return desc(x); },
+        "func": \f_obj(),
+        "closure": string sub (Obj l) { return desc(l); },
+    },
+    "int": {
+        "var": string sub (auto v) { int x = 1; x = v; return desc(x); },
+        "func": \f_int(),
+        "closure": string sub (int l) { return desc(l); },
+    },
+    "list-type": {
+        "var": string sub (auto v) { list x = (0,); x = v; return desc(x); },
+        "func": \f_list(),
+        "closure": string sub (list l) { return desc(l); },
+    },
+    "hash": {
+        "var": string sub (auto v) { hash x = {}; x = v; return desc(x); },
+        "func": \f_hash(),
+        "closure": string sub (hash l) { return desc(l); },
+    },
+};
+
+#! checks each type of TypeChecks with the value; the name of each check starts with the prefix
+/** the value is given as auto, which keeps a list or hash freed under a weak reference as it is (a parameter of type
+    any would give a copy of it without its type, which is a new list or hash; see the weak assignment operator)
+*/
+sub type_checks(string pfx, auto v) {
+    foreach hash<auto> i in (TypeChecks.pairIterator()) {
+        foreach string kind in (("var", "func", "closure")) {
+            code c = i.value{kind};
+            check(sprintf("%s%s-%s", pfx, kind, i.key), string sub () { return c(v); });
+        }
+    }
+    check(pfx + "list-optint-element", string sub () { list<*int> l = (v,); return desc(l) + "/" + desc(l[0]); });
+    check(pfx + "hash-optint-value", string sub () {
+        hash<string, *int> h = {"a": v};
+        return desc(h) + "/" + desc(h.a);
+    });
+    check(pfx + "auto", string sub () { auto x = 1; x = v; return desc(x); });
+}
+
 #! the checks with the reference in a parameter of type any; the name of each check starts with the prefix
 sub checks(string pfx, any v) {
+    type_checks(pfx, v);
     {
         softlist x = (0,);
         x = v;
@@ -162,4 +297,143 @@ sub checks(string pfx, any v) {
         x = so;
         printf("strong-top-level-softlist-int=%s\n", desc(x));
     }
+}
+
+class ClassParamMethod {
+    string m(Obj o) {
+        return desc(o);
+    }
+}
+
+# a deleted object in a variable of its class: the declared type is not the value's state, so every type that is not a
+# class type checks the value at run time
+{
+    Obj o();
+    Obj typed = o;
+    delete o;
+    check("typed-optobject-var", string sub () { *object x = typed; return desc(x); });
+    check("typed-optobject-param", string sub () { return f_optobject(typed); });
+    check("typed-object-var", string sub () { object x = new Obj(); x = typed; return desc(x); });
+    check("typed-object-param", string sub () { return f_object(typed); });
+    check("typed-class-var", string sub () { Obj x = typed; return desc(x); });
+    check("typed-class-param", string sub () { return f_obj(typed); });
+    check("typed-optclass-var", string sub () { *Obj x = new Obj(); x = typed; return desc(x); });
+    check("typed-optclass-param", string sub () { return f_optobj(typed); });
+    check("typed-class-closure", string sub () {
+        code c = string sub (Obj l) { return desc(l); };
+        return c(typed);
+    });
+    check("typed-class-method", string sub () { ClassParamMethod m(); return m.m(typed); });
+    check("typed-optsoftlist-class-var", string sub () { *softlist<Obj> x = (); x = typed; return desc(x); });
+    # a list element assigned is checked
+    check("typed-list-element", string sub () { list<Obj> l = (); l[0] = typed; return desc(l[0]); });
+    check("typed-hash-value", string sub () { hash<string, Obj> h = {"a": typed}; return desc(h.a); });
+    # the elements of a list made with the element type of the deleted object's class are not checked one by one:
+    # the list has the element type, which the target accepts (the gap of qore#7760, pinned here)
+    check("gap-list-literal", string sub () { list<Obj> l = (typed,); return desc(l[0]); });
+    check("gap-push", string sub () { list<Obj> l = (); push l, typed; return desc(l[0]); });
+    check("gap-plus-equals", string sub () { list<Obj> l = (); l += typed; return desc(l[0]); });
+    check("gap-map", string sub () { list<Obj> l = map $1, (typed,); return desc(l[0]); });
+}
+
+string sub f_list_int(list<int> l) { return desc(l); }
+string sub f_hash_si(hash<string, int> h) { return desc(h); }
+
+#! a list or hash freed under a weak reference that a variable of its type holds, given to a parameter of its type: the
+#! type of the argument is the parameter's, so a compiled call checks the value itself (qore#7760); a list that the
+#! function makes needs no check
+sub typed_param_checks(string pfx) {
+    list<int> wl;
+    hash<string, int> wh;
+    {
+        list<int> l = (1, 2);
+        hash<string, int> h = {"a": 1};
+        wl := l;
+        wh := h;
+    }
+    check(pfx + "freed-list-typed-param", string sub () { return f_list_int(wl); });
+    check(pfx + "freed-hash-typed-param", string sub () { return f_hash_si(wh); });
+    list<int> fresh = (1, 2);
+    check(pfx + "live-list-typed-param", string sub () { return f_list_int(fresh); });
+    # direct calls, not through a closure
+    string r;
+    try { r = f_list_int(wl); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%sfreed-list-typed-param-direct=%s\n", pfx, r);
+    try { r = f_hash_si(wh); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%sfreed-hash-typed-param-direct=%s\n", pfx, r);
+    printf("%slive-list-typed-param-direct=%s\n", pfx, f_list_int(fresh));
+}
+typed_param_checks("fn-");
+
+# the same at the top level, which the JIT compiles natively
+{
+    list<int> wl;
+    hash<string, int> wh;
+    {
+        list<int> l = (1, 2);
+        hash<string, int> h = {"a": 1};
+        wl := l;
+        wh := h;
+    }
+    string r;
+    try { r = f_list_int(wl); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("top-freed-list-typed-param-direct=%s\n", r);
+    try { r = f_hash_si(wh); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("top-freed-hash-typed-param-direct=%s\n", r);
+    list<int> fresh = (1, 2);
+    printf("top-live-list-typed-param-direct=%s\n", f_list_int(fresh));
+}
+
+class ListAutoMethod {
+    string m(list<auto> l) {
+        return desc(l);
+    }
+}
+
+# a list freed under a weak reference
+{
+    auto wl;
+    {
+        list<auto> l = (1, 2);
+        wl := l;
+    }
+    type_checks("freed-list-", wl);
+    check("freed-list-softlist", string sub () { softlist x = (0,); x = wl; return desc(x); });
+    # a method with a single list<auto> parameter, which native code binds directly
+    check("freed-list-method-list-auto", string sub () { ListAutoMethod o(); return o.m(wl); });
+    # the same with a typed variable that holds the weak reference, whose variant is selected at parse time
+    check("freed-list-method-list-auto-typed", string sub () {
+        list<int> tw;
+        {
+            list<int> l = (1,);
+            tw := l;
+        }
+        ListAutoMethod o();
+        return o.m(tw);
+    });
+    # a copy without its type (any) is a new list, which every list type accepts
+    check("freed-list-any-copy", string sub () { any a = wl; list<int> x = a; return desc(x); });
+    # a typed variable that holds the weak reference is checked at run time as well
+    check("freed-list-typed-weak", string sub () {
+        list<int> tw;
+        {
+            list<int> l = (1,);
+            tw := l;
+        }
+        list<int> x = (2,);
+        x = tw;
+        return desc(x);
+    });
+}
+
+# a hash freed under a weak reference
+{
+    auto wh;
+    {
+        hash<auto> h = {"a": 1};
+        wh := h;
+    }
+    type_checks("freed-hash-", wh);
+    check("freed-hash-softlist", string sub () { softlist x = (0,); x = wh; return desc(x); });
+    check("freed-hash-any-copy", string sub () { any a = wh; hash<auto> x = a; return desc(x); });
 }

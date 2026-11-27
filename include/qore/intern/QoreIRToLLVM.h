@@ -1843,6 +1843,15 @@ private:
     */
     bool fastEntryArgumentNeedsNothingGuard(const BatchCalleeInfo& callee_info, unsigned index,
             uint32_t value_id) const;
+    //! true if the argument of a fast entry is checked before the call for a list or hash freed under a weak
+    //! reference, which is no value for the parameter's type (qore#7760)
+    /** The type of the argument, which the parameter accepts unchecked, does not describe that state: only a value
+        that can be read through a weak reference is checked (a value that the function makes, the result of a call,
+        whose return type is checked, and the read of a local that is never assigned with := are not), so the other
+        calls pay nothing; buildAotFastEntryArgs() boxes such an argument and emitAotBatchFastEntryOrFallback() checks
+        it, and the generic call of a failed check raises the parameter's error
+    */
+    bool fastEntryArgumentNeedsLiveGuard(uint32_t value_id) const;
     BatchCalleeParamKind getFastEntryArgKind(const void* key) const;
     llvm::Value* getFastEntryCallArgument(const BatchCalleeInfo& info,
             unsigned index, const std::vector<llvm::Value*>& raw_args,

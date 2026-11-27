@@ -14,14 +14,16 @@
 
 %exec-class WeakObjectSoftListTest
 
-#! Tests the conversion of references to deleted objects to soft list types (qore#7759)
-/** An object that has been deleted, held by a weak or a strong reference, reads as no value, and softlist and
-    softlist<T> convert it as they convert no value, to an empty list: in a variable, a parameter, a return value, a
-    hashdecl or object member, and a list element or hash value, also when the type is in a union with nothing.  The
-    conversion did not release the reference to the deleted object, which leaked.  The checks are in
-    weak-object-soft-list-worker.qr, which is run in each execution mode, on the IR tier and as a program compiled with
-    qcc at -O0 and -O3; every run must give the results below.  The leak is checked by running the worker under
-    valgrind in the AST interpreter and in IR execution, when valgrind is available.
+#! Tests the conversion of deleted objects and of lists and hashes freed under weak references (qore#7759, qore#7760)
+/** An object that has been deleted, held by a weak or a strong reference, is no value for a type: a type that accepts
+    no value takes it as no value and converts it as it converts no value (softlist and softlist<T> give an empty list,
+    as do *softlist and *softlist<T>; an optional type gives no value, also a union with nothing), and any other type
+    refuses it; a class type takes it as an object of its class (issue #6159; see qore#7779). The same holds for a
+    parameter of a function whose variant is selected at run time and for a closure, and for a list or hash freed under
+    a weak reference. The conversion did not release the reference to the deleted object, which leaked (qore#7759). The
+    checks are in weak-object-soft-list-worker.qr, which is run in each execution mode, on the IR tier and as a program
+    compiled with qcc at -O0 and -O3; every run must give the results below. The leak is checked by running the worker
+    under valgrind in the AST interpreter and in IR execution, when valgrind is available.
 */
 class WeakObjectSoftListTest inherits QUnit::Test {
     public {
@@ -34,7 +36,7 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             "local-softlist-class": "list<object<Obj>>:0",
             "closure-softlist": "list:0",
             "param-softlist": "list:0",
-            "param-softlist-int": "RUNTIME-OVERLOAD-ERROR",
+            "param-softlist-int": "list<int>:0",
             "param-softlist-class": "list<object<Obj>>:0",
             "return-softlist": "list:0",
             "return-softlist-int": "list<int>:0",
@@ -43,14 +45,98 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             "member-softlist-int": "list<int>:0",
             "list-element-softlist": "list:0",
             "hash-value-softlist": "list:0",
-            "union-softlist-nothing": "list:0",
-            "param-union-softlist-nothing": "list:0",
-            "return-union-softlist-nothing": "list:0",
-            "softlist-object": "RUNTIME-TYPE-ERROR",
+            "union-softlist-nothing": "nothing",
+            "param-union-softlist-nothing": "nothing",
+            "return-union-softlist-nothing": "nothing",
+            "softlist-object": "list<object>:0",
             "list": "RUNTIME-TYPE-ERROR",
             "softint": "RUNTIME-TYPE-ERROR",
             "top-level-softlist": "list:0",
             "top-level-softlist-int": "list<int>:0",
+        };
+
+        #! a type that does not accept the value: RUNTIME-TYPE-ERROR for a variable, RUNTIME-OVERLOAD-ERROR for a
+        #! function or a closure, whose variant is selected at run time
+        const Refused = "refused";
+
+        #! the result of each type of the worker's TypeChecks for a value that a type takes as no value: the same for
+        #! a variable, a function and a closure (qore#7760)
+        const NoValueTypes = {
+            "softlist-auto": "list<auto>:0",
+            # an optional soft list type gives an empty list, as the soft list type does
+            "optsoftlist-auto": "list<auto>:0",
+            "softlist-object": "list<object>:0",
+            "softlist-int": "list<int>:0",
+            "optsoftlist": "list:0",
+            "optlist": "nothing",
+            "optint": "nothing",
+            "opthash": "nothing",
+            "optobject": "nothing",
+            "optsoftint": "nothing",
+            "optobj": "nothing",
+            "list-auto": Refused,
+            "object": Refused,
+            "obj": Refused,
+            "int": Refused,
+            "list-type": Refused,
+            "hash": Refused,
+        };
+
+        #! the results for a deleted object, which a class type takes as an object of its class (issue #6159; see
+        #! qore#7779)
+        const DeletedObjectTypes = NoValueTypes + {
+            "optobj": "deleted-object",
+            "obj": "deleted-object",
+            # a list made from the deleted object is a list<object>
+            "list-optint-element": "RUNTIME-TYPE-ERROR",
+            "hash-optint-value": "hash<string, *int>/nothing",
+            "auto": "deleted-object",
+        };
+
+        #! the results for a deleted object in a variable of its class: every type that is not a class type checks it
+        #! at run time, whatever the declared type of the variable; a class type keeps it (issue #6159; see qore#7779)
+        const TypedSourceResults = {
+            "typed-optobject-var": "nothing",
+            "typed-optobject-param": "nothing",
+            "typed-object-var": "RUNTIME-TYPE-ERROR",
+            "typed-object-param": "RUNTIME-OVERLOAD-ERROR",
+            "typed-class-var": "deleted-object",
+            "typed-class-param": "deleted-object",
+            "typed-optclass-var": "deleted-object",
+            "typed-optclass-param": "deleted-object",
+            "typed-class-closure": "deleted-object",
+            "typed-class-method": "deleted-object",
+            "typed-optsoftlist-class-var": "list<object<Obj>>:0",
+            "typed-list-element": "deleted-object",
+            "typed-hash-value": "deleted-object",
+            # the elements of a list made with its element type are not checked one by one (see the documentation of
+            # deleted objects and freed containers)
+            "gap-list-literal": "deleted-object",
+            "gap-push": "deleted-object",
+            "gap-plus-equals": "deleted-object",
+            "gap-map": "deleted-object",
+        };
+
+        #! the results for a list freed under a weak reference
+        const FreedListTypes = NoValueTypes + {
+            "list-optint-element": "RUNTIME-TYPE-ERROR",
+            "hash-optint-value": "hash<string, *int>/nothing",
+            "auto": "list<int>:0",
+            "softlist": "list:0",
+            "method-list-auto": "RUNTIME-OVERLOAD-ERROR",
+            "method-list-auto-typed": "RUNTIME-OVERLOAD-ERROR",
+            # a copy without its type is a new list
+            "any-copy": "list<int>:0",
+            "typed-weak": "RUNTIME-TYPE-ERROR",
+        };
+
+        #! the results for a hash freed under a weak reference
+        const FreedHashTypes = NoValueTypes + {
+            "list-optint-element": "RUNTIME-TYPE-ERROR",
+            "hash-optint-value": "hash<string, *int>/nothing",
+            "auto": "hash<string, int>",
+            "softlist": "list:0",
+            "any-copy": "hash",
         };
     }
 
@@ -69,6 +155,7 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         addTestCase("IR tier", \testIrTier());
         addTestCase("compiled program", \testCompiledProgram());
         addTestCase("no leak under valgrind", \testValgrind());
+        addTestCase("compiled guard of freed containers", \testCompiledGuard());
 
         set_return_value(main());
     }
@@ -99,6 +186,29 @@ class WeakObjectSoftListTest inherits QUnit::Test {
                 label + ": no memory is definitely lost");
             checkWorkerOutput(label, out);
         }
+    }
+
+    #! a compiled call checks an argument for a list freed under a weak reference only if it can be one: the read of a
+    #! local assigned with :=, not a list that the function makes (qore#7760)
+    testCompiledGuard() {
+        TmpDir tmp("qore-weak-object-soft-list-guard-");
+        string src = tmp.path + DirSep + "guard.q";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n%allow-weak-references\n"
+            "int sub size_of(list<int> l) { return l.size(); }\n"
+            "int sub weak_call() { list<int> w; list<int> l = (1, 2); w := l; return size_of(w); }\n"
+            "int sub fresh_call() { list<int> l = (1, 2); return size_of(l); }\n"
+            "printf(\"%d %d\\n\", weak_call(), fresh_call());\n");
+        f.close();
+        string exe = tmp.path + DirSep + "guard";
+        string out = backquote(sprintf("%s QORE_AOT_DEBUG=1 %s -O3 -o %s %s 2>&1", getEnv(), qcc_bin, exe, src));
+        assertTrue(is_file(exe), out);
+        list<string> guards = (map $1, out.split("\n"), $1 =~ /live-container guard/);
+        assertEq(1, (select guards, $1 =~ /'weak_call'/).size(), "the read of a weakly assigned local is checked: "
+            + out);
+        assertEq(0, (select guards, $1 =~ /'fresh_call'/).size(), "a list that the function makes is not checked");
+        assertEq("2 2", trim(backquote(sprintf("%s %s 2>&1", getEnv(), exe))));
     }
 
     #! returns the path of valgrind, if it is in the PATH
@@ -149,6 +259,26 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         return get_script_dir() + DirSep + "weak-object-soft-list-worker.qr";
     }
 
+    #! returns the results of the checks of one value: each type of NoValueTypes as a variable, a function parameter
+    #! and a closure parameter, which give the same result, and the other checks as they are
+    private static hash<string, string> getTypeResults(string prefix, hash<auto> types) {
+        hash<string, string> rv = {};
+        foreach hash<auto> i in (types.pairIterator()) {
+            if (!NoValueTypes.hasKey(i.key)) {
+                rv{prefix + i.key} = i.value;
+                continue;
+            }
+            foreach string kind in (("var", "func", "closure")) {
+                string result = i.value;
+                if (result == Refused) {
+                    result = kind == "var" ? "RUNTIME-TYPE-ERROR" : "RUNTIME-OVERLOAD-ERROR";
+                }
+                rv{sprintf("%s%s-%s", prefix, kind, i.key)} = result;
+            }
+        }
+        return rv;
+    }
+
     #! parses the "name=result" lines printed by the worker and checks them; any other output fails
     private checkWorkerOutput(string label, string out) {
         hash<string, string> results = {};
@@ -167,7 +297,25 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             foreach hash<auto> i in (Expected.pairIterator()) {
                 expected{prefix + i.key} = i.value;
             }
+            expected += getTypeResults(prefix, DeletedObjectTypes);
         }
+        expected += TypedSourceResults;
+        foreach string pfx in (("fn-", "top-")) {
+            if (pfx == "fn-") {
+                expected += {
+                    "fn-freed-list-typed-param": "RUNTIME-OVERLOAD-ERROR",
+                    "fn-freed-hash-typed-param": "RUNTIME-OVERLOAD-ERROR",
+                    "fn-live-list-typed-param": "list<int>:2",
+                };
+            }
+            expected += {
+                pfx + "freed-list-typed-param-direct": "RUNTIME-OVERLOAD-ERROR",
+                pfx + "freed-hash-typed-param-direct": "RUNTIME-OVERLOAD-ERROR",
+                pfx + "live-list-typed-param-direct": "list<int>:2",
+            };
+        }
+        expected += getTypeResults("freed-list-", FreedListTypes);
+        expected += getTypeResults("freed-hash-", FreedHashTypes);
         assertEq(sort(keys expected), sort(keys results), label + ": checks run");
         foreach hash<auto> i in (expected.pairIterator()) {
             assertEq(i.value, results{i.key}, sprintf("%s: %s", label, i.key));

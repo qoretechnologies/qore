@@ -557,7 +557,7 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
                 return nullptr;
             }
 
-            if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+            if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
                 if (ctor_args) {
                     if (acceptConstructorArg<Lexical>(vti, i.index(), entry, xsink, policy)) {
                         return nullptr;
@@ -583,7 +583,7 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         // value and releases the one it converted, which must not be released or read again (qore#7300)
         if (ctor_args) {
             // a single argument of the constructor, which is the element of the list
-            if (!QoreTypeInfo::superSetOf(vti, holder->getTypeInfo())) {
+            if (!QoreTypeInfo::storesValueUnchecked(vti, *holder)) {
                 acceptConstructorArg<Lexical>(vti, 0, *holder, xsink, policy);
             }
         } else if constexpr (Lexical) {
