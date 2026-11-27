@@ -73,14 +73,28 @@ module Q7745Tenant {
     license = \"MIT\";
     init = sub () {
         init_sandboxed = SandboxManager::isSandboxed();
+        init_box = new Q7745Tenant::Box();
     };
 }
 
 #! True if a sandbox governed the initialization of the module
 our bool init_sandboxed;
+#! an object that the initialization of the module created
+our object init_box;
 
 public namespace Q7745Tenant {
-    public class Box {}
+    public class Box {
+        string block() {
+            Mutex m();
+            m.lock();
+            m.unlock();
+            return \"ran\";
+        }
+    }
+
+    public object sub q7745_init_box() {
+        return init_box;
+    }
 
     public bool sub q7745_init_sandboxed() {
         return init_sandboxed;
@@ -146,6 +160,12 @@ auto sub call(string f) {
         assertTrue(p.callFunction("call", "Q7745Tenant::q7745_init_sandboxed"));
         # the module's code is the code of a sandboxed Program: its classes are
         assertTrue(SandboxManager::isFromSandboxedProgram(p.callFunction("call", "Q7745Tenant::q7745_box")));
+        # the initialization of the module ran governed by the loader's sandbox: what it created stays governed by it,
+        # so the loader's interrupt reaches the host's use of it (a restricted loader does not load as library code)
+        object box = p.callFunction("call", "Q7745Tenant::q7745_init_box");
+        sm.requestInterrupt();
+        on_exit sm.clearInterrupt();
+        assertThrows("PROGRAM-INTERRUPTED", \box.block());
     }
 
     #! returns a new manager
