@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT and AOT code generation and linking of direct method calls
 #
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -40,9 +41,63 @@ class Target {
     }
 }
 
-class Caller {
+int sub bump(reference<int> r) {
+    return ++r;
+}
+
+class Base0 {
+    string kind() {
+        return \"Base0 public\";
+    }
+}
+
+class Caller inherits Base0 {
     public {
         Target t();
+    }
+
+    # a method with a private:internal and a public variant
+    private:internal string mix(int i) {
+        return sprintf(\"Caller internal %d\", i);
+    }
+
+    string mix(string str) {
+        return \"Caller public \" + str;
+    }
+
+    string describeMix() {
+        return mix(1) + \" / \" + mix(\"a\");
+    }
+
+    # a call through self
+    string describeSelf() {
+        return self.kind();
+    }
+
+    # a receiver of the parent class's type
+    string describeBase(Base0 b) {
+        return b.kind();
+    }
+
+    # a catch block that appends the catch variable to a local
+    string catchAppend() {
+        string str = \"e:\";
+        try {
+            t.isOn();
+        } catch (hash<ExceptionInfo> ex) {
+            str += ex.desc;
+        }
+        return str;
+    }
+
+    # a reference to a local in a try block, and the local read after it in the same expression
+    int refInTry() {
+        int x = 1;
+        try {
+            return bump(\\x) + x;
+        } catch (hash<ExceptionInfo> ex) {
+            return -ex.desc.size();
+        }
     }
 
     # a private:internal method that a subclass declares again
@@ -113,6 +168,10 @@ class Sub inherits Caller {
         return \"Sub public\";
     }
 
+    string mix(string str) {
+        return \"Sub public \" + str;
+    }
+
     private string pkind() {
         return \"Sub private\";
     }
@@ -130,9 +189,14 @@ SubInternal si();
 printf(\"%s|%s|%s\\n\", c.describe(), s.describe(), si.describe());
 printf(\"%s|%s|%s\\n\", c.describeOther(c), c.describeOther(s), c.describeOther(si));
 printf(\"%d|%d\\n\", c.run(3), s.run(2));
+printf(\"%s|%s|%s\\n\", c.describeMix(), s.describeMix(), si.describeMix());
+printf(\"%s|%s|%s\\n\", c.describeSelf(), s.describeSelf(), si.describeSelf());
+printf(\"%s|%s|%s|%s\\n\", c.describeBase(c), c.describeBase(s), s.describeBase(si), si.describeBase(new Base0()));
+printf(\"%s|%d\\n\", c.catchAppend(), c.refInTry());
 c.t.fail = True;
 s.t.fail = True;
 printf(\"%d|%d\\n\", c.run(3, False), s.run(2, False));
+printf(\"%s|%s\\n\", c.catchAppend(), s.catchAppend());
 ";
 
         #! the output of the program
@@ -140,7 +204,15 @@ printf(\"%d|%d\\n\", c.run(3, False), s.run(2, False));
             "Caller internal / Caller private\n"
             "Caller internal|Caller internal|Caller internal\n"
             "9|6\n"
-            "0|0\n";
+            # the method with a private:internal variant is Caller's own, also on an object of a subclass that
+            # declares the method again
+            "Caller internal 1 / Caller public a|Caller internal 1 / Caller public a|"
+            "Caller internal 1 / Caller public a\n"
+            "Caller internal|Caller internal|Caller internal\n"
+            "Caller internal|Caller internal|Caller internal|Base0 public\n"
+            "e:|4\n"
+            "0|0\n"
+            "e:failed|e:failed\n";
     }
 
     private {
@@ -194,6 +266,10 @@ printf(\"%d|%d\\n\", c.run(3, False), s.run(2, False));
         foreach string m in (("internalPlain", "internalTry", "finalTryReadEx")) {
             assertRegex("call i64 @[^ (]*Caller__" + m + "_[^ (]*_fast", body ?? "", m + "() is called directly");
         }
+        # the call of kind() on another object of the class is made directly too: not through the generic path
+        *string other = (ir =~ x/(define i64 @[^ (]*Caller__describeOther_[^ (]*\([^\n]*\n(?:[^\n]*\n)*?\})/)[0];
+        assertTrue(exists other, "the native code of Caller::describeOther()");
+        assertNRegex("qore_rt_call_with_args_aot", other ?? "", "kind() is not called through the generic path");
     }
 
     #! the fast entries of the methods with catch blocks that read their variable
