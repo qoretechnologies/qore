@@ -370,9 +370,12 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   methods (`endFailedDispatchOf()`, `endAbortedDispatchOf()`), which call the controller's end of the dispatch in a
   `try` and, if the dispatch is still the one that the thread runs (`running_dispatch`), end it with the static
   `endOrphanedDispatch()` (the request's preparation is canceled, the connection closed, then the count ends); the
-  closure has the same shape as before, and the `try` blocks are on error paths only. The success exit (`if (draining) ... else dispatch_counter.dec()`) still reads
-  the controller: a controller deleted by another thread between the end of `handleRequestResult()` and that read
-  leaves the count, which a stop of the listener that waits for it then waits for without end; no test covers it.
+  closure has the same shape as before. Its success exit (`if (draining) ... else dispatch_counter.dec()`, which
+  reads the controller) runs in a `try` whose handler ends the count with `endOrphanedDispatch()`, for a controller
+  deleted after the request's result was handled (`endDispatch()` ends the count last, so it has not ended when it
+  raises).  A test deletes
+  the controller at that point with `dbgSetDispatchResultHook()` (debug builds of the library only), which the
+  dispatch of a request on its header calls after the result was handled.
 - the HTTP/2, HTTP/3, SSE and WebSocket bodies of a task whose target's `saveDispatchContext()` raises an exception
   are skipped as before; their connections are counted by the drain, which waits for them until the drain timeout
   (not a hang). They are outside the scope of qore#7769.
@@ -389,6 +392,8 @@ HTTP/3 listener stopped accepting (`h3_stop_tokens`).
 `HttpListener::dbgSetStopPhaseHook()` (debug builds of the library) reports `drain-started`, `drain-ended` or
 `drain-timeout`, `closing-connections`, `connections-closed` and `stopped`;
 `HttpAsyncSocketIoController::dbgSetAcceptHook()` holds an accept completion before its registration;
+`HttpAsyncSocketIoController::dbgSetDispatchResultHook()` runs in the handler-pool task of an HTTP/1.1 request
+dispatched on its header after its result was handled, before its dispatch ends (qore#7784);
 `HttpAsyncSocketIoController::getListenerConnectionCount()` counts the entries of a listener.
 `examples/test/qlib/HttpServer/HttpServerListenerStopDrain.qtest` holds a request's result after its handler returned (a
 wrapped async target) to show the response is delivered whole over HTTP/1.1, HTTP/2 and HTTP/3.

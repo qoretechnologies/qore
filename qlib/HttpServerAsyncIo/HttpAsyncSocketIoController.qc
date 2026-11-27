@@ -152,6 +152,10 @@ public class HttpAsyncSocketIoController {
         #! dbgSetAcceptHook()): not readable by subclasses
         static *code<nothing(HttpAsyncSocketIoController, string)> dbg_accept_hook;
 
+        #! the test hook that an HTTP/1.1 dispatch on the handler pool calls after its result was handled, before the
+        #! dispatch ends (see dbgSetDispatchResultHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string)> dbg_dispatch_result_hook;
+
         #! Thread pool configuration for recreation after stop(); internal, as it selects functionality such as the
         #! reverse lookup of peers (qore#7056)
         hash<auto> pool_opts;
@@ -443,6 +447,29 @@ public class HttpAsyncSocketIoController {
                 "process control";
         }
         dbg_accept_hook = hook;
+    }
+
+    #! Sets the test hook that an HTTP/1.1 request handled on the handler pool calls after its result was handled
+    #! (debug builds of the library only)
+    /** For tests: the hook runs in the request's handler-pool task after the request's result was handled and before
+        the request's dispatch ends (a request dispatched on its header; qore#7784).  It is process-wide (it is called
+        by every controller in the process), so only trusted code with process control can set it, and the method
+        exists only in a debug build of the library
+
+        @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
+        remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetDispatchResultHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the dispatch result hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the dispatch result hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_dispatch_result_hook = hook;
     }
     #! @endcond
 %endif
@@ -5563,13 +5590,23 @@ public class HttpAsyncSocketIoController {
                         && dispatch_state != HttpConnectionState::Http3Sending);
                 return;
             }
+            # test hook (a debug build of the library only): the result was handled, the dispatch has not ended
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_dispatch_result_hook) {
+                HttpAsyncSocketIoController::callDispatchResultHook(self, dispatch_uh);
+            }
             # the dispatch ends here, unless a drain in this thread ended it
             if (Priv::running_dispatch) {
                 Priv::running_dispatch = NOTHING;
-                if (draining) {
-                    endDispatch(dispatch_uh, dispatch_counter);
-                } else {
-                    dispatch_counter.dec();
+                try {
+                    if (draining) {
+                        endDispatch(dispatch_uh, dispatch_counter);
+                    } else {
+                        dispatch_counter.dec();
+                    }
+                } catch () {
+                    # the controller was deleted after the result was handled (a task of a pool that outlived it):
+                    # the dispatch still ends; endDispatch() ends the count last, so it has not ended (qore#7784)
+                    HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, dispatch_sock, False);
                 }
             }
         };
@@ -5648,6 +5685,18 @@ public class HttpAsyncSocketIoController {
         }
         if (Priv::running_dispatch === dispatch_counter) {
             HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, sock, close_sock);
+        }
+    }
+
+    #! Calls the test hook of the result of a dispatch (see dbgSetDispatchResultHook()); static, as the hook can delete
+    #! the controller; an exception that it raises is ignored
+    private:internal static callDispatchResultHook(HttpAsyncSocketIoController ctrl, string uh) {
+        *code<nothing(HttpAsyncSocketIoController, string)> hook = dbg_dispatch_result_hook;
+        if (hook) {
+            try {
+                hook(ctrl, uh);
+            } catch () {
+            }
         }
     }
 
@@ -5908,10 +5957,16 @@ public class HttpAsyncSocketIoController {
             # the dispatch ends here, unless a drain in this thread ended it
             if (Priv::running_dispatch) {
                 Priv::running_dispatch = NOTHING;
-                if (draining) {
-                    endDispatch(dispatch_uh, dispatch_counter);
-                } else {
-                    dispatch_counter.dec();
+                try {
+                    if (draining) {
+                        endDispatch(dispatch_uh, dispatch_counter);
+                    } else {
+                        dispatch_counter.dec();
+                    }
+                } catch () {
+                    # the controller was deleted after the result was handled (a task of a pool that outlived it):
+                    # the dispatch still ends; endDispatch() ends the count last, so it has not ended (qore#7784)
+                    HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, dispatch_sock, False);
                 }
             }
         };
