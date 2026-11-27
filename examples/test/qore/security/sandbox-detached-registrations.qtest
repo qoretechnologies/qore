@@ -94,6 +94,11 @@ HostBox sub host_new() {
     return new HostBox();
 }
 
+#! the host creates a closure of its own code that captures what its caller gives it
+code sub host_wrap(auto v) {
+    return auto sub () { return v; };
+}
+
 #! the host creates a holder object for its caller
 HostHolder sub host_holder() {
     return new HostHolder();
@@ -451,6 +456,33 @@ string sub member_cycle() {
     });
 }
 
+string sub captured_closure() {
+    return run(sub () {
+        code c = sub () {};
+        set_app_registry('q7745-captured', SandboxManager::callDetached(sub () { return host_wrap(c); }));
+        return 'registered';
+    });
+}
+
+string sub captured_nested_closure() {
+    return run(sub () {
+        code c = sub () {};
+        set_app_registry('q7745-captured-nested', SandboxManager::callDetached(sub () {
+            return host_wrap({'l': (1, c)});
+        }));
+        return 'registered';
+    });
+}
+
+string sub captured_data() {
+    return run(sub () {
+        set_app_registry('q7745-captured-data', SandboxManager::callDetached(sub () {
+            return host_wrap({'l': (1, 'two')});
+        }));
+        return 'registered';
+    });
+}
+
 string sub too_deep() {
     return run(sub () {
         list<auto> v = ();
@@ -534,7 +566,7 @@ string sub check_no_value() {
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
         foreach string f in (("keep", "host_new", "host_factory", "host_closure", "interrupt_me",
-                "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_deregister_exit_hook", "fail_resolutions",
+                "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_wrap", "host_deregister_exit_hook", "fail_resolutions",
                 "kept_box")) {
             p.importFunction(f);
         }
@@ -753,6 +785,14 @@ string sub check_no_value() {
         assertNothing(get_app_registry("q7745-member"));
         assertNothing(get_app_registry("q7745-private-member"));
         assertNothing(get_app_registry("q7745-nested-member"));
+        # the values that a closure of library code captured: a closure of the governed Program, also nested, is
+        # refused; data passes
+        check("captured_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("captured_nested_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7745-captured"));
+        assertNothing(get_app_registry("q7745-captured-nested"));
+        check("captured_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq({"l": (1, "two")}, get_app_registry("q7745-captured-data")());
         # a cycle of objects without code passes
         check("member_cycle", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
         # a value too deep to be checked is refused (fails closed)
