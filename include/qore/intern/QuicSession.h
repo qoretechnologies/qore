@@ -145,6 +145,16 @@ struct QuicStreamInfo {
     //! RFC 9220: True if this stream is a CONNECT tunnel that must stay in streams_
     //! after being dispatched (so h3RecvDataCallback can route tunnel data)
     bool connect_tunnel_active = false;
+    //! server: true once the dispatch of a CONNECT tunnel has returned (QuicSession::cleanupStream()): the tunnel is
+    //! still served while its stream is open, and the record is released when the stream closes (qore#7786)
+    bool tunnel_released = false;
+    //! server: true once the stream of a CONNECT tunnel has closed (QuicSession::streamCloseCallback()); its record is
+    //! released when its dispatch returns (qore#7786)
+    bool tunnel_closed = false;
+    //! server: true once the server has asked the client to stop sending on the stream (STOP_SENDING with
+    //! H3_NO_ERROR, QuicSession::stopReadingStreamLocked()): the client's RESET_STREAM with H3_NO_ERROR that answers
+    //! it ends the client's half as asked, and is not reported as an abandonment of the stream (qore#7786)
+    bool stop_sending_sent = false;
 
     //! True after headers-only dispatch (stream stays in map for DATA accumulation)
     bool dispatched = false;
@@ -881,6 +891,15 @@ public:
     */
     DLLLOCAL void stopReadingStreamLocked(int64_t stream_id);
 
+    //! the map of the session's stream records
+    using StreamMap = std::unordered_map<int64_t, std::unique_ptr<QuicStreamInfo>>;
+
+    //! Erases the record of a server CONNECT tunnel whose stream has closed and whose dispatch has returned
+    /** Called with the session's mutex held; also releases the tunnel's buffered data that no consumer took, the
+        stream's count of dispatched streams, and its record of a reset by the peer (releaseStream()) (qore#7786)
+    */
+    DLLLOCAL void eraseClosedServerTunnelLocked(StreamMap::iterator it);
+
     //! Reset an HTTP/3 stream by shutting down the read side and cleaning up
     /** Sends STOP_SENDING to the peer and removes the stream from the session map.
         Use this when a body streaming error is detected mid-stream.
@@ -1591,10 +1610,27 @@ public:
         only until the bounds are set by a call without it (qore#7653)
 
         The bounds of a connection are set once, with its first such body; later calls are ignored, except that a
-        call without \a listener_default replaces a listener's default.
+        call without \a listener_default replaces a listener's default.  Without bounds, the minimum rate is set by
+        the first checkStreamSendRate() of a send of a handler thread.
     */
     DLLLOCAL void setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms,
         bool listener_default = false);
+
+    //! Checks the connection's minimum rate for a send on a handler thread that waits for the client (qore#7280)
+    /** The connection's rate is measured across all its streams while one of them waits for the client, the bodies
+        that the I/O thread pumps and the sends of handler threads alike; called on the I/O thread
+
+        @param stream_id the stream of the send
+        @param waiting true while the send waits for the client; false once it is done, which ends its wait
+        @param min_rate the minimum rate in bytes per second, if the connection's rate is not set yet
+        @param window_ms the window of the minimum rate in milliseconds, if the connection's rate is not set yet
+        @param verdict set to true if this call found the connection below the rate, which ends the other waiting
+        bodies as well
+
+        @return true if the connection was found below the minimum rate while the send waited: the send must end
+    */
+    DLLLOCAL bool checkStreamSendRate(int64_t stream_id, bool waiting, int64_t min_rate, int64_t window_ms,
+        bool& verdict);
 
     //! Returns the time in milliseconds after which the bounds of the pumped bodies must be checked, or -1
     DLLLOCAL int getInputStreamPollTimeoutMs() const;
@@ -2183,7 +2219,8 @@ private:
     uint16_t port_ = 0;                             //!< server port
 
     //! Active streams (unordered_map for O(1) lookup vs O(log n) with std::map)
-    std::unordered_map<int64_t, std::unique_ptr<QuicStreamInfo>> streams_;
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
+    StreamMap streams_;
 
     //! The client-initiated bidirectional (request) streams that ngtcp2 has opened and not closed yet
     /** With @ref max_bidi_stream_id_, tells whether ngtcp2 has closed a request stream (see isClosedStreamLocked())
@@ -2192,6 +2229,7 @@ private:
         closed streams grew by one entry with every request of a long-lived session; this one is bounded by the
         number of streams in progress.  Protected by mtx_.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int64_t> open_bidi_streams_;
 
     //! The highest client-initiated bidirectional stream ID that ngtcp2 has opened, or -1; protected by mtx_
@@ -2201,6 +2239,7 @@ private:
     /** A reset by the peer can still arrive for them; their records are released when ngtcp2 closes them
         (streamCloseCallback()).  A subset of @ref open_bidi_streams_, so bounded the same way.  Protected by mtx_.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int64_t> released_open_streams_;
 
     //! Peer-initiated stream reset info, persisted beyond streams_.erase()
@@ -2214,6 +2253,7 @@ private:
         cleanupStream(), removeClosedStream()), so a long-lived session does
         not keep one for every stream the peer reset.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, uint64_t> peer_reset_streams_;
 
     //! Stream IDs reset/stop-sent by the peer, awaiting one-shot reporting
@@ -2225,6 +2265,7 @@ private:
     std::vector<int64_t> pending_peer_reset_reports_;
 
     //! Streams whose response transmission result is reported; see watchResponseSend().  Protected by mtx_.
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int64_t> response_send_watches_;
 
     //! Response transmission results awaiting takeResponseSendResults().  Protected by mtx_.
@@ -2237,15 +2278,18 @@ private:
     std::queue<int64_t> completed_streams_;
 
     //! Body data for streams being sent (used by data reader callback)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, QuicBodyData> body_data_;
 
     //! Streaming body data for incremental sending (used by data reader callback)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, QuicStreamingBodyData> streaming_body_data_;
 
     //! server: the streams whose response has been submitted, with or without a body, until they close
     /** A second response on a stream would send a second HEADERS frame, a malformed message (RFC 9114 section 4.1),
         so every response submit refuses a stream in this set (qoretechnologies/qore#7212)
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int64_t> responded_streams_;
 
     //! server: the streams whose streamed response broke its declared length, to be reset after the HTTP/3 layer's
@@ -2272,11 +2316,13 @@ private:
     }
 
     //! Client: the stream credit deferred until the application consumes the data, per stream (issue #5820)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, size_t> deferred_stream_credit_;
 
     //! InputStream storage for I/O thread streaming (set by handler, read by I/O thread)
     /** @since %Qore 3.0
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, StreamInputStreamInfo> stream_input_streams_;
     //! the bytes that the client has acknowledged on all its streams, which never decreases (qore#7280)
     uint64_t conn_acked_total_ = 0;
@@ -2286,6 +2332,13 @@ private:
     int64_t pump_stall_ms_ = 30 * 60 * 1000;
     //! true once the bounds of the response bodies have been set
     bool pump_bound_set_ = false;
+    //! true once the minimum rate of the connection has been set by a send of a handler thread, without bounds
+    bool pump_rate_set_ = false;
+    //! the streams whose sends on handler threads wait for the client, which the connection's minimum rate covers
+    std::unordered_set<int64_t> send_rate_waiters_;
+    //! the streams whose sends on handler threads waited when the connection was found below its minimum rate, and
+    //! which have not been told yet
+    std::unordered_set<int64_t> send_rate_ended_;
     //! true if the bounds were set by a call that is not a listener's default (qore#7653)
     bool pump_bound_explicit_ = false;
 
@@ -2309,6 +2362,12 @@ private:
     DLLLOCAL void addBoundBody(int64_t stream_id, uint64_t buffered_size);
     //! Removes a body from the bounds (qore#7653)
     DLLLOCAL void eraseBoundBody(int64_t stream_id);
+
+    //! Records the end of the connection's wait for its client if no body or send waits any more (qorus#1335)
+    /** The send rate of the connection is told that the wait has ended, so that the time until the next wait is not
+        charged; called with the session's mutex held
+    */
+    DLLLOCAL void endSendRateWaitIfIdleUnlocked();
     //! Sets has_active_input_streams_ for the pumped and the bounded bodies; called under mtx_
     DLLLOCAL void updateActiveInputStreams();
     //! Returns the bytes of a bounded body that its client has acknowledged
@@ -2316,6 +2375,35 @@ private:
 
     //! Checks the bounds of the response bodies; the bodies of a client below them are ended (qore#7280, qore#7653)
     DLLLOCAL void checkInputStreamSendBound();
+
+    //! Sets the minimum rate of the connection if it has no bounds; the caller holds the lock
+    DLLLOCAL void setSendRateUnlocked(int64_t min_rate, int64_t window_ms);
+
+    //! Returns true if a send of a handler thread other than @p except, or a bounded body, waits for the client
+    DLLLOCAL bool isConnectionWaitingUnlocked(int64_t except) const;
+
+    //! Updates the connection's minimum rate; the caller holds the lock
+    /** When the connection is below the rate while a body waits, every waiting bounded body is added to @p ended,
+        for the caller to end, every waiting send of a handler thread is recorded in send_rate_ended_, and a new
+        measurement starts
+
+        @param now_ms the time of the update
+        @param ended the bounded bodies that a verdict ends; bodies already in it are not added again
+        @param leaving a waiting send that ends its wait with this update, or -1: the time until now is charged as
+        waiting time for it, and the time from now on only if another body waits
+
+        @return true if the connection was found below the rate
+    */
+    DLLLOCAL bool updateSendRateUnlocked(int64_t now_ms, std::vector<int64_t>& ended, int64_t leaving = -1);
+
+    //! Ends the bounded bodies that a bound ended: their sources stop, and their streams are cancelled
+    DLLLOCAL void endBoundBodiesUnlocked(const std::vector<int64_t>& ended);
+
+    //! Ends the wait of a send of a handler thread whose stream closes; the caller holds the lock
+    /** The state of the connection's measurement is recorded without a verdict (which is not reached inside an
+        ngtcp2 callback): the low credit of a connection that was below the rate is found by the next check
+    */
+    DLLLOCAL void endSendRateWaitUnlocked(int64_t stream_id);
 
     //! Returns true if a bounded body has data that its client has not acknowledged (qore#7653)
     DLLLOCAL bool isBoundBodyWaiting(int64_t stream_id, const BoundBody& b) const;
@@ -2329,6 +2417,7 @@ private:
         this buffer and is pushed directly to the Queue.
         Protected by connect_data_mutex_.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, std::vector<uint8_t>> connect_stream_data_;
 
     //! Appends received data to a stream's extended-CONNECT buffer; called with connect_data_mutex_ held
@@ -2347,6 +2436,7 @@ private:
         to the handler immediately when QUIC packets are processed.
         Protected by connect_data_mutex_.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, Queue*> connect_stream_queues_;
 
     //! The records of the close frames of the WebSocket streams, created when their frame state is registered and
@@ -2358,7 +2448,8 @@ private:
         handler thread is delayed past that period; it then gets no record, and a send fails for the removed session
         (QUIC-ERROR) instead of with WEBSOCKET-CLOSING-ERROR.  The context's reference otherwise outlives the session.
     */
-    std::unordered_map<int64_t, WebSocketCloseRecordRef> ws_close_records_;
+    // an ordered map: it keeps a record of each WebSocket stream of the session (qore#7750)
+    std::map<int64_t, WebSocketCloseRecordRef> ws_close_records_;
 
     //! Per-stream WebSocket frame state for tunnels that want C++ frame parsing
     /** When registered, h3RecvDataCallback feeds the decoded stream bytes
@@ -2373,6 +2464,7 @@ private:
         If both a Queue (connect_stream_queues_) and a frame state are
         registered for the same stream, the frame state wins.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, std::shared_ptr<class WebSocketStreamFrameState>>
         connect_stream_frame_states_;
 
@@ -2383,6 +2475,7 @@ private:
         the quarter-stream-ID in the datagram payload.
         Protected by datagram_mutex_.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, std::deque<std::vector<uint8_t>>> datagram_queues_;
 
     //! Per-stream handler-registered Qore Queue for async datagram delivery (RFC 9221/9297)
@@ -2394,6 +2487,7 @@ private:
 
         @since %Qore 3.0
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, Queue*> datagram_qqueues_;
 
     std::mutex datagram_mutex_;  //!< protects datagram_queues_ and datagram_qqueues_

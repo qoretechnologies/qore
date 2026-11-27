@@ -683,6 +683,17 @@ struct ThreadLocalVarRelease {
     qore_program_id_t pgm_id;
 };
 
+//! A class frame entered while an update scope of a shared object is open (qore#7795)
+/** Recorded by the class context helpers when they switch the thread to the class, and removed by the helper that
+    recorded it when it restores its caller's class context
+*/
+struct QoreScopeClassFrame {
+    //! the helper that recorded the frame
+    const void* helper;
+    //! the class that the helper entered
+    const qore_class_private* cls;
+};
+
 class ThreadData;
 
 namespace {
@@ -899,6 +910,15 @@ public:
 
     // the class context of the code that made the call running now (CodeContextHelperBase)
     const qore_class_private* caller_class = nullptr;
+
+    // the number of update scopes of shared objects open on the thread: while there is one, the class context
+    // helpers record the classes that they enter in scope_class_frames (qore#7795)
+    unsigned shared_update_scopes = 0;
+    // true if a class frame entered in an open update scope could not be recorded: every scope's check fails closed
+    // until the thread's outermost scope ends (qore#7795)
+    bool scope_class_frames_lost = false;
+    // the class frames entered while an update scope is open, innermost last (qore#7795)
+    std::vector<QoreScopeClassFrame> scope_class_frames;
 
     // current generic receiver type for static generic method bodies
     const QoreTypeInfo* current_receiver_type_info = nullptr;
@@ -5561,6 +5581,86 @@ void CalleeProgramContextHelper::restoreCallProgramContext() {
     qore_restore_method_call_program_context(td, call_pgm_switched, old_call_pgm, referenced_class_pgm, xsink);
 }
 
+namespace {
+//! Records the class frame that \a helper enters in an open update scope (qore#7795)
+/** Out of line, so that the class context helpers, which call it only while a scope is open, keep the frames and the
+    code of the calls that they are inlined in; a builtin class is trusted and not recorded.  A frame that stays in
+    its caller's class is recorded as well: the caller's frame may have been entered before the innermost scope opened,
+    which then does not count it.  Fails closed: a frame that cannot be recorded makes the check of every open scope
+    count restricted code (see qore_thread_sandboxed_entered_since())
+*/
+QORE_INTERN_NOINLINE void qore_scope_class_frame_record(ThreadData* td, const void* helper,
+        const qore_class_private* cls) noexcept {
+    assert(td->shared_update_scopes);
+    if (!cls || cls->sys) {
+        return;
+    }
+    try {
+        td->scope_class_frames.push_back({helper, cls});
+    } catch (std::bad_alloc&) {
+        td->scope_class_frames_lost = true;
+    }
+}
+
+//! Removes the class frame that \a helper recorded, if it recorded one, when it restores its caller's class context
+/** The frames are recorded and removed in the order of the helpers' lives (they are locals of the frames of calls,
+    also when an exception unwinds them), so the frame of \a helper is the innermost one if it recorded one; it is
+    matched by the helper and by the class that the helper entered, which the thread has until the helper restores its
+    caller's.  The frames of a scope are removed when it ends in any case (qore_thread_shared_update_scope_end())
+*/
+QORE_INTERN_NOINLINE void qore_scope_class_frame_remove(ThreadData* td, const void* helper) noexcept {
+    std::vector<QoreScopeClassFrame>& frames = td->scope_class_frames;
+    if (!frames.empty() && frames.back().helper == helper && frames.back().cls == td->current_class) {
+        frames.pop_back();
+    }
+}
+
+//! Records the class that \a helper enters if an update scope is open on the thread (qore#7795)
+/** Without an open scope, the cost is one test of a field of the thread's data
+*/
+QORE_INTERN_ALWAYS_INLINE void qore_scope_class_enter(ThreadData* td, const void* helper,
+        const qore_class_private* cls) {
+    if (__builtin_expect(td->shared_update_scopes != 0, 0)) {
+        qore_scope_class_frame_record(td, helper, cls);
+    }
+}
+
+//! Removes the class frame that \a helper recorded, if an update scope is open on the thread; called before the
+//! helper restores its caller's class context
+QORE_INTERN_ALWAYS_INLINE void qore_scope_class_leave(ThreadData* td, const void* helper) {
+    if (__builtin_expect(td->shared_update_scopes != 0, 0)) {
+        qore_scope_class_frame_remove(td, helper);
+    }
+}
+}
+
+void qore_thread_shared_update_scope_begin() {
+    ThreadData* td = thread_data.get();
+    assert(td);
+    ++td->shared_update_scopes;
+}
+
+size_t qore_thread_scope_class_frame_count() {
+    ThreadData* td = thread_data.get();
+    return td ? td->scope_class_frames.size() : 0;
+}
+
+void qore_thread_shared_update_scope_end(const QoreThreadProgramMarker& marker) {
+    ThreadData* td = thread_data.get();
+    assert(td && td->shared_update_scopes);
+    std::vector<QoreScopeClassFrame>& frames = td->scope_class_frames;
+    // the frames entered in the scope have ended with it; any frame left of a helper that did not remove its own
+    // cannot outlive the scope, so that no later helper can be taken for it
+    assert(frames.size() == marker.class_frames);
+    if (frames.size() > marker.class_frames) {
+        frames.resize(marker.class_frames);
+    }
+    if (!--td->shared_update_scopes) {
+        frames.clear();
+        td->scope_class_frames_lost = false;
+    }
+}
+
 CalleeContextHelper::CalleeContextHelper(void* thread_data_ptr, const qore_class_private* cls)
         : td(static_cast<ThreadData*>(thread_data_ptr)) {
     assert(td && td == thread_data.get());
@@ -5594,6 +5694,7 @@ void CalleeContextHelper::switchContext(const qore_class_private* cls) {
     td->current_class = cls;
     rc->obj = nullptr;
     rc->cls = cls;
+    qore_scope_class_enter(td, this, cls);
 }
 
 CalleeContextHelper::CalleeContextHelper(void* thread_data_ptr, QoreObject* obj, const qore_class_private* cls)
@@ -5621,10 +5722,12 @@ void CalleeContextHelper::switchObjectContext(QoreObject* obj, const qore_class_
     td->current_class = cls;
     rc->obj = obj;
     rc->cls = cls;
+    qore_scope_class_enter(td, this, cls);
 }
 
 void CalleeContextHelper::restoreContext() {
     assert(switched && td->rc);
+    qore_scope_class_leave(td, this);
     td->current_obj = old_obj;
     td->current_class = old_class;
     td->rc->obj = old_rc_obj;
@@ -5652,6 +5755,7 @@ ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_c
     old_class = td->current_class;
     td->current_obj = obj;
     td->current_class = c;
+    qore_scope_class_enter(td, this, c);
     RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
     old_rc_obj = rc.obj;
     old_rc_class = rc.cls;
@@ -5665,6 +5769,7 @@ ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_c
     old_class = td->current_class;
     td->current_obj = obj;
     td->current_class = keep_class ? old_class : c;
+    qore_scope_class_enter(td, this, td->current_class);
     RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
     old_rc_obj = rc.obj;
     old_rc_class = rc.cls;
@@ -5681,6 +5786,7 @@ ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_c
     old_class = td->current_class;
     td->current_obj = obj;
     td->current_class = c;
+    qore_scope_class_enter(td, this, c);
     RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
     old_rc_obj = rc.obj;
     old_rc_class = rc.cls;
@@ -5696,6 +5802,7 @@ ObjectSubstitutionHelper::~ObjectSubstitutionHelper() {
         qore_restore_method_call_program_context(td, call_pgm_switched, old_call_pgm, referenced_class_pgm,
             call_pgm_xsink);
     }
+    qore_scope_class_leave(td, this);
     td->current_obj = old_obj;
     td->current_class = old_class;
     RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
@@ -5722,6 +5829,7 @@ ClassOnlySubstitutionHelper::ClassOnlySubstitutionHelper(const qore_class_privat
     ThreadData* td = thread_data.get();
     old_class = td->current_class;
     td->current_class = qc;
+    qore_scope_class_enter(td, this, qc);
     RuntimeConfig& rc = rc_get_tls_ref();
     old_rc_class = rc.getClass();
     rc.setClass(qc);
@@ -5730,6 +5838,7 @@ ClassOnlySubstitutionHelper::ClassOnlySubstitutionHelper(const qore_class_privat
 
 ClassOnlySubstitutionHelper::~ClassOnlySubstitutionHelper() {
     ThreadData* td = thread_data.get();
+    qore_scope_class_leave(td, this);
     td->current_class = old_class;
     if (do_rc_update) {
         rc_get_tls_ref().setClass(old_rc_class);
@@ -5742,6 +5851,7 @@ OptionalClassOnlySubstitutionHelper::OptionalClassOnlySubstitutionHelper(const q
         ThreadData* td = thread_data.get();
         old_class = td->current_class;
         td->current_class = qc;
+        qore_scope_class_enter(td, this, qc);
         RuntimeConfig& rc = rc_get_tls_ref();
         old_rc_class = rc.getClass();
         rc.setClass(qc);
@@ -5751,6 +5861,7 @@ OptionalClassOnlySubstitutionHelper::OptionalClassOnlySubstitutionHelper(const q
 OptionalClassOnlySubstitutionHelper::~OptionalClassOnlySubstitutionHelper() {
     if (subst) {
         ThreadData* td = thread_data.get();
+        qore_scope_class_leave(td, this);
         td->current_class = old_class;
         rc_get_tls_ref().setClass(old_rc_class);
     }
@@ -5764,6 +5875,7 @@ OptionalClassObjSubstitutionHelper::OptionalClassObjSubstitutionHelper(const qor
         old_class = td->current_class;
         td->current_obj = nullptr;
         td->current_class = qc;
+        qore_scope_class_enter(td, this, qc);
         RuntimeConfig& rc = rc_get_tls_ref();
         old_rc_obj = rc.getObject();
         old_rc_class = rc.getClass();
@@ -5775,6 +5887,7 @@ OptionalClassObjSubstitutionHelper::OptionalClassObjSubstitutionHelper(const qor
 OptionalClassObjSubstitutionHelper::~OptionalClassObjSubstitutionHelper() {
     if (subst) {
         ThreadData* td = thread_data.get();
+        qore_scope_class_leave(td, this);
         td->current_obj = old_obj;
         td->current_class = old_class;
         RuntimeConfig& rc = rc_get_tls_ref();
@@ -5809,6 +5922,7 @@ QORE_INTERN_ALWAYS_INLINE void CodeContextHelperBase::init(const char* code, Qor
 
     old_class = td->current_class;
     td->current_class = c;
+    qore_scope_class_enter(td, this, c);
     // the class context of the caller, for builtin code that applies the caller's member access (reflection)
     old_caller_class = td->caller_class;
     td->caller_class = old_class;
@@ -5899,6 +6013,7 @@ CodeContextHelperBase::~CodeContextHelperBase() {
         assert(td->current_obj);
         qore_object_private::get(*td->current_obj)->endCall(xsink);
     }
+    qore_scope_class_leave(td, this);
     td->current_code = old_code;
     td->current_obj = old_obj;
     td->current_class = old_class;
@@ -6291,7 +6406,7 @@ static const char* QORE_MODULE_PROGRAMS_CLOSED_DESC = "the Program of a module c
 
 static QORE_INTERN_NOINLINE void qore_raise_module_programs_closed(ThreadData* td, ExceptionSink* xsink) {
     ++td->module_entry_refusals;
-    xsink->raiseException("PROGRAM-ERROR", QORE_MODULE_PROGRAMS_CLOSED_DESC);
+    xsink->raiseException("PROGRAM-ERROR", "%s", QORE_MODULE_PROGRAMS_CLOSED_DESC);
 }
 
 //! returns true if the value is a string equal to the given one
@@ -6730,11 +6845,15 @@ static bool qore_module_cleanup_wait_work(bool after_cancel, int64 deadline_us, 
 
 //! writes the warning that the cleanup no longer waits for the handles of work handed over to other threads
 static void qore_module_cleanup_report_dropped_handles(const std::vector<std::string>& names) {
-    char head[256];
-    snprintf(head, sizeof head, "warning: the module cleanup at the end of the process waited " QLLD " ms after its "
-        "deadline (QORE_MODULE_CLEANUP_HANDOVER_GRACE) for %zu piece%s of work handed over to other threads, which "
-        "did not end; the modules are left as they are:", qore_get_module_cleanup_handover_grace(), names.size(),
+    // a literal, so that the arguments are checked against it, and the size of the buffer follows from it
+#define QORE_DROPPED_HANDLES_HEAD "warning: the module cleanup at the end of the process waited " QLLD " ms after " \
+        "its deadline (QORE_MODULE_CLEANUP_HANDOVER_GRACE) for %zu piece%s of work handed over to other threads, " \
+        "which did not end; the modules are left as they are:"
+    // the text, and the most that the two numbers (20 digits and a sign each) and the plural suffix can add
+    char head[sizeof(QORE_DROPPED_HANDLES_HEAD) + 2 * 21 + 1];
+    snprintf(head, sizeof head, QORE_DROPPED_HANDLES_HEAD, qore_get_module_cleanup_handover_grace(), names.size(),
         names.size() == 1 ? "" : "s");
+#undef QORE_DROPPED_HANDLES_HEAD
     // written with one call, so that the output of other threads does not split it
     try {
         std::string msg = head;
@@ -8834,6 +8953,7 @@ QoreThreadProgramMarker qore_thread_program_marker() {
         marker.code_pgm = td->runtime_po_state.code_pgm;
         marker.sandbox_context = td->sandbox_context;
         marker.inherited_sandbox_context = td->inherited_sandbox_context;
+        marker.class_frames = td->scope_class_frames.size();
     }
     return marker;
 }
@@ -8910,6 +9030,29 @@ bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker) 
     // qore_object_private::runSharedUpdate())
     if (qore_calling_class_is_restricted()) {
         return true;
+    }
+    // and such code lower on the stack, in a frame entered since the marker (qore#7795): the code that it called acts
+    // for it, also a trusted method of the object's own class; the frames that the thread had when the marker was
+    // taken are the frames of the code that opened the scope.  Fails closed: a frame entered in an open scope could
+    // not be recorded, or the marker's frames are not on the thread's stack
+    if (td->scope_class_frames_lost || td->scope_class_frames.size() < marker.class_frames) {
+        return true;
+    }
+    {
+        const qore_class_private* last = nullptr;
+        for (size_t i = marker.class_frames, e = td->scope_class_frames.size(); i < e; ++i) {
+            const qore_class_private* cls = td->scope_class_frames[i].cls;
+            // a class entered again, as in a recursion, is looked at once in a row
+            if (cls == last) {
+                continue;
+            }
+            last = cls;
+            // as qore_calling_class_is_restricted(); a builtin class is not recorded
+            assert(!cls->sys);
+            if (cls->sandbox_ctx || cls->isRestrictedCode()) {
+                return true;
+            }
+        }
     }
     // a context of a thread, task or continued operation that records restricted code, applied since the marker
     // (qore#7737): the code runs for restricted code; a context that the thread had when the marker was taken is the
@@ -13192,6 +13335,12 @@ QoreClass* parse_get_class() {
     return cls ? cls->cls : nullptr;
 }
 
+// the parse and commit class contexts that these set are not recorded for the update scopes of shared objects
+// (qore#7795): they are set by the parse and commit of code (QoreParseClassHelper, QoreDeferredMethodBindScope, the
+// parse of closures and the parse location of a Program), and the code that runs under them, the initializers of
+// constants and static variables, runs only while code is parsed or committed; in an update scope, that is only when
+// the scope's own trusted code parses or commits code, which the code that it calls in the scope cannot cause.  The
+// calls that such code makes switch the class context with the helpers, which record it
 void thread_set_class_and_ns(const qore_class_private* new_cls, qore_ns_private* new_ns,
         const qore_class_private*& old_cls, qore_ns_private*& old_ns) {
     ThreadData* td = thread_data.get();
@@ -13282,11 +13431,11 @@ namespace {
 class QoreProcessEndCallbacks {
 public:
     //! @param wait_ms the longest wait of a thread that reaches an end point while the callbacks run on another thread
-    DLLLOCAL explicit QoreProcessEndCallbacks(int64 wait_ms) : wait_ms(wait_ms) {
+    explicit QoreProcessEndCallbacks(int64 wait_ms) : wait_ms(wait_ms) {
     }
 
     //! Registers a callback of the process \a pid; returns its ID, or -1 if the process has started to end
-    DLLLOCAL int64 add(qore_process_end_callback_t cb, void* arg, pid_t pid) {
+    int64 add(qore_process_end_callback_t cb, void* arg, pid_t pid) {
         std::lock_guard<std::mutex> l(m);
         if (!isIdleLocked(pid)) {
             return -1;
@@ -13296,7 +13445,7 @@ public:
     }
 
     //! Deregisters a callback; never waits: 0 if it had not run, 1 if it ran or runs on another thread, -1 if unknown
-    DLLLOCAL int remove(int64 id) {
+    int remove(int64 id) {
         std::lock_guard<std::mutex> l(m);
         for (auto i = entries.begin(), e = entries.end(); i != e; ++i) {
             if (i->id == id) {
@@ -13314,7 +13463,7 @@ public:
 
         @return true if this call ran the callbacks
     */
-    DLLLOCAL bool run(qore_process_end_e reason, pid_t pid) {
+    bool run(qore_process_end_e reason, pid_t pid) {
         std::vector<Entry> snapshot;
         {
             std::unique_lock<std::mutex> l(m);
@@ -13372,19 +13521,19 @@ public:
 
 #ifdef DEBUG
     //! sets the wait bound
-    DLLLOCAL void setWaitMs(int64 ms) {
+    void setWaitMs(int64 ms) {
         std::lock_guard<std::mutex> l(m);
         wait_ms = ms;
     }
 
     //! waits until the callbacks have started to run, at most \a timeout_ms; returns true if they have
-    DLLLOCAL bool waitStarted(int64 timeout_ms) {
+    bool waitStarted(int64 timeout_ms) {
         std::unique_lock<std::mutex> l(m);
         return started_cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [this] () { return state != Idle; });
     }
 
     //! waits until a thread waits for the callbacks, at most \a timeout_ms; returns true if one does
-    DLLLOCAL bool waitWaiter(int64 timeout_ms) {
+    bool waitWaiter(int64 timeout_ms) {
         std::unique_lock<std::mutex> l(m);
         return waiter_cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [this] () { return waiters > 0; });
     }
@@ -13426,11 +13575,11 @@ private:
     int waiters = 0;
 #endif
 
-    DLLLOCAL bool isIdleLocked(pid_t pid) const {
+    bool isIdleLocked(pid_t pid) const {
         return state == Idle || state_pid != pid;
     }
 
-    DLLLOCAL Entry* findLocked(int64 id) {
+    Entry* findLocked(int64 id) {
         for (Entry& e : entries) {
             if (e.id == id) {
                 return &e;
@@ -13508,7 +13657,13 @@ bool qore_dbg_process_end_cbs_wait_waiter(void* cbs, int64 timeout_ms) {
 }
 #endif
 
-void qore_exit_process(int rc) {
+//! ends the process
+/** @param rc the exit status
+    @param last_thread true if called after the release of the TID of the last thread that runs Qore code in a child
+    process that has no main thread (qore_fork_child_threads_ended()): the calling thread has no TID and its thread
+    data are deleted, and its own share of the thread counters is not waited for
+*/
+static void qore_exit_process_intern(int rc, bool last_thread) {
     qore_exiting.store(true, std::memory_order_relaxed);
 
     // call exit() in a single-threaded process; flushes file buffers, etc
@@ -13519,9 +13674,17 @@ void qore_exit_process(int rc) {
     // External workers remain in tp_thread_counter until their native join,
     // including TLS destruction after releasing their Qore TID. Do not wait for
     // them here: exit() can be called by a worker or while its cleanup is blocked.
-    bool single_threaded = thread_list.getNumThreads() <= 1
+    if (last_thread && qore_tp_thread_counter_share) {
+        // the calling thread, which has external lifecycle management, does not reach the end of its thread, where
+        // the reaper would release its count after joining it (ExternalThreadReaper::complete()): released here
+        qore_counter_ops(tp_thread_counter).dec();
+        qore_tp_thread_counter_share = 0;
+    }
+    // the last thread of a child process without a main thread has released its TID (qore#7613): it is not the signal
+    // thread, and it is the only thread left that ran Qore code
+    bool single_threaded = thread_list.getNumThreads() <= (last_thread ? 0u : 1u)
 #ifdef HAVE_SIGNAL_HANDLING
-        && q_gettid() > 0
+        && (last_thread || q_gettid() > 0)
 #endif
         && !tp_thread_counter.getCount()
         && !qore_exit_wait_finishing_threads();
@@ -13534,6 +13697,10 @@ void qore_exit_process(int rc) {
         // static destruction and access the destroyed manager mutex unless it has been joined.
         // A running callback can depend on this thread, so it requires immediate process exit.
         if (!QSM.stopForExit()) {
+            if (last_thread) {
+                // as below
+                fflush(nullptr);
+            }
             _Exit(rc);
         }
 #endif
@@ -13561,7 +13728,16 @@ void qore_exit_process(int rc) {
     }
     // do not call exit here since it will try to execute cleanup, which will cause crashes
     // in multithreaded programs; call _Exit() instead
+    if (last_thread) {
+        // no thread that runs Qore code is left to write to the streams: their buffers are written as when the last
+        // thread of the process ends
+        fflush(nullptr);
+    }
     _Exit(rc);
+}
+
+void qore_exit_process(int rc) {
+    qore_exit_process_intern(rc, false);
 }
 
 #ifdef DEBUG
@@ -13841,7 +14017,7 @@ int q_deregister_foreign_thread() {
     assert(xsink.isException() || !td->active_exceptions);
 
     // delete internal thread data structure and release TID entry
-    thread_list.deleteDataRelease(tid);
+    thread_list.deleteDataRelease(tid, true);
 
     qore_thread_cleanup();
 
@@ -14045,7 +14221,8 @@ public:
             return false;
         }
         AutoLocker al(mutex);
-        if (!started || stopping) {
+        // the record of the thread that called fork() is used whether or not the reaper runs (see isForkThreadLocked())
+        if (isForkThreadLocked() || !started || stopping) {
             delete t;
             return false;
         }
@@ -14073,7 +14250,9 @@ public:
         arg->native_id = pthread_self();
         {
             AutoLocker al(mutex);
-            if (started) {
+            // the record of the thread that called fork() is used whether or not the reaper runs (see
+            // isForkThreadLocked())
+            if (!isForkThreadLocked() && started) {
                 assert(!stopping && !arg->next);
                 if (tail) {
                     tail->next = arg;
@@ -14088,8 +14267,10 @@ public:
         // the thread started before a fork() that it made, and ends in the child, where the reaper of the parent
         // does not exist (see forkChild()) and no thread can join it: it detaches itself and releases what the reaper
         // would have released after joining it (qore#7579); a reaper is not started for it, as it would keep the child
-        // alive after its last thread has ended.  The count is released before the thread's thread-local destructors
-        // run, as in completeCounted()
+        // alive after its last thread has ended.  It does so also when a thread of the child started a reaper, which
+        // cannot join it (see isForkThreadLocked()).  The count is released before the thread's thread-local
+        // destructors run, as in completeCounted(): exit() does not wait for them (issue #6412), which cannot be
+        // avoided for a thread that no thread can join
         assert(forked);
         pthread_detach(pthread_self());
         delete arg;
@@ -14148,6 +14329,9 @@ public:
     void forkChild() {
         started = stopping = false;
         forked = true;
+        // called in the thread that called fork() (see isForkThreadLocked())
+        fork_thread = pthread_self();
+        fork_thread_set = true;
         // the reapers do not exist in the child
         reapers.clear();
         ended.clear();
@@ -14160,6 +14344,26 @@ public:
     }
 
 private:
+    //! in a child process, the thread that called fork() (see isForkThreadLocked())
+    pthread_t fork_thread{};
+    //! true until the thread that called fork() has ended (see isForkThreadLocked())
+    bool fork_thread_set = false;
+
+    //! returns true in a child process for the thread that called fork(), which no other thread can join (qore#7613)
+    /** That thread is the child's thread-group leader: on Linux (glibc 2.43, kernel 7.0), pthread_join() of it does not
+        return after it has ended while other threads of the child run, so a reaper would wait for it for ever and
+        keep its count in thread_counter, which exit() waits for.  It detaches itself instead.  The record is used
+        once, by that thread as it ends, so that a later thread that gets its pthread_t (where a platform reuses them)
+        is joined.
+    */
+    bool isForkThreadLocked() {
+        if (forked && fork_thread_set && pthread_equal(pthread_self(), fork_thread)) {
+            fork_thread_set = false;
+            return true;
+        }
+        return false;
+    }
+
     //! a thread counted in thread_counter that is waiting to be joined
     struct CountedThread {
         pthread_t native_id;
@@ -15789,7 +15993,7 @@ void QoreThreadList::deleteData(int tid) {
     thread_data.set(nullptr);
 }
 
-void QoreThreadList::deleteDataRelease(int tid) {
+void QoreThreadList::deleteDataRelease(int tid, bool foreign) {
     // the thread's releases from here on take the locking path: its TID's slot can be given to a new thread
     qore_robject_hazard_unregister();
     {
@@ -15801,11 +16005,15 @@ void QoreThreadList::deleteDataRelease(int tid) {
     delete thread_data.get();
     thread_data.set(nullptr);
 
+    bool last;
     {
         AutoLocker al(lck);
-        releaseIntern(tid);
+        last = releaseIntern(tid, !foreign);
     }
     notifyJoiners();
+    if (last) {
+        afterLastRelease();
+    }
 }
 
 int QoreThreadList::joinThread(int tid, int64 timeout_ms, ExceptionSink* xsink) {
@@ -16420,6 +16628,10 @@ void QoreThreadList::forkChild(int tid) {
         }
     }
     num_threads = (tid > 0 && !entry[tid].available()) ? 1 : 0;
+    // the main thread ends the process when it ends; a child that another thread created has no main thread and ends
+    // when its last thread that runs Qore code ends (qore#7613)
+    fork_child_without_main = fork_thread_not_main;
+    fork_child_ending.store(false, std::memory_order_relaxed);
     // held by this thread since forkPrepare(): released, so that the release is seen (by ThreadSanitizer, which
     // otherwise considers it held by this thread for the rest of the child's life; issue #6817), as
     // QoreForkThreadLock::child() does
@@ -16432,6 +16644,18 @@ void QoreThreadList::forkChild(int tid) {
     dbg_wait_lck.reinitAfterFork();
     qore_condition_ops(dbg_wait_cond).reinitAfterFork();
 #endif
+}
+
+void qore_fork_child_threads_ended() {
+    // as with exit() in a process whose only thread runs Qore code
+    qore_exit_process_intern(0, true);
+}
+
+bool qore_fork_thread_is_not_main(bool process_without_main) {
+    ThreadData* td = thread_data.get();
+    // a foreign thread goes on with the code of the application that it belongs to; the main thread is the thread that
+    // initialized the library, which its application (the qore binary, an embedding application) ends the process in
+    return td && td->tid > 0 && !td->foreign && (process_without_main || td->tid != initial_thread);
 }
 
 int qore_fork_get_tid() {
