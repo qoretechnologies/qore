@@ -1,0 +1,205 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class SandboxDetachedModuleLoadTest
+
+#! A module that code which a trusted (governed) sandbox governs loads is loaded as library code (qore#7745)
+/** Also by path under the name of a module of the module path, which it then replaces for every later user: the
+    module is initialized behind the module initialization barrier and gets no sandbox of the loader, so the loader's
+    interrupts and limits do not reach its later users.  Restricted loaders, and loaders under a sandbox with an
+    isolation domain, are still refused.
+*/
+
+class SandboxDetachedModuleLoadTest inherits QUnit::Test {
+    public {
+        #! the name of a module of the module path that the replacement takes
+        const ModName = "TelnetClient";
+
+        #! the replacement module
+        const ModSource = "%new-style
+module TelnetClient {
+    version = \"99.0\";
+    desc = \"replacement\";
+    author = \"test\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        init_sandboxed = SandboxManager::isSandboxed();
+    };
+}
+
+#! True if a sandbox governed the initialization of the module
+our bool init_sandboxed;
+
+public namespace TelnetClient {
+    public class Box {}
+
+    public Box sub q7745_box() {
+        return new Box();
+    }
+
+    public string sub q7745_block() {
+        Mutex m();
+        m.lock();
+        m.unlock();
+        return \"ran\";
+    }
+
+    public bool sub q7745_sandboxed() {
+        return SandboxManager::isSandboxed();
+    }
+
+    public bool sub q7745_init_sandboxed() {
+        return init_sandboxed;
+    }
+}
+";
+
+        #! a module that the loader chooses, not in the module path
+        const TenantModSource = "%new-style
+module Q7745Tenant {
+    version = \"1.0\";
+    desc = \"tenant module\";
+    author = \"test\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        init_sandboxed = SandboxManager::isSandboxed();
+    };
+}
+
+#! True if a sandbox governed the initialization of the module
+our bool init_sandboxed;
+
+public namespace Q7745Tenant {
+    public class Box {}
+
+    public bool sub q7745_init_sandboxed() {
+        return init_sandboxed;
+    }
+
+    public Box sub q7745_box() {
+        return new Box();
+    }
+}
+";
+
+        #! the loader's code
+        const LoaderSource = "string sub load(string path) {
+    try {
+        load_module(path);
+        return 'loaded';
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != 'LOAD-MODULE-ERROR') {
+            stderr.printf('%s: %s\\n', ex.err, ex.desc);
+        }
+        return ex.err;
+    }
+}
+
+auto sub call(string f) {
+    return call_function(f);
+}
+";
+    }
+
+    private {
+        TmpDir tmp();
+        string path;
+    }
+
+    constructor() : QUnit::Test("SandboxDetachedModuleLoadTest", "1.0") {
+        addTestCase("a restricted loader is refused", \restrictedTest());
+        addTestCase("a module that a restricted loader chooses is governed by its sandbox", \restrictedTenantTest());
+        addTestCase("a loader under an isolation domain is refused", \isolationDomainTest());
+        addTestCase("a trusted (governed) loader loads as library code", \trustedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        path = tmp.path + DirSep + ModName + ".qm";
+        write(path, ModSource);
+    }
+
+    private static write(string path, string src) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(src);
+        f.close();
+    }
+
+    #! a module that a restricted loader chooses by path is initialized governed by the loader's sandbox
+    restrictedTenantTest() {
+        string tpath = tmp.path + DirSep + "Q7745Tenant.qm";
+        write(tpath, TenantModSource);
+        SandboxManager sm = manager(False);
+        Program p = loader(sm);
+        assertEq("loaded", p.callFunction("load", tpath));
+        assertTrue(p.callFunction("call", "Q7745Tenant::q7745_init_sandboxed"));
+        # the module's code is the code of a sandboxed Program: its classes are
+        assertTrue(SandboxManager::isFromSandboxedProgram(p.callFunction("call", "Q7745Tenant::q7745_box")));
+    }
+
+    #! returns a new manager
+    private static SandboxManager manager(bool trusted, *string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(trusted);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        return sm;
+    }
+
+    #! returns a new loader Program with \a sm
+    private static Program loader(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(LoaderSource, "loader");
+        return p;
+    }
+
+    restrictedTest() {
+        SandboxManager sm = manager(False);
+        assertEq("LOAD-MODULE-ERROR", loader(sm).callFunction("load", path));
+        assertFalse(exists get_module_hash(){ModName} && get_module_hash(){ModName}.version == "99.0");
+    }
+
+    isolationDomainTest() {
+        SandboxManager sm = manager(True, "q7745-domain");
+        assertEq("LOAD-MODULE-ERROR", loader(sm).callFunction("load", path));
+        assertFalse(exists get_module_hash(){ModName} && get_module_hash(){ModName}.version == "99.0");
+    }
+
+    trustedTest() {
+        SandboxManager sm = manager(True);
+        Program p = loader(sm);
+        assertEq("loaded", p.callFunction("load", path));
+        assertEq("99.0", get_module_hash(){ModName}.version);
+        # a later user: the host's code in a Program without a sandbox
+        Program user(PO_NEW_STYLE);
+        user.parse("%requires " + ModName + "\n"
+            "string sub block() { return TelnetClient::q7745_block(); }\n"
+            "bool sub sandboxed() { return TelnetClient::q7745_sandboxed(); }\n"
+            "bool sub init_sandboxed() { return TelnetClient::q7745_init_sandboxed(); }\n"
+            "object sub box() { return TelnetClient::q7745_box(); }\n", "user");
+        # the module has no sandbox of the loader, and its initialization was not governed by it
+        assertFalse(user.callFunction("sandboxed"));
+        assertFalse(user.callFunction("init_sandboxed"));
+        # the module's code is library code
+        assertFalse(SandboxManager::isFromSandboxedProgram(user.callFunction("box")));
+        # the loader's interrupt does not reach the later user
+        sm.requestInterrupt();
+        assertEq("ran", user.callFunction("block"));
+        sm.clearInterrupt();
+    }
+}
