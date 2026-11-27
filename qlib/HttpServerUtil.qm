@@ -196,7 +196,9 @@ module HttpServerUtil {
     itself, it gets the \c Authorization field of a trusted handler that trusted code opted in to it
     (@ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()"),
     and the handler gets the user that the authenticator identifies and the new keys that it adds to the request
-    context, not its changes of the keys of the request or of the server.
+    context, not its changes of the keys of the request or of the server.  A handler that overrides
+    @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "authenticateRequest()" calls the method of
+    the base class for its authenticator: one that calls the authenticator itself skips this filter.
     A stream request of a class of a restricted %Program that a trusted handler creates without filtering the request
     for it is refused (\c HTTP-SERVER-ERROR): a trusted handler that creates the stream requests of restricted code
     filters its requests (setFilterRequests() or setHostsCode()).  The refusal recognizes the request context that
@@ -5515,6 +5517,10 @@ public class AbstractHttpRequestHandler {
     /** An authenticator of restricted code gets the request without its credentials (see
         @ref httpserverutil_request_credentials): it gets the \c Authorization field only when trusted code opted in
         to it with setRequestCredentialHeaders()
+
+        @note A subclass that authenticates the request itself calls this method of the base class for the
+        authenticator (@ref auth): a subclass that calls \c auth.authenticateRequest() itself gives an authenticator
+        of restricted code the raw request with its credentials, as this method does not filter it then
 
         @param listener
         @param hdr a hash of request headers
