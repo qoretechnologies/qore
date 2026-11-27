@@ -5547,15 +5547,7 @@ public class AbstractHttpRequestHandler {
         bool restricted;
         if (!trust || trust.authenticator !== authenticator
                 || trust.epoch != SandboxManager::getRestrictionEpoch()) {
-            int epoch;
-            try {
-                restricted = SandboxManager::isFromRestrictedProgram(authenticator, \epoch);
-            } catch (hash<ExceptionInfo> ex) {
-                # fails closed
-                restricted = True;
-                epoch = 0;
-            }
-            auth_trust = epoch ? {"authenticator": authenticator, "epoch": epoch} : NOTHING;
+            restricted = authenticatorIsRestricted(authenticator);
         }
         if (*hash<HttpResponseInfo> ah = restricted
                 ? authenticateRestrictedAuthenticator(authenticator, listener, hdr, \cx)
@@ -5567,6 +5559,25 @@ public class AbstractHttpRequestHandler {
         } else {
             listener.log("Handler %y: authenticated request without a user context", cx.handler_name);
         }
+    }
+
+    #! Returns @ref True if the authenticator is of a restricted %Program, and keeps a decision that it is trusted
+    #! with the restriction epoch (qore#7303)
+    /** Called by authenticateRequest() when no decision is kept for the authenticator at the current epoch; fails
+        closed
+    */
+    private:internal bool authenticatorIsRestricted(AbstractAuthenticator authenticator) {
+        int epoch;
+        bool restricted;
+        try {
+            restricted = SandboxManager::isFromRestrictedProgram(authenticator, \epoch);
+        } catch (hash<ExceptionInfo> ex) {
+            # fails closed
+            restricted = True;
+            epoch = 0;
+        }
+        auth_trust = epoch ? {"authenticator": authenticator, "epoch": epoch} : NOTHING;
+        return restricted;
     }
 
     #! Authenticates the request with the handler's authenticator of restricted code (qore#7303)

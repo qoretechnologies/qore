@@ -127,13 +127,21 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         @return the context value of the resolvers
     */
     private hash<auto> getExecutionContext(hash<auto> cx) {
-        # the decision kept while the restriction epoch does not change, for the same executor; the executor's class
-        # is checked here as well, so that the decision never depends on the object that is judged alone (qore#7303)
-        GraphQLExecutor ex = executor;
+        # the decision kept while the restriction epoch does not change, for the same executor (qore#7303)
         *hash<auto> trust = executor_trust;
-        if (trust && trust.executor === ex && trust.epoch == SandboxManager::getRestrictionEpoch()) {
+        if (trust && trust.executor === executor && trust.epoch == SandboxManager::getRestrictionEpoch()) {
             return cx;
         }
+        return executorIsRestricted() ? filterRequestForCode(cx, cx.hdr ?? {}).cx : cx;
+    }
+
+    #! Returns @ref True if the executor runs the code of a restricted %Program, and keeps a decision that it does
+    #! not with the restriction epoch (qore#7303)
+    /** The class of the executor is checked here as well as by the executor, so that the decision never depends on
+        the object that is judged alone; fails closed
+    */
+    private:internal bool executorIsRestricted() {
+        GraphQLExecutor ex = executor;
         int object_epoch;
         int code_epoch;
         bool restricted;
@@ -147,7 +155,7 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         executor_trust = (!restricted && object_epoch && object_epoch == code_epoch)
             ? {"executor": ex, "epoch": object_epoch}
             : NOTHING;
-        return restricted ? filterRequestForCode(cx, cx.hdr ?? {}).cx : cx;
+        return restricted;
     }
 
     #! handles an HTTP request carrying a GraphQL operation
