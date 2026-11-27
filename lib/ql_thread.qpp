@@ -2713,6 +2713,27 @@ bool qore_test_thread_pool_hold_dispatch(ThreadPool[ThreadPool] pool, bool hold)
 #endif
 }
 
+//! Test support (not documented as API): waits for the threads that wait for the stop of a thread pool
+/** In a debug build, the call waits until \a count threads that stop or delete a pool with a task cancel callback
+    (ThreadPool::setTaskCancelCallback()) wait for its own thread to run the cancel callbacks of its canceled tasks,
+    or until \a ms has passed (qore#7784)
+
+    Waiting for the stops of a pool controls its threads: code that may not control threads (\c THREAD_CONTROL) cannot
+    reference it
+
+    @return True in a debug build if they wait, False at the timeout or otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_wait_stop_waiters(ThreadPool[ThreadPool] pool, int count, timeout ms) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    return pool->dbgWaitForStopWaiters((int)count, ms);
+#else
+    // only a debug build waits
+    static_cast<void>(count);
+    static_cast<void>(ms);
+    return false;
+#endif
+}
+
 // Test support for the HTTP fast routes (design/http-server-fast-routes.md); not documented as API.
 
 //! Runs an action inside a fast route scope and returns the number of times the debug-build guard reported it

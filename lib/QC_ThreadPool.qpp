@@ -139,7 +139,7 @@ static void tp_start_thread(ExceptionSink* xsink, ThreadPool* tp) {
     tp->worker(xsink);
 }
 
-thread_local const ThreadPool* ThreadPool::current_manager = nullptr;
+thread_local std::shared_ptr<ThreadPool::FinishState> ThreadPool::current_manager_state;
 std::mutex ThreadPool::wait_graph_mx;
 
 ThreadPool::ThreadPool(ExceptionSink* xsink, int n_max, int n_minidle, int n_maxidle, int n_release_ms,
@@ -203,7 +203,7 @@ bool ThreadPool::detachCurrentThread() {
 
 void ThreadPool::worker(ExceptionSink* xsink) {
     // a stop of the pool in a cancel callback that this thread runs does not wait for this thread (see waitStopped())
-    current_manager = this;
+    current_manager_state = finish_state;
     SafeLocker sl(m);
 
     for (int i = 0; i < minidle; ++i) {
@@ -352,6 +352,8 @@ void ThreadPool::worker(ExceptionSink* xsink) {
     // cancellations; it cannot be set again, as the pool is stopped
     ReferenceHolder<ResolvedCallReferenceNode> pool_cancel_cb(task_cancel_cb, xsink);
     task_cancel_cb = nullptr;
+    // a stop that starts from now on waits for the end of this thread's work as one that started before
+    cancel_wait = (bool)*pool_cancel_cb;
 
     // the end of this thread's work is signaled through the shared state, as the pool can be destroyed as soon as the
     // lock is released (a cancel callback can release its last reference)
@@ -677,7 +679,10 @@ tp.submit(task: sub () { call_function(arg); });
     @param cancel_data an optional value that the pool gives its task cancel callback with the task if it cancels the
     task (the callback's second argument; see
     @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"), for example the
-    owner's record of the task; the pool holds it until the task has run or been canceled (since %Qore 3.0)
+    owner's record of the task; the pool holds it until the task has run or been canceled (since %Qore 3.0).  It is
+    data, not code that the pool runs: unlike \a task and \a cancel_callback, it is not checked for code that may not
+    use the thread classes, so a task cancel callback must not call a callable that it gets as cancel data unless it
+    knows its origin, as such a callable would run in the pool's thread
 
     @throw THREAD-CREATION-FAILURE the pool was created by a Program with a sandbox, the pool has no worker, and the
     thread limit of the sandbox is reached (see @ref sandbox_resources)

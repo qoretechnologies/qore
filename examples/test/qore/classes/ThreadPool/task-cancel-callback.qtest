@@ -129,7 +129,10 @@ class TaskCancelCallbackTest inherits QUnit::Test {
         addTestCase("stops in a task of the pool", \workerStopTest());
         addTestCase("a cancel callback stops another pool", \otherPoolStopTest());
         addTestCase("the cancel callbacks of two pools stop each other", \mutualStopTest());
-        addTestCase("two threads wait for the stop of a pool", \twoWaitersTest());
+        addTestCase("two threads wait for the stop of a pool, one of them starting during the cancellations",
+            \twoWaitersTest());
+        addTestCase("a pool without a task cancel callback is deleted while its cancel callback stops another pool",
+            \noCallbackPoolDeletedTest());
         addTestCase("a pool without a task cancel callback stops under a lock of its cancel callbacks",
             \noPoolCallbackLockTest());
         addTestCase("a cancellation request for the thread that stops the pool", \stoppingThreadCancelTest());
@@ -517,8 +520,8 @@ ThreadPool sub create() {
         ThreadPool b(1);
         holdOrSkip(a);
         holdOrSkip(b);
-        # the cancel callbacks of the pools stop each other: the second stop does not wait for the pool whose own
-        # thread waits for its own pool
+        # the cancel callbacks of the pools stop each other: a's own thread waits for b's cancellations, and b's own
+        # thread, which then stops a, finds that a's own thread waits for b, and does not wait for a in turn
         a.setTaskCancelCallback(sub (code task, auto cancel_data) {
             q.push("a: stopping b");
             b.stop();
@@ -549,12 +552,15 @@ ThreadPool sub create() {
         ThreadPool tp(1);
         holdOrSkip(tp);
         Counter stopped(2);
+        # set when the callback has returned
+        bool callback_done;
         {
             CancelRecorder rec(released, "pool");
             tp.setTaskCancelCallback(sub (code task, auto cancel_data) {
                 q.push("in callback");
                 block.waitForZero(HangTimeout);
                 rec.canceled(task);
+                callback_done = True;
             });
         }
         tp.submit(sub (*bool canceled) {});
@@ -562,16 +568,44 @@ ThreadPool sub create() {
         code stop = sub () {
             on_exit stopped.dec();
             tp.stop();
-            q.push(sprintf("stop returned; %d released", released.size()));
+            q.push(sprintf("stop returned; callback done: %y", callback_done));
         };
         background stop();
         assertEq("in callback", q.get(HangTimeout));
+        # the second stop starts while the cancellations run, after the pool's thread took the callback over
         background stop();
+        assertTrue(qore_test_thread_pool_wait_stop_waiters(tp, 2, HangTimeout), "both stops wait");
         block.dec();
         assertEq(0, stopped.waitForZero(HangTimeout), "both stops return");
+        assertEq(("stop returned; callback done: True", "stop returned; callback done: True"), getItems(q, 2),
+            "both stops return after the cancellations");
         assertEq(("callback pool", "released pool"), getItems(released, 2), "the callback is released once");
         assertEq(0, released.size());
-        assertEq(2, q.size(), "both stops have returned");
+    }
+
+    noCallbackPoolDeletedTest() {
+        # regression test (qore#7784 review): a pool without a task cancel callback is deleted while its own thread
+        # runs a task's cancel callback, which stops a pool with a task cancel callback: the stop waits for that
+        # pool, and the record of the wait does not use the deleted pool
+        Queue q();
+        Counter go(1);
+        ThreadPool b(1);
+        holdOrSkip(b);
+        b.setTaskCancelCallback(sub (code task, auto cancel_data) { q.push("b canceled"); });
+        b.submit(sub (*bool canceled) {});
+        {
+            ThreadPool a(1);
+            holdOrSkip(a);
+            a.submit(sub () {}, sub () {
+                go.waitForZero(HangTimeout);
+                b.stop();
+                q.push("b stopped");
+            });
+            # a has no task cancel callback: its deletion does not wait for its cancellations, and frees the pool
+            remove a;
+        }
+        go.dec();
+        assertEq(("b canceled", "b stopped"), getItems(q, 2));
     }
 
     noPoolCallbackLockTest() {

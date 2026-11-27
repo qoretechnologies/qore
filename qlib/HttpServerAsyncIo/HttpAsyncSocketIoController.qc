@@ -7952,10 +7952,10 @@ class HttpHandlerHandoff {
         by the runner of the dispatch's task (HttpAsyncSocketIoController::dispatchTaskRunner()) when its run raised
         an exception, which, before the work item was taken, means that the runner could not call the controller,
         which was deleted (the pool outlived it).  A work item that a run took is not here any more: the run ended
-        the dispatch, and nothing is done.  The body, which is the request's dispatch closure, is called with \c aborting_dispatch set, in this
-        thread only, so a body that a task runs never takes it for an abort: it ends the dispatch without the request
-        (the target's preparation of the request is canceled and the connection closed, then the count ends), through
-        static methods that do so also when the controller was deleted.
+        the dispatch, and nothing is done.  The body, which is the request's dispatch closure, is called with
+        \c aborting_dispatch set, in this thread only, so a body that a task runs never takes it for an abort: it
+        ends the dispatch without the request (the target's preparation of the request is canceled and the connection
+        closed, then the count ends), through static methods that do so also when the controller was deleted.
 
         A canceled task's abort runs in the pool's own thread with the context of the task's submission (its sandbox
         scope, run-time parse options and caller Program), as the pool's cancel callbacks do; it runs only the

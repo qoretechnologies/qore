@@ -35,6 +35,7 @@
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreSandboxPollOps.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <memory>
@@ -354,13 +355,21 @@ protected:
     //! true if stopFromOwnWorker() counted the cancellations in \a thread_counter, which the manager thread ends
     bool cancel_count = false;
 
+    //! true if the pool had a task cancel callback when it stopped: its stops wait for the end of the manager thread's
+    //! work (see waitStopped()); set by the manager thread with \a m held when it takes the callback over
+    bool cancel_wait = false;
+
     //! The end of the manager thread's work: set when it has run the cancel callbacks of the canceled tasks
     /** Shared with the manager thread, which signals it after its last use of the pool: a thread that stops or
         destroys the pool (stop(), stopWait(), the destructor) waits for it and releases \a task_cancel_cb itself,
         which the manager hands over to it, so that the release, which can run Qore code of the callback's Program
         (the destructors of the objects that it holds), runs in that thread, which the end of a Program (its own
         thread, which destroys the Program's global variables) or the code that stops the pool keeps running, and
-        never in the manager thread after the Program was closed to other threads (qore#7784)
+        never in the manager thread after the Program was closed to other threads (qore#7784).
+
+        It also identifies the pool's manager thread (\a current_manager_state) and records the pool whose stop that
+        thread waits for (\a waits_for), so that the state, which the manager thread and every waiting thread hold,
+        is never used after it was freed, also when the pool itself was destroyed.
     */
     struct FinishState {
         std::mutex mx;
@@ -371,6 +380,9 @@ protected:
         int waiters = 0;
         //! the pool's task cancel callback, which the manager hands over to a waiting thread to release
         ResolvedCallReferenceNode* cb = nullptr;
+        //! the state of the pool whose stop this pool's manager thread waits for in a cancel callback, or nullptr;
+        //! guarded by \a wait_graph_mx
+        std::shared_ptr<FinishState> waits_for;
 
         DLLLOCAL ~FinishState() {
             // a waiting thread takes it
@@ -379,27 +391,55 @@ protected:
     };
     std::shared_ptr<FinishState> finish_state = std::make_shared<FinishState>();
 
-    //! The pool whose manager thread is the current thread, or nullptr
-    DLLLOCAL static thread_local const ThreadPool* current_manager;
+    //! The state of the pool whose manager thread is the current thread, or nullptr
+    DLLLOCAL static thread_local std::shared_ptr<FinishState> current_manager_state;
 
-    //! Waits for the pool to stop, and unless called by the manager thread (a cancel callback), for the end of its
-    //! work, and releases the pool's task cancel callback if the manager handed it over; \a sl holds \a m, which is
-    //! released while waiting
-    /** @param xsink for the exceptions of the release of the callback; nullptr to report them
+    //! Guards \a FinishState::waits_for of every pool
+    DLLLOCAL static std::mutex wait_graph_mx;
+
+    //! Waits for the pool to stop, and for a pool that had a task cancel callback, unless called by its own manager
+    //! thread (a cancel callback), for the end of its work, and releases the callback if the manager handed it over;
+    //! \a sl holds \a m, which is released while waiting
+    /** A pool without a task cancel callback keeps the behavior of a pool without the callback: the stop returns when
+        the pool has stopped, and the cancel callbacks of its tasks run in its own thread afterwards.  The callback
+        cannot be set once the pool is stopping, so the decision made before the pool has stopped holds; a stop that
+        starts after the manager took the callback over waits as well (\a cancel_wait).
+
+        The manager thread of another pool (a cancel callback of that pool stops this one) does not wait if this
+        pool's manager thread waits for the caller's pool, directly or through the manager threads of other pools
+        (cancel callbacks of pools that stop each other): the wait would never end.
+
+        @param xsink for the exceptions of the release of the callback; nullptr to report them
     */
     DLLLOCAL void waitStopped(SafeLocker& sl, ExceptionSink* xsink) {
-        // only a pool with a task cancel callback is waited for, so that the callback is released in this thread (see
-        // FinishState); a pool without one keeps the behavior of a pool without the callback: the stop returns when
-        // the pool has stopped, and the cancel callbacks of its tasks run in its own thread afterwards.  The callback
-        // cannot be set once the pool is stopping, so the decision holds until the pool has stopped
         std::shared_ptr<FinishState> fs;
-        // the manager thread of another pool that waits for this one (a cancel callback of that pool stops this one)
-        const ThreadPool* waiting_manager = nullptr;
-        if (task_cancel_cb && current_manager != this && registerManagerWait(waiting_manager)) {
+        // the state of the manager thread that calls, which waits for this pool, if any
+        std::shared_ptr<FinishState> caller;
+        if ((task_cancel_cb || cancel_wait) && current_manager_state != finish_state) {
             fs = finish_state;
-            // registered before the pool can stop, so that the manager hands the callback over to this thread
-            std::lock_guard<std::mutex> lg(fs->mx);
-            ++fs->waiters;
+            caller = current_manager_state;
+            if (caller) {
+                std::lock_guard<std::mutex> lg(wait_graph_mx);
+                for (FinishState* p = fs->waits_for.get(); p; p = p->waits_for.get()) {
+                    if (p == caller.get()) {
+                        // this pool's manager thread waits for the caller's pool
+                        fs.reset();
+                        break;
+                    }
+                }
+                if (fs) {
+                    caller->waits_for = fs;
+                } else {
+                    caller.reset();
+                }
+            }
+            if (fs) {
+                // registered before the manager can finish, so that it hands the callback over to this thread
+                std::lock_guard<std::mutex> lg(fs->mx);
+                ++fs->waiters;
+                // for qore_test_thread_pool_wait_stop_waiters()
+                fs->cv.notify_all();
+            }
         }
         while (!stopped) {
             stopCond.wait(m);
@@ -418,9 +458,9 @@ protected:
             cb = fs->cb;
             fs->cb = nullptr;
         }
-        if (waiting_manager) {
+        if (caller) {
             std::lock_guard<std::mutex> lg(wait_graph_mx);
-            waiting_manager->manager_waits_for = nullptr;
+            caller->waits_for.reset();
         }
         if (cb) {
             if (xsink) {
@@ -434,38 +474,19 @@ protected:
         sl.lock();
     }
 
-    //! Decides if the calling thread can wait for this pool, and records the wait of a manager thread
-    /** A manager thread (a cancel callback of another pool) does not wait for this pool if this pool's manager thread
-        waits for the caller's pool, directly or through the manager threads of other pools (cancel callbacks of pools
-        that stop each other): the wait would never end.  The check and the record are atomic, so that two manager
-        threads that stop each other's pools cannot both wait.
-
-        @param waiting_manager set to the caller's pool if the caller is a manager thread that waits
-        @return true if the caller waits
+public:
+    //! test support (qore_test_thread_pool_wait_stop_waiters()): waits until at least \a count threads wait for
+    //! the end of the manager thread's work (see waitStopped())
+    /** @return true if they do, false at the timeout
     */
-    DLLLOCAL bool registerManagerWait(const ThreadPool*& waiting_manager) const {
-        const ThreadPool* caller = current_manager;
-        if (!caller) {
-            return true;
-        }
-        std::lock_guard<std::mutex> lg(wait_graph_mx);
-        // every pool in the chain is kept by the thread that waits for it
-        for (const ThreadPool* p = manager_waits_for; p; p = p->manager_waits_for) {
-            if (p == caller) {
-                return false;
-            }
-        }
-        caller->manager_waits_for = this;
-        waiting_manager = caller;
-        return true;
+    DLLLOCAL bool dbgWaitForStopWaiters(int count, int64 timeout_ms) {
+        std::shared_ptr<FinishState> fs = finish_state;
+        std::unique_lock<std::mutex> l(fs->mx);
+        return fs->cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
+            [&fs, count] () { return fs->waiters >= count; });
     }
 
-    //! The pool that this pool's manager thread waits for in a cancel callback (waitStopped()), or nullptr; guarded by
-    //! \a wait_graph_mx
-    mutable const ThreadPool* manager_waits_for = nullptr;
-
-    //! Guards \a manager_waits_for of every pool
-    DLLLOCAL static std::mutex wait_graph_mx;
+protected:
 
     int max,        // maximum number of threads in pool (if <= 0 then unlimited)
         minidle,     // minimum number of idle threads
