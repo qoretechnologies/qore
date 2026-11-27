@@ -1,0 +1,445 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/program-creator-restrictions"
+%requires QUnit
+%requires WebUtil
+# loaded here first, so that the Programs of the modules have the options of this unrestricted Program
+%requires PcrCompiler
+%requires PcrRelay
+%requires PcrEval
+%requires PcrThreads
+
+%exec-class ProgramCreatorRestrictionsTest
+
+#! Tests that a Program created while restricted code is on the call stack takes and locks the restrictions of that
+#! code, whatever code creates it (qore#7860)
+/** Module code that restricted code calls creates a Program (a child of the module's Program, an independent Program
+    or an evaluation Program; through another module, a callback of the restricted code, or on a thread or in a
+    thread pool that the module code starts) and compiles code that uses a functional domain that the restricted
+    code may not use: the code is refused when it is parsed, also through WebUtil's template managers, and the new
+    Program cannot remove the restrictions.  The restrictions of every restricted Program on the call stack apply.
+    The code of a trusted build (SandboxManager::createTrustedBuildCall()) creates Programs as trusted code, the
+    initialization of library module code is not a call by the restricted code that loads it, a trusted caller gets
+    the options that the module gives, the sandbox of the restricted code governs the code of the new Program, and a
+    creation whose calling code cannot be resolved fails.
+*/
+class ProgramCreatorRestrictionsTest inherits QUnit::Test {
+    public {
+        #! the functional domains tested: the restriction, code that parses only without it, and the error of its
+        #! parse with it
+        const Domains = {
+            "EXTERNAL_PROCESS": {
+                "mask": PO_NO_EXTERNAL_PROCESS,
+                "src": "auto sub f() { if (False) { backquote('true'); } return 'ran'; }",
+                "err": "PARSE-EXCEPTION",
+            },
+            "EXTERNAL_INFO": {
+                "mask": PO_NO_EXTERNAL_INFO,
+                "src": "auto sub f() { if (False) { gethostname(); } return 'ran'; }",
+                "err": "PARSE-EXCEPTION",
+            },
+            "FILESYSTEM": {
+                "mask": PO_NO_FILESYSTEM,
+                "src": "auto sub f() { if (False) { is_file('/'); } return 'ran'; }",
+                "err": "PARSE-EXCEPTION",
+            },
+            "NETWORK": {
+                "mask": PO_NO_NETWORK,
+                "src": "auto sub f() { if (False) { new Socket(); } return 'ran'; }",
+                "err": "ILLEGAL-CLASS-INSTANTIATION",
+            },
+            "PROCESS_CONTROL": {
+                "mask": PO_NO_PROCESS_CONTROL,
+                "src": "auto sub f() { if (False) { exit(); } return 'ran'; }",
+                "err": "PARSE-EXCEPTION",
+            },
+            "THREAD_CONTROL": {
+                "mask": PO_NO_THREAD_CONTROL,
+                "src": "auto sub f() { if (False) { background sleep(0); } return 'ran'; }",
+                "err": "PARSE-EXCEPTION",
+            },
+        };
+
+        #! the ways that the restricted code has module code create a Program for it
+        const Paths = (
+            "child", "independent", "eval", "relay", "relay-independent", "callback", "thread",
+            "thread-independent", "pool", "callback-thread",
+        );
+
+        #! the paths through PcrThreads, which uses threads: not for code restricted from thread control
+        const ThreadPaths = ("thread", "thread-independent", "pool", "callback-thread");
+
+        #! the code of the restricted Programs
+        const TenantSource = "%modern
+%requires PcrCompiler
+%requires PcrRelay
+%requires PcrEval
+auto sub run(string path, string src) {
+    switch (path) {
+        case 'direct': {
+            Program p(PO_NEW_STYLE);
+            p.parse(src, 'direct');
+            return p.callFunction('f');
+        }
+        case 'child': return PcrCompiler::child(src);
+        case 'independent': return PcrCompiler::independent(src);
+        case 'eval': return PcrEval::eval(src);
+        case 'relay': return PcrRelay::child(src);
+        case 'relay-independent': return PcrRelay::independent(src);
+        case 'callback': return PcrCompiler::call(auto sub () { return PcrCompiler::child(src); });
+    }
+    return run_threads(path, src);
+}
+auto sub try_run(string path, string src) {
+    try {
+        return run(path, src);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+auto sub call(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! the code of the restricted Programs that may use threads
+        const TenantThreadSource = "%requires PcrThreads
+auto sub run_threads(string path, string src) {
+    switch (path) {
+        case 'thread': return PcrThreads::child_on_thread(src);
+        case 'thread-independent': return PcrThreads::independent_on_thread(src);
+        case 'pool': return PcrThreads::child_in_pool(src);
+        case 'callback-thread': return PcrThreads::call_on_thread(auto sub () { return PcrCompiler::child(src); });
+    }
+    throw 'UNKNOWN-PATH', path;
+}
+";
+
+        #! the code of the restricted Programs that may not use threads
+        const TenantNoThreadSource = "auto sub run_threads(string path, string src) {
+    throw 'UNKNOWN-PATH', path;
+}
+";
+
+        #! code that reports what the module code that creates a Program does with it
+        const RelaxSource = "%modern
+%requires PcrCompiler
+hash<auto> sub relax(bool independent) {
+    hash<auto> rv = {};
+    Program p = independent ? PcrCompiler::create_independent() : PcrCompiler::create();
+    rv.taken = p.getFullParseOptions().hasAll('no-external-process');
+    try {
+        p.disableParseOptions(PO_NO_EXTERNAL_PROCESS);
+        rv.disable = 'allowed';
+    } catch (hash<ExceptionInfo> ex) {
+        rv.disable = ex.err;
+    }
+    try {
+        p.replaceParseOptions(PO_NEW_STYLE);
+        rv.replace = 'allowed';
+    } catch (hash<ExceptionInfo> ex) {
+        rv.replace = ex.err;
+    }
+    try {
+        p.setParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        rv.positive = 'allowed';
+    } catch (hash<ExceptionInfo> ex) {
+        rv.positive = ex.err;
+    }
+    rv.kept = p.getFullParseOptions().hasAll('no-external-process');
+    rv.no_child = p.getFullParseOptions().hasAll('no-child-restrictions');
+    try {
+        p.parse('auto sub f() { if (False) { backquote(\"true\"); } return \"ran\"; }', 'relax');
+        rv.use = p.callFunction('f');
+    } catch (hash<ExceptionInfo> ex) {
+        rv.use = ex.err;
+    }
+    return rv;
+}
+hash<auto> sub options(bool independent) {
+    ParseOptions o = independent
+        ? PcrCompiler::independent_options(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS)
+        : PcrCompiler::child_options(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+    return {
+        'no-external-process': o.hasAll('no-external-process'),
+        'no-child-restrictions': o.hasAll('no-child-restrictions'),
+    };
+}
+";
+    }
+
+    constructor() : QUnit::Test("ProgramCreatorRestrictionsTest", "1.0", \ARGV) {
+        foreach string dom in (keys Domains) {
+            addTestCase(sprintf("a Program that module code creates takes the %s restriction of its caller", dom),
+                domainCase(dom, False));
+            addTestCase(sprintf("a Program that module code creates takes the %s restriction of a sandboxed caller",
+                dom), domainCase(dom, True));
+        }
+        addTestCase("WebUtil templates take the restrictions of their caller", \webUtil());
+        addTestCase("a Program that module code creates cannot remove the restrictions of its caller", \relax());
+        addTestCase("the restrictions of every restricted Program on the call stack apply", \unionOfCallers());
+        addTestCase("code inside a trusted build creates Programs as trusted code", \trustedBuild());
+        addTestCase("a trusted caller gets the options that module code gives", \trustedCaller());
+        addTestCase("the initialization of library module code does not take the restrictions of its loader",
+            \moduleInit());
+        addTestCase("the sandbox of the caller governs a Program that module code creates", \callerSandbox());
+        addTestCase("a Program is not created when the restrictions of the calling code cannot be resolved",
+            \failClosed());
+        set_return_value(main());
+    }
+
+    #! returns a restricted Program with the code of the tenants
+    private Program tenant(int mask, bool sandboxed = False) {
+        Program p(PO_NEW_STYLE | mask);
+        if (sandboxed) {
+            # a sandbox that refuses nothing: only the parse options restrict the code
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+        }
+        p.parse(TenantSource + ((mask & PO_NO_THREAD_CONTROL) ? TenantNoThreadSource : TenantThreadSource),
+            "tenant");
+        return p;
+    }
+
+    #! code that uses the domain is refused on every path, and parses on every path without the restriction
+    private code domainCase(string dom, bool sandboxed) {
+        return sub () {
+            hash<auto> d = Domains{dom};
+            Program restricted = tenant(d.mask, sandboxed);
+            # another restriction, which the code does not need: it runs on every path
+            Program other = tenant(dom == "EXTERNAL_INFO" ? PO_NO_EXTERNAL_PROCESS : PO_NO_EXTERNAL_INFO,
+                sandboxed);
+            # the result of each path: the error for the restricted code (which cannot create such a Program itself
+            # either), and the value of the code for the other code
+            hash<string, string> expected = {"direct": d.err};
+            hash<string, auto> actual = {"direct": restricted.callFunction("try_run", "direct", d.src)};
+            foreach string path in (Paths) {
+                if ((d.mask & PO_NO_THREAD_CONTROL) && inlist(path, ThreadPaths)) {
+                    continue;
+                }
+                expected{path} = d.err;
+                actual{path} = restricted.callFunction("try_run", path, d.src);
+                expected{path + " (other)"} = "ran";
+                actual{path + " (other)"} = other.callFunction("try_run", path, d.src);
+            }
+            assertEq(expected, actual);
+        };
+    }
+
+    #! the templates of WebUtil's template managers are refused the domains of their caller
+    webUtil() {
+        string src = "%modern
+%requires WebUtil
+auto sub render(string tmpl) {
+    try {
+        StaticTemplateManager stm(0);
+        stm.add('t.html', tmpl);
+        return stm.render('t.html', {}).body;
+    } catch (hash<ExceptionInfo> ex) {
+        # the template manager reports the parse error of the template's code in its own error
+        if (ex.err == 'TEMPLATE-ERROR' && ex.desc =~ /^PARSE-EXCEPTION: .*functional domain: /) {
+            return 'PARSE-EXCEPTION';
+        }
+        return ex.err;
+    }
+}
+";
+        hash<string, string> templates = {
+            "EXTERNAL_PROCESS": "<p>{{ False ? backquote('true') : 'ran' }}</p>",
+            "EXTERNAL_INFO": "<p>{{ False ? gethostname() : 'ran' }}</p>",
+            "FILESYSTEM": "<p>{{ False ? is_file('/') : 'ran' }}</p>",
+        };
+        hash<string, string> expected = {};
+        hash<string, auto> actual = {};
+        foreach hash<auto> i in (templates.pairIterator()) {
+            foreach bool sandboxed in ((False, True)) {
+                Program restricted(PO_NEW_STYLE | Domains{i.key}.mask);
+                Program free(PO_NEW_STYLE);
+                if (sandboxed) {
+                    SandboxManager sm();
+                    sm.setFilesystemDefaultPolicy(True);
+                    sm.setNetworkDefaultPolicy(True);
+                    restricted.setSandboxManager(sm);
+                    free.setSandboxManager(sm);
+                }
+                restricted.parse(src, "restricted");
+                free.parse(src, "free");
+                string label = sprintf("%s sandboxed: %y", i.key, sandboxed);
+                expected{label} = "PARSE-EXCEPTION";
+                actual{label} = restricted.callFunction("render", i.value);
+                expected{label + " (free)"} = "<p>ran</p>";
+                actual{label + " (free)"} = free.callFunction("render", i.value);
+            }
+        }
+        assertEq(expected, actual);
+    }
+
+    #! the restrictions are locked in the new Program, which does not get PO_NO_CHILD_PO_RESTRICTIONS; code with
+    #! PO_NO_CHILD_PO_RESTRICTIONS, which may create Programs with fewer restrictions itself, passes on its
+    #! restrictions only if it is sandboxed
+    relax() {
+        # sandboxed, PO_NO_CHILD_PO_RESTRICTIONS
+        foreach list<bool> v in (((False, False), (True, False), (True, True), (False, True))) {
+            bool sandboxed = v[0];
+            bool no_child = v[1];
+            Program restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS | (no_child ? PO_NO_CHILD_PO_RESTRICTIONS : 0));
+            if (sandboxed) {
+                SandboxManager sm();
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+                restricted.setSandboxManager(sm);
+            }
+            restricted.parse(RelaxSource, "relax");
+            foreach bool independent in ((False, True)) {
+                string label = sprintf("sandboxed: %y no-child-restrictions: %y independent: %y", sandboxed,
+                    no_child, independent);
+                hash<auto> rv = restricted.callFunction("relax", independent);
+                if (!sandboxed && no_child) {
+                    # the Program has the options that the module gives
+                    assertEq({
+                        "taken": False,
+                        "kept": False,
+                        "use": "ran",
+                    }, rv{"taken", "kept", "use"}, label);
+                    continue;
+                }
+                assertEq({
+                    "taken": True,
+                    "disable": "OPTIONS-LOCKED",
+                    # only code with PO_NO_CHILD_PO_RESTRICTIONS may replace the options of a Program
+                    "replace": no_child ? "OPTIONS-LOCKED" : "OPTION-ERROR",
+                    "positive": "OPTIONS-LOCKED",
+                    "kept": True,
+                    "no_child": False,
+                    "use": "PARSE-EXCEPTION",
+                }, rv, label);
+                assertEq({"no-external-process": True, "no-child-restrictions": False},
+                    restricted.callFunction("options", independent), label + " (options)");
+            }
+        }
+    }
+
+    #! a restricted Program calls the code of another restricted Program, which calls module code that creates a
+    #! Program: the restrictions of both apply
+    unionOfCallers() {
+        Program inner(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        inner.parse("%modern
+%requires PcrCompiler
+auto sub inner(string src) {
+    try {
+        return PcrCompiler::child(src);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "inner");
+        Program outer(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        outer.parse("%modern
+auto sub outer(code c, string src) {
+    return c(src);
+}
+", "outer");
+        code inner_call = inner.getCallReference("inner");
+        # the restriction of the outer Program applies, also though only the inner one is the module's caller
+        assertEq("PARSE-EXCEPTION", outer.callFunction("outer", inner_call, Domains.EXTERNAL_PROCESS.src));
+        # and that of the inner one
+        assertEq("PARSE-EXCEPTION", outer.callFunction("outer", inner_call, Domains.EXTERNAL_INFO.src));
+        # the inner one called by trusted code: only its own restriction applies
+        assertEq("ran", inner.callFunction("inner", Domains.EXTERNAL_PROCESS.src));
+    }
+
+    #! creates a Program with the fixed code of the host in the module, for a trusted build
+    static auto build() {
+        return PcrCompiler::child(Domains.EXTERNAL_PROCESS.src);
+    }
+
+    #! a trusted build that restricted code calls creates a Program as trusted code; the same host code called by the
+    #! restricted code directly does not
+    trustedBuild() {
+        code cap = SandboxManager::createTrustedBuildCall(\ProgramCreatorRestrictionsTest::build());
+        foreach bool sandboxed in ((False, True)) {
+            Program restricted = tenant(PO_NO_EXTERNAL_PROCESS, sandboxed);
+            string label = sprintf("sandboxed: %y", sandboxed);
+            assertEq("ran", restricted.callFunction("call", cap), label);
+            assertEq("PARSE-EXCEPTION", restricted.callFunction("call", \ProgramCreatorRestrictionsTest::build()),
+                label + " (direct)");
+        }
+    }
+
+    #! trusted code gets the options that module code gives a Program that it creates for it
+    trustedCaller() {
+        foreach string dom in (keys Domains) {
+            assertEq("ran", PcrCompiler::child(Domains{dom}.src), dom);
+            assertEq("ran", PcrCompiler::independent(Domains{dom}.src), dom + " (independent)");
+            assertEq("ran", PcrEval::eval(Domains{dom}.src), dom + " (eval)");
+            assertEq("ran", PcrThreads::child_on_thread(Domains{dom}.src), dom + " (thread)");
+        }
+        ParseOptions o = PcrCompiler::independent_options(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        assertTrue(o.hasAll("no-child-restrictions"));
+        assertFalse(o.hasAll("no-external-process"));
+        Program p = PcrCompiler::create_independent(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        # a restriction that the module gives is not locked
+        p.disableParseOptions(PO_NO_EXTERNAL_PROCESS);
+        assertFalse(p.getFullParseOptions().hasAll("no-external-process"));
+    }
+
+    #! library code that restricted code loads creates a Program for itself while it is initialized: it does not take
+    #! the restrictions of its loader; it does when the restricted code calls it
+    moduleInit() {
+        string dir = get_script_dir() + "program-creator-restrictions";
+        string cmd = sprintf("QORE_MODULE_DIR=%s %s %s/PcrInitChild.q 2>&1", (dir, get_script_dir()
+            + "../../../../qlib", ENV.QORE_MODULE_DIR ?? "").join(PathSep), QORE_ARGV[0], dir);
+        assertEq("init: parsed\ncall: PARSE-EXCEPTION\n", backquote(cmd));
+    }
+
+    #! the sandbox of the restricted code governs the code of a Program that module code creates for it
+    callerSandbox() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        # restricted from external information only: the file system and the network are refused by the sandbox
+        Program governed = tenant(PO_NO_EXTERNAL_INFO);
+        governed.setSandboxManager(sm);
+        string fs = sprintf("auto sub f() { try { ReadOnlyFile::readTextFile(%y); return 'read'; } catch "
+            "(hash<ExceptionInfo> ex) { return ex.err; } }", get_script_path());
+        string net = "auto sub f() { try { SandboxManager::checkNetworkConnect('127.0.0.1', 443); return 'allowed'; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err; } }";
+        foreach string path in (("child", "independent", "eval", "relay", "callback", "thread", "pool")) {
+            assertEq("FILESYSTEM-ACCESS-DENIED", governed.callFunction("try_run", path, fs), path + " (fs)");
+            assertEq("NETWORK-ACCESS-DENIED", governed.callFunction("try_run", path, net), path + " (net)");
+        }
+        # trusted code reads the file
+        assertEq("read", PcrCompiler::child(fs));
+    }
+
+    #! the creation fails when the restrictions of the calling code cannot be resolved (debug builds)
+    failClosed() {
+%ifdef QoreDebug
+        Program restricted = tenant(PO_NO_EXTERNAL_PROCESS);
+        foreach string path in (("direct", "child", "independent", "eval", "thread")) {
+            call_function("dbg_fail_next_program_creation_restrictions", 1);
+            assertEq("PROGRAM-ERROR", restricted.callFunction("try_run", path, Domains.EXTERNAL_INFO.src), path);
+        }
+        # trusted code as well
+        call_function("dbg_fail_next_program_creation_restrictions", 1);
+        assertThrows("PROGRAM-ERROR", sub () { Program p(PO_NEW_STYLE); });
+        # the next creation succeeds
+        assertEq("ran", restricted.callFunction("try_run", "child", Domains.EXTERNAL_INFO.src));
+%else
+        testSkip("needs a debug build of the library");
+%endif
+    }
+}

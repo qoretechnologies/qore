@@ -1,0 +1,47 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# library code of program-creator-restrictions.qtest (PcrInitChild.q loads it from the module path): its
+# initialization creates a Program for itself and compiles code that reads external information there
+
+%modern
+
+module PcrInit {
+    version = "1.0";
+    desc = "creates a Program for itself when it is initialized (program-creator-restrictions.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        PcrInit::init_result = PcrInit::compile();
+    };
+}
+
+public namespace PcrInit {
+#! the result of the compilation made when the module was initialized
+our *string init_result;
+
+#! the code compiled: it parses only where external information may be read
+const Source = "string sub f() { if (False) { gethostname(); } return 'parsed'; }";
+
+#! compiles the code in a new Program; returns \c "parsed" or the error of the parse
+string sub compile() {
+    try {
+        Program p(PO_NEW_STYLE);
+        p.parse(Source, "pcr-init");
+        return p.callFunction("f");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns the result of the compilation made when the module was initialized
+public *string sub get_init_result() {
+    return init_result;
+}
+
+#! compiles the code in a new Program for the caller; returns \c "parsed" or the error of the parse
+public string sub compile_now() {
+    return compile();
+}
+}

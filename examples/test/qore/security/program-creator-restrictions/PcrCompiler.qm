@@ -1,0 +1,58 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of program-creator-restrictions.qtest: it creates Programs for its callers and compiles code that they
+# give it in them
+
+%modern
+
+module PcrCompiler {
+    version = "1.0";
+    desc = "compiles the code of its callers in Programs that it creates (program-creator-restrictions.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrCompiler {
+#! parses the code in a new child Program of the module's Program and returns what its f() returns
+public auto sub child(string src, softint po = PO_NEW_STYLE) {
+    Program p(po);
+    p.parse(src, "pcr-child");
+    return p.callFunction("f");
+}
+
+#! parses the code in a new independent Program and returns what its f() returns
+public auto sub independent(string src, softint po = PO_NEW_STYLE) {
+    Program p(po, True);
+    p.parse(src, "pcr-independent");
+    return p.callFunction("f");
+}
+
+#! returns a new child Program of the module's Program
+public Program sub create(softint po = PO_NEW_STYLE) {
+    return new Program(po);
+}
+
+#! returns a new independent Program
+public Program sub create_independent(softint po = PO_NEW_STYLE) {
+    return new Program(po, True);
+}
+
+#! returns the full parse options of a new child Program of the module's Program
+public ParseOptions sub child_options(softint po = PO_NEW_STYLE) {
+    Program p(po);
+    return p.getFullParseOptions();
+}
+
+#! returns the full parse options of a new independent Program
+public ParseOptions sub independent_options(softint po = PO_NEW_STYLE) {
+    Program p(po, True);
+    return p.getFullParseOptions();
+}
+
+#! calls the code that the caller gives
+public auto sub call(code c) {
+    return c();
+}
+}

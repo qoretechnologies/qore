@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
+# test-platform: macos - AOT compilation of modules with qcc and the loading of the native code of qcc-compiled modules
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%exec-class ProgramCreatorRestrictionsAotTest
+
+#! The Programs of modules have the same restrictions as source and compiled with qcc (qore#7860)
+/** Code with restrictions loads a module by its path and a library module under a module parse option mask that
+    strips one of its restrictions: the Program of each module has the restrictions of its loader with the mask
+    applied, whether the module is loaded from source or compiled with qcc -m (the Program of a module does not take
+    the restrictions of the code on the call stack, as other Programs do), and its code is refused the restriction that
+    the mask keeps.  A Program that a module creates when it is initialized takes the restrictions of the loader only
+    for a module that is not library code, and every Program that a module creates for the restricted code takes
+    them.  The checks are in program-creator-restrictions/mask/pcr-mask-worker.q, which is run in each execution mode,
+    with the modules as source and compiled with qcc, and as a program compiled with qcc.
+*/
+class ProgramCreatorRestrictionsAotTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string dir = get_script_dir() + DirSep + "program-creator-restrictions" + DirSep + "mask";
+    }
+
+    constructor() : QUnit::Test("ProgramCreatorRestrictionsAotTest", "1.0", \ARGV) {
+        addTestCase("source modules in each execution mode", \testSource());
+        addTestCase("modules compiled with qcc in each execution mode", \testAot());
+        addTestCase("the worker compiled with qcc", \testCompiled());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the environment of a run, with \a lib as a trusted module directory
+    private string makePrefix(string lib) {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " QORE_MODULE_DIR=" + quote(lib) + ":$QORE_MODULE_DIR ";
+    }
+
+    #! the expected output of the worker, with the effective options of the modules' Programs, which are the same for
+    #! both modules as source and compiled
+    private static hash<auto> expected(string options) {
+        hash<auto> rv = {};
+        foreach string m in (("PcrMasked", "PcrMaskedLib")) {
+            rv{m + "-options"} = options;
+            # the restriction that the mask strips is not the modules', the other one is
+            rv{m + "-restrictions"} = "no-external-info: False, no-external-process: True";
+            rv{m + "-runtime-external-info"} = "allowed";
+            rv{m + "-runtime-external-process"} = "INVALID-FUNCTION-ACCESS";
+            # the initialization of a module that is not library code is a call by the code that loads it; that of
+            # library code is not
+            rv{m + "-init"} = m == "PcrMasked" ? "PARSE-EXCEPTION" : "parsed";
+            # a Program that a module creates for the restricted code takes its restrictions
+            rv{m + "-call"} = "PARSE-EXCEPTION";
+        }
+        return rv;
+    }
+
+    #! returns the output of the worker as a hash
+    private static hash<auto> parse(string out) {
+        hash<auto> rv = {};
+        foreach string line in (out.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            *list<*string> kv = (line =~ x/^([^=]+)=(.*)$/);
+            if (!kv) {
+                throw "WORKER-OUTPUT-ERROR", sprintf("unexpected output of the worker: %y", line);
+            }
+            rv{kv[0]} = kv[1];
+        }
+        return rv;
+    }
+
+    #! checks the output of a run: the effective options of the modules' Programs are the same, and the rest is as
+    #! expected; returns the effective options
+    private string check(string out, string label, *string options) {
+        hash<auto> h = parse(out);
+        assertEq(h."PcrMasked-options", h."PcrMaskedLib-options", label + " (options)");
+        string opts = h."PcrMasked-options" ?? "";
+        if (options) {
+            assertEq(options, opts, label + " (options as source)");
+        }
+        assertEq(expected(opts), h, label);
+        return opts;
+    }
+
+    #! the options of the modules' Programs as source, in the default execution mode
+    private string sourceOptions(string module_dir, string lib) {
+        string cmd = makePrefix(lib) + quote(qore_bin) + " -b --enable-debug --exec-mode=ast "
+            + quote(dir + DirSep + "pcr-mask-worker.q") + " " + quote(module_dir + DirSep + "PcrMasked.qm");
+        return check(ExecModeHarness::run(cmd, ExecModeHarness::NativeCheck::None), "source ast");
+    }
+
+    testSource() {
+        string lib = dir + DirSep + "lib";
+        string worker = quote(dir + DirSep + "pcr-mask-worker.q");
+        string options = sourceOptions(dir, lib);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string cmd = makePrefix(lib) + quote(qore_bin) + " -b --enable-debug --exec-mode=" + mode + " " + worker
+                + " " + quote(dir + DirSep + "PcrMasked.qm");
+            check(ExecModeHarness::run(cmd, ExecModeHarness::NativeCheck::None), "source " + mode, options);
+        }
+    }
+
+    #! the modules compiled with qcc -m have the same restrictions as their source
+    testAot() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string options = sourceOptions(dir, dir + DirSep + "lib");
+        TmpDir tmp("qore-pcr-aot-");
+        string lib = tmp.path + DirSep + "lib";
+        mkdir(lib);
+        copy_file(dir + DirSep + "PcrMasked.qm", tmp.path + DirSep + "PcrMasked.qm");
+        copy_file(dir + DirSep + "lib" + DirSep + "PcrMaskedLib.qm", lib + DirSep + "PcrMaskedLib.qm");
+        foreach list<string> m in ((tmp.path, "PcrMasked"), (lib, "PcrMaskedLib")) {
+            ExecModeHarness::run_any(sprintf("cd %s && %s%s -m -o %s.qmod %s.qm", quote(m[0]), makePrefix(lib),
+                quote(qcc_bin), m[1], m[1]));
+            assertTrue(is_file(m[0] + DirSep + m[1] + ".qmod"), m[1] + ".qmod was compiled");
+            # the source is not loaded instead of the compiled module
+            unlink(m[0] + DirSep + m[1] + ".qm");
+        }
+        string worker = quote(dir + DirSep + "pcr-mask-worker.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string cmd = makePrefix(lib) + quote(qore_bin) + " -b --enable-debug --exec-mode=" + mode + " " + worker
+                + " " + quote(tmp.path + DirSep + "PcrMasked.qmod");
+            check(ExecModeHarness::run(cmd, ExecModeHarness::NativeCheck::None), "AOT " + mode, options);
+        }
+    }
+
+    #! the worker compiled with qcc, with the modules as source
+    testCompiled() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string lib = dir + DirSep + "lib";
+        string options = sourceOptions(dir, lib);
+        TmpDir tmp("qore-pcr-exe-");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + "pcr-mask-worker" + opt;
+            ExecModeHarness::run_any(makePrefix(lib) + quote(qcc_bin) + " " + opt + " -o " + quote(exe) + " "
+                + quote(dir + DirSep + "pcr-mask-worker.q"));
+            assertTrue(is_file(exe), "qcc " + opt + " produced the executable");
+            check(ExecModeHarness::run_any(makePrefix(lib) + quote(exe) + " -b "
+                + quote(dir + DirSep + "PcrMasked.qm")), "qcc " + opt, options);
+        }
+    }
+}
