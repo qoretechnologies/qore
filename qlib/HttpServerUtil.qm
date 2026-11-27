@@ -196,7 +196,8 @@ module HttpServerUtil {
     itself, it gets the \c Authorization field of a trusted handler that trusted code opted in to it
     (@ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()"),
     and the handler gets the user that the authenticator identifies and the new keys that it adds to the request
-    context, not its changes of the keys of the request or of the server.  A handler that overrides
+    context, not its changes of the keys of the request or of the server.  The authenticator of restricted code of a
+    handler of restricted code gets the request as the handler's own code does, with the handler's state and keys.  A handler that overrides
     @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "authenticateRequest()" calls the method of
     the base class for its authenticator: one that calls the authenticator itself skips this filter.
     A stream request of a class of a restricted %Program that a trusted handler creates without filtering the request
@@ -5549,7 +5550,9 @@ public class AbstractHttpRequestHandler {
                 || trust.epoch != SandboxManager::getRestrictionEpoch()) {
             restricted = authenticatorIsRestricted(authenticator);
         }
-        if (*hash<HttpResponseInfo> ah = restricted
+        # a handler of restricted code gives its authenticator the request that it got: without the credentials, but
+        # with its own state and keys (see authenticateRestrictedRequest())
+        if (*hash<HttpResponseInfo> ah = (restricted && !handlerClassIsRestricted())
                 ? authenticateRestrictedAuthenticator(authenticator, listener, hdr, \cx)
                 : authenticator.authenticateRequest(listener, hdr, \cx)) {
             return ah;
@@ -5580,8 +5583,9 @@ public class AbstractHttpRequestHandler {
         return restricted;
     }
 
-    #! Authenticates the request with the handler's authenticator of restricted code (qore#7303)
-    /** The authenticator gets the request as the code that the handler dispatches a request to does (see
+    #! Authenticates the request with the authenticator of restricted code of a trusted handler (qore#7303)
+    /** The authenticator of a handler whose class is trusted gets the request as the code that the handler dispatches
+        a request to does (see
         @ref HttpServer::AbstractStreamRequest::filterRequest() "AbstractStreamRequest::filterRequest()"): without the
         objects of the server, the state of the handler and the credentials of the request; it gets the
         \c Authorization field only when trusted code opted in to it with setRequestCredentialHeaders(), as the
