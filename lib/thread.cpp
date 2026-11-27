@@ -3778,6 +3778,11 @@ void set_reexport(QoreAbstractModule* m, bool reexport) {
         td->qmi |= 1;
 }
 
+QoreAbstractModule* get_reexport_module() {
+    // the low bit is the reexport flag of the module's own load
+    return (QoreAbstractModule*)(thread_data.get()->qmi & ~(uintptr_t)1);
+}
+
 // returns 1 if data structure is already on stack, 0 if not (=OK)
 int thread_push_container(const AbstractQoreNode* n) {
     std::pair<const_node_set_t::iterator, bool> rv = thread_data.get()->node_set.insert(n);
@@ -5320,12 +5325,12 @@ QoreModuleDefContext* get_module_def_context() {
     return get_module_def_context(thread_data.get());
 }
 
-void parse_set_module_def_context_name(const char* name) {
+void parse_set_module_def_context_name(const QoreProgramLocation* loc, const char* name) {
     ThreadData* td = thread_data.get();
     if (get_module_def_context(td)) {
         QoreUserModuleDefContextHelper* uqmd = static_cast<QoreUserModuleDefContextHelper*>(td->qmd);
         // set name and setup for parsing any header closures / call references
-        uqmd->setNameInit(name);
+        uqmd->setNameInit(loc, name);
     }
 }
 
@@ -8827,6 +8832,8 @@ QoreThreadProgramMarker qore_thread_program_marker() {
         marker.sandboxed_caller = td->sandboxed_caller;
         marker.foreign_entries = td->foreign_code_entries.size();
         marker.code_pgm = td->runtime_po_state.code_pgm;
+        marker.sandbox_context = td->sandbox_context;
+        marker.inherited_sandbox_context = td->inherited_sandbox_context;
     }
     return marker;
 }
@@ -8881,9 +8888,11 @@ bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker) 
         return false;
     }
     // only restricted code counts (qore#7737): code that a trusted (governed) sandbox governs changes shared objects
-    // as trusted code.  Only the Programs entered since the marker are looked at: a callback with the provenance of
-    // restricted code that runs in the code of the scope's own Program (called inside a scope that the host or the
-    // code of a trusted sandbox opened) counts as the scope's code, as it did before qore#7737 for the host's scopes
+    // as trusted code.  Only the Programs and the contexts entered since the marker are looked at, and the class of
+    // the code that runs: a callback with the provenance of restricted code that runs in the code of the scope's own
+    // Program (called inside a scope that the host or the code of a trusted sandbox opened) counts as the scope's
+    // code, as it did before qore#7737 for the host's scopes (the code of a trusted library's objects that were built
+    // for restricted code, and the scope's own closure when restricted code called the class)
     auto restricted = [] (const QoreProgram* pgm) -> bool {
         return qore_program_is_restricted(pgm);
     };
@@ -8893,6 +8902,24 @@ bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker) 
         return true;
     }
     if (restricted(td->current_pgm)) {
+        return true;
+    }
+    // the code of a class that restricted code declared (qore#7737), which is restricted wherever it runs: also in the
+    // Program of the scope when no restricted Program is on the stack, as after its sandbox was relaxed to trust its
+    // code (see qore_calling_class_is_restricted()); the code of the scope runs in a class that is not (see
+    // qore_object_private::runSharedUpdate())
+    if (qore_calling_class_is_restricted()) {
+        return true;
+    }
+    // a context of a thread, task or continued operation that records restricted code, applied since the marker
+    // (qore#7737): the code runs for restricted code; a context that the thread had when the marker was taken is the
+    // context of the code that opened the scope
+    auto restricted_ctx = [] (const QoreSandboxContext* ctx) -> bool {
+        return ctx && (ctx->restricted || (ctx->manager && !ctx->manager->trustsUncontrolledApis()));
+    };
+    if ((td->sandbox_context != marker.sandbox_context && restricted_ctx(td->sandbox_context))
+            || (td->inherited_sandbox_context != marker.inherited_sandbox_context
+                && restricted_ctx(td->inherited_sandbox_context))) {
         return true;
     }
     // code compiled in a restricted Program that runs in another Program, entered since the marker and not left yet,
@@ -12348,13 +12375,27 @@ QoreParseOptions runtime_get_own_program_state_parse_options(const QoreParseOpti
 }
 
 bool runtime_call_context_is_plain(const QoreProgram* pgm) {
-    const ThreadData* td = thread_data.get();
+    return runtime_call_context_is_plain(thread_data.get(), pgm);
+}
+
+bool runtime_call_context_is_plain(const ThreadData* td, const QoreProgram* pgm) {
+    assert(td == thread_data.get());
     return (!td->call_program_context || td->call_program_context == pgm)
         && !(td->callback_caller_pgm && td->current_pgm == td->callback_from_pgm);
 }
 
+QoreProgram* runtime_get_program(const ThreadData* td) {
+    assert(td == thread_data.get());
+    return td->current_pgm;
+}
+
 const QoreProgram* runtime_get_module_call_program() {
     return thread_data.get()->runtime_po_state.module_pgm;
+}
+
+const QoreProgram* runtime_get_module_call_program(const ThreadData* td) {
+    assert(td == thread_data.get());
+    return td->runtime_po_state.module_pgm;
 }
 
 ThreadData* qore_get_thread_data() {
@@ -12714,8 +12755,21 @@ static void raise_background_expression_call(ExceptionSink* xsink) {
         "by code that may not control threads (PO_NO_THREAD_CONTROL), so it cannot be run in another thread");
 }
 
+// a body of its own, not a call of the overload with the thread's data, so that its callers are compiled as before
 int qore_check_background_direct_entry(const QoreProgram* code_pgm, bool callee_frame_pushed, ExceptionSink* xsink) {
     const ThreadData* td = thread_data.get();
+    if (!td->bg_expr_frame
+            || !(qore_program_authored_restrictions_po(code_pgm) & QoreParseOptions(QDOM_THREAD_CONTROL))
+            || !qore_background_expression_call(td, callee_frame_pushed)) {
+        return 0;
+    }
+    raise_background_expression_call(xsink);
+    return -1;
+}
+
+int qore_check_background_direct_entry(const ThreadData* td, const QoreProgram* code_pgm, bool callee_frame_pushed,
+        ExceptionSink* xsink) {
+    assert(td == thread_data.get());
     if (!td->bg_expr_frame
             || !(qore_program_authored_restrictions_po(code_pgm) & QoreParseOptions(QDOM_THREAD_CONTROL))
             || !qore_background_expression_call(td, callee_frame_pushed)) {

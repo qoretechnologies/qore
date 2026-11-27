@@ -2770,6 +2770,30 @@ static inline void setOwnedValueSlot(IRValueSlots& values, IRCleanupSlots& clean
     }
 }
 
+//! list.string.join or list.string.join.identity-map: sets the result of the join of <list>::join(), or of join() if
+//! the instruction is a call of join(), in its slot; returns false for an exception (qore#7731)
+/** Out of line, so that the interpreter loop has only its call (see qore_ir_push_temp_mark_pair())
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_exec_list_join(const QoreIRInstruction* inst, IRValueSlots& values,
+        IRCleanupSlots& cleanup, ExceptionSink* xsink) {
+    // the interpreter always has a sink; an instruction without its operands, which the verifier rejects, raises its
+    // error as an exception of the instruction, which a handler in the frame catches
+    assert(xsink);
+    if (inst->operands.size() < 2) {
+        xsink->raiseException("IR-EXEC-ERROR", "binary op missing operands");
+        return false;
+    }
+    QoreValue res = fromBits(qore_rt_list_string_join_inst(inst,
+        inst->opcode == QoreIROpcode::ListStringJoinIdentityMap, toBits(getIRValue(values, inst->operands[0])),
+        toBits(getIRValue(values, inst->operands[1])), xsink));
+    if (xsink && *xsink) {
+        res.discard(xsink);
+        return false;
+    }
+    setOwnedValueSlot(values, cleanup, inst->result.id, res, xsink);
+    return true;
+}
+
 //! Pushes the marks of the two nested temp scopes of a QoreIROpcode::PushTempMarkPair (qore#6444)
 /** Out of line, as only the return statements whose expression has a temp scope run it, and without
     std::vector::push_back() of the marks: GCC inlines the push of a mark into the interpreter loop only while the
@@ -8605,6 +8629,15 @@ static QoreValue raiseIRAstFallback(ExceptionSink* xsink, const char* kind,
     return QoreValue();
 }
 
+//! list.string.join or list.string.join.identity-map: the join of <list>::join() or, if the instruction is a call of
+//! join(), of join(), so that an exception has the frame of the builtin that the code calls (qore#7731)
+static QoreValue qore_ir_eval_list_join(const QoreIRInstruction* inst, QoreIROpcode op, QoreValue separator,
+        QoreValue list, ExceptionSink* xsink) {
+    assert(op == QoreIROpcode::ListStringJoin || op == QoreIROpcode::ListStringJoinIdentityMap);
+    return fromBits(qore_rt_list_string_join_inst(inst, op == QoreIROpcode::ListStringJoinIdentityMap,
+        toBits(separator), toBits(list), xsink));
+}
+
 // Evaluate an invoke instruction by dispatching to the appropriate eval method.
 // Unary/binary computation opcodes use evalUnary/evalBinary with the IR operand
 // values.  Expression opcodes (Call, DotEval, LoadLValue, etc.) use evalExpr
@@ -8837,8 +8870,6 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
         case QoreIROpcode::FusedMapFoldlSumOffsetFloat:
         case QoreIROpcode::FoldlStringJoin:
         case QoreIROpcode::FoldrStringJoin:
-        case QoreIROpcode::ListStringJoin:
-        case QoreIROpcode::ListStringJoinIdentityMap:
         case QoreIROpcode::RangeAny:
         case QoreIROpcode::RangeInt:
         case QoreIROpcode::RangeFloat:
@@ -8849,6 +8880,12 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 return fromBits(qore_rt_add_assign_local_any(toBits(left), toBits(right), xsink));
             }
             return QoreIRInterpreter::evalBinary(op, left, right, xsink);
+        }
+        case QoreIROpcode::ListStringJoin:
+        case QoreIROpcode::ListStringJoinIdentityMap: {
+            QoreValue left = inv->operands.size() > 0 ? getIRValue(values, inv->operands[0]) : QoreValue();
+            QoreValue right = inv->operands.size() > 1 ? getIRValue(values, inv->operands[1]) : QoreValue();
+            return qore_ir_eval_list_join(inv, op, left, right, xsink);
         }
         // Ternary computation opcodes.  These can be emitted as Invoke
         // instructions inside try/on_error regions so exceptions branch to the
@@ -13909,6 +13946,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // the per-instruction work that only some frames do is behind one test: the silent-failure trace and the reload of
     // a reflective frame (qore#7646)
     const bool per_instruction_hooks = trace_silent_fail_env.get() | func.reflective_frame;
+    // the cold work of the dispatch head in one branch: the per-instruction hooks and the instruction log (see the
+    // dispatch head)
+    const bool cold_head_work = per_instruction_hooks | ir_verbose_enabled;
 
     // defined outside the dispatch loop, so that the dispatch of each instruction does not set up its captures
     auto raiseMissingAOTExpr = [&func, xsink](const QoreIRInstruction* inst, const QoreIRBasicBlock* block, size_t ip,
@@ -13988,8 +14028,23 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
 next_instruction:
         QoreIRInstruction* inst = block->instructions[ip].get();
         // the per-instruction work of some frames is out of line, so that the dispatch of the others is unchanged
-        if (per_instruction_hooks && qore_ir_per_instruction_hooks(func, frame, inst)) {
-            invalidateExternalCaches();
+        // The per-instruction hooks (the silent-failure trace and the reload of a reflective frame, qore#7646) and the
+        // instruction log share one cold branch: a call of the hooks in a branch of its own made GCC keep a value of
+        // the dispatch in one more stack slot, 16 bytes in the frame of execute(), which each level of a recursion of
+        // interpreted code puts on the stack; in one branch with the log's calls, the frame is as without the hooks.
+        // This depends on the register allocation of the compiler: qore/stack/recursion-frame-budget.qtest (release
+        // build) and tools/stack-usage-budgets.txt guard it.  The log is written before the dispatch skips the step
+        // event of a statement without a debugger, so it shows those too
+        if (cold_head_work) [[unlikely]] {
+            if (per_instruction_hooks && qore_ir_per_instruction_hooks(func, frame, inst)) {
+                invalidateExternalCaches();
+            }
+            if (ir_verbose_enabled && func.name.find("monitor") != std::string::npos) {
+                fprintf(stderr, "[IR-INSTR-PRE-%zu] func='%s' op=%d(%s) ", ip, func.name.c_str(),
+                        (int)inst->opcode, inst->opcode == QoreIROpcode::GuardNotNothing ? "GuardNotNothing" : "");
+                fprintf(stderr, "result_slot=%d\n", inst->result.id);
+                fflush(stderr);
+            }
         }
         // Unified per-line overhead: only update runtime_loc and check ephemeral refs
         // when the source line changes.  Multiple IR instructions
@@ -14037,13 +14092,6 @@ dispatch_folded_step:
                 *rl_cache.loc_ptr = inst->stmt_loc;
                 last_stmt_loc = inst->stmt_loc;
             }
-        }
-        // Log instruction execution for diagnostics (zero-cost path when disabled)
-        if (ir_verbose_enabled && func.name.find("monitor") != std::string::npos) {
-            fprintf(stderr, "[IR-INSTR-PRE-%zu] func='%s' op=%d(%s) ", ip, func.name.c_str(),
-                    (int)inst->opcode, inst->opcode == QoreIROpcode::GuardNotNothing ? "GuardNotNothing" : "");
-            fprintf(stderr, "result_slot=%d\n", inst->result.id);
-            fflush(stderr);
         }
 
         // the operation whose step event ran (qore_ir_folded_debug_step()), in the event's location
@@ -16328,6 +16376,9 @@ load_local_done:
                             // cannot be reported to a catch block, so the instruction aborts
                             return new_h || (xsink && *xsink);
                         }
+                        // the hash was created for this store only, so a store that is rejected, or whose member
+                        // cannot be created (std::bad_alloc), leaves no value behind (qore#7763)
+                        ReferenceHolder<QoreHashNode> new_h_holder(new_h, xsink);
                         if (hks_inst->result.isValid()) {
                             qore_ir_store_new_hash_key_result(new_h, hks_inst->key_name.c_str(), val, xsink, values,
                                 cleanup, hks_inst->result.id);
@@ -16336,14 +16387,12 @@ load_local_done:
                                 xsink);
                         }
                         if (xsink && *xsink) {
-                            // the hash was created for this store only, so the rejected store leaves no value behind
-                            new_h->deref(xsink);
                             return true;
                         }
                         if (is_closure) {
-                            assignClosureVarValueTransfer(lv, QoreValue(new_h), xsink);
+                            assignClosureVarValueTransfer(lv, QoreValue(new_h_holder.release()), xsink);
                         } else {
-                            assignLocalVarValueTransfer(lv, QoreValue(new_h), xsink);
+                            assignLocalVarValueTransfer(lv, QoreValue(new_h_holder.release()), xsink);
                         }
                         if (xsink && *xsink) {
                             return true;
@@ -16486,8 +16535,9 @@ load_local_done:
                         if (!new_h || (xsink && *xsink)) {
                             return;
                         }
+                        // released if the store is rejected or its member cannot be created (qore#7763)
+                        ReferenceHolder<QoreHashNode> new_h_holder(new_h, xsink);
                         if (qore_hash_private::get(*new_h)->checkLValueKey(key_str.c_str(), xsink)) {
-                            new_h->deref(xsink);
                             return;
                         }
                         if (hksd_inst->result.isValid()) {
@@ -16497,13 +16547,12 @@ load_local_done:
                             qore_hash_private::setKeyValueCanonicalBorrowed(*new_h, key_str.c_str(), val, xsink);
                         }
                         if (xsink && *xsink) {
-                            new_h->deref(xsink);
                             return;
                         }
                         if (is_closure) {
-                            assignClosureVarValueTransfer(lv, QoreValue(new_h), xsink);
+                            assignClosureVarValueTransfer(lv, QoreValue(new_h_holder.release()), xsink);
                         } else {
-                            assignLocalVarValueTransfer(lv, QoreValue(new_h), xsink);
+                            assignLocalVarValueTransfer(lv, QoreValue(new_h_holder.release()), xsink);
                         }
                         if (xsink && *xsink) {
                             return;
@@ -21133,8 +21182,6 @@ load_local_done:
             case QoreIROpcode::FusedMapFoldlSumOffsetFloat:
             case QoreIROpcode::FoldlStringJoin:
             case QoreIROpcode::FoldrStringJoin:
-            case QoreIROpcode::ListStringJoin:
-            case QoreIROpcode::ListStringJoinIdentityMap:
             case QoreIROpcode::RangeAny:
             case QoreIROpcode::RangeInt:
             case QoreIROpcode::RangeFloat:
@@ -21213,6 +21260,18 @@ load_local_done:
                 ++ip;
                 break;
             }
+            case QoreIROpcode::ListStringJoin:
+            case QoreIROpcode::ListStringJoinIdentityMap:
+                if (!qore_ir_exec_list_join(inst, values, cleanup, xsink)) [[unlikely]] {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
+                }
+                ++ip;
+                break;
             case QoreIROpcode::PluginUnary:
             case QoreIROpcode::PluginBinary:
             case QoreIROpcode::PluginSubscript:

@@ -278,6 +278,11 @@ public:
     DLLLOCAL AbstractQoreNode* takeDel();
 
 protected:
+    //! true while the keys of a module declaration that was rejected as a duplicate are parsed: they are ignored
+    /** see QoreUserModuleDefContextHelper::setNameInit() (qore#7794)
+    */
+    bool ignore_keys = false;
+
     DLLLOCAL int initClosure(const QoreProgramLocation* loc, QoreValue& c, const char* n);
 };
 
@@ -402,6 +407,14 @@ DLLLOCAL const QoreProgram* runtime_get_module_call_program();
     nothing (qore#5578)
 */
 DLLLOCAL bool runtime_call_context_is_plain(const QoreProgram* pgm);
+//! runtime_call_context_is_plain() with the current thread's data (qore_get_thread_data())
+DLLLOCAL bool runtime_call_context_is_plain(const ThreadData* td, const QoreProgram* pgm);
+
+//! returns the Program running on the thread (getProgram()), with the current thread's data (qore_get_thread_data())
+DLLLOCAL QoreProgram* runtime_get_program(const ThreadData* td);
+
+//! runtime_get_module_call_program() with the current thread's data (qore_get_thread_data())
+DLLLOCAL const QoreProgram* runtime_get_module_call_program(const ThreadData* td);
 
 //! Returns the number of cancellations and interrupts that cancellation points have raised in the current thread
 /** A caller that runs code on behalf of the thread compares the number before and after the code to know whether the
@@ -1001,6 +1014,9 @@ DLLLOCAL int qore_check_thread_callable(const ResolvedCallReferenceNode* code, i
 */
 DLLLOCAL int qore_check_background_direct_entry(const QoreProgram* code_pgm, bool callee_frame_pushed,
         ExceptionSink* xsink);
+//! qore_check_background_direct_entry() with the current thread's data (qore_get_thread_data())
+DLLLOCAL int qore_check_background_direct_entry(const ThreadData* td, const QoreProgram* code_pgm,
+        bool callee_frame_pushed, ExceptionSink* xsink);
 
 //! Refuses a callable or object authored by code that may not control threads, called by the background expression
 /** As qore_check_background_direct_entry(), for a call reference or a method call on an object before its call: a
@@ -3032,6 +3048,10 @@ struct QoreThreadProgramMarker {
     //! the Program that compiled the code that ran in another Program when the marker was taken, if any
     //! (QoreRuntimePoState::code_pgm)
     const QoreProgram* code_pgm = nullptr;
+    //! the context of the thread's continued operation when the marker was taken (qore#7737)
+    const QoreSandboxContext* sandbox_context = nullptr;
+    //! the context that the thread or task inherited when the marker was taken (qore#7737)
+    const QoreSandboxContext* inherited_sandbox_context = nullptr;
 };
 
 //! Returns the current point of the calling thread's Program context stack
@@ -3042,8 +3062,11 @@ DLLLOCAL QoreThreadProgramMarker qore_thread_program_marker();
 //! Program, a destructor), or code that such code called
 /** A Program counts if qore_program_is_restricted() reports it restricted: code that a trusted (governed) sandbox
     governs changes shared objects as trusted code (qore#7737); code compiled in a restricted Program that runs in
-    another Program counts as the code of the restricted Program (qore#7202).  Fails closed: true if \a marker is not
-    on the thread's Program context stack
+    another Program counts as the code of the restricted Program (qore#7202).  The code of a class that restricted
+    code declared counts wherever it runs (qore_calling_class_is_restricted()), and so does code that runs under a
+    context of a thread, task or continued operation that records restricted code and that was applied since \a marker
+    was taken (qore#7737); a provenance frame does not (the code of the scope's Program that runs with it is the
+    scope's code).  Fails closed: true if \a marker is not on the thread's Program context stack
 */
 DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker);
 
@@ -3525,7 +3548,9 @@ DLLLOCAL void set_module_context(QoreModuleContext* qmc);
 DLLLOCAL QoreModuleContext* get_module_context();
 DLLLOCAL QoreModuleDefContext* set_module_def_context(QoreModuleDefContext* qmd);
 DLLLOCAL QoreModuleDefContext* get_module_def_context();
-DLLLOCAL void parse_set_module_def_context_name(const char* name);
+//! declares the name of the module being defined at \a loc, the location of its declaration (see
+//! QoreUserModuleDefContextHelper::setNameInit())
+DLLLOCAL void parse_set_module_def_context_name(const QoreProgramLocation* loc, const char* name);
 DLLLOCAL const char* set_module_context_name(const char* n);
 DLLLOCAL const char* get_module_context_name();
 DLLLOCAL const char* set_module_context_path(const char* p);
@@ -3617,6 +3642,8 @@ DLLLOCAL void remove_constant(ConstantEntry* ce);
 
 DLLLOCAL QoreAbstractModule* set_reexport(QoreAbstractModule* m, bool current_reexport, bool& old_reexport);
 DLLLOCAL void set_reexport(QoreAbstractModule* m, bool reexport);
+//! returns the module that this thread is loading, whose directives are parsed (see ModuleReExportHelper), or nullptr
+DLLLOCAL QoreAbstractModule* get_reexport_module();
 
 DLLLOCAL void parseSetCodeInfo(const char* parse_code, const QoreTypeInfo* returnTypeInfo,
         const AbstractQoreFunctionVariant* variant, const char*& old_code, const QoreTypeInfo*& old_returnTypeInfo,
