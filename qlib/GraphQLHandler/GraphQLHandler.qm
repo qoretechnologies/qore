@@ -110,7 +110,7 @@ int port = server.addListener(<HttpListenerOptionInfo>{"service": 0}).port;
     value.  When the executor runs the code of a restricted %Program
     (@ref GraphQLHandler::GraphQLExecutor::runsRestrictedCode() "GraphQLExecutor::runsRestrictedCode()": one of its
     resolvers is the code of a %Program that a sandbox that does not trust its code governs, or the executor is of
-    such a %Program), every resolver of the operation gets the request context without the credentials of the
+    such a %Program, which the handler checks itself as well; the method is final), every resolver of the operation gets the request context without the credentials of the
     request, also when a handler of trusted code calls them (see @ref httpserverutil_request_credentials): the keys of
     the request that the request filter gives
     (@ref HttpServer::AbstractStreamRequest::ContextKeys "AbstractStreamRequest::ContextKeys": the user, the address
@@ -118,8 +118,9 @@ int port = server.addListener(<HttpListenerOptionInfo>{"service": 0}).port;
     \c Proxy-Authorization, \c Cookie and \c Set-Cookie fields, the raw \c Authorization value (\c auth), the objects
     of the server, the handler's state and the closures of the WebSocket connection.  The whole context is filtered
     for the operation rather than for each restricted resolver, as the decision for each call of a resolver would cost
-    each resolver of trusted code a check; the decision is made for each operation, so a sandbox policy tightened
-    after the executor was created counts.  The \c Authorization field is given only when the handler has no
+    each resolver of trusted code a check; a decision that the executor is trusted is kept with the restriction
+    epoch (see @ref sandbox_restriction_epoch), so an operation of a trusted executor costs a load of the epoch and a
+    sandbox policy tightened after the executor was created counts.  The \c Authorization field is given only when the handler has no
     authenticator of the platform (or a @ref HttpServer::PermissiveAuthenticator "PermissiveAuthenticator") and
     trusted code opts in to it with
     @ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()".

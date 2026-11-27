@@ -70,6 +70,12 @@ public class GraphQLWsHandler inherits WebSocketHandler::WebSocketHandler {
         int max_subscriptions = DefaultMaxSubscriptions;
     }
 
+    private:internal {
+        #! the executor found to run no restricted code and the restriction epoch at which it was (qore#7303); one
+        #! hash, so that they are always read together
+        *hash<auto> executor_trust;
+    }
+
     #! creates the handler for the given execution engine
     /** @param n_executor the GraphQL execution engine
         @param auth an optional authenticator for the handler
@@ -97,15 +103,35 @@ public class GraphQLWsHandler inherits WebSocketHandler::WebSocketHandler {
 
     #! Returns the request context that the executor gets as the context value of its resolvers (qore#7303)
     /** The request context without its credentials when the executor runs the code of a restricted %Program
-        (@ref GraphQLHandler::GraphQLExecutor::runsRestrictedCode() "GraphQLExecutor::runsRestrictedCode()"; see
-        @ref graphqlhandler_credentials), else \a cx as given; the connection calls it for each operation
+        (@ref GraphQLHandler::GraphQLExecutor::runsRestrictedCode() "GraphQLExecutor::runsRestrictedCode()", and the
+        class of the executor checked by the handler itself; see @ref graphqlhandler_credentials), else \a cx as given; the connection calls it for each operation
 
         @param cx the request context of the connection
 
         @return the context value of the resolvers
     */
     hash<auto> getExecutionContext(hash<auto> cx) {
-        return executor.runsRestrictedCode() ? filterRequestForCode(cx, cx.hdr ?? {}).cx : cx;
+        # the decision kept while the restriction epoch does not change, for the same executor; the executor's class
+        # is checked here as well, so that the decision never depends on the object that is judged alone (qore#7303)
+        GraphQLExecutor ex = executor;
+        *hash<auto> trust = executor_trust;
+        if (trust && trust.executor === ex && trust.epoch == SandboxManager::getRestrictionEpoch()) {
+            return cx;
+        }
+        int object_epoch;
+        int code_epoch;
+        bool restricted;
+        try {
+            restricted = SandboxManager::isFromRestrictedProgram(ex, \object_epoch)
+                || ex.runsRestrictedCode(\code_epoch);
+        } catch (hash<ExceptionInfo> e) {
+            # fails closed
+            restricted = True;
+        }
+        executor_trust = (!restricted && object_epoch && object_epoch == code_epoch)
+            ? {"executor": ex, "epoch": object_epoch}
+            : NOTHING;
+        return restricted ? filterRequestForCode(cx, cx.hdr ?? {}).cx : cx;
     }
 }
 

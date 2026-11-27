@@ -144,6 +144,9 @@ public class GraphQLExecutor {
 
         @param epoch set to the restriction epoch at which the executor is trusted, or 0 if it is restricted
 
+        The method is final, so that a subclass cannot change the decision; the handlers of the module check the class
+        of the executor themselves as well
+
         A caller that passes a context value with credentials, such as the request context of an HTTP request, gives
         such an executor the context without them (see @ref graphqlhandler_credentials)
 
@@ -151,7 +154,7 @@ public class GraphQLExecutor {
 
         @since GraphQL 1.0
     */
-    bool runsRestrictedCode(*reference<int> epoch) {
+    final bool runsRestrictedCode(*reference<int> epoch) {
         # the decision kept while the restriction epoch does not change
         int kept = trusted_epoch;
         if (kept && kept == SandboxManager::getRestrictionEpoch()) {
