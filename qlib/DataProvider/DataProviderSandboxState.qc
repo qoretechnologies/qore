@@ -146,6 +146,10 @@ class DataProviderSandboxState {
         @return the value that \a body returns
     */
     static auto runRegistration(code body) {
+        # invariant (qore#7745): no code that the caller supplied runs in the detached registration; the value-aware
+        # check that the registration made first refused every value with the code of a sandboxed Program (its
+        # closures, functions, methods and the objects of its classes, D1), so \a body and what it calls are library
+        # code, and the nested checks that inCheckedRegistration() passes are the registry's own
         *bool save = Priv::_checked_registration;
         Priv::_checked_registration = True;
         on_exit Priv::_checked_registration = save;
