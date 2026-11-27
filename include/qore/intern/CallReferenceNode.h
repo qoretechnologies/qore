@@ -46,6 +46,11 @@ struct QoreTypeParamInstantiation;
 class LocalFunctionCallReferenceNode;
 class FunctionCallReferenceNode;
 class FunctionEntry;
+
+//! marks a call reference that a Program object gives (Program::getCallReference()) so that its calls record the
+//! call into the Program as the Program object's methods that run its code do (QoreLentProgramInfoHelper,
+//! qore#7678); does nothing for any other value
+DLLLOCAL void qore_call_reference_set_lent_program(QoreValue v);
 class RuntimeConfig;
 class ThreadData;
 class AbstractQoreFunctionVariant;
@@ -322,6 +327,29 @@ public:
     DLLLOCAL virtual QoreProgram* getProgram() const {
         return pgm;
     }
+
+    //! marks the reference as one that a Program object gave (see FunctionCallReferenceNode::setLentProgram())
+    DLLLOCAL void setLentProgram() {
+        lent_program = true;
+    }
+
+private:
+    //! true if a Program object gave the reference (Program::getCallReference(), qore#7678)
+    bool lent_program = false;
+
+    //! the bodies of the dispatchers and their variants for a reference that a Program object gave (qore#7678)
+    DLLLOCAL QoreValue dispatchValueImpl(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue execValueTmpArgsImpl(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue dispatchNamedImpl(const QoreListNode* args, const name_vec_t& arg_names,
+            LexicalSemanticPolicy policy, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue dispatchLexicalValueImpl(const QoreListNode* args, ExceptionSink* xsink,
+            const LexicalSemanticPolicy& policy) const;
+    DLLLOCAL QoreValue dispatchValueLent(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue execValueTmpArgsLent(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue dispatchNamedLent(const QoreListNode* args, const name_vec_t& arg_names,
+            LexicalSemanticPolicy policy, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue dispatchLexicalValueLent(const QoreListNode* args, ExceptionSink* xsink,
+            const LexicalSemanticPolicy& policy) const;
 };
 
 //! a call reference to a static user method resolved after AOT source linking
@@ -418,6 +446,10 @@ public:
 
     DLLLOCAL virtual ~LocalMethodCallReferenceNode() {
     }
+
+    //! binds the method of a reference to the method \a mname of the class \a qc deferred when it was parsed once the
+    //! abstract methods are resolved (qore#7411)
+    DLLLOCAL int parseDeferredMethodBind(QoreParseContext& parse_context, const QoreClass* qc, const char* mname);
 
     DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const {
         return LocalMethodCallReferenceNode::is_equal_hard(v, xsink);
@@ -552,7 +584,7 @@ public:
     //! takes the facts of a fast call if no thread has taken them and returns them, or nullptr if the reference is
     //! always called through the generic call path or another thread is taking them
     /** Reads the variant's signature: called only once the variant's Program cannot be deleted while it reads it (the
-        thread is in the Program, and it was not being deleted then: see UserVariantBase::pgm_deleted)
+        thread is in the Program, and it was not being deleted then: see UserVariantBase::fastCallBlocked())
     */
     DLLLOCAL const FastCallInfo* takeFastCallInfo() const;
 
@@ -618,8 +650,31 @@ public:
         }
     }
 
+    //! marks the reference as one that a Program object gave (Program::getCallReference()): its calls record the call
+    //! into the Program as the Program object's methods that run its code do (qore#7678)
+    DLLLOCAL void setLentProgram() {
+        lent_program = true;
+    }
+
 protected:
     QoreProgram* pgm;
+    //! true if a Program object gave the reference (see setLentProgram())
+    bool lent_program = false;
+
+    //! the bodies of the dispatchers and their variants for a reference that a Program object gave (qore#7678)
+    DLLLOCAL QoreValue dispatchValueImpl(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue execValueTmpArgsImpl(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue dispatchNamedImpl(const QoreListNode* args, const name_vec_t& arg_names,
+            LexicalSemanticPolicy policy, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue dispatchLexicalValueImpl(const QoreListNode* args, ExceptionSink* xsink,
+            const LexicalSemanticPolicy& policy) const;
+    DLLLOCAL QoreValue dispatchValueLent(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue execValueTmpArgsLent(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue dispatchNamedLent(const QoreListNode* args, const name_vec_t& arg_names,
+            LexicalSemanticPolicy policy, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue dispatchLexicalValueLent(const QoreListNode* args, ExceptionSink* xsink,
+            const LexicalSemanticPolicy& policy) const;
+
     //! the declarations of the explicit type arguments (see holdExplicitTypeArgDecls())
     QoreTypeDeclRefs explicit_type_arg_decls;
 
@@ -944,13 +999,14 @@ DLLLOCAL int qore_call_reference_check_target(const ResolvedCallReferenceNode* r
     imported the function still holds it: it is taken with a reference while its options are read.  Such a Program
     is deleted once another thread has deleted it or is deleting it, also while threads still hold references to it.
 
-    @param sandboxed if not nullptr, set to true if the same Program is sandboxed (see qore_program_is_sandboxed())
+    @param restricted if not nullptr, set to true if the same Program is restricted (see qore_program_is_restricted():
+    a Program that a trusted (governed) sandbox governs is not; qore#7737)
 
     @return 1 if the code has a Program (\a po is set to its options), 0 if it has none (builtin code), -1 if the
     Program of its code has been deleted
 */
 DLLLOCAL int qore_call_reference_code_parse_options(const ResolvedCallReferenceNode* rcr, QoreParseOptions& po,
-        ExceptionSink* xsink, bool* sandboxed = nullptr);
+        ExceptionSink* xsink, bool* restricted = nullptr);
 
 // declared in QoreSandboxProvenance.h: the callback that a sandbox-bound call reference wraps, otherwise nullptr
 DLLLOCAL const ResolvedCallReferenceNode* qore_get_sandbox_bound_callback(const AbstractQoreNode* callback);

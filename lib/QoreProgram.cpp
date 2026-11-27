@@ -97,6 +97,8 @@ std::mutex qore_parse_options_values_mutex;
 static QoreForkStdMutex parse_options_values_fork_handler(qore_parse_options_values_mutex, QFLR_LEAF,
     "parse_options_values");
 
+std::atomic<bool> qore_no_external_info_used{false};
+
 // Optional callback invoked before program data is cleared (issue #4816)
 // Can be used by modules to perform cleanup before namespace data is freed
 // More than one module needs this notification, so it is a list; a single slot meant whichever
@@ -1091,16 +1093,38 @@ bool qore_get_exception_parse_diagnostic(const QoreException& e, QoreDiagnostic&
     return rv;
 }
 
+QoreStringNode* qore_get_caller_temp_dir() {
+    // the borrower's Program for a host Program called for code restricted from external information (qore#7678)
+    QoreProgram* pgm = qore_get_information_calling_program();
+    return pgm ? qore_program_private::get(*pgm)->getTempDir() : nullptr;
+}
+
 qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
         QoreProgram* p_pgm, const QoreParseOptions* p_parse_options, ExceptionSink* xsink)
         : qore_program_private_base(n_pgm, n_parse_options, p_pgm, p_parse_options) {
     // a Program created with no Program running is a host Program, whose code is not restricted for time zones
     // (QoreTimeZoneManager::callerRestricted())
     tz_host = !qore_thread_current_program_if_any();
+    // the Program takes the temporary directory of the Program whose own code creates it, so that code given a
+    // directory cannot leave it by creating a Program (qore#7656); a Program that module code creates takes none: the
+    // module keeps it for all of its callers, so the directory of the caller that happened to create it would be used
+    // for the others' files; neither does a module's own Program; before the sandbox below, as there is nothing to undo
+    // if the copy fails
+    if (!n_parse_options.hasAny(QoreParseOptions(PO_IN_MODULE))) {
+        QoreProgram* creator = qore_get_calling_program();
+        if (creator && creator == qore_thread_current_program_if_any()) {
+            qore_program_private* cp = qore_program_private::get(*creator);
+            std::lock_guard<std::mutex> lg(cp->temp_dir_lock);
+            if (cp->has_temp_dir) {
+                temp_dir = cp->temp_dir;
+                has_temp_dir = true;
+            }
+        }
+    }
     // a Program that sandboxed code creates, or C++ code acting for it, is sandboxed (issue #5659); decided here, for
     // every Program wherever it is created, and before the Program is registered and can be found
     if (qore_caller_is_sandboxed()) {
-        sandboxed.store(true, std::memory_order_release);
+        setSandboxedFlag();
         // the Program keeps the sandbox of the code that creates it, which governs its code wherever it runs, also
         // when trusted code calls it without the Program object (see creator_sandbox_manager); before the Program is
         // registered, so that nothing has to be undone if the lookup fails (std::bad_alloc: no Program is created)
@@ -1119,6 +1143,11 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
                 xsink->raiseException("SANDBOX-ISOLATION-ERROR", "code that the sandboxes of more than one isolation "
                     "domain govern together cannot create a Program");
             }
+        }
+        // restricted code that no restricting sandbox governs that the Program could keep (a Program restricted by its
+        // flag alone): the Program is restricted for good (qore#7737)
+        if ((!creator_sm || creator_sm->trustsUncontrolledApis()) && qore_caller_has_restricted_code()) {
+            restricted_marked.store(true, std::memory_order_release);
         }
         if (creator_sm || creator_policy) {
             try {
@@ -1142,8 +1171,9 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
     // documents; a failure is reported in xsink, and the caller deletes the Program (issue #6786)
     copyExternalData(xsink);
     // a Program that code that is not trusted creates has no host: none of its defines was set by one (its parse
-    // option defines included); the library modules that it loads have their own platform defines
-    if (qore_caller_is_untrusted()) {
+    // option defines included); the library modules that it loads have their own platform defines; code that a
+    // trusted (governed) sandbox governs is the host (qore#7737)
+    if (qore_caller_is_restricted_or_untrusted()) {
         for (const auto& i : dmap) {
             source_defines.insert(i.first);
         }
@@ -1161,7 +1191,7 @@ void qore_program_private::markSandboxedParse() {
     // the flag is never cleared, so a Program that is sandboxed already needs no lookup; the sandbox of the code that
     // is parsed is attached when the code is committed (see getParseCreatorSandbox())
     if (!sandboxed.load(std::memory_order_acquire) && qore_caller_is_sandboxed()) {
-        sandboxed.store(true, std::memory_order_release);
+        setSandboxedFlag();
     }
 }
 
@@ -2250,6 +2280,7 @@ bool qore_program_private::setThreadInit(const ResolvedCallReferenceNode* n_thr_
         std::swap(thr_init_po.override, po.override);
         // the init code runs for the code that set it, with its restrictions (qore#6844)
         std::swap(thr_init_po.caller_domain_restrictions, po.caller_domain_restrictions);
+        std::swap(thr_init_po.lent_to_domain_restrictions, po.lent_to_domain_restrictions);
         if (scan_holder) {
             scanValuesChangedIntern(program_code_needs_scan(*old), {thr_init});
         }
@@ -2330,6 +2361,10 @@ void qore_program_private_base::newProgram() {
     dmap["QORE_HAVE_DBI_SENSITIVE_OPTIONS"] = true;
     // DBI drivers declare a database name that can hold credentials (qore#7275)
     dmap["QORE_HAVE_DBI_SENSITIVE_DBNAME"] = true;
+    // Program::deserialize() exists (qore#7146)
+    dmap["QORE_HAS_PROGRAM_DESERIALIZE"] = true;
+    // Program::serialize() and Program::serializeToData() exist (qore#7146)
+    dmap["QORE_HAS_PROGRAM_SERIALIZE"] = true;
 
     // the built-in defines that the identity of an AOT image fixes (the version and the platform): a conditional on
     // them takes the same branch where the code is compiled and where it is loaded (qore#6351); not the options
@@ -2338,6 +2373,11 @@ void qore_program_private_base::newProgram() {
     for (auto& i : dmap) {
         builtin_defines.insert(i.first);
     }
+
+    // the sandbox features that Qore code can test for, named as their C++ feature macros
+    dmap["QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL"] = true;
+    dmap["QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK"] = true;
+    dmap["QORE_HAVE_SANDBOX_OBJECT_TRANSFER"] = true;
 
     QoreNamespace* ns = QoreNS->findLocalNamespace("Option");
     assert(ns);
@@ -3597,8 +3637,10 @@ void qore_program_private::importClass(ExceptionSink* xsink, qore_program_privat
                 const bool owns_classes = caller && frame->getCallType() == CT_BUILTIN
                     && frame->getCallName() == "Program::importClass" && (!previous || previous->getCallType() == CT_USER)
                     && qore_class_private::get(*c)->declaredBy(caller) && qore_class_private::get(*oc)->declaredBy(caller);
-                if (!owns_classes && (qore_program_code_is_untrusted(caller) || qore_caller_is_sandboxed()
-                        || qore_caller_is_untrusted() || qore_caller_restricts_domain(QDOM_ALL))) {
+                // only restricted code is refused: code that a trusted (governed) sandbox governs relates classes as
+                // trusted code (qore#7737)
+                if (!owns_classes && (qore_program_code_is_restricted_or_untrusted(caller)
+                        || qore_caller_is_restricted_or_untrusted() || qore_caller_restricts_domain(QDOM_ALL))) {
                     xsink->raiseException("CLASS-IMPORT-ERROR", "only the declaring Program or trusted code may "
                         "relate these classes by injection");
                     return;
@@ -4146,6 +4188,7 @@ void qore_program_private::del(ExceptionSink* xsink) {
         std::swap(old_thr_init_po.po, thr_init_po.po);
         std::swap(old_thr_init_po.override, thr_init_po.override);
         std::swap(old_thr_init_po.caller_domain_restrictions, thr_init_po.caller_domain_restrictions);
+        std::swap(old_thr_init_po.lent_to_domain_restrictions, thr_init_po.lent_to_domain_restrictions);
     }
     if (old_thr_init) {
         old_thr_init->deref(xsink);
@@ -4288,11 +4331,15 @@ int qore_program_private::setGlobalVarValue(const char* name, QoreValue val, Exc
       return -1;
    }
 
-   LValueHelper lvh(xsink);
-   if (v->getLValue(lvh, false))
-      return -1;
-
-   return lvh.assign(holder.release(), "<API assignment>");
+   // a store whose check records reference elements is made again after they have been bound with no lvalue lock
+   // held (qore#7391)
+   return qore_store_with_bind_retry(xsink, false, holder.release(),
+      [v](LValueHelper& lvh) -> int {
+         return v->getLValue(lvh, false);
+      },
+      [](LValueHelper& lvh, QoreValue val) -> int {
+         return lvh.assign(val, "<API assignment>");
+      });
 }
 
 QoreHashNode* qore_program_private::getTopLevelLocalVars(ExceptionSink* xsink) {
@@ -4368,20 +4415,17 @@ void qore_program_private::addStatementToIndexIntern(name_section_sline_statemen
         sssm = new_sssm.release();
     } else {
         sssm = it->second;
-        if (statement && statement->loc) {
-            int line = statement->loc->start_line + offs;
-            sline_statement_map_t::iterator li = sssm->statementMap.find(line);
-            if (li != sssm->statementMap.end() && li->first == line) {
-                // The index stores raw statement pointers owned elsewhere; do not
-                // dereference existing entries here. First statement for a line wins.
-                printd(5, "qore_program_private::addStatementToIndexIntern(%p,'%s',%d) skipping line (%d-%d), this: %p\n", statementIndex, key, offs, statement->loc->start_line, statement->loc->end_line, this);
-                return;
-            }
-        }
     }
     if (statement && statement->loc) {
         printd(5, "qore_program_private::addStatementToIndexIntern(%p,'%s',%d) insert line %d (%d-%d), this: %p\n", statementIndex, key, offs, statement->loc->start_line+offs, statement->loc->start_line, statement->loc->end_line, this);
-        sssm->statementMap.insert(std::pair<int, AbstractStatement*>(statement->loc->start_line+offs, statement));
+        const auto& loc = *statement->loc;
+        int line = loc.start_line + offs;
+        // Keep the first statement as the line default. Compare saved spans without dereferencing earlier statements.
+        auto [first, inserted] = sssm->statementMap.try_emplace(line, IndexedStatement{
+            statement, loc.end_line - loc.start_line, loc.start_column, loc.end_column});
+        if (!inserted && loc.start_column >= 0 && !first->second.matches(loc)) {
+            sssm->otherSpans.try_emplace(section_sline_statement_map_t::spanKey(line, loc), statement);
+        }
     }
     if (section) {
         if (sssm->sectionMap.find(section) == sssm->sectionMap.end()) {
@@ -4391,28 +4435,13 @@ void qore_program_private::addStatementToIndexIntern(name_section_sline_statemen
     }
 }
 
-AbstractStatement* qore_program_private::findStatementInIndexIntern(
-        const name_section_sline_statement_map_t& statementIndex, const char* key, int line) const {
-    if (!key) {
+AbstractStatement* qore_program_private::findIndexedStatementForLocation(const QoreProgramLocation& loc) const {
+    const char* key = loc.getSource() ? loc.getSource() : loc.getFile();
+    auto it = statementByFileIndex.find(key);
+    if (it == statementByFileIndex.end()) {
         return nullptr;
     }
-    name_section_sline_statement_map_t::const_iterator it = statementIndex.find(key);
-    if (it == statementIndex.end() || !it->second) {
-        return nullptr;
-    }
-    sline_statement_map_t::const_iterator li = it->second->statementMap.find(line);
-    return li == it->second->statementMap.end() ? nullptr : li->second;
-}
-
-AbstractStatement* qore_program_private::findIndexedStatementForLocation(const char* file, const char* source,
-        int start_line, int offset) const {
-    if (start_line <= 0) {
-        return nullptr;
-    }
-    if (source && *source) {
-        return findStatementInIndexIntern(statementByFileIndex, source, start_line + offset);
-    }
-    return findStatementInIndexIntern(statementByFileIndex, file, start_line + offset);
+    return it->second->findSpan(loc.start_line + loc.offset, loc);
 }
 
 StatementBlock* qore_program_private::getAOTClosureDebugBlock(const QoreProgramLocation* loc) {
@@ -4926,6 +4955,22 @@ QoreProgram::~QoreProgram() {
     delete priv;
 }
 
+// the execution mode requested for the process, or -1 if none (see qore_set_default_exec_mode())
+static std::atomic<int> qore_default_exec_mode{-1};
+
+void qore_set_default_exec_mode(qore_exec_mode_t mode) {
+    qore_default_exec_mode.store(static_cast<int>(mode), std::memory_order_release);
+}
+
+bool qore_get_default_exec_mode(qore_exec_mode_t& mode) {
+    int m = qore_default_exec_mode.load(std::memory_order_acquire);
+    if (m < 0) {
+        return false;
+    }
+    mode = static_cast<qore_exec_mode_t>(m);
+    return true;
+}
+
 // setup independent program object
 QoreProgram::QoreProgram() : priv(new qore_program_private(this, PO_DEFAULT)) {
     printd(5, "QoreProgram::QoreProgram() this: %p, pgmid: " QLLD "\n", this, (int64)priv->getProgramId());
@@ -5169,8 +5214,10 @@ QoreParseOptions qore_program_private_base::restrictForCreator(const QoreProgram
         creator_locked = creator->priv->po_locked;
     }
     QoreParseOptions creator_restrictions = getCreatorRestrictions(creator_po);
-    // sandboxed code cannot create a Program that is free of its restrictions
-    const bool sandboxed = qore_caller_is_sandboxed();
+    // restricted code cannot create a Program that is free of its restrictions; code that a trusted (governed)
+    // sandbox governs can, as trusted code (the Program still keeps its sandbox for its interrupts and limits, see the
+    // constructor) (qore#7737)
+    const bool sandboxed = qore_caller_is_restricted();
     // code without restrictions that is not locked has none that the Program could escape; such code creates an
     // independent Program with the options it gives, as before (QoreRepl, for example, creates one with
     // PO_ALLOW_REPARSE); a locked Program has no positive options that it cannot have, which the new Program does not
@@ -6600,7 +6647,7 @@ QoreListNode* qore_program_private::findStatementIds(const char* name, int line,
                 continue;
             }
             const QoreProgramLocation* loc = s->loc;
-            // another statement of the line is one with a column, as a block or a statement of AOT code has none
+            // another statement of the line is one with a known column
             if (s != st && (loc->start_column < 0 || loc->start_line != sloc->start_line
                     || loc->offset != sloc->offset || !same_str(loc->getFile(), sloc->getFile())
                     || !same_str(loc->getSource(), sloc->getSource()))) {
@@ -7884,4 +7931,43 @@ void qore_drop_exit_hooks(QoreProgram* pgm) {
         i.code->deref(&xsink);
     }
     xsink.handleExceptions();
+}
+
+int QoreForeignCodeProgramHold::hold(QoreProgram* code_pgm, ExceptionSink* n_xsink, bool on_stack) {
+    assert(!pgm);
+    int t = q_gettid();
+    // the code is on the thread's stack while the hold lasts
+    if (on_stack && qore_thread_push_foreign_code_entry(code_pgm, n_xsink)) {
+        return -1;
+    }
+    if (qore_program_private::get(*code_pgm)->incThreadCount(t, n_xsink)) {
+        if (on_stack) {
+            qore_thread_pop_foreign_code_entry(code_pgm);
+        }
+        return -1;
+    }
+    pgm = code_pgm;
+    entry = on_stack;
+    xsink = n_xsink;
+    tid = t;
+    return 0;
+}
+
+void QoreForeignCodeProgramHold::release() {
+    QoreProgram* p = pgm;
+    pgm = nullptr;
+    if (entry) {
+        entry = false;
+        qore_thread_pop_foreign_code_entry(p);
+    }
+    // a deletion of the Program that the code made while it was held is completed here (see deferDerefIfRunning()):
+    // the exceptions of the destructors that it runs go to the sink of the call; without one (see hold()), they are
+    // reported here, as no caller receives them
+    if (xsink) {
+        qore_program_private::decThreadCount(*p, tid, xsink);
+        return;
+    }
+    ExceptionSink local_xsink;
+    qore_program_private::decThreadCount(*p, tid, &local_xsink);
+    local_xsink.handleExceptions();
 }

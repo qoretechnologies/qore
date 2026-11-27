@@ -160,6 +160,12 @@ struct ChildModuleInfo {
     std::string err;
     //! the description of the child's own load exception with CMS_FAILED, the reason with CMS_SKIPPED
     std::string desc;
+    //! true if \a desc can be given to code restricted from external information (qore#7507)
+    /** The description of a failure is that of the child's load exception, built for the code that requested the load
+        (see QoreRestrictedMessageScopeHelper): it names files of the host unless that code was restricted from external
+        information, and it is then not given to code with this restriction, which reads the module hash later
+    */
+    bool desc_restricted_safe = true;
 
     DLLLOCAL ChildModuleInfo(const char* spec, const char* name) : spec(spec), name(name) {
     }
@@ -531,6 +537,15 @@ public:
 //! Returns true if the innermost module load in progress in this thread is library code (see
 //! QoreModuleManager::isTrustedModulePath())
 DLLLOCAL bool qore_module_load_is_trusted();
+
+//! returns true if a module that is not library code is being loaded on this thread: one that code which is not
+//! trusted chose outside of the module path (its own files are read with the file-system policy of that code)
+DLLLOCAL bool qore_module_load_is_untrusted();
+
+//! returns the canonical directory of library code of a library module that is being loaded into a container of
+//! code that is not trusted on this thread, or nullptr (qore#7518)
+DLLLOCAL const char* qore_module_load_library_root();
+
 
 class QoreModuleDefContextHelper : public QoreModuleDefContext {
 protected:
@@ -1274,6 +1289,17 @@ public:
     */
     DLLLOCAL void getModuleDependencies(const char* name, strset_t& deps);
 
+    //! Orders the given modules so that each comes before the modules that it requires (qore#7432, qore#7445)
+    /** The order of the teardown of the data of the module Programs (delUser()): a module requires the modules that it
+        requires directly or through other modules, user modules (loaded from source or AOT modules) and binary
+        modules alike, also those recorded at run time (getTeardownModuleDependencies()).  A cycle is broken at one of
+        its own modules, never at a module that it requires, preferring one that no module left requires statically
+        (qore#7451); other ties are resolved in the given order.  Takes the mutex.
+
+        @param names the names of the modules, reordered
+    */
+    DLLLOCAL void orderModulesDependentsFirst(std::vector<std::string>& names);
+
     //! Returns true if the module dependency map already has a path from \a from to \a to
     /** A path from \a from to \a to means that \a to must be deleted before \a from; adding the reverse edge
         would make a cycle, which module teardown (delUser()) cannot resolve.  The mutex must be held when
@@ -1934,7 +1960,12 @@ public:
         return mod_name;
     }
 
-    DLLLOCAL void setNameInit(const char* name);
+    //! Declares the name of the module at \a loc, the location of the module declaration, and opens its header
+    /** A module is declared once: a second declaration in the parse of the module (in the same file, another file of
+        a separated module or an included file) raises a parse error at its own location (qore#7794); the module
+        keeps the name of the first declaration, and the header is not opened again.
+    */
+    DLLLOCAL void setNameInit(const QoreProgramLocation* loc, const char* name);
 
     //! applies the declared domains to the module's Program and lifts them from the header's own restrictions
     DLLLOCAL virtual int64 applyDomains(int64 dom) override;
@@ -1954,6 +1985,8 @@ protected:
     QoreParseOptions header_po;
     //! the scoped options of the header's code, which end with the header (see close())
     ParseOptionsOverlayFrame header_frame{ParseOptionsOverlayFrame::MODULE_HEADER};
+    //! the location of the module declaration once the module is declared (see setNameInit())
+    const QoreProgramLocation* name_loc = nullptr;
 
     ExceptionSink& xsink;
     bool dup;

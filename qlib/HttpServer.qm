@@ -195,9 +195,11 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     @ref HttpServer::AbstractHttpRequestHandler::setHandlerSocketView() "setHandlerSocketView()" before it was
     registered, or when it runs the code of objects of classes of a restricted Program
     (@ref HttpServer::AbstractHttpRequestHandler::hostsSandboxedCode() "hostsSandboxedCode()", decided for each
-    request); another handler gets the connection's socket.  A @ref RestHandler::RestHandler "RestHandler" object
-    gets a socket of its request when one of its REST classes is of a class of a restricted Program, whoever made the
-    handler and whenever the class was added, when it is declared by restricted code, or when it asked for it, and
+    request), or when the request arrives on a listener that restricted code added, whose threads the sandbox governs
+    (decided for each request); another handler gets the connection's socket.  A
+    @ref RestHandler::RestHandler "RestHandler" object gets a socket of its request when one of its REST classes is
+    of a class of a restricted Program, whoever made the handler and whenever the class was added, when it is declared
+    by restricted code, or when it asked for it, and
     gives that socket to its REST classes and their stream handlers (\c cx.socketobject).  A
     @ref RestHandler::RestHandler "RestHandler" that has the connection's socket refuses a request (\c 500, and the
     connection is closed) whose dispatch path has a REST class or a stream handler of a restricted Program that its
@@ -381,6 +383,8 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - the HTML error pages of a server that code restricted from external information created do not show the
+      hostname (see @ref sandbox_ambient_host_data)
     - a listener can serve only its own handlers
       (@ref HttpServer::HttpListenerOptionInfo::own_handlers_only "HttpListenerOptionInfo::own_handlers_only"):
       it never serves the handlers, the dynamic handlers or the default handler of the server, and while it has no
@@ -412,10 +416,13 @@ log("started listener on %s", lh.desc);
     - the connection of an HTTP/1.x request whose chunked body a handler stopped reading before its end is closed
       after the response, so that the rest of the body cannot be taken for another request
       (<a href="https://github.com/qoretechnologies/qore/issues/7417">issue 7417</a>)
-    - the handler of an HTTP/1.x request that is declared by sandboxed code, or that asks for it
-      (@ref HttpServer::AbstractHttpRequestHandler::setHandlerSocketView() "setHandlerSocketView()"), gets a socket that
-      acts on the connection for its own request only, as the handler of an HTTP/2 or HTTP/3 request does, and code
-      that is not sandboxed aborts the connection with
+    - the handler of an HTTP/1.x request that is declared by restricted code (code that a sandbox refusing
+      uncontrolled APIs governs; issue #7577), or that asks for it
+      (@ref HttpServer::AbstractHttpRequestHandler::setHandlerSocketView() "setHandlerSocketView()"), or that serves a
+      request on a listener that restricted code added (whose threads its sandbox governs; issue #6843), gets a socket
+      that acts on the connection for its own request only, as the handler of an HTTP/2 or HTTP/3 request does (so a
+      socket handler's WebSocket upgrade there is served only through a WebSocketHandler with asynchronous I/O), and code
+      that is not restricted aborts the connection with
       @ref HttpServer::http_abort_connection() "http_abort_connection()" (see @ref httpserver_handler_socket;
       <a href="https://github.com/qoretechnologies/qore/issues/7305">issue 7305</a>); each send and read of that
       socket has a timeout of at most the new \c handler_socket_max_timeout option (30 seconds by default)
@@ -960,12 +967,16 @@ public hashdecl HttpServerOptionInfo {
     date ttl = 0s;
 
     #! HTTP server logger
-    /** The process-wide async I/O controller (see @ref AsyncSocketIo::getGlobalAsyncIoController()) also logs through
-        this logger while the server runs (see
+    /** If given, the process-wide async I/O controller (see @ref AsyncSocketIo::getGlobalAsyncIoController()) also
+        logs through this logger while the server runs (see
         @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"); when the server stops, the
         controller gets back the logger it had before, unless its logger has been replaced since.  The controller has
         one logger for the whole process: with more than one server running, it logs through the logger of the server
-        created last of them.
+        created last of those created with a logger.
+
+        Without a logger, the server logs through a logger that has no appender, which discards its messages, and the
+        controller's logger is left as it is, so that the controller's messages, such as the exception of a callback,
+        are not discarded: they go to the controller's logger otherwise, or else to the standard error output.
     */
     *LoggerInterface logger;
 
@@ -1257,6 +1268,16 @@ public hashdecl HttpServerOptionInfo {
     @see HttpServerAsyncIo::HttpAsyncSocketIoController for callback-based async I/O
 */
 public class HttpServer inherits HttpServer::AbstractLogger {
+    #! Returns the capability of the server's dispatch, claimed by the initialization of the module, or @ref nothing
+    /** Fails closed: without the capability no raw request is current, and stream requests are refused (qore#6843)
+    */
+    private:internal static *object claimDispatchCapability() {
+        try {
+            return AbstractHttpRequestHandler::claimServerDispatch();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
     public {
         #! version of the HttpServer's implementation
         const Version = HttpServer::HttpServerVersion;
@@ -1389,6 +1410,10 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     private {
         # for masking HTTP request log msgs
         *code<string(string)> maskfunc;
+
+        # if the hostname may be shown in the error pages: not if code restricted from external information created
+        # the server, nor for such code that calls the server's methods (qore#7586)
+        bool show_hostname = True;
 
         # quit server flag
         bool exit = False;
@@ -1553,6 +1578,12 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     }
 
     private:internal {
+        #! The capability of the server's dispatch to make the raw request of a request current (qore#6843)
+        /** Claimed by the initialization of the module; without it, no raw request is current, and stream requests are
+            refused (see AbstractHttpRequestHandler::claimServerDispatch())
+        */
+        static *object dispatch_capability = HttpServer::claimDispatchCapability();
+
         #! Cached HTTP date header value
         static string cached_date_header;
 
@@ -1695,24 +1726,25 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
             bool dbg = False,
             string name = HttpServer::HttpServerString,
             hash<auto> hdr = {"X-Powered-By": "Qore/" + Qore::VersionString}) {
-        logger = new Logger(name);
-        if (logfunc || errlogfunc) {
-            callback_appender = new HttpServerCallbackAppender(logfunc ?? errlogfunc);
-            logger.addAppender(callback_appender);
-            if (logfunc) {
-                logger.setLevel(LoggerLevel::INFO);
-            } else {
-                logger.setLevel(LoggerLevel::ERROR);
-            }
-        } else {
-            logger.setLevel(LoggerLevel::INFO);
-        }
-        init(<HttpServerOptionInfo>{
+        hash<HttpServerOptionInfo> opts = <HttpServerOptionInfo>{
             "name": name,
             "debug": dbg,
             "hdr": hdr,
-            "logger": logger,
-        });
+        };
+        # without a log function, the server has no logger, as one created without the logger option: it is not set
+        # on the async I/O controller, whose messages would otherwise be discarded (qore#7698)
+        if (logfunc || errlogfunc) {
+            Logger cb_logger(name);
+            callback_appender = new HttpServerCallbackAppender(logfunc ?? errlogfunc);
+            cb_logger.addAppender(callback_appender);
+            if (logfunc) {
+                cb_logger.setLevel(LoggerLevel::INFO);
+            } else {
+                cb_logger.setLevel(LoggerLevel::ERROR);
+            }
+            opts.logger = cb_logger;
+        }
+        init(opts);
     }
 
     #! Creates the server with the given options
@@ -3659,11 +3691,19 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         }
     }
 
+    #! Returns the HTML error page for the given status code and message
+    /** The page shows the server's name and the hostname, but not the hostname if code restricted from external
+        information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") created the server or calls this method
+        (see @ref sandbox_ambient_host_data)
+    */
     string getHtmlErrorMessage(int status_code, string msg) {
-        return sprintf("<html><head><title>%s %s</title></head><body><h1>%s</h1><pre>%s</pre><p><hr><address>%s on "
-            "%s</address></body></html>",
+        string address = show_hostname && SandboxManager::callerMayReadExternalInfo()
+            ? sprintf("%s on %s", http_server_string, gethostname())
+            : http_server_string;
+        return sprintf("<html><head><title>%s %s</title></head><body><h1>%s</h1><pre>%s</pre><p><hr><address>%s"
+            "</address></body></html>",
                 status_code, HttpServer::HttpCodes{status_code}, HttpServer::HttpCodes{status_code},
-                html_encode(msg), http_server_string, gethostname());
+                html_encode(msg), address);
     }
 
     static bool acceptsHtml(hash<auto> cx) {
@@ -4102,6 +4142,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
     #! Common constructor code
     private init(hash<HttpServerOptionInfo> opts) {
+        # the hostname is external information: it is decided when the server is created (qore#7586)
+        show_hostname = SandboxManager::callerMayReadExternalInfo();
         drain_timeout = opts.drain_timeout ?? opts.quic_drain_timeout ?? DefaultDrainTimeout;
         if ((opts.handler_socket_max_timeout ?? 0) < 0) {
             throw "HTTP-SERVER-INIT-ERROR", sprintf("handler_socket_max_timeout (%d) must not be negative",
@@ -4156,8 +4198,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         http_fields_at_top_level = opts.http_fields_at_top_level ?? True;
         # Initialize async I/O
         AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
-        # the global controller logs through the server's logger while the server runs
-        setControllerLogger();
+        # the global controller logs through the server's logger while the server runs; a server created without a
+        # logger does not set its own, which has no appender, there: it would discard the controller's messages, such
+        # as the exception of a callback, which then go to the controller's logger otherwise or to stderr (qore#7698)
+        if (opts.logger) {
+            setControllerLogger();
+        }
+        # does nothing if the server did not set its logger on the controller
         on_error restoreControllerLogger();
         asyncTarget = new Priv::HttpServerNativeAsyncTarget(logger);
         asyncIo = new HttpServerAsyncIo::HttpAsyncSocketIoController(ctrl, logger, {
@@ -5576,7 +5623,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # of the handler for one that runs the code of other objects
             # a request that is served for sandboxed code (of a server that sandboxed code runs, or of a listener
             # that was added for it) gets a socket of its own as well: the connection's socket is refused to code
-            # that runs for sandboxed code (qore#7338)
+            # that runs for sandboxed code (qore#7338, qore#6843)
             # restricted code only: code that a sandbox governs only for its resource limits, interrupts or I/O policy,
             # and that may use uncontrolled APIs, is trusted and gets the connection's socket (qore#7577)
             if (!handler_socket_view && handler && !is_multiplexed) {
@@ -5814,22 +5861,38 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     # the socket that the handler gets (qore#6953); that of an HTTP/1.1 request ends when the
                     # handler's code returns, before the server sends the response and reads the next request on the
                     # connection (qore#7305)
-                    # a handler whose class is of a restricted Program, which trusted code serves the request to, gets
-                    # the request without its credentials (fails closed); the rest of its context is its own, as
-                    # before.  The code of the handler's base class filters what it dispatches to restricted code in
-                    # the other cases: a trusted handler that asks for it, and a request that is served for restricted
-                    # code (of a server that restricted code runs, or of a listener that was added for it), which is
-                    # that code's own (qore#7303)
+                    Socket hsock = request_helper.handler_sock ?? http_handler_connection_socket(s);
                     hash<auto!> hrv;
-                    if (restricted_handler) {
-                        hash<HttpFilteredRequestInfo> filtered = handler.withholdCredentialsForDispatch(cx, hdr,
-                            platform_changes);
-                        hrv = handler.handleRequest(hview,
-                            request_helper.handler_sock ?? http_handler_connection_socket(s), filtered.cx,
-                            filtered.hdr, body);
-                    } else {
-                        hrv = handler.handleRequest(hview,
-                            request_helper.handler_sock ?? http_handler_connection_socket(s), cx, hdr, body);
+                    {
+                        # the raw request is current on the thread while the handler serves it, and only then (not
+                        # in the calls of the handler that follow, such as isPersistent()): only this dispatch makes
+                        # it current, with the request as the server made it; without the capability no request is
+                        # current, and a stream request is refused (qore#6843)
+                        *object raw_scope = dispatch_capability
+                            ? dispatch_capability.enter(cx, hdr, hsock, handler)
+                            : NOTHING;
+                        on_exit delete raw_scope;
+                        # the capability reports once why it makes no request current
+                        if (!raw_scope && dispatch_capability) {
+                            *string warning = dispatch_capability.takeWarning();
+                            if (warning) {
+                                listener.logError("cid %d: %s", cx.id, warning);
+                            }
+                        }
+                        # a handler whose class is of a restricted Program, which trusted code serves the request to,
+                        # gets the request without its credentials (fails closed); the rest of its context is its
+                        # own, as before.  The code of the handler's base class filters what it dispatches to
+                        # restricted code in the other cases: a trusted handler that asks for it, and a request that
+                        # is served for restricted code (of a server that restricted code runs, or of a listener that
+                        # was added for it), which is that code's own (qore#7303); a stream request that the handler
+                        # creates serves the request with the raw request of the scope
+                        if (restricted_handler) {
+                            hash<HttpFilteredRequestInfo> filtered = handler.withholdCredentialsForDispatch(cx, hdr,
+                                platform_changes);
+                            hrv = handler.handleRequest(hview, hsock, filtered.cx, filtered.hdr, body);
+                        } else {
+                            hrv = handler.handleRequest(hview, hsock, cx, hdr, body);
+                        }
                     }
                     if (hrv.hasKey("raw_response")) {
                         delete hrv."raw_response";
@@ -9950,6 +10013,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 }
                 io_wake();
             } else {
+                # the bounds of the connection's response bodies: a buffered body is charged to its client until the
+                # client has taken it, as one that the I/O thread sends (qore#7653)
+                s.setHttp2InputStreamSendBound(header_info.stream_send_min_rate ?? DefaultStreamSendMinRate,
+                    header_info.stream_send_min_rate_window ?? StreamSendBound::DefaultMinRateWindow,
+                    StreamStallTimeout);
                 s.submitHttp2Response(stream_id, response.code, hdr, response.body);
                 io_wake();
             }

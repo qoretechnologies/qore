@@ -447,6 +447,37 @@ public:
     //! computes and caches the value returned by listElementTakesNothing()
     DLLLOCAL static bool listElementTakesNothingIntern(const QoreTypeInfo* lti);
 
+    //! returns true if checking a value against the type can bind a reference element (qore#7391)
+    /** True if the type is or contains, through list, softlist, hash and hashdecl member types and unions, a
+        reference type (reference<T>, *reference<T>), whose check binds a reference to an lvalue of a wider type; a
+        store whose target has such a type does not check its value with the target's lock held without a
+        QoreReferenceBindProbe.  Cached in the type: the normal path is one relaxed load and test of the cached byte
+        (see mayBindReferenceCached()), and a type with no type restriction ("auto", "any") caches 0 like any other
+        type that binds nothing.  A type that can bind, or whose byte is not known yet, is resolved out of line.
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE static bool mayBindReference(const QoreTypeInfo* ti) {
+        if (!mayBindReferenceCached(ti)) [[likely]] {
+            return false;
+        }
+        return mayBindReferenceIntern(ti);
+    }
+
+    //! returns false if the type is known to bind no reference: one load and test of the cached byte (qore#7391)
+    /** Returns true if the type can bind a reference or if that is not known yet (the byte is -1 until the first
+        call of mayBindReference() for the type), so that the normal path costs a single test: a caller that finds true
+        calls mayBindReference() on its cold path for the answer
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE static bool mayBindReferenceCached(const QoreTypeInfo* ti) {
+        return ti && ti->may_bind_reference_cache.load(std::memory_order_relaxed);
+    }
+
+    //! returns the value of mayBindReference() for a type whose cached byte is not 0: the byte if it is known (1),
+    //! otherwise it is computed and cached; out of line and cold
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD static bool mayBindReferenceIntern(const QoreTypeInfo* ti);
+
+    //! returns true if \a ti can bind a reference; \a seen holds the types and hashdecls being walked
+    DLLLOCAL static bool mayBindReferenceWalk(const QoreTypeInfo* ti, std::vector<const void*>& seen);
+
     //! returns the list type whose element type is the or-nothing type of the element type of the complex list type
     //! \a lti (list<*int> for list<int>), or \a lti if its element type takes NOTHING; cached in the list type
     //! (qore#6435)
@@ -1019,6 +1050,36 @@ public:
         }
     }
 
+    //! As acceptAssignment(), for the lvalue of a weak (:=) or opaque (@=) assignment (qore#7619)
+    /** The conversion itself refuses to wrap a value that is not a list in a new list (a softlist type, also as the
+        member of a union), to convert no value (NOTHING or NULL) to a new empty list, or to materialize an iterator to
+        a new list (a list type), before the iterator is iterated: it raises RUNTIME-TYPE-ERROR, as the weak or opaque
+        reference would designate the new list, a temporary, instead of the value assigned.  A value that needs no
+        conversion is accepted as by acceptAssignment(), at the same cost: always inlined, as acceptAssignment() is.
+
+        @param weak true for a weak assignment (:=), false for an opaque assignment (@=)
+    */
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE void acceptAssignmentWeak(const QoreTypeInfo* ti, const char* text, QoreValue& n,
+            ExceptionSink* xsink, bool weak, LValueHelper* lvhelper = nullptr) {
+        assert(text && text[0] == '<');
+        if (hasType(ti)) {
+            ti->acceptInputInternWeak(xsink, text, n, weak, lvalueValueTypeSource(lvhelper));
+        } else if (ti != autoTypeInfo) {
+            stripTypeInfo(n, xsink, lvhelper);
+        }
+    }
+
+    //! As above, with the immutable compatibility policy of the operation
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE void acceptAssignmentWeak(const QoreTypeInfo* ti, const char* text, QoreValue& n,
+            ExceptionSink* xsink, LexicalSemanticPolicy policy, bool weak, LValueHelper* lvhelper = nullptr) {
+        assert(text && text[0] == '<');
+        if (hasType(ti)) {
+            ti->acceptInputInternWeak(xsink, text, n, weak, policy, lvalueValueTypeSource(lvhelper));
+        } else if (ti != autoTypeInfo) {
+            stripTypeInfo(n, xsink, lvhelper);
+        }
+    }
+
     //! As above, for a caller that knows the container kind but has no LValueHelper
     /** compiled code stores container elements through runtime helpers instead of an LValueHelper, and must report
         the same diagnostic as the AST interpreter for the same assignment
@@ -1456,6 +1517,17 @@ public:
             const char* param_name, QoreValue& n, LexicalSemanticPolicy policy, LValueHelper* lvhelper = nullptr,
             q_lvalue_vts_e vts = QLVTS_None) const;
 
+    //! As acceptInputIntern() for the lvalue of a weak (:=) or opaque (@=) assignment (qore#7619)
+    /** The conversion of a value that is not a list that gives a list (a softlist type wraps the value in a new list,
+        or converts no value to a new empty list) raises RUNTIME-TYPE-ERROR, as the reference would designate the new
+        list; see acceptAssignmentWeak()
+    */
+    DLLLOCAL void acceptInputInternWeak(ExceptionSink* xsink, const char* text, QoreValue& n, bool weak,
+            q_lvalue_vts_e vts) const;
+
+    DLLLOCAL void acceptInputInternWeak(ExceptionSink* xsink, const char* text, QoreValue& n, bool weak,
+            LexicalSemanticPolicy policy, q_lvalue_vts_e vts) const;
+
     template <typename FilterPolicy>
     DLLLOCAL void acceptInputInternImpl(ExceptionSink* xsink, const char* arg_type, bool obj, int param_num,
             const char* param_name, QoreValue& n, LValueHelper* lvhelper, q_lvalue_vts_e vts,
@@ -1773,6 +1845,8 @@ private:
     //! 1 if the walk of the declarations of the type is known to find none, otherwise 0 (not known yet or finds
     //! one); see namesNoDeclarations()
     mutable std::atomic<signed char> names_no_decl_cache {0};
+    //! whether checking a value against the type can bind a reference: -1 = not known yet; see mayBindReference()
+    mutable std::atomic<signed char> may_bind_reference_cache {-1};
     //! for a builtin type: the index of its or-nothing type + 1, otherwise 0; see getBuiltinOrNothingIndex()
     mutable uint16_t builtin_or_nothing_index = 0;
     //! for a complex list type: its list<*T> type; see getOrNothingListType()
@@ -5070,6 +5144,10 @@ public:
     */
     DLLLOCAL static void getUnmarkedDeclTypes(const QoreTypeInfo* ti, type_vec_t& types);
 
+    //! Sets \a name to the name of a mortal declaration that \a ti names (as addMortal() finds them) and returns true,
+    //! or returns false if it names none (qore#7680)
+    DLLLOCAL static bool getMortalDeclName(const QoreTypeInfo* ti, std::string& name);
+
     //! References the given declarations, each of which must be mortal (QoreTypeOwner::isTypeOwnerSystem() is
     //! false) and given once, when no declaration is referenced yet (qore#7607)
     DLLLOCAL void addMortalDecls(const std::vector<const QoreClass*>& classes,
@@ -5319,6 +5397,19 @@ static QORE_INTERN_ALWAYS_INLINE const QoreTypeInfo* qore_substitute_type_params
         const QoreTypeInfo* ti) {
     return qore_type_contains_type_parameter(ti)
         ? qore_substitute_type_params(ti, qore_get_current_receiver_type_info())
+        : ti;
+}
+
+//! qore_substitute_type_params_if_needed() with a receiver type, always inlined
+/** For the parameters of a fast call of the JIT runtime (instantiateFastCallParams()), where the compiler inlined
+    qore_substitute_type_params_if_needed(): whether it does so otherwise depends on the size of the whole single
+    compilation unit, which the sandboxed write rule of the object member writes changed (qore#6842; see
+    tools/hot-inlining.txt)
+*/
+static QORE_INTERN_ALWAYS_INLINE const QoreTypeInfo* qore_substitute_type_params_if_needed_inline(
+        const QoreTypeInfo* ti, const QoreTypeInfo* receiver_type_info) {
+    return qore_type_contains_type_parameter(ti)
+        ? qore_substitute_type_params(ti, receiver_type_info)
         : ti;
 }
 

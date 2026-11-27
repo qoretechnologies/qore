@@ -97,6 +97,11 @@ option(QORE_BUILD_AOT_MODULES
        "Build AOT-compiled .qmod artifacts alongside each user module via qcc"
        ON)
 set(QORE_AOT_MODULE_OPT_LEVEL "3" CACHE STRING "Optimization level (0-3) for AOT user modules")
+# qcc -g for the AOT user modules (qore#7676): debug support that costs performance, so never on by default, in any
+# build type
+option(QORE_QMOD_DEBUGGING
+       "Compile the AOT user modules with debugging (qcc -g): their calls report entry and exit to any debugger"
+       OFF)
 
 option(QORE_REQUIRE_SYSTEM_DEPENDENCIES
        "Require installed dependencies instead of downloading and bundling fallback sources"
@@ -250,6 +255,8 @@ set(LIBQORE_QPP_SRC
     lib/QC_AutoWriteLock.qpp
     lib/QC_Condition.qpp
     lib/QC_Counter.qpp
+    lib/QC_LazySharedValue.qpp
+    lib/QC_LazySharedMap.qpp
     lib/QC_Channel.qpp
     lib/QC_ChannelIterator.qpp
     lib/QC_Future.qpp
@@ -353,6 +360,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_StdoutOutputStream.qpp
     lib/QC_StderrOutputStream.qpp
     lib/QC_Serializable.qpp
+    lib/QC_SandboxSerializable.qpp
     lib/QC_AbstractPollableIoObject.qpp
     lib/QC_AbstractPollableIoObjectBase.qpp
     lib/QC_SendRateMonitor.qpp
@@ -1709,6 +1717,10 @@ option(QORE_DOX_TABLE_STRICT "treat malformed documentation tables as errors" ON
 # Allocation tracking adds ql_alloc_tracking.qpp when -DENABLE_ALLOC_TRACKING=ON.
 # (The corresponding AllocTracking.cpp and QORE_HAVE_ALLOC_TRACKING define are set
 # later — see the matching if-block in this file.)
+# The functional domains of the builtins of every configuration are covered by the AOT runtime identity (qore#7508); the
+# optional sources are left out of it, so that the identity does not depend on the configuration: a module that calls
+# their builtins records their domains itself, and a build without them cannot run it.
+set(_qore_builtin_domain_qpp_src ${LIBQORE_QPP_SRC} ${PSEUDO_QPP_SRC})
 if (ENABLE_ALLOC_TRACKING AND Backtrace_FOUND)
     set(LIBQORE_QPP_SRC ${LIBQORE_QPP_SRC} lib/ql_alloc_tracking.qpp)
 endif ()
@@ -1899,6 +1911,7 @@ set(LIBQORE_CPP_SRC
     lib/SystemEnvironment.cpp
     lib/QoreForkHandlers.cpp
     lib/QoreCounter.cpp
+    lib/QoreLazyShared.cpp
     lib/QoreFuture.cpp
     lib/ReferenceArgumentHelper.cpp
     lib/ReferenceHelper.cpp
@@ -1917,6 +1930,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreIRLowering.cpp
     lib/QoreIRToLLVM.cpp
     lib/QoreIRToLLVMOwnedEntries.cpp
+    lib/QoreAOTStringRuntime.cpp
     lib/QoreIRFrameCheck.cpp
     lib/QoreIRVerifier.cpp
     lib/QoreIRTakeOver.cpp
@@ -1938,6 +1952,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreCastOperatorNode.cpp
     lib/QoreUnaryMinusOperatorNode.cpp
     lib/QoreUnaryPlusOperatorNode.cpp
+    lib/QoreReadReferenceOperatorNode.cpp
     lib/QoreLogicalNotOperatorNode.cpp
     lib/QoreDotEvalOperatorNode.cpp
     lib/QoreLogicalEqualsOperatorNode.cpp
@@ -2264,6 +2279,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/SystemEnvironment.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreForkHandlers.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreCounter.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreLazyShared.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreFuture.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ReferenceArgumentHelper.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ReferenceHelper.cpp\"
@@ -2279,6 +2295,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreKeysOperatorNode.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreUnaryMinusOperatorNode.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreUnaryPlusOperatorNode.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreReadReferenceOperatorNode.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreLogicalNotOperatorNode.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreDotEvalOperatorNode.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreLogicalEqualsOperatorNode.cpp\"
@@ -2453,6 +2470,8 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_Channel.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_ChannelIterator.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Counter.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_LazySharedValue.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_LazySharedMap.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Future.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_FutureImpl.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Promise.cpp\"
@@ -2499,6 +2518,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_StdoutOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_StderrOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Serializable.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_SandboxSerializable.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_AbstractPollableIoObject.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_AbstractPollableIoObjectBase.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SendRateMonitor.cpp\"
@@ -2642,9 +2662,13 @@ if (SINGLE_COMPILATION_UNIT)
     # - QoreIRToLLVMOwnedEntries.cpp: the copies of the AOT fast entries that take their arguments over (issue
     #   #6105), compiled with hidden visibility (below), so that the LLVM templates that it instantiates are not
     #   exported
+    # - QoreAOTStringRuntime.cpp: the AOT calls of the canonical <string>::split() and trim() builtins without an
+    #   argument list (issue #5578); in the SCU, it would change how the compiler inlines the call helpers that it
+    #   shares with the other calls, and so their code
     set(LIBQORE_EXTRA_SRC lib/qore-main.cpp lib/qore_git_revision.cpp lib/qore_aot_runtime_identity.cpp
         lib/JITRuntimeGivenArgs.cpp lib/QoreIRInterpreterGivenArgs.cpp lib/QoreIRTakeOver.cpp
-        lib/QoreClassGivenArgs.cpp lib/JITRuntimeTakeOver.cpp lib/QoreIRToLLVMOwnedEntries.cpp)
+        lib/QoreClassGivenArgs.cpp lib/JITRuntimeTakeOver.cpp lib/QoreIRToLLVMOwnedEntries.cpp
+        lib/QoreAOTStringRuntime.cpp)
     if (SINGLE_COMPILATION_UNIT_CHUNKS GREATER 1)
         # sources that cannot share a translation unit with the LLVM users (see cmake/QoreScuChunks.cmake)
         list(APPEND LIBQORE_EXTRA_SRC ${LIBQORE_SCU_ISOLATED_SRC})
@@ -3306,6 +3330,13 @@ set_target_properties(qcc PROPERTIES INSTALL_RPATH ${CMAKE_INSTALL_FULL_LIBDIR})
 # .cpp files, but this custom command does not inherit compiler depfile
 # scanning from the libqore/qcc compilation rules.
 set(_qcc_format_sources
+    # the values of the functional domains and parse restrictions (QDOM_*, PO_*, and the extended options above bit 63
+    # with the positive and free option masks in QoreParseOptions.cpp) and how the domains map to the restrictions: an
+    # AOT module records the domains that its code uses, the domains its header declares, the parse options of its
+    # header and of its module commands and the restrictions of its dependencies as these bits, which the loader
+    # compares with the restrictions of the Program loading it (qore#7526)
+    ${CMAKE_SOURCE_DIR}/include/qore/Restrictions.h
+    ${CMAKE_SOURCE_DIR}/lib/QoreParseOptions.cpp
     # Lexical compatibility semantics change AST/native runtime boundaries without changing the AOT layout.
     ${CMAKE_SOURCE_DIR}/include/qore/intern/LexicalSemanticPolicy.h
     ${CMAKE_SOURCE_DIR}/include/qore/intern/ParseNode.h
@@ -3342,6 +3373,11 @@ set(_qcc_format_sources
     ${CMAKE_SOURCE_DIR}/include/qore/intern/Function.h
     ${CMAKE_SOURCE_DIR}/include/qore/intern/LocalVar.h
     ${CMAKE_SOURCE_DIR}/lib/Function.cpp
+    # the class signature hashes (qore_class_private::initializeIntern(), do_sig(), do_variant_sig(),
+    # SignatureHash) and class paths (QoreClass::getNamespacePath()) that CLASSES records and type paths store; a
+    # change in how they are computed would leave a module's classes incompatible with, or wrongly compatible with,
+    # those that the runtime computes (qore#7397)
+    ${CMAKE_SOURCE_DIR}/lib/QoreClass.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreAOT.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreAOTBinary.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreAOTExprHandlers.cpp
@@ -3401,7 +3437,13 @@ set(_qcc_format_sources
 #                      by-name calls use frees the entries it replaced
 #                      (qore#7459): libqore's own run-time state; qcc emits
 #                      calls to the same runtime functions either way.
+#   QoreAOTStringRuntime
+#                      the runtime functions that AOT code calls for the
+#                      canonical <string>::split() and trim() calls: it runs
+#                      the calls and emits nothing; their declarations, which
+#                      generated code calls, are in JITRuntime.h.
 set(_qcc_format_excluded_sources
+    ${CMAKE_SOURCE_DIR}/lib/QoreAOTStringRuntime.cpp
     ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAOTBatchMemory.h
     ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAOTMethodDispatchReclaim.h
     ${CMAKE_SOURCE_DIR}/lib/QoreAOTBatchMemory.cpp
@@ -3488,6 +3530,21 @@ foreach(_qcc_format_source IN LISTS _qcc_format_sources)
     file(RELATIVE_PATH _qcc_format_source_label "${CMAKE_SOURCE_DIR}" "${_qcc_format_source}")
     string(APPEND _qcc_format_sources_labels_content "${_qcc_format_source_label}\n")
 endforeach()
+# The functional domains of the builtins (qore#7508): an AOT module records the domains that its code used when it was
+# compiled, and loading it into a restricted Program checks that record, so the identity covers the domains of the
+# builtins that the qpp-generated sources declare, and a module compiled before a builtin gained a domain is refused
+# (see cmake/QoreWriteBuiltinDomainTable.cmake).  The table is written by qcc-format-version, before the fingerprint.
+set(_qore_builtin_domain_sources ${CMAKE_BINARY_DIR}/qore-builtin-domain-sources.txt)
+set(_qore_builtin_domain_table ${CMAKE_BINARY_DIR}/qore-builtin-domains.txt)
+set(_qore_builtin_domain_sources_content "")
+foreach(_qore_builtin_domain_qpp IN LISTS _qore_builtin_domain_qpp_src)
+    # the source that qore_wrap_qpp_value() generates for it
+    get_filename_component(_qore_builtin_domain_name "${_qore_builtin_domain_qpp}" NAME_WE)
+    string(APPEND _qore_builtin_domain_sources_content "${CMAKE_BINARY_DIR}/${_qore_builtin_domain_name}.cpp\n")
+endforeach()
+QORE_WRITE_IF_CHANGED("${_qore_builtin_domain_sources}" "${_qore_builtin_domain_sources_content}")
+string(APPEND _qcc_format_sources_manifest_content "${_qore_builtin_domain_table}\n")
+string(APPEND _qcc_format_sources_labels_content "@builtin-domains\n")
 string(APPEND _qcc_format_sources_manifest_content "${_qcc_format_config}\n")
 string(APPEND _qcc_format_sources_labels_content "@build-config\n")
 QORE_WRITE_IF_CHANGED("${_qcc_format_sources_labels}" "${_qcc_format_sources_labels_content}")
@@ -3518,7 +3575,11 @@ qore_aot_runtime_identity_targets(
     STAMP ${QCC_FORMAT_STAMP}
     INPUT_LIST ${_qcc_format_sources_manifest}
     INPUT_LABELS ${_qcc_format_sources_labels}
-    HEADER ${QORE_AOT_RUNTIME_IDENTITY_HEADER})
+    HEADER ${QORE_AOT_RUNTIME_IDENTITY_HEADER}
+    DOMAIN_SOURCES ${_qore_builtin_domain_sources}
+    DOMAIN_TABLE ${_qore_builtin_domain_table})
+# the table is read from the qpp-generated sources
+add_dependencies(qcc-format-version QPP_GENERATED_FILES)
 add_dependencies(qcc qcc-format-version)
 
 # The builtin API identity of libqore: a digest of the API metadata of its qpp files (qpp --api-metadata: the

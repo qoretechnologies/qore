@@ -262,7 +262,7 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
             "            \"action_code\": DPAT_API});\n"
             "    });\n"
             "}\n"
-            "auto sub value(int id) { return DataProviderActionCatalog::getLazyValue(id); }\n", "restricted");
+            "auto sub value(int id) { return LazyAppActionsValues::Values::getValue(id); }\n", "restricted");
         # lazy and pending registrations of trusted code, read directly and through a trusted module
         assertEq(("eager-a", "lazy-b", "lazy-c"), r.callFunction("read", lazy));
         assertEq(("pending-a",), r.callFunction("read_via_module", pending));
@@ -280,8 +280,7 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         Program r(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS, True);
         r.loadModule(get_script_dir() + "/LazyAppActionsRestrictedValues.qm");
         r.parse("%requires DataProvider\n"
-            "auto sub get() { return DataProviderActionCatalog::getLazyValue(\n"
-            "    LazyAppActionsRestrictedValues::RestrictedValues::getId()); }\n"
+            "auto sub get() { return LazyAppActionsRestrictedValues::RestrictedValues::getValue(); }\n"
             "int sub runs() { return LazyAppActionsRestrictedValues::RestrictedValues::getRuns(); }\n",
             "restricted-load");
         # the module was loaded by code that no sandbox governs: its value is built on first use
@@ -735,15 +734,22 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         loader.parse("sub load(string path) { load_module(path); }\n"
             "auto sub get(string m) { return call_static_method(\"LazyAppActionsGovernedValues::GovernedValues\", m); }\n",
             "lazy-governed-value-loader");
-        loader.setSandboxManager(new SandboxManager());
         string path = get_script_dir() + "/LazyAppActionsGovernedValues.qm";
+        {
+            SandboxManager lsm();
+            # the module is read with the policy of the sandbox, which must allow it (qore#7518)
+            lsm.addFilesystemAllowedPath(path, QSEC_READ);
+            loader.setSandboxManager(lsm);
+        }
         loader.callFunction("load", path);
         # a module that sandboxed code chose is not given to trusted code
         assertThrows("LOAD-MODULE-ERROR", "loaded from outside the module path by code that a sandbox governs",
             \load_module(), (path,));
         assertEq(1, loader.callFunction("get", "getRuns"));
         int id = loader.callFunction("get", "getId");
-        assertEq("governed", DataProviderActionCatalog::getLazyValue(id));
+        # only the module's code reads its value
+        assertThrows("DATA-PROVIDER-LAZY-VALUE-ERROR", \DataProviderActionCatalog::getLazyValue(), id);
+        assertEq("governed", loader.callFunction("get", "getValue"));
         assertEq(1, loader.callFunction("get", "getRuns"));
     }
 
@@ -763,7 +769,7 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         # what the module's initialization does under the sandbox of the Program loading it: it reads the value
         loadSandboxed("LazyAppActionsSandboxedValueLoad", sub () {
             try {
-                result = DataProviderActionCatalog::getLazyValue(Values::counted);
+                result = Values::getValue(Values::counted);
             } catch (hash<ExceptionInfo> ex) {
                 result = ex.err;
             }
@@ -771,7 +777,7 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         # refused instead of waiting for the worker, which could be loading the same module
         assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", result);
         assertEq(0, Values::runs);
-        assertEq("counted", DataProviderActionCatalog::getLazyValue(Values::counted));
+        assertEq("counted", Values::getValue(Values::counted));
         assertEq(1, Values::runs);
     }
 
@@ -977,7 +983,7 @@ string sub test() {
     return sprintf(\"%y %y %y %y\", (map $1.action, DataProviderActionCatalog::getActionsNoInit(\"RestrictedApp\")),
         DataProviderActionCatalog::hasLazyAppActions(\"RestrictedApp\"),
         LazyAppActionsGovernedValues::GovernedValues::runs,
-        DataProviderActionCatalog::getLazyValue(LazyAppActionsGovernedValues::GovernedValues::id));
+        LazyAppActionsGovernedValues::GovernedValues::getValue());
 }
 ");
         string script = dir + "/restricted.q";
@@ -1497,9 +1503,12 @@ printf(\"%s\\n\", p.callFunction(\"test\"));
         string dir = make_tmp_dir("lazy-safety-copy-");
         on_exit remove_tree(dir);
         assertEq(0, system(sprintf("cp -R '%s' '%s'", get_script_dir() + "/../../../../qlib/ConnectionProvider", dir)));
+        # (the sandbox may read the copy, which is refused as a module that shadows the module path; qore#7518)
         r = runChild("sandboxed-callback-copy", "Program loader(PO_NEW_STYLE, True);\n"
             "loader.parse(\"sub load(string path) { load_module(path); }\", \"loader\");\n"
-            "loader.setSandboxManager(new SandboxManager());\n"
+            "SandboxManager sm();\n"
+            "sm.addFilesystemAllowedPath(" + sprintf("%y", dir) + ", QSEC_READ);\n"
+            "loader.setSandboxManager(sm);\n"
             "try {\n"
             "    loader.callFunction(\"load\", " + sprintf("%y", dir + "/ConnectionProvider") + ");\n"
             "} catch (hash<ExceptionInfo> ex) {\n"
@@ -1594,7 +1603,7 @@ printf(\"%s\\n\", p.callFunction(\"test\"));
     #! Reads an app and a lazy value for a sandboxed caller under a policy barrier; returns the thread's TID
     private static int readBarrier(string app, int value) {
         DataProviderActionCatalog::getActions(app, False);
-        DataProviderActionCatalog::getLazyValue(value);
+        Values::getValue(value);
         return gettid();
     }
 
@@ -1704,7 +1713,7 @@ printf(\"%s\\n\", p.callFunction(\"test\"));
     private static getValue(int id, Counter done, Queue results) {
         on_exit done.dec();
         try {
-            results.push(DataProviderActionCatalog::getLazyValue(id));
+            results.push(Values::getValue(id));
         } catch (hash<ExceptionInfo> ex) {
             results.push(ex.err);
         }
@@ -1782,7 +1791,10 @@ printf(\"%s\\n\", p.callFunction(\"test\"));
         on_exit Hooks::set(module);
         Program loader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
         loader.parse("sub load(string path) { load_module(path); }\n", "lazy-sandboxed-loader");
-        loader.setSandboxManager(new SandboxManager());
+        SandboxManager sm();
+        # the module is read with the policy of the sandbox, which must allow it (qore#7518)
+        sm.addFilesystemAllowedPath(get_script_dir() + "/" + module + ".qm", QSEC_READ);
+        loader.setSandboxManager(sm);
         loader.callFunction("load", get_script_dir() + "/" + module + ".qm");
     }
 

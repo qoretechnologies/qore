@@ -2756,6 +2756,15 @@ public:
     */
     std::atomic<int64> max_http2_body_size{0};
 
+    //! The bounds of the HTTP/2 response bodies set before the socket's HTTP/2 session was created (qore#7653)
+    /** A server session takes them when it is created; see Http2Session::setInputStreamSendBound().  The values are
+        written before h2_send_bound_set is set (released), and read after it is read (acquired)
+    */
+    std::atomic<bool> h2_send_bound_set{false};
+    std::atomic<int64> h2_send_bound_min_rate{0};
+    std::atomic<int64> h2_send_bound_window_ms{0};
+    std::atomic<int64> h2_send_bound_stall_ms{0};
+
     //! Maximum size in bytes of an HTTP/2 or HTTP/3 response body received into memory by a client (0 = unlimited)
     /** Set by the HTTP client connection that owns the socket; client sessions read it when response data arrives,
         so that it can change after the session was created.  A response body delivered incrementally to a
@@ -5866,6 +5875,8 @@ public:
 
     //! Adds a field value to a hash of fields: a field that is given more than once becomes a list of its values
     DLLLOCAL static void addHttpField(QoreHashNode& h, const char* name, QoreValue val) {
+        // the value is released if memory for its member or its list cannot be allocated (qore#7763)
+        ValueHolder holder(val, nullptr);
         hash_assignment_priv ha(h, name);
         if (!(*ha).isNothing()) {
             QoreListNode* l;
@@ -5875,9 +5886,9 @@ public:
                 l = new QoreListNode(autoTypeInfo);
                 l->push(ha.swap(l), nullptr);
             }
-            l->push(val, nullptr);
+            l->push(holder.release(), nullptr);
         } else {
-            ha.assign(val, nullptr);
+            ha.assign(holder.release(), nullptr);
         }
     }
 

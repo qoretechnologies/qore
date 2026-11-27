@@ -38,6 +38,7 @@
 #include "qore/intern/QoreParseListNode.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreListNodeEvalOptionalRefHolder.h"
+#include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/VarRefNode.h"
 #include "qore/intern/SelfVarrefNode.h"
 #include "qore/intern/StaticClassVarRefNode.h"
@@ -753,9 +754,11 @@ int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
         priv->incScanCount(-1);
     }
     priv->entry[index].discard(xsink);
+    // a weakly shared container is stored as a copy of its own (qore#7342)
+    bool scan = qore_store_needs_scan(val);
     priv->entry[index] = val;
 
-    if (needs_scan(val)) {
+    if (scan) {
         priv->incScanCount(1);
     }
     return xsink && *xsink ? -1 : 0;
@@ -768,6 +771,23 @@ int QoreListNode::push(QoreValue val, ExceptionSink* xsink) {
         return -1;
     }
     return priv->pushNative(val, xsink);
+}
+
+int qore_list_private::raiseGrowFailure(ExceptionSink* xsink) {
+    if (!xsink) {
+        qore_throw_bad_alloc();
+    }
+    qore_raise_allocation_failure(xsink, "the growth of a list");
+    return -1;
+}
+
+int qore_list_private::pushCanonicalRaising(QoreListNode& list, QoreValue val, ExceptionSink* xsink) {
+    if (list.priv->checkValid(xsink)) {
+        // the value is owned by the list whatever the outcome, so a rejected value is released here
+        val.discard(xsink);
+        return -1;
+    }
+    return list.priv->pushRaising(val, nullptr, xsink);
 }
 
 int qore_list_private::pushCanonical(QoreListNode& list, QoreValue val, ExceptionSink* xsink) {
@@ -815,7 +835,7 @@ int qore_list_private::insertCanonical(QoreListNode& list, QoreValue val, Except
     // the value stored, not the argument: checkVal() can replace the argument with a converted value and release
     // it, as when a string is converted for a list<softint>
     list.priv->entry[0] = holder.release();
-    if (needs_scan(list.priv->entry[0])) {
+    if (qore_store_needs_scan(list.priv->entry[0])) {
         list.priv->incScanCount(1);
     }
     return 0;
@@ -846,7 +866,7 @@ int qore_list_private::insert(QoreListNode& list, QoreValue val, ExceptionSink* 
     // the value stored, not the argument: checkVal() can replace the argument with a converted value and release
     // it, as when a string is converted for a list<softint>
     list.priv->entry[0] = holder.release();
-    if (needs_scan(list.priv->entry[0])) {
+    if (qore_store_needs_scan(list.priv->entry[0])) {
         list.priv->incScanCount(1);
     }
     return 0;
@@ -1079,6 +1099,11 @@ static QoreValue qore_list_eval_entry(const QoreValue& exp, ExceptionSink* xsink
     ValueEvalOptimizedRefHolder v(exp, xsink);
     if (*xsink) {
         return QoreValue();
+    }
+    // The argument list copies a designated container. Keep the call's original temporary in
+    // the caller's statement scope through the call and the rest of the argument evaluation.
+    if (v.isTemp() && qore_weak_shared(*v) && qore_call_returns_argument_temp(exp)) {
+        QoreStatementTempScope::hold(exp.getInternalNode(), v, xsink);
     }
     return v.takeReferencedValue();
 }

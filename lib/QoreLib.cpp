@@ -57,6 +57,9 @@
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/WeakHashReferenceNode.h"
+#include "qore/intern/WeakListReferenceNode.h"
+#include "qore/intern/WeakReferenceNode.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1284,7 +1287,7 @@ public:
             case NT_OBJECT: {
                 // any exception here is ignored; the format pass reports it
                 ExceptionSink xs;
-                data.reset(qore_object_private::get(*val.get<const QoreObject>())->copyData(&xs, false));
+                data.reset(qore_object_private::get(*val.get<const QoreObject>())->copyDataForCaller(&xs, false));
                 xs.clear();
                 if (data) {
                     hash_iter.reset(new ConstHashIterator(data.get()));
@@ -1371,7 +1374,7 @@ void QoreFormatBoundsContext::scanIntern(const QoreValue val, unsigned depth, un
         case NT_OBJECT: {
             // any exception here is ignored; the format pass reports it
             ExceptionSink xs;
-            QoreHashNodeHolder h(qore_object_private::get(*val.get<const QoreObject>())->copyData(&xs, false),
+            QoreHashNodeHolder h(qore_object_private::get(*val.get<const QoreObject>())->copyDataForCaller(&xs, false),
                 &xs);
             xs.clear();
             if (h) {
@@ -3938,7 +3941,8 @@ int q_realpath(const QoreString& path, QoreString& rv, ExceptionSink* xsink) {
     // verify that the path exists
     if (!q_get_mode(rv)) {
         if (xsink)
-            xsink->raiseException("REALPATH-ERROR", "path '%s' does not exist", rv.getBuffer());
+            // the path can include the current directory: named in the form for the caller (qore#7662)
+            xsink->raiseException("REALPATH-ERROR", "path '%s' does not exist", qore_msg_path(rv.getBuffer()).c_str());
         return -1;
     }
     return 0;
@@ -4317,6 +4321,27 @@ QoreValue qore_value_with_copy(const QoreValue& v, AbstractQoreNode* copy) {
         return rv;
     }
     return QoreValue(copy);
+}
+
+QoreValue qore_weak_assignment_source(QoreValue v, ExceptionSink* xsink) {
+    switch (v.getType()) {
+        case NT_HASH: {
+            // the lvalue holds the container: releasing the reference read does not free it
+            ValueHolder strong(v, xsink);
+            return new WeakHashReferenceNode(v.get<QoreHashNode>());
+        }
+        case NT_LIST: {
+            ValueHolder strong(v, xsink);
+            return new WeakListReferenceNode(v.get<QoreListNode>());
+        }
+        case NT_WEAKREF: {
+            // a weak reference to an object that the source holds reads as its target, as in the other modes
+            ValueHolder weak(v, xsink);
+            return QoreValue(v.get<const WeakReferenceNode>()->get()).refSelf();
+        }
+        default:
+            return v;
+    }
 }
 
 QoreValue qore_value_copy_on_write(QoreValue& v) {
@@ -5781,6 +5806,11 @@ QoreHashNode* get_source_location(const QoreProgramLocation* loc) {
 
     ph->setKeyValueIntern("offset", loc->offset);
 
+    // the directories of the sources are external information: code restricted from it gets the file names (qore#7507)
+    if (runtime_no_external_info()) {
+        qore_restrict_location_paths(**h);
+    }
+
     return h.release();
 }
 
@@ -5981,6 +6011,11 @@ void qore_raise_allocation_failure(ExceptionSink* xsink, const char* context) no
     abort();
 }
 
+void qore_native_allocation_failure() noexcept {
+    // called while the std::bad_alloc is handled: the terminate handler reports it
+    std::terminate();
+}
+
 //! the terminate handler that was installed before qore_terminate_handler()
 static std::terminate_handler qore_prev_terminate_handler = nullptr;
 
@@ -6030,5 +6065,16 @@ void qore_dbg_fail_allocation(int64 n, size_t min_size) {
 
 bool qore_dbg_allocation_fails(size_t size) {
     return qore_dbg_alloc_fail_countdown && size >= qore_dbg_alloc_fail_min_size && !--qore_dbg_alloc_fail_countdown;
+}
+
+//! the creations of hash members left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_hash_member_fail_countdown = 0;
+
+void qore_dbg_fail_hash_member(int64 n) {
+    qore_dbg_hash_member_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_hash_member_fails() {
+    return qore_dbg_hash_member_fail_countdown && !--qore_dbg_hash_member_fail_countdown;
 }
 #endif

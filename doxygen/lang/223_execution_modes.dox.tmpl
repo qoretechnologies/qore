@@ -435,6 +435,47 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     text is not required either: stripped-source artifacts still report file
     and line.
 
+    @subsection aot_debugging Debugging AOT-Compiled Code
+
+    The debug support of AOT-compiled code that costs performance is compiled
+    only with \c qcc \c -g, as with the \c -g option of C and C++ compilers:
+    - every call that a debugger must see checks whether a debugger is attached
+      before it calls its callee directly, so a debugger attached at any time
+      gets the entry and exit events of the calls made after it attached;
+    - a function whose native code was compiled from IR that the AOT
+      optimizations rewrote, or with calls that the debug IR cannot express,
+      has debug IR of its own, which the IR interpreter runs while a debugger
+      is attached, so that it can be stepped like any other function, and
+      top-level code makes such calls as calls;
+    - a closure keeps its IR, which runs while a debugger is attached also
+      when native code created the closure, and native code calls closures
+      through the runtime instead of their native bodies directly;
+    - at \c -O0, the calls that a debugger can step into are kept as calls.
+
+    Code compiled without \c -g has none of these costs.  A debugger attached
+    to it gets the events of the functions that it runs in the IR interpreter,
+    but can miss the entry and exit of calls that native code makes directly,
+    and the functions and top-level code without debug IR run their native
+    code, with no statement events.  When a debugger attaches to a Program that
+    has AOT code compiled without \c -g, or such code is registered into a Program
+    that a debugger is attached to, %Qore prints a warning once for the Program to
+    standard error.  Only the code of the debugged Program counts: the code of a
+    module runs in the module's own Program, of which a debugger attached to a
+    Program that uses the module gets no events, so the modules that a debugger
+    such as \c qdbg loads itself give no warning:
+    @verbatim
+warning: a debugger is attached while code compiled without debugging (qcc -g) is loaded (<label>): calls in it may give no entry/exit events, and some of its functions cannot be stepped
+    @endverbatim
+
+    The user modules of the %Qore build are compiled without \c -g in every
+    CMake build type; configure with <tt>-DQORE_QMOD_DEBUGGING=ON</tt> to
+    compile them with it.  A binary records the choice: <tt>qcc --dump-info</tt>
+    shows \c debugging in its \c kind line, and \c qcc links only objects
+    compiled with the same choice as the link (an object compiled with another
+    choice is an error that names it).  DWARF debug information, which has no
+    runtime cost, is emitted with or without \c -g unless
+    \c --strip-debug-info is given.
+
     @subsection aot_local_variables Local Variables of AOT-Compiled Code
 
     A function, method or closure compiled ahead of time keeps its local
@@ -531,7 +572,7 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     |\c --strip-source|Omit Qore source text
     |\c --strip-debug-info|Omit DWARF debug info
     |<tt>--file-prefix-map=OLD=NEW</tt>|Map source paths that start with \c OLD to \c NEW in the metadata, debug information and exception locations of a final executable or whole module, for reproducible builds; repeatable, and the last matching prefix wins; \c OLD also matches the canonical form of the path it names; input files and dependency files keep their physical paths; not for incremental <tt>.qo</tt> or object-link modes. The %Qore CMake macros pass each \c -ffile-prefix-map option in the C++ compiler flags (\c CMAKE_CXX_FLAGS) to \c qcc in this form when compiling a user module
-    |\c -g|Emit DWARF debug info
+    |\c -g|Compile with debugging: the debug support that costs performance (see @ref aot_debugging); DWARF debug info is emitted without it too
     |\c --time-trace[=PATH]|Emit Chrome-format LLVM timing trace
     |\c --big-fn-threshold=N|Use \c OptimizeNone for functions with at least N IR blocks, default 200
     |\c --jobs=N|Parallel backend-codegen threads for the parts of a split module (split-after-opt); default CPU count, throttled by the GNU make jobserver; does not change the output
@@ -739,8 +780,16 @@ int result = pgm.callFunction("compute");
     @ref Qore::Program::setExecMode() "Program::setExecMode()" call on the parent does not change it.  Calling
     @ref Qore::Program::setExecMode() "Program::setExecMode()" on the child sets its own mode instead.
 
-    A Program whose parent's mode was not requested explicitly, and a Program created without a parent, select their
-    mode from their own parse options: tiered execution for \c %%modern code, AST otherwise.
+    The mode requested with the \c qore binary's <tt>--exec-mode</tt> option is the default of the process: a Program
+    created without a parent (an independent Program:
+    @ref Qore::Program::constructor() "Program::constructor()" with \c independent set), and the Program of a user module
+    loaded without a requesting Program (from C++ code, or from a thread with no current Program) take it, so that, for
+    example, no code of a script run with <tt>--exec-mode=ir</tt> is compiled to native code, but the functions of
+    @ref exec_mode_aot "AOT-compiled" modules that have no precompiled code, which run in JIT mode.  As for an inherited mode,
+    a Program whose parse options do not support it (one without \c %%modern for a mode other than AST) selects its
+    automatic mode until they do.  A Program whose parent's mode was not requested explicitly, and, without a mode
+    requested for the process, a Program without a parent, select their mode from their own parse options: tiered
+    execution for \c %%modern code, AST otherwise.
 
     @subsection exec_mode_enum ExecMode Enum
 

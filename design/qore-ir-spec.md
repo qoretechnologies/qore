@@ -145,6 +145,64 @@ value operand are released before the mutation (`DiscardTempsKeep`).
 See `design/lvalue-loads-in-ir.md` for the precise invariant and current
 handler rules.
 
+### In-place integer list element compound assignment
+
+Native code makes `local[index] += value` and `local[index] -= value`
+(`LValuePathCompound` with a `LocalVar` step and a `ListIndex` step,
+`qore_ir_is_int_list_compound_shape()`) on a local declared `list<int>` that is
+neither read-only nor a closure variable, whose index operand is a native integer
+(a constant index is one too), with `qore_rt_lv_path_int_list_compound()` (`_aot` in
+compiled code) instead of the generic `qore_rt_lv_path_compound()`: the index is
+given as it is, and no array of boxed dynamic operands is built.  The helper
+changes the element in place only where the generic path would change the same
+element of the same list and store the same value: the variable is on the
+current thread's local variable stack and holds the list itself (not a
+reference, a weak reference or a value assigned without a reference of its own),
+the list is valid, of type `list<int>` and held by the variable alone (the
+generic path would copy a shared list first), the index is that of an existing
+element holding an inline integer, and the operand is an inline integer whose
+sum or difference with the element is inline too.  The sum or difference of two
+inline integers fits in an `int64`, an inline value replaced by another changes
+no reference count and no count of values that the garbage collector scans, and
+the element type takes it, so the change raises nothing.  Every other case
+(a shared list, an index past the end or negative, a wide value or result, an
+operand of another type) is made by the generic path with the same operand
+handover rules (a consumed operand passes to the helper in every case).  The
+code around the call is unchanged: the root's caches are cleared before it and
+the root is reloaded after it.  `QORE_DISABLE_IR_IN_PLACE_INT_LIST_COMPOUND`
+disables it.  `IRInPlaceIntListCompound.qtest` checks the hits and every kind of
+miss in every execution mode and compiled code, with the compiled code's calls of
+the helper.
+
+### The store of a push to a list<int> local on the runtime stack
+
+`push local, value` is lowered as a load of the local, the push and a store of
+its result to the local (`list_push_local_cow` on the push and the store); a
+local on the runtime stack (one that is not IR-only, for example because an
+lvalue path such as `local[i] += 1` changes it) is pushed to with the
+copy-on-write helper, which changes a list that only the variable holds in place
+and returns it, and the store then coerces the result to the local's type and
+assigns it to the variable.  For a local declared `list<int>` (a `Normal` store
+that is not the store of a foreach variable, of a reference or of a closure
+variable) native code makes that store with `qore_rt_coerce_int_list_value()`
+and `qore_rt_assign_int_list_local()` (`_aot` in compiled code): the coercion
+keeps a plain list of the local's type as it is, which
+`QoreTypeInfo::acceptAssignment()` would accept unchanged (an `int` element is
+accepted without a check, and the type is not one that a no-narrow lvalue
+strips), and the assignment does nothing when the variable on the current
+thread's local variable stack holds that list already with a reference of its
+own, no weak reference designates the list (the store of a weakly designated
+container can copy it) and the store is given no reference to take
+(`qore_rt_take_store_value()`); the assignment of the same list would only take
+and release a reference.  Any other value (the copy that the push made of a
+shared list, a replaced variable) is coerced and assigned as with
+`qore_rt_coerce_value()` and `qore_rt_assign_local_no_coerce_eval_weak()`.  The
+cleanup of the coerced value and the reload of the local after the store are
+unchanged.  `QORE_DISABLE_IR_INT_LIST_PUSH_STORE` disables it.
+`IRIntListPushStore.qtest` checks pushes to unique, shared, weakly designated,
+replaced and passed lists, wide values and a rejected value in every execution
+mode and compiled code, with the compiled code's calls of the helpers.
+
 ## Lowering Coverage
 
 The current implementation supports the language constructs needed by the
@@ -235,7 +293,10 @@ a local of the runtime stack) gives a read that is borrowed from the local, or
 a reference of its own released with the temporaries of the statement, which a
 later write to the local or the end of its statement releases.  The lowering
 (`QoreIRToLLVM::findNativeLocalReads()`) therefore unboxes every read of a local
-with native facts where it is read (qore#7372); in a debug build,
+with native facts where it is read (qore#7372), including the read of a
+weak-assigned local, which holds an int or a float as a normal assignment
+does and is read with a reference of its own instead of the borrow of a weak
+reference's target (qore#7764); in a debug build,
 `QoreIRToLLVM::assertNativeLocalReadsUnboxed()` asserts it after the function's
 blocks are lowered.  The facts must therefore be exact: the refinement takes a
 local whose type accepts NOTHING as assigned only after a store of a value that
@@ -245,3 +306,122 @@ members whose local is written after the aggregate is built (compound
 assignments, increments, assignments, writes through a reference and by a
 closure, writes in loops and branches, member and element stores) or goes out of
 scope, in every execution mode and compiled code.
+
+### Constant locals and fused instructions
+
+Fixed-aggregate scalar replacement resolves a selector through a local that has
+one store dominating its loads (`constant_local_assignments`), and removes the
+store and the loads of such a local once the replacement leaves no read of it.
+The fused integer instructions name their locals in their own fields instead of
+taking the value of a `LoadLocal` as an operand: `BranchIfLtLocalInt` reads both
+of its locals, `AddAssignLocalInt` reads its source and reads and writes its
+target, and `IncrementLocalInt` reads and writes its local.  Their writes make a
+local variable (`otherwise_written_locals`), and the removal keeps the store of
+every local that one of them accesses (`fused_accessed_locals`, qore#7634), which
+would otherwise be removed as unused (the bound of a loop or the source of an
+addition then read a local that was never assigned).  A local that they only
+read still holds its one value, so it can still resolve a selector.
+`qore/misc/fixed-list-fused-locals.qtest` and `IRScalarFusedLocals.qtest` check
+loop bounds and counters, additions and increments next to replaced lists and
+hashes in every execution mode and compiled code.
+
+### Integer pairs read with a bounded index
+
+A local `list<int>` of two members whose reads have an index that is not a
+constant but can only be 0 or 1 (a native integer with a known range of 0 to 1,
+or the result of an AND with the constant 1, such as `pair[x & 1]`) is replaced
+like a list read with constant indexes: the list is not built, and each such read
+becomes `first ^ ((first ^ second) & -index)`, which selects a member without a
+branch; `-index` is 0 or -1, so no operation can overflow, whatever the members'
+values.  The members are native integers, which the interpreter's slots own
+whether they are inline or boxed (see above), so the selection can use them in
+later statements and loops.  Any other index (an AND with another mask, or an
+index that can be negative or larger), other element types and every condition
+of the replacement of a list read (one store of the list, no mutation, alias,
+capture, reference or handler on the read) keep the list.
+`QORE_DISABLE_IR_BOUNDED_PAIR_SCALAR_REPLACEMENT` disables it.
+`IRBoundedPairScalarReplacement.qtest` checks members in and out of the inline
+range, reads in one or more blocks and in a loop, and the lists that must stay,
+in every execution mode and compiled code, with the optimizer's statistics and the
+compiled code's calls to build lists.
+
+### Hash reads with a key chosen from literal keys
+
+A read of a local hash whose key is not a constant but a phi of literal keys of
+the hash (`h{c ? "a" : "b"}`, or through string locals with one store that
+dominates their loads, as in `string key = c ? "a" : "b"; h{key}`) is replaced by
+a phi of the values of the selected members on the same edges, when:
+
+- the members are native scalars (int, float or bool) of one representation and
+  type: they are owned by the interpreter's slots (see above), so the phi can
+  take them after the statement that built the hash;
+- the store of the hash dominates the phi, which dominates the read, so on every
+  path to the read the last join of the phi follows the last store of the hash;
+- the phi has two to four incoming edges, from distinct predecessors that it does
+  not dominate, each with a literal key that the hash has and whose member's
+  value dominates the end of the predecessor;
+- the function has no handlers: the graph that the replacement uses has no
+  exception edges, so its joins are not every path to the read.
+
+The reads with the same phi of keys share one phi of the members' values.  The
+hash is then removed as for constant keys.  The phi of keys, its literals and
+the string local that holds it (with its store, loads and releases) are removed
+too when nothing else uses them (`finite_hash_selector_removable()`); a key that
+is used otherwise (measured, copied, read through another local) stays.  A key
+computed before the hash, a key that the hash does not have, nested conditionals,
+hashdecls and hashes that are changed, aliased, captured or passed by reference
+keep the hash.  `QORE_DISABLE_IR_FINITE_HASH_KEY_SCALAR_REPLACEMENT` disables the
+replacement, `QORE_DISABLE_IR_FINITE_HASH_KEY_SELECTOR_ELISION` only the removal
+of the keys.  `IRFiniteHashKeySelectorElision.qtest` checks integer members in
+and out of the inline range, float and bool members, `hash<auto>`, loops, keys
+that stay and hashes that must stay, in every execution mode and compiled code,
+with the optimizer's statistics and the compiled code's calls to build hashes and
+keys.
+`IRWeakAssignedNativeRead.qtest` checks the reads of weak-assigned locals in
+the same way.
+
+### Native float accumulation
+
+`local += value` on a local declared exactly `float` (not `*float`,
+`softfloat`, an enum or a union type) of the current frame (not a closure
+variable, and not one that `delete` or `remove` can leave without a value or
+whose reference is taken, `LocalVar::everDeleted()`; nor a shared, foreach,
+weakly assigned or weakly designated variable, which
+`QoreIRLowering::changesThroughLValue()` sends to the lvalue path) is lowered
+as a load of the local, `AddAssignFloat` and a store of the sum
+(`QoreIRLowering::lowerPlusEquals()`), instead of the generic
+`LValuePathCompound` (`qore_rt_lv_path_compound()`), when its right operand is
+proven to be a float, an int or a bool whatever the code executed
+(`QoreIRLowering::isExactFloatAddOperand()`):
+
+- the facts that the builder gave the lowered operand say `float`, `int` or
+  `bool` exactly, assigned and never `NOTHING`: a constant, the result of a
+  typed arithmetic, comparison or conversion opcode, or the read of a variable
+  of that type whose facts say so (a local that the parse knows to be
+  assigned; the read of a global or thread-local variable normally has no such
+  facts), which holds no other value (a `float` or `int` variable refuses a
+  char, and a `bool` variable converts it);
+- or the operand is the call of a user function or static method of the same
+  Program whose variant is fixed at parse time (not chosen at runtime, not
+  generic, no receiver type) and returns `float`: the variant converts or
+  rejects its return value in every execution mode, so the call gives a float.
+
+The AST operator adds `qore_plus_equals_float_operand()` of the operand to the
+value of the lvalue (`LValueHelper::plusEqualsFloat()`); for any value but a
+char that is `QoreValue::getAsFloat()`, which `AddAssignFloat` applies, so the
+sum is the same IEEE 754 double add of the same two values (signed zeros,
+infinities, NaN and overflow included; an int is rounded to the nearest double
+in both).  The operand is lowered before the local is read, as the AST operator
+evaluates it first.  A local that the parse does not know to be assigned where
+it is read gets its type's default value `0.0` first (the `NOTHING` to default
+coercion of `lowerPlusEquals()`), as the AST operator assigns it.  The add is a
+plain `fadd`: the IR has no fast-math or contraction flags, so a product in the
+operand is rounded before the add, as the AST operators compute it.  A
+call reference's result is not proven by its signature: a `code<float()>`
+value can return an int, a string, `NOTHING`, an object or a char, and
+`getAsFloat()` converts a char to its code point where `+=` converts it as its
+one-character string; such an operand, an untyped one, and any other float
+lvalue keep the lvalue path.  `QORE_DISABLE_IR_FLOAT_LOCAL_ADD` disables it.
+`IRFloatLocalAdd.qtest` checks the native and the generic cases, with edge
+values, in every execution mode and compiled code (`qcc -O0` and `-O3`), with
+the compiled code's calls of the lvalue helper.

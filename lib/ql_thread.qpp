@@ -91,6 +91,19 @@ struct CallAsyncParams {
     }
 };
 
+// the call stacks of all threads as the calling code may see them: code restricted from external information is
+// given the file names of the sources only, as their directories are the host's layout (qore#7507)
+static QoreHashNode* q_get_all_call_stacks_for_caller() {
+    QoreHashNode* rv = getAllCallStacks();
+    if (runtime_no_external_info()) {
+        HashIterator i(rv);
+        while (i.next()) {
+            qore_restrict_call_stack_paths_in_place(*i.get().get<QoreListNode>());
+        }
+    }
+    return rv;
+}
+
 // thread function for call_async
 static void call_async_thread(ExceptionSink* xsink, void* arg) {
     CallAsyncParams* params = static_cast<CallAsyncParams*>(arg);
@@ -209,10 +222,15 @@ static QoreHashNode* remove_thread_data_intern(const QoreListNode* args, Excepti
     at a location of its line in the other execution modes
     (<a href="https://github.com/qoretechnologies/qore/issues/5746">issue 5746</a>).
 
+    Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" is given the \c file and \c source of
+    each frame with the file names of the sources only, as their directories are external information; see
+    @ref no-external-info "%no-external-info"
+
     @since %Qore 0.8.13
 
     @since %Qore 3.0 a frame of a call is located at the call expression; before, at the statement that makes the call
-    in the AST interpreter, and at a location of its line in other execution modes
+    in the AST interpreter, and at a location of its line in other execution modes; the files are named without their
+    directories for code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"
 */
 hashdecl CallStackInfo {
     //! function or method name
@@ -474,13 +492,18 @@ nothing save_thread_data() [dom=THREAD_CONTROL;flags=RUNTIME_NOOP,OWN_PROGRAM_ST
 delete_thread_data("key1", "key2");
     @endcode
 
-    @note Apart from \c HASH-KEY-ERROR, this function does not throw any exceptions, however if an object is deleted
-    from the thread-local data hash, then it could throw an exception in its destructor
+    @note Apart from \c HASH-KEY-ERROR, \c SYSTEM-OBJECT-ERROR and \c SANDBOX-OBJECT-ACCESS-ERROR, this function does
+    not throw any exceptions, however if an object is deleted from the thread-local data hash, then it could throw an
+    exception in its destructor
 
     @see remove_thread_data() for a similar function that does not explicitly destroy objects in the thread-local data
     hash
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
+    @throw SYSTEM-OBJECT-ERROR a system constant object, such as @ref Qore::stdout "stdout", is never deleted, as with
+    the @ref delete "delete operator" (the key and the keys after it are left as they are)
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete an object that its sandbox did not create (the key
+    and the keys after it are left as they are); see @ref sandbox_object_ownership
 */
 nothing delete_thread_data(...) [dom=THREAD_CONTROL;flags=OWN_PROGRAM_STATE] {
     if (num_args(args))
@@ -497,13 +520,18 @@ nothing delete_thread_data(...) [dom=THREAD_CONTROL;flags=OWN_PROGRAM_STATE] {
 delete_thread_data(list_of_keys);
     @endcode
 
-    @note Apart from \c HASH-KEY-ERROR, this function does not throw any exceptions, however if an object is deleted
-    from the thread-local data hash, then it could throw an exception in its destructor
+    @note Apart from \c HASH-KEY-ERROR, \c SYSTEM-OBJECT-ERROR and \c SANDBOX-OBJECT-ACCESS-ERROR, this function does
+    not throw any exceptions, however if an object is deleted from the thread-local data hash, then it could throw an
+    exception in its destructor
 
     @see remove_thread_data() for a similar function that does not explicitly destroy objects in the thread-local data
     hash
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
+    @throw SYSTEM-OBJECT-ERROR a system constant object, such as @ref Qore::stdout "stdout", is never deleted, as with
+    the @ref delete "delete operator" (the key and the keys after it are left as they are)
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete an object that its sandbox did not create (the key
+    and the keys after it are left as they are); see @ref sandbox_object_ownership
 */
 nothing delete_thread_data(list<softstring> key_list) [flags=NAMED_ARGS,OWN_PROGRAM_STATE;dom=THREAD_CONTROL] {
     delete_thread_data_intern(key_list, xsink);
@@ -699,7 +727,7 @@ hash<auto> get_all_thread_data() [flags=RET_VALUE_ONLY,OWN_PROGRAM_STATE;dom=THR
     @deprecated use get_all_thread_call_stacks(); camel-case function names were deprecated in %Qore 0.8.12
 */
 hash<string, list<hash<CallStackInfo>>> getAllThreadCallStacks() [dom=THREAD_CONTROL,THREAD_INFO;flags=DEPRECATED] {
-    return getAllCallStacks();
+    return q_get_all_call_stacks_for_caller();
 }
 
 //! Returns a hash of lists of @ref CallStackInfo hashes keyed by TID (thread ID)
@@ -725,7 +753,7 @@ foreach string tid in (cs.keyIterator()) {
     @since %Qore 0.8.12 as a replacement for deprecated camel-case getAllThreadCallStacks()
 */
 hash<string, list<hash<CallStackInfo>>> get_all_thread_call_stacks() [dom=THREAD_CONTROL,THREAD_INFO] {
-    return getAllCallStacks();
+    return q_get_all_call_stacks_for_caller();
 }
 
 //! Returns a list of @ref CallStackInfo hashes for the current TID (thread ID)
@@ -751,7 +779,12 @@ foreach hash<CallStackInfo> l in (cs) {
     @since %Qore 0.8.13
 */
 list<hash<CallStackInfo>> get_thread_call_stack() [dom=THREAD_CONTROL,THREAD_INFO] {
-    return qore_get_thread_call_stack();
+    ReferenceHolder<QoreListNode> rv(qore_get_thread_call_stack(), xsink);
+    if (runtime_no_external_info()) {
+        // the directories of the sources are external information (qore#7507)
+        qore_restrict_call_stack_paths_in_place(**rv);
+    }
+    return rv.release();
 }
 
 //! Returns information about the code in the callstack according to the offset argument
@@ -768,7 +801,12 @@ list<hash<CallStackInfo>> get_thread_call_stack() [dom=THREAD_CONTROL,THREAD_INF
     if (offset < 0) {
         return QoreValue();
     }
-    return qore_get_parent_caller_location(offset);
+    QoreHashNode* rv = qore_get_parent_caller_location(offset);
+    if (rv && runtime_no_external_info()) {
+        // the directories of the sources are external information (qore#7507)
+        qore_restrict_location_paths(*rv);
+    }
+    return rv;
 }
 
 //! Returns the ID of the Program of the frame at the given offset of the call stack
@@ -1577,10 +1615,12 @@ release() {
 
     The deferral is released when \a cleanup returns, including when it throws, and calls nest.
 
-    Sandboxed code is never deferred (see @ref cancel_security): called by code of a sandboxed %Program, this
-    function only calls \a cleanup; called by trusted code, the sandboxed code that \a cleanup calls (a callback, a
-    method of a sandboxed class, the destructor of an object of a sandboxed class) runs with cancellation, program
-    interrupts and sandbox limits not deferred.
+    Restricted code is never deferred (see @ref cancel_security and @ref sandbox_manager_classes): called by code of a
+    restricted %Program, this function only calls \a cleanup; called by trusted code, the restricted code that
+    \a cleanup calls (a callback, a method of a restricted class, the destructor of an object of a restricted class)
+    runs with cancellation, program interrupts and sandbox limits not deferred.  The code of a %Program that a trusted
+    (governed) sandbox governs keeps the deferral, as trusted code does: an interrupt or a limit of its sandbox is
+    delivered at its next cancellation point after \a cleanup returns.
 
     @param cleanup the @ref call_reference "call reference" or @ref closure "closure" to call with
     cancellation deferred
@@ -1638,12 +1678,15 @@ auto defer_thread_cancel(code cleanup, ...) [dom=THREAD_CONTROL;flags=MODULE_OWN
     }
     // declared first so that it is destroyed last: the deferral covers the argument list's own
     // teardown, which can run destructors.  The helper's destructor releases it on every path,
-    // including when the call throws.  Sandboxed code never runs with cancellation deferred (see
-    // "Sandboxed code never runs deferred" in design/cooperative-cancellation.md): called by a sandboxed
-    // Program, the function only calls the code; called by trusted code, the deferral is suspended again
-    // while sandboxed code that the cleanup calls runs (ProgramThreadCountContextHelper)
+    // including when the call throws.  Restricted code never runs with cancellation deferred (see
+    // "Restricted code never runs deferred" in design/cooperative-cancellation.md): called by a restricted
+    // Program, the function only calls the code; called by trusted code, also the code of a trusted (governed)
+    // sandbox (qore#7737), the deferral is suspended again while restricted code that the cleanup calls runs
+    // (ProgramThreadCountContextHelper)
     std::optional<QoreCancelDeferralHelper> cdh;
-    if (!qore_program_is_sandboxed(getProgram())) {
+    // (code compiled in another Program than the one it runs in is that Program's code, qore#7202; and the code of a
+    // class of restricted code, qore#7737)
+    if (!qore_calling_code_is_restricted()) {
         cdh.emplace();
     }
     ReferenceHolder<QoreListNode> vargs(xsink);

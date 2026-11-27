@@ -401,11 +401,16 @@ int QoreExternalStaticMember::setValue(const QoreValue val, const QoreProgram* w
 }
 
 int QoreExternalStaticMember::setValue(const QoreValue val, ExceptionSink* xsink) const {
-    LValueHelper lvh(xsink);
-    if (const_cast<QoreVarInfo*>(reinterpret_cast<const QoreVarInfo*>(this))->getLValue(lvh)) {
-        return -1;
-    }
-    lvh.assign(val.refSelf(), "<set static class member value>");
+    // a store whose check records reference elements is made again after they have been bound with no lvalue lock
+    // held (qore#7391)
+    QoreVarInfo* vi = const_cast<QoreVarInfo*>(reinterpret_cast<const QoreVarInfo*>(this));
+    qore_store_with_bind_retry_lazy(xsink, false, [&]() -> QoreValue { return val.refSelf(); },
+        [vi](LValueHelper& lvh) -> int {
+            return vi->getLValue(lvh);
+        },
+        [](LValueHelper& lvh, QoreValue v) -> int {
+            return lvh.assign(v, "<set static class member value>");
+        });
     return *xsink ? -1 : 0;
 }
 
@@ -435,6 +440,10 @@ bool QoreExternalConstant::isBuiltin() const {
 
 const QoreTypeInfo* QoreExternalConstant::getTypeInfo() const {
     return reinterpret_cast<const ConstantEntry*>(this)->getParseTypeInfo();
+}
+
+int64 QoreExternalConstant::getDomain() const {
+    return reinterpret_cast<const ConstantEntry*>(this)->getDomain();
 }
 
 QoreValue QoreExternalConstant::getReferencedValue() const {
@@ -737,12 +746,16 @@ int QoreExternalGlobalVar::setValue(const QoreValue val, const QoreProgram* writ
 }
 
 int QoreExternalGlobalVar::setValue(const QoreValue val, ExceptionSink* xsink) const {
-    LValueHelper lvh(xsink);
-    if (const_cast<Var*>(reinterpret_cast<const Var*>(this))->getLValue(lvh, false)) {
-        return -1;
-    }
-
-    lvh.assign(val.refSelf(), "<value arugment to GlobalVar::setValue()>");
+    // a store whose check records reference elements is made again after they have been bound with no lvalue lock
+    // held (qore#7391)
+    Var* var = const_cast<Var*>(reinterpret_cast<const Var*>(this));
+    qore_store_with_bind_retry_lazy(xsink, false, [&]() -> QoreValue { return val.refSelf(); },
+        [var](LValueHelper& lvh) -> int {
+            return var->getLValue(lvh, false);
+        },
+        [](LValueHelper& lvh, QoreValue v) -> int {
+            return lvh.assign(v, "<value arugment to GlobalVar::setValue()>");
+        });
     return *xsink ? -1 : 0;
 }
 
@@ -785,9 +798,10 @@ QoreReflectionCaller::QoreReflectionCaller() : pgm(::getProgram()), po(runtime_g
     // module Programs carry the in-module domain, which restricts nothing that the caller asks for here
     QoreParseOptions restricting = po & (qore_restricting_domains & ~QoreParseOptions(QDOM_IN_MODULE));
     if (!restricting) {
-        // also through a policy barrier: it masks the sandbox's filesystem and network policy, not the sandbox
-        QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
-        member_access = static_cast<bool>(governing);
+        // restricted code (rule B of qore#7635): also through a policy barrier, which masks the sandbox's filesystem
+        // and network policy, not the sandbox; code that a trusted (governed) sandbox governs may use every member, as
+        // other trusted code may (qore#7737); fails closed
+        member_access = qore_caller_is_restricted();
     } else {
         member_access = true;
     }

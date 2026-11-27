@@ -34,8 +34,13 @@
 #define _QORE_QOREHASHNODEINTERN_H
 
 #include "qore/intern/QoreSandboxMemory.h"
+#include <atomic>
 #include <iterator>
 #include <limits>
+
+// returns 0 if the current code may delete the object, otherwise raises an exception and returns -1 (qore#6842); see
+// QoreObjectIntern.h
+DLLLOCAL int qore_check_object_delete(const QoreObject& obj, const char* action, ExceptionSink* xsink);
 
 #include <unordered_map>
 #include "qore/intern/xxhash.h"
@@ -393,6 +398,11 @@ public:
     }
 };
 
+#ifdef DEBUG
+//! the number of hashes that exist in the process (debug builds only: dbg_live_hash_count(); qore#7763)
+DLLLOCAL extern std::atomic<int64> qore_dbg_live_hashes;
+#endif
+
 class DLLLOCAL qore_hash_private {
 public:
     //! the members in their order
@@ -403,6 +413,14 @@ public:
     const TypedHashDecl* hashdecl = nullptr;
     const QoreTypeInfo* complexTypeInfo = nullptr;
     unsigned obj_count = 0;
+    //! set when a weak reference is made to the hash (or a copy-on-write copy of such a hash): it needs a scan
+    //! whatever it holds (needsScan()), so that the counts of its holders do not change with the values stored in it
+    //! through a weak reference, as the holders off the path of such a write are not known (qore#7318); never cleared
+    std::atomic<bool> weak_pinned{false};
+    //! the number of weak references (:=) that designate the hash: raised and released by the weak reference nodes
+    //! only (not by the weak references of the collector and of serialization, see weakRefs); a share of a hash that
+    //! has them gives the new holder a copy (qore#7342); a container that only holds such a hash is shared (David)
+    std::atomic<unsigned> weak_holders{0};
     QoreContainerWeakRefs weakRefs;
 #ifndef NDEBUG
     //! the number of lvalue helpers changing the container through a weak reference that it is designated by, which
@@ -432,6 +450,9 @@ public:
     QoreSandboxChargeRecord sb;
 
     DLLLOCAL qore_hash_private() {
+#ifdef DEBUG
+        qore_dbg_live_hashes.fetch_add(1, std::memory_order_relaxed);
+#endif
     }
 
     //! the estimated memory of a member: the member (which is its node in the member list and in the key map), its
@@ -747,6 +768,12 @@ public:
             return;
         }
 
+        // an object is deleted only if the current code may delete it (not a system constant object); otherwise the
+        // key is left as it is (qore#6842)
+        if (om->val.getType() == NT_OBJECT
+            && qore_check_object_delete(*om->val.get<const QoreObject>(), "delete", xsink)) {
+            return;
+        }
         // the value is taken and the member deleted before the value is released, as releasing it can run code
         // that changes the hash
         AbstractQoreNode* n = om->val.assignNothing();
@@ -823,6 +850,17 @@ public:
     DLLLOCAL static int setKeyValueCanonical(QoreHashNode& hash, const char* key, QoreValue value,
         ExceptionSink* xsink);
 
+    //! assigns a key as setKeyValueCanonical() does, taking a reference of its own to \a value, which the caller
+    //! keeps, once the member exists: memory that cannot be allocated for the member or the assignment never leaks
+    //! the value (qore#7466); \a res, if not nullptr, takes a reference to the value stored
+    DLLLOCAL static int setKeyValueCanonicalBorrowed(QoreHashNode& hash, const char* key, const QoreValue& value,
+        ExceptionSink* xsink, QoreValue* res = nullptr);
+
+    //! assigns a key as setKeyValueCanonical() does; \a res takes a reference to the value stored after a successful
+    //! assignment, which the value type of the hash can convert (the value of an assignment, qore#7589)
+    DLLLOCAL static int setKeyValueCanonical(QoreHashNode& hash, const char* key, QoreValue value,
+        ExceptionSink* xsink, QoreValue& res);
+
     DLLLOCAL static int setKeyValueLexical(QoreHashNode& hash, const char* key, QoreValue value,
         ExceptionSink* xsink, LexicalSemanticPolicy policy);
 
@@ -875,7 +913,7 @@ public:
     DLLLOCAL QoreHashNode* copyCheckNewType(const qore_hash_private& other) const {
         // a new value, which can be changed also when this hash was freed (see copyFreedState())
         QoreHashNode* rv = getCopy();
-        copyIntern(*rv->priv);
+        copyInternOrRelease(rv);
         if (hashdecl || other.hashdecl) {
             if (!hashdecl || !other.hashdecl || !hashdecl->equal(other.hashdecl)) {
                 // issue #6023: if one hashdecl inherits the other, the result is a hash of the child, which declares
@@ -910,7 +948,7 @@ public:
     DLLLOCAL QoreHashNode* copy(const QoreTypeInfo* newComplexTypeInfo) const {
         QoreHashNode* h = new QoreHashNode;
         h->priv->complexTypeInfo = newComplexTypeInfo;
-        copyIntern(*h->priv);
+        copyInternOrRelease(h);
         return h;
     }
 
@@ -919,21 +957,24 @@ public:
         // issue #2791: perform type stripping at the source
         if (!strip || (!complexTypeInfo && !hashdecl)) {
             QoreHashNode* h = getCopy();
-            copyIntern(*h->priv);
+            copyInternOrRelease(h);
             copyFreedState(*h->priv);
             return h;
         }
-        QoreHashNode* h = new QoreHashNode;
-        qore_hash_private& hp = *h->priv;
-        hp.reserveForCopy(*this);
-        // copy all members to new object
-        for (const HashMember* i : member_list) {
-            HashMember* om = hp.createMemberKnownAbsent(*i);
-            hp.setNewMemberValue(om, copy_strip_complex_types(i->val));
-        }
-        copyFreedState(hp);
-        return h;
+        return copyStripped();
     }
+
+    //! returns a copy without type information (copy() with \a strip); memory that cannot be allocated for a member
+    //! releases the copy (qore#7763)
+    DLLLOCAL QoreHashNode* copyStripped() const;
+
+    //! releases a copy that could not be made (qore#7763)
+    DLLLOCAL static void releaseFailedCopy(QoreHashNode* h) __attribute__((noinline, cold));
+
+    //! copies the members to the new hash \a h as copyIntern() does; memory that cannot be allocated for a member
+    //! releases \a h and the members copied before the exception goes on (qore#7763); out of line, so that the
+    //! handler is not repeated in each caller of copy()
+    DLLLOCAL void copyInternOrRelease(QoreHashNode* h) const;
 
     //! A copy of a freed hash cannot be changed either (qore#7163)
     /** A hash freed under weak references is held by its weak holders (see QoreContainerWeakRefs), so a new
@@ -967,9 +1008,13 @@ public:
     //! copies the members to the new hash \a h, which has none
     DLLLOCAL void copyIntern(qore_hash_private& h) const {
         h.reserveForCopy(*this);
-        // copy all members to new object
+        // copy all members to new object; a copy is not a new holder of the values: a weakly designated container in
+        // the hash is shared with the copy, without the share check of a member store (qore#7342)
         for (const HashMember* i : member_list) {
-            h.setNewMemberValue(h.createMemberKnownAbsent(*i), i->val.refSelf());
+            // the member is created before the reference is taken: memory that cannot be allocated for it never
+            // leaks the value (qore#7763)
+            HashMember* om = h.createMemberKnownAbsent(*i);
+            h.setNewMemberValue(om, i->val.refSelf());
         }
     }
 
@@ -1018,57 +1063,95 @@ public:
         return h.release();
     }
 
+    //! finds or creates the member of \a key for the assignment of \a value, which the caller has handed over
+    /** Memory that cannot be allocated for the member (std::bad_alloc) releases the value before the exception goes
+        on, so that a setter that takes the reference to its value never leaks it (qore#7763); never inlined, as
+        findCreateMember() is not, so that the setters that call it stay as small as before and are inlined as before
+    */
+    DLLLOCAL __attribute__((noinline)) HashMember* findCreateMemberFor(const char* key, QoreValue value,
+        ExceptionSink* xsink, bool& created);
+
+    //! creates the member of \a key, which the hash does not have, for the assignment of \a value, which the caller
+    //! has handed over; see findCreateMemberFor()
+    DLLLOCAL __attribute__((noinline)) HashMember* createMemberKnownAbsentFor(const char* key, QoreValue value,
+        ExceptionSink* xsink);
+
+    //! releases a value whose member could not be created (qore#7763)
+    DLLLOCAL static void discardUnstoredValue(QoreValue value, ExceptionSink* xsink) __attribute__((noinline, cold));
+
     DLLLOCAL void setKeyValue(const char* key, QoreValue val, SafeDerefHelper& sdh, ExceptionSink* xsink) {
-        hash_assignment_priv ha(*this, key);
+        bool created;
+        HashMember* om = findCreateMemberFor(key, val, xsink, created);
+        hash_assignment_priv ha(*this, om, created);
         // in case of assigning keys to an initialized hashdecl, the key may already have a value
         ha.assign(val, sdh, xsink);
     }
 
     DLLLOCAL void setKeyValue(const std::string& key, QoreValue val, SafeDerefHelper& sdh, ExceptionSink* xsink) {
-        hash_assignment_priv ha(*this, key.c_str());
-        // in case of assigning keys to an initialized hashdecl, the key may already have a value
-        ha.assign(val, sdh, xsink);
+        setKeyValue(key.c_str(), val, sdh, xsink);
     }
 
     DLLLOCAL void setKeyValue(const char* key, QoreValue val, SafeDerefHelper& sdh, ExceptionSink* xsink,
             LexicalSemanticPolicy policy) {
-        hash_assignment_priv ha(*this, key);
+        bool created;
+        HashMember* om = findCreateMemberFor(key, val, xsink, created);
+        hash_assignment_priv ha(*this, om, created);
         ha.assign(val, sdh, xsink, policy);
     }
 
     DLLLOCAL void setKeyValueIntern(const char* key, QoreValue v) {
-        hash_assignment_priv ha(*this, key);
+        bool created;
+        HashMember* om = findCreateMemberFor(key, v, nullptr, created);
+        hash_assignment_priv ha(*this, om, created);
         // in case of assigning keys to an initialized hashdecl, the key may already have a value
         // if the value is an object of a class that throws an exception in the destructor, then a crash will result
         ValueHolder old(ha.swap(v), nullptr);
     }
 
     DLLLOCAL void setKeyValue(const char* key, QoreValue val, ExceptionSink* xsink) {
-        hash_assignment_priv ha(*this, key);
+        bool created;
+        HashMember* om = findCreateMemberFor(key, val, xsink, created);
+        hash_assignment_priv ha(*this, om, created);
         ha.assign(val, xsink);
     }
 
     DLLLOCAL void setKeyValueKnownAbsent(const char* key, QoreValue val, ExceptionSink* xsink) {
         // the member is created here, so a rejected assignment removes it again
-        hash_assignment_priv ha(*this, createMemberKnownAbsent(key), true);
+        hash_assignment_priv ha(*this, createMemberKnownAbsentFor(key, val, xsink), true);
         ha.assign(val, xsink);
     }
 
     DLLLOCAL void setKeyValueKnownAbsentIntern(const char* key, QoreValue val) {
-        HashMember* member = createMemberKnownAbsent(key);
+        HashMember* member = createMemberKnownAbsentFor(key, val, nullptr);
+        bool scan = qore_store_needs_scan(val);
         member->val = val;
-        if (needs_scan(val)) {
+        if (scan) {
+            incScanCount(1);
+        }
+    }
+
+    //! sets a new key as setKeyValueKnownAbsentIntern() does, taking a reference of its own to \a val, which the
+    //! caller keeps, once the member exists: of the values of a new hash, only those stored have a reference that
+    //! the hash releases (qore#7763)
+    DLLLOCAL void setKeyValueKnownAbsentInternBorrowed(const char* key, const QoreValue& val) {
+        HashMember* member = createMemberKnownAbsent(key);
+        QoreValue v = val.needsRef() ? val.refSelf() : val;
+        bool scan = qore_store_needs_scan(v);
+        member->val = v;
+        if (scan) {
             incScanCount(1);
         }
     }
 
     DLLLOCAL void setKeyValue(const std::string& key, QoreValue val, ExceptionSink* xsink) {
-        hash_assignment_priv ha(*this, key.c_str());
-        ha.assign(val, xsink);
+        setKeyValue(key.c_str(), val, xsink);
     }
 
     DLLLOCAL void setKeyValue(const char* key, QoreValue val, qore_object_private* o, ExceptionSink* xsink) {
-        hash_assignment_priv ha(*this, key, false, o);
+        bool created;
+        HashMember* om = findCreateMemberFor(key, val, xsink, created);
+        hash_assignment_priv ha(*this, om, created);
+        ha.o = o;
         ha.assign(val, xsink);
     }
 
@@ -1172,7 +1255,10 @@ public:
     DLLLOCAL QoreValue swapKeyValue(const char* key, QoreValue val, qore_object_private* o) {
         //printd(0, "qore_hash_private::swapKeyValue() this: %p key: %s val: %p (%s) deprecated API called\n", this, key, val, get_node_type(val));
         //assert(false);
-        hash_assignment_priv ha(*this, key, false, o);
+        bool created;
+        HashMember* om = findCreateMemberFor(key, val, nullptr, created);
+        hash_assignment_priv ha(*this, om, created);
+        ha.o = o;
         return ha.swap(val);
     }
 
@@ -1395,6 +1481,45 @@ public:
     template <bool Lexical>
     DLLLOCAL static QoreHashNode* newComplexHashFromHashImpl(const QoreTypeInfo* typeInfo, QoreHashNode* init,
             ExceptionSink* xsink, bool coerce_values, LexicalSemanticPolicy policy);
+
+    //! the offsets of the private data in the node and of weak_holders in it, for the inline test of the JIT
+    //! (qore#7342)
+    DLLLOCAL static void weakSharedOffsets(size_t& priv_off, size_t& holders_off) {
+        QoreHashNode* c = new QoreHashNode;
+        priv_off = reinterpret_cast<const char*>(&c->priv) - reinterpret_cast<const char*>(c);
+        holders_off = reinterpret_cast<const char*>(&c->priv->weak_holders) - reinterpret_cast<const char*>(c->priv);
+        c->deref(nullptr);
+    }
+
+    //! returns true if a share of the hash gives the new holder a copy (see weak_holders)
+    DLLLOCAL static bool weakShared(const QoreHashNode& c) {
+        return c.priv->weak_holders.load(std::memory_order_relaxed);
+    }
+
+    //! raises (\a dt = 1) or releases (\a dt = -1) the count of the weak references that designate the hash
+    DLLLOCAL static void weakHolder(const QoreHashNode& c, int dt) {
+        if (dt > 0) {
+            c.priv->weak_holders.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            assert(c.priv->weak_holders.load(std::memory_order_relaxed));
+            c.priv->weak_holders.fetch_sub(1, std::memory_order_relaxed);
+        }
+    }
+
+    //! returns true if the hash needs a scan: it holds a value that needs one, or it is pinned (qore#7318)
+    DLLLOCAL static bool needsScan(const QoreHashNode& h) {
+        return h.priv->obj_count || h.priv->weak_pinned.load(std::memory_order_relaxed);
+    }
+
+    //! pins the hash (see weak_pinned)
+    DLLLOCAL static void pin(const QoreHashNode& h) {
+        h.priv->weak_pinned.store(true, std::memory_order_relaxed);
+    }
+
+    //! returns true if the hash is pinned (see weak_pinned)
+    DLLLOCAL static bool isPinned(const QoreHashNode& h) {
+        return h.priv->weak_pinned.load(std::memory_order_relaxed);
+    }
 
     DLLLOCAL static unsigned getScanCount(const QoreHashNode& h) {
         assert(!h.priv->is_obj);

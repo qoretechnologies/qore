@@ -310,6 +310,11 @@ public:
     QoreIRInstruction* createPopImplicitArg(QoreIRValue old_context, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPushImplicitElement(QoreIRValue index, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPopImplicitElement(QoreIRValue old_element, const QoreProgramLocation* loc = nullptr);
+    //! Sets $# to \a index, the index of the next element of a foreach statement, which saved the enclosing element in
+    //! \a saved (the result of its PushImplicitElement): a PopImplicitElement with the two operands, which leaves the
+    //! push open (qore#7379)
+    QoreIRInstruction* createSetImplicitElement(QoreIRValue index, QoreIRValue saved,
+            const QoreProgramLocation* loc = nullptr);
     QoreIRLValueInstruction* createLoadLValue(const QoreValue& lvalue, const QoreProgramLocation* loc = nullptr);
     QoreIRLValueInstruction* createStoreLValue(const QoreValue& lvalue, QoreIRValue value,
         const QoreProgramLocation* loc = nullptr, AssignmentMode mode = AssignmentMode::Normal);
@@ -531,6 +536,9 @@ public:
     //! Releases a temporary that the function owns on the path of a return (QoreIROpcode::ReleaseOwnedTemp)
     QoreIRInstruction* createReleaseOwnedTemp(QoreIRValue value, const QoreProgramLocation* loc = nullptr);
 
+    //! The object-typed ReleaseOwnedTemp of a replaced pending return in debug IR (#7022).
+    void createReleaseReplacedReturn(QoreIRValue value, const QoreProgramLocation* loc);
+
     //! Hands the value of a return statement in a handler run out of line to its function (QoreIROpcode::HandlerReturn,
     //! #6074); an invalid \a value is a return without a value
     QoreIRInstruction* createHandlerReturn(QoreIRValue value, const QoreProgramLocation* loc = nullptr);
@@ -544,6 +552,10 @@ public:
     //! With a valid \a result, the form that only clears the result of a ScopeExit past the cap (#6552)
     QoreIRInstruction* createReleaseHandedOverReturn(const QoreProgramLocation* loc = nullptr,
         QoreIRValue result = QoreIRValue());
+    //! Releases what the handler run has handed over, on the path of a debugger's request that abandons the return
+    //! (QoreIROpcode::HandlerAbandonReturn, qore#7625): with \a rc (RC_BREAK or RC_CONTINUE) only if the run of the
+    //! handler takes the request, with 0 at once
+    QoreIRInstruction* createHandlerAbandonReturn(int rc, const QoreProgramLocation* loc = nullptr);
 
     //! Sets the parse options that the top-level code runs with from here on (QoreIROpcode::SetCodeParseOptions)
     QoreIRInstruction* createSetCodeParseOptions(const QoreParseOptions& po, const QoreProgramLocation* loc = nullptr);
