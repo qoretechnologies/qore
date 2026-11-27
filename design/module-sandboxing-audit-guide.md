@@ -422,8 +422,10 @@ sandbox governs values that would carry that sandbox to every later user:
 - C++ code calls `qore_check_process_wide_registration_of(<what>, <values>, <count>, xsink)`
   (`QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF`).
 
-Restricted code (`qore_caller_is_restricted()`, fails closed) is refused whatever it registers.  Code that a trusted
-(governed) sandbox governs is refused a value (also in a list or hash, not in the members of an object) that records
+Restricted code (`qore_caller_is_restricted()`, fails closed) is refused whatever it registers, and so is code that a
+sandbox with an isolation domain governs (the admission rule of `callDetached()`), also for a setting with no value.  Code that a trusted
+(governed) sandbox governs is refused a value (also in lists and hashes and in the members of objects at every access
+level, walked with a visited set and bounds that fail closed) that records
 the provenance of a sandbox or the restrictions of the code that created it, or that runs the code of a sandboxed
 Program (an object of one of its classes, its closure, function or method, or a `Reflection::Class` that describes one
 of its classes, through `qore_register_sandbox_class_descriptor()`): a manager reaches the later users of such a value
