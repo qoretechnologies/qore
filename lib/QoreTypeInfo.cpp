@@ -2772,7 +2772,8 @@ bool qore_derived_types_keyed(const void* owner, const QoreTypeInfo* ti1, const 
             return true;
         }
     }
-    // the generic caches evicted by qore_purge_and_orphan_derived_types()
+    // the generic caches evicted by qore_purge_and_orphan_derived_types(); the registry is created during static
+    // initialization (qore_generic_cache_registry_init), so that getting it allocates nothing here
     return qore_generic_cache_registry().registersType(ti1, ti2);
 }
 

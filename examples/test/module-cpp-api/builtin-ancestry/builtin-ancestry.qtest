@@ -47,6 +47,8 @@ class BuiltinAncestryTest inherits QUnit::Test {
         addTestCase("a failed injected import copy of a user class", \copyFaultInjectTest());
         addTestCase("a failed import copy of a builtin class in the gap", \copyFaultGapTest());
         addTestCase("a failed import copy of an abstract user class with constants", \copyFaultAbstractTest());
+        addTestCase("a failed import copy of a class with an object in a cycle in a static variable",
+            \copyFaultCycleTest());
         addTestCase("resolving copies of classes whose ancestry is not complete", \copyResolveTest());
         set_return_value(main());
     }
@@ -253,8 +255,38 @@ class CopyAbstract inherits CopyBase {
     const A2 = \"a2\";
     abstract a1();
     abstract a2(int i);
+    abstract a2(string s);
     abstract a3(string s);
     m3() {}
+}
+# the methods of CopyAbstract without the abstract methods and the constants, for the count of the fault points
+class CopyAbstractShape inherits CopyBase {
+    a1() {}
+    a2(int i) {}
+    a2(string s) {}
+    a3(string s) {}
+    m3() {}
+}
+class CopyCycleNode {
+    public {
+        *CopyCycleNode next;
+    }
+}
+class CopyCycle inherits CopyBase {
+    public {
+        # two objects that reference each other: a recursive set of the cycle collector
+        static CopyCycleNode cyc = CopyCycle::makeCycle();
+    }
+    static CopyCycleNode makeCycle() {
+        CopyCycleNode a();
+        CopyCycleNode b();
+        a.next = b;
+        b.next = a;
+        return a;
+    }
+}
+bool sub cycle_intact() {
+    return CopyCycle::cyc.next.next == CopyCycle::cyc && CopyCycle::cyc.next != CopyCycle::cyc;
 }", "copy-source");
         return src;
     }
@@ -412,11 +444,16 @@ string sub copy_const() { return CopyImpl::C2; }", "copy-target");
             checkFailedCopy(h, sprintf("step %d", step));
         }
         assertLt(MaxCopySteps, step);
-        # the abstract methods (each with a point, and one for each of their variants) and the constants have fault
-        # points of their own
-        assertGt(15, step);
+        # the copy has the fault points of a class with the same methods (CopyAbstractShape), and one more for each
+        # abstract method (3), for each of their variants (4: a2() has two, so that a copy fails with a variant of
+        # the method copied and referenced) and for each constant (2)
+        # (the points are counted when a fault is armed: one that the copy does not reach)
+        *hash<auto> shape = AncestryProbe::copyFault(target, src, "CopyAbstractShape", "CopyAbstractShape", False,
+            MaxCopySteps);
+        assertFalse(shape.fault);
+        assertEq(shape.points + 3 + 4 + 2, step - 1);
         # the copy made last is abstract and has the constants
-        target.parse("class CopyConcrete inherits CopyAbstract { a1() {} a2(int i) {} a3(string s) {} }
+        target.parse("class CopyConcrete inherits CopyAbstract { a1() {} a2(int i) {} a2(string s) {} a3(string s) {} }
 int sub copy_const() { return CopyAbstract::A1; }
 object sub make_concrete() { return new CopyConcrete(); }", "copy-abstract-target");
         assertEq(1, target.callFunction("copy_const"));
@@ -426,6 +463,36 @@ object sub make_concrete() { return new CopyConcrete(); }", "copy-abstract-targe
         assertFalse(AncestryProbe::copyFault(abstract_target, src, "CopyAbstract", "CopyAbstract", False, 0).fault);
         assertThrows("ABSTRACT-CLASS-ERROR", \abstract_target.parse(), ("sub make_abstract() { new CopyAbstract(); }",
             "copy-abstract-new"));
+    }
+
+    copyFaultCycleTest() {
+        Program src = makeCopySource();
+        assertTrue(src.callFunction("cycle_intact"));
+        Program target(PO_NEW_STYLE);
+        *hash<auto> pre = AncestryProbe::copyFault(target, src, "CopyCycle", "PreCopyCycle", False, 0);
+        if (!pre) {
+            testSkip("the libqore fault injection is only available in debug builds");
+        }
+        assertFalse(pre.fault);
+        int step;
+        for (step = 1; step < MaxCopySteps; ++step) {
+            hash<auto> h = AncestryProbe::copyFault(target, src, "CopyCycle", "CopyCycle", False, step);
+            if (!h.fault) {
+                assertEq(step - 1, h.points);
+                assertEq(h.refs_before + 1, h.refs_after);
+                break;
+            }
+            assertEq(step, h.points);
+            checkFailedCopy(h, sprintf("step %d", step));
+            # the release of the copy of the static variable leaves the object of the source class as it was
+            assertTrue(src.callFunction("cycle_intact"), sprintf("step %d cycle", step));
+        }
+        assertLt(MaxCopySteps, step);
+        assertTrue(src.callFunction("cycle_intact"));
+        # the copy shares the object
+        target.parse("bool sub copy_cycle_intact() { return CopyCycle::cyc.next.next == CopyCycle::cyc; }",
+            "copy-cycle-target");
+        assertTrue(target.callFunction("copy_cycle_intact"));
     }
 
     copyResolveTest() {

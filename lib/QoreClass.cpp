@@ -2193,15 +2193,22 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
 
         //! releases the parts of the copy in the reverse order of their creation; relinkCopiedAncestry(), which is
         //! called last, undoes its own changes if it fails
-        /** Throws nothing and allocates no memory: the parts that it frees are released without running Qore code
-            (their values, variants and base classes are referenced by the source class too, which outlives the
-            copy), and the purge of the types of the copy finds nothing to purge (see below)
+        /** Throws nothing: the parts that it frees are released without running Qore code (their values, variants
+            and base classes are referenced by the source class too, which outlives the copy), and the purge of the
+            types of the copy finds nothing to purge (see below), so it allocates no memory either, but for the release
+            of the value of a copied static variable that is an object in a recursive set of the cycle collector (see
+            below)
         */
         void undo() noexcept {
             if (!c.vars.empty()) {
                 // the copies of the static variables hold references to the values of those of the source class, which
-                // holds them as well: releasing them frees nothing and raises no exception, so no exception sink is
-                // needed (an ExceptionSink allocates its private data)
+                // holds them as well: releasing them frees nothing and runs no destructor, so no exception sink is
+                // needed (an ExceptionSink allocates its private data).  One case can allocate: the release of an
+                // object in a recursive set of the cycle collector takes the locking path
+                // (RObject::tryFastDeref() returns -1 for it), which can check the set (RSet::canDelete()) and scan
+                // a stale set again, and that allocates; an allocation failure there throws from this noexcept
+                // function and ends the process.  This is not new: the release made before qore#7708 (in the
+                // implicitly noexcept destructor of the copy) was the same
                 c.vars.del(nullptr);
             }
             for (hm_method_t* m : {&c.shm, &c.hm}) {
