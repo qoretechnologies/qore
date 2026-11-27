@@ -331,7 +331,9 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
 - every H1 error path ends the dispatch last, after the target's `onError()` or `cancelPreparedHttpRequest()` and
   the close of the connection (`endFailedDispatch()`, `endAbortedDispatch()`, `endUnsubmittedDispatch()`), with the
   dispatch set as the one that the thread runs meanwhile (`running_dispatch`), so that a drain that such a callback
-  waits for ends it; their steps do not depend on each other.
+  waits for ends it; their steps do not depend on each other. `endRunningDispatch()` keeps the dispatch set until its
+  count has ended, so that when the controller is deleted during it (qore#7784) the static caller that finds the
+  dispatch still set ends the count.
 - the dispatch is submitted with a runner of its own (`submitDispatchToHandlerPool()`, `dispatchTaskRunner()`,
   `runDispatchPoolTask()`, `runDispatchBody()`), whose success path has the shape of `runHandlerBody()`: the same
   handoff and work item, and a `try` around `saveDispatchContext()` only. When it raises an exception, the body is
@@ -343,24 +345,32 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
 - a task that is still queued when the controller stops is run: the controller stops its pool with `stopWait()`,
   whose manager gives every queued task to a worker and, when no worker can be started (a thread limit), waits and
   retries instead of cancelling (`ThreadPool::worker()` leaves its loop on a failed start only with `stopflag`, which
-  `stopWait()` does not set). After `stopWait()` no dispatch of the pool is left, which a debug build asserts (unless
-  the stop runs in a dispatch on a callback dispatcher worker, beside which others can run); the controller ends no
-  count itself.
+  `stopWait()` does not set). After `stopWait()` no task of the pool is left; the controller neither ends nor checks
+  the counts that are left (see below).
 - a pool cancels its queued tasks only when it is stopped with `ThreadPool::stop()` (from outside: the controller
   never calls it) or deleted with tasks queued (the destructor, or `stopFromOwnWorker()` in a task of its own): it
   marks itself stopped, which ends `stop()`, `stopWait()` and the destructor, and then releases the canceled tasks in
   its own manager thread, which can be after the controller was deleted. A dispatch's work item ends the dispatch of
   a task that never took it (qore#7784): `submitDispatchToHandlerPool()` creates a `Priv::HttpDispatchHandoff` (a
-  subclass of `HttpHandlerHandoff` with no member, so the work item carries nothing more), whose destructor, when the
+  class of its own with the members of `HttpHandlerHandoff` only, so the work item carries nothing more), whose
+  destructor, when the
   work item was not taken, calls the body with `aborting_dispatch` set, in that thread only, so a body that a task
   runs never takes it for an abort: the body ends the dispatch as for a failed `saveDispatchContext()` (the request
   is not handled and its connection is closed). This covers a canceled task, and a task whose runner raises before
   it takes the work item (it cannot call a deleted controller). A submission that fails takes the work item first,
   as its caller ends the dispatch. The release takes no lock of the controller, so a stop of the listener that waits
-  for the count never blocks it. A count that ends this way can end after `stop()` returned, so the controller's
+  for the count never blocks it. The release of a task (`ThreadTask::del()`) installs none of the submission's context
+  that its run and its cancel callback install (sandbox scope, run-time parse options, caller Program; qore#6208,
+  qore#6852, qore#7494), so the abort runs in the releasing thread's context: it runs only the controller's code, the
+  controller's logger and the request's target's `cancelPreparedHttpRequest()`, each in its own Program under that
+  Program's own restrictions, and no handler code; the submission is the controller's own (the completion of a
+  request), not restricted code that the context would govern. Doing the abort in a cancel callback, which has that
+  context, costs every pool request the call reference (+25k Ir per request, debug build, ir mode), and still needs
+  the destructor (or a static runner) for a runner that cannot call a deleted controller. A count that ends this way can end after `stop()` returned, so the controller's
   `stop()` no longer ends the counts that are left (`endStaleDispatches()` was removed: after a `ThreadPool::stop()`
-  from outside it would race the pending cancellations); a debug build asserts that none is left after its
-  `stopWait()`. A per-task cancel callback (a call reference to a method of the work item) was measured first: it
+  from outside it would race the pending cancellations), nor checks them: a count left after `stopWait()` need not
+  belong to that pool (a pool that outlived an earlier stop runs its tasks on the listeners' Counters, which the
+  listeners keep across a restart) or need not have ended yet (the cancellations after an outside `stop()`). A per-task cancel callback (a call reference to a method of the work item) was measured first: it
   cost every pool request the creation of the reference and its check and release by the pool.
 - when the controller is stopped in a task of its own pool and `background stop_pool()` cannot start its thread (a
   thread limit), the pool is not stopped. Its queued tasks refer to it (the task's runner captures the pool), so it is
@@ -394,6 +404,8 @@ HTTP/3 listener stopped accepting (`h3_stop_tokens`).
 `HttpAsyncSocketIoController::dbgSetAcceptHook()` holds an accept completion before its registration;
 `HttpAsyncSocketIoController::dbgSetDispatchResultHook()` runs in the handler-pool task of an HTTP/1.1 request
 dispatched on its header after its result was handled, before its dispatch ends (qore#7784);
+`HttpAsyncSocketIoController::dbgSetRunningDispatchEndHook()` runs in `endRunningDispatch()` before the count of a
+dispatch ends on one of its error paths (qore#7784);
 `HttpAsyncSocketIoController::getListenerConnectionCount()` counts the entries of a listener.
 `examples/test/qlib/HttpServer/HttpServerListenerStopDrain.qtest` holds a request's result after its handler returned (a
 wrapped async target) to show the response is delivered whole over HTTP/1.1, HTTP/2 and HTTP/3.

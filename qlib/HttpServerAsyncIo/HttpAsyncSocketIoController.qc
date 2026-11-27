@@ -156,6 +156,10 @@ public class HttpAsyncSocketIoController {
         #! dispatch ends (see dbgSetDispatchResultHook()): not readable by subclasses
         static *code<nothing(HttpAsyncSocketIoController, string)> dbg_dispatch_result_hook;
 
+        #! the test hook that endRunningDispatch() calls before it ends a dispatch on an error path (see
+        #! dbgSetRunningDispatchEndHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string)> dbg_running_dispatch_end_hook;
+
         #! Thread pool configuration for recreation after stop(); internal, as it selects functionality such as the
         #! reverse lookup of peers (qore#7056)
         hash<auto> pool_opts;
@@ -470,6 +474,31 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_dispatch_result_hook = hook;
+    }
+
+    #! Sets the test hook that the end of an HTTP/1.1 dispatch on one of its error paths calls (debug builds of the
+    #! library only)
+    /** For tests: the hook runs in the thread of the dispatch before its count ends, after the request's error was
+        handled (the connection closed, the target's onError() or cancelPreparedHttpRequest() called), so that a test
+        can delete the controller at that point (qore#7784).  It is process-wide (it is called by every controller in
+        the process), so only trusted code with process control can set it, and the method exists only in a debug
+        build of the library
+
+        @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
+        remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetRunningDispatchEndHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the dispatch end hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the dispatch end hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_running_dispatch_end_hook = hook;
     }
     #! @endcond
 %endif
@@ -1063,9 +1092,7 @@ public class HttpAsyncSocketIoController {
         *list<AbstractPollOperation> stream_ops_to_abort;
         # the drain tokens of HTTP/3 listeners that stopped accepting
         list<HttpDrainToken> h3_listener_tokens = ();
-        # the dispatch Counters of the listeners, which have no count left once the pool has stopped (checked in a
-        # debug build)
-        list<Counter> detached_dispatch_counts = ();
+
         {
             AutoWriteLock al(m);
             # Guard against multiple stop() calls (e.g., explicit stop + destructor)
@@ -1098,9 +1125,6 @@ public class HttpAsyncSocketIoController {
                 lds.closed = True;
                 if (lds.h3_token) {
                     push h3_listener_tokens, remove lds.h3_token;
-                }
-                if (lds.dispatch_count !== dispatch_count) {
-                    push detached_dispatch_counts, lds.dispatch_count;
                 }
             }
             listener_states = {};
@@ -1263,20 +1287,15 @@ public class HttpAsyncSocketIoController {
             }
             # stopWait() runs every queued task (when no worker can be started, it waits and retries rather than
             # cancel a task), and every task ends its dispatch, on each of its exits, also when its body does not run
-            # (qore#7769) or the task does not run at all (qore#7784, see Priv::HttpDispatchHandoff::destructor()):
-            # no dispatch of the pool is left.  The counts are not ended here: the queued tasks of a pool that was
-            # stopped from outside with ThreadPool::stop() are canceled in the pool's thread after stop() returned,
-            # and end their counts themselves, so a test that stops the pool waits for that.  A stop in a dispatch
-            # that runs in this thread (an inline request, the preparation of a request) can run beside other
-            # dispatches on the other callback dispatcher workers
-            @debug {
-                if (pool_stopped && !Priv::running_dispatch) {
-                    foreach Counter c in (detached_dispatch_counts + (dispatch_count,)) {
-                        @assert(!c.getCount(), sprintf("%d dispatch count(s) left after the handler pool stopped",
-                            c.getCount()));
-                    }
-                }
-            }
+            # (qore#7769) or the task does not run at all (qore#7784, see Priv::HttpDispatchHandoff::destructor()).
+            # The counts are not ended here, nor checked: a count that is left need not belong to this pool, or need
+            # not have ended yet.  The queued tasks of a pool that was stopped from outside with ThreadPool::stop()
+            # are canceled in the pool's thread after stop() returned (and stopWait() then returns at once), and end
+            # their counts there; a pool that outlived an earlier stop of the controller (stopped in a task of its
+            # own, the thread that stops it could not be started) runs or cancels its tasks later, on the listeners'
+            # Counters, which the listeners keep across a restart; and a stop in a dispatch that runs in this thread
+            # (an inline request, the preparation of a request) can run beside other dispatches on the other callback
+            # dispatcher workers
         }
         # NOTE: We don't recreate the pool here anymore. The pool will be recreated
         # in start() if the controller is restarted. Recreating here would leave
@@ -5700,6 +5719,18 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Calls the test hook of the end of a dispatch on an error path (see dbgSetRunningDispatchEndHook()); static, as
+    #! the hook can have the controller deleted; an exception that it raises is ignored
+    private:internal static callRunningDispatchEndHook(HttpAsyncSocketIoController ctrl, string uh) {
+        *code<nothing(HttpAsyncSocketIoController, string)> hook = dbg_running_dispatch_end_hook;
+        if (hook) {
+            try {
+                hook(ctrl, uh);
+            } catch () {
+            }
+        }
+    }
+
     #! Ends an HTTP/1.1 dispatch of a controller that was deleted (qore#7784)
     /** A task of a handler pool that outlived its controller (the controller was stopped in a task of its own pool,
         and the thread that stops the pool could not be started) runs, or is canceled, after the controller was
@@ -5793,13 +5824,28 @@ public class HttpAsyncSocketIoController {
         if (!Priv::running_dispatch) {
             return;
         }
-        Priv::running_dispatch = NOTHING;
-        if (draining) {
+        # test hook (a debug build of the library only, qore#7784)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_running_dispatch_end_hook) {
+            HttpAsyncSocketIoController::callRunningDispatchEndHook(self, uh);
+        }
+        # the dispatch stays the one that this thread runs until its count has ended: if the controller is deleted
+        # meanwhile (a task of a pool that outlived it, qore#7784), a member access below raises an exception, and
+        # the static caller (endFailedDispatchOf(), endAbortedDispatchOf()) ends the count, which it does only while
+        # the dispatch is the one that this thread runs
+        bool drain;
+        try {
+            drain = draining;
+        } catch () {
+            # the controller was deleted: the dispatch does not drain any more
+        }
+        if (drain) {
             try {
+                # ends the count last
                 endDispatch(uh, dispatch_counter);
+                Priv::running_dispatch = NOTHING;
                 return;
             } catch (hash<ExceptionInfo> ex) {
-                # the dispatch still ends
+                # the count has not ended: it ends below
                 try {
                     log(LoggerLevel::ERROR, "Error ending the dispatch of %y while draining: %s: %s", uh, ex.err,
                         ex.desc);
@@ -5808,6 +5854,7 @@ public class HttpAsyncSocketIoController {
             }
         }
         dispatch_counter.dec();
+        Priv::running_dispatch = NOTHING;
     }
 
     #! Handles completion of H1 async body reading
@@ -7807,7 +7854,18 @@ class HttpDispatchHandoff {
         thread once it has stopped, which can be after the controller was deleted), or the runner raised an exception
         before it took the work item (it could not call the controller, which was deleted).  A task that ran took
         the work item, so its body is not called again.  The body is called with \c aborting_dispatch set, in this
-        thread only, so a body that a task runs never takes it for an abort
+        thread only, so a body that a task runs never takes it for an abort.
+
+        The release of a task (ThreadTask::del()) installs none of the context of its submission that the run of the
+        task and its cancel callback install (the submitter's sandbox scope, run-time parse options and caller
+        Program, qore#6208, qore#6852, qore#7494): the abort runs in the context of the releasing thread (the pool's
+        manager thread, or the worker after the task's run).  It runs only the controller's code and the cleanup of
+        the request's own target (HttpAsyncTarget::cancelPreparedHttpRequest()) and the controller's logger: code
+        that the server's owner gave the controller, each part in its own Program, whose own sandbox restrictions
+        apply as for any call of it; no code of the request's handlers runs.  The submission of a dispatch is made by
+        the controller itself (the completion of the request's header or body), not by restricted code that the
+        context would govern.  A cancel callback, which runs in the submitter's context, cost every pool request the
+        creation of a call reference (+25k Ir, debug build, ir mode); see design/http-server-drain.md
     */
     destructor() {
         *hash<auto> t = take();
