@@ -195,6 +195,9 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
         // published (qore#7745); not for a sandbox with an isolation domain, whose domain would be lost: what its
         // builder creates keeps its provenance and is not published; fails closed (nothing is detached)
         if (qore_caller_is_sandboxed()) {
+            // checked in depth when it is published, whether or not the build is detached (fails closed: also if
+            // the sandbox cannot be resolved)
+            deep_publish = true;
             try {
                 std::string domain = qore_caller_isolation_domain();
                 if (domain.empty()) {
@@ -328,9 +331,9 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         }
     }
     if (!*xsink && build_cap) {
-        // the build that was detached from a trusted (governed) sandbox: also what the value holds, as for a
-        // process-wide registration of such code (qore#7745)
-        lazy_shared_check_value(*value, what, detach_ctx, xsink);
+        // a value that code which a sandbox governs created: also what the value holds, as for a process-wide
+        // registration of such code (qore#7745)
+        lazy_shared_check_value(*value, what, deep_publish, xsink);
     }
     sl.lock();
     entry->builder_tid.store(0, std::memory_order_release);
