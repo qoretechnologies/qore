@@ -39,6 +39,8 @@
     be the one with the module's source and the AST interpreter, and the paths those of
     CallRefClosureEntryHost.report.expected.
 
+    CallRefClosureEntrySplitHost.q calls the closures of the separated module in split/, which qcc compiles in parts.
+
     CallRefClosureEntryConcurrent.q, compiled with qcc, makes the first calls of many closures in 8 threads at once while
     a thread writes a captured variable and another reads the call stacks of all threads; every result must be one that
     the closure's code can give.
@@ -58,6 +60,8 @@ class CallRefClosureEntryTest inherits QUnit::Test {
         string module_source = dir + "/CallRefClosureEntryModule.qm";
         string concurrent_fixture = dir + "/CallRefClosureEntryConcurrent.q";
         string debugger_fixture = dir + "/CallRefClosureEntryDebugger.q";
+        string split_fixture = dir + "/CallRefClosureEntrySplitHost.q";
+        string split_module_dir = dir + "/split/CallRefClosureEntrySplit";
         string expected = ReadOnlyFile::readTextFile(dir + "/CallRefClosureEntry.expected");
         string signatures_expected = ReadOnlyFile::readTextFile(dir + "/CallRefClosureEntrySignatures.expected");
         string report_aot_expected = ReadOnlyFile::readTextFile(dir + "/CallRefClosureEntry.report-aot.expected");
@@ -66,6 +70,9 @@ class CallRefClosureEntryTest inherits QUnit::Test {
         string concurrent_expected = ReadOnlyFile::readTextFile(dir + "/CallRefClosureEntryConcurrent.expected");
         #! True if the library has the debug functions of the report
         bool can_report;
+
+        #! the output of CallRefClosureEntrySplitHost.q
+        const SplitExpected = "61700 101900 98.5\n";
 
         #! the output of CallRefClosureEntryDebugger.q
         const DebuggerExpected = "warm 251000 result 10300 entries after attach 122\n";
@@ -91,6 +98,7 @@ class CallRefClosureEntryTest inherits QUnit::Test {
         addTestCase("qcc -O3", sub () { checkQcc(3); });
         addTestCase("generated code", \checkGeneratedCode());
         addTestCase("module compiled with qcc", \checkModule());
+        addTestCase("separated module compiled in parts", \checkSplitModule());
         addTestCase("concurrent calls and captured writes", \checkConcurrent());
         addTestCase("debugger attached after warm-up", \checkDebugger());
 
@@ -169,13 +177,18 @@ class CallRefClosureEntryTest inherits QUnit::Test {
             shellQuote(qcc()), shellQuote(tmp + "/program"), shellQuote(fixture)));
         # the closures of these functions have entries
         foreach string maker in (("make_plain", "make_captured", "make_fcaptured", "make_bcaptured", "make_multi",
-                "make_zero", "make_wide", "make_tagged", "make_calling", "make_divider", "make_twice")) {
+                "make_zero", "make_wide", "make_tagged", "make_calling", "make_divider", "make_twice",
+                "make_boxed_param", "make_order", "make_mixed_order", "make_optional")) {
             assertTrue(regex(ir, "define internal i64 @__aot_closure__" + maker + "_[^ ]*_direct_fast_cref\\(ptr"),
                 "entry of the closure of " + maker);
         }
         # a body with a call and a captured variable, and a closure created in a method, have none
         assertFalse(regex(ir, "define internal i64 @__aot_closure__make_calling_captured_[^ ]*_cref\\("),
             "no entry of the closure of make_calling_captured");
+        # a body with a loop and a captured variable has none (a loop is not context-independent today, see
+        # make_counter, so this checks the rule of qore_aot_closure_body_admits_entry_captures() only if that changes)
+        assertFalse(regex(ir, "define internal i64 @__aot_closure__make_poller_[^ ]*_cref\\("),
+            "no entry of the closure of make_poller");
         assertFalse(regex(ir, "define internal i64 @__aot_closure__Holder__getMember_[^ ]*_cref\\("),
             "no entry of the closure of Holder::getMember");
         assertTrue(ir =~ /@llvm.global_ctors = [^\n]*qore_aot_callref_register/, "registration");
@@ -210,6 +223,28 @@ class CallRefClosureEntryTest inherits QUnit::Test {
             }
             unlink(program);
             unlink(tmp + "/CallRefClosureEntryModule.qmod");
+        }
+    }
+
+    #! a separated module, which qcc compiles in parts (its metadata-only part decides the closures' native bodies as
+    #! the parts that lower them do)
+    private checkSplitModule() {
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        assertEq(SplitExpected, backquote(sprintf("QORE_MODULE_DIR=%s %s --exec-mode=ast %s 2>&1",
+            shellQuote(dir + "/split"), shellQuote(qore_bin), shellQuote(split_fixture))), "source module");
+        foreach int opt in ((0, 3)) {
+            string output = backquote(sprintf("cd %s && %s -O%d -m %s -o %s 2>&1", shellQuote(tmp), shellQuote(qcc()),
+                opt, shellQuote(split_module_dir), shellQuote(tmp + "/CallRefClosureEntrySplit.qmod")));
+            assertTrue(is_file(tmp + "/CallRefClosureEntrySplit.qmod"), "the module compiled: " + output);
+            assertRegex("split module compilation", output, "compiled in parts -O" + opt);
+            string env = "QORE_MODULE_DIR=" + shellQuote(tmp);
+            assertEq(SplitExpected, backquote(sprintf("%s %s --exec-mode=ast %s 2>&1", env, shellQuote(qore_bin),
+                shellQuote(split_fixture))), "AST -O" + opt);
+            string program = compile(tmp, split_fixture, opt, env);
+            assertEq(SplitExpected, runProgram(program, NOTHING, env), "compiled host -O" + opt);
+            unlink(program);
+            unlink(tmp + "/CallRefClosureEntrySplit.qmod");
         }
     }
 

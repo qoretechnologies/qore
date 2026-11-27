@@ -159,6 +159,58 @@ code<int(int)> sub make_divider(int k) {
     return int sub (int v) { return k / v; };
 }
 
+# a body that loops while it reads a captured variable: no entry, as the variable is read at each use (a write
+# that the loop waits for must be seen)
+code<int(int)> sub make_poller(bool stop) {
+    return int sub (int limit) {
+        int n = 0;
+        while (!stop && n < limit) {
+            ++n;
+        }
+        return n;
+    };
+}
+
+# the same loop without a captured variable
+code<int(int)> sub make_counter() {
+    return int sub (int limit) {
+        int n = 0;
+        while (n < limit) {
+            ++n;
+        }
+        return n;
+    };
+}
+
+# a closure with a NaN-boxed parameter that a call gives a temporary for (an object argument takes the generic call
+# path, as in execClosureDirect_t(): closureDirectArgsNeedNoBinding())
+code sub make_boxed_param() {
+    return int sub (*object o, int n) { return n + 1; };
+}
+
+# a closure with a string parameter that a call gives a temporary for: the call takes the entry, and the temporary is
+# released in the frame of the call
+code sub make_string_param() {
+    return int sub (string s, int n) { return n + 2; };
+}
+
+# logs the destruction of its objects
+class Tracker {
+    private {
+        Queue log;
+        string name;
+    }
+
+    constructor(Queue log, string name) {
+        self.log = log;
+        self.name = name;
+    }
+
+    destructor() {
+        log.push("destroyed " + name);
+    }
+}
+
 code<int(int)> sub make_twice(int k) {
     return int sub (int v) { return v + k - k; };
 }
@@ -300,6 +352,33 @@ run_case("distinct environments", string sub () {
 run_case("body with a call", string sub () { return sprintf("%d", loop_int(make_calling(), N, 7)); });
 run_case("body with a call and a captured variable", string sub () {
     return sprintf("%d", loop_int(make_calling_captured(9), N, 7));
+});
+run_case("loop reading a captured variable", string sub () {
+    return sprintf("%d %d %d", loop_int(make_poller(False), 5, 3), loop_int(make_poller(True), 5, 3),
+        loop_int(make_counter(), 5, 3));
+});
+run_case("temporary arguments given to the call", string sub () {
+    code f = make_boxed_param();
+    Queue log();
+    int sum = 0;
+    for (int i = 0; i < 3; ++i) {
+        sum += f(new Tracker(log, "t" + i), i);
+        log.push("returned " + i);
+    }
+    sum += call2(f, NOTHING, 10);
+    list<string> l = ();
+    while (log.size()) {
+        push l, log.get();
+    }
+    return sprintf("%d %s", sum, l.join(", "));
+});
+run_case("temporary string arguments given to the call", string sub () {
+    code f = make_string_param();
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += f("t" + i, i);
+    }
+    return sprintf("%d", sum);
 });
 run_case("captured variable read twice", string sub () { return sprintf("%d", loop_int(make_twice(13), N, 7)); });
 # captured variables written between calls

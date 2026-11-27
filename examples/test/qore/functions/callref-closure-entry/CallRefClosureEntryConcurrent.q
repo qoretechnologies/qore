@@ -11,7 +11,8 @@
 # closure's code can give with the values that the writer stores: for (v + k) one of v + 1 and v + 3, and for
 # (v + k - k), which reads the variable twice, v, v - 2 or v + 2 (the closure's code can see a write between its two
 # reads, the call-reference entry reads it once; both are results of the closure's code).  Every closure frame that a
-# reader sees must be a user frame of a closure.
+# reader sees must be a user frame of a closure.  A closure that loops until another thread writes its captured
+# variable must end.
 
 %modern
 %no-child-restrictions
@@ -30,6 +31,10 @@ code<int(int)> twice = int sub (int v) { return v + shared - shared; };
 
 int sub call_it(code<int(int)> f, int x) {
     return f(x);
+}
+
+int sub call_it0(code<int()> f) {
+    return f();
 }
 
 Counter running(1);
@@ -93,6 +98,32 @@ for (int t = 0; t < Threads; ++t) {
 workers_done.waitForZero();
 running.dec();
 others_done.waitForZero();
+
+# a closure that loops until another thread writes its captured variable: it must see the write (its body has a loop,
+# so its captured value is not read once when the call is made)
+{
+    bool done = False;
+    code<int()> poller = int sub () {
+        int n = 0;
+        while (!done) {
+            ++n;
+        }
+        return 1;
+    };
+    Counter polling(1);
+    Queue polled();
+    background sub () {
+        polling.dec();
+        polled.push(call_it0(poller));
+    }();
+    polling.waitForZero();
+    done = True;
+    try {
+        polled.get(60000);
+    } catch (hash<ExceptionInfo> ex) {
+        failures.push("the polling closure did not see the write of its captured variable: " + ex.err);
+    }
+}
 if (failures.size()) {
     list<string> l = ();
     while (failures.size() && l.size() < 10) {

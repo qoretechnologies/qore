@@ -11,6 +11,9 @@ tagged float: native
 distinct environments: native
 body with a call: native
 body with a call and a captured variable: generic
+loop reading a captured variable: generic
+temporary arguments given to the call: generic
+temporary string arguments given to the call: native
 captured variable read twice: native
 captured variable written by another closure: generic
 captured variable written by its creator: native
