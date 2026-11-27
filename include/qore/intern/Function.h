@@ -1782,8 +1782,10 @@ public:
 
     //! true once a call has found that \a pgm stays allocated while any code can run (a module's Program; see
     //! qore_program_has_module_lifetime()), so a call from another Program needs no reference to it
-    /** Set by QoreSourceProgramHolder::setVariant() while it holds a reference to the Program; never cleared, as
-        setProgram() is called only before the variant can be called
+    /** Set by QoreSourceProgramHolder::setVariant() while it holds a reference to the Program, and by the
+        call-reference entries of closures (qore_rt_closure_program_has_module_lifetime() in JITRuntime.cpp), which
+        read the Program through the variant's dependency reference (setProgram()), which keeps its memory; never
+        cleared, as setProgram() is called only before the variant can be called
     */
     mutable std::atomic<bool> pgm_module_lifetime{false};
     //! the reasons why the fast paths of native code take the call path for the variant: a bitmask of

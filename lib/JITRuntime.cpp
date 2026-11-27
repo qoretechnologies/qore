@@ -16817,17 +16817,18 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_call_ref_plain_closure(const QoreC
     not control threads (qore#7087), is the one of execClosureDirect_t(): before the Program is entered.
 
     \par Captured values
-    The image gives a closure with captured variables a call-reference entry only if its body makes no call
-    (QoreAOT.cpp, qore_aot_closure_body_makes_no_call()) and writes none of them (it captures read-only variables of
-    the exact types int, float or bool: qore_ir_get_readonly_scalar_closure_captures()).  Its values are read here,
-    each under its variable's lock as the closure's code reads it at its use, once for the call: the body runs no other
-    code, so nothing it does can write a captured variable or order the call against another thread, and a write that
-    another thread or code of the creator makes is either before the call, and read, or ordered after all of the
-    closure's reads, as it can be for the closure's code, which takes no lock between its reads.  The values are read
-    before the body starts: a variable that holds no value of its type (an int variable that a \c delete emptied, for
+    The image gives a closure with captured variables a call-reference entry only if its body makes no call and has
+    no loop (QoreAOT.cpp, qore_aot_closure_body_admits_entry_captures()) and writes none of them (it captures
+    read-only variables of the exact types int, float or bool: qore_ir_get_readonly_scalar_closure_captures()).  Its
+    values are read here, each under its variable's lock as the closure's code reads it at its use, once for the call:
+    the body runs no other code, so nothing it does can write a captured variable or order the call against another
+    thread, and it makes a bounded number of reads without waiting for a write (no loop), so a write that another
+    thread or code of the creator makes is either before the call, and read, or ordered after all of the closure's
+    reads, as it can be for the closure's code, which takes no lock between its reads.  The values are read before the
+    body starts: a variable that holds no value of its type (an int variable that a \c delete emptied, for
     example) is a miss, and the generic path runs the body, which reads it as the closure's code does.  A closure body
-    with calls and captured variables has no entry (its captures would have to be read at each use, under the lock,
-    where a read cannot decline any more once the body has started: it keeps the generic path).
+    with calls or loops and captured variables has no entry (its captures would have to be read at each use, under the
+    lock, where a read cannot decline any more once the body has started: it keeps the generic path).
 
     Closures are never retained or cached by identity: everything is read from the closure and its variant for each
     call, and the entry is published on the variant (UserVariantBase::getAOTCallRefEntry()).
@@ -17039,6 +17040,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
     QoreCallRefNativeCall call;
     call.uvb = admitted.uvb;
     call.entry = entry;
+    // the context of a lazily registered function of a module's Program is built before that Program is entered, in
+    // that Program (ensureAOTContext()); a failure is a miss that leaves only its cleared sink
     call.callee_ctx = qore_rt_call_ref_callee_context(admitted.uvb);
     if (!call.callee_ctx) {
         return QoreCallRefOutcome::Miss;

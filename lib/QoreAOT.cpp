@@ -18094,25 +18094,35 @@ static llvm::Function* emitAOTCallRefAdapter(llvm::LLVMContext& ctx, llvm::Modul
     return adapter;
 }
 
-//! Returns true if the native fast entry of a closure body with captured values gets a call-reference entry: the body
-//! makes no call (qore#5578 A2)
+//! Returns true if the native fast entry of a closure body with captured values can get a call-reference entry: the
+//! body makes no call and has no loop (qore#5578 A2)
 /** The runtime reads the closure's captured values when the call is made and gives them to the entry, which takes them
     as parameters (qore_rt_call_ref_closure_t()), instead of reading each at its use as the closure's code does (under
-    the variable's lock).  That is indistinguishable from the closure's code only if nothing that the body runs can
-    write a captured variable or order the call against another thread: the closure writes none of them
-    (qore_ir_get_readonly_scalar_closure_captures()), and a body without calls runs no other code.  A context-independent
-    fast entry (qore_aot_fast_entry_is_context_independent()) makes no other call than direct calls of user code
-    (CallDirect, CallStaticDirect), so a body without either makes none.  A write that another thread makes while the
-    call runs is then ordered after the closure's reads of all the captured values, as it can be for its code, which
-    reads each under its lock without any synchronization between the reads; a value read but not used (a branch not
-    taken, or an exception raised before its use) is not observable.
+    the variable's lock).  That is indistinguishable from the closure's code only if
+    - nothing that the body runs can write a captured variable or order the call against another thread: the closure
+      writes none of them (qore_ir_get_readonly_scalar_closure_captures()), and a body without calls runs no other
+      code (a context-independent fast entry, qore_aot_fast_entry_is_context_independent(), makes no other call than
+      direct calls of user code: CallDirect, CallStaticDirect);
+    - and the body ends after a bounded number of reads without waiting for a write: a body without loops (a cycle
+      in its control flow); a loop that reads a captured variable that another thread writes (a polling loop) would
+      see the write in the closure's code, which reads it again at each use, and never with the value read once.
+    A write that another thread or the creator makes while the call runs is then ordered after all of the closure's
+    reads, as it can be for its code, which reads each under its lock without any synchronization between the reads;
+    a value read but not used (a branch not taken, or an exception raised before its use) is not observable.
 */
-static bool qore_aot_closure_body_makes_no_call(const QoreIRFunction& ir_func) {
+static bool qore_aot_closure_body_admits_entry_captures(const QoreIRFunction& ir_func) {
     size_t inst_count = 0;
-    for (const auto& block : ir_func.blocks) {
-        for (const auto& inst : block->instructions) {
+    std::unordered_map<const QoreIRBasicBlock*, size_t> index;
+    index.reserve(ir_func.blocks.size());
+    for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
+        index.emplace(ir_func.blocks[i].get(), i);
+    }
+    // the normal successors of each block
+    std::vector<std::vector<size_t>> successors(ir_func.blocks.size());
+    for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
+        for (const auto& inst : ir_func.blocks[i]->instructions) {
             if (++inst_count > 100 && !(inst_count % 100)
-                    && qore_check_cancel(nullptr, "AOT closure call-reference entry call analysis")) {
+                    && qore_check_cancel(nullptr, "AOT closure call-reference entry body analysis")) {
                 return false;
             }
             QoreIROpcode opcode = inst->opcode;
@@ -18122,6 +18132,44 @@ static bool qore_aot_closure_body_makes_no_call(const QoreIRFunction& ir_func) {
             if (opcode == QoreIROpcode::CallDirect || opcode == QoreIROpcode::CallStaticDirect) {
                 return false;
             }
+            bool unknown = false;
+            qore_ir_visit_successors(*inst, [&](QoreIRBasicBlock* target) {
+                auto it = index.find(target);
+                if (it == index.end()) {
+                    unknown = true;
+                } else {
+                    successors[i].push_back(it->second);
+                }
+            });
+            if (unknown) {
+                return false;
+            }
+        }
+    }
+    // a cycle reachable from any block: an iterative depth-first search (0: not visited, 1: on the path, 2: done)
+    std::vector<uint8_t> state(ir_func.blocks.size(), 0);
+    std::vector<std::pair<size_t, size_t>> stack;
+    for (size_t root = 0; root < ir_func.blocks.size(); ++root) {
+        if (state[root]) {
+            continue;
+        }
+        stack.emplace_back(root, 0);
+        state[root] = 1;
+        while (!stack.empty()) {
+            auto& [block, next] = stack.back();
+            if (next < successors[block].size()) {
+                size_t succ = successors[block][next++];
+                if (state[succ] == 1) {
+                    return false;
+                }
+                if (!state[succ]) {
+                    state[succ] = 1;
+                    stack.emplace_back(succ, 0);
+                }
+                continue;
+            }
+            state[block] = 2;
+            stack.pop_back();
         }
     }
     return true;
@@ -20457,35 +20505,41 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                 closure_capture_count, supported_captures,
                 closure_fast_eligible);
         }
-        // a closure whose native fast entry a call through a reference to it can call (qore#5578 A2): the entry is
-        // emitted for its call-reference entry also when no call site of the owner calls the closure directly; an
-        // object closure (created in a method) keeps the generic path, and the captured values are given to the entry
-        // only for a body without calls (qore_aot_closure_body_makes_no_call()); a body that the IR leaf executor
-        // could run gets its standard native entry too (see below)
-        bool callref_candidate = false;
-        if (sig && closure_fast_eligible && !ucf->getClassType() && !sig->hasVarargs()
-                && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRY_EMISSION")
-                && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_DIRECT_CLOSURE_FAST_ENTRY")
-                && variant->isStaticallyFastCallEligible()
-                && sig->numParams() + closure_capture_count <= QORE_AOT_CALLREF_MAX_PARAMS
-                && (!closure_capture_count || qore_aot_closure_body_makes_no_call(*ir_func))) {
-            callref_candidate = true;
-            for (unsigned p = 0; p < sig->numParams(); ++p) {
-                if (QoreTypeInfo::isReference(sig->getParamTypeInfo(p))) {
-                    callref_candidate = false;
-                    break;
-                }
+        // the facts of the closure that a call-reference entry needs, whatever its call sites: a plain closure (an
+        // object closure, created in a method, keeps the generic path) without varargs, default arguments or
+        // reference parameters, and a body that can take its captured values as parameters
+        // (qore_aot_closure_body_admits_entry_captures())
+        bool callref_closure = sig && !ucf->getClassType() && !sig->hasVarargs()
+            && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRY_EMISSION")
+            && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_DIRECT_CLOSURE_FAST_ENTRY")
+            && variant->isStaticallyFastCallEligible()
+            && sig->numParams() + closure_capture_count <= QORE_AOT_CALLREF_MAX_PARAMS
+            && closure_capture_count <= QORE_AOT_CALLREF_MAX_CAPTURES
+            && (!closure_capture_count || qore_aot_closure_body_admits_entry_captures(*ir_func));
+        for (unsigned p = 0; callref_closure && p < sig->numParams(); ++p) {
+            if (QoreTypeInfo::isReference(sig->getParamTypeInfo(p))) {
+                callref_closure = false;
             }
         }
-        // a closure body without calls that gets a call-reference entry keeps its standard native entry, by which the
-        // entry is registered and found, also if the IR leaf executor could run it (see below); decided without the
-        // batch callees, which a body without calls does not need, and so in the same way in every compilation of the
-        // module (a metadata-only one too)
+        // a closure whose native fast entry a call through a reference to it can call (qore#5578 A2): the entry is
+        // emitted for its call-reference entry also when no call site of the owner calls the closure directly
+        const bool callref_candidate = callref_closure && closure_fast_eligible;
+        // a closure body without calls that can get a call-reference entry keeps its standard native entry, by which
+        // the entry is registered and found, also if the IR leaf executor could run it (see below): decided from the
+        // facts of the closure alone (its own read-only captured variables, no batch callees, which a body without calls
+        // does not need, and none of its call sites), so in the same way in every compilation of the module (the
+        // metadata-only one of a split compilation too, which has no batch callees and lowers no call sites)
         bool callref_leaf_body = false;
-        if (callref_candidate && qore_aot_closure_body_makes_no_call(*ir_func)) {
-            static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo> no_callees;
-            callref_leaf_body = qore_aot_fast_entry_is_context_independent(variant, *ir_func, no_callees,
-                explicit_capture_set.empty() ? nullptr : &explicit_capture_set);
+        if (callref_closure && isAOTFastEntryEligible(ir_func, variant)
+                && qore_aot_closure_body_admits_entry_captures(*ir_func)) {
+            std::vector<const LocalVar*> leaf_captures;
+            if (!closure_capture_count
+                    || qore_ir_get_readonly_scalar_closure_captures(*ir_func, closure_captures, leaf_captures)) {
+                std::unordered_set<const LocalVar*> leaf_capture_set(leaf_captures.begin(), leaf_captures.end());
+                static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo> no_callees;
+                callref_leaf_body = qore_aot_fast_entry_is_context_independent(variant, *ir_func, no_callees,
+                    leaf_capture_set.empty() ? nullptr : &leaf_capture_set);
+            }
         }
         if ((dispatch || native_dispatch || native_guarded_dispatch || callref_candidate) && !metadata_only
                 && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_DIRECT_CLOSURE_FAST_ENTRY")

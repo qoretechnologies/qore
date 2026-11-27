@@ -204,9 +204,9 @@ each closure created outside a method (no class type) whose body has a context-i
 `<closure>_direct_fast(params..., captures..., ctx, xsink)` (the entry that call sites in the closure's own creating
 function use), with no varargs, no default arguments and no reference parameter, also when no call site of the owner
 calls the closure directly; a closure that captures variables qualifies only if they are read-only variables of the
-exact types int, float or bool (`qore_ir_get_readonly_scalar_closure_captures()`) and its body makes no call
-(`qore_aot_closure_body_makes_no_call()`: no `CallDirect` or `CallStaticDirect`, the only calls that a
-context-independent body can make).  The adapter takes the raw arguments, then one native raw value for each captured
+exact types int, float or bool (`qore_ir_get_readonly_scalar_closure_captures()`) and its body makes no call and has
+no loop (`qore_aot_closure_body_admits_entry_captures()`: no `CallDirect` or `CallStaticDirect`, the only calls that a
+context-independent body can make, and no cycle in its control flow).  The adapter takes the raw arguments, then one native raw value for each captured
 variable, in the order of the closure's captured variables; the table record gives their number
 (`QoreAOTCallRefEntry::ncaptures`) and their kinds after the parameters' (in the signature code too).  A closure body
 that the IR leaf executor could run gets its standard native entry as well, as the entry is registered and found by it;
@@ -225,7 +225,9 @@ pending.  It reads each captured value under its variable's lock (`ClosureVarVal
 `tryReadNativeFloat()`, `tryReadNativeBool()`); a variable that holds no value of its type (emptied with `delete`, or
 a reference) is a miss before the body starts, and the generic path runs the closure's code.  Reading the values when
 the call is made instead of at each use is indistinguishable from the closure's code only because the body runs no
-other code: nothing it does can write a captured variable or order the call against another thread, so a write that
+other code and makes a bounded number of reads without waiting for a write (no loop: a loop polling a captured
+variable would see another thread's write in the closure's code): nothing it does can write a captured variable or
+order the call against another thread, so a write that
 another thread or the creator makes is either before the call, and read, or after all of the closure's reads, as it can
 be for the closure's code, which takes no lock between its reads.  A body with calls and captured variables has no entry
 (a read at its use could not decline once the body has started).  The call then runs without the closure's parameter
