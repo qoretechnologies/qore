@@ -40,6 +40,7 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
+#include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/ThreadPool.h"
@@ -3173,6 +3174,19 @@ public:
     }
 
 private:
+    //! referenced values that are released when it is destroyed
+    struct ValueList {
+        std::vector<QoreValue> values;
+        ~ValueList() {
+            ExceptionSink xsink;
+            for (QoreValue& v : values) {
+                v.discard(&xsink);
+            }
+            // an exception of a destructor that a released value runs is not the check's
+            xsink.clear();
+        }
+    };
+
     std::string* desc;
     //! the containers, objects and call references visited
     std::unordered_set<const void*> visited;
@@ -3224,17 +3238,7 @@ private:
             }
         }
         // the members at every access level, which the object's methods use for every later caller
-        struct MemberHolder {
-            std::vector<QoreValue> values;
-            ~MemberHolder() {
-                ExceptionSink xsink;
-                for (QoreValue& v : values) {
-                    v.discard(&xsink);
-                }
-                // an exception of a destructor that a released member runs is not the check's
-                xsink.clear();
-            }
-        } members;
+        ValueList members;
         if (qore_object_private::get(*obj)->getMemberValuesForCheck(members.values)) {
             return failObject(obj, " whose members cannot be read now");
         }
@@ -3260,6 +3264,25 @@ private:
         if (creation || !qore_callable_origin_restrictions_po(v).empty()
                 || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
             return fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
+        }
+        // the values that a closure captured (and the object that it is bound to), which it runs with for every
+        // later caller
+        if (const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(ref)) {
+            ValueList captured;
+            if (closure->getCapturedValuesForCheck(captured.values)) {
+                return fail("a closure whose captured values cannot be read now");
+            }
+            for (const QoreValue& c : captured.values) {
+                if (!check(c, depth + 1)) {
+                    return false;
+                }
+            }
+        }
+        // the callback that a capability or bound callback calls
+        if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
+            if (!check(QoreValue(const_cast<ResolvedCallReferenceNode*>(bound)), depth + 1)) {
+                return false;
+            }
         }
         // and the object whose method a method reference calls
         const QoreObject* obj = nullptr;
