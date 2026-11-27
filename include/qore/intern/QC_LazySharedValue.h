@@ -41,6 +41,8 @@
 #include <memory>
 #include <string>
 
+class QoreSandboxContext;
+
 DLLLOCAL extern qore_classid_t CID_LAZYSHAREDVALUE;
 DLLLOCAL extern QoreClass* QC_LAZYSHAREDVALUE;
 DLLLOCAL extern qore_classid_t CID_LAZYSHAREDMAP;
@@ -114,6 +116,12 @@ protected:
     //! the builder as a trusted build capability (SandboxManager::createTrustedBuildCall()); nullptr for a private
     //! value
     ResolvedCallReferenceNode* build_cap = nullptr;
+    //! the trusting sandboxes that governed the code that created a process-shared value (referenced), or nullptr
+    /** The build is detached from them (QoreSandboxDetachHelper): what the builder creates does not record them, so
+        that the published value does not bring their interrupts and limits to every caller (qore#7745); nullptr if no
+        sandbox governed the creating code, or one with an isolation domain did (nothing is detached then)
+    */
+    QoreSandboxContext* detach_ctx = nullptr;
     //! the lock of the build state
     mutable QoreThreadLock l;
     //! signaled when a build ends
