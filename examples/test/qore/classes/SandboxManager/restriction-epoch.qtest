@@ -313,6 +313,10 @@ string sub parse_into(Program p) {
         Program t(PO_NO_CHILD_PO_RESTRICTIONS);
         t.parse(Source, "trusted");
         assertEq(0, r.callFunction("check_epoch", t.callFunction("make")), "and no epoch from a check");
+        # code that a sandbox that trusts its code governs is trusted: it gets the epoch
+        Program g = getProgram(permissiveManager());
+        assertGt(0, g.callFunction("get_epoch"), "code of a trusting sandbox gets the epoch");
+        assertGt(0, g.callFunction("check_epoch", t.callFunction("make")), "and an epoch from a check");
     }
 
     #! An answer that is kept is used without a check while the epoch does not change (debug builds count the checks)
