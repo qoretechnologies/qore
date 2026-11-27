@@ -119,11 +119,42 @@ int QoreClassList::add(QoreClass* oc) {
 
     // the entry is inserted first, which can throw std::bad_alloc, and then takes over the reference to the values that
     // the class (or the copy) holds, so that a failed insertion leaves the class with it (qore#7840)
-    QORE_CLASS_COPY_FAULT_POINT();
     cl_rec_t& rec = hm.insert(hm_qc_t::value_type(oc->getName(), cl_rec_t(oc, false, false))).first->second;
     rec.vars = qore_class_private::get(*oc)->takeWrapperVarRef(*oc);
     releaseAdded(rec);
     return 0;
+}
+
+QoreClassList::reserved_t QoreClassList::reserve() {
+#ifdef HAVE_QORE_HASH_MAPX
+    // the table must not grow when the entry is inserted
+    hm.reserve(hm.size() + 1);
+#endif
+    // the node is allocated in a list of its own and taken out of it; its key is set when it is inserted
+    hm_qc_t tmp;
+    return tmp.extract(tmp.emplace("", cl_rec_t()).first);
+}
+
+void QoreClassList::addReserved(reserved_t&& entry, QoreClass* oc) {
+    printd(5, "QCL::addReserved() this: %p '%s' (%p)\n", this, oc->getName(), oc);
+    assert(!entry.empty());
+    assert(!find(oc->getName()));
+#ifdef HAVE_QORE_HASH_MAPX
+    // reserve() made room for the entry, and nothing can be added to the list meanwhile
+    assert(hm.size() + 1 <= hm.max_load_factor() * hm.bucket_count());
+#endif
+    entry.key() = oc->getName();
+    entry.mapped() = cl_rec_t(oc, false, false);
+    // inserting a node allocates nothing
+    hm_qc_t::insert_return_type r = hm.insert(std::move(entry));
+    assert(r.inserted);
+    r.position->second.vars = qore_class_private::get(*oc)->takeWrapperVarRef(*oc);
+}
+
+void QoreClassList::finishAdd(QoreClass& oc) {
+    hm_qc_t::iterator i = hm.find(oc.getName());
+    assert(i != hm.end() && i->second.cls == &oc);
+    releaseAdded(i->second);
 }
 
 QoreClass* QoreClassList::find(const char* name) {

@@ -1849,73 +1849,6 @@ QoreNamespace* QoreNamespace::findCreateNamespacePathAll(const char* nspath) {
     return priv->findCreateNamespacePath(nscope, false, false, is_new, 0);
 }
 
-namespace {
-//! The new_copy pointers of a class and of the functions of its system constructor and of its methods, saved before an
-//! import copy is made, so that they can be restored if the finished copy cannot be published (qore#7840)
-/** The copy sets them to itself; the copy constructor restores them if it fails (qore#7708), and this restores them if
-    the copy is released after it was made; they are only read by the copy of the class that sets them
-*/
-class ImportCopyPointers {
-public:
-    //! saves the pointers; can throw std::bad_alloc, before the copy is made
-    DLLLOCAL explicit ImportCopyPointers(const qore_class_private& qc) : qc(qc), new_copy(qc.new_copy) {
-        for (const hm_method_t* m : {&qc.hm, &qc.shm}) {
-            for (auto& i : *m) {
-                const MethodFunctionBase* f = qore_method_private::getMethodFunction(*i.second);
-                methods.emplace_back(f, f->getNewCopy());
-            }
-        }
-        if (qc.system_constructor) {
-            const MethodFunctionBase* f = qore_method_private::getMethodFunction(*qc.system_constructor);
-            methods.emplace_back(f, f->getNewCopy());
-        }
-    }
-
-    //! restores the pointers; allocates nothing
-    DLLLOCAL void restore() noexcept {
-        for (auto& i : methods) {
-            i.first->restoreNewCopy(i.second);
-        }
-        qc.new_copy = new_copy;
-    }
-
-private:
-    const qore_class_private& qc;
-    QoreClass* new_copy;
-    std::vector<std::pair<const MethodFunctionBase*, MethodFunctionBase*>> methods;
-};
-
-//! Holds an import copy until it is published; releases it if it is not (qore#7840)
-/** The copy is released as the class list releases a class that it holds (QoreClassList::deleteAll()), with the
-    references of the copy to its constants, static variables and their values, after the new_copy pointers that it
-    set in its source class are restored
-*/
-class ImportCopyHolder {
-public:
-    DLLLOCAL ImportCopyHolder(QoreClass* nc, ImportCopyPointers& pointers) : nc(nc), pointers(pointers) {
-    }
-
-    DLLLOCAL ~ImportCopyHolder() {
-        if (nc) {
-            pointers.restore();
-            qore_class_private::derefClass(*nc, true, false, true);
-        }
-    }
-
-    ImportCopyHolder(const ImportCopyHolder&) = delete;
-    ImportCopyHolder& operator=(const ImportCopyHolder&) = delete;
-
-    //! the copy has been published: it is released with the class list
-    DLLLOCAL void release() {
-        nc = nullptr;
-    }
-
-private:
-    QoreClass* nc;
-    ImportCopyPointers& pointers;
-};
-}
-
 QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreClass* c, QoreProgram* spgm,
         q_setpub_t set_pub, const char* new_name, bool inject, const qore_class_private* injectedClass,
         bool reexport) {
@@ -1923,16 +1856,15 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
         return nullptr;
     }
 
+    // the entry of the copy in the class list is allocated before the copy is made, so that the copy is published
+    // without an allocation: the finished copy is in no container until it is (qore#7840)
+    QoreClassList::reserved_t entry = classList.reserve();
     // allocated before the copy is made, so that the references of the copy below are taken without an allocation
     // that could fail after it is published
     std::vector<QoreTypeOwner*> owners;
     owners.reserve(1);
-    // the new_copy pointers of the source class, which the copy sets, restored if the copy is released below
-    ImportCopyPointers pointers(*qore_class_private::get(*c));
     QoreClass* nc = qore_class_private::makeImportClass(*c, spgm, new_name, inject, injectedClass, this, set_pub);
-    // the finished copy is released if it cannot be published: it is in no container until it is (qore#7840)
-    ImportCopyHolder holder(nc, pointers);
-    QORE_CLASS_COPY_FAULT_POINT();
+    // nothing below can fail until the copy is published
     qore_class_private* npriv = qore_class_private::get(*nc);
     // the copy keeps its source if it is a builtin class that a binary module added to another Program (qore#7680);
     // the reference is released with the copy
@@ -1941,14 +1873,8 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
         qore_root_ns_private* rns = getRoot();
         npriv->refMortalImportSource(*opriv, !opriv->ns || !rns || opriv->ns->getRoot() != rns);
     }
-    QORE_CLASS_COPY_FAULT_POINT();
     // checkImportClass() above found no class with the name, and the namespace cannot change meanwhile
-    {
-        int rc = classList.add(nc);
-        assert(!rc);
-        (void)rc;
-    }
-    holder.release();
+    classList.addReserved(std::move(entry), nc);
     // the import copy of a builtin class is mortal (qore#7540): it references the binary module declarations and the
     // declarations of other Programs that it names now, not at its Program's teardown (qore#7680)
     if (!npriv->type_owner.isTypeOwnerSystem() && npriv->sys) {
@@ -1966,6 +1892,7 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
         qore_class_private::setReexport(*nc, true);
     }
 
+    // the caller finishes adding the copy (QoreClassList::finishAdd()) when it has published it
     return nc;
 }
 

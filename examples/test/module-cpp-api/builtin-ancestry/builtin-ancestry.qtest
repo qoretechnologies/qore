@@ -305,6 +305,16 @@ bool sub cycle_intact() {
         assertEq(h.base_refs_before, h.base_refs_after, label + " base class refs");
     }
 
+    #! returns True if the import copy of a step of a fault sweep was published, which it is at its last fault point
+    /** The last fault point of an import copy is after the copy is published (qore#7840): the copy is complete then,
+        and the sweep ends there
+    */
+    bool copyPublished(hash<auto> h, int step) {
+        assertTrue(h.fault, sprintf("step %d fault", step));
+        assertEq(step, h.points);
+        return h.published;
+    }
+
     #! checks that a successful import copy references the classes of the list of ancestors of its source class
     checkCopyBaseRefs(hash<auto> h) {
         assertGt(0, h.base_refs_before.size());
@@ -329,15 +339,12 @@ bool sub cycle_intact() {
         int step;
         for (step = 1; step < MaxCopySteps; ++step) {
             hash<auto> h = AncestryProbe::copyFault(target, src, "CopyImpl", "CopyImpl", False, step);
-            if (!h.fault) {
-                # no fault point reached: the copy succeeded
-                assertEq(step - 1, h.points);
+            if (copyPublished(h, step)) {
                 assertEq(h.refs_before + 1, h.refs_after);
                 assertEq(h.pgm_refs_before + 1, h.pgm_refs_after);
                 checkCopyBaseRefs(h);
                 break;
             }
-            assertEq(step, h.points);
             checkFailedCopy(h, sprintf("step %d", step));
         }
         assertLt(MaxCopySteps, step);
@@ -369,13 +376,11 @@ string sub copy_const() { return CopyImpl::C2; }", "copy-target");
         for (step = 1; step < MaxCopySteps; ++step) {
             Program target(PO_NEW_STYLE | PO_ALLOW_INJECTION);
             hash<auto> h = AncestryProbe::copyFault(target, src, "CopyImpl", "CopyRepl", True, step);
-            if (!h.fault) {
-                assertEq(step - 1, h.points);
+            if (copyPublished(h, step)) {
                 assertEq(h.refs_before + 1, h.refs_after);
                 assertEq(h.injected_refs_before + 1, h.injected_refs_after);
                 break;
             }
-            assertEq(step, h.points);
             checkFailedCopy(h, sprintf("step %d", step));
         }
         assertLt(MaxCopySteps, step);
@@ -398,8 +403,7 @@ string sub copy_const() { return CopyImpl::C2; }", "copy-target");
             assertNeq(0, h.pre_system_constructor_copy);
             # B inherits A and its ancestors
             assertGt(1, h.base_refs_before.size());
-            if (!h.fault) {
-                assertEq(step - 1, h.points);
+            if (copyPublished(h, step)) {
                 # the copy is registered with A, whose ancestry was not complete, and has a copy of the managed user
                 # data
                 assertEq(h.links_before + 1, h.links_after);
@@ -410,7 +414,6 @@ string sub copy_const() { return CopyImpl::C2; }", "copy-target");
                 assertNeq(h.pre_system_constructor_copy, h.system_constructor_copy);
                 break;
             }
-            assertEq(step, h.points);
             checkFailedCopy(h, sprintf("step %d", step));
             # the copy of the managed user data is released
             assertEq(h.user_data_before, h.user_data_after, sprintf("step %d user data", step));
@@ -434,13 +437,11 @@ string sub copy_const() { return CopyImpl::C2; }", "copy-target");
         int step;
         for (step = 1; step < MaxCopySteps; ++step) {
             hash<auto> h = AncestryProbe::copyFault(target, src, "CopyAbstract", "CopyAbstract", False, step);
-            if (!h.fault) {
-                assertEq(step - 1, h.points);
+            if (copyPublished(h, step)) {
                 assertEq(h.refs_before + 1, h.refs_after);
                 checkCopyBaseRefs(h);
                 break;
             }
-            assertEq(step, h.points);
             checkFailedCopy(h, sprintf("step %d", step));
         }
         assertLt(MaxCopySteps, step);
@@ -451,7 +452,7 @@ string sub copy_const() { return CopyImpl::C2; }", "copy-target");
         *hash<auto> shape = AncestryProbe::copyFault(target, src, "CopyAbstractShape", "CopyAbstractShape", False,
             MaxCopySteps);
         assertFalse(shape.fault);
-        assertEq(shape.points + 3 + 4 + 2, step - 1);
+        assertEq(shape.points + 3 + 4 + 2, step);
         # the copy made last is abstract and has the constants
         target.parse("class CopyConcrete inherits CopyAbstract { a1() {} a2(int i) {} a2(string s) {} a3(string s) {} }
 int sub copy_const() { return CopyAbstract::A1; }
@@ -477,12 +478,10 @@ object sub make_concrete() { return new CopyConcrete(); }", "copy-abstract-targe
         int step;
         for (step = 1; step < MaxCopySteps; ++step) {
             hash<auto> h = AncestryProbe::copyFault(target, src, "CopyCycle", "CopyCycle", False, step);
-            if (!h.fault) {
-                assertEq(step - 1, h.points);
+            if (copyPublished(h, step)) {
                 assertEq(h.refs_before + 1, h.refs_after);
                 break;
             }
-            assertEq(step, h.points);
             checkFailedCopy(h, sprintf("step %d", step));
             # the release of the copy of the static variable leaves the object of the source class as it was
             assertTrue(src.callFunction("cycle_intact"), sprintf("step %d cycle", step));

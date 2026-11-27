@@ -7915,8 +7915,9 @@ void qore_class_copy_fault_point() {
     @param xsink for the exceptions of the import
 
     @return a hash with the keys: \c fault (true if the copy failed at the fault point, false if it has fewer fault
-    points and succeeded), \c points (the number of fault points that the copy reached), \c refs_before and
-    \c refs_after (the reference counts of the source class), \c copies_restored (true if the \c new_copy pointers
+    points and succeeded), \c points (the number of fault points that the copy reached), \c published (true if the
+    copy is in \a target: it succeeded, or failed at its last fault point, after it was published; qore#7840),
+    \c refs_before and \c refs_after (the reference counts of the source class), \c copies_restored (true if the \c new_copy pointers
     of the source class and of the functions of its system constructor and of its methods are those that it had
     before the copy), \c links_before and \c links_after (the number of links of the registry of ancestries),
     \c pgm_refs_before and \c pgm_refs_after (the reference counts of the source Program of the class, -1 if it has
@@ -7925,7 +7926,7 @@ void qore_class_copy_fault_point() {
     \c base_refs_before and \c base_refs_after (lists of the reference counts of the classes of the list of
     ancestors of the source class), \c has_system_constructor (true if the source class has a system constructor),
     \c system_constructor_copy (the address of the copy that the \c new_copy pointer of the function of the source
-    class's system constructor points to after the import, 0 if none), and if the copy succeeded,
+    class's system constructor points to after the import, 0 if none), and if the copy was published,
     \c system_constructor_copy_found (true if that is the function of the system constructor of the copy made);
     nullptr if an exception was raised
 */
@@ -7977,10 +7978,19 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_copy_fault(QoreProgram* target
     if (*xsink) {
         return nullptr;
     }
+    // the copy is in the target if the import failed at its last fault point, after the copy was published (qore#7840)
+    bool published = !fault;
+    if (fault) {
+        published = target->findClass(new_name ? new_name : path, xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+    }
     ClassCopyState after(priv, injected);
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("fault", fault, xsink);
     rv->setKeyValue("points", points, xsink);
+    rv->setKeyValue("published", published, xsink);
     rv->setKeyValue("refs_before", before.refs, xsink);
     rv->setKeyValue("refs_after", after.refs, xsink);
     rv->setKeyValue("copies_restored", after.sameCopies(before), xsink);
@@ -7996,7 +8006,7 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_copy_fault(QoreProgram* target
     // the copy of the system constructor that the source class's function points to, as an integer, to compare
     rv->setKeyValue("system_constructor_copy",
         static_cast<int64>(reinterpret_cast<uintptr_t>(after.system_constructor.second)), xsink);
-    if (!fault) {
+    if (published) {
         // the function of the system constructor of the copy made, which the source class's function points to
         const QoreClass* copy = target->findClass(new_name ? new_name : path, xsink);
         if (*xsink) {
