@@ -11363,6 +11363,11 @@ bool QoreIRToLLVM::fastEntryArgumentNeedsLiveGuard(const BatchCalleeInfo& callee
         // a value that the function makes
         case QoreIROpcode::MakeList:
         case QoreIROpcode::MakeHash:
+        case QoreIROpcode::MakeHashConstKeys:
+        case QoreIROpcode::NewComplexList:
+        case QoreIROpcode::NewComplexHash:
+        case QoreIROpcode::NewHashDecl:
+        case QoreIROpcode::NewHashDeclFromHash:
         // the result of a call, whose return type is checked
         case QoreIROpcode::Call:
         case QoreIROpcode::CallDirect:

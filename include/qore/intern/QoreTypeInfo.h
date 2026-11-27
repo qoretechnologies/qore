@@ -243,15 +243,13 @@ public:
 
         qore_type_t t = n.getType();
         // an object is always checked; so is a list or hash freed under a weak reference, which a type takes as no
-        // value (qore#7760): one comparison for a scalar value, as for the object test alone; a list or a hash is
-        // checked out of line, so that its check costs the scalar path nothing (a list or hash is always a pointer,
-        // given in a register)
+        // value (qore#7760); one comparison for a scalar value, as for the object test alone
         if (mayBeDeadType(t)) {
             if (t == NT_OBJECT) {
                 return false;
             }
-            if (t <= NT_HASH) {
-                return acceptsContainerWithoutFilter(n.getPtr(), t);
+            if (t <= NT_HASH && isDeadValue(n, t)) {
+                return false;
             }
         }
 
@@ -285,11 +283,6 @@ public:
 
     //! Returns true if \a n, whose base type is \a t, is a value that a type takes as no value (see isDeadValue())
     DLLLOCAL static bool isDeadValue(const QoreValue& n, qore_type_t t);
-
-    //! acceptsRuntimeValueWithoutFilter() for \a p, a list (NT_LIST) or a hash (NT_HASH) as given by \a t: false if
-    //! it is freed under a weak reference (see isDeadValue())
-    DLLLOCAL __attribute__((noinline)) bool acceptsContainerWithoutFilter(const AbstractQoreNode* p,
-            qore_type_t t) const;
 
     //! Returns true if this is a typed callable type (code<...> or *code<...>; see QoreComplexCodeTypeInfo)
     /** A flag that the constructor of QoreComplexCodeTypeInfo sets, so that the type comparisons can ask it on every

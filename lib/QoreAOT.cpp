@@ -7263,6 +7263,111 @@ static bool qore_aot_fast_entry_args_need_no_binding(
     return true;
 }
 
+//! Returns true if an argument can be a value that its parameter's type takes as no value (qore#7760)
+/** A deleted object (which any reference can see deleted) for a parameter of a type that can take an object other
+    than a class type, or a list or hash freed under a weak reference for a parameter of a type that can take one,
+    unless the argument is a value that the function makes, the result of a call or the read of a local that is never
+    assigned with := nor from the elements of a container (as QoreIRToLLVM::fastEntryArgumentNeedsLiveGuard()
+    decides for a fast-entry call).  An optimization that removes the call (a fold, a projection, a fused predicate)
+    has no generic call to fall back on, so the call is kept for such an argument, and its parameter checks it.
+*/
+static bool qore_aot_operand_may_be_dead_value(const QoreIRFunction& func, const QoreTypeInfo* param_ti,
+        QoreIRValue op) {
+    if (!QoreTypeInfo::hasType(param_ti)) {
+        // auto keeps the value
+        return false;
+    }
+    const bool object_param = QoreTypeInfo::parseReturns(param_ti, NT_OBJECT) != QTI_NOT_EQUAL
+        && !QoreTypeInfo::getUniqueReturnClass(param_ti) && !QoreTypeInfo::getUniqueReturnClassOrNothing(param_ti);
+    const bool container_param = QoreTypeInfo::parseReturns(param_ti, NT_LIST) != QTI_NOT_EQUAL
+        || QoreTypeInfo::parseReturns(param_ti, NT_HASH) != QTI_NOT_EQUAL;
+    if (!object_param && !container_param) {
+        return false;
+    }
+    const QoreIRValueFacts* facts = func.getValueFacts(op);
+    const QoreTypeInfo* ti = facts ? facts->type_info : nullptr;
+    const bool typed = ti && QoreTypeInfo::hasType(ti);
+    const bool may_be_object = object_param && (!typed || QoreTypeInfo::parseReturns(ti, NT_OBJECT) != QTI_NOT_EQUAL);
+    const bool may_be_container = container_param && (!typed
+        || QoreTypeInfo::parseReturns(ti, NT_LIST) != QTI_NOT_EQUAL
+        || QoreTypeInfo::parseReturns(ti, NT_HASH) != QTI_NOT_EQUAL);
+    if (!may_be_object && !may_be_container) {
+        return false;
+    }
+    // the instruction that makes the value
+    const QoreIRInstruction* def = nullptr;
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (inst->result.isValid() && inst->result.id == op.id) {
+                def = inst.get();
+                break;
+            }
+        }
+        if (def) {
+            break;
+        }
+    }
+    if (!def) {
+        return true;
+    }
+    switch (def->opcode) {
+        case QoreIROpcode::NewObject:
+            // a new object is not deleted, and it is no container
+            return false;
+        // a list or hash that the function makes
+        case QoreIROpcode::MakeList:
+        case QoreIROpcode::MakeHash:
+        case QoreIROpcode::MakeHashConstKeys:
+        case QoreIROpcode::NewComplexList:
+        case QoreIROpcode::NewComplexHash:
+        case QoreIROpcode::NewHashDecl:
+        case QoreIROpcode::NewHashDeclFromHash:
+            return may_be_object;
+        case QoreIROpcode::Call:
+        case QoreIROpcode::CallDirect:
+        case QoreIROpcode::CallIndirect:
+        case QoreIROpcode::CallMethod:
+        case QoreIROpcode::CallMethodDirect:
+        case QoreIROpcode::CallStatic:
+        case QoreIROpcode::CallStaticDirect:
+        case QoreIROpcode::CallClosureDirect:
+            // the return type of a call is checked, but an object can be deleted after it is returned
+            return may_be_object;
+        case QoreIROpcode::LoadLocal:
+        case QoreIROpcode::LoadClosure: {
+            if (may_be_object) {
+                return true;
+            }
+            const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(def)->local;
+            if (!local || local->isWeakAssigned()) {
+                return true;
+            }
+            // a local assigned with := or from the elements of a container in this function
+            for (const auto& block : func.blocks) {
+                for (const auto& inst : block->instructions) {
+                    if ((inst->opcode == QoreIROpcode::StoreLocal || inst->opcode == QoreIROpcode::StoreClosure)
+                            && static_cast<const QoreIRLocalInstruction*>(inst.get())->local == local
+                            && static_cast<const QoreIRLocalInstruction*>(inst.get())->mode
+                                != AssignmentMode::Normal) {
+                        return true;
+                    }
+                    if (inst->opcode == QoreIROpcode::LValuePathAssign) {
+                        const auto* path_inst = static_cast<const QoreIRLValuePathInstruction*>(inst.get());
+                        if (path_inst->mode == AssignmentMode::Weak && !path_inst->path.empty()
+                                && path_inst->path[0].kind == LVPathStepKind::LocalVar
+                                && path_inst->path[0].ref_ptr == local) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+        default:
+            return true;
+    }
+}
+
 static bool qore_aot_fast_entry_operands_need_no_binding(
         const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
         const QoreIRFunction& func, const std::vector<QoreIRValue>& operands,
@@ -7273,14 +7378,28 @@ static bool qore_aot_fast_entry_operands_need_no_binding(
                 expr.getInternalNode())) {
         parsed_arg_start = 0;
     }
+    const UserVariantBase* uvb =
+        variant ? variant->getUserVariantBase() : nullptr;
+    const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
+    // an argument that can be no value for its parameter (qore#7760) needs the call, which checks it
+    if (sig && arg_start >= 0 && nargs >= 0) {
+        unsigned n = std::min(static_cast<unsigned>(nargs), sig->numParams());
+        for (unsigned i = 0; i < n && static_cast<size_t>(arg_start + i) < operands.size(); ++i) {
+            if (i && !(i % 100) && qore_check_cancel(nullptr, "AOT fast-entry operand dead-value analysis")) {
+                return false;
+            }
+            if (sig->lv[i] && qore_aot_operand_may_be_dead_value(func, sig->lv[i]->getTypeInfo(),
+                    operands[arg_start + i])) {
+                return false;
+            }
+        }
+    }
+
     if (qore_aot_fast_entry_args_need_no_binding(
             variant, expr, parsed_arg_start, nargs)) {
         return true;
     }
 
-    const UserVariantBase* uvb =
-        variant ? variant->getUserVariantBase() : nullptr;
-    const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
     if (!sig || arg_start < 0 || nargs < 0 || sig->hasVarargs()
             || static_cast<unsigned>(nargs) != sig->numParams()
             || static_cast<size_t>(arg_start + nargs) > operands.size()) {
@@ -17385,6 +17504,7 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                 info.num_params = num_params;
                 info.param_kinds = std::move(param_kinds);
                 info.param_rejects_nothing = qore_ir_get_fast_entry_param_rejects_nothing(sig);
+                info.param_dead_value_checks = qore_ir_get_fast_entry_param_dead_value_checks(sig);
                 qore_ir_clear_runtime_reference_param_nothing_checks(variant, info);
                 aot_batch_callee_map[variant] = std::move(info);
             }

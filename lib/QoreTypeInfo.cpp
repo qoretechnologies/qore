@@ -6912,22 +6912,6 @@ bool QoreTypeInfo::isDeadValue(const QoreValue& n, qore_type_t t) {
     return qore_value_is_dead(n, t);
 }
 
-bool QoreTypeInfo::acceptsContainerWithoutFilter(const AbstractQoreNode* p, qore_type_t t) const {
-    assert(p && (t == NT_LIST || t == NT_HASH) && p->getType() == t);
-    if (t == NT_LIST
-            ? !qore_list_private::get(*static_cast<const QoreListNode*>(p))->valid
-            : !qore_hash_private::get(*static_cast<const QoreHashNode*>(p))->valid) [[unlikely]] {
-        return false;
-    }
-    for (const QoreAcceptSpec& as : accept_vec) {
-        // a typed callable checks the signature of the callable with the map of its specs (qore#6660)
-        if (!as.map && as.spec.isRuntimeBaseType(t)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 //! checks the target of a weak reference that an lvalue holds for the binding of a reference to it (qore#7433)
 /** The weak reference has the type of its target: the target is checked as the assignment of the reference's type
     checks it, and the lvalue keeps the weak reference.  A destroyed object is its target, as when a weak reference is

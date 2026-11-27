@@ -137,6 +137,11 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             "live-object-param": "object<Obj>",
             "method-summary-member": "RUNTIME-OVERLOAD-ERROR",
             "remap-hash-member": "RUNTIME-OVERLOAD-ERROR",
+            "fold-list": "RUNTIME-OVERLOAD-ERROR",
+            "fold-hash": "RUNTIME-OVERLOAD-ERROR",
+            "projection": "RUNTIME-OVERLOAD-ERROR",
+            "list-predicate": "RUNTIME-OVERLOAD-ERROR",
+            "hash-predicate": "RUNTIME-OVERLOAD-ERROR",
             "self-recursive-optobject": "nothing",
             "self-recursive-optlist": "nothing",
         };

@@ -433,6 +433,58 @@ hashdecl FixedRemap {
     int b;
 }
 
+#! functions whose calls compiled code can replace by their results (a returned parameter, a projected member of a
+#! returned hash, a compared element): the call is kept for an argument that can be no value for its parameter
+list<int> sub return_list_param(list<int> l) { return l; }
+hash<string, int> sub return_hash_param(hash<string, int> h) { return h; }
+hash<auto> sub make_projected(list<int> l, int i) { return {"l": l, "i": i}; }
+*int sub get_list_element(list<int> l, int i) { return l[i]; }
+*int sub get_hash_value(hash<string, int> h) { return h.a; }
+
+#! the calls of the functions above outside of a try block, given a list or hash freed under a weak reference
+string sub fold_list_case() {
+    list<int> w;
+    {
+        list<int> l = (5, 2);
+        w := l;
+    }
+    auto x = return_list_param(w);
+    return desc(x);
+}
+string sub fold_hash_case() {
+    hash<string, int> w;
+    {
+        hash<string, int> h = {"a": 5};
+        w := h;
+    }
+    auto x = return_hash_param(w);
+    return desc(x);
+}
+string sub projection_case() {
+    list<int> w;
+    {
+        list<int> l = (5, 2);
+        w := l;
+    }
+    return sprintf("%d", make_projected(w, 1).i);
+}
+string sub list_predicate_case() {
+    list<int> w;
+    {
+        list<int> l = (5, 2);
+        w := l;
+    }
+    return sprintf("%y", get_list_element(w, 0) == 5);
+}
+string sub hash_predicate_case() {
+    hash<string, int> w;
+    {
+        hash<string, int> h = {"a": 5};
+        w := h;
+    }
+    return sprintf("%y", get_hash_value(w) == 5);
+}
+
 #! a function that compiled code can compute as a remap of the keys of its argument
 hash<FixedRemap> sub remap_hash(hash<string, int> h) { return <FixedRemap>{"a": h.x, "b": h.y}; }
 
@@ -516,6 +568,12 @@ sub compiled_checks(string pfx) {
     printf("%smethod-summary-member=%s\n", pfx, r);
     try { r = desc(remap_hash(o.hm)); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
     printf("%sremap-hash-member=%s\n", pfx, r);
+    foreach hash<auto> c in ({"fold-list": \fold_list_case(), "fold-hash": \fold_hash_case(),
+            "projection": \projection_case(), "list-predicate": \list_predicate_case(),
+            "hash-predicate": \hash_predicate_case()}.pairIterator()) {
+        try { r = c.value(); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+        printf("%s%s=%s\n", pfx, c.key, r);
+    }
     printf("%sself-recursive-optobject=%s\n", pfx, rec_optobject(new Obj(), 2));
     printf("%sself-recursive-optlist=%s\n", pfx, rec_optlist(NOTHING, 1, (1, 2)));
 }
