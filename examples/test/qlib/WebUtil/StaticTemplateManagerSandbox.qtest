@@ -50,6 +50,31 @@ class LooseningTemplateManager inherits StaticTemplateManager {
     }
 }
 
+#! a template manager whose setup code loosens the sandbox manager itself
+class LooseningInPlaceTemplateManager inherits StaticTemplateManager {
+    private {
+        SandboxManager loosen;
+    }
+
+    constructor(SandboxManager sm, bool restricted) : StaticTemplateManager(NOTHING, restricted ? sm : NOTHING) {
+        loosen = sm;
+    }
+
+    setupProgram(Program p) {
+        loosen.setFilesystemDefaultPolicy(True);
+    }
+}
+
+#! a template file manager that tells whether it keeps a template
+class InspectingTemplateFileManager inherits TemplateFileManager {
+    constructor(*SandboxManager sm) : TemplateFileManager(NOTHING, NOTHING, sm) {
+    }
+
+    bool hasTemplateObject(string tname) {
+        return exists th{tname};
+    }
+}
+
 class StaticTemplateManagerSandboxTest inherits QUnit::Test {
     private {
         TmpDir tmp;
@@ -67,6 +92,11 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
         addTestCase("failed templates are not added", \notAddedTest());
         addTestCase("caller parse options only add restrictions", \callerOptionsTest());
         addTestCase("positive rendering", \positiveTest());
+        addTestCase("wall time limit", \wallTimeTest());
+        addTestCase("public add() of a restricted Program", \publicAddTest());
+        addTestCase("setup code cannot loosen the sandbox in place", \setupLoosensTest());
+        addTestCase("file template context", \fileTemplateContextTest());
+        addTestCase("templates that were not compiled are not kept", \purgeTest());
         set_return_value(main());
     }
 
@@ -87,7 +117,108 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(False);
         sm.setNetworkDefaultPolicy(False);
+        sm.setWallTimeLimit(60000);
         return sm;
+    }
+
+    private writeFile(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+        f.close();
+    }
+
+    wallTimeTest() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        assertThrows("TEMPLATE-SANDBOX-ERROR", "wall time limit", sub () { new StaticTemplateManager(NOTHING, sm); });
+        assertThrows("TEMPLATE-SANDBOX-ERROR", "wall time limit", sub () { new TemplateFileManager(NOTHING, NOTHING,
+            sm); });
+        assertThrows("TEMPLATE-SANDBOX-ERROR", "wall time limit", sub () { new TextTemplateBase(NOTHING, sm); });
+        # a limit removed after the manager was accepted refuses the next template
+        SandboxManager limited = getSandbox();
+        StaticTemplateManager stm(NOTHING, limited);
+        stm.add("a.html", "A");
+        limited.setWallTimeLimit(0);
+        assertThrows("TEMPLATE-SANDBOX-ERROR", "wall time limit", \stm.add(), ("b.html", "B"));
+        # the limit ends an endless template
+        sm.setWallTimeLimit(300);
+        stm = new StaticTemplateManager(NOTHING, sm);
+        stm.add("loop.html", "{% while (True) {} %}NEVER");
+        assertThrows("SANDBOX-TIMEOUT", \stm.render(), ("loop.html", {}));
+    }
+
+    publicAddTest() {
+        # the public static add() of a Program with a sandbox manager of its own hides the template source
+        foreach bool restricted in ((False, True)) {
+            Program p(StaticTextTemplateBase::DefaultProgramOptions);
+            p.disableParseOptions(PO_ALLOW_BARE_REFS | PO_ASSUME_LOCAL);
+            if (restricted) {
+                p.setSandboxManager(getSandbox());
+            }
+            try {
+                StaticTextTemplateBase::add(p, "t", "x.html", "<p>{{ 1 + }}</p>");
+                assertTrue(False, "the template must not compile");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEMPLATE-ERROR", ex.err);
+                if (restricted) {
+                    assertNRegex("rv_TEMPLATE_str", ex.desc);
+                    assertRegex("rv_TEMPLATE_str", ex.arg.source);
+                } else {
+                    assertRegex("rv_TEMPLATE_str", ex.desc);
+                }
+            }
+        }
+    }
+
+    setupLoosensTest() {
+        foreach bool restricted in ((False, True)) {
+            SandboxManager sm = getSandbox();
+            LooseningInPlaceTemplateManager stm(sm, restricted);
+            if (restricted) {
+                assertThrows("TEMPLATE-SANDBOX-ERROR", "changed", \stm.add(), ("l.html", "LOOSE-7857"));
+                assertFalse(stm.hasTemplate("l.html"));
+            } else {
+                stm.add("l.html", "LOOSE-7857");
+                assertEq("LOOSE-7857", stm.render("l.html", {}).body);
+            }
+        }
+    }
+
+    fileTemplateContextTest() {
+        string path = tmp.path + DirSep + "ctx.qhtml";
+        writeFile(path, "<p>FILE-CTX-7857</p>");
+        foreach bool restricted in ((False, True)) {
+            TemplateFileManager tfm(NOTHING, NOTHING, restricted ? getSandbox() : NOTHING);
+            hash<auto> ctx = {"obj": new Mutex()};
+            if (restricted) {
+                assertThrows("TEMPLATE-SANDBOX-ERROR", \tfm.render(), ("ctx.qhtml", path, now_us(), ctx));
+                # plain data is rendered
+                assertEq("<p>FILE-CTX-7857</p>", tfm.render("ctx.qhtml", path, now_us(), {"a": 1}).body);
+            } else {
+                assertEq("<p>FILE-CTX-7857</p>", tfm.render("ctx.qhtml", path, now_us(), ctx).body);
+            }
+        }
+    }
+
+    purgeTest() {
+        string path = tmp.path + DirSep + "purge.qhtml";
+        foreach bool restricted in ((False, True)) {
+            InspectingTemplateFileManager tfm(restricted ? getSandbox() : NOTHING);
+            date mtime = now_us();
+            writeFile(path, "<p>{{ 1 + }}</p>");
+            assertThrows("TEMPLATE-ERROR", \tfm.render(), ("purge.qhtml", path, mtime, {}));
+            # a template that was not compiled is not kept
+            assertFalse(tfm.hasTemplateObject("purge.qhtml"));
+            writeFile(path, "<p>PURGE-OK-7857</p>");
+            assertEq("<p>PURGE-OK-7857</p>", tfm.render("purge.qhtml", path, mtime, {}).body);
+            # a compiled template is kept, also when its code raises an exception
+            assertTrue(tfm.hasTemplateObject("purge.qhtml"));
+            writeFile(path, "{% throw \"TEMPLATE-RUNTIME-7857\"; %}");
+            mtime += 1D;
+            assertThrows("TEMPLATE-RUNTIME-7857", \tfm.render(), ("purge.qhtml", path, mtime, {}));
+            assertTrue(tfm.hasTemplateObject("purge.qhtml"));
+        }
     }
 
     #! adds and renders a template without and with a sandbox manager; returns the result or the exception
