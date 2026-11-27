@@ -214,10 +214,18 @@ sub checks(string pfx, any v) {
         x = v;
         printf("%slocal-softlist=%s\n", pfx, desc(x));
     }
+    # a weak assignment of no value to a softlist variable is refused, as the type would convert it to a new empty
+    # list, which the reference would designate (qore#7619)
     {
         softlist x = (0,);
-        x := v;
-        printf("%slocal-softlist-weak-assign=%s\n", pfx, desc(x));
+        string r;
+        try {
+            x := v;
+            r = desc(x);
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+        printf("%slocal-softlist-weak-assign=%s\n", pfx, r);
     }
     {
         softlist<int> x = (0,);
