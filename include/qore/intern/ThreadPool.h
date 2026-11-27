@@ -67,15 +67,20 @@ public:
     //! Creates the task; must be called in the submitting thread, as it captures the thread's sandbox and options
     /** With \a count_module_cleanup, a task that is part of the module cleanup is counted until it is deleted: the
         cleanup waits for it before it deletes the next module (an asynchronous I/O controller task, qore#7027)
+
+        @param cd the task's cancel data, whose reference the task takes over: the second argument of the pool's task
+        cancel callback (ThreadPool::setTaskCancelCallback())
     */
-    DLLLOCAL ThreadTask(ResolvedCallReferenceNode* c, ResolvedCallReferenceNode* cc, bool count_module_cleanup = false)
-            : code(c), cancelCode(cc), count_module_cleanup(count_module_cleanup),
+    DLLLOCAL ThreadTask(ResolvedCallReferenceNode* c, ResolvedCallReferenceNode* cc, bool count_module_cleanup = false,
+            QoreValue cd = QoreValue())
+            : code(c), cancelCode(cc), cancel_data(cd), count_module_cleanup(count_module_cleanup),
             module_cleanup_work(count_module_cleanup && sandbox_context.module_cleanup_delegate) {
     }
 
     DLLLOCAL ~ThreadTask() {
         assert(!code);
         assert(!cancelCode);
+        assert(!cancel_data);
     }
 
     DLLLOCAL void del(ExceptionSink* xsink) {
@@ -84,6 +89,8 @@ public:
         code->deref(xsink);
         if (cancelCode)
             cancelCode->deref(xsink);
+        cancel_data.discard(xsink);
+        cancel_data = QoreValue();
 #ifdef DEBUG
         code = nullptr;
         cancelCode = nullptr;
@@ -138,7 +145,7 @@ public:
     /** Both run with the context of the task's submission (its sandbox scope, run-time parse options and caller
         Program), as the task's own code would have.  The pool's callback gets the task's callable as its only
         argument and runs with a sink of its own, so that it runs also when the task's own callback raises an
-        exception; its exceptions are then added to \a xsink.
+        exception; its exceptions are then added to \a xsink.  Its second argument is the task's cancel data.
 
         @param pool_cb the pool's callback for every canceled task (ThreadPool::setTaskCancelCallback()), or nullptr
         @param xsink the sink for the exceptions of both callbacks
@@ -160,6 +167,7 @@ public:
                 // the argument list is released in the submitter's context, before the scopes above end
                 ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &pool_xsink);
                 args->push(code->refRefSelf(), &pool_xsink);
+                args->push(cancel_data.refSelf(), &pool_xsink);
                 pool_cb->invoke(*args, &pool_xsink).discard(&pool_xsink);
             }
             xsink->assimilate(pool_xsink);
@@ -169,6 +177,8 @@ public:
 protected:
     ResolvedCallReferenceNode* code;
     ResolvedCallReferenceNode* cancelCode;
+    //! The data that the pool's task cancel callback gets with the task, if it cancels the task
+    QoreValue cancel_data;
     //! The sandbox of the submitting thread, and whether the task is part of the module cleanup
     const QoreSandboxContext sandbox_context;
     //! The run-time parse options of the submitting code (qore#6208)
@@ -378,9 +388,14 @@ protected:
     /** @param xsink for the exceptions of the release of the callback; nullptr to report them
     */
     DLLLOCAL void waitStopped(SafeLocker& sl, ExceptionSink* xsink) {
-        // a cancel callback that stops the pool, in the manager thread, does not wait for that thread
+        // only a pool with a task cancel callback is waited for, so that the callback is released in this thread (see
+        // FinishState); a pool without one keeps the behavior of a pool without the callback: the stop returns when
+        // the pool has stopped, and the cancel callbacks of its tasks run in its own thread afterwards.  The callback
+        // cannot be set once the pool is stopping, so the decision holds until the pool has stopped
         std::shared_ptr<FinishState> fs;
-        if (current_manager != this) {
+        // the manager thread of another pool that waits for this one (a cancel callback of that pool stops this one)
+        const ThreadPool* waiting_manager = nullptr;
+        if (task_cancel_cb && current_manager != this && registerManagerWait(waiting_manager)) {
             fs = finish_state;
             // registered before the pool can stop, so that the manager hands the callback over to this thread
             std::lock_guard<std::mutex> lg(fs->mx);
@@ -403,6 +418,10 @@ protected:
             cb = fs->cb;
             fs->cb = nullptr;
         }
+        if (waiting_manager) {
+            std::lock_guard<std::mutex> lg(wait_graph_mx);
+            waiting_manager->manager_waits_for = nullptr;
+        }
         if (cb) {
             if (xsink) {
                 cb->deref(xsink);
@@ -414,6 +433,39 @@ protected:
         }
         sl.lock();
     }
+
+    //! Decides if the calling thread can wait for this pool, and records the wait of a manager thread
+    /** A manager thread (a cancel callback of another pool) does not wait for this pool if this pool's manager thread
+        waits for the caller's pool, directly or through the manager threads of other pools (cancel callbacks of pools
+        that stop each other): the wait would never end.  The check and the record are atomic, so that two manager
+        threads that stop each other's pools cannot both wait.
+
+        @param waiting_manager set to the caller's pool if the caller is a manager thread that waits
+        @return true if the caller waits
+    */
+    DLLLOCAL bool registerManagerWait(const ThreadPool*& waiting_manager) const {
+        const ThreadPool* caller = current_manager;
+        if (!caller) {
+            return true;
+        }
+        std::lock_guard<std::mutex> lg(wait_graph_mx);
+        // every pool in the chain is kept by the thread that waits for it
+        for (const ThreadPool* p = manager_waits_for; p; p = p->manager_waits_for) {
+            if (p == caller) {
+                return false;
+            }
+        }
+        caller->manager_waits_for = this;
+        waiting_manager = caller;
+        return true;
+    }
+
+    //! The pool that this pool's manager thread waits for in a cancel callback (waitStopped()), or nullptr; guarded by
+    //! \a wait_graph_mx
+    mutable const ThreadPool* manager_waits_for = nullptr;
+
+    //! Guards \a manager_waits_for of every pool
+    DLLLOCAL static std::mutex wait_graph_mx;
 
     int max,        // maximum number of threads in pool (if <= 0 then unlimited)
         minidle,     // minimum number of idle threads
@@ -688,7 +740,7 @@ public:
         @param caller_pgm_id the ID of the Program of the calling code, which must be the one that created the pool
         @param xsink for the exception raised and for the release of the callback that was replaced
 
-        @return 0 for OK, -1 if the caller is not the Program that created the pool or if the pool has stopped (an
+        @return 0 for OK, -1 if the caller is not the Program that created the pool or if the pool is stopping (an
         exception is raised)
     */
     DLLLOCAL int setTaskCancelCallback(ResolvedCallReferenceNode* cb, qore_program_id_t caller_pgm_id,
@@ -706,9 +758,9 @@ public:
         ResolvedCallReferenceNode* old;
         {
             AutoLocker al(m);
-            if (stopped) {
+            if (stopped || stopflag || shutdown) {
                 xsink->raiseException("THREADPOOL-ERROR", "ThreadPool::setTaskCancelCallback() cannot be called "
-                    "after the ThreadPool has stopped");
+                    "once the ThreadPool is stopping or has stopped");
                 return -1;
             }
             old = task_cancel_cb;
@@ -820,11 +872,11 @@ public:
         return 0;
     }
 
-    //! Submits a task; see ThreadTask::ThreadTask() for \a count_module_cleanup
+    //! Submits a task; see ThreadTask::ThreadTask() for \a count_module_cleanup and \a cd
     DLLLOCAL int submit(ResolvedCallReferenceNode* c, ResolvedCallReferenceNode* cc, ExceptionSink* xsink,
-            bool count_module_cleanup = false) {
+            bool count_module_cleanup = false, QoreValue cd = QoreValue()) {
         // optimistically create the task object outside the lock
-        ThreadTaskHolder task(new ThreadTask(c, cc, count_module_cleanup), xsink);
+        ThreadTaskHolder task(new ThreadTask(c, cc, count_module_cleanup, cd), xsink);
 
         // true if slots of a composition were taken and released again with the lock held
         bool released = false;

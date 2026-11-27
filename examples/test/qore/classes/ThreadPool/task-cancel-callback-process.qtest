@@ -1,7 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes of its own binary, whose output and exit it reads
-# test-platform: macos - thread pool workers and manager threads, the report of their unhandled exceptions and the end of the process
+# test-platform: macos - thread pool threads, unhandled exception reports and the end of the process
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -55,7 +55,7 @@ Queue q();
 Counter go(1);
 ThreadPool tp(1);
 # the pool's callback raises an exception for task 2, after the call was recorded
-tp.setTaskCancelCallback(sub (code task) {
+tp.setTaskCancelCallback(sub (code task, auto cancel_data) {
     int n = task();
     q.push(\"pool \" + n);
     if (n == 2) {
@@ -106,7 +106,7 @@ our ThreadPool tp = new ThreadPool(1);
 # the callback is the only holder of its object
 nothing sub set_callback(string id) {
     Rel r(id);
-    tp.setTaskCancelCallback(sub (code task) { r.canceled(task); });
+    tp.setTaskCancelCallback(sub (code task, auto cancel_data) { r.canceled(task); });
 }
 switch (ARGV[0]) {
     case \"global\":
@@ -147,7 +147,7 @@ switch (ARGV[0]) {
             # the callback refers to its own pool; the pool is stopped, which releases the callback
             ThreadPool p = tp;
             Rel r(\"1\");
-            tp.setTaskCancelCallback(sub (code task) { r.canceled(task); p.toString(); });
+            tp.setTaskCancelCallback(sub (code task, auto cancel_data) { r.canceled(task); p.toString(); });
         }
         tp.stop();
         break;

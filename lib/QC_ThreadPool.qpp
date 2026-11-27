@@ -140,6 +140,7 @@ static void tp_start_thread(ExceptionSink* xsink, ThreadPool* tp) {
 }
 
 thread_local const ThreadPool* ThreadPool::current_manager = nullptr;
+std::mutex ThreadPool::wait_graph_mx;
 
 ThreadPool::ThreadPool(ExceptionSink* xsink, int n_max, int n_minidle, int n_maxidle, int n_release_ms,
         QoreSandboxManager* n_sbx, qore_program_id_t n_owner_pgm_id) :
@@ -376,6 +377,9 @@ void ThreadPool::worker(ExceptionSink* xsink) {
         i->cancel(*pool_cancel_cb, &cancel_xsink);
         i->del(&cancel_xsink);
         cancel_xsink.handleExceptions();
+        // a cancellation request aimed at this thread (cancel_thread()) while it ran the callbacks of this task ends
+        // them only, as a worker's ends with its task: it does not carry over to the next task's callbacks
+        end_thread_cancellation();
         qore_counter_ops(thread_counter).dec();
     }
 
@@ -438,6 +442,44 @@ void ThreadPool::worker(ExceptionSink* xsink) {
     @ref call_reference "call reference" for the task is executed; see @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()"
     for more information; the owner of the pool can also set a callback for every canceled task with
     @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()".
+
+    @anchor threadpool_stop_waits
+    @par Stopping a Pool
+    @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()" and the destructor return when the pool has stopped
+    (its workers have ended), and @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()" when its queued
+    tasks have run and it has stopped; the pool's own thread then runs the cancel callbacks of the tasks that were
+    still queued, which can be after the stop has returned.  A pool with a task cancel callback
+    (@ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()") is waited for
+    longer: its stops return only when its own thread has run the cancel callbacks of every canceled task, and the
+    callback is released by the thread that waits, so that the release, which can run destructors of the objects
+    that it holds, runs while the callback's @ref Qore::Program "Program" runs.  Do not stop or delete a pool that has
+    a task cancel callback while holding a lock that its cancel callbacks, or the destructors that the release of its
+    canceled tasks' callables runs, take: the stop would wait for them, and they for the lock.  Called from the pool's
+    own threads, the stops of such a pool do not wait for themselves:
+    - in a task of the pool (a worker, also a detached one),
+      @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()" and
+      @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()" raise \c THREADPOOL-ERROR (with or without a
+      task cancel callback), and the destructor (@ref delete "delete", or the release of the last reference to the
+      pool, also by the release of the task's data) returns at once: the pool's own thread stops the pool, runs the
+      cancellations and releases the callback, which the end of the process waits for
+    - in the pool's own thread (a cancel callback given to
+      @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()", the pool's task cancel callback, or the
+      destructors that the release of a canceled task's callables runs), the pool has stopped:
+      @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()",
+      @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()" and the destructor return at once, and the
+      cancellations go on after the callback has returned
+    - in the own thread of another pool (a cancel callback of that pool) whose own thread this pool's own thread
+      waits for, directly or through other pools (pools with task cancel callbacks whose cancel callbacks stop each
+      other), the stop returns at once instead of waiting for this pool forever, and this pool's own thread then
+      releases its callback
+
+    Stopping another pool from a cancel callback waits for it as from any other thread, and a cancel callback that
+    never returns keeps a thread that waits for its pool waiting forever, as when joining a thread.  The wait is not a
+    cancellation point: a request of @ref Qore::cancel_thread() "cancel_thread()" for the waiting thread takes effect
+    at its next cancellation check point after the stop has returned, so the cancellations and the release of the
+    callback are not interrupted.  A request for the pool's own thread, while it runs a cancel callback, ends that
+    callback only (see @ref Qore::cancel_thread() "cancel_thread()"); it is reported as an exception of the callback,
+    and the cancellations of the other tasks run.
 
     @par Example:
     @code{.py}
@@ -533,15 +575,15 @@ ThreadPool::constructor(int max_threads = 0, int min_idle_threads = 0, int max_i
 delete tp;
     @endcode
 
-    The destructor returns when the cancel callbacks of the canceled tasks have run and the pool's callback for
-    canceled tasks has been released (see
-    @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"), except in a
-    cancel callback of the pool, where it returns at once.
+    The destructor of a pool with a task cancel callback
+    (@ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()") returns when the
+    cancel callbacks of the canceled tasks have run and the callback has been released, except in the pool's own
+    threads; see @ref threadpool_stop_waits.
 
     @note when a task of the pool releases the last reference to the pool (also through the data of the task, such as
     a closure that holds the pool, or a thread-local variable), the pool is stopped by its manager thread: the
-    destructor returns without waiting for the workers, including the one running the task, and the cancellations,
-    which the end of the process waits for
+    destructor returns without waiting for the workers, including the one running the task, and for the
+    cancellations, which the end of the process waits for
  */
 ThreadPool::destructor() {
     if (tp->isOwnWorker()) {
@@ -564,10 +606,10 @@ tp.stop();
     This method stops the ThreadPool and waits for all worker threads to terminate; after this
     method has been executed once no more tasks can be submitted to the ThreadPool.
 
-    Queued tasks not yet processed by a worker thread are canceled: the method returns when their cancel callbacks
-    (see @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()" and
-    @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()") have run, except
-    when it is called in a cancel callback of the pool, where it returns at once.
+    Queued tasks not yet processed by a worker thread are canceled: their cancel callbacks run in the pool's own thread
+    after the pool has stopped, after this method has returned, except for a pool with a task cancel callback
+    (@ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"), for which the
+    method returns when they have run; see @ref threadpool_stop_waits.
 
     @throw THREADPOOL-ERROR called from a task of the same pool: stopping the pool waits for all of its workers,
     including the one that runs the calling task, so it would never return; a task can stop its pool from another
@@ -595,9 +637,9 @@ tp.stopWait();
     @endcode
 
     This method does not return until the ThreadPool has been stopped and all worker threads have also been stopped,
-    and the pool has released its callback for canceled tasks
-    (@ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"); called in a
-    cancel callback of the pool, it returns at once.
+    and, for a pool with a task cancel callback, the pool has released the callback
+    (@ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"; see
+    @ref threadpool_stop_waits).
     After this method has been executed once no more tasks can be submitted to the ThreadPool.
 
     @throw THREADPOOL-ERROR called from a task of the same pool: stopping the pool waits for all of its workers,
@@ -630,8 +672,12 @@ tp.submit(task: sub () { call_function(arg); });
     @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()", whose callback is
     called after this one); an exception that it raises is reported as an unhandled exception of the pool's thread
     (on standard error) before the next task is canceled, and the cancel callbacks of the other tasks still run;
-    @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()" and the destructor return when the cancel callbacks
-    have run
+    for a pool with a task cancel callback, @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()" and the
+    destructor return when the cancel callbacks have run (see @ref threadpool_stop_waits)
+    @param cancel_data an optional value that the pool gives its task cancel callback with the task if it cancels the
+    task (the callback's second argument; see
+    @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"), for example the
+    owner's record of the task; the pool holds it until the task has run or been canceled (since %Qore 3.0)
 
     @throw THREAD-CREATION-FAILURE the pool was created by a Program with a sandbox, the pool has no worker, and the
     thread limit of the sandbox is reached (see @ref sandbox_resources)
@@ -640,7 +686,7 @@ tp.submit(task: sub () { call_function(arg); });
     (@ref Qore::PO_NO_THREAD_CLASSES "PO_NO_THREAD_CLASSES"), also through other code (see
     @ref sandbox_thread_callables; since %Qore 3.0)
  */
-ThreadPool::submit(code task, *code cancel_callback) [flags=NAMED_ARGS] {
+ThreadPool::submit(code task, *code cancel_callback, auto cancel_data) [flags=NAMED_ARGS] {
     // the tasks run on the pool's threads: code that may not control threads cannot have its code run there, also
     // through a pool that its host lends it or module code that it gives the code to (qore#7056)
     if (qore_check_thread_callable(task, QDOM_THREAD_CLASS, "ThreadPool::submit()", xsink)
@@ -648,14 +694,15 @@ ThreadPool::submit(code task, *code cancel_callback) [flags=NAMED_ARGS] {
                 xsink)) {
         return QoreValue();
     }
-    tp->submit(task->refRefSelf(), cancel_callback ? cancel_callback->refRefSelf() : 0, xsink);
+    tp->submit(task->refRefSelf(), cancel_callback ? cancel_callback->refRefSelf() : 0, xsink, false,
+        cancel_data.refSelf());
 }
 
 //! sets a callback that the pool calls for every task that it cancels, replacing any callback set before
 /** @par Example:
     @code{.py}
 Counter queued();
-tp.setTaskCancelCallback(sub (code task) { queued.dec(); });
+tp.setTaskCancelCallback(sub (code task, auto data) { queued.dec(); });
 queued.inc();
 tp.submit(sub () { queued.dec(); doWork(); });
     @endcode
@@ -669,14 +716,15 @@ tp.submit(sub () { queued.dec(); doWork(); });
 
     The callback is called:
     - exactly once for each canceled task, with the task's callable (the \a task argument of
-      @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()") as its only argument; never for a task that a
-      worker took, whether or not it ran to its end
+      @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()") and its \a cancel_data (@ref nothing if none
+      was given) as its arguments; never for a task that a worker took, whether or not it ran to its end
     - serially, in order of submission, in the pool's own thread after the pool has stopped;
       @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()",
-      @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()" and the destructor return only when the
-      pool's thread has called the cancel callbacks of every canceled task and released this callback, except when
-      they are called in a cancel callback of the pool (in the pool's own thread), or when a task of the pool
-      releases the last reference to the pool, whose destructor then returns at once
+      @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()" and the destructor of a pool with this
+      callback return only when the pool's thread has called the cancel callbacks of every canceled task and the
+      callback has been released, except in the pool's own threads (see @ref threadpool_stop_waits): do not stop or
+      delete the pool while holding a lock that its cancel callbacks, or the destructors that the release of its
+      canceled tasks' callables runs, take
     - after the task's own \a cancel_callback given to
       @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()", if any, also when that callback raises an
       exception
@@ -702,9 +750,9 @@ tp.submit(sub () { queued.dec(); doWork(); });
     lent to cannot replace the owner's callback, nor get the callables of the tasks of other submitters.
 
     @param cancel_callback the @ref closure "closure" or @ref call_reference "call reference" to call for each
-    canceled task, taking the task's callable as its only argument; @ref nothing clears the callback that is set
+    canceled task, taking the task's callable and its \a cancel_data; @ref nothing clears the callback that is set
 
-    @throw THREADPOOL-ERROR the pool has stopped
+    @throw THREADPOOL-ERROR the pool is stopping or has stopped
     @throw PERMISSION-DENIED the calling code is not code of the @ref Qore::Program "Program" that created the pool;
     or \a cancel_callback was authored by code that may not use the thread classes
     (@ref Qore::PO_NO_THREAD_CLASSES "PO_NO_THREAD_CLASSES"), also through other code (see

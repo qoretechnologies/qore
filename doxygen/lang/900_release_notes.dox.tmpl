@@ -2195,8 +2195,8 @@
     counts against the pool's limit; the HTTP server does so for the thread of a persistent HTTP/1.x connection.
 
     @par ThreadPool Callback for Canceled Tasks
-    The owner of a pool can set one callback, which the pool calls with each task that it cancels, in the context of
-    the task's submission, with
+    The Program that created a pool can set one callback, which the pool calls with each task that it cancels and
+    the task's cancel data, in the context of the task's submission, with
     @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()".
 
     @par Binary Modules Report the Errors of Their Program Data
