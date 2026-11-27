@@ -117,9 +117,11 @@ int QoreClassList::add(QoreClass* oc) {
         return 1;
     }
 
-    // the entry takes over the reference to the values that the class (or the copy) holds
-    cl_rec_t& rec = hm[oc->getName()] = cl_rec_t(oc, false,
-        qore_class_private::get(*oc)->takeWrapperVarRef(*oc));
+    // the entry is inserted first, which can throw std::bad_alloc, and then takes over the reference to the values that
+    // the class (or the copy) holds, so that a failed insertion leaves the class with it (qore#7840)
+    QORE_CLASS_COPY_FAULT_POINT();
+    cl_rec_t& rec = hm.insert(hm_qc_t::value_type(oc->getName(), cl_rec_t(oc, false, false))).first->second;
+    rec.vars = qore_class_private::get(*oc)->takeWrapperVarRef(*oc);
     releaseAdded(rec);
     return 0;
 }
