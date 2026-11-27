@@ -3276,11 +3276,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @ref nothing to remove it; if it returns @ref True, the call does not wait; an exception that it raises is
         ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetListenerStopWaitHook(*code<*bool(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the listener stop wait hook of HTTP servers");
+        SandboxManager::checkProcessWideRegistrationOf("set the listener stop wait hook of HTTP servers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the listener stop wait hook of HTTP servers from a context with "
@@ -4604,12 +4606,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         server stops, so a stopped server's logger is not kept by the controller and the controller's logger is that
         of a server still running, or the one it had before the servers set theirs.
 
-        A server that code that is sandboxed or acts for sandboxed code creates does not set its logger there: the
+        A server that code that is restricted or acts for restricted code creates does not set its logger there, nor
+        a server that code that a sandbox governs creates with a logger that records the provenance of a sandbox: the
         controller's logger is process-wide (see @ref sandbox_process_wide_registries), and the server logs its own
-        messages through its own logger anyway.
+        messages through its own logger anyway (qore#7745).
     */
     private:internal setControllerLogger() {
-        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
             return;
         }
         AutoLock al(controller_logger_lck);
@@ -4649,10 +4652,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     controller_loggers[i + 1].prev = info.prev;
                 }
             } else if (Qore::AsyncIoController::getLogger() == info.logger
-                && SandboxManager::isProcessWideRegistrationAllowed()) {
+                && SandboxManager::isProcessWideRegistrationAllowedFor(info.prev)) {
                 # this server's logger is replaced only if nothing else has replaced it on the controller since; a
-                # stop by code that is sandboxed or acts for sandboxed code cannot change the process-wide logger, so
-                # the controller keeps it until another server sets or restores its own
+                # stop by code that may not register the previous logger (qore#7745) cannot change the process-wide
+                # logger, so the controller keeps it until another server sets or restores its own
                 Qore::AsyncIoController::setLogger(info.prev);
             }
             splice controller_loggers, i, 1;
@@ -9299,11 +9302,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         @param hook the hook, called with the listener in the thread of the stop, or @ref nothing to remove it
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetStoppingHook(*code<nothing(HttpListener)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the stopping hook of HTTP listeners");
+        SandboxManager::checkProcessWideRegistrationOf("set the stopping hook of HTTP listeners", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stopping hook of HTTP listeners from a context with restricted "
@@ -9320,11 +9325,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         @param hook the hook, called with the listener in the thread of the request, or @ref nothing to remove it
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetRequestHook(*code<nothing(HttpListener)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the request hook of HTTP listeners");
+        SandboxManager::checkProcessWideRegistrationOf("set the request hook of HTTP listeners", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the request hook of HTTP listeners from a context with restricted "
@@ -9349,11 +9356,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         @param hook the hook, or @ref nothing to remove it
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetStopPhaseHook(*code<nothing(HttpListener, string)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the stop phase hook of HTTP listeners");
+        SandboxManager::checkProcessWideRegistrationOf("set the stop phase hook of HTTP listeners", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop phase hook of HTTP listeners from a context with "

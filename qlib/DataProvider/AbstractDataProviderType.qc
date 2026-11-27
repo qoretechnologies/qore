@@ -1414,7 +1414,10 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.12
     */
     checkChange(string what) {
-        if (shared_object && !SandboxManager::isProcessWideRegistrationAllowed()) {
+        # the registry's own changes of a type that a registration of code that a trusted (governed) sandbox governs
+        # passed with it, while the registration runs (see DataProviderSandboxState::runRegistration(); qore#7745)
+        if (shared_object && !SandboxManager::isProcessWideRegistrationAllowed()
+                && !DataProviderSandboxState::inCheckedRegistration()) {
             SandboxManager::checkProcessWideRegistration(sprintf("change the %s of data type %y, which is shared "
                 "by every Program of the process", what, getName()));
         }

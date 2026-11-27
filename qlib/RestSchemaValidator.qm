@@ -1958,10 +1958,11 @@ public namespace RestSchemaValidator {
             @since RestSchemaValidator 2.5
         */
         replaceType(AbstractDataProviderType t) {
-            # a schema that may be shared by every Program cannot be changed by sandboxed code (qore#6843)
-            if (shared_object && !SandboxManager::isProcessWideRegistrationAllowed()) {
-                SandboxManager::checkProcessWideRegistration("replace a data type of a REST schema that is shared by "
-                    "every Program of the process");
+            # a schema that may be shared by every Program cannot be changed by restricted code, nor take a type that
+            # records a sandbox (qore#6843, qore#7745)
+            if (shared_object && !SandboxManager::isProcessWideRegistrationAllowedFor(t)) {
+                SandboxManager::checkProcessWideRegistrationOf("replace a data type of a REST schema that is shared "
+                    "by every Program of the process", t);
             }
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
             if (schema && !schema.isTypeBuildActive()) {

@@ -2128,12 +2128,15 @@ public class RagProviderRegistry {
     /** @param factory the new embedder factory
 
         @throw RAG-CONFIG-ERROR a factory for the same backend is already registered
-        @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
-            registry, which is process-wide (see @ref sandbox_process_wide_registries)
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+            registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
+            registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
+            in Qore::SandboxManager::callDetached())
     */
     static registerEmbedderFactory(AbstractEmbedderFactory factory) {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("change the RAG provider factory registry");
+        # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
+        # registers only values that record no sandbox (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         string type = factory.getType();
@@ -2146,12 +2149,15 @@ public class RagProviderRegistry {
     }
 
     #! Registers a reranker factory
-    /** @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
-            registry, which is process-wide (see @ref sandbox_process_wide_registries)
+    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+            registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
+            registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
+            in Qore::SandboxManager::callDetached())
     */
     static registerRerankerFactory(AbstractRerankerFactory factory) {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("change the RAG provider factory registry");
+        # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
+        # registers only values that record no sandbox (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         string type = factory.getType();
@@ -2164,12 +2170,15 @@ public class RagProviderRegistry {
     }
 
     #! Registers a vector-store factory
-    /** @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
-            registry, which is process-wide (see @ref sandbox_process_wide_registries)
+    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+            registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
+            registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
+            in Qore::SandboxManager::callDetached())
     */
     static registerVectorStoreFactory(AbstractVectorStoreFactory factory) {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("change the RAG provider factory registry");
+        # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
+        # registers only values that record no sandbox (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         string type = factory.getType();
@@ -2185,12 +2194,15 @@ public class RagProviderRegistry {
     /** @param factory the new chunker factory
 
         @throw RAG-CONFIG-ERROR a factory for the same strategy is already registered
-        @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
-            registry, which is process-wide (see @ref sandbox_process_wide_registries)
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+            registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
+            registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
+            in Qore::SandboxManager::callDetached())
     */
     static registerChunkerFactory(AbstractChunkerFactory factory) {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("change the RAG provider factory registry");
+        # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
+        # registers only values that record no sandbox (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         string type = factory.getStrategy();
@@ -2203,48 +2215,48 @@ public class RagProviderRegistry {
     }
 
     #! Removes an embedder factory (intended for tests)
-    /** @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
+    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries)
     */
     static deregisterEmbedderFactory(string type) {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("change the RAG provider factory registry");
+        # the registry is process-wide: restricted code cannot change it (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", NOTHING);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         remove embedder_cache{type};
     }
 
     #! Removes a reranker factory (intended for tests)
-    /** @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
+    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries)
     */
     static deregisterRerankerFactory(string type) {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("change the RAG provider factory registry");
+        # the registry is process-wide: restricted code cannot change it (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", NOTHING);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         remove reranker_cache{type};
     }
 
     #! Removes a vector-store factory (intended for tests)
-    /** @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
+    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries)
     */
     static deregisterVectorStoreFactory(string type) {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("change the RAG provider factory registry");
+        # the registry is process-wide: restricted code cannot change it (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", NOTHING);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         remove vector_store_cache{type};
     }
 
     #! Removes a chunker factory (intended for tests)
-    /** @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
+    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries)
     */
     static deregisterChunkerFactory(string type) {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("change the RAG provider factory registry");
+        # the registry is process-wide: restricted code cannot change it (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", NOTHING);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         remove chunker_cache{type};

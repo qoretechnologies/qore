@@ -198,7 +198,7 @@ public class YamlTagHandlerRegistry {
     */
     register(AbstractYamlTagHandler handler) {
         string prefix = handler.getTagPrefix();
-        checkChange(prefix);
+        checkChange(prefix, NOTHING, handler);
         if (exists handlers{prefix}) {
             throw "YAML-TAG-ERROR", sprintf("handler for tag prefix '%s' already registered", prefix);
         }
@@ -218,16 +218,26 @@ public class YamlTagHandlerRegistry {
         remove handlers{tag_prefix};
     }
 
-    #! Refuses a change of the process-wide registry to sandboxed code
-    /** A handler that one sandboxed tenant registered in the process-wide registry would parse the tags of every
-        caller's documents; one that it removed would be removed for every caller (qore#6747).
+    #! Refuses a change of the process-wide registry to restricted code, and a handler that records the provenance
+    #! of a sandbox to code that a sandbox governs
+    /** A handler that one restricted tenant registered in the process-wide registry would parse the tags of every
+        caller's documents; one that it removed would be removed for every caller (qore#6747).  Code that a trusted
+        (governed) sandbox governs registers only a handler that records no sandbox provenance and runs no code of a
+        sandboxed Program, which it creates in Qore::SandboxManager::callDetached(), as the sandbox's interrupts and
+        limits would otherwise reach every caller (qore#7745); fails closed.
 
-        @throw YAML-TAG-REGISTRATION-DENIED the calling code is sandboxed
+        @param tag_prefix the tag prefix, for the error
+        @param removal @ref True if the handler is removed
+        @param handler the handler registered, or @ref nothing for a removal
+
+        @throw YAML-TAG-REGISTRATION-DENIED the change is refused
     */
-    private:internal checkChange(string tag_prefix, *bool removal) {
-        if (shared && SandboxManager::isSandboxed()) {
-            throw "YAML-TAG-REGISTRATION-DENIED", sprintf("sandboxed code cannot %s the handler of tag prefix %y in "
-                "the process-wide YAML tag handler registry", removal ? "remove" : "register", tag_prefix);
+    private:internal checkChange(string tag_prefix, *bool removal, *AbstractYamlTagHandler handler) {
+        if (shared && !SandboxManager::isProcessWideRegistrationAllowedFor(handler)) {
+            throw "YAML-TAG-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
+                "cannot %s the handler of tag prefix %y in the process-wide YAML tag handler registry, nor code that a "
+                "sandbox governs one that records the provenance of a sandbox or runs the code of a sandboxed Program",
+                removal ? "remove" : "register", tag_prefix);
         }
     }
 

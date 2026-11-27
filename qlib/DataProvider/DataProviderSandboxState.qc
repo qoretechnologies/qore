@@ -57,32 +57,41 @@ class DataProviderSandboxState {
         static Mutex lck();
     }
 
-    #! Refuses a registration in the process-wide catalog to sandboxed code
-    /** An app or factory name registered by sandboxed code would be taken from the module that owns it: that
-        module's later registration would fail, denying its apps to everyone, or a sandboxed caller could decide the
+    #! Refuses a registration of a value in the process-wide catalog to restricted code, and to code that a sandbox
+    #! governs if the value records the provenance of a sandbox (qore#7745)
+    /** An app or factory name registered by restricted code would be taken from the module that owns it: that
+        module's later registration would fail, denying its apps to everyone, or a restricted caller could decide the
         declarations of a name that it does not own; an action it registered would be decided by the declarations of
-        an app it does not own, and a file API it registered would be attached to such an app.  Sandboxed code
-        (Qore::SandboxManager::isSandboxed(), also through a policy barrier or a system-policy capability) therefore
-        registers nothing in the process-wide catalog: no app, pending app, action, pending or lazy action
-        registration, file API, factory or type; modules register them in their initialization, which no sandbox
-        governs.  A deferred initialization that trusted code registered (registerPendingApp(),
-        registerLazyAppActions(), ...) may still register when it runs on a sandboxed reader's thread.
+        an app it does not own, and a file API it registered would be attached to such an app.  Code that is
+        restricted or acts for restricted code (Qore::SandboxManager::isRestricted(), also through a policy barrier
+        or a system-policy capability) therefore registers nothing in the process-wide catalog: no app, pending app,
+        action, pending or lazy action registration, file API, factory or type; modules register them in their
+        initialization, which no sandbox governs.  It cannot remove them either: a dynamic app, a file API or a
+        discovery inventory provider that it removed would be removed for every caller.
 
-        It cannot remove them either: a dynamic app, a file API or a discovery inventory provider that it removed
-        would be removed for every caller.
+        Code that a trusted (governed) sandbox governs (one that allows uncontrolled APIs) registers only values that
+        record no sandbox provenance and run no code of a sandboxed %Program
+        (Qore::SandboxManager::isProcessWideRegistrationAllowedFor()), which it creates in
+        Qore::SandboxManager::callDetached(): the catalog runs or uses them for every caller, which the sandbox's
+        interrupts and limits would otherwise reach.  A removal passes no value.  The check fails closed: a
+        registration is refused if the governing sandbox cannot be resolved.  A deferred initialization that trusted
+        code registered (registerPendingApp(), registerLazyAppActions(), ...) may still register when it runs on a
+        sandboxed reader's thread.
 
         @param what the kind of registration, for the error
         @param name the name registered or removed
+        @param value the value registered (the factory, type, app, action, callback, ...); @ref nothing for a removal
         @param removal @ref True if the registration is removed
 
-        @throw DATA-PROVIDER-REGISTRATION-DENIED sandboxed code registers or removes a registration
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the registration is refused
     */
-    static checkRegistration(string what, string name, *bool removal) {
-        # a deferred initialization that trusted code registered runs also on a sandboxed reader's thread
-        # also code that a sandbox governs through a policy barrier (qore#6744)
-        if (!SandboxManager::isProcessWideRegistrationAllowed() && !Priv::_trusted_deferred_init) {
-            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("sandboxed code cannot %s %s %y in the "
-                "process-wide data provider catalog", removal ? "remove" : "register", what, name);
+    static checkRegistrationOf(string what, string name, auto value, *bool removal) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value) && !Priv::_trusted_deferred_init
+                && !DataProviderSandboxState::inCheckedRegistration()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
+                "cannot %s %s %y in the process-wide data provider catalog, nor code that a sandbox governs a value "
+                "that records the provenance of a sandbox or runs the code of a sandboxed Program",
+                removal ? "remove" : "register", what, name);
         }
     }
 
@@ -90,10 +99,78 @@ class DataProviderSandboxState {
     /** Code that may not change a process-wide registry
         (Qore::SandboxManager::isProcessWideRegistrationAllowed(), which also covers code that a sandbox governs through
         a policy barrier) may not, except in a deferred initialization that trusted code registered (see
-        checkRegistration()) (qore#6747, qore#6744)
+        checkRegistrationOf()) (qore#6747, qore#6744)
     */
     static bool mayRegisterShared() {
-        return SandboxManager::isProcessWideRegistrationAllowed() || Priv::_trusted_deferred_init;
+        return SandboxManager::isProcessWideRegistrationAllowed() || Priv::_trusted_deferred_init
+            || DataProviderSandboxState::inCheckedRegistration();
+    }
+
+    #! Returns True if the calling code may register the given value in a process-wide registry or cache (qore#7745)
+    /** As mayRegisterShared(), with the value-aware rule of checkRegistrationOf(); @ref nothing for a removal or a
+        setting that stores no code or object
+    */
+    static bool mayRegisterSharedValue(auto value) {
+        return SandboxManager::isProcessWideRegistrationAllowedFor(value) || Priv::_trusted_deferred_init
+            || DataProviderSandboxState::inCheckedRegistration();
+    }
+
+    #! Returns True while the current thread runs a registration that the value-aware checks allowed (see
+    #! runRegistration()), for code that is not restricted
+    /** The checks of the same registration that the registry makes again while it runs pass; code that is restricted
+        or acts for restricted code that runs in the registration (fails closed) is refused as outside of it
+    */
+    static bool inCheckedRegistration() {
+        return Priv::_checked_registration && !SandboxManager::isRestricted();
+    }
+
+    #! Returns True if a registration that the value-aware checks allowed runs detached (see runRegistration())
+    /** For code that a trusted (governed) sandbox governs, outside a registration that already runs detached and a
+        deferred initialization that trusted code registered; restricted code registers nothing itself
+    */
+    static bool detachRegistration() {
+        return !Priv::_checked_registration && !Priv::_trusted_deferred_init && SandboxManager::isSandboxed()
+            && !SandboxManager::isRestricted();
+    }
+
+    #! Runs a registration that the value-aware checks allowed for code that a trusted (governed) sandbox governs
+    /** The catalog's registrations create objects of their own (cache entries, builders), which every later caller
+        uses: they run in Qore::SandboxManager::callDetached(), so that these objects do not record the sandbox, whose
+        interrupts and limits would otherwise reach every later caller (qore#7745); the registration still runs
+        governed by it.  The checks of the same registration that the registry makes again while it runs pass, as the
+        registration was checked with its value; it fails closed under a sandbox with an isolation domain, which
+        refuses Qore::SandboxManager::callDetached()
+
+        @param body the registration, called again by the method that checked it
+
+        @return the value that \a body returns
+    */
+    static auto runRegistration(code body) {
+        *bool save = Priv::_checked_registration;
+        Priv::_checked_registration = True;
+        on_exit Priv::_checked_registration = save;
+        return SandboxManager::callDetached(body);
+    }
+
+    #! Refuses a change of a process-wide registry or cache of a standard module to restricted code, and to code that a
+    #! sandbox governs if the value records the provenance of a sandbox (qore#7745)
+    /** The value-aware form of checkSharedRegistration(), see checkRegistrationOf()
+
+        @param registry the registry, for the error
+        @param what the kind of entry, for the error
+        @param name the name of the entry
+        @param value the value registered; @ref nothing for a removal
+        @param removal @ref True if the entry is removed
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the change is refused
+    */
+    static checkSharedRegistrationOf(string registry, string what, string name, auto value, *bool removal) {
+        if (!DataProviderSandboxState::mayRegisterSharedValue(value)) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
+                "cannot %s %s%s in the process-wide %s, nor code that a sandbox governs a value that records the "
+                "provenance of a sandbox or runs the code of a sandboxed Program", removal ? "remove" : "register",
+                what, name.val() ? sprintf(" %y", name) : "", registry);
+        }
     }
 
     #! Refuses a change of a process-wide registry or cache of a standard module to sandboxed code
