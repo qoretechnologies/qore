@@ -298,14 +298,15 @@ string sub controller_logger(bool detached) {
         assertEq("error: FILE-LOCATION-REGISTRATION-DENIED", r.callFunction("location_plain", new_name("qx")));
     }
 
-    #! a logger that the controller wrapper sets on the process-wide controller as a side effect: one that records the
-    #! sandbox is left out, one created detached is set
+    #! a logger that the controller wrapper sets on the process-wide controller as a side effect is left out for code
+    #! that a sandbox governs: one that records the sandbox, and also one created detached, whose private data of the
+    #! builtin logger classes the value check cannot see (qore#7745)
     controllerLoggerTest() {
         *LoggerInterfaceBase old_logger = Qore::AsyncIoController::getLogger();
         on_exit Qore::AsyncIoController::setLogger(old_logger);
         SandboxManager sm = manager(True);
         Program p = tenant(sm);
-        assertEq("True", p.callFunction("controller_logger", True));
+        assertEq("False", p.callFunction("controller_logger", True));
         assertEq("False", p.callFunction("controller_logger", False));
     }
 }
