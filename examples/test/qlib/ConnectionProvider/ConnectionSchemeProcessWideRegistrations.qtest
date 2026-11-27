@@ -1,0 +1,229 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ConnectionProvider
+
+%exec-class ConnectionSchemeProcessWideRegistrationsTest
+
+#! The process-wide connection scheme registry for code that a sandbox governs (qore#7838)
+/** Code that a trusted (governed) sandbox governs, without an isolation domain, registers a scheme or a pending scheme
+    whose value records no sandbox provenance and runs no code of its sandboxed Program; the registration runs detached
+    from the sandbox, so that what the registry creates for it does not record the sandbox.  A value with code of its
+    own Program, also in the member of an object, is refused, as is every change by restricted code and by code under
+    an isolation domain.  The host's code plays the library.
+*/
+
+#! a host class whose private member holds a value that its caller gives it
+class HostHolder {
+    private {
+        auto p;
+    }
+
+    setPrivate(auto v) {
+        p = v;
+    }
+}
+
+our int seq;
+
+#! returns a scheme name of this process
+string sub new_scheme() {
+    return sprintf("q7838-scheme-%d-%d", getpid(), ++seq);
+}
+
+#! the scheme information that the host took before any tenant runs
+our hash<ConnectionSchemeInfo> fixed_info = ConnectionSchemeCache::getSchemeEx("file");
+
+#! the scheme that the host's pending initialization registers
+our string pending_scheme;
+
+#! the pending initialization that the host created before any tenant runs: it has a cancellation point
+our code fixed_init = sub () {
+    Mutex m();
+    m.lock();
+    m.unlock();
+    ConnectionSchemeCache::registerScheme(pending_scheme, fixed_info);
+};
+
+#! the host gives its caller its existing scheme information with the given metadata
+hash<ConnectionSchemeInfo> sub host_info(*hash<auto> metadata) {
+    hash<ConnectionSchemeInfo> rv = fixed_info;
+    rv.metadata = metadata;
+    return rv;
+}
+
+#! the host gives its caller its existing pending initialization
+code sub host_init() {
+    return fixed_init;
+}
+
+#! the host creates a holder object for its caller
+HostHolder sub host_holder() {
+    return new HostHolder();
+}
+
+class ConnectionSchemeProcessWideRegistrationsTest inherits QUnit::Test {
+    public {
+        #! the code of the tenant
+        const TenantSource = "%requires ConnectionProvider
+
+string sub run(code c) {
+    try {
+        c();
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+#! returns the metadata of the scheme of the given kind
+*hash<auto> sub metadata(string kind) {
+    switch (kind) {
+        case 'fixed':
+            return;
+        case 'own':
+            return {'cb': SandboxManager::callDetached(sub () { return sub () {}; })};
+        case 'member':
+            return {'h': SandboxManager::callDetached(sub () {
+                object h = host_holder();
+                h.setPrivate(sub () {});
+                return h;
+            })};
+        case 'member_data':
+            return {'h': SandboxManager::callDetached(sub () {
+                object h = host_holder();
+                h.setPrivate({'a': (1, 'two')});
+                return h;
+            })};
+    }
+    throw 'UNKNOWN-KIND', kind;
+}
+
+string sub register(string scheme, string kind) {
+    return run(sub () {
+        if (!ConnectionSchemeCache::registerScheme(scheme, host_info(metadata(kind)))) {
+            throw 'NOT-REGISTERED';
+        }
+    });
+}
+
+string sub register_pending(string scheme, bool own) {
+    return run(sub () {
+        ConnectionSchemeCache::registerPendingScheme(scheme, own
+            ? SandboxManager::callDetached(sub () { return sub () {}; })
+            : host_init());
+    });
+}
+
+string sub deregister(string scheme) {
+    return run(sub () { ConnectionSchemeCache::deregisterScheme(scheme); });
+}
+";
+    }
+
+    constructor() : QUnit::Test("ConnectionSchemeProcessWideRegistrationsTest", "1.0") {
+        addTestCase("a trusted governed caller registers a scheme without sandbox code", \trustedTest());
+        addTestCase("the registration of a trusted governed caller runs detached", \detachedTest());
+        addTestCase("a scheme with the code of the governed Program is refused", \ownCodeTest());
+        addTestCase("a restricted caller is refused", \restrictedTest());
+        addTestCase("a caller with an isolation domain is refused", \domainTest());
+        set_return_value(main());
+    }
+
+    #! returns a new manager: trusted (governed) or restricting, with an optional isolation domain
+    private static SandboxManager manager(bool trusted, *string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(trusted);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        return sm;
+    }
+
+    #! returns a new tenant Program with the host's functions and \a sm
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_info", "host_init", "host_holder")) {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    trustedTest() {
+        SandboxManager sm = manager(True);
+        Program p = tenant(sm);
+        foreach string kind in (("fixed", "member_data")) {
+            string scheme = new_scheme();
+            on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+            assertEq("registered", p.callFunction("register", scheme, kind), kind);
+            assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()), kind);
+            # a removal stores nothing
+            assertEq("registered", p.callFunction("deregister", scheme), kind + ": removal");
+            assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()), kind + ": removal");
+        }
+        # a pending scheme whose initialization the host created; the host's lookup runs it without the sandbox's
+        # interrupts
+        pending_scheme = new_scheme();
+        on_exit ConnectionSchemeCache::deregisterScheme(pending_scheme);
+        assertEq("registered", p.callFunction("register_pending", pending_scheme, False));
+        sm.requestInterrupt();
+        on_exit sm.clearInterrupt();
+        assertEq(fixed_info.cls, ConnectionSchemeCache::getSchemeEx(pending_scheme).cls);
+    }
+
+    #! what the registry creates for the registration (its rollback for a failed module initialization) does not
+    #! record the sandbox: the sandbox's interrupt does not reach it when the host runs it
+    detachedTest() {
+        SandboxManager sm = manager(True);
+        Program p = tenant(sm);
+        string scheme = new_scheme();
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+        int sp = ImplicitModuleTransaction::savepoint();
+        assertEq("registered", p.callFunction("register", scheme, "fixed"));
+        sm.requestInterrupt();
+        on_exit sm.clearInterrupt();
+        ImplicitModuleTransaction::rollback(sp);
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()));
+    }
+
+    ownCodeTest() {
+        Program p = tenant(manager(True));
+        foreach string kind in (("own", "member")) {
+            string scheme = new_scheme();
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", scheme, kind), kind);
+            assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()), kind);
+        }
+        string scheme = new_scheme();
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register_pending", scheme, True));
+        assertThrows("SCHEME-ERROR", \ConnectionSchemeCache::getSchemeEx(), scheme);
+    }
+
+    restrictedTest() {
+        Program p = tenant(manager(False));
+        string scheme = new_scheme();
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", scheme, "fixed"));
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()));
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register_pending", scheme, False));
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("deregister", "file"));
+        assertTrue(inlist("file", ConnectionSchemeCache::listSchemes()));
+    }
+
+    domainTest() {
+        Program p = tenant(manager(True, "q7838-scheme-domain"));
+        string scheme = new_scheme();
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", scheme, "fixed"));
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()));
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register_pending", scheme, False));
+    }
+}

@@ -1,0 +1,182 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DbDataProvider
+
+%exec-class DbDataProviderProcessWideRegistrationsTest
+
+#! The process-wide datasource and table lookups of DbDataProvider for code that a sandbox governs (qore#7838)
+/** Code that a trusted (governed) sandbox governs, without an isolation domain, sets a lookup that records no sandbox
+    provenance and runs no code of its sandboxed Program; a lookup of its own Program, also one held in a member of an
+    object that the lookup calls, is refused, as is every change by restricted code and by code under an isolation
+    domain.  The host's code plays the library.
+*/
+
+#! a host class whose private member holds a value that its caller gives it
+class HostHolder {
+    private {
+        auto p;
+    }
+
+    setPrivate(auto v) {
+        p = v;
+    }
+
+    run(*auto a, *auto b) {
+        throw "Q7838-HOLDER-LOOKUP";
+    }
+}
+
+#! a lookup that the host created before any tenant runs
+our code fixed_cb = sub (*auto a, *auto b) { throw "Q7838-HOST-LOOKUP"; };
+
+#! the host gives its caller its existing lookup
+code sub host_fixed() {
+    return fixed_cb;
+}
+
+#! the host creates a holder object for its caller
+HostHolder sub host_holder() {
+    return new HostHolder();
+}
+
+#! the host creates a call reference to the method of a holder object
+code sub host_holder_ref(HostHolder h) {
+    return \h.run();
+}
+
+class DbDataProviderProcessWideRegistrationsTest inherits QUnit::Test {
+    public {
+        #! the registration sites
+        const Sites = ("datasource_lookup", "table_lookup");
+
+        #! the code of the tenant
+        const TenantSource = "%requires DbDataProvider
+
+string sub run(code c) {
+    try {
+        c();
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+#! returns the value of the given kind
+code sub value(string kind) {
+    switch (kind) {
+        case 'fixed':
+            return host_fixed();
+        case 'own':
+            return SandboxManager::callDetached(sub () { return sub (*auto a, *auto b) { throw 'Q7838-TENANT'; }; });
+        case 'member':
+            return SandboxManager::callDetached(sub () {
+                object h = host_holder();
+                h.setPrivate(sub () {});
+                return host_holder_ref(h);
+            });
+        case 'member_data':
+            return SandboxManager::callDetached(sub () {
+                object h = host_holder();
+                h.setPrivate({'a': (1, 'two')});
+                return host_holder_ref(h);
+            });
+    }
+    throw 'UNKNOWN-KIND', kind;
+}
+
+string sub register(string site, string kind) {
+    return run(sub () {
+        code v = value(kind);
+        switch (site) {
+            case 'datasource_lookup': DbDataProviderBase::setDatasourceLookup(v); break;
+            case 'table_lookup': DbDataProviderBase::setTableLookup(v); break;
+            default: throw 'UNKNOWN-SITE', site;
+        }
+    });
+}
+";
+    }
+
+    constructor() : QUnit::Test("DbDataProviderProcessWideRegistrationsTest", "1.0") {
+        addTestCase("a trusted governed caller sets a lookup without sandbox code", \trustedTest());
+        addTestCase("a lookup with the code of the governed Program is refused", \ownCodeTest());
+        addTestCase("a restricted caller is refused", \restrictedTest());
+        addTestCase("a caller with an isolation domain is refused", \domainTest());
+        set_return_value(main());
+    }
+
+    #! returns a new manager: trusted (governed) or restricting, with an optional isolation domain
+    private static SandboxManager manager(bool trusted, *string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(trusted);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        return sm;
+    }
+
+    #! returns a new tenant Program with the host's functions and \a sm
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_fixed", "host_holder", "host_holder_ref")) {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! checks that the lookups are the host's: the datasource lookup and the table lookup raise \a err
+    private checkLookups(string err) {
+        assertThrows(err, sub () { DbDataProviderBase::getDatasource("q7838-ds"); });
+        assertThrows(err, sub () { DbDataProviderBase::getTable("q7838-ds", "q7838_table"); });
+    }
+
+    trustedTest() {
+        Program p = tenant(manager(True));
+        foreach string site in (Sites) {
+            # a value without code passes in the member of an object that the lookup calls
+            assertEq("registered", p.callFunction("register", site, "member_data"), site + ": member data");
+        }
+        checkLookups("Q7838-HOLDER-LOOKUP");
+        foreach string site in (Sites) {
+            assertEq("registered", p.callFunction("register", site, "fixed"), site);
+        }
+        checkLookups("Q7838-HOST-LOOKUP");
+    }
+
+    ownCodeTest() {
+        Program p = tenant(manager(True));
+        foreach string site in (Sites) {
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "own"), site);
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "member"),
+                site + ": member");
+        }
+        checkLookups("Q7838-HOST-LOOKUP");
+    }
+
+    restrictedTest() {
+        Program p = tenant(manager(False));
+        foreach string site in (Sites) {
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "fixed"), site);
+        }
+        checkLookups("Q7838-HOST-LOOKUP");
+    }
+
+    domainTest() {
+        Program p = tenant(manager(True, "q7838-db-domain"));
+        foreach string site in (Sites) {
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "fixed"), site);
+        }
+        checkLookups("Q7838-HOST-LOOKUP");
+    }
+}
