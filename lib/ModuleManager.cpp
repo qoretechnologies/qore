@@ -5332,7 +5332,7 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
-        pholder = mpgm = new QoreProgram(parseOptions);
+        pholder = mpgm = qore_create_module_program(parseOptions);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
@@ -6675,7 +6675,7 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
-        pholder = mpgm = new QoreProgram(po);
+        pholder = mpgm = qore_create_module_program(po);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
@@ -6833,7 +6833,7 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
-        pholder = mpgm = new QoreProgram(po);
+        pholder = mpgm = qore_create_module_program(po);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);

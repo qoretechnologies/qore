@@ -9329,6 +9329,139 @@ bool qore_caller_may_read_external_info() {
     return !qore_caller_lent_to_restricts_domain(QDOM_EXTERNAL_INFO);
 }
 
+#ifdef DEBUG
+//! the number of the next resolutions of qore_caller_program_creation_restrictions() that fail as if no memory could
+//! be allocated
+static std::atomic<int> dbg_fail_program_creation_restrictions{0};
+
+void qore_dbg_fail_next_program_creation_restrictions(int count) {
+    dbg_fail_program_creation_restrictions.store(count > 0 ? count : 0);
+}
+
+//! returns true if a resolution of qore_caller_program_creation_restrictions() must fail (debug builds, for tests)
+static bool qore_dbg_fail_program_creation_restriction() {
+    int count = dbg_fail_program_creation_restrictions.load();
+    while (count > 0) {
+        if (dbg_fail_program_creation_restrictions.compare_exchange_weak(count, count - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock) {
+    restrictions = QoreParseOptions();
+    lock = false;
+    ThreadData* td = thread_data.get();
+    // before the library is initialized, only the embedding application runs
+    if (!td) {
+        return 0;
+    }
+    try {
+#ifdef DEBUG
+        if (qore_dbg_fail_program_creation_restriction()) {
+            throw std::bad_alloc();
+        }
+#endif
+        const QoreParseOptions restricting = qore_restricting_domain_options();
+        // the initialization of library module code is not a call by the code that loads it, as for the sandbox of
+        // the calling code (see qore_caller_sandbox_state_intern()); the code of a trusted build runs for the Program
+        // that created the capability (ThreadData::ModuleInitBarrier::build)
+        const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
+        QoreParseOptions rv;
+        int rc = 0;
+        // the restrictions of a Program on the call stack: the code of a Program with PO_NO_CHILD_PO_RESTRICTIONS
+        // may create Programs with fewer restrictions than its own unless it is restricted sandboxed code (see
+        // qore_program_private_base::restrictForCreator()); a library module's own options are those of the
+        // Program that loaded it first, which say nothing about the code that calls it now (see
+        // qore_get_caller_domain_restrictions())
+        auto add = [&rv, &rc, &restricting] (const QoreProgram* pgm, const QoreParseOptions& pgm_restrictions) {
+            if (!pgm || rc < 0 || qore_program_is_library_module(pgm)) {
+                return;
+            }
+            QoreParseOptions dom = pgm_restrictions & restricting;
+            if (!dom) {
+                return;
+            }
+            if (qore_program_private::getParseOptions(*pgm) & PO_NO_CHILD_PO_RESTRICTIONS) {
+                int state = qore_program_restricted_state(pgm);
+                if (state < 0) {
+                    rc = -1;
+                    return;
+                }
+                if (!state) {
+                    return;
+                }
+            }
+            rv |= dom;
+        };
+        auto add_pgm = [&add] (const QoreProgram* pgm) {
+            if (pgm) {
+                add(pgm, qore_program_private::getParseOptions(*pgm));
+            }
+        };
+        // code compiled in another Program than the one it runs in is the code of the Program that compiled it
+        // (qore#7202): the nearest, and the entries of such code on the thread (under a barrier, those made since)
+        if (!mib && td->runtime_po_state.code_pgm) {
+            add(td->runtime_po_state.code_pgm, qore_program_authored_restrictions_po(td->runtime_po_state.code_pgm));
+        }
+        {
+            const std::vector<const QoreProgram*>& entries = td->foreign_code_entries;
+            for (size_t i = mib ? mib->foreign_entries : 0, e = entries.size(); i < e; ++i) {
+                add(entries[i], qore_program_authored_restrictions_po(entries[i]));
+            }
+        }
+        // every Program on the call stack, as walked for the sandbox of the calling code: not only the innermost one
+        if (!mib || mib->build || td->current_pgm_ctx != mib->ctx || td->current_pgm != mib->pgm) {
+            add_pgm(td->current_pgm);
+        }
+        for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ch; ch = ch->getOldContext()) {
+            if (mib && (ch == mib->ctx || ch->getOldContext() == mib->ctx)) {
+                break;
+            }
+            add_pgm(ch->getOldProgram());
+        }
+        if (mib) {
+            // the Program that created the capability of a trusted build is the calling code of the build
+            if (mib->build) {
+                add_pgm(mib->build_creator);
+            }
+        } else {
+            if (td->current_pgm != td->call_program_context) {
+                add_pgm(td->call_program_context);
+            }
+            // the restrictions of a sandboxed caller that module code runs with, and those of the code that started
+            // the thread or submitted the work that it runs, when module code started it (qore#6337, qore#6844)
+            rv |= td->runtime_po_state.caller_restrictions;
+            rv |= td->thread_caller_restrictions;
+            rv |= td->thread_lent_to_restrictions;
+        }
+        // the code of an object or call reference that restricted code created (qore#6520); not that of the code that
+        // loads library module code
+        for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
+            if (mib && frame == mib->provenance) {
+                break;
+            }
+            rv |= frame->getContext()->origin_restrictions;
+        }
+        if (rc < 0) {
+            return -1;
+        }
+        // restricted sandboxed code (and code acting for it) creates no Program that its own children could leave
+        // its restrictions with (see qore_program_private_base::restrictForCreator())
+        int state = qore_caller_restricted_state();
+        if (state < 0) {
+            return -1;
+        }
+        restrictions = rv & restricting;
+        lock = state || !!restrictions;
+        return 0;
+    } catch (std::bad_alloc&) {
+        return -1;
+    }
+}
+
 //! returns true if the calling code is sandboxed, as qore_caller_is_sandboxed() resolves it, but under a host grant
 //! only the code that runs inside the innermost one counts (qore#6844)
 /** The Programs entered inside the grant, the Program of a builtin call made inside it, the provenance of the objects

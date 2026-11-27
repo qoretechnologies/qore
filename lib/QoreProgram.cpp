@@ -1093,9 +1093,67 @@ bool qore_get_exception_parse_diagnostic(const QoreException& e, QoreDiagnostic&
     return rv;
 }
 
+namespace {
+//! true while the module loader creates the Program of a module (see qore_create_module_program())
+thread_local bool q_module_program_creation = false;
+}
+
+QoreProgram* qore_create_module_program(const QoreParseOptions& po) {
+    // only the construction is in the scope: no other code runs there; restored also if it throws
+    bool old = q_module_program_creation;
+    q_module_program_creation = true;
+    ON_BLOCK_EXIT([old] () {
+        q_module_program_creation = old;
+    });
+    return new QoreProgram(po);
+}
+
+qore_program_private::CallerCreationRestrictions qore_program_private::getCallerCreationRestrictions() {
+    CallerCreationRestrictions cr;
+    // the Program of a module has the restrictions of its loader with the module parse option masks applied
+    if (q_module_program_creation) {
+        return cr;
+    }
+    if (qore_caller_program_creation_restrictions(cr.restrictions, cr.lock)) {
+        // the calling code cannot be resolved: the Program has every restriction (fails closed)
+        cr.restrictions = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+            & ~QoreParseOptions(PO_IN_MODULE);
+        cr.lock = true;
+        cr.failed = true;
+    }
+    return cr;
+}
+
+thread_local const qore_program_private::CallerCreationRestrictions* qore_program_private::precomputed_cr = nullptr;
+
+qore_program_private::CallerCreationRestrictions qore_program_private::takeCallerCreationRestrictions() {
+    // the Program of a module has the restrictions of its loader with the module parse option masks applied
+    if (q_module_program_creation) {
+        return CallerCreationRestrictions();
+    }
+    if (precomputed_cr) {
+        // only this Program uses them: a Program that its construction creates resolves its own
+        CallerCreationRestrictions cr = *precomputed_cr;
+        precomputed_cr = nullptr;
+        return cr;
+    }
+    return getCallerCreationRestrictions();
+}
+
 qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
-        QoreProgram* p_pgm, const QoreParseOptions* p_parse_options, ExceptionSink* xsink)
-        : qore_program_private_base(n_pgm, n_parse_options, p_pgm, p_parse_options) {
+        QoreProgram* p_pgm, const QoreParseOptions* p_parse_options, ExceptionSink* xsink,
+        const CallerCreationRestrictions& cr)
+        : qore_program_private_base(n_pgm, applyCallerCreationRestrictions(n_parse_options, cr), p_pgm,
+            p_parse_options) {
+    // a Program created while restricted code is on the call stack, by whatever code (module or library code that
+    // the restricted code called, a thread or task that it started, a callback that it gave), takes and locks the
+    // restrictions of that code, as a Program that the code creates itself does (qore#7860); the base has them
+    // already, as the options that it was created with
+    if (cr.lock) {
+        assert((pwo.parse_options.loadShared() & cr.restrictions) == cr.restrictions);
+        locked_restrictions |= cr.restrictions;
+        po_locked = true;
+    }
     // a Program created with no Program running is a host Program, whose code is not restricted for time zones
     // (QoreTimeZoneManager::callerRestricted())
     tz_host = !qore_thread_current_program_if_any();
@@ -1147,6 +1205,12 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
     // the parent's external data is copied here rather than from setParent(), so that a module's
     // copy hook runs against a complete Program, as AbstractQoreProgramExternalData::copy()
     // documents; a failure is reported in xsink, and the caller deletes the Program (issue #6786)
+    if (cr.failed && xsink) {
+        // the caller deletes the Program, which is not used: no data of the parent is copied to it
+        ext_parent = nullptr;
+        xsink->raiseException("PROGRAM-ERROR", "the restrictions of the calling code could not be resolved, so no "
+            "Program can be created for it");
+    }
     copyExternalData(xsink);
     // a Program that code that is not trusted creates has no host: none of its defines was set by one (its parse
     // option defines included); the library modules that it loads have their own platform defines; code that a

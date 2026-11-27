@@ -181,7 +181,8 @@ auto v = pgm.callFunction("eval");
     @throw PROGRAM-OPTION-ERROR the parse options contain options that can only be set by the system
     @throw OPTION-ERROR the new Program would have @ref modern "%modern" and a compatibility option that it does not
     allow, given or from this Program (see @ref modern_option_consistency)
-    @throw PROGRAM-ERROR this Program is being parsed, or has been deleted
+    @throw PROGRAM-ERROR this Program is being parsed, or has been deleted, or the restrictions of the calling code
+    could not be resolved (see @ref program_creator_restrictions)
 
     @note if a binary module cannot copy its data in this %Program to the new %Program, the exception of the module
     is raised, and no %Program is created
@@ -205,6 +206,9 @@ Program ProgramControl::createEvalProgram(softint parse_options = PO_DEFAULT) [f
         return QoreValue();
     }
     // the code that creates the Program controls it, as does this Program, its parent
+    // the restrictions that the new Program takes from the code on the call stack are resolved with the options of
+    // its creator and parent, which are read once (issue #6176, qore#7860)
+    qore_program_private::CallerCreationRestrictionsHelper creation_restrictions;
     const QoreProgram* creator = getProgram();
     // the new Program is a child of this Program, not of the calling code, but it takes and locks the restrictions
     // of the calling code as a child of it would, so that code with access to the debugger cannot get a Program

@@ -1697,6 +1697,20 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     @ref PO_NO_CHILD_PO_RESTRICTIONS, so that its own children inherit them.  The ordinary children of a sandboxed
     Program that has @ref PO_NO_CHILD_PO_RESTRICTIONS get the options they are created with, as with any parent that
     has it; the sandbox's runtime policy governs their code in every case.
+    @anchor program_creator_restrictions
+    @par
+    A Program created while restricted code is on the call stack takes and locks the functional-domain restrictions
+    of that code in the same way, whatever code creates it: module or library code that the restricted code calls (a
+    module that compiles code or templates that its caller gives it, for example), code that the restricted code's
+    callbacks and objects run, and the threads and tasks that module code starts for it.  The restrictions of every
+    %Program on the call stack count, not only those of the nearest one, except those of a %Program with
+    @ref PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code, which could create such a Program
+    itself; a Program that takes them does not get @ref PO_NO_CHILD_PO_RESTRICTIONS.  The initialization of a library
+    module is not a call by the code that loads it, the code of a trusted build
+    (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") creates Programs
+    as the code that created the capability, and the Program of a module has the restrictions of the %Program that
+    loads it first (see @ref module_parse_option_masks).  If the restrictions of the calling code cannot be resolved,
+    no Program is created.  The new Program also keeps the sandbox of the calling code (see @ref sandbox_provenance).
  */
 qclass Program [arg=QoreProgram* p];
 
@@ -1737,6 +1751,8 @@ Program pgm();
     @ref Qore::Program "Program" and @ref sandbox_program_capability)
 
     @throw PROGRAM-OPTION-ERROR invalid parse options used
+    @throw PROGRAM-ERROR the restrictions of the calling code could not be resolved (see
+    @ref program_creator_restrictions)
 
     @note since %Qore 3.0, if a binary module cannot copy its data in the current %Program to the new %Program, the
     constructor raises the exception of the module, and no %Program is created
@@ -1747,6 +1763,9 @@ Program::constructor(softint parse_options = PO_DEFAULT, *bool independent)
         return;
     }
 
+    // the restrictions that the new Program takes from the code on the call stack are resolved with the options of
+    // its creator and parent, which are read once (issue #6176, qore#7860)
+    qore_program_private::CallerCreationRestrictionsHelper creation_restrictions;
     QoreProgram* creator = getProgram();
     // an independent Program has no parent, but it takes and locks the restrictions of the code that creates it as a
     // child would (see qore_program_private::restrictForCreator())
@@ -1803,6 +1822,8 @@ Program pgm(opts);
     @ref Qore::Program "Program" and @ref sandbox_program_capability)
 
     @throw PROGRAM-OPTION-ERROR invalid parse options used
+    @throw PROGRAM-ERROR the restrictions of the calling code could not be resolved (see
+    @ref program_creator_restrictions)
 
     @note if a binary module cannot copy its data in the current %Program to the new %Program, the constructor
     raises the exception of the module, and no %Program is created
@@ -1815,6 +1836,9 @@ Program::constructor(ParseOptions[QoreParseOptionsData] parse_options, *bool ind
     if (qore_program_private::checkSystemParseOptions(requested, xsink)) {
         return;
     }
+    // the restrictions that the new Program takes from the code on the call stack are resolved with the options of
+    // its creator and parent, which are read once (issue #6176, qore#7860)
+    qore_program_private::CallerCreationRestrictionsHelper creation_restrictions;
     QoreProgram* creator = getProgram();
     // as the constructor with integer options
     bool restricted = false;

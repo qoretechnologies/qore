@@ -2754,6 +2754,26 @@ DLLLOCAL int qore_caller_sandbox_state();
 */
 DLLLOCAL int qore_caller_restricted_state(qore_program_id_t* pgm_id = nullptr);
 
+//! gives the parse-option restrictions that a Program created now takes from the code on the call stack, whatever
+//! code creates it (qore#7860)
+/** The functional-domain restrictions of every Program on the call stack (not only of the nearest one: also when
+    module or library code between restricted code and the creation creates it), of code compiled in a restricted
+    Program that runs in another Program, of the restrictions that module code runs with for a sandboxed caller, of
+    the code that started the thread or submitted the work that it runs, and of objects and call references that
+    restricted code created.  A Program with PO_NO_CHILD_PO_RESTRICTIONS adds none unless it is restricted
+    sandboxed code, as when it creates a Program itself.  The walk stops at a module initialization barrier: the
+    initialization of library module code is not a call by the code that loads it, and the code of a trusted build
+    (SandboxManager::createTrustedBuildCall()) runs for the Program that created the capability.
+
+    @param restrictions set to the restrictions to add and lock in the new Program
+    @param lock set to true if the new Program must lock its restrictions and must not get
+    PO_NO_CHILD_PO_RESTRICTIONS: restrictions were found, or the calling code is restricted sandboxed code
+
+    @return 0 if resolved, -1 if the calling code cannot be resolved for lack of memory: the Program must not be
+    created (fails closed)
+*/
+DLLLOCAL int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock);
+
 //! Returns true if the code running on the current thread is restricted, or acts for restricted code (qore#7737)
 /** The classification of the rules that restrict what code may do (shared objects, injection, the disclosure of
     process-wide state, private access by reflection, module paths and commands, the marking of the origin of
@@ -2879,6 +2899,10 @@ DLLLOCAL QoreProgram* qore_caller_cache_program();
 //! Makes the next \a count resolutions of the sandbox that governs the thread in qore_caller_sandbox_state() fail as
 //! if no memory could be allocated (debug builds, for tests)
 DLLLOCAL void qore_dbg_fail_next_sandbox_resolutions(int count);
+
+//! Makes the next \a count resolutions of qore_caller_program_creation_restrictions() fail as if no memory could be
+//! allocated (debug builds, for tests)
+DLLLOCAL void qore_dbg_fail_next_program_creation_restrictions(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside

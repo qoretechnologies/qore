@@ -2668,11 +2668,78 @@ public:
         std::unordered_map<std::string_view, size_t> index;
     };
 
+    //! the restrictions that a new Program takes from the code on the call stack, whatever code creates it
+    //! (qore#7860; see qore_caller_program_creation_restrictions())
+    struct CallerCreationRestrictions {
+        //! the restrictions that the Program takes and locks
+        QoreParseOptions restrictions;
+        //! true if the Program locks its restrictions and does not get PO_NO_CHILD_PO_RESTRICTIONS
+        bool lock = false;
+        //! true if the calling code could not be resolved: the Program has every functional-domain restriction, and
+        //! its creation fails where it can (fails closed)
+        bool failed = false;
+    };
+
+    //! the restrictions resolved by the innermost CallerCreationRestrictionsHelper of the thread that no Program has
+    //! used yet, or nullptr
+    DLLLOCAL static thread_local const CallerCreationRestrictions* precomputed_cr;
+
     DLLLOCAL qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
             QoreProgram* p_pgm = nullptr, const QoreParseOptions* p_parse_options = nullptr,
-            ExceptionSink* xsink = nullptr);
+            ExceptionSink* xsink = nullptr)
+            : qore_program_private(n_pgm, n_parse_options, p_pgm, p_parse_options, xsink,
+                takeCallerCreationRestrictions()) {
+    }
+
+    //! resolves the restrictions that the next Program created in its scope takes from the code on the call stack
+    /** For the code that creates a Program from the options of its parent or creator that it read once (issue
+        #6176): the restrictions are resolved when the options are read, not when the Program is constructed, so that
+        a change of the options of the Programs on the call stack meanwhile does not change what the Program gets.
+        Only the next Program constructed in its scope uses them; one that its construction creates resolves its own.
+    */
+    class CallerCreationRestrictionsHelper {
+    public:
+        DLLLOCAL CallerCreationRestrictionsHelper() : cr(getCallerCreationRestrictions()), old(precomputed_cr) {
+            precomputed_cr = &cr;
+        }
+
+        DLLLOCAL ~CallerCreationRestrictionsHelper() {
+            precomputed_cr = old;
+        }
+
+        DLLLOCAL CallerCreationRestrictionsHelper(const CallerCreationRestrictionsHelper&) = delete;
+        DLLLOCAL CallerCreationRestrictionsHelper& operator=(const CallerCreationRestrictionsHelper&) = delete;
+
+    private:
+        CallerCreationRestrictions cr;
+        const CallerCreationRestrictions* old;
+    };
+
+    //! creates the Program with the restrictions that it takes from the code on the call stack (\a cr), which the
+    //! base is constructed with (see applyCallerCreationRestrictions())
+    DLLLOCAL qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options, QoreProgram* p_pgm,
+            const QoreParseOptions* p_parse_options, ExceptionSink* xsink, const CallerCreationRestrictions& cr);
 
     DLLLOCAL ~qore_program_private();
+
+    //! returns the restrictions that a Program created now takes from the code on the call stack (qore#7860)
+    /** None for the Program of a module that the module loader creates (see QoreModuleProgramCreationHelper): the
+        restrictions of a module's Program are those of its loader with the module parse option masks applied
+    */
+    DLLLOCAL static CallerCreationRestrictions getCallerCreationRestrictions();
+
+    //! returns the restrictions resolved by the innermost CallerCreationRestrictionsHelper, which no other Program
+    //! uses then, if any, otherwise those resolved now (see getCallerCreationRestrictions())
+    DLLLOCAL static CallerCreationRestrictions takeCallerCreationRestrictions();
+
+    //! returns \a po with the restrictions that the Program takes from the code on the call stack
+    DLLLOCAL static QoreParseOptions applyCallerCreationRestrictions(const QoreParseOptions& po,
+            const CallerCreationRestrictions& cr) {
+        if (!cr.lock) {
+            return po;
+        }
+        return (po | cr.restrictions) & ~QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+    }
 
     //! deletes a child Program whose creation failed, as its external data could not be copied (issue #6786)
     /** The Program has none of the parent's data and has never been used: no object holds it and no code runs in it;

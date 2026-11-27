@@ -3147,4 +3147,11 @@ private:
     bool old;
 };
 
+//! Creates the Program of a module for the module loader (qore#7860)
+/** The Program does not take the restrictions of the code on the call stack, as other Programs do (see
+    qore_caller_program_creation_restrictions()): the restrictions of a module's Program are those of the Program that
+    loads it first, with the module parse option masks applied (which can strip some of them)
+*/
+DLLLOCAL QoreProgram* qore_create_module_program(const QoreParseOptions& po);
+
 #endif
