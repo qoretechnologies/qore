@@ -4752,10 +4752,6 @@ static void ut_socket_closed_during_cpp_call(UnitTestCounters& c) {
 }
 #endif
 
-//! Tests that the network policy lookup on a native thread (no thread data, no Program) finds no policy (issue #6913)
-/** A C++ caller may run socket and policy checks on a thread that Qore does not know; the lookup's fail-closed
-    fallback must not look for a Program there
-*/
 //! The restriction epoch changes before and after a change of state, and never is 0 (qore#7303)
 static void ut_restriction_epoch_change_protocol(UnitTestCounters& c) {
     int64 before = qore_restriction_epoch();
@@ -4798,6 +4794,10 @@ static void ut_restriction_epoch_change_protocol(UnitTestCounters& c) {
     UT_ASSERT(c, qore_restriction_epoch() >= after + 8000, "each change changes the epoch twice");
 }
 
+//! Tests that the network policy lookup on a native thread (no thread data, no Program) finds no policy (issue #6913)
+/** A C++ caller may run socket and policy checks on a thread that Qore does not know; the lookup's fail-closed
+    fallback must not look for a Program there
+*/
 static void ut_policy_lookup_on_native_thread(UnitTestCounters& c) {
     bool returned = false;
     bool found = true;

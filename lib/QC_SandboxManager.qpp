@@ -502,13 +502,6 @@ static bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c) 
     return restricted;
 }
 
-// the check of SandboxManager::isFromRestrictedProgram() and isCodeFromRestrictedProgram() with the restriction epoch
-// (qore#7303): the code is always checked, and an answer that it is trusted is given as the epoch at which it was
-// made, which the caller keeps and compares with getRestrictionEpoch() itself; it is valid while the epoch has that
-// value (see qore_restriction_epoch()).  The epoch is read before and after the check: an answer made while the epoch
-// changed is not given as one that can be kept, and an answer that the code is restricted never is.  Code that is
-// not trusted is given no epoch, as the epoch of the process tells of the changes of state of other Programs.  Fails
-// closed.
 // returns true if the restriction epoch is not given to the calling code (qore#7303): restricted code, which a
 // sandbox that does not trust its code governs; the cheap test comes first, so trusted code that no sandbox governs
 // pays a load of its Program's state only
@@ -516,6 +509,12 @@ static bool qore_restriction_epoch_hidden() {
     return qore_calling_code_is_untrusted() && !qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::All);
 }
 
+// the check of SandboxManager::isFromRestrictedProgram() and isCodeFromRestrictedProgram() with the restriction epoch
+// (qore#7303): the code is always checked, and an answer that it is trusted is given as the epoch at which it was
+// made, which the caller keeps and compares with getRestrictionEpoch() itself; it is valid while the epoch has that
+// value (see qore_restriction_epoch()).  The epoch is read before and after the check: an answer made while the epoch
+// changed is not given as one that can be kept, and an answer that the code is restricted never is.  Restricted code
+// is given no epoch, as the epoch of the process tells of the changes of state of other Programs.  Fails closed.
 template <typename F>
 static bool qore_sandbox_check_with_epoch(const ReferenceNode* epoch, F restricted, ExceptionSink* xsink) {
 #ifdef DEBUG
@@ -2292,9 +2291,10 @@ static bool SandboxManager::isFromRestrictedProgram(object obj) [flags=RET_VALUE
     compares it with this method, a check that costs a load of the epoch, and makes the check again when the epoch
     changed.
 
-    The epoch of the process changes with the state of every %Program, so restricted code (isRestricted()) gets 0,
-    which no answer that can be kept has, and the checks give it no epoch either; library code that it calls gets 0
-    as well, and checks the code again each time.
+    The epoch of the process changes with the state of every %Program, so restricted code (isRestricted()) that asks
+    for it gets 0, which no answer that can be kept has, and the checks give it no epoch either.  The code of a
+    library that restricted code calls is that library's: it gets the epoch, and library code that gives an epoch to
+    its caller gives it only to trusted code.
 
     @return the restriction epoch of the process, or 0 for restricted code
 
