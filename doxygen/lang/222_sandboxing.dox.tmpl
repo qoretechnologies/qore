@@ -1366,8 +1366,9 @@ authenticate();
     The value is published as it is: the builder marks or freezes the objects that it shares, as for any shared
     object; the check of the value before it is published refuses objects and callable values that record the
     provenance of a sandbox or the restrictions of the code that created them, or that run the code of a sandboxed
-    %Program, in the value and in the lists and hashes that it holds, and for a build detached from a trusted
-    (governed) sandbox also in what its objects and closures hold (the rule of the process-wide registrations, see
+    %Program, in the value and in the lists and hashes that it holds, and for a value that code which a trusted
+    (governed) sandbox governs created, also in what its objects and closures hold (the rule of the process-wide
+    registrations, see
     @ref sandbox_process_wide_registries).  The build of a process-shared object that
     code which a trusted (governed) sandbox governs created is detached from that sandbox, as in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()": the builder still runs governed by it,
