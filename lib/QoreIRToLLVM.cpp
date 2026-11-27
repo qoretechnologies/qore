@@ -18841,7 +18841,9 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                     || store->mode != AssignmentMode::Normal || store->is_ref
                     || !store->initial_assignment
                     || store->operands.size() != 1
-                    || readsThroughReference(local)) {
+                    || readsThroughReference(local)
+                    // a remove of the local writes it too (qore#7791)
+                    || func.remove_slot_locals.count(reinterpret_cast<const void*>(local))) {
                 continue;
             }
             QoreIRValue source = store->operands.front();
@@ -18984,6 +18986,8 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                     || readsThroughReference(local)
                     || func.has_opaque_ast_local_access
                     || func.isAstVisibleLocal(local_key)
+                    // a remove of the local writes it too, which the stores of the local do not show (qore#7791)
+                    || func.remove_slot_locals.count(local_key)
                     || !assigned_non_nothing_locals.count(local_key)) {
                 continue;
             }
@@ -19516,9 +19520,10 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                 }
                 auto loads = local_load_instructions.find(local);
                 const void* local_key = reinterpret_cast<const void*>(local);
+                // a remove of the local writes it too, which the stores of the local do not show (qore#7791)
                 if (!local || stores.size() != 1
                         || loads == local_load_instructions.end()
-                        || loads->second.empty()) {
+                        || loads->second.empty() || func.remove_slot_locals.count(local_key)) {
                     continue;
                 }
                 const QoreIRLocalInstruction* store = stores.front();
@@ -43115,15 +43120,24 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && path_inst->path.size() == 1 && path_inst->path[0].kind == LVPathStepKind::LocalVar;
             const bool remove_root_ir_only = remove_local_root && ir_only_locals_set
                 && ir_only_locals_set->count(local_key);
+            // a body local in the IR storage set of the native code (ir_only_locals_set, which the AOT adjustment
+            // narrows to the locals that the native code keeps off the runtime stack) has its native cache as its
+            // storage: its stores do not publish it to the runtime stack
             const bool removed_ir_local = remove_root_ir_only && current_ir_func->hasIRStorage(local_key)
-                && (!aot_mode || !aot_body_locals.count(local_key)
-                    || (current_ir_func->aot_private_root_scope && ir_only_body_locals.count(local_key)))
+                && ir_only_body_locals.count(local_key)
                 && !native_int_locals.count(local_key) && !native_float_locals.count(local_key)
                 && !native_bool_locals.count(local_key)
                 && !preinstantiated_entry_cleanup_by_local.count(local_key)
                 && !fast_entry_param_allocas_by_local.count(local_key);
             const bool removed_runtime_local = remove_local_root && !remove_root_ir_only
                 && !reinterpret_cast<const LocalVar*>(local_key)->closureUse();
+            // a local that the native code keeps off the runtime stack cannot be removed by the generic helper, which
+            // resolves the variable there: the classification gives IR storage only to removed locals whose cache is a
+            // boxed value (see qore_ir_remove_root_keeps_storage())
+            if (remove_root_ir_only && !removed_ir_local) {
+                error = "remove of a local that has native storage";
+                return false;
+            }
             // an assignment can be the first write of a closure-use local of this function: it is created in this
             // frame first, as for StoreLValue; a variable of another scope (a top-level local or a variable that a
             // closure captures) already exists and must not be shadowed in this frame

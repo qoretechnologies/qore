@@ -19171,7 +19171,7 @@ extern "C" DLLEXPORT void qore_rt_unique_local_aot(QoreAOTContext* ctx, int32_t 
 
     @return the value removed, with a reference for the code
 */
-extern "C" DLLEXPORT uint64_t qore_rt_remove_local(LocalVar* var, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_remove_local(LocalVar* var, ExceptionSink* xsink) try {
     assert(var && !var->closureUse());
     LValueRemoveHelper lvrh(*var, xsink, false);
     if (!lvrh) {
@@ -19184,7 +19184,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_remove_local(LocalVar* var, ExceptionSink*
         rv = QoreValue();
     }
     return toBits(rv);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_remove_local_throwing(LocalVar* var,
         ExceptionSink* xsink) {
