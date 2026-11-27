@@ -125,6 +125,10 @@ int port = server.addListener(<HttpListenerOptionInfo>{"service": 0}).port;
     trusted code opts in to it with
     @ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()".
     A handler that restricted code creates gets the request without its credentials from the HTTP server as well.
+    The resolvers of each type are given as a hash (the executor refuses another value, such as an object whose
+    members hold code that it could not check), a WebSocket connection is checked for its own executor, and the
+    context of the resolvers of a subscription is decided again for each event, so a resolver whose %Program is
+    restricted while the subscription runs gets the request without its credentials from the next event on.
 
     @section graphqlhandlerrelnotes Release Notes
 

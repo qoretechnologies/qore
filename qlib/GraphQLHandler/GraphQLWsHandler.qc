@@ -107,16 +107,19 @@ public class GraphQLWsHandler inherits WebSocketHandler::WebSocketHandler {
         class of the executor checked by the handler itself; see @ref graphqlhandler_credentials), else \a cx as given; the connection calls it for each operation
 
         @param cx the request context of the connection
+        @param ex the executor of the connection, if not the handler's
 
         @return the context value of the resolvers
     */
-    hash<auto> getExecutionContext(hash<auto> cx) {
+    hash<auto> getExecutionContext(hash<auto> cx, *GraphQLExecutor ex) {
+        # the executor of the connection, or the handler's
+        GraphQLExecutor exec = ex ?? executor;
         # the decision kept while the restriction epoch does not change, for the same executor (qore#7303)
         *hash<auto> trust = executor_trust;
-        if (trust && trust.executor === executor && trust.epoch == SandboxManager::getRestrictionEpoch()) {
+        if (trust && trust.executor === exec && trust.epoch == SandboxManager::getRestrictionEpoch()) {
             return cx;
         }
-        return executorIsRestricted() ? filterRequestForCode(cx, cx.hdr ?? {}).cx : cx;
+        return executorIsRestricted(exec) ? filterRequestForCode(cx, cx.hdr ?? {}).cx : cx;
     }
 
     #! Returns @ref True if the executor runs the code of a restricted %Program, and keeps a decision that it does
@@ -124,8 +127,7 @@ public class GraphQLWsHandler inherits WebSocketHandler::WebSocketHandler {
     /** The class of the executor is checked here as well as by the executor, so that the decision never depends on
         the object that is judged alone; fails closed
     */
-    private:internal bool executorIsRestricted() {
-        GraphQLExecutor ex = executor;
+    private:internal bool executorIsRestricted(GraphQLExecutor ex) {
         int object_epoch;
         int code_epoch;
         bool restricted;
@@ -178,7 +180,7 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
         if (gctx.typeCode() != NT_HASH) {
             return gctx;
         }
-        return cast<GraphQLWsHandler>(handler).getExecutionContext(gctx);
+        return cast<GraphQLWsHandler>(handler).getExecutionContext(gctx, executor);
     }
 
     #! handles an incoming text protocol message
@@ -313,6 +315,8 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
     private streamLoop(string id, hash<auto> subscription) {
         AbstractIterator it;
         try {
+            # the context of the resolvers is decided again for the event source and for each event (qore#7303)
+            subscription.ctx = getExecutionContext();
             it = executor.getSubscriptionStream(subscription);
         } catch (hash<ExceptionInfo> ex) {
             sendMsg({"type": "error", "id": id, "payload": ({"message": ex.desc},)});
@@ -332,6 +336,7 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
         }
         try {
             while (isActive(id) && it.next()) {
+                subscription.ctx = getExecutionContext();
                 hash<auto> ev = executor.resolveSubscriptionEvent(subscription, it.getValue());
                 sendMsg({"type": "next", "id": id, "payload": ev});
             }
