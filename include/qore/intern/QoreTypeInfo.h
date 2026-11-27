@@ -235,8 +235,9 @@ public:
     //! returns true if \a ti is a union with an enum type that accepts the enum value \a n (qore#6277, qore#6407)
     DLLLOCAL static bool unionHasEnumTypeFor(const QoreTypeInfo* ti, const QoreValue& n);
 
-    //! inlined explicitly: the fast path of the parameters of every call (see acceptInputParam())
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool acceptsRuntimeValueWithoutFilter(const QoreValue& n) const {
+    //! the fast path of the parameters of every call (see acceptInputParam()); left to the compiler to inline, as an
+    //! inlining forced at every caller costs the calls of scalar parameters more
+    DLLLOCAL bool acceptsRuntimeValueWithoutFilter(const QoreValue& n) const {
         if (n.isEnum()) {
             return false;
         }
