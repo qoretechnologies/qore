@@ -2587,7 +2587,8 @@ static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_
     - code that is restricted or acts for restricted code (see isRestricted() and @ref sandbox_manager_classes) is
       refused, whatever it registers
     - code that a trusted (governed) sandbox governs (one that allows uncontrolled APIs) is allowed only if no value
-      that it registers (also in a list or hash, not in the members of an object) records the provenance of a sandbox
+      that it registers (also in lists and hashes, and in the members of objects at every access level, also of nested
+      objects) records the provenance of a sandbox
       or the restrictions of the code that created it, or runs the code of a sandboxed %Program (an object of a class
       of such a %Program, its closure, function or method): such a value would bring the interrupts, limits and
       accounting of the sandbox to every later user of the registry, and code of a sandboxed %Program is governed by
@@ -2595,8 +2596,11 @@ static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_
       registers in callDetached()
     - code that no sandbox governs is not affected, as with checkProcessWideRegistration()
 
-    A registry or setting that stores no code and no object (a flag, a number, a string) passes no value: then only
-    restricted code is refused.
+    Code that a sandbox with an isolation domain governs (or a mixed one) is refused, also for a setting with no value,
+    and so is a value that is nested too deeply or holds too many values to be checked, or one with an object whose
+    members cannot be read at the time of the call (fails closed).  A registry or setting that stores no code and no
+    object (a flag, a number, a string) passes no value: then restricted code and code under an isolation domain are
+    refused.
 
     The check fails closed: a change is refused if the governing sandbox cannot be resolved.  It reveals only whether
     the calling code is restricted or governed and whether the values carry a sandbox, so it is not restricted itself.

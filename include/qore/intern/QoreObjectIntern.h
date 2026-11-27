@@ -1172,6 +1172,15 @@ public:
     DLLLOCAL void setCopyProvenance(const qore_object_private& source);
 
     //! Returns the sandbox context that owns the object, or nullptr if no sandbox owns it (qore#6842)
+    //! Gives references to the values of the members of the object at every access level, from its internal storage
+    //! (also the members of each class, private:internal members), for the value-aware registration checks (qore#7745)
+    /** The caller releases the values.  Nothing for a deleted object.
+
+        @return 0 for OK, -1 if the members cannot be read now: the current thread holds the object's write lock, or
+        an allocation failed (the values given so far are in \a values)
+    */
+    DLLLOCAL int getMemberValuesForCheck(std::vector<QoreValue>& values) const;
+
     DLLLOCAL QoreSandboxContext* getSandboxOwner() const {
         return sandbox_owner.load(std::memory_order_acquire);
     }

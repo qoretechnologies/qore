@@ -847,6 +847,40 @@ bool qore_object_private::scanRegisteredPrivateData(RSetHelper& rsh, ExceptionSi
     return false;
 }
 
+int qore_object_private::getMemberValuesForCheck(std::vector<QoreValue>& values) const {
+    // the members cannot be read consistently while the current thread changes them or holds the object's recursive
+    // section (and the read lock would wait for the thread itself): fails closed
+    int tid = q_gettid();
+    if (rml.hasWriteLock(tid) || rml.hasRSectionLock(tid)) {
+        return -1;
+    }
+    QoreSafeVarRWReadLocker sl(rml);
+    if (status == OS_DELETED) {
+        return 0;
+    }
+    try {
+        // each value is referenced once it is in the vector, so that the caller releases every value given
+        auto add = [&values](const QoreHashNode* h) {
+            ConstHashIterator hi(h);
+            while (hi.next()) {
+                values.push_back(hi.get());
+                values.back().ref();
+            }
+        };
+        if (data) {
+            add(data);
+        }
+        if (cdmap) {
+            for (const auto& i : *cdmap) {
+                add(i.second);
+            }
+        }
+    } catch (std::bad_alloc&) {
+        return -1;
+    }
+    return 0;
+}
+
 QoreHashNode* qore_object_private::copyData(ExceptionSink* xsink, bool throw_exception) const {
     QoreSafeVarRWReadLocker sl(rml);
 
