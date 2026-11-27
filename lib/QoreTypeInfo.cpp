@@ -6969,17 +6969,13 @@ bool QoreTypeInfo::unionHasEnumTypeFor(const QoreTypeInfo* ti, const QoreValue& 
     object and a list or hash freed under a weak reference (or a copy of one) are no value (qore#7760)
 */
 static QORE_INTERN_ALWAYS_INLINE bool qore_value_is_dead(const QoreValue& n, qore_type_t t) {
-    // the node is read directly: the value of an object, a list or a hash is always a node (an enum value, whose base
-    // type is the type of its value, is not one)
+    // the node is read directly: the value of an object, a list or a hash is always a node (an enum value has the
+    // type of its base type, which is int, string, float or number)
     if (t == NT_OBJECT) {
-        return n.isPointer() && !qore_object_private::isValidInline(static_cast<const QoreObject*>(n.getPtr()));
+        return !qore_object_private::isValidInline(static_cast<const QoreObject*>(n.getPtr()));
     }
-    if (t == NT_LIST) {
-        // a list freed under a weak reference, or a copy of one, cannot be changed (qore#7198)
-        return n.isPointer() && !qore_list_private::get(*static_cast<const QoreListNode*>(n.getPtr()))->valid;
-    }
-    return t == NT_HASH && n.isPointer()
-        && !qore_hash_private::get(*static_cast<const QoreHashNode*>(n.getPtr()))->valid;
+    // a list or hash freed under a weak reference, or a copy of one, cannot be changed (qore#7198)
+    return (t == NT_LIST || t == NT_HASH) && qore_container_is_freed(n.getPtr(), t);
 }
 
 bool QoreTypeInfo::isDeadValue(const QoreValue& n) {
@@ -7360,12 +7356,15 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
             break;
         }
         case QTS_HASHDECL: {
-            if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
-                goto dead_value;
-            }
             const TypedHashDecl* hd = nullptr;
             if (t == NT_HASH) {
+                // a hash freed under a weak reference is no value (qore#7760): checked where the hash is read
+                if (qore_container_is_freed(n.getPtr(), NT_HASH)) [[unlikely]] {
+                    goto dead_value;
+                }
                 hd = n.get<const QoreHashNode>()->getHashDecl();
+            } else if ((t == NT_OBJECT || t == NT_LIST) && qore_value_is_dead(n, t)) [[unlikely]] {
+                goto dead_value;
             } else if (t == NT_WEAKREF_HASH) {
                 // a hash keeps its hashdecl when it is freed
                 hd = n.get<const WeakHashReferenceNode>()->borrow()->getHashDecl();
@@ -7386,10 +7385,11 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
             break;
         }
         case QTS_COMPLEXHASH: {
-            if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
-                goto dead_value;
-            }
             if (t == NT_HASH) {
+                // a hash freed under a weak reference is no value (qore#7760)
+                if (qore_container_is_freed(n.getPtr(), NT_HASH)) [[unlikely]] {
+                    goto dead_value;
+                }
                 if (is_auto_vti(uTi())) {
                     ok = true;
                     break;
@@ -7405,6 +7405,8 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
                 if (err) {
                     return true;
                 }
+            } else if ((t == NT_OBJECT || t == NT_LIST) && qore_value_is_dead(n, t)) [[unlikely]] {
+                goto dead_value;
             } else if (t == NT_WEAKREF_HASH) {
                 if (is_auto_vti(uTi())) {
                     ok = true;
@@ -7423,10 +7425,11 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
         }
         case QTS_COMPLEXSOFTLIST:
         case QTS_COMPLEXLIST: {
-            if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
-                goto dead_value;
-            }
-            if (n.getType() == NT_LIST) {
+            if (t == NT_LIST) {
+                // a list freed under a weak reference is no value (qore#7760)
+                if (qore_container_is_freed(n.getPtr(), NT_LIST)) [[unlikely]] {
+                    goto dead_value;
+                }
                 if (is_auto_vti(uTi())) {
                     ok = true;
                     break;
@@ -7439,7 +7442,9 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
                 bool err = false;
                 ok = acceptInputComplexListImpl(xsink, typeInfo, arg_type, obj, param_num, param_name, n, lvhelper, l,
                     err, policy);
-            } else if (n.getType() == NT_WEAKREF_LIST) {
+            } else if ((t == NT_OBJECT || t == NT_HASH) && qore_value_is_dead(n, t)) [[unlikely]] {
+                goto dead_value;
+            } else if (t == NT_WEAKREF_LIST) {
                 // a weak reference to a list is accepted like the list it refers to, as for a weak reference to a
                 // hash above
                 if (is_auto_vti(uTi())) {
@@ -7561,10 +7566,29 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
                     n = base_val;
                 }
             }
-            if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
+            // a value of the spec's type is checked for its state only if it can be one that a type takes as no
+            // value (qore#7760); any other one is checked before it is refused, as it is taken as no value
+            if (u.t == t) {
+                // the value's type is known here: one load of its state
+                if (t >= NT_LIST) [[unlikely]] {
+                    if (t == NT_LIST) {
+                        if (qore_container_is_freed(n.getPtr(), NT_LIST)) [[unlikely]] {
+                            goto dead_value;
+                        }
+                    } else if (t == NT_HASH) {
+                        if (qore_container_is_freed(n.getPtr(), NT_HASH)) [[unlikely]] {
+                            goto dead_value;
+                        }
+                    } else if (t == NT_OBJECT
+                            && !qore_object_private::isValidInline(static_cast<const QoreObject*>(n.getPtr())))
+                            [[unlikely]] {
+                        goto dead_value;
+                    }
+                }
+                ok = true;
+            } else if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
                 goto dead_value;
-            }
-            if (u.t == NT_ALL || u.t == t) {
+            } else if (u.t == NT_ALL) {
                 ok = true;
             }
             break;
@@ -7575,7 +7599,7 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
             if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
                 goto dead_value;
             }
-            if (u.t == NT_ALL || u.t == n.getType()) {
+            if (u.t == NT_ALL || u.t == t) {
                 ok = true;
             }
             break;
@@ -7717,12 +7741,10 @@ template <typename MatchPolicy>
 qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, bool exact, bool fold,
         MatchPolicy policy) const {
     qore_type_t ot = n.getType();
-    // a value that a type takes as no value is matched as no value, as it is accepted, except by a class type, which
-    // matches a deleted object by its class (qore#7760; see QoreTypeInfo::isDeadValue())
-    if (QoreTypeInfo::mayBeDeadType(ot) && typespec != QTS_CLASS && typespec != QTS_PARAMCLASS
-            && qore_value_is_dead(n, ot)) [[unlikely]] {
-        return runtimeAcceptsValueImpl(QoreValue(), exact, fold, policy);
-    }
+    // a value that a type takes as no value (qore#7760; see QoreTypeInfo::isDeadValue()) is matched as no value, as it
+    // is accepted, except by a class type, which matches a deleted object by its class: each spec that can match such
+    // a value checks it where it reads the value (goto dead_value), so that the class specs and the other values pay
+    // nothing for it
     // issue #2928 we must ensure that each typespec only access its own data in the union
     switch (typespec) {
         case QTS_CLASS: {
@@ -7804,6 +7826,9 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
         case QTS_HASHDECL: {
             const TypedHashDecl* hd = nullptr;
             if (ot == NT_HASH) {
+                if (qore_container_is_freed(n.getPtr(), NT_HASH)) [[unlikely]] {
+                    goto dead_value;
+                }
                 hd = n.get<const QoreHashNode>()->getHashDecl();
             } else if (ot == NT_WEAKREF_HASH) {
                 // a hash keeps its hashdecl when it is freed
@@ -7840,6 +7865,9 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
             // meanwhile (qore#7375)
             qore_weak_target_ref<QoreHashNode> weak_target;
             if (ot == NT_HASH) {
+                if (qore_container_is_freed(n.getPtr(), NT_HASH)) [[unlikely]] {
+                    goto dead_value;
+                }
                 h = n.get<const QoreHashNode>();
                 ti = h->getValueTypeInfo();
             } else if (ot == NT_WEAKREF_HASH) [[unlikely]] {
@@ -7889,6 +7917,9 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
             // meanwhile (qore#7375)
             qore_weak_target_ref<QoreListNode> weak_target;
             if (ot == NT_LIST) {
+                if (qore_container_is_freed(n.getPtr(), NT_LIST)) [[unlikely]] {
+                    goto dead_value;
+                }
                 l = n.get<const QoreListNode>();
                 ti = l->getValueTypeInfo();
             } else if (ot == NT_WEAKREF_LIST) [[unlikely]] {
@@ -7918,6 +7949,10 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
                 }
             }
             if (typespec == QTS_COMPLEXSOFTLIST) {
+                // a soft list type takes a deleted object or a freed hash as no value
+                if ((ot == NT_OBJECT || ot == NT_HASH) && qore_value_is_dead(n, ot)) [[unlikely]] {
+                    goto dead_value;
+                }
                 qore_type_result_e rv = policy.value(uTi(), n, fold);
                 if (rv > 0) {
                     // do not return an exact match if we have to convert to a list
@@ -7968,6 +8003,9 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
                     h = qore_hash_private::get(*n.get<const WeakHashReferenceNode>()->borrow());
                 }
                 if (h) {
+                    if (ot == NT_HASH && !h->valid) [[unlikely]] {
+                        goto dead_value;
+                    }
                     if (h->hashdecl || h->complexTypeInfo) {
                         return QTI_NEAR;
                     }
@@ -7983,6 +8021,9 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
                     l = qore_list_private::get(*n.get<const WeakListReferenceNode>()->borrow());
                 }
                 if (l) {
+                    if (ot == NT_LIST && !l->valid) [[unlikely]] {
+                        goto dead_value;
+                    }
                     if (l->complexTypeInfo) {
                         return QTI_NEAR;
                     }
@@ -7994,7 +8035,17 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
             }
 
             if (u.t == NT_ALL || u.t == ot) {
+                // the object type does not match a deleted object, which is no value
+                if (u.t == NT_OBJECT
+                        && !qore_object_private::isValidInline(static_cast<const QoreObject*>(n.getPtr())))
+                        [[unlikely]] {
+                    goto dead_value;
+                }
                 return exact ? QTI_IDENT : QTI_AMBIGUOUS;
+            }
+            // the type of no value matches a value that a type takes as no value
+            if (u.t == NT_NOTHING && QoreTypeInfo::mayBeDeadType(ot) && qore_value_is_dead(n, ot)) [[unlikely]] {
+                goto dead_value;
             }
             break;
 
@@ -8019,6 +8070,9 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
     }
 
     return QTI_NOT_EQUAL;
+
+dead_value:
+    return runtimeAcceptsValueImpl(QoreValue(), exact, fold, policy);
 }
 
 qore_type_result_e QoreTypeInfo::runtimeAcceptsValue(const QoreValue& n) const {

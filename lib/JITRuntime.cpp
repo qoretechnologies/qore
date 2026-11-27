@@ -23641,7 +23641,11 @@ extern "C" DLLEXPORT int qore_rt_value_is_live(uint64_t value) {
         return 1;
     }
     qore_type_t t = node->getType();
-    return !QoreTypeInfo::mayBeDeadType(t) || !QoreTypeInfo::isDeadValue(v, t);
+    // the state is read inline: one load for a list or a hash, the object's status for an object
+    if (t == NT_LIST || t == NT_HASH) {
+        return !qore_container_is_freed(node, t);
+    }
+    return t != NT_OBJECT || qore_object_private::isValidInline(static_cast<const QoreObject*>(node));
 }
 
 extern "C" DLLEXPORT void qore_rt_check_valid_object_call_receiver(

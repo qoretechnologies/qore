@@ -15289,6 +15289,57 @@ llvm::Value* QoreIRToLLVM::emitFallbackResultToFastReturnKind(llvm::Module& modu
     return result;
 }
 
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::fastEntryArgsNeedOnlyLiveGuards(const BatchCalleeInfo& info,
+        const std::vector<uint32_t>& raw_arg_ids) const {
+    bool live = false;
+    for (unsigned i = 0; i < info.num_params && i < raw_arg_ids.size(); ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "fast-entry live-value guard analysis")) {
+            return false;
+        }
+        if (fastEntryArgumentNeedsNothingGuard(info, i, raw_arg_ids[i])) {
+            return false;
+        }
+        if (!live && fastEntryArgumentNeedsLiveGuard(info, i, raw_arg_ids[i])) {
+            live = true;
+        }
+    }
+    return live;
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitFastEntryLiveGuards(llvm::Module& module, llvm::Value* can_use_fast_entry,
+        const BatchCalleeInfo& info, const std::vector<llvm::Value*>& raw_args,
+        const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args) {
+    auto live = module.getOrInsertFunction("qore_rt_value_is_live",
+        llvm::FunctionType::get(i32_type, {i64_type}, false));
+    if (auto* live_fn = llvm::dyn_cast<llvm::Function>(live.getCallee())) {
+        // it only reads the value
+        live_fn->addFnAttr(llvm::Attribute::NoUnwind);
+        live_fn->addFnAttr(llvm::Attribute::WillReturn);
+        live_fn->setMemoryEffects(llvm::MemoryEffects::readOnly());
+    }
+    for (unsigned i = 0; i < info.num_params && i < raw_arg_ids.size() && i < raw_args.size(); ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "fast-entry live-value guard lowering")) {
+            // a call whose checks are not all emitted takes the generic call
+            return llvm::ConstantInt::getFalse(ctx);
+        }
+        if (!fastEntryArgumentNeedsLiveGuard(info, i, raw_arg_ids[i])) {
+            continue;
+        }
+        llvm::Value* boxed = i < boxed_args.size() && boxed_args[i]
+            ? boxed_args[i] : boxValue(raw_args[i], raw_arg_ids[i]);
+        llvm::Value* ok = builder->CreateCall(live, {boxed});
+        can_use_fast_entry = builder->CreateAnd(can_use_fast_entry,
+            builder->CreateICmpNE(ok, llvm::ConstantInt::get(i32_type, 0)));
+        if (current_ir_func && QORE_ENV_IS_SET("QORE_JIT_DEBUG_LIVE_GUARDS")) {
+            fprintf(stderr, "JIT: fast-entry argument %u has a live-value guard for SSA value %u in '%s'\n", i,
+                raw_arg_ids[i], current_ir_func->getDisplayName().c_str());
+        }
+    }
+    return can_use_fast_entry;
+}
+
 llvm::Value* QoreIRToLLVM::emitFastEntryDateKindGuards(llvm::Module& module, llvm::Value* can_use_fast_entry,
         const std::vector<uint8_t>& date_kind_guards, const std::vector<llvm::Value*>& raw_args,
         const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args) {
@@ -28920,6 +28971,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         date_kind_guards_out);
             // JIT: a call that needs date kind checks calls the fast entry if they pass, else the batch entry
             bool jit_date_guarded_approach_b = false;
+            // JIT: a call whose arguments need a live-value check (qore#7760) calls the fast entry if they pass, as
+            // for the date kind checks
+            bool jit_live_guarded_approach_b = false;
             if (is_approach_b && !call_date_kind_guards.empty()) {
                 is_approach_b = false;
                 jit_date_guarded_approach_b = true;
@@ -28988,11 +29042,24 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     if (fastEntryNativeArgsNeedNothingGuard(
                             callee_info, raw_arg_ids)) {
                         is_approach_b = false;
+                        // an argument that only needs the check of a deleted object or a freed container (qore#7760)
+                        // keeps the direct call of the fast entry, guarded by the check, as for date kind checks
+                        if (!aot_mode && fastEntryArgsNeedOnlyLiveGuards(callee_info, raw_arg_ids)
+                                && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_LIVE_GUARDED_FAST_ENTRY")) {
+                            jit_date_guarded_approach_b = true;
+                            jit_live_guarded_approach_b = true;
+                        }
                     }
                 }
-                if (jit_date_guarded_approach_b
+                if (jit_date_guarded_approach_b && !jit_live_guarded_approach_b
                         && fastEntryNativeArgsNeedNothingGuard(*direct_batch_callee, raw_arg_ids)) {
-                    jit_date_guarded_approach_b = false;
+                    // only the live-value checks can be added to the date kind checks
+                    if (!aot_mode && fastEntryArgsNeedOnlyLiveGuards(*direct_batch_callee, raw_arg_ids)
+                            && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_LIVE_GUARDED_FAST_ENTRY")) {
+                        jit_live_guarded_approach_b = true;
+                    } else {
+                        jit_date_guarded_approach_b = false;
+                    }
                 }
                 if (jit_ref_fast_entry
                         && fastEntryNativeArgsNeedNothingGuard(*direct_batch_callee, raw_arg_ids)) {
@@ -30504,6 +30571,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         llvm::Value* can_use_fast_entry = emitFastEntryDateKindGuards(module,
                             llvm::ConstantInt::getTrue(ctx), call_date_kind_guards, raw_args, raw_arg_ids,
                             boxed_args);
+                        if (jit_live_guarded_approach_b) {
+                            can_use_fast_entry = emitFastEntryLiveGuards(module, can_use_fast_entry, callee_info,
+                                raw_args, raw_arg_ids, boxed_args);
+                        }
                         guarded_fast_bb = llvm::BasicBlock::Create(ctx, "date_guarded_fast", llvm_func);
                         llvm::BasicBlock* fallback_bb = llvm::BasicBlock::Create(ctx, "date_guarded_fallback",
                             llvm_func);

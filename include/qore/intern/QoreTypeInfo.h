@@ -109,6 +109,10 @@ DLLLOCAL void qore_type_info_destroyed(const QoreTypeInfo* ti);
 DLLLOCAL bool qore_type_info_is_live(const QoreTypeInfo* ti);
 #endif
 
+//! Returns true if \a p, a list (\a t is NT_LIST) or a hash (NT_HASH), was freed under a weak reference, or is a copy
+//! of one, which a type takes as no value (qore#7760); defined inline in qore/intern/QoreContainerFreed.h
+DLLLOCAL inline bool qore_container_is_freed(const AbstractQoreNode* p, qore_type_t t);
+
 class QoreTypeInfo {
 public:
     const q_return_vec_t return_vec;
@@ -237,27 +241,27 @@ public:
 
     //! the fast path of the parameters of every call (see acceptInputParam()); left to the compiler to inline, as an
     //! inlining forced at every caller costs the calls of scalar parameters more
+    /** An object is always checked, as before; a list or hash is accepted only if it was not freed under a weak
+        reference, which a type takes as no value (qore#7760): the spec that matches tells whether to check it
+        (QoreAcceptSpec::fast_accept), so that a scalar value and an object cost what they did, and the check is one
+        inline load of the container's state (qore_container_is_freed())
+    */
     DLLLOCAL bool acceptsRuntimeValueWithoutFilter(const QoreValue& n) const {
         if (n.isEnum()) {
             return false;
         }
 
         qore_type_t t = n.getType();
-        // an object is always checked; so is a list or hash freed under a weak reference, which a type takes as no
-        // value (qore#7760); one comparison for a scalar value, as for the object test alone
-        if (mayBeDeadType(t)) {
-            if (t == NT_OBJECT) {
-                return false;
-            }
-            if (t <= NT_HASH && isDeadValue(n, t)) {
-                return false;
-            }
+        // an object is always checked
+        if (t == NT_OBJECT) {
+            return false;
         }
 
         for (const QoreAcceptSpec& as : accept_vec) {
-            // a typed callable checks the signature of the callable with the map of its specs (qore#6660)
-            if (!as.map && as.spec.isRuntimeBaseType(t)) {
-                return true;
+            // a plain type without a map (a typed callable checks the signature of the callable with the map of its
+            // specs, qore#6660)
+            if (as.fast_t == t) {
+                return as.fast_accept || !qore_container_is_freed(n.getPtr(), t);
             }
         }
         return false;
