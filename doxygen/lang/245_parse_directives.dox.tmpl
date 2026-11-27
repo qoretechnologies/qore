@@ -93,7 +93,7 @@
     |@ref ifdef "%ifdef" <em>define_name</em>|Opens a @ref conditional_parsing "conditionally-parsed" block; if the given @ref conditional_parsing "parse define" is defined, then the block after the @ref ifdef "%ifdef" is parsed until either an @ref elif "%elif", @ref else "%else", or an @ref endif "%endif" <br/><br/>Since %Qore 0.8.3
     |@ref ifndef "%ifndef" <em>define_name</em>|Opens a @ref conditional_parsing "conditionally-parsed" block; if the given @ref conditional_parsing "parse define" is not defined, then the block after the @ref ifndef "%ifndef" is parsed until either an @ref elif "%elif", @ref else "%else", or an @ref endif "%endif" <br/><br/>Since %Qore 0.8.3
     |@ref include "%include" <em>file_name</em>|Starts parsing \a file_name immediately. Parsing resumes with the current input after \a file_name has been completely parsed
-    |@ref lockdown "%lockdown"|Made up of @ref no-external-access "%no-external-access", @ref no-threads "%no-threads", and @ref no-io "%no-io"; equivalent to parse option @ref Qore::PO_LOCKDOWN and the \c --lockdown command line option
+    |@ref lockdown "%lockdown"|Made up of @ref no-external-access "%no-external-access", @ref no-threads "%no-threads", @ref no-io "%no-io", and @ref no-reflection "%no-reflection"; equivalent to parse option @ref Qore::PO_LOCKDOWN and the \c --lockdown command line option
     |@ref lock-options "%lock-options"|Prohibits further changes to parse options (equivalent to the <tt>-</tt><tt>-lock-options</tt> command line option)
     |@ref lock-warnings "%lock-warnings"|Prohibits further changes to the warning mask (equivalent to the <tt>-</tt><tt>-lock-warnings</tt> command line option)
     |@ref loose-args "%loose-args"|reverts the effect of the @ref strict-args "%strict-args" parse options
@@ -1590,7 +1590,7 @@ sub validate_input(int value, int max_value) {
     @ref Qore::PO_LOCKDOWN
 
     @par Description:
-    The most restrictive parse restriction, making any external access, threading, i/o, etc illegal.  Made up of @ref no-external-access "%no-external-access", @ref no-threads "%no-threads", and @ref no-io "%no-io"
+    The most restrictive parse restriction, making any external access, threading, i/o, reflection, etc illegal.  Made up of @ref no-external-access "%no-external-access", @ref no-threads "%no-threads", @ref no-io "%no-io", and @ref no-reflection "%no-reflection"
 
     <hr>
     @section lock-options %lock-options
