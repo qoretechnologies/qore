@@ -133,7 +133,9 @@ Program p(opts);
       functionality through module code, give its %Program a @ref Qore::SandboxManager "SandboxManager" (with a default
       deny policy to keep it and the modules it was given off the network or the filesystem; see
       @ref sandbox_net_rules and @ref sandbox_fs_policy), or @ref Qore::PO_NO_MODULES "PO_NO_MODULES" so that it cannot
-      import modules
+      import modules.  A %Program that module code creates while the code of a %Program with restrictions is on the
+      call stack takes and locks those restrictions all the same, whoever creates it (see
+      @ref program_creator_restrictions)
     - <b>Code of other Programs</b>: only module code, the code of a %Program with
       @ref Qore::PO_IN_MODULE "PO_IN_MODULE" (the %Program of a user module), inherits the restrictions of a sandboxed
       caller.  The code of any other %Program that a sandboxed %Program calls, such as a function imported with

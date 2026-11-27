@@ -3097,6 +3097,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a @ref Qore::Program "Program" created while restricted code is on the call stack takes and locks the
+      functional-domain restrictions of that code whatever code creates it, also module code that the restricted code
+      calls (@ref program_creator_restrictions; <a href="https://github.com/qoretechnologies/qore/issues/7860">issue
+      7860</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
