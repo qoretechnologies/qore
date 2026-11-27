@@ -195,7 +195,8 @@ module HttpServerUtil {
     objects of the server, the handler's state and the credentials of the request; as it consumes the credentials
     itself, it gets the \c Authorization field of a trusted handler that trusted code opted in to it
     (@ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()"),
-    and the handler gets what the authenticator sets in the request context, such as the user.
+    and the handler gets the user that the authenticator identifies and the new keys that it adds to the request
+    context, not its changes of the keys of the request or of the server.
     A stream request of a class of a restricted %Program that a trusted handler creates without filtering the request
     for it is refused (\c HTTP-SERVER-ERROR): a trusted handler that creates the stream requests of restricted code
     filters its requests (setFilterRequests() or setHostsCode()).  The refusal recognizes the request context that
@@ -5570,10 +5571,12 @@ public class AbstractHttpRequestHandler {
         @ref HttpServer::AbstractStreamRequest::filterRequest() "AbstractStreamRequest::filterRequest()"): without the
         objects of the server, the state of the handler and the credentials of the request; it gets the
         \c Authorization field only when trusted code opted in to it with setRequestCredentialHeaders(), as the
-        authenticator is the code that consumes it.  The changes that it makes to its copy of the context are taken
-        over, other than to the keys that its copy did not have and to the keys of the server's objects
-        (@ref HttpServer::AbstractStreamRequest::ServerContextKeys "ServerContextKeys"), which keep their raw values in
-        \a cx: it cannot replace what was withheld from it, such as the raw \c Authorization value.
+        authenticator is the code that consumes it.  Of the changes that it makes to its copy of the context, only the
+        user that it identifies (\c user) and the new keys that it adds are taken over: not the keys of the request
+        (@ref HttpServer::AbstractStreamRequest::ContextKeys "ContextKeys", such as \c ssl, \c peer-info, \c url
+        and \c header-info), not those of the server's objects
+        (@ref HttpServer::AbstractStreamRequest::ServerContextKeys "ServerContextKeys"), and not a key that was
+        withheld from it, which keep their raw values in \a cx.
     */
     private:internal *hash<HttpResponseInfo> authenticateRestrictedAuthenticator(AbstractAuthenticator authenticator,
             HttpListenerInterface listener, hash<auto> hdr, reference<hash<auto>> cx) {
@@ -5585,17 +5588,22 @@ public class AbstractHttpRequestHandler {
             });
         hash<auto> fcx = filtered.cx;
         *hash<HttpResponseInfo> ah = authenticator.authenticateRequest(listener, filtered.hdr, \fcx);
-        # the keys that its copy did not have keep their raw values (merge())
-        hash<auto> rcx = HttpPlatformAuthentication::merge(cx, filtered.cx, fcx);
-        # the keys of the server's objects as well, also those that the raw context does not have
-        foreach string key in (AbstractStreamRequest::ServerContextKeys) {
-            if (cx.hasKey(key)) {
-                rcx{key} = cx{key};
+        # only the user that it identified and the new keys that it adds are taken over: never a key of the request
+        # (ContextKeys: the request, its header information and the peer, which the server set) or of the server
+        # (ServerContextKeys), and never a key that was withheld from it (qore#7303)
+        if (fcx.user !== filtered.cx.user) {
+            if (fcx.hasKey("user")) {
+                cx.user = fcx.user;
             } else {
-                remove rcx{key};
+                remove cx.user;
             }
         }
-        cx = rcx;
+        foreach string key in (keys fcx) {
+            if (!filtered.cx.hasKey(key) && !cx.hasKey(key) && !inlist(key, AbstractStreamRequest::ContextKeys)
+                    && !inlist(key, AbstractStreamRequest::ServerContextKeys)) {
+                cx{key} = fcx{key};
+            }
+        }
         return ah;
     }
 
