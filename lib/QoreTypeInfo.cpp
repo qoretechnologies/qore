@@ -821,6 +821,22 @@ public:
         return (ti1 && by_type.count(ti1)) || (ti2 && by_type.count(ti2));
     }
 
+    //! Returns true if an entry of a cache names or identifies one of the given types (as evict() finds them)
+    /** Allocates no memory (qore#7708)
+    */
+    bool registersType(const QoreTypeInfo* ti1, const QoreTypeInfo* ti2) {
+        if (empty.load(std::memory_order_acquire)) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(m);
+        for (const type_map_t* tm : {&by_type, &weak_by_type}) {
+            if ((ti1 && tm->count(ti1)) || (ti2 && tm->count(ti2))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     //! Evicts the entries that name a dead type from every cache that registered one
     /** @param release receives what the caches removed, to be released by the caller after the lock is released
     */
@@ -2745,7 +2761,27 @@ void qore_type_retention_breakdown(std::map<std::string, int64_t>& out) {
     out["live parameterized hashdecls"] = qore_live_parameterized_hashdecls.load();
 }
 
+bool qore_derived_types_keyed(const void* owner, const QoreTypeInfo* ti1, const QoreTypeInfo* ti2) {
+    {
+        AutoLocker al(ctl);
+        // as the check of qore_purge_derived_types_intern()
+        if (owner && (derived_type_keys.count(owner) || type_param_owner_keys.count(owner))) {
+            return true;
+        }
+        if ((ti1 && derived_type_keys.count(ti1)) || (ti2 && derived_type_keys.count(ti2))) {
+            return true;
+        }
+    }
+    // the generic caches evicted by qore_purge_and_orphan_derived_types()
+    return qore_generic_cache_registry().registersType(ti1, ti2);
+}
+
 void qore_purge_derived_types(const void* owner, const QoreTypeInfo* ti1, const QoreTypeInfo* ti2) {
+    // nothing is keyed by the great majority of the destroyed types: then nothing is purged, and no memory is
+    // allocated (the purge of a failed copy of a class must not allocate; qore#7708)
+    if (!qore_derived_types_keyed(owner, ti1, ti2)) {
+        return;
+    }
     std::set<const QoreTypeInfo*> dead;
     if (ti1) {
         dead.insert(ti1);

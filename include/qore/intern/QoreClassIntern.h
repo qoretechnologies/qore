@@ -245,9 +245,21 @@ typedef std::map<std::string, AbstractMethod*> amap_t;
 
 struct AbstractMethodMap : amap_t {
     DLLLOCAL AbstractMethodMap(const AbstractMethodMap& old) : relaxed_match(old.relaxed_match) {
-        for (auto& i : old) {
-            assert(!i.second->vlist.empty());
-            insert(amap_t::value_type(i.first, new AbstractMethod(*(i.second))));
+        // the destructor does not run if the constructor fails: the methods copied are freed here (qore#7708)
+        try {
+            for (auto& i : old) {
+                assert(!i.second->vlist.empty());
+                QORE_CLASS_COPY_FAULT_POINT();
+                std::unique_ptr<AbstractMethod> m(new AbstractMethod(*(i.second)));
+                insert(amap_t::value_type(i.first, m.get()));
+                m.release();
+            }
+        } catch (...) {
+            for (auto& i : *this) {
+                delete i.second;
+            }
+            clear();
+            throw;
         }
     }
 
