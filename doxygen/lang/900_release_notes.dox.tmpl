@@ -1540,7 +1540,9 @@
     @ref Qore::SandboxManager::isRestricted() "isRestricted()" does for the calling code (see
     @ref sandbox_restricts).
     @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "SandboxManager::isCodeFromRestrictedProgram()" does
-    the same for the %Program of a call reference or a closure
+    the same for the %Program of a call reference or a closure; with
+    @ref Qore::SandboxManager::getRestrictionEpoch() "SandboxManager::getRestrictionEpoch()" library code keeps an
+    answer that code is trusted until a change of state could restrict it
     (<a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>).
 
     @par Trusted (Governed) and Restricting Sandbox Managers

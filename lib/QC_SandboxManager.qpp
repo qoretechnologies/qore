@@ -479,6 +479,63 @@ bool qore_dbg_program_cache_wait_held(int count, int64 timeout_ms) {
 
 // checks the network policy that applies to the calling code against every address of a TCP destination, as a
 // connection made here would be checked (qore#6745)
+// returns true if a sandbox that does not trust its code governs the code of the closure or call reference (see
+// SandboxManager::isCodeFromRestrictedProgram())
+static bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c) {
+    if (qore_program_is_restricted(qore_call_reference_code_program(c))) {
+        return true;
+    }
+    // a closure or call reference that restricted code created is that code's
+    QoreSandboxContext* creation = qore_get_call_reference_provenance(c);
+    if (!creation) {
+        return false;
+    }
+    bool restricted = false;
+    for (QoreSandboxManager* sm : {creation->manager, creation->policy_manager, creation->provenance_manager,
+            creation->provenance_policy_manager}) {
+        if (sm && !sm->trustsUncontrolledApis()) {
+            restricted = true;
+            break;
+        }
+    }
+    creation->deref();
+    return restricted;
+}
+
+// the check of SandboxManager::isFromRestrictedProgram() and isCodeFromRestrictedProgram() with the restriction epoch
+// (qore#7303): an answer that the code is trusted is given as the epoch at which it was made, which the caller keeps
+// for the next check; it is valid while the epoch has that value (see qore_restriction_epoch()).  The epoch is read
+// before and after the check: an answer made while the epoch changed is not given as one that can be kept, and an
+// answer that the code is restricted never is.  Fails closed.
+template <typename F>
+static bool qore_sandbox_check_with_epoch(const ReferenceNode* epoch, F restricted, ExceptionSink* xsink) {
+    int64 cached;
+    {
+        QoreTypeSafeReferenceHelper rh(epoch, xsink);
+        if (!rh) {
+            return true;
+        }
+        cached = rh.getValue().getAsBigInt();
+    }
+    // the answer kept: trusted while the epoch did not change
+    if (cached > 0 && cached == qore_restriction_epoch()) {
+        return false;
+    }
+    int64 before = qore_restriction_epoch();
+    bool rv;
+    try {
+        rv = restricted();
+    } catch (std::bad_alloc&) {
+        rv = true;
+    }
+    int64 after = qore_restriction_epoch();
+    QoreTypeSafeReferenceHelper rh(epoch, xsink);
+    if (!rh || rh.assign((!rv && before == after) ? before : (int64)0)) {
+        return true;
+    }
+    return rv;
+}
+
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
@@ -2223,6 +2280,96 @@ static bool SandboxManager::isFromRestrictedProgram(object obj) [flags=RET_VALUE
     return qore_object_program_is_restricted(obj);
 }
 
+//! Returns the restriction epoch of the process (qore#7303)
+/** A number, never 0, that changes before and after every change of state that can make code restricted: a policy of
+    a sandbox tightened (setUncontrolledApiPolicy()), a sandbox set for or removed from a %Program
+    (Program::setSandboxManager()), the sandbox of the code that creates a %Program or commits code in it attached to
+    the %Program, a %Program marked sandboxed or restricted by the code that it parses, the sandboxes of a %Program
+    released, and the source %Program of a class released.  An answer of
+    isFromRestrictedProgram(object, reference<int>) or isCodeFromRestrictedProgram(softlist<code>, reference<int>)
+    that the code is trusted is valid while the epoch has the value that it gave: library code keeps the value and
+    compares it with this method, a check that costs a load of the epoch, and makes the check again when the epoch
+    changed.
+
+    It reveals no state of any %Program, so it is not restricted.
+
+    @return the restriction epoch of the process
+
+    @par Example:
+    @code{.py}
+# trusted while the epoch is the one of the last check
+if (trusted_epoch != SandboxManager::getRestrictionEpoch()
+        && SandboxManager::isFromRestrictedProgram(obj, \trusted_epoch)) {
+    # restricted: trusted_epoch is 0
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+static int SandboxManager::getRestrictionEpoch() [flags=RET_VALUE_ONLY] {
+    return qore_restriction_epoch();
+}
+
+//! Returns @ref True if the object is of a restricted %Program, with the epoch of a trusted answer (qore#7303)
+/** As isFromRestrictedProgram(object), which tells whether a sandbox that does not trust its code governs the %Program
+    of the class of the object, and gives the restriction epoch at which an answer that it is trusted can be kept:
+    if \a epoch is the current restriction epoch (getRestrictionEpoch()), which a previous call of this method for
+    the same object gave, the object is trusted and @ref False is returned at once;
+    otherwise the object is checked: if it is trusted, \a epoch is set to the epoch at which the answer was made, and
+    else, or if the epoch changed while the object was checked, to 0, which no epoch has.  The epoch changes before and
+    after every change of state that can make code restricted, so an answer that is kept is never used once the object
+    can be restricted.  Fails closed.
+
+    The caller keeps \a epoch for the same object only, in a place that the code that it judges cannot write: an epoch
+    given for another object, or set by other code, gives no guarantee.
+
+    @param obj the object
+    @param epoch the epoch of the last answer for the object that it is trusted, or 0; set to the epoch of this answer
+    if the object is trusted, else to 0
+
+    @return @ref True if a governing sandbox of the Program of the class of the object refuses uncontrolled APIs
+
+    @see getRestrictionEpoch()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isFromRestrictedProgram(object obj, reference<int> epoch) {
+    return qore_sandbox_check_with_epoch(epoch, [obj] () -> bool {
+        return qore_object_program_is_restricted(obj);
+    }, xsink);
+}
+
+//! Returns @ref True if any of the code is of a restricted %Program, with the epoch of a trusted answer (qore#7303)
+/** As isCodeFromRestrictedProgram(code) for each of \a codes, and gives the restriction epoch at which an answer that
+    they are trusted can be kept, as isFromRestrictedProgram(object, reference<int>) does: if \a epoch is the current
+    restriction epoch, which a previous call of this method for the same code gave, the code is trusted and
+    @ref False is returned at once.  The caller keeps \a epoch for the same list of code only, in a place that the
+    code that it judges cannot write.  Fails closed.
+
+    @param codes the closures and call references
+    @param epoch the epoch of the last answer for the code that it is trusted, or 0; set to the epoch of this answer
+    if all the code is trusted, else to 0
+
+    @return @ref True if a sandbox that does not trust its code governs the code of one of the closures or call
+    references
+
+    @see getRestrictionEpoch()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCodeFromRestrictedProgram(softlist<code> codes, reference<int> epoch) {
+    return qore_sandbox_check_with_epoch(epoch, [codes] () -> bool {
+        ConstListIterator li(codes);
+        while (li.next()) {
+            const ResolvedCallReferenceNode* c = li.getValue().get<const ResolvedCallReferenceNode>();
+            if (!c || qore_sandbox_code_is_restricted(c)) {
+                return true;
+            }
+        }
+        return false;
+    }, xsink);
+}
+
 //! Returns @ref True if a sandbox that does not trust its code governs the code of the given closure or call reference
 /** As isFromRestrictedProgram() decides for an object: the code is restricted when the %Program whose code a call of it
     runs is governed by a sandbox that does not trust its code (one that refuses uncontrolled APIs, see isRestricted()):
@@ -2254,24 +2401,7 @@ bool restricted = SandboxManager::isCodeFromRestrictedProgram(callback);
     @since %Qore 3.0
 */
 static bool SandboxManager::isCodeFromRestrictedProgram(code c) [flags=RET_VALUE_ONLY] {
-    if (qore_program_is_restricted(qore_call_reference_code_program(c))) {
-        return true;
-    }
-    // a closure or call reference that restricted code created is that code's
-    QoreSandboxContext* creation = qore_get_call_reference_provenance(c);
-    if (!creation) {
-        return false;
-    }
-    bool restricted = false;
-    for (QoreSandboxManager* sm : {creation->manager, creation->policy_manager, creation->provenance_manager,
-            creation->provenance_policy_manager}) {
-        if (sm && !sm->trustsUncontrolledApis()) {
-            restricted = true;
-            break;
-        }
-    }
-    creation->deref();
-    return restricted;
+    return qore_sandbox_code_is_restricted(c);
 }
 
 //! Returns the ID of the Program of the class of the given object if a sandbox governs it

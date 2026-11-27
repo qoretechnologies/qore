@@ -1539,6 +1539,8 @@ static T sandbox_intersection_limit(const QoreSandboxManager* manager, T own,
 }
 
 void QoreSandboxManager::setUncontrolledApiPolicy(bool allow) {
+    // a manager that refuses uncontrolled APIs makes the code that it governs restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     fs_mgr.priv->uncontrolled_api_allowed.store(allow, std::memory_order_release);
 }
 
@@ -2272,6 +2274,8 @@ void qore_program_private::getCreatorSandboxRefs(QoreSandboxManager*& creator, Q
 
 int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace) {
     QoreSandboxManager* old;
+    // a manager set or removed can make the Program's code restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     {
         AutoLocker al(sm_lock);
         QoreSandboxManager* cur = sandbox_manager.load(std::memory_order_relaxed);
@@ -2421,6 +2425,21 @@ bool qore_calling_class_is_restricted() {
     return cls && !cls->sys && (cls->sandbox_ctx || cls->isRestrictedCode());
 }
 
+namespace {
+//! the restriction epoch of the process (qore#7303): starts at 1, so that 0 is never a valid epoch
+std::atomic<int64> qore_restriction_epoch_value{1};
+}
+
+int64 qore_restriction_epoch() {
+    return qore_restriction_epoch_value.load(std::memory_order_acquire);
+}
+
+void qore_restriction_epoch_bump() {
+    // release: the state changes before the bump can be seen by a reader that sees the new epoch; acquire: the bump
+    // is ordered after the state changes that come before it in the writer (QoreRestrictionChangeHelper)
+    qore_restriction_epoch_value.fetch_add(1, std::memory_order_acq_rel);
+}
+
 bool qore_program_is_restricted(const QoreProgram* pgm) {
     // fails closed: true if the sandboxes cannot be resolved
     return qore_program_restricted_state(pgm) != 0;
@@ -2529,6 +2548,8 @@ bool qore_add_sandbox_to_slot(QoreThreadLock& lock, std::atomic<QoreSandboxManag
 
 void qore_program_private::addCreatorSandbox(QoreSandboxManager* sm, QoreSandboxManager* policy_sm) {
     assert(sm || policy_sm);
+    // the sandbox of the code that created the Program or added code to it can make its code restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     // after a manager is published, also when the other one cannot be combined: a thread that finds the new
     // generation finds it (see ProgramThreadCountContextHelper::sandboxChainClear())
     bool changed = false;
@@ -2567,7 +2588,11 @@ int qore_program_private::getParseCreatorSandbox(QoreParseCreatorSandbox& pcs, E
     }
     pcs.sandboxed = true;
     pcs.restricted = qore_caller_has_restricted_code();
-    sandboxed.store(true, std::memory_order_release);
+    {
+        // the Program is sandboxed from now on (qore#7303)
+        QoreRestrictionChangeHelper rch;
+        sandboxed.store(true, std::memory_order_release);
+    }
     try {
         qore_caller_sandbox_refs(pcs.sm, pcs.policy);
     } catch (std::bad_alloc&) {
@@ -2633,6 +2658,8 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink) {
     QoreSandboxManager* sm;
     QoreSandboxManager* creator_sm;
     QoreSandboxManager* creator_policy;
+    // a sandboxed Program whose managers are gone is restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     {
         AutoLocker al(sm_lock);
         sm = sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
@@ -2683,6 +2710,8 @@ int qore_program_private::commitPendingCreatorSandbox(ExceptionSink* xsink) {
     }
     dropPendingCreatorSandbox();
     commit_restricted_caller = restricted;
+    // the committed code and the sandbox attached for it can make the Program and its classes restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     // restricted code commits code with no restricting sandbox that the Program keeps: restricted for good
     // (qore#7737); set only when the code is committed, so a parse that fails or is rolled back does not mark it
     if (mark) {
@@ -2702,6 +2731,7 @@ bool qore_program_is_sandboxed(const QoreProgram* pgm) {
 }
 
 void qore_program_mark_sandboxed(QoreProgram& pgm) {
+    QoreRestrictionChangeHelper rch;
     qore_program_private::get(pgm)->sandboxed.store(true, std::memory_order_release);
 }
 

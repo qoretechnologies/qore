@@ -5754,6 +5754,8 @@ public:
             QoreProgram* expected = const_cast<QoreProgram*>(pgm);
             bool taken;
             {
+                // a class whose sandboxed source Program is released is restricted from now on (qore#7303)
+                QoreRestrictionChangeHelper rch;
                 // see getReferencedSourceProgram()
                 std::lock_guard<std::mutex> al(dataLock());
                 released_spgm_id.store(pgm->getProgramId());
@@ -5771,6 +5773,8 @@ public:
             vars.del(xsink);
             QoreProgram* p;
             {
+                // a class whose sandboxed source Program is released is restricted from now on (qore#7303)
+                QoreRestrictionChangeHelper rch;
                 // see getReferencedSourceProgram()
                 std::lock_guard<std::mutex> al(dataLock());
                 p = spgm.load();

@@ -2554,6 +2554,37 @@ private:
 */
 DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
 
+//! Returns the restriction epoch of the process (qore#7303)
+/** A process-wide counter, never 0, that changes before and after every change of state that can make the code of a
+    Program, a class or a call reference restricted (see QoreRestrictionChangeHelper): an answer that code is not
+    restricted, made while the epoch did not change, stays valid while the epoch has the same value.  Read with
+    acquire ordering, so that a reader that sees a value also sees the state changes made before it.
+*/
+DLLLOCAL int64 qore_restriction_epoch();
+
+//! Changes the restriction epoch (qore#7303); see QoreRestrictionChangeHelper
+DLLLOCAL void qore_restriction_epoch_bump();
+
+//! Marks a change of state that can make code restricted (qore#7303)
+/** Changes the restriction epoch before the change is made, so that no answer that the code is trusted made before
+    can be reused once the change can be seen, and again after it is made, so that no answer made while the change
+    was being made (with the new epoch, from the state before the change) can be reused once it is made.  Create it
+    in the scope of the change, before the first store.
+*/
+class QoreRestrictionChangeHelper {
+public:
+    DLLLOCAL QoreRestrictionChangeHelper() {
+        qore_restriction_epoch_bump();
+    }
+
+    DLLLOCAL ~QoreRestrictionChangeHelper() {
+        qore_restriction_epoch_bump();
+    }
+
+    QoreRestrictionChangeHelper(const QoreRestrictionChangeHelper&) = delete;
+    QoreRestrictionChangeHelper& operator=(const QoreRestrictionChangeHelper&) = delete;
+};
+
 //! Releases the values of the per-Program cache of library classes of the Program (see
 //! SandboxManager::setProgramCacheValue()); called when the Program is deleted, while its code can still run
 DLLLOCAL void qore_program_cache_release_values(QoreProgram* pgm, ExceptionSink* xsink);
