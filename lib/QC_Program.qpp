@@ -1934,11 +1934,18 @@ while (wh) {
     - %Qore 0.8.7 the \a source, \a offset, and \a format_label arguments were added
     - %Qore 0.9 parsing can only be executed once per %Program object
     - %Qore 0.9 the \a format_label is obsolete / ignored
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own: the code would run as this %Program's code (see @ref sandbox_lent_program_information)
  */
 *hash<ExceptionInfo> Program::parse(string code, string label, *softint warning_mask, *string source,
         *softint offset, softbool[doc] format_label = True) [dom=EMBEDDED_LOGIC; flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // code restricted from external information cannot compile its code into a Program that may read it (qore#7693)
+    if (qore_program_check_code_creation(p, "parse code", xsink)) {
         return QoreValue();
     }
     if (warning_mask) {
@@ -1998,11 +2005,18 @@ pgm.parseCommit();
     - %Qore 0.8.7 the \a source, \a offset, and \a format_label arguments were added
     - %Qore 0.9 parsing can only be executed once per %Program object
     - %Qore 0.9 the \a format_label is obsolete / ignored
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own: the code would run as this %Program's code (see @ref sandbox_lent_program_information)
  */
 *hash<ExceptionInfo> Program::parsePending(string code, string label, *softint warning_mask, *string source,
         *softint offset, softbool[doc] format_label = True) [dom=EMBEDDED_LOGIC; flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // code restricted from external information cannot compile its code into a Program that may read it (qore#7693)
+    if (qore_program_check_code_creation(p, "parse code", xsink)) {
         return QoreValue();
     }
     if (warning_mask) {
@@ -3187,6 +3201,10 @@ auto val = pgm.getGlobalVariable("error_count", \existsv);
 
     @note since %Qore 3.0 a name with a NUL character names nothing, and @ref Qore::errno() "errno()"
     returns \c EINVAL
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
  */
 auto Program::getGlobalVariable(string variable_name, *reference<bool> found) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -3203,6 +3221,10 @@ auto Program::getGlobalVariable(string variable_name, *reference<bool> found) [f
     ValueHolder rv(xsink);
     if (!q_check_no_nul(variable_name->c_str(), variable_name->size())) {
         rv = p->getGlobalVariableValue(t->c_str(), exists);
+    }
+    // code of the Program that code restricted from external information fetches by name fails closed (qore#7693)
+    if (qore_program_check_fetched_code_value(p, *rv, "Program::getGlobalVariable()", xsink)) {
+        return QoreValue();
     }
 
     if (found) {
@@ -3345,13 +3367,27 @@ auto val = pgm.deserialize(bin);
     \c QORE_HAS_PROGRAM_DESERIALIZE parse define (see @ref conditional_parsing)
 
     @since %Qore 3.0
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
  */
 auto Program::deserialize(binary binary_data, *int flags) [flags=NAMED_ARGS] {
     if (qore_program_check_trusted_serialization(p, "deserialize", xsink)) {
         return QoreValue();
     }
+    // the code of the Program's classes that deserialization runs answers as a lent call's does, and an object of a
+    // class of the Program is host code that the caller could name in the data (qore#7678, qore#7693)
+    QoreLentProgramInfoHelper lent_info(p, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     ReferenceHolder<BinaryInputStream> stream(new BinaryInputStream(binary_data), xsink);
-    return QoreSerializable::deserializeForProgram(xsink, p, **stream, flags);
+    ValueHolder rv(QoreSerializable::deserializeForProgram(xsink, p, **stream, flags), xsink);
+    if (*xsink || qore_program_check_fetched_code_value(p, *rv, "Program::deserialize()", xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Deserializes data produced with @ref Qore::Serializable::serialize() "Serializable::serialize()" into this %Program for trusted code
@@ -3389,13 +3425,27 @@ auto val = pgm.deserialize(str);
     \c QORE_HAS_PROGRAM_DESERIALIZE parse define (see @ref conditional_parsing)
 
     @since %Qore 3.0
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
  */
 auto Program::deserialize(string string_data, *int flags) [flags=NAMED_ARGS] {
     if (qore_program_check_trusted_serialization(p, "deserialize", xsink)) {
         return QoreValue();
     }
+    // the code of the Program's classes that deserialization runs answers as a lent call's does, and an object of a
+    // class of the Program is host code that the caller could name in the data (qore#7678, qore#7693)
+    QoreLentProgramInfoHelper lent_info(p, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     ReferenceHolder<StringInputStream> stream(new StringInputStream(string_data), xsink);
-    return QoreSerializable::deserializeForProgram(xsink, p, **stream, flags);
+    ValueHolder rv(QoreSerializable::deserializeForProgram(xsink, p, **stream, flags), xsink);
+    if (*xsink || qore_program_check_fetched_code_value(p, *rv, "Program::deserialize()", xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Deserializes data produced with @ref Qore::Serializable::serializeToData() "Serializable::serializeToData()" into this %Program for trusted code
@@ -3433,12 +3483,26 @@ auto val = pgm.deserialize(h);
     \c QORE_HAS_PROGRAM_DESERIALIZE parse define (see @ref conditional_parsing)
 
     @since %Qore 3.0
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
  */
 auto Program::deserialize(hash<SerializationInfo> serialization_info, *int flags) [flags=NAMED_ARGS] {
     if (qore_program_check_trusted_serialization(p, "deserialize", xsink)) {
         return QoreValue();
     }
-    return QoreSerializable::deserializeForProgram(xsink, p, *serialization_info, flags);
+    // the code of the Program's classes that deserialization runs answers as a lent call's does, and an object of a
+    // class of the Program is host code that the caller could name in the data (qore#7678, qore#7693)
+    QoreLentProgramInfoHelper lent_info(p, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ValueHolder rv(QoreSerializable::deserializeForProgram(xsink, p, *serialization_info, flags), xsink);
+    if (*xsink || qore_program_check_fetched_code_value(p, *rv, "Program::deserialize()", xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Serializes a value of this %Program with all of its state for trusted code and returns the serialized data as a binary object
@@ -3833,6 +3897,10 @@ auto val = pgm.getDefine("PRODUCTION");
 
     @note since %Qore 3.0 a name with a NUL character names nothing, and @ref Qore::errno() "errno()"
     returns \c EINVAL
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
  */
 auto Program::getDefine(string parse_define) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -3843,8 +3911,16 @@ auto Program::getDefine(string parse_define) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     if (q_check_no_nul(parse_define->c_str(), parse_define->size())) {
         return QoreValue();
     }
-   TempEncodingHelper t(parse_define, QCS_DEFAULT, xsink);
-   return t ? qore_program_private::runTimeGetDefine(p, t->c_str()) : QoreValue();
+    TempEncodingHelper t(parse_define, QCS_DEFAULT, xsink);
+    if (!t) {
+        return QoreValue();
+    }
+    ValueHolder rv(qore_program_private::runTimeGetDefine(p, t->c_str()), xsink);
+    // a define holding code of the host is host code fetched by name (qore#7693)
+    if (*xsink || qore_program_check_fetched_code_value(p, *rv, "Program::getDefine()", xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Retrieves all @ref conditional_parsing "parse defines" in the current Program
@@ -3858,13 +3934,22 @@ auto Program::getDefine(string parse_define) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     @note A parse define may be defined with no value then values may have nothing values
 
     @since %Qore 0.8.13
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
  */
 *hash<auto> Program::getAllDefines() [flags=CONSTANT] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-   return qore_program_private::runTimeGetAllDefines(p);
+    ValueHolder rv(qore_program_private::runTimeGetAllDefines(p), xsink);
+    // a define holding code of the host is host code fetched by name (qore#7693)
+    if (*xsink || qore_program_check_fetched_code_value(p, *rv, "Program::getAllDefines()", xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Get program id
@@ -3908,10 +3993,19 @@ pgm.loadModule("mysql");
     @since
     - %Qore 0.8.7 introduced this method
     - %Qore 0.9 added the \c warning_mask parameter
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own: the module's code would be compiled with this %Program's options (see
+    @ref sandbox_lent_program_information)
 */
 Program::loadModule(string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // code restricted from external information cannot load a module into a Program that may read it: the module's
+    // code (which the restricted code could write) would be compiled with the Program's options (qore#7693)
+    if (qore_program_check_code_creation(p, "load a module", xsink)) {
         return QoreValue();
     }
     if (QoreModuleManager::checkModuleName(*module_name, xsink)) {
@@ -3950,11 +4044,20 @@ pgm.loadModule("mysql");
     - get_feature_list()
 
     @since %Qore 0.9 introduced this method
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own: the module's code would be compiled with this %Program's options (see
+    @ref sandbox_lent_program_information)
 */
 *hash<ExceptionInfo> Program::loadModuleWarn(
         string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // code restricted from external information cannot load a module into a Program that may read it: the module's
+    // code (which the restricted code could write) would be compiled with the Program's options (qore#7693)
+    if (qore_program_check_code_creation(p, "load a module", xsink)) {
         return QoreValue();
     }
     if (QoreModuleManager::checkModuleName(*module_name, xsink)) {
@@ -4003,11 +4106,20 @@ pgm.loadUserModuleWithProgram("MyModule", p);
     @since
     - %Qore 0.8.12 introduced this method
     - %Qore 0.9 added the \c warning_mask parameter
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own: the module's code would be compiled with this %Program's options (see
+    @ref sandbox_lent_program_information)
 */
 Program::loadUserModuleWithProgram(string module_name, Qore::Program[QoreProgram] program,
         int warning_mask = WARN_MODULES) [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // code restricted from external information cannot load a module into a Program that may read it: the module's
+    // code (which the restricted code could write) would be compiled with the Program's options (qore#7693)
+    if (qore_program_check_code_creation(p, "load a module", xsink)) {
         return QoreValue();
     }
     // the container is taken from its object, which is deleted, only if it is not another tenant's Program
@@ -4059,12 +4171,21 @@ pgm.loadUserModuleWithProgram("MyModule", p);
     - get_feature_list()
 
     @since %Qore 0.9 introduced this method
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own: the module's code would be compiled with this %Program's options (see
+    @ref sandbox_lent_program_information)
 */
 *hash<ExceptionInfo> Program::loadUserModuleWithProgramWarn(string module_name,
         Qore::Program[QoreProgram] program, int warning_mask = WARN_MODULES)
         [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // code restricted from external information cannot load a module into a Program that may read it: the module's
+    // code (which the restricted code could write) would be compiled with the Program's options (qore#7693)
+    if (qore_program_check_code_creation(p, "load a module", xsink)) {
         return QoreValue();
     }
     // the container is taken from its object, which is deleted, only if it is not another tenant's Program
@@ -4116,11 +4237,20 @@ pgm.loadUserModuleWithProgram("MyModule", p);
     @since
     - %Qore 0.9 added the \c warning_mask parameter
     - %Qore 0.9.4 added the \c reexport parameter
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own: the module's code would be compiled with this %Program's options (see
+    @ref sandbox_lent_program_information)
  */
 Program::loadApplyToUserModule(string module_name, *softbool reinject,
         int warning_mask = WARN_MODULES, bool reexport = False) [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // code restricted from external information cannot load a module into a Program that may read it: the module's
+    // code (which the restricted code could write) would be compiled with the Program's options (qore#7693)
+    if (qore_program_check_code_creation(p, "load a module", xsink)) {
         return QoreValue();
     }
     if (QoreModuleManager::checkModuleName(*module_name, xsink)) {
@@ -4176,11 +4306,20 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
     @since
     - %Qore 0.9 added the \c warning_mask parameter
     - %Qore 0.9.4 added the \c reexport parameter
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own: the module's code would be compiled with this %Program's options (see
+    @ref sandbox_lent_program_information)
  */
 *hash<ExceptionInfo> Program::loadApplyToUserModuleWarn(string module_name, *softbool reinject,
         int warning_mask = WARN_MODULES, bool reexport = False) [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // code restricted from external information cannot load a module into a Program that may read it: the module's
+    // code (which the restricted code could write) would be compiled with the Program's options (qore#7693)
+    if (qore_program_check_code_creation(p, "load a module", xsink)) {
         return QoreValue();
     }
     if (QoreModuleManager::checkModuleName(*module_name, xsink)) {
@@ -4235,11 +4374,20 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
     - get_feature_list()
 
     @since %Qore 0.9 added the \c warning_mask parameter
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own: the module's code would be compiled with this %Program's options (see
+    @ref sandbox_lent_program_information)
  */
 Program::loadApplyToPrivateUserModule(
         string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // code restricted from external information cannot load a module into a Program that may read it: the module's
+    // code (which the restricted code could write) would be compiled with the Program's options (qore#7693)
+    if (qore_program_check_code_creation(p, "load a module", xsink)) {
         return QoreValue();
     }
     if (QoreModuleManager::checkModuleName(*module_name, xsink)) {
@@ -4291,11 +4439,20 @@ Program::loadApplyToPrivateUserModule(
     - get_feature_list()
 
     @since %Qore 0.9 added the \c warning_mask parameter
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own: the module's code would be compiled with this %Program's options (see
+    @ref sandbox_lent_program_information)
  */
 *hash<ExceptionInfo> Program::loadApplyToPrivateUserModuleWarn(
         string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // code restricted from external information cannot load a module into a Program that may read it: the module's
+    // code (which the restricted code could write) would be compiled with the Program's options (qore#7693)
+    if (qore_program_check_code_creation(p, "load a module", xsink)) {
         return QoreValue();
     }
     if (QoreModuleManager::checkModuleName(*module_name, xsink)) {
@@ -4715,13 +4872,21 @@ hash<auto> h = pgm.getGlobalVars();
     @see @ref Qore::get_global_vars()
 
     @since %Qore 0.8.13
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
  */
 hash<auto> Program::getGlobalVars() [flags=CONSTANT] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-   return p->getGlobalVars();
+   ReferenceHolder<QoreHashNode> rv(p->getGlobalVars(), xsink);
+   if (qore_program_check_fetched_code_value(p, *rv, "Program::getGlobalVars()", xsink)) {
+      return QoreValue();
+   }
+   return rv.release();
 }
 
 //! set the value of a global variable

@@ -102,6 +102,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Restricted Code Cannot Compile Code in Unrestricted Programs
+    Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse code or load
+    a module in a %Program not restricted from external information: a module or an application must restrict such a
+    %Program or set it up at module load or for unrestricted callers (\c SANDBOX-ACCESS-ERROR; see
+    @ref sandbox_lent_program_information; <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>).
+
     @par Closures Run in the Program That Compiled Them
     A closure created in a method of a class imported from another @ref Qore::Program "Program" runs in the %Program
     that compiled it, as the method does, so the names that its code looks up at run time resolve there (see
@@ -3140,10 +3146,10 @@
       which now keeps the class that it replaces for as long as it exists; a compiled program or module in which a
       class is injected in place of itself, directly or through other classes, is no longer loaded
       (<a href="https://github.com/qoretechnologies/qore/issues/7664">issue 7664</a>)
-    - the code of a host @ref Qore::Program "Program" that code restricted from external information calls through the
-      Program object answers the requests of information of the host as for that code
-      (@ref sandbox_lent_program_information;
-      <a href="https://github.com/qoretechnologies/qore/issues/7678">issue 7678</a>)
+    - a host @ref Qore::Program "Program" called through its object by code restricted from external information
+      answers for that code, also in its threads (@ref sandbox_lent_program_information;
+      <a href="https://github.com/qoretechnologies/qore/issues/7678">issue 7678</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>)
     - storing a value whose @ref reference_complex_type "reference" elements need a type check of the variables they
       refer to (ex: <tt>o.r = (\\x,)</tt> with \c r declared as <tt>list<reference<int>></tt>) no longer deadlocks when
       two threads store into targets referring to each other, or hangs when the reference refers to the target's own

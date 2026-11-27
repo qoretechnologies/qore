@@ -558,6 +558,33 @@ DLLLOCAL void qore_dbg_parse_scope_begin(QoreProgram* pgm, const char* kind);
 DLLLOCAL void qore_dbg_parse_scope_end(QoreProgram* pgm, const char* kind);
 #endif
 
+//! Refuses a value of \a pgm that code restricted from external information fetched by name (a global variable, the
+//! result of an expression) if it holds code of a Program that may read external information and that is not the
+//! calling code's own (qore#7693)
+/** Code is a closure, a call reference or an object (whose methods are code), also in a hash or a list, or through a
+    weak reference.  Such code, called later by the restricted code, would run in its Program and answer its requests
+    of information for the host: a value that the host's code hands out is the host's choice, but one fetched by name
+    is the borrower's, so it fails closed.
+
+    @return 0 if the value may be given, -1 if \c SANDBOX-ACCESS-ERROR was raised
+*/
+DLLLOCAL int qore_program_check_fetched_code_value(const QoreProgram* pgm, const QoreValue& val, const char* what,
+        ExceptionSink* xsink);
+
+//! Refuses code that code restricted from external information writes (an expression, source parsed into the
+//! Program) in \a pgm if the Program is not restricted from it itself and is not the calling code's own (qore#7693)
+/** The code, written by the restricted code, would run as the Program's code: what it returns or its side effects
+    (code of the Program stored in a container of the restricted code, passed to its callback) could hand out code
+    that answers for the host, which no check of a value can see; it fails closed.
+
+    @param pgm the Program that the code would be compiled into
+    @param what the action refused, for the message (ex: "create an expression")
+    @param xsink for the exception
+
+    @return 0 if the code may be created, -1 if \c SANDBOX-ACCESS-ERROR was raised
+*/
+DLLLOCAL int qore_program_check_code_creation(const QoreProgram* pgm, const char* what, ExceptionSink* xsink);
+
 #ifdef DEBUG
 //! test hook: called with the Program's lock held when its teardown waits for a batch JIT compile's hold (qore#5874)
 DLLLOCAL void qore_program_dbg_teardown_waits_for_compile_hold();

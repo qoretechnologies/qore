@@ -8764,7 +8764,9 @@ QoreHashNode* ModuleManager::getModuleHash() {
 }
 
 QoreHashNode* QoreModuleManager::getModuleHash() {
-    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO);
+    // the paths of the modules are external information, also for the code of a host Program called for a borrower
+    // restricted from it (qore#7693)
+    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
     QoreHashNode* h = new QoreHashNode(hashTypeInfo);
     qore_hash_private* ph = qore_hash_private::get(*h);
     AutoLocker al(mutex);
@@ -8780,7 +8782,9 @@ QoreListNode* ModuleManager::getModuleList() {
 }
 
 QoreListNode* QoreModuleManager::getModuleList() {
-    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO);
+    // the paths of the modules are external information, also for the code of a host Program called for a borrower
+    // restricted from it (qore#7693)
+    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
     QoreListNode* l = new QoreListNode(hashTypeInfo);
     AutoLocker al(mutex);
     for (module_map_t::const_iterator i = map.begin(); i != map.end(); ++i) {

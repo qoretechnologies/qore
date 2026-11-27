@@ -127,7 +127,8 @@ public:
     //! the run-time parse options of the code that created the operation, which on_complete_code runs with
     /** A callback that is a call reference to builtin code sets no options of its own (qore#6208)
     */
-    const QoreThreadRuntimeParseOptions on_complete_po = QoreThreadRuntimeParseOptions::capture();
+    // the completion of an operation runs as part of the lent Program call that started it, if any (qore#7693)
+    const QoreThreadRuntimeParseOptions on_complete_po = QoreThreadRuntimeParseOptions::captureWithLentCall();
     QoreObject* counter_obj;
     bool inner_has_abort;
     bool inner_has_get_output;

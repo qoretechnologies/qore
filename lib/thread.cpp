@@ -1025,6 +1025,9 @@ public:
     };
     //! the active lent Program calls, innermost last (QoreLentProgramInfoHelper)
     std::vector<LentProgramInfo> lent_program_info;
+    //! the number of records of lent Program calls that work running on the thread could not push (out of memory):
+    //! while not 0, the code answers as for a borrower that is not known (fails closed; qore#7693)
+    unsigned lent_program_info_failed = 0;
     //! the last generation given to a source of the calling code's restrictions (see GrantSnapshot)
     uint64_t restriction_gen = 0;
     //! the ID of the Program whose application the work of a SandboxManager::callGoverned() call belongs to, or 0
@@ -1044,6 +1047,10 @@ public:
         size_t depth;
         //! the lent-to restrictions in effect before (thread_lent_to_restrictions)
         QoreParseOptions lent_to;
+        //! true if the helper pushed the record of the lent Program call of the capturing code (qore#7693)
+        bool lent_pushed = false;
+        //! true if the helper could not push it, and counted it in lent_program_info_failed instead
+        bool lent_failed = false;
     };
     //! the lent-to restrictions of the code that submitted the work that an active QoreSandboxCaptureHelper runs, with
     //! the generation of thread_caller_restrictions (see QoreSandboxContext::lent_to_restrictions; qore#6844)
@@ -3020,7 +3027,8 @@ public:
     //! the sandbox of the starting code, which governs the new thread as its outermost caller, or nullptr
     std::unique_ptr<QoreInheritedSandbox> sandbox;
     //! the run-time parse options of the starting code, which the new thread runs with (qore#6208)
-    QoreThreadRuntimeParseOptions runtime_po = QoreThreadRuntimeParseOptions::captureForThread();
+    // the thread runs as part of the lent Program call that starts it, if any (qore#7693)
+    QoreThreadRuntimeParseOptions runtime_po = QoreThreadRuntimeParseOptions::captureForThreadWithLentCall();
     //! the caller Program of the starting code, which the code of the new thread has as its caller (qore#6852)
     std::unique_ptr<QoreCallerProgramCapture> caller{new QoreCallerProgramCapture};
     //! true if the starting thread runs the module cleanup or work that it handed over; the new thread is then part
@@ -9346,7 +9354,23 @@ static const ThreadData::CapabilityFrame* qore_get_innermost_capability_frame(Th
     return &cf;
 }
 
+static const ThreadData::LentProgramInfo* qore_lent_program_record(ThreadData* td);
+
+static QoreParseOptions qore_get_calling_code_restrictions_by_walk(ThreadData* td, bool runtime);
+
 static QoreParseOptions qore_get_calling_code_restrictions(ThreadData* td, bool runtime = true) {
+    QoreParseOptions rv = qore_get_calling_code_restrictions_by_walk(td, runtime);
+    // the code of a host Program called for a borrower restricted from external information answers as the borrower
+    // would in every check of the external-information domain, not only in the predicates of information: the
+    // generic checks of a caller's domains, the declared domains of user code, and the restrictions that threads and
+    // callbacks record; only that domain (qore#7693)
+    if (qore_lent_program_record(td)) {
+        rv |= QoreParseOptions(PO_NO_EXTERNAL_INFO);
+    }
+    return rv;
+}
+
+static QoreParseOptions qore_get_calling_code_restrictions_by_walk(ThreadData* td, bool runtime) {
     const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
     assert(td->sandbox_policy_barrier_snapshots.size() == td->sandbox_policy_barrier_ctx.size());
     const QoreParseOptions lent = QoreParseOptions(QORE_GRANT_LENT_DOMAINS);
@@ -9450,8 +9474,18 @@ static const ThreadData::LentProgramInfo* qore_find_lent_program_info(ThreadData
     it is the target of the innermost active lent Program call that names it; the record's borrower can be nullptr
     when no Program of the borrower was on the stack (module code that ran for it): the call is lent all the same
 */
+//! the record of a lent Program call that work on the thread could not push: no host Program and no borrower is known,
+//! so the code answers as for a borrower that is not known (fails closed; qore#7693)
+static const ThreadData::LentProgramInfo qore_lent_program_failed_record = {nullptr, nullptr};
+
 static const ThreadData::LentProgramInfo* qore_lent_program_record(ThreadData* td) {
-    if (!qore_lent_program_info_used.load(std::memory_order_relaxed) || td->lent_program_info.empty()) {
+    if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+        return nullptr;
+    }
+    if (td->lent_program_info_failed) {
+        return &qore_lent_program_failed_record;
+    }
+    if (td->lent_program_info.empty()) {
         return nullptr;
     }
     return qore_find_lent_program_info(td,
@@ -9471,7 +9505,15 @@ bool qore_lent_program_refuses_external_info_builtin() {
         return false;
     }
     ThreadData* td = thread_data.get();
-    if (!td || td->lent_program_info.empty()) {
+    if (!td) {
+        return false;
+    }
+    // a record that could not be pushed: no host Program is known, so every Program's code is refused (fails closed)
+    if (td->lent_program_info_failed) {
+        const QoreProgram* pgm = td->current_pgm;
+        return pgm && !qore_program_is_module_inline(pgm);
+    }
+    if (td->lent_program_info.empty()) {
         return false;
     }
     // the code of the host Program itself, not module code that it calls: such code answers as it does when the
@@ -9991,8 +10033,10 @@ bool qore_caller_may_load_native_code() {
 */
 static QoreParseOptions qore_get_creation_origin_restrictions(ThreadData* td) {
     // the same rule as a check of the creating code's domains: trusted code that creates an object inside a host grant
-    // does not record the lent restrictions of the code that established it (qore#6844)
-    return qore_get_calling_code_restrictions(td);
+    // does not record the lent restrictions of the code that established it (qore#6844); an object created by the
+    // code of a host Program called for a borrower restricted from external information is the host's: the marker of
+    // the call is not recorded with it (qore#7693)
+    return qore_get_calling_code_restrictions_by_walk(td, true);
 }
 
 //! returns the ID of the current Program of the thread, or QORE_NO_PROGRAM_ID
@@ -10651,6 +10695,18 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
         // the work that continues on another thread runs for the capturing code (qore#6844)
         caller_restrictions = qore_get_calling_code_restrictions(td);
         lent_to_restrictions = qore_get_lent_to_restrictions(td);
+        // and as part of the lent Program call that it runs in, if any (qore#7693)
+        if (const ThreadData::LentProgramInfo* lpi = qore_lent_program_record(td)) {
+            lent = true;
+            lent_target = lpi->target;
+            lent_borrower = lpi->borrower;
+            if (lent_target) {
+                const_cast<QoreProgram*>(lent_target)->depRef();
+            }
+            if (lent_borrower) {
+                const_cast<QoreProgram*>(lent_borrower)->depRef();
+            }
+        }
         // and continues its work (qore#7010)
         work_gen = td->work_gen;
     }
@@ -10739,6 +10795,12 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
 }
 
 QoreSandboxContext::~QoreSandboxContext() {
+    if (lent_target) {
+        const_cast<QoreProgram*>(lent_target)->depDeref();
+    }
+    if (lent_borrower) {
+        const_cast<QoreProgram*>(lent_borrower)->depDeref();
+    }
     qore_sandbox_budgets_deref(budgets);
     if (isolation) {
         isolation->deref();
@@ -11365,6 +11427,42 @@ bool QoreSandboxCapture::sameSandbox(const QoreSandboxCapture& other) const {
         && ctx->caller_restrictions == other.ctx->caller_restrictions;
 }
 
+namespace {
+//! pushes and pops the record of the lent Program call of the code that submitted the work that a
+//! QoreSandboxCaptureHelper runs (qore#7693)
+struct CaptureSavedRestrictionsLentHelper {
+    static void push(ThreadData* td, const QoreSandboxContext& ctx, ThreadData::CaptureSavedRestrictions& entry) {
+        if (ctx.lent_target) {
+            try {
+                td->lent_program_info.push_back({ctx.lent_target, ctx.lent_borrower});
+                entry.lent_pushed = true;
+            } catch (std::bad_alloc&) {
+                // counted below
+            }
+        }
+        // the work answers as for a borrower that is not known (fails closed)
+        if (!entry.lent_pushed) {
+            ++td->lent_program_info_failed;
+            entry.lent_failed = true;
+        }
+        if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+            qore_lent_program_info_used.store(true, std::memory_order_relaxed);
+        }
+    }
+
+    static void pop(ThreadData* td, ThreadData::CaptureSavedRestrictions& entry) {
+        if (entry.lent_pushed) {
+            assert(!td->lent_program_info.empty());
+            td->lent_program_info.pop_back();
+        }
+        if (entry.lent_failed) {
+            assert(td->lent_program_info_failed);
+            --td->lent_program_info_failed;
+        }
+    }
+};
+}
+
 QoreSandboxCaptureHelper::QoreSandboxCaptureHelper(const QoreSandboxCapture& capture) {
     ThreadData* td = thread_data.get();
     if (td) {
@@ -11376,10 +11474,20 @@ QoreSandboxCaptureHelper::QoreSandboxCaptureHelper(const QoreSandboxCapture& cap
                 td->thread_caller_restrictions_gen, depth, td->thread_lent_to_restrictions});
             td->thread_caller_restrictions = capture.ctx->caller_restrictions;
             td->thread_lent_to_restrictions = capture.ctx->lent_to_restrictions;
+            // the work runs as part of the lent Program call of the submitting code, if any (qore#7693)
+            if (capture.ctx->lent) {
+                CaptureSavedRestrictionsLentHelper::push(td, *capture.ctx, td->capture_saved_caller_restrictions.back());
+            }
         } catch (std::bad_alloc&) {
             // not saved: the restrictions of the capture are added to those in effect (fail closed)
             td->thread_caller_restrictions |= capture.ctx->caller_restrictions;
             td->thread_lent_to_restrictions |= capture.ctx->lent_to_restrictions;
+            // and the work answers as for a borrower that is not known, from now on on this thread: without a saved
+            // entry the count cannot be undone (fails closed)
+            if (capture.ctx->lent) {
+                ++td->lent_program_info_failed;
+                qore_lent_program_info_used.store(true, std::memory_order_relaxed);
+            }
         }
         td->thread_caller_restrictions_gen = ++td->restriction_gen;
         // an unsandboxed submitter's work runs as on a thread it started: governed by the Programs it enters only
@@ -11546,6 +11654,7 @@ QoreSandboxCaptureHelper::~QoreSandboxCaptureHelper() {
             td->thread_caller_restrictions = td->capture_saved_caller_restrictions.back().restrictions;
             td->thread_caller_restrictions_gen = td->capture_saved_caller_restrictions.back().gen;
             td->thread_lent_to_restrictions = td->capture_saved_caller_restrictions.back().lent_to;
+            CaptureSavedRestrictionsLentHelper::pop(td, td->capture_saved_caller_restrictions.back());
             td->capture_saved_caller_restrictions.pop_back();
         }
         --td->capture_depth;
@@ -12879,6 +12988,12 @@ void RuntimeParseOptionsOverrideHelper::setCleared() {
 }
 
 void QoreThreadRuntimeParseOptions::refPrograms() {
+    if (lent_target) {
+        const_cast<QoreProgram*>(lent_target)->depRef();
+    }
+    if (lent_borrower) {
+        const_cast<QoreProgram*>(lent_borrower)->depRef();
+    }
     if (override.code_pgm) {
         const_cast<QoreProgram*>(override.code_pgm)->depRef();
     }
@@ -12891,6 +13006,12 @@ void QoreThreadRuntimeParseOptions::refPrograms() {
 }
 
 void QoreThreadRuntimeParseOptions::derefPrograms() {
+    if (lent_target) {
+        const_cast<QoreProgram*>(lent_target)->depDeref();
+    }
+    if (lent_borrower) {
+        const_cast<QoreProgram*>(lent_borrower)->depDeref();
+    }
     if (override.code_pgm) {
         const_cast<QoreProgram*>(override.code_pgm)->depDeref();
     }
@@ -12961,6 +13082,41 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
     return rv;
 }
 
+void QoreThreadRuntimeParseOptions::setLentCall(const QoreProgram* target, const QoreProgram* borrower) {
+    assert(!lent);
+    lent = true;
+    lent_target = target;
+    lent_borrower = borrower;
+    if (lent_target) {
+        const_cast<QoreProgram*>(lent_target)->depRef();
+    }
+    if (lent_borrower) {
+        const_cast<QoreProgram*>(lent_borrower)->depRef();
+    }
+}
+
+void QoreThreadRuntimeParseOptions::addLentCall() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return;
+    }
+    if (const ThreadData::LentProgramInfo* lpi = qore_lent_program_record(td)) {
+        setLentCall(lpi->target, lpi->borrower);
+    }
+}
+
+QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::captureWithLentCall() {
+    QoreThreadRuntimeParseOptions rv = capture();
+    rv.addLentCall();
+    return rv;
+}
+
+QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::captureForThreadWithLentCall() {
+    QoreThreadRuntimeParseOptions rv = captureForThread();
+    rv.addLentCall();
+    return rv;
+}
+
 QoreThreadRuntimeParseOptionsHelper::QoreThreadRuntimeParseOptionsHelper(const QoreThreadRuntimeParseOptions* o) {
     if (!o) {
         return;
@@ -12993,10 +13149,42 @@ QoreThreadRuntimeParseOptionsHelper::QoreThreadRuntimeParseOptionsHelper(const Q
     } else if (o->new_work) {
         td->work_gen = qore_new_work_generation();
     }
+    // the work runs as part of a lent Program call: the record of the call is pushed for it (qore#7693); the options
+    // hold the Programs, so the record's pointers stay valid while it is installed
+    if (o->lent) {
+        if (o->lent_target) {
+            try {
+                td->lent_program_info.push_back({o->lent_target, o->lent_borrower});
+                lent_pushed = true;
+                lent_target = o->lent_target;
+            } catch (std::bad_alloc&) {
+                // counted below
+            }
+        }
+        // a record that could not be pushed, or that the capturing code could not push either: the work answers as
+        // for a borrower that is not known (fails closed)
+        if (!lent_pushed) {
+            ++td->lent_program_info_failed;
+            lent_failed = true;
+        }
+        if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+            qore_lent_program_info_used.store(true, std::memory_order_relaxed);
+        }
+    }
 }
 
 void QoreThreadRuntimeParseOptionsHelper::restoreCallerRestrictions() {
     ThreadData* td = thread_data.get();
+    if (lent_pushed) {
+        assert(!td->lent_program_info.empty() && td->lent_program_info.back().target == lent_target);
+        td->lent_program_info.pop_back();
+        lent_pushed = false;
+    }
+    if (lent_failed) {
+        assert(td->lent_program_info_failed);
+        --td->lent_program_info_failed;
+        lent_failed = false;
+    }
     td->thread_caller_restrictions = old_caller_restrictions;
     td->thread_caller_restrictions_gen = old_caller_restrictions_gen;
     td->thread_lent_to_restrictions = old_lent_to_restrictions;
@@ -13922,7 +14110,8 @@ struct ThreadArg {
             : f(n_f), arg(a), tid(n_tid), flags(n_flags), sandbox(std::move(n_sandbox)),
                 inherit_runtime_po(!(n_flags & QTF_NO_SANDBOX_INHERIT)) {
         if (inherit_runtime_po) {
-            runtime_po = QoreThreadRuntimeParseOptions::captureForThread();
+            // the thread runs as part of the lent Program call that starts it, if any (qore#7693)
+            runtime_po = QoreThreadRuntimeParseOptions::captureForThreadWithLentCall();
             caller.reset(new QoreCallerProgramCapture);
         }
     }

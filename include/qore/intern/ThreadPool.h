@@ -147,7 +147,8 @@ protected:
     //! The sandbox of the submitting thread, and whether the task is part of the module cleanup
     const QoreSandboxContext sandbox_context;
     //! The run-time parse options of the submitting code (qore#6208)
-    const QoreThreadRuntimeParseOptions runtime_po = QoreThreadRuntimeParseOptions::capture();
+    // a task runs as part of the lent Program call that submits it, if any (qore#7693)
+    const QoreThreadRuntimeParseOptions runtime_po = QoreThreadRuntimeParseOptions::captureWithLentCall();
     //! the caller Program of the code that submitted the task (qore#6852)
     const QoreCallerProgramCapture caller;
     //! True for a task of the asynchronous I/O controller, which the module cleanup counts (qore#7027)
