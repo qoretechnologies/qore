@@ -1,0 +1,238 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the sandbox filesystem checks of the host functions that template code calls
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires WebUtil
+%requires FsUtil
+%requires QUnit
+
+%exec-class StaticTemplateManagerSandboxTest
+
+#! reads a file; imported into template Programs to check that the template sandbox governs host code it calls
+string sub read_file_for_static_template(string path) {
+    return ReadOnlyFile::readTextFile(path);
+}
+
+#! a template manager whose template Programs import a host function
+class ImportingTemplateManager inherits StaticTemplateManager {
+    constructor(*SandboxManager sm) : StaticTemplateManager(NOTHING, sm) {
+    }
+
+    setupProgram(Program p) {
+        p.importFunction("read_file_for_static_template");
+    }
+}
+
+#! a template manager whose setup code replaces the sandbox manager of its template Programs
+class ReplacingTemplateManager inherits StaticTemplateManager {
+    constructor(*SandboxManager sm) : StaticTemplateManager(NOTHING, sm) {
+    }
+
+    setupProgram(Program p) {
+        SandboxManager other();
+        other.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(other);
+    }
+}
+
+#! a template manager whose setup code removes a restriction of its template Programs
+class LooseningTemplateManager inherits StaticTemplateManager {
+    constructor(*SandboxManager sm) : StaticTemplateManager(NOTHING, sm) {
+    }
+
+    setupProgram(Program p) {
+        p.disableParseOptions(PO_NO_PROCESS_CONTROL);
+    }
+}
+
+class StaticTemplateManagerSandboxTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+        string secret_path;
+
+        const Secret = "STATIC-SECRET-7857";
+    }
+
+    constructor() : Test("StaticTemplateManagerSandboxTest", "1.0", \ARGV) {
+        addTestCase("restricted parse options", \parseOptionsTest());
+        addTestCase("sandbox governs imported host code", \runtimeTest());
+        addTestCase("plain data context", \contextTest());
+        addTestCase("setup code", \setupTest());
+        addTestCase("template errors", \errorTest());
+        addTestCase("failed templates are not added", \notAddedTest());
+        addTestCase("caller parse options only add restrictions", \callerOptionsTest());
+        addTestCase("positive rendering", \positiveTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("webutil-static-template-sandbox-");
+        secret_path = tmp.path + DirSep + "secret.txt";
+        File f();
+        f.open2(secret_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Secret);
+        f.close();
+    }
+
+    globalTearDown() {
+        delete tmp;
+    }
+
+    private static SandboxManager getSandbox() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        return sm;
+    }
+
+    #! adds and renders a template without and with a sandbox manager; returns the result or the exception
+    private hash<auto> renderPair(string template, *hash<auto> ctx) {
+        hash<auto> rv;
+        foreach bool restricted in ((False, True)) {
+            StaticTemplateManager stm(NOTHING, restricted ? getSandbox() : NOTHING);
+            assertEq(restricted, stm.isRestricted());
+            string key = restricted ? "restricted" : "trusted";
+            try {
+                stm.add("x.html", template);
+                rv{key} = stm.render("x.html", ctx ?? {}).body;
+            } catch (hash<ExceptionInfo> ex) {
+                rv{key} = ex;
+            }
+        }
+        return rv;
+    }
+
+    private checkRefused(string template, string expected, string err, string desc_re) {
+        hash<auto> rv = renderPair(template);
+        assertEq("string", rv.trusted.type(), sprintf("trusted: %y", rv.trusted));
+        assertTrue(rv.trusted.find(expected) >= 0, sprintf("trusted: %y", rv.trusted));
+        assertEq("hash", rv.restricted.type(), sprintf("restricted: %y", rv.restricted));
+        assertEq(err, rv.restricted.err);
+        assertRegex(desc_re, rv.restricted.desc);
+    }
+
+    parseOptionsTest() {
+        checkRefused("{{ backquote(\"echo PROC-RAN-7857\") }}", "PROC-RAN-7857", "TEMPLATE-ERROR", "EXTERNAL_PROCESS");
+        checkRefused(sprintf("{{ ReadOnlyFile::readTextFile(%y) }}", secret_path), Secret, "TEMPLATE-ERROR",
+            "ReadOnlyFile");
+        checkRefused("[{{ gethostname() }}]", "[" + gethostname() + "]", "TEMPLATE-ERROR", "EXTERNAL_INFO");
+        checkRefused("{{ SandboxManager::callWithSystemPolicy(string sub () { return \"UNC-RAN-7857\"; }) }}",
+            "UNC-RAN-7857", "TEMPLATE-ERROR", "callWithSystemPolicy");
+        checkRefused("{%\n%requires Util\n%}MODULE-LOADED-7857", "MODULE-LOADED-7857", "TEMPLATE-ERROR",
+            "PO_NO_MODULES");
+        checkRefused("{% my Socket $s(); %}SOCKET-7857", "SOCKET-7857", "TEMPLATE-ERROR", "Socket");
+    }
+
+    runtimeTest() {
+        foreach bool restricted in ((False, True)) {
+            ImportingTemplateManager stm(restricted ? getSandbox() : NOTHING);
+            stm.add("r.html", sprintf("{{ read_file_for_static_template(%y) }}", secret_path));
+            if (restricted) {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \stm.render(), ("r.html", {}));
+            } else {
+                assertEq(Secret, stm.render("r.html", {}).body);
+            }
+        }
+    }
+
+    contextTest() {
+        list<hash<auto>> cases = (
+            {"obj": new Mutex()},
+            {"list": (1, new Mutex())},
+            {"nested": {"deep": {"closure": sub () {}}}},
+            {"callref": \gethostname()},
+        );
+        foreach hash<auto> ctx in (cases) {
+            hash<auto> rv = renderPair("CTX-OK-7857", ctx);
+            assertEq("CTX-OK-7857", rv.trusted, sprintf("trusted: %y", rv.trusted));
+            assertEq("hash", rv.restricted.type(), sprintf("restricted: %y", rv.restricted));
+            assertEq("TEMPLATE-SANDBOX-ERROR", rv.restricted.err);
+        }
+        # tryRender() checks the context as well
+        StaticTemplateManager stm(NOTHING, getSandbox());
+        stm.add("t.html", "TRY-OK-7857");
+        assertThrows("TEMPLATE-SANDBOX-ERROR", \stm.tryRender(), ("t.html", {"obj": new Mutex()}));
+        assertEq("TRY-OK-7857", stm.tryRender("t.html", {"plain": (1, "a", {"b": 2.5})}).body);
+        assertNothing(stm.tryRender("missing.html", {}));
+    }
+
+    setupTest() {
+        foreach bool restricted in ((False, True)) {
+            ReplacingTemplateManager replacing(restricted ? getSandbox() : NOTHING);
+            LooseningTemplateManager loosening(restricted ? getSandbox() : NOTHING);
+            if (restricted) {
+                assertThrows("TEMPLATE-SANDBOX-ERROR", \replacing.add(), ("s.html", "SETUP-OK-7857"));
+                assertThrows("OPTIONS-LOCKED", \loosening.add(), ("s.html", "SETUP-OK-7857"));
+                assertFalse(replacing.hasTemplate("s.html"));
+                assertFalse(loosening.hasTemplate("s.html"));
+            } else {
+                replacing.add("s.html", "SETUP-OK-7857");
+                loosening.add("s.html", "SETUP-OK-7857");
+                assertEq("SETUP-OK-7857", replacing.render("s.html", {}).body);
+                assertEq("SETUP-OK-7857", loosening.render("s.html", {}).body);
+            }
+        }
+    }
+
+    errorTest() {
+        string template = "<p>{{ 1 + }}</p>";
+        hash<auto> rv = renderPair(template);
+        assertEq("TEMPLATE-ERROR", rv.trusted.err);
+        assertEq("TEMPLATE-ERROR", rv.restricted.err);
+        # the description of a restricted template's error does not have its source; the arg does
+        assertRegex("rv_TEMPLATE_str", rv.trusted.desc);
+        assertNRegex("rv_TEMPLATE_str", rv.restricted.desc);
+        assertEq("hash", rv.restricted.arg.type());
+        assertRegex("rv_TEMPLATE_str", rv.restricted.arg.source);
+        assertRegex("1 \\+", rv.restricted.arg.source);
+    }
+
+    notAddedTest() {
+        foreach bool restricted in ((False, True)) {
+            StaticTemplateManager stm(NOTHING, restricted ? getSandbox() : NOTHING);
+            stm.add("a.html", "FIRST-7857");
+            assertThrows("TEMPLATE-ERROR", \stm.add(), ("a.html", "{{ 1 + }}"));
+            # the template added before is kept
+            assertEq("FIRST-7857", stm.render("a.html", {}).body);
+            assertThrows("TEMPLATE-ERROR", \stm.add(), ("b.html", "{{ 1 + }}"));
+            assertFalse(stm.hasTemplate("b.html"));
+            assertEq(("a.html",), stm.getTemplateList());
+        }
+    }
+
+    callerOptionsTest() {
+        # parse options without restrictions do not remove the restricted options
+        StaticTemplateManager stm(0, getSandbox());
+        assertThrows("TEMPLATE-ERROR", "EXTERNAL_PROCESS", \stm.add(), ("p.html", "{{ backquote(\"echo x\") }}"));
+        # additional restrictions apply
+        stm = new StaticTemplateManager(NOTHING, getSandbox());
+        stm.add("l.html", "{% my string $s = sprintf(\"%s\", \"A\"); %}{{ $s }}");
+        assertEq("A", stm.render("l.html", {}).body);
+        stm = new StaticTemplateManager(StaticTextTemplateBase::DefaultProgramOptions
+            | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS, getSandbox());
+        assertThrows("TEMPLATE-ERROR", \stm.add(), ("l.html", "{% my string $s = sprintf(\"%s\", \"A\"); %}{{ $s }}"));
+        # without a sandbox, the same template compiles
+        stm = new StaticTemplateManager(0);
+        stm.add("p.html", "{{ backquote(\"echo CALLER-7857\") }}");
+        assertRegex("CALLER-7857", stm.render("p.html", {}).body);
+
+        # the restricted options include PO_NO_MODULES and not PO_NO_SUBROUTINE_DEFS
+        assertTrue(boolean(StaticTextTemplateBase::RestrictedTemplateParseOptions & PO_NO_MODULES));
+        assertFalse(boolean(StaticTextTemplateBase::RestrictedTemplateParseOptions & PO_NO_SUBROUTINE_DEFS));
+        assertEq(StaticTextTemplateBase::DefaultProgramOptions,
+            StaticTextTemplateBase::RestrictedTemplateParseOptions & StaticTextTemplateBase::DefaultProgramOptions);
+    }
+
+    positiveTest() {
+        string template = "{% my list<string> $l = (\"a\", \"b\"); %}<ul>{% foreach my string $s in ($l) { %}"
+            "<li>{{ $s.upr() }}</li>{% } %}</ul>{{ sprintf(\"%d\", 6 * 7) }}{{ $ctx.name }}";
+        hash<auto> rv = renderPair(template, {"name": "N7857"});
+        assertEq("<ul><li>A</li><li>B</li></ul>42N7857", rv.restricted);
+        assertEq(rv.trusted, rv.restricted);
+    }
+}
