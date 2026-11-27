@@ -43132,9 +43132,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             const bool removed_runtime_local = remove_local_root && !remove_root_ir_only
                 && !reinterpret_cast<const LocalVar*>(local_key)->closureUse();
             // a local that the native code keeps off the runtime stack cannot be removed by the generic helper, which
-            // resolves the variable there: the classification gives IR storage only to removed locals whose cache is a
-            // boxed value (see qore_ir_remove_root_keeps_storage())
+            // resolves the variable there; unreachable: the classification gives IR storage only to removed body locals
+            // whose cache is a boxed value (see qore_ir_remove_root_keeps_storage()), and the local-assignment analysis
+            // makes every root of an lvalue path native-unsafe (qore_ir_analyze_local_assignment()), so that no such
+            // local gets a native representation; a release build fails the lowering of the function instead
             if (remove_root_ir_only && !removed_ir_local) {
+                assert(false);
                 error = "remove of a local that has native storage";
                 return false;
             }
