@@ -38,6 +38,7 @@
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/ThreadPool.h"
@@ -3062,6 +3063,207 @@ int qore_check_system_object_change(const char* what, ExceptionSink* xsink) {
         "with a system constant object: the process-wide standard I/O objects are shared by every Program of the "
         "process", what);
     return -1;
+}
+
+namespace {
+//! the class whose objects describe classes, and the function that returns the class (qore#7745); the function is
+//! stored last and read first, so that a function that is read comes with its class
+std::atomic<qore_classid_t> sandbox_class_descriptor_cid{0};
+std::atomic<q_sandbox_described_class_t> sandbox_class_descriptor_fn{nullptr};
+}
+
+void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sandbox_described_class_t fn) {
+    sandbox_class_descriptor_cid.store(cid, std::memory_order_relaxed);
+    sandbox_class_descriptor_fn.store(fn, std::memory_order_release);
+}
+
+bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc) {
+    switch (v.getType()) {
+        case NT_LIST: {
+            ConstListIterator i(v.get<const QoreListNode>());
+            while (i.next()) {
+                if (!qore_sandbox_value_is_detached(i.getValue(), desc)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        case NT_HASH: {
+            ConstHashIterator i(v.get<const QoreHashNode>());
+            while (i.next()) {
+                if (!qore_sandbox_value_is_detached(i.get(), desc)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        case NT_OBJECT: {
+            const QoreObject* obj = v.get<const QoreObject>();
+            // the provenance of a sandbox (or the restrictions of the code that created it), or the code of a class
+            // of a sandboxed Program, which that Program's sandbox governs whoever calls it
+            bool ok = !qore_object_private::get(*obj)->sandbox_provenance && !qore_object_program_is_sandboxed(obj)
+                && qore_callable_origin_restrictions_po(v).empty();
+            // an object that describes a class (a reflection object of a class): the class's code, which a registry
+            // that creates objects of it runs for every later user; fails closed for one whose class is not known
+            if (ok) {
+                if (q_sandbox_described_class_t fn = sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
+                    qore_classid_t cid = sandbox_class_descriptor_cid.load(std::memory_order_relaxed);
+                    if (obj->getClass()->getClass(cid)) {
+                        const QoreClass* described = fn(obj);
+                        ok = described && !qore_class_declared_by_sandboxed_code(*qore_class_private::get(*described),
+                            nullptr);
+                    }
+                }
+            }
+            if (!ok && desc) {
+                *desc = "an object of class '";
+                *desc += obj->getClassName();
+                *desc += "'";
+            }
+            return ok;
+        }
+        case NT_FUNCREF:
+        case NT_RUNTIME_CLOSURE: {
+            const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
+            QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
+            if (creation) {
+                creation->deref();
+            }
+            // the code that the reference runs: a closure's, function's or method's Program
+            const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
+            bool ok = !creation && qore_callable_origin_restrictions_po(v).empty()
+                && !(code_pgm && qore_program_is_sandboxed(code_pgm));
+            // and the object whose method a method reference calls
+            if (ok) {
+                const QoreObject* obj = nullptr;
+                if (const RunTimeObjectMethodReferenceNode* mr
+                        = dynamic_cast<const RunTimeObjectMethodReferenceNode*>(ref)) {
+                    obj = mr->getObject();
+                } else if (const MethodCallReferenceNode* mcr = dynamic_cast<const MethodCallReferenceNode*>(ref)) {
+                    obj = mcr->getObject();
+                }
+                if (obj && !qore_sandbox_value_is_detached(const_cast<QoreObject*>(obj), nullptr)) {
+                    ok = false;
+                }
+            }
+            if (!ok && desc) {
+                *desc = v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference";
+            }
+            return ok;
+        }
+        default:
+            return true;
+    }
+}
+
+int qore_check_process_wide_registration_of(const char* what, const QoreValue* values, size_t count,
+        ExceptionSink* xsink) {
+    assert(what);
+    assert(xsink);
+    assert(values || !count);
+    // restricted code, or code that acts for it, is refused whatever it registers; fails closed: restricted if the
+    // governing sandbox cannot be resolved (qore#7745)
+    if (qore_caller_is_restricted()) {
+        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code "
+            "cannot %s: a process-wide registry or setting is shared by the code of every Program in the process",
+            what);
+        return -1;
+    }
+    // code that no sandbox governs registers what it likes, as before; fails closed: governed if the governing
+    // sandbox cannot be resolved
+    if (!count || !qore_caller_is_sandboxed()) {
+        return 0;
+    }
+    // code that a trusted (governed) sandbox governs: only values that carry no sandbox provenance and no code of a
+    // sandboxed Program, which would bring the interrupts and limits of the sandbox to every later user
+    try {
+        std::string desc;
+        for (size_t i = 0; i < count; ++i) {
+            if (!qore_sandbox_value_is_detached(values[i], &desc)) {
+                xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s "
+                    "that records the provenance of a sandbox or runs the code of a sandboxed Program: a process-wide "
+                    "registry is shared by the code of every Program in the process; create the value in "
+                    "SandboxManager::callDetached()", what, desc.c_str());
+                return -1;
+            }
+        }
+    } catch (std::bad_alloc&) {
+        // fails closed
+        xsink->outOfMemory();
+        return -1;
+    }
+    return 0;
+}
+
+bool qore_process_wide_registration_of_allowed(const QoreValue* values, size_t count) {
+    assert(values || !count);
+    if (qore_caller_is_restricted()) {
+        return false;
+    }
+    if (!count || !qore_caller_is_sandboxed()) {
+        return true;
+    }
+    try {
+        for (size_t i = 0; i < count; ++i) {
+            if (!qore_sandbox_value_is_detached(values[i], nullptr)) {
+                return false;
+            }
+        }
+    } catch (std::bad_alloc&) {
+        // fails closed
+        return false;
+    }
+    return true;
+}
+
+QoreValue qore_sandbox_call_detached(const ResolvedCallReferenceNode* code, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    assert(code);
+    assert(xsink);
+    // never for restricted code, or code that acts for it, whose provenance is never left out; fails closed: the
+    // sandboxes that cannot be resolved make the code restricted
+    if (qore_caller_is_restricted()) {
+        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "SandboxManager::callDetached() cannot be called by code "
+            "that is restricted or acts for restricted code");
+        return QoreValue();
+    }
+    std::unique_ptr<QoreSandboxDetachHelper> detach;
+    try {
+        // the managers that govern the caller now, which the creations of the call leave out
+        struct ContextHolder {
+            QoreSandboxContext* ctx;
+            ~ContextHolder() {
+                ctx->deref();
+            }
+        } holder{new QoreSandboxContext(false)};
+        const QoreSandboxContext* ctx = holder.ctx;
+        // a sandbox with an isolation domain (or a mixed one) would lose its domain with its provenance: what the call
+        // creates could be handed to the code of another domain as if trusted code had created it; and a manager that
+        // does not trust its code makes the code restricted (fails closed)
+        std::string domain = qore_caller_isolation_domain();
+        bool refused = !domain.empty() || ctx->restricted;
+        for (const QoreSandboxManager* sm : {ctx->manager, ctx->policy_manager, ctx->provenance_manager,
+                ctx->provenance_policy_manager}) {
+            if (refused) {
+                break;
+            }
+            if (sm && (QoreSandboxComposition::foldIsolationDomain(sm, domain) || !sm->trustsUncontrolledApis())) {
+                refused = true;
+            }
+        }
+        if (refused) {
+            xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "SandboxManager::callDetached() cannot be called by "
+                "code that a sandbox with an isolation domain governs");
+            return QoreValue();
+        }
+        // references the context itself
+        detach.reset(new QoreSandboxDetachHelper(ctx));
+    } catch (std::bad_alloc&) {
+        // the call cannot be detached: nothing runs
+        xsink->outOfMemory();
+        return QoreValue();
+    }
+    return code->execValue(args, xsink);
 }
 
 int qore_check_process_wide_registration(const char* what, ExceptionSink* xsink) {

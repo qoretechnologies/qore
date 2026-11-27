@@ -165,8 +165,10 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     if (!code_pgm) {
         code_pgm = oc->getProgram();
     }
+    // in a detached call, the context that the creation would have recorded without it, for the owner (qore#7745)
+    QoreSandboxContext* undetached = nullptr;
     std::unique_ptr<QoreSandboxContext> provenance(qore_capture_sandbox_provenance(code_pgm,
-        code_pgm && qc->spansPrograms(), &capability_origin));
+        code_pgm && qc->spansPrograms(), &capability_origin, &undetached));
     //printd(5, "qore_object_private::qore_object_private() this: %p obj: %p '%s'\n", this, obj, oc->getName());
 #ifdef QORE_DEBUG_OBJ_REFS
     printd(QORE_DEBUG_OBJ_REFS, "qore_object_private::qore_object_private() this: %p obj: %p pgm: %p class: %s "
@@ -199,27 +201,57 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     qore_class_private::refClass(*const_cast<QoreClass*>(oc));
     sandbox_provenance = provenance.release();
     // a sandbox owns the object if sandboxed code executes the expression that creates it (qore#6842)
-    if (sandbox_provenance && qore_sandboxed_code_active()) {
-        setCreatorOwnership();
+    if ((sandbox_provenance || undetached) && qore_sandboxed_code_active()) {
+        setCreatorOwnership(undetached);
+    } else if (undetached) {
+        undetached->deref();
     }
 }
 
-void qore_object_private::setCreatorOwnership() {
+void qore_object_private::setCreatorOwnership(QoreSandboxContext* undetached) {
+    // released unless it becomes the owner
+    struct ContextHolder {
+        QoreSandboxContext* ctx;
+        ~ContextHolder() {
+            if (ctx) {
+                ctx->deref();
+            }
+        }
+    } detached_owner{undetached};
     const QoreSandboxContext* owner_provenance = nullptr;
     if (!qore_creator_is_sandbox_owner(owner_provenance)) {
         return;
     }
+    // the sandboxes that governed the creation: in a detached call (qore#7745), those that the creation would have
+    // recorded without it, which name the trusting managers of the creating code, so that the call does not change
+    // who owns the object
+    QoreSandboxContext* creation = undetached ? undetached : sandbox_provenance;
+    assert(creation);
     // an object that trusted class code creates in a method of an object that a sandbox owns is owned as that object
     // is: it takes that object's owner, not the one of the code on the call stack, and stays governed by the sandboxes
     // of the creating code (qore#6842)
-    if (owner_provenance && owner_provenance != sandbox_provenance) {
-        QoreSandboxContext* ctx = qore_sandbox_owned_creation_context(owner_provenance, sandbox_provenance);
+    if (owner_provenance && owner_provenance != creation) {
+        QoreSandboxContext* ctx = qore_sandbox_owned_creation_context(owner_provenance, creation);
         if (!ctx) {
             // the provenance cannot be set: the object is owned by no sandbox (fails closed)
             return;
         }
+        if (undetached) {
+            // in a detached call only the owner takes the owning object's context, which names the trusting managers:
+            // the provenance stays without them (qore#7745); a context of its own, which the destructor releases
+            assert(ctx != sandbox_provenance);
+            sandbox_owner.store(ctx, std::memory_order_relaxed);
+            return;
+        }
         sandbox_provenance->deref();
         sandbox_provenance = ctx;
+    } else if (undetached) {
+        // the context that the creation would have recorded is the owner, the provenance stays without the trusting
+        // managers (qore#7745); a context of its own, which the destructor releases
+        assert(undetached != sandbox_provenance);
+        sandbox_owner.store(undetached, std::memory_order_relaxed);
+        detached_owner.ctx = nullptr;
+        return;
     }
     sandbox_owner.store(sandbox_provenance, std::memory_order_relaxed);
 }
@@ -2947,7 +2979,12 @@ int qore_object_private::checkSandboxedMethodCallIntern(const QoreObject& obj, c
 
 bool qore_object_private::hasSandboxProvenance() const {
     const QoreSandboxContext* p = sandbox_provenance;
-    return p && (p->manager || p->policy_manager || p->provenance_manager || p->provenance_policy_manager);
+    if (p && (p->manager || p->policy_manager || p->provenance_manager || p->provenance_policy_manager)) {
+        return true;
+    }
+    // an object that a sandbox owns, also one created in a detached call, whose provenance does not name the sandbox
+    // that owns it (see setCreatorOwnership(); qore#7745)
+    return getSandboxOwner();
 }
 
 bool qore_object_private::callerReadsNonPublicMembersIntern() const {

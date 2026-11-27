@@ -314,8 +314,9 @@ public:
     /** Set if sandboxed code created the object, or trusted class code directly in a method of an object that the
         sandbox that its caller is governed by owns (the object then also takes that object's provenance): then it
         is \c sandbox_provenance (not referenced again); or if trusted code transferred the object to the sandboxed
-        code that it served (qore_transfer_object_to_caller()): then it is the caller's context (referenced), which
-        is set once and never changed
+        code that it served (qore_transfer_object_to_caller()), or created it in a detached call (see
+        setCreatorOwnership(); qore#7745): then it is a context of its own (referenced), which is set once and never
+        changed
     */
     std::atomic<QoreSandboxContext*> sandbox_owner{nullptr};
     //! true if the object is a capability (qore#7052): an object of module code that the host's code created without
@@ -1178,8 +1179,17 @@ public:
     //! Marks a new object owned by a sandbox if the code that creates it makes it owned (qore#6842)
     /** See qore_creator_is_sandbox_owner(): an object that trusted class code creates in a method of an object that
         the sandbox owns also takes that object's provenance; called by the constructor while sandboxed code exists
+
+        It is the one place where the owner and the provenance of an object differ for a creation in a detached call
+        (SandboxManager::callDetached(); qore#7745): the owner is the context that the creation would have recorded
+        without the call (\a undetached), which names the trusting managers of the creating code, so the owner rules
+        of tenant isolation are not changed by the call; the provenance, which governs the later users of the object,
+        stays without them, also when the object takes the owner of the object in whose method it is created
+
+        @param undetached the context that the creation would have recorded outside of a detached call (referenced;
+        taken over), or nullptr if the creation was not detached
     */
-    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void setCreatorOwnership();
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void setCreatorOwnership(QoreSandboxContext* undetached);
 
     //! the implementation of getReferencedMemberNoMethod() and getReferencedMemberForSelf()
     /** @tparam CheckRead true to check the sandboxed read rule (qore#7033), false for a member of self

@@ -1316,6 +1316,58 @@ DLLEXPORT int qore_check_process_wide_registration(const char* what, ExceptionSi
 //! defined if qore_check_process_wide_registration() is available
 #define QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION 1
 
+//! Refuses a change to a process-wide registry or setting by restricted code, or the registration of values that
+//! bring a sandbox to every later user (qore#7745)
+/** The value-aware form of qore_check_process_wide_registration(), for a registry or setting that the library or a
+    module keeps for the whole process:
+    - code that is restricted or acts for restricted code (see \c SandboxManager::isRestricted()) is refused, whatever
+      it registers (also if the governing sandbox cannot be resolved: it fails closed)
+    - code that a trusted (governed) sandbox governs (one that allows uncontrolled APIs) is allowed only if no value
+      that it registers (also in a list or hash, not in the members of an object) records the provenance of a sandbox
+      or the restrictions of the code that created it, or runs the code of a sandboxed %Program (an object of one of
+      its classes, its closure, function or method): such a value would bring the interrupts, limits and accounting of
+      the sandbox to every later user of the registry.  Such code creates the values that it registers in
+      \c SandboxManager::callDetached()
+    - code that no sandbox governs is not affected
+
+    A registry or setting that stores no code or object (a flag, a number, a string) passes no values (\a count 0):
+    then only restricted code is refused.  The no-value form qore_check_process_wide_registration() still refuses code
+    that any sandbox governs, for registries that do not name the values they store.
+
+    @param what what the caller tried to do, for the exception (ex: \c "set a signal handler")
+    @param values the values that are registered, or nullptr if \a count is 0
+    @param count the number of values
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_check_process_wide_registration_of(const char* what, const QoreValue* values, size_t count,
+    ExceptionSink* xsink);
+
+//! defined if qore_check_process_wide_registration_of() is available
+#define QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF 1
+
+//! Returns the class that an object describes (an object of a reflection class), or nullptr if it describes none
+typedef const QoreClass* (*q_sandbox_described_class_t)(const QoreObject* obj);
+
+//! Registers the function that returns the class that the objects of a class describe (qore#7745)
+/** For a module whose objects describe classes, such as the reflection module's \c Reflection::AbstractClass: the
+    value-aware registration checks (qore_check_process_wide_registration_of()) refuse an object that describes a class
+    that a sandboxed %Program declared (or one of its base classes), whose code that %Program's sandbox governs for
+    every later user that creates objects of it.  One class can be registered; a later registration replaces it.
+
+    @param cid the class ID of the objects (also of subclasses)
+    @param fn the function that returns the class that an object describes; nullptr is refused (fails closed)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sandbox_described_class_t fn);
+
+//! defined if qore_register_sandbox_class_descriptor() is available
+#define QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR 1
+
 //! Returns the ID of the caller Program: the Program whose code called the running code (qore#6852)
 /** The caller Program is the first Program, from the running code outward, that is not a module's Program: library
     module code that serves a call from a Program's code, also through more library code, returns that Program.  A

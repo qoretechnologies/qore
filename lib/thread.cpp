@@ -1162,6 +1162,9 @@ public:
     // (qore_scope_creator_is_sandboxed())
     const QoreSandboxContext* thread_start_sandbox_context = nullptr;
     const QoreSandboxProvenanceHelper* sandbox_provenance = nullptr;
+    //! the innermost detached call of the thread (qore_sandbox_call_detached()), or nullptr: what the thread creates
+    //! does not record the trusting managers that it leaves out (qore#7745)
+    const QoreSandboxDetachHelper* sandbox_detach = nullptr;
 
     //! a capability set of the thread, set by a ThreadCapabilityScope (qorus#867)
     struct CapabilityScope {
@@ -10847,7 +10850,143 @@ bool qore_trusted_build_hides_nothing() {
     return !qore_creation_by_lending_code(td, in_lent_method, lent_pgm);
 }
 
-QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability) {
+//! The provenance of a creation in a detached call (qore#7745): see qore_capture_sandbox_provenance()
+static QoreSandboxContext* qore_capture_detached_provenance(const QoreSandboxDetachHelper& detach,
+        QoreParseOptions origin, QoreSandboxContext** undetached) {
+    // released unless returned or handed over, also when an allocation below fails
+    struct ContextHolder {
+        QoreSandboxContext* ctx;
+        ~ContextHolder() {
+            if (ctx) {
+                ctx->deref();
+            }
+        }
+    } full{new QoreSandboxContext(false)};
+    full.ctx->origin_restrictions = origin;
+    // restricted code, or code that acts for it (also if that cannot be told: the context is then restricted, see
+    // QoreSandboxContext::restricted), and code with restrictions of its own record their provenance as outside of a
+    // detached call: restricted provenance is never left out
+    if (full.ctx->restricted || origin) {
+        QoreSandboxContext* rv = full.ctx;
+        full.ctx = nullptr;
+        return rv;
+    }
+    QoreSandboxManager* QoreSandboxContext::* const slots[] = {
+        &QoreSandboxContext::manager,
+        &QoreSandboxContext::policy_manager,
+        &QoreSandboxContext::provenance_manager,
+        &QoreSandboxContext::provenance_policy_manager,
+    };
+    bool omitted = false;
+    bool kept = false;
+    for (auto slot : slots) {
+        if (QoreSandboxManager* sm = full.ctx->*slot) {
+            if (detach.omits(sm)) {
+                omitted = true;
+            } else {
+                kept = true;
+            }
+        }
+    }
+    // no manager that the detached call leaves out: as outside of it
+    if (!omitted) {
+        QoreSandboxContext* rv = full.ctx;
+        full.ctx = nullptr;
+        return rv;
+    }
+    ContextHolder stripped{nullptr};
+    // another manager, which governs code that the detached call called (another Program with its own trusting
+    // manager, the governed Program of SandboxManager::callGoverned()), is kept with the rest of the context
+    if (kept) {
+        stripped.ctx = new QoreSandboxContext(false);
+        stripped.ctx->origin_restrictions = origin;
+        for (auto slot : slots) {
+            QoreSandboxManager*& sm = stripped.ctx->*slot;
+            if (sm && detach.omits(sm)) {
+                sm->deref(nullptr);
+                sm = nullptr;
+            }
+        }
+    }
+    if (undetached) {
+        *undetached = full.ctx;
+        full.ctx = nullptr;
+    }
+    QoreSandboxContext* rv = stripped.ctx;
+    stripped.ctx = nullptr;
+    return rv;
+}
+
+QoreSandboxDetachHelper::QoreSandboxDetachHelper(const QoreSandboxContext* c) : ctx(c) {
+    if (ctx) {
+        ctx->ref();
+    }
+    // the managers are flattened before the helper is pushed, as this can throw std::bad_alloc: the destructor does not
+    // run then
+    struct Guard {
+        const QoreSandboxContext*& ctx;
+        bool done = false;
+        ~Guard() {
+            if (!done && ctx) {
+                ctx->deref();
+                ctx = nullptr;
+            }
+        }
+    } guard{ctx};
+    if (ctx) {
+        for (const QoreSandboxManager* sm : {ctx->manager, ctx->policy_manager, ctx->provenance_manager,
+                ctx->provenance_policy_manager}) {
+            if (!sm) {
+                continue;
+            }
+            if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+                managers.insert(managers.end(), members->begin(), members->end());
+            } else {
+                managers.push_back(sm);
+            }
+        }
+    }
+    guard.done = true;
+    ThreadData* td = thread_data.get();
+    if (td && !managers.empty()) {
+        previous = td->sandbox_detach;
+        td->sandbox_detach = this;
+        pushed = true;
+    }
+}
+
+QoreSandboxDetachHelper::~QoreSandboxDetachHelper() {
+    if (pushed) {
+        ThreadData* td = thread_data.get();
+        assert(td && td->sandbox_detach == this);
+        td->sandbox_detach = previous;
+    }
+    if (ctx) {
+        ctx->deref();
+    }
+}
+
+bool QoreSandboxDetachHelper::omitsOne(const QoreSandboxManager* sm) const {
+    for (const QoreSandboxDetachHelper* h = this; h; h = h->previous) {
+        if (std::find(h->managers.begin(), h->managers.end(), sm) != h->managers.end()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool QoreSandboxDetachHelper::omits(const QoreSandboxManager* sm) const {
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+        // a composition is left out only if every member is: one with another sandbox keeps governing
+        return std::all_of(members->begin(), members->end(), [this](const QoreSandboxManager* m) {
+            return omitsOne(m);
+        });
+    }
+    return omitsOne(sm);
+}
+
+QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability,
+        QoreSandboxContext** undetached) {
     // no provenance is recorded where neither a sandbox nor restrictions of the creating code are found: restricted
     // code always has one of them (a restricting manager, or the context or frame that recorded it, which carries a
     // manager in practice), so restricted code is not looked up here, which would cost every unsandboxed creation a
@@ -10889,6 +11028,14 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     }
     if (!manager && !origin) {
         return nullptr;
+    }
+    // in a detached call, the trusting managers that governed its caller are left out (qore#7745); looked up only for a
+    // creation that found a manager
+    if (manager) {
+        ThreadData* td = thread_data.get();
+        if (td && td->sandbox_detach) {
+            return qore_capture_detached_provenance(*td->sandbox_detach, origin, undetached);
+        }
     }
     QoreSandboxContext* ctx = new QoreSandboxContext(false);
     ctx->origin_restrictions = origin;
