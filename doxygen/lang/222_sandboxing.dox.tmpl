@@ -521,6 +521,11 @@ authenticate();
       that serializes a value that a sandboxed caller gave it gets a \c SERIALIZATION-ERROR exception for a non-public
       member or static variable with a value, and trusted code that formats such a value, for example in the
       description of an exception, leaves those members out; trusted code that no sandboxed code calls gets all state
+    - the methods of @ref Qore::Serializable "Serializable" that serialize their object decide for the code that called
+      them, as the static forms do, not for the sandbox that created the object; a call of the method of an object of
+      a class of a sandboxed %Program (one that its code declared, or its copy of an imported class) enters that
+      %Program, so trusted code serializes such an object with the static form,
+      @ref Qore::Serializable::serialize() "Serializable::serialize(obj)"
 
     A trusted host that needs the state of the objects of a sandboxed %Program's calls, for example to deliver the
     arguments of a call that the %Program makes through the host to another %Program, serializes them with
@@ -1581,6 +1586,13 @@ authenticate();
     and the clients of an HTTP-based connection use the creator's file options; a changed file option, or one given
     as a runtime or data provider option, raises \c PERMISSION-DENIED
     (<a href="https://github.com/qoretechnologies/qore/issues/7499">issue 7499</a>).
+
+    The @ref FileDataProvider::FileDataProvider "FileDataProvider" that
+    @ref ConnectionProvider::FilesystemConnection::getDataProvider() "FilesystemConnection::getDataProvider()"
+    returns has the connection's directory as its root and is locked to it, and it is read-only if the connection is
+    read-only, for any caller and whatever constructor options the caller gives: the code that a host lends a
+    read-only file connection to cannot create, change or delete files through its data provider
+    (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
 
     A sandbox's file-system and network policy also applies to the connections that are lent to the code that it
     governs, including the paths and locations that the lending host configured them with (there is no exemption for

@@ -581,6 +581,16 @@ DLLLOCAL int swap_runtime_statement_location(ExceptionSink* xsink, const Abstrac
 DLLLOCAL void enter_compiled_body_options(ExceptionSink* xsink, QoreParseOptions po,
         const AbstractStatement*& old_stmt, const QoreProgramLocation*& old_loc, QoreParseOptions& old_po);
 
+//! Restores the statement, location and runtime parse options that enter_compiled_body_options() saved
+/** As swap_runtime_statement_location() with them, which it is, without returning the values that it replaces (a
+    caller that restores has no use for them): a fast call does not keep them in its frame, which is on each level of
+    the IR interpreter's recursion (recursion-frame-budget.qtest)
+
+    @param xsink if not null, the stack is checked, as swap_runtime_statement_location() checks it
+*/
+DLLLOCAL void restore_compiled_body_options(ExceptionSink* xsink, const AbstractStatement* stmt,
+        const QoreProgramLocation* loc, QoreParseOptions po);
+
 //! saves the thread's current statement, location and runtime parse options and sets only its runtime parse options
 /** As swap_runtime_statement_location() with the thread's current statement and location, which it keeps, in one
     lookup of the thread's data and without a stack check; restored with update_runtime_statement_location()
@@ -2868,6 +2878,53 @@ DLLLOCAL int qore_sandbox_manager_check_change(const QoreSandboxManager* sm, con
 */
 DLLLOCAL bool qore_caller_is_sandboxed(qore_program_id_t* pgm_id = nullptr);
 
+class QoreFunction;
+
+//! Returns qore_caller_is_restricted() for a builtin method of Serializable that serializes its receiver (qore#7146)
+/** The innermost frame of provenance is not counted if the call of that method applied it for the receiver (see
+    qore_mark_serializing_receiver_frame()): the method serializes the object for the code that called it, as
+    Serializable::serialize() with the object as its argument does, which applies no provenance, so the code that
+    called it decides.  Every other frame of provenance counts: one that a method or the destructor of the receiver
+    applied, in which the call applied none as its context was the same, the method calls of other objects, call
+    references and closures; as do the Programs of the stack, the code of sandboxed Programs that runs in other
+    Programs and the sandboxes of continued operations and of the code that started the thread
+
+    @param receiver the object whose method serializes it, or nullptr
+
+    Restricted code as the restriction rules decide it (qore_caller_is_restricted(), qore#7737); fails closed as it
+*/
+DLLLOCAL bool qore_receiver_caller_is_restricted(const QoreObject* receiver);
+
+//! As qore_receiver_caller_is_restricted(), for any sandboxed code (qore_caller_is_sandboxed()), as the owner rule of
+//! the non-public members of objects (qore#7033) decides; fails closed
+DLLLOCAL bool qore_receiver_caller_is_sandboxed(const QoreObject* receiver);
+
+//! Marks the provenance frame that \a frame applied for the receiver of the call of a builtin method of Serializable
+//! that serializes it (see qore_receiver_caller_is_restricted()); nothing if it applied none
+DLLLOCAL void qore_mark_serializing_receiver_frame(const QoreSandboxProvenanceHelper& frame);
+
+//! Clears the mark of the innermost provenance frame if it is the one that the call of a builtin method of
+//! Serializable applied for \a receiver; returns true if it was cleared (qore#7146)
+/** The exemption is decided once, at the start of the builtin call; the code that the call runs afterwards (the
+    serialization hooks of the object's classes, the methods of an output stream that the call writes to) then sees
+    the frame unmarked for the rest of the call, so that it counts for that code; the mark is not set again, as the
+    frame is removed when the call returns
+*/
+DLLLOCAL bool qore_clear_serializing_receiver_frame(const QoreObject* receiver);
+
+//! Returns true if \a func is a builtin method of Serializable that serializes its receiver (Serializable::serialize(),
+//! Serializable::serializeToData()) (qore#7146)
+DLLLOCAL bool qore_serializable_receiver_function(const QoreFunction* func);
+
+//! Marks the provenance frame that \a frame applied for the receiver of the call of \a func, if \a func is a
+//! builtin method of Serializable that serializes its receiver (qore#7146)
+static inline void qore_mark_serializing_receiver_call(const QoreSandboxProvenanceHelper& frame,
+        const QoreFunction* func) {
+    if (frame.getContext() && qore_serializable_receiver_function(func)) [[unlikely]] {
+        qore_mark_serializing_receiver_frame(frame);
+    }
+}
+
 //! Returns true if the barrier of a trusted build (SandboxManager::createTrustedBuildCall()) would hide nothing of the
 //! calling code: no sandboxed caller recorded by a parse or module load, no sandbox that governs the code or that it
 //! acts for, and no restrictions of the calling code that what the code creates would record (qore#7684)
@@ -4824,19 +4881,23 @@ protected:
     //! the Program that set() counted the thread in, or entered without its thread count (module_uncounted); set,
     //! and read, only if thread_count_incremented or module_uncounted
     QoreProgram* count_pgm;
-    //! the TID of the thread in \a count_pgm; set, and read, only if thread_count_incremented or module_uncounted
-    int count_tid;
     ThreadLocalProgramData* old_tlpd;
     ProgramThreadCountContextHelper* old_ctx;
     //! the innermost sandbox provenance frame of the thread when set() switched the Program; see getOldProvenance()
     const QoreSandboxProvenanceHelper* old_provenance;
-    // frame count of tlpd when context is started
-    int save_frameCount;
-    int old_frameCount;
     //! receives the exceptions of clearing a Program deleted while this context ran its code
     ExceptionSink* xsink;
     //! the thread's entry into the Program, for its thread entry and exit handlers
-    ThreadEntryHandlerFrame entry_frame;
+    /** The members after it are placed in its tail padding (no_unique_address; the frame is not trivially copyable,
+        so the ABI reuses its padding): the helper is in the frame of every call that enters a Program, including the
+        frames of the IR interpreter's recursion (see the static_assert after the class; qore#7302, AOT3 fault d)
+    */
+    [[no_unique_address]] ThreadEntryHandlerFrame entry_frame;
+    //! the TID of the thread in \a count_pgm; set, and read, only if thread_count_incremented or module_uncounted
+    int count_tid;
+    // frame count of tlpd when context is started
+    int save_frameCount;
+    int old_frameCount;
     //! the cancellation-deferral depths of the thread, saved while code of a sandboxed Program runs
     unsigned saved_defer;
     unsigned saved_dtor_defer;
@@ -4921,6 +4982,13 @@ private:
     */
     DLLLOCAL void enterSandboxBudgets(ThreadData* td, qore_program_private* pp);
 };
+
+// the helper is in the frame of every call that enters a Program, and of each level of the IR interpreter's recursion
+// (tryExecuteInterpreterInlineIRFunction(), try_dispatch_method_fast()): a member that makes it larger than 128 bytes
+// on a 64-bit target grows those frames by 16 bytes, which recursion-frame-budget.qtest fails (qore#7302 had made it
+// 136 bytes); put a new member in a hole, or make room for it
+static_assert(sizeof(void*) != 8 || sizeof(ProgramThreadCountContextHelper) <= 128,
+    "ProgramThreadCountContextHelper is larger than 128 bytes");
 
 //! The initialization of a module's Program that a runtime parse or commit runs (qore#7289)
 /** A module that is loaded at run time (Program::loadModule(), load_module()) is parsed and committed, and so
