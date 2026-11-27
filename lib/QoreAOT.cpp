@@ -17132,6 +17132,8 @@ static bool resolveAOTBatchGenericSpecializations(QoreProgram* pgm, bool preserv
             *ir, sig);
         callee.param_rejects_nothing =
             qore_ir_get_fast_entry_param_rejects_nothing(sig, ir.get());
+        callee.param_dead_value_checks =
+            qore_ir_get_fast_entry_param_dead_value_checks(sig, ir.get());
         if (!previous_fast_name.empty()
                 && previous_fast_name != callee.fast_name) {
             if (llvm::Function* old_fn = module.getFunction(
@@ -17328,6 +17330,8 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                     qore_ir_get_fast_entry_param_kinds(*ir_func, sig);
                 info.param_rejects_nothing =
                     qore_ir_get_fast_entry_param_rejects_nothing(sig);
+                info.param_dead_value_checks =
+                    qore_ir_get_fast_entry_param_dead_value_checks(sig);
                 aot_batch_callee_map.emplace(variant, std::move(info));
             }
             if (ir_func) {
@@ -17522,6 +17526,8 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                         qore_ir_get_fast_entry_param_kinds(*ir_func, sig);
                     info.param_rejects_nothing =
                         qore_ir_get_fast_entry_param_rejects_nothing(sig);
+                    info.param_dead_value_checks =
+                        qore_ir_get_fast_entry_param_dead_value_checks(sig);
                     aot_batch_callee_map.emplace(variant, std::move(info));
                 }
                 if (ir_func) {
@@ -17625,6 +17631,8 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                 info.param_kinds = qore_ir_get_fast_entry_param_kinds(*closure_ir, sig);
                 info.param_rejects_nothing =
                     qore_ir_get_fast_entry_param_rejects_nothing(sig);
+                info.param_dead_value_checks =
+                    qore_ir_get_fast_entry_param_dead_value_checks(sig);
                 if (!capture_locals.empty()) {
                     info.capture_locals = std::move(capture_locals);
                     info.capture_kinds.reserve(info.capture_locals.size());
@@ -22157,6 +22165,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 std::string fast_entry_name;
                 std::vector<BatchCalleeParamKind> fast_entry_param_kinds;
                 std::vector<uint8_t> fast_entry_param_rejects_nothing;
+                std::vector<uint8_t> fast_entry_param_dead_value_checks;
                 bool analyzed_fast_entry_eligible = true;
                 const BatchCalleeInfo* analyzed_fast_entry = nullptr;
                 if (aot_batch_callee_map) {
@@ -22218,6 +22227,11 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         generic_specialized_fast_entry
                         ? analyzed_fast_entry->param_rejects_nothing
                         : qore_ir_get_fast_entry_param_rejects_nothing(
+                            sig, fast_ir_func);
+                    fast_entry_param_dead_value_checks =
+                        generic_specialized_fast_entry
+                        ? analyzed_fast_entry->param_dead_value_checks
+                        : qore_ir_get_fast_entry_param_dead_value_checks(
                             sig, fast_ir_func);
 
                     // Forward-declare fast entry: (params..., ptr ctx, ptr xsink) -> i64
@@ -22328,7 +22342,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 : fast_info_it->second.return_kind;
                         lowerer.setAOTSelfRecursiveFastEntry(fast_entry_name, fe,
                                 &fast_entry_param_kinds,
-                                &fast_entry_param_rejects_nothing, self_return_kind);
+                                &fast_entry_param_rejects_nothing, self_return_kind,
+                                &fast_entry_param_dead_value_checks);
                     }
                     // Debug: dump IR before LLVM lowering if requested
                     if (QORE_ENV_IS_SET("QORE_AOT_DUMP_IR")) {
@@ -22449,7 +22464,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         if (self_rec_eligible) {
                             fast_lowerer.setAOTSelfRecursiveFastEntry(fast_entry_name,
                                     fe, &fast_entry_param_kinds,
-                                    &fast_entry_param_rejects_nothing, fast_return_kind);
+                                    &fast_entry_param_rejects_nothing, fast_return_kind,
+                                    &fast_entry_param_dead_value_checks);
                         }
                         std::string fast_error;
                         if (!fast_lowerer.lowerFunction(

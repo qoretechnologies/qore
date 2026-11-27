@@ -8585,7 +8585,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_fixed_hash_remap2_aot(QoreAOTContext* ctx,
         const char* input_key2, uint64_t input_hash2_64, uint32_t input_hash2_32,
         const char* output_key2, const char* type_path, ExceptionSink* xsink) {
     QoreValue value = fromBits(value_bits);
-    if (value.getType() != NT_HASH) {
+    // a hash freed under a weak reference is no value for the parameter (qore#7760): the call checks it
+    if (value.getType() != NT_HASH || QoreTypeInfo::isDeadValue(value, NT_HASH)) {
         uint64_t args[1] = {value_bits};
         return qore_rt_call_direct_aot(ctx, slot, args, 1, xsink);
     }
@@ -20952,8 +20953,8 @@ extern "C" DLLEXPORT int qore_rt_date_kind_matches(uint64_t value, int32_t flags
 }
 
 extern "C" DLLEXPORT int qore_rt_value_is_live(uint64_t value) {
-    // decoded inline, as in qore_rt_date_kind_matches(): a list or hash freed under a weak reference is no value for a
-    // type (qore#7760)
+    // decoded inline, as in qore_rt_date_kind_matches(): a deleted object, or a list or hash freed under a weak
+    // reference, is no value for a type (qore#7760)
     QoreValue v = fromBits(value);
     if (!v.isPointer()) {
         return 1;
@@ -20963,7 +20964,7 @@ extern "C" DLLEXPORT int qore_rt_value_is_live(uint64_t value) {
         return 1;
     }
     qore_type_t t = node->getType();
-    return (t != NT_LIST && t != NT_HASH) || !QoreTypeInfo::isDeadValue(v, t);
+    return !QoreTypeInfo::mayBeDeadType(t) || !QoreTypeInfo::isDeadValue(v, t);
 }
 
 extern "C" DLLEXPORT void qore_rt_check_valid_object_call_receiver(

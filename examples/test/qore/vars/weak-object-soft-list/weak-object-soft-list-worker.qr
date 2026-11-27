@@ -384,6 +384,146 @@ typed_param_checks("fn-");
     printf("top-live-list-typed-param-direct=%s\n", f_list_int(fresh));
 }
 
+#! holds a list and a hash with weak references
+class WeakHolder {
+    public {
+        list<int> m;
+        hash<string, int> hm;
+    }
+
+    constructor() {
+        list<int> l = (1, 2);
+        m := l;
+        hash<string, int> h = {"a": 1};
+        hm := h;
+    }
+
+    list<int> getM() {
+        return m;
+    }
+}
+
+our list<int> weak_global;
+{
+    list<int> l = (1, 2);
+    weak_global := l;
+}
+
+hashdecl ListHolder {
+    list<int> l;
+}
+
+class ObjectParamMethod {
+    string m(object o) {
+        return desc(o);
+    }
+}
+
+string sub f_object_param(object o) { return desc(o); }
+
+sub delete_obj(*object o) { delete o; }
+
+#! a method whose result compiled code can compute from its arguments
+final class SizeCalc {
+    int size(list<int> l) { return l.size() + 1; }
+}
+
+hashdecl FixedRemap {
+    int a;
+    int b;
+}
+
+#! a function that compiled code can compute as a remap of the keys of its argument
+hash<FixedRemap> sub remap_hash(hash<string, int> h) { return <FixedRemap>{"a": h.x, "b": h.y}; }
+
+#! a self-recursive call with an argument deleted by the caller: an optional parameter takes it as no value
+string sub rec_optobject(*object o, *int n) {
+    if (!n) {
+        return desc(o);
+    }
+    if (n == 1) {
+        delete_obj(o);
+    }
+    return rec_optobject(o, n - 1);
+}
+
+#! a self-recursive call with a list freed under a weak reference
+string sub rec_optlist(*list<int> l, *int n, *list<int> keep) {
+    if (!n) {
+        return desc(l);
+    }
+    *list<int> w;
+    w := keep;
+    remove keep;
+    return rec_optlist(w, n - 1);
+}
+
+#! values whose types are those of the parameters or variables that take them, read from members, globals, list
+#! elements, foreach variables, returns, and objects deleted through another reference: compiled code checks them as
+#! the interpreter does (qore#7760); each check prints "name=result" with the prefix
+sub compiled_checks(string pfx) {
+    WeakHolder o();
+    list<list<int>> ll = ();
+    {
+        list<int> l = (3,);
+        ll[0] := l;
+    }
+    code cl = string sub (list<int> x) { return desc(x); };
+    object ob = new Obj();
+    object od = ob;
+    delete ob;
+    ObjectParamMethod opm();
+    string r;
+    try { r = desc(o.getM()); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%sreturn-member=%s\n", pfx, r);
+    try { r = f_list_int(o.m); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%smember-param=%s\n", pfx, r);
+    try { r = f_hash_si(o.hm); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%shash-member-param=%s\n", pfx, r);
+    try { r = f_list_int(weak_global); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%sglobal-param=%s\n", pfx, r);
+    try { r = f_list_int(ll[0]); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%selement-param=%s\n", pfx, r);
+    try { list<int> a = o.m; r = f_list_int(a); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%slocal-from-member=%s\n", pfx, r);
+    try {
+        r = "none";
+        foreach list<int> e in (ll) {
+            r = f_list_int(e);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        r = ex.err;
+    }
+    printf("%sforeach-param=%s\n", pfx, r);
+    try { r = cl(o.m); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%sclosure-member=%s\n", pfx, r);
+    try { code cr = \f_list_int(); r = cr(o.m); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%scallref-member=%s\n", pfx, r);
+    try { hash<ListHolder> h = <ListHolder>{"l": o.m}; r = desc(h.l); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%shashdecl-literal=%s\n", pfx, r);
+    try { hash<string, list<int>> h = {"a": o.m}; r = desc(h.a); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%styped-hash-literal=%s\n", pfx, r);
+    try { r = f_object_param(od); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%sobject-param=%s\n", pfx, r);
+    try { r = opm.m(od); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%sobject-method-param=%s\n", pfx, r);
+    try { r = f_optobject(od); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%soptobject-param=%s\n", pfx, r);
+    Obj live();
+    printf("%slive-object-param=%s\n", pfx, f_object_param(live));
+    SizeCalc sc();
+    try { r = sprintf("%d", sc.size(o.m)); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%smethod-summary-member=%s\n", pfx, r);
+    try { r = desc(remap_hash(o.hm)); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
+    printf("%sremap-hash-member=%s\n", pfx, r);
+    printf("%sself-recursive-optobject=%s\n", pfx, rec_optobject(new Obj(), 2));
+    printf("%sself-recursive-optlist=%s\n", pfx, rec_optlist(NOTHING, 1, (1, 2)));
+}
+# called more than once, so that the compiled tiers run it; the last call prints the results
+for (int i = 0; i < 2; ++i) {
+    compiled_checks(i ? "compiled-" : "warmup-");
+}
+
 class ListAutoMethod {
     string m(list<auto> l) {
         return desc(l);

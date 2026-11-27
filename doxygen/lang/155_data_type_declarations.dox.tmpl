@@ -104,11 +104,14 @@
     @ref list_type "list" or <tt>list&lt;auto&gt;</tt>) raises \c RUNTIME-TYPE-ERROR, or
     \c RUNTIME-OVERLOAD-ERROR for a call whose variant is selected at run time; a variant is selected as for
     @ref nothing.  A @ref cast "cast<>" to a scalar type and the @ref instanceof "instanceof" operator take them as
-    @ref nothing too (ex: <tt>cast&lt;*int&gt;</tt> gives @ref nothing, <tt>cast&lt;int&gt;</tt> gives \c 0, and
-    <tt>instanceof object</tt> gives @ref False), while a cast of a freed list or hash to a list or hash type makes a
-    new one (see @ref weak_assignment_operator).  A class type takes a deleted object of its class as an object of its
-    class (see @ref overloading_deleted_objects), and @ref auto_type "auto" and @ref any_type "any" keep these values
-    as they are, as does a variable that held an object or a container before it was deleted or freed.
+    @ref nothing too (ex: <tt>cast&lt;*int&gt;</tt> gives @ref nothing, <tt>cast&lt;int&gt;</tt> gives \c 0,
+    <tt>instanceof object</tt> gives @ref False and <tt>instanceof *int</tt> gives @ref True), while a cast of a freed
+    list or hash to a list or hash type makes a new one (see @ref weak_assignment_operator), and a cast of a deleted
+    object to an object type gives the deleted object (which a variable of a type then takes as above).  A class type
+    takes a deleted object of its class as an object of its class (see @ref overloading_deleted_objects; so a list
+    literal of deleted objects of a class is a list of the class, which a list of another element type refuses by its
+    element type, as for a live object of the class), and @ref auto_type "auto" and @ref any_type "any" keep these
+    values as they are, as does a variable that held an object or a container before it was deleted or freed.
 
     <hr>
     @section int_type int

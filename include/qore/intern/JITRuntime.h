@@ -2279,7 +2279,8 @@ int qore_rt_object_is_valid(uint64_t value);
 //! Returns true when a value passes the date kind check @a flags (QoreDateKindGuardFlags) of a date<absolute> or
 //! date<relative> parameter; never raises.  Guards the native fast entry of a call with a date argument (#5730).
 int qore_rt_date_kind_matches(uint64_t value, int32_t flags);
-//! Returns 0 for a list or hash freed under a weak reference, which is no value for a type (qore#7760), else 1
+//! Returns 0 for a deleted object or a list or hash freed under a weak reference, which is no value for a type
+//! (qore#7760), else 1
 int qore_rt_value_is_live(uint64_t value);
 //! Raises OBJECT-ALREADY-DELETED unless the method-call receiver is valid.
 void qore_rt_check_valid_object_call_receiver(uint64_t value,
