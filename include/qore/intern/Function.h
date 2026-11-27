@@ -1877,6 +1877,18 @@ protected:
     //! The generation of the registrations of call-reference entries (qore_aot_callref_registration_generation()) for
     //! which the last lookup found no entry, or 0 if none was made
     mutable std::atomic<uint32_t> aot_callref_miss_generation{0};
+public:
+    //! The positions of the captured variables of a closure in the order of the slots of its call-reference entry
+    /** (qore#5578 A2; see qore_rt_call_ref_closure_t() in JITRuntime.cpp): 0 until computed, then
+        QORE_AOT_CALLREF_CAPTURE_MAP_VALID with 4 bits for each slot giving the position of its variable among the
+        closure's captured variables (the order of the closure's cvec), or QORE_AOT_CALLREF_CAPTURE_MAP_INVALID if the
+        variables do not match the entry's names or the variant needs the generic call path
+        (isStaticallyFastCallEligible()); computed from the published entry, which never changes, the closure's
+        variables, which are those of the variant's code, and the variant's code, so every thread computes the same
+        value
+    */
+    mutable std::atomic<uint32_t> aot_callref_capture_map{0};
+protected:
 
     //! looks up the call-reference entry in the registry; see getAOTCallRefEntry()
     DLLLOCAL const QoreAOTCallRefEntry* lookupAOTCallRefEntry() const;

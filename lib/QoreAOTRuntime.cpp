@@ -15290,19 +15290,28 @@ void qore_aot_callref_next_generation(QoreAOTCallRefRegistry& reg) noexcept {
     }
 }
 
-//! returns true if the entry is well formed: a function, an entry and parameter and return kinds that exist
+//! returns true if the entry is well formed: a function, an entry and parameter and return kinds that exist, and
+//! captured values (of a closure) of native kinds only
 bool qore_aot_callref_entry_valid(const QoreAOTCallRefEntry& e) {
-    if (!e.fn || !e.cref_fn || e.nparams > QORE_AOT_CALLREF_MAX_PARAMS) {
+    const unsigned nslots = static_cast<unsigned>(e.nparams) + e.ncaptures;
+    if (!e.fn || !e.cref_fn || nslots > QORE_AOT_CALLREF_MAX_PARAMS || e.ncaptures > QORE_AOT_CALLREF_MAX_CAPTURES
+            || (e.ncaptures && !e.capture_names)) {
         return false;
     }
-    for (unsigned i = 0; i < e.nparams; ++i) {
-        if (e.kinds[i] > static_cast<uint8_t>(BatchCalleeParamKind::NativeBool)) {
+    for (unsigned i = 0; i < e.ncaptures; ++i) {
+        if (!e.capture_names[i]) {
+            return false;
+        }
+    }
+    for (unsigned i = 0; i < nslots; ++i) {
+        if (e.kinds[i] > static_cast<uint8_t>(BatchCalleeParamKind::NativeBool)
+                || (i >= e.nparams && e.kinds[i] == static_cast<uint8_t>(BatchCalleeParamKind::Boxed))) {
             return false;
         }
     }
     // the kinds are given twice: in the signature code too
-    return e.sig_code == qore_aot_callref_sig_code(e.retKind(), e.kinds, e.nparams)
-        && (e.nparams == QORE_AOT_CALLREF_MAX_PARAMS || !(e.sig_code >> (2 + 2 * e.nparams)));
+    return e.sig_code == qore_aot_callref_sig_code(e.retKind(), e.kinds, nslots)
+        && (nslots == QORE_AOT_CALLREF_MAX_PARAMS || !(e.sig_code >> (2 + 2 * nslots)));
 }
 }
 
