@@ -40,7 +40,8 @@
       after the import (qore#7708)
     - <tt>AncestryProbe::copyFaultGap(Program target, int step)</tt>: as copyFault(), for a builtin class with managed
       user data, a system constructor, methods, a member and a static variable, imported while its parent class is
-      still getting base classes
+      still getting base classes, after a first import without a fault (whose copies the \c new_copy pointers of
+      the source class must point to again after a failed import)
     - <tt>AncestryProbe::copyResolve()</tt>: the classes of a scenario are copied and the copies are resolved as the
       copy of a whole namespace does, with the libqore debug function \c qore_dbg_copy_and_resolve_classes(), while
       the parent class of a class is still getting base classes and once it is complete (qore#7704)
@@ -1141,6 +1142,11 @@ QoreValue f_copy_fault_gap(const QoreListNode* args, RuntimeConfig&, ExceptionSi
         return QoreValue();
     }
     rv->setKeyValue("user_data_before", before, xsink);
+    // the copy of the system constructor made by the first import, which a failed one leaves the function of the
+    // system constructor of B pointing to
+    rv->setKeyValue("pre_system_constructor_copy", pre->getKeyValue("system_constructor_copy").refSelf(), xsink);
+    rv->setKeyValue("pre_system_constructor_copy_found",
+        pre->getKeyValue("system_constructor_copy_found").refSelf(), xsink);
     rv->setKeyValue("user_data_after", after, xsink);
     rv->setKeyValue("b_late", has_ancestor(b, late), xsink);
     return rv.release();
