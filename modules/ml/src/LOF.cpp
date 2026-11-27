@@ -27,6 +27,7 @@
 
 #include "QC_LOF.h"
 #include "ml_serialization.h"
+#include "ml_nearest.h"
 
 #include <algorithm>
 #include <numeric>
@@ -47,17 +48,11 @@ VectorXd QoreLOF::computeDistances(const RowVectorXd& point) const {
     return distances;
 }
 
-std::vector<int> QoreLOF::findKNN(const VectorXd& distances) const {
-    int n = static_cast<int>(distances.size());
-    std::vector<int> indices(n);
-    std::iota(indices.begin(), indices.end(), 0);
-
-    // Partial sort to find k nearest
-    int actual_k = std::min(k, n);
-    std::partial_sort(indices.begin(), indices.begin() + actual_k, indices.end(),
-        [&distances](int a, int b) { return distances(a) < distances(b); });
-
-    indices.resize(actual_k);
+std::vector<int> QoreLOF::findKNN(VectorXd& distances) const {
+    // the k nearest: neighbors at the same distance are taken and ordered in the order of the reference data, and a
+    // NaN distance (from a NaN or infinite value) is infinite, the farthest
+    std::vector<int> indices;
+    ml_select_nearest(distances.data(), static_cast<int>(distances.size()), k, indices);
     return indices;
 }
 
@@ -109,20 +104,12 @@ void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink) {
         // Compute distances from point i to all other points
         VectorXd distances(n);
         for (int j = 0; j < n; ++j) {
-            if (i == j) {
-                distances(j) = std::numeric_limits<double>::max();
-            } else {
-                distances(j) = (data.row(i) - data.row(j)).norm();
-            }
+            distances(j) = (data.row(i) - data.row(j)).norm();
         }
 
-        // Find k nearest neighbors
-        std::vector<int> indices(n);
-        std::iota(indices.begin(), indices.end(), 0);
-        std::partial_sort(indices.begin(), indices.begin() + k, indices.end(),
-            [&distances](int a, int b) { return distances(a) < distances(b); });
-
-        ref_knn_indices[i].assign(indices.begin(), indices.begin() + k);
+        // Find the k nearest neighbors other than the point itself: neighbors at the same distance are taken and
+        // ordered in the order of the data, and a NaN distance (from a NaN or infinite value) is infinite
+        ml_select_nearest(distances.data(), n, k, ref_knn_indices[i], i);
         ref_k_distances[i] = distances(ref_knn_indices[i].back());
     }
 
@@ -132,6 +119,10 @@ void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink) {
         double sum_reach_dist = 0.0;
         for (int j_idx : ref_knn_indices[i]) {
             double actual_dist = (data.row(i) - data.row(j_idx)).norm();
+            // a NaN distance is infinite, as in the selection of the neighbors
+            if (std::isnan(actual_dist)) {
+                actual_dist = std::numeric_limits<double>::infinity();
+            }
             sum_reach_dist += std::max(actual_dist, ref_k_distances[j_idx]);
         }
         if (sum_reach_dist < 1e-10) {

@@ -39,6 +39,10 @@ extern const TypedHashDecl* hashdeclLOFResult;
     LOF scores greater than 1.0 indicate potential anomalies. The score represents the
     ratio of the local density of a point's neighbors to the point's own local density.
 
+    Neighbors at the same distance are taken in the order of the training data, and a NaN distance (from a NaN or
+    infinite value) is infinite, the farthest, both when fitting and when scoring, so that the same model and input
+    give the same score on every run and platform.
+
     @par Complexity
     Fitting is O(n^2) where n is the number of reference data points (computes all
     pairwise distances). Scoring a single query point is O(n*d) where d is the number

@@ -103,7 +103,7 @@ private:
     DLLLOCAL VectorXd computeDistances(const RowVectorXd& point) const;
 
     //! Find k nearest neighbors (returns indices sorted by distance)
-    DLLLOCAL std::vector<int> findKNN(const VectorXd& distances) const;
+    DLLLOCAL std::vector<int> findKNN(VectorXd& distances) const;
 
     //! Compute reachability distance between a point and a reference point
     DLLLOCAL double reachabilityDistance(double actual_dist, int ref_idx) const;
