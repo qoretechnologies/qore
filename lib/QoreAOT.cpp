@@ -7386,8 +7386,8 @@ static bool qore_aot_operand_may_be_dead_value(const QoreIRFunction& func, const
         // auto keeps the value
         return false;
     }
-    const bool object_param = QoreTypeInfo::parseReturns(param_ti, NT_OBJECT) != QTI_NOT_EQUAL
-        && !QoreTypeInfo::getUniqueReturnClass(param_ti) && !QoreTypeInfo::getUniqueReturnClassOrNothing(param_ti);
+    // a class type too (qore#7779)
+    const bool object_param = QoreTypeInfo::parseReturns(param_ti, NT_OBJECT) != QTI_NOT_EQUAL;
     const bool container_param = QoreTypeInfo::parseReturns(param_ti, NT_LIST) != QTI_NOT_EQUAL
         || QoreTypeInfo::parseReturns(param_ti, NT_HASH) != QTI_NOT_EQUAL;
     if (!object_param && !container_param) {

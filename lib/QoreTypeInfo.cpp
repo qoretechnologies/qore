@@ -6404,8 +6404,6 @@ namespace {
 // Default internal entries have canonical semantics, including when entered from a legacy native callback.
 // Explicit lexical entries carry their value through recursive checks without changing a shared type.
 struct DefaultTypeMatchPolicy {
-    //! a deleted object does not match a class type (issue #3272: instanceof, cast<>)
-    static constexpr bool deleted_object_keeps_class = false;
     //! true if SQL NULL can be accepted by a type that does not accept it (see QoreTypeInfo::acceptsBrokenSoftNull())
     static constexpr bool may_accept_broken_soft_null = false;
 
@@ -6419,7 +6417,6 @@ struct DefaultTypeMatchPolicy {
 };
 
 struct LexicalTypeMatchPolicy {
-    static constexpr bool deleted_object_keeps_class = false;
     static constexpr bool may_accept_broken_soft_null = true;
 
     LexicalSemanticPolicy policy;
@@ -6433,13 +6430,10 @@ struct LexicalTypeMatchPolicy {
     }
 };
 
-//! the match of a call argument in the run-time selection of a variant: a deleted object keeps its class, as at parse
-//! time and for a variant selected at parse time (issue #6159); using it in the called code raises
-//! OBJECT-ALREADY-DELETED
+//! the match of a call argument in the run-time selection of a variant: a deleted object, or a list or hash freed under
+//! a weak reference, is matched as no value, as the argument is accepted (qore#7760)
 template <typename BasePolicy>
 struct CallArgTypeMatchPolicy : BasePolicy {
-    static constexpr bool deleted_object_keeps_class = true;
-
     qore_type_result_e value(const QoreTypeInfo* ti, const QoreValue& n, bool fold) const {
         if (!QoreTypeInfo::hasType(ti)) {
             return QTI_WILDCARD;
@@ -7314,8 +7308,7 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
     qore_type_t t = n.getType();
     // a deleted object, or a list or hash freed under a weak reference, is no value for the type, which accepts it as
     // such (qore#7760; dead_value below): checked by each spec that can take an object, a list or a hash, so that the
-    // plain type check of a scalar value costs what it did; a class type takes a deleted object of its class as an
-    // object of its class (issue #6159; see qore#7779)
+    // plain type check of a scalar value costs what it did
     switch (typespec) {
         case QTS_INITIALIZER_FILTER:
             // Delegate before the ordinary mapping-filter annotation: diagnostics describe the actual target,
@@ -7325,6 +7318,9 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
             return true;
 
         case QTS_CLASS: {
+            if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
+                goto dead_value;
+            }
             if (t == NT_OBJECT) {
                 const QoreObject* obj = n.get<const QoreObject>();
                 const qore_class_private* target = qore_class_private::get(*uQc());
@@ -7343,6 +7339,9 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
             break;
         }
         case QTS_PARAMCLASS: {
+            if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
+                goto dead_value;
+            }
             const QoreObject* obj = nullptr;
             if (t == NT_OBJECT) {
                 obj = n.get<const QoreObject>();
@@ -7762,10 +7761,11 @@ template <typename MatchPolicy>
 qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, bool exact, bool fold,
         MatchPolicy policy) const {
     qore_type_t ot = n.getType();
-    // a value that a type takes as no value (qore#7760; see QoreTypeInfo::isDeadValue()) is matched as no value, as it
-    // is accepted, except by a class type, which matches a deleted object by its class: each spec that can match such
-    // a value checks it where it reads the value (goto dead_value), so that the class specs and the other values pay
-    // nothing for it
+    // a value that a type takes as no value is matched as no value, as it is accepted (qore#7760; see
+    // QoreTypeInfo::isDeadValue())
+    if (QoreTypeInfo::mayBeDeadType(ot) && qore_value_is_dead(n, ot)) [[unlikely]] {
+        return runtimeAcceptsValueImpl(QoreValue(), exact, fold, policy);
+    }
     // issue #2928 we must ensure that each typespec only access its own data in the union
     switch (typespec) {
         case QTS_CLASS: {
@@ -7785,11 +7785,10 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
                 if (rv == QTI_NOT_EQUAL) {
                     return rv;
                 }
-                // issue #3272: do not return a match for deleted objects, except to select a variant (issue #6159)
-                if constexpr (!MatchPolicy::deleted_object_keeps_class) {
-                    if (!obj->isValid()) {
-                        return QTI_NOT_EQUAL;
-                    }
+                // issue #3272: a deleted object does not match (one held as a weak reference: any other value
+                // that a type takes as no value is matched as no value above; qore#7760)
+                if (!obj->isValid()) {
+                    return QTI_NOT_EQUAL;
                 }
                 return (rv == QTI_IDENT && exact) ? QTI_IDENT : QTI_AMBIGUOUS;
             }
@@ -7806,11 +7805,9 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
             if (!obj) {
                 return QTI_NOT_EQUAL;
             }
-            // issue #3272: a deleted object does not match, except to select a variant (issue #6159)
-            if constexpr (!MatchPolicy::deleted_object_keeps_class) {
-                if (!obj->isValid()) {
-                    return QTI_NOT_EQUAL;
-                }
+            // issue #3272: a deleted object does not match (see QTS_CLASS above)
+            if (!obj->isValid()) {
+                return QTI_NOT_EQUAL;
             }
             if (obj->getInstantiatedTypeInfo() == uTi()) {
                 return exact ? QTI_IDENT : QTI_AMBIGUOUS;
@@ -11101,20 +11098,8 @@ static void qore_type_check_epoch_assert(const QoreTypeInfo* ti) {
 template <typename FilterPolicy>
 void QoreTypeInfo::acceptDeadValue(ExceptionSink* xsink, const char* arg_type, bool obj, int param_num,
         const char* param_name, QoreValue& n, LValueHelper* lvhelper, FilterPolicy policy) const {
-    // a class type takes a deleted object of its class as an object of its class, as when a variant is selected for
-    // it (issue #6159; see qore#7779)
-    if (n.getType() == NT_OBJECT) {
-        for (auto& t : accept_vec) {
-            q_typespec_t ts = t.spec.getTypeSpec();
-            if ((ts == QTS_CLASS || ts == QTS_PARAMCLASS)
-                    && t.spec.acceptInputImpl(xsink, *this, t, arg_type, obj, param_num, param_name, n, lvhelper,
-                        policy)) {
-                return;
-            }
-        }
-    }
-    // any other type that accepts no value takes it as no value, and converts it as it converts no value (ex: an
-    // empty list for softlist); otherwise the value is not accepted (qore#7760)
+    // a type that accepts no value takes it as no value, and converts it as it converts no value (ex: an empty list
+    // for softlist); otherwise the value is not accepted (qore#7760)
     if (!runtimeTakesNothing(this)) {
         doAcceptError(false, arg_type, obj, param_num, param_name, n, xsink);
         return;

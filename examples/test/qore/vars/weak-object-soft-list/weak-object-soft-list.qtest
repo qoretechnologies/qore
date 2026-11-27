@@ -17,13 +17,13 @@
 #! Tests the conversion of deleted objects and of lists and hashes freed under weak references (qore#7759, qore#7760)
 /** An object that has been deleted, held by a weak or a strong reference, is no value for a type: a type that accepts
     no value takes it as no value and converts it as it converts no value (softlist and softlist<T> give an empty list,
-    as do *softlist and *softlist<T>; an optional type gives no value, also a union with nothing), and any other type
-    refuses it; a class type takes it as an object of its class (issue #6159; see qore#7779). The same holds for a
-    parameter of a function whose variant is selected at run time and for a closure, and for a list or hash freed under
-    a weak reference. The conversion did not release the reference to the deleted object, which leaked (qore#7759). The
-    checks are in weak-object-soft-list-worker.qr, which is run in each execution mode, on the IR tier and as a program
-    compiled with qcc at -O0 and -O3; every run must give the results below. The leak is checked by running the worker
-    under valgrind in the AST interpreter and in IR execution, when valgrind is available.
+    as do *softlist and *softlist<T>; an optional type gives no value, also a union with nothing), and any other type,
+    a class type too, refuses it.  The same holds for a parameter of a function whose variant is selected
+    at run time and for a closure, and for a list or hash freed under a weak reference.  The conversion did not release
+    the reference to the deleted object, which leaked (qore#7759).  The checks are in weak-object-soft-list-worker.qr,
+    which is run in each execution mode, on the IR tier and as a program compiled with qcc at -O0 and -O3; every run
+    must give the results below.  The leak is checked by running the worker under valgrind in the AST interpreter and
+    in IR execution, when valgrind is available.
 */
 class WeakObjectSoftListTest inherits QUnit::Test {
     public {
@@ -85,33 +85,30 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             "hash": Refused,
         };
 
-        #! the results for a deleted object, which a class type takes as an object of its class (issue #6159; see
-        #! qore#7779)
+        #! the results for a deleted object: a class type refuses it, as any other type that does not accept no value
         const DeletedObjectTypes = NoValueTypes + {
-            "optobj": "deleted-object",
-            "obj": "deleted-object",
             # a list made from the deleted object is a list<object>
             "list-optint-element": "RUNTIME-TYPE-ERROR",
             "hash-optint-value": "hash<string, *int>/nothing",
             "auto": "deleted-object",
         };
 
-        #! the results for a deleted object in a variable of its class: every type that is not a class type checks it
-        #! at run time, whatever the declared type of the variable; a class type keeps it (issue #6159; see qore#7779)
+        #! the results for a deleted object in a variable of its class: every type checks it at run time, whatever the
+        #! declared type of the variable
         const TypedSourceResults = {
             "typed-optobject-var": "nothing",
             "typed-optobject-param": "nothing",
             "typed-object-var": "RUNTIME-TYPE-ERROR",
             "typed-object-param": "RUNTIME-OVERLOAD-ERROR",
-            "typed-class-var": "deleted-object",
-            "typed-class-param": "deleted-object",
-            "typed-optclass-var": "deleted-object",
-            "typed-optclass-param": "deleted-object",
-            "typed-class-closure": "deleted-object",
-            "typed-class-method": "deleted-object",
+            "typed-class-var": "RUNTIME-TYPE-ERROR",
+            "typed-class-param": "RUNTIME-OVERLOAD-ERROR",
+            "typed-optclass-var": "nothing",
+            "typed-optclass-param": "nothing",
+            "typed-class-closure": "RUNTIME-OVERLOAD-ERROR",
+            "typed-class-method": "RUNTIME-OVERLOAD-ERROR",
             "typed-optsoftlist-class-var": "list<object<Obj>>:0",
-            "typed-list-element": "deleted-object",
-            "typed-hash-value": "deleted-object",
+            "typed-list-element": "RUNTIME-TYPE-ERROR",
+            "typed-hash-value": "RUNTIME-TYPE-ERROR",
             # the elements of a list made with its element type are not checked one by one (see the documentation of
             # deleted objects and freed containers)
             "gap-list-literal": "deleted-object",

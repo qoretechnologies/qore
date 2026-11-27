@@ -104,7 +104,7 @@
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a list or hash freed under a weak reference is @ref nothing for a type that accepts it (ex:
-    \c *int no longer holds a deleted object) and a type error otherwise (ex: \c object, \c list for a freed list),
+    \c *int no longer holds a deleted object) and a type error otherwise (ex: a class type, \c list for a freed list),
     also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof (see @ref type_deleted_values;
     <a href="https://github.com/qoretechnologies/qore/issues/7760">issue 7760</a>).
 

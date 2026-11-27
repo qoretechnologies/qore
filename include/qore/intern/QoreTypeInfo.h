@@ -280,9 +280,8 @@ public:
     /** A deleted object, held by a strong or a weak reference, and a list or hash freed under a weak reference (the
         empty stand-in read through it, or a copy of one: see qore_list_private::getFreedStandIn()) are no value for a
         type: a type that accepts no value takes them as no value, and converts them as it converts no value (an
-        optional soft list type gives an empty list, as the soft list type does); any other type raises a type error.
-        A class type, though, takes a deleted object of its class as an object of its class (issue #6159; see
-        qore#7779).
+        optional soft list type gives an empty list, as the soft list type does); any other type, a class type too,
+        raises a type error.
     */
     DLLLOCAL static bool isDeadValue(const QoreValue& n);
 
@@ -1561,9 +1560,8 @@ public:
             const char* param_name, QoreValue& n, LexicalSemanticPolicy policy, LValueHelper* lvhelper = nullptr,
             q_lvalue_vts_e vts = QLVTS_None) const;
 
-    //! accepts a value that the type takes as no value (see isDeadValue()): a deleted object as it is for a class type
-    //! of its class, otherwise as no value, which is then accepted as any other value, or with a type error if the
-    //! type does not accept no value
+    //! accepts a value that the type takes as no value (see isDeadValue()): as no value, which is then accepted as
+    //! any other value, or with a type error if the type does not accept no value
     template <typename FilterPolicy>
     DLLLOCAL __attribute__((noinline, cold)) void acceptDeadValue(ExceptionSink* xsink, const char* arg_type,
             bool obj, int param_num, const char* param_name, QoreValue& n, LValueHelper* lvhelper,

@@ -12287,9 +12287,15 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
                 continue;
             }
             const QoreHashNode* orig = poll_list->retrieveEntry(idx).get<const QoreHashNode>();
+            QoreValue sock = orig->getKeyValue("socket");
+            // a socket deleted while it is polled has no entry in the result: a deleted object is no value for the
+            // type of the entry's socket member, which would refuse it (qore#7760)
+            if (QoreTypeInfo::isDeadValue(sock)) [[unlikely]] {
+                continue;
+            }
             ReferenceHolder<QoreHashNode> entry(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
             entry->setKeyValue("events", events, xsink);
-            entry->setKeyValue("socket", orig->getKeyValue("socket").refSelf(), xsink);
+            entry->setKeyValue("socket", sock.refSelf(), xsink);
             rv->push(entry.release(), xsink);
             if (*xsink) {
                 return nullptr;

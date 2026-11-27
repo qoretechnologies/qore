@@ -972,10 +972,8 @@ std::vector<uint8_t> qore_ir_get_fast_entry_param_dead_value_checks(
             // auto keeps the value
             continue;
         }
-        // a type that can take an object, other than a class type, which takes a deleted object of its class as an
-        // object of its class (issue #6159; qore#7760)
-        if (QoreTypeInfo::parseReturns(ti, NT_OBJECT) != QTI_NOT_EQUAL
-                && !QoreTypeInfo::getUniqueReturnClass(ti) && !QoreTypeInfo::getUniqueReturnClassOrNothing(ti)) {
+        // a type that can take an object, a class type too (qore#7779)
+        if (QoreTypeInfo::parseReturns(ti, NT_OBJECT) != QTI_NOT_EQUAL) {
             checks[i] |= QFE_DEAD_OBJECT;
         }
         if (QoreTypeInfo::parseReturns(ti, NT_LIST) != QTI_NOT_EQUAL

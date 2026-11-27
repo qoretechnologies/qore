@@ -2293,9 +2293,8 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         const AbstractQoreFunctionVariant* v = variant;
         ExceptionSink xsink2;
         CodeEvaluationArgRestoreHelper saved(xsink);
-        // A parse-time commitment may fail because a value is NOTHING (a deleted object keeps its class, issue #6159),
-        // or is no value for a type (a list or hash freed under a weak reference, or a deleted object for a type that
-        // is not a class type: qore#7760).
+        // A parse-time commitment may fail because a value is NOTHING, or is no value for a type (a deleted object, or a
+        // list or hash freed under a weak reference: qore#7760).
         // Retry with the caller's original arguments; the newly selected variant supplies its own argument-binding
         // entry.
         if (prepareDefaultArgsImpl<ARG_OTHER>(&xsink2, sig, variant, is_copy, self, &saved.args, policy)) {
@@ -6888,8 +6887,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
     };
     // for a committed variant, the positions where an argument can make it resolved again: an argument without a
     // value that it does not accept; another variant is selected then only if it accepts that argument there.  An
-    // object for a typed parameter is counted as well, though a deleted object keeps its class for the selection of
-    // a variant (issue #6159): it can only keep a named call from being bound at parse time
+    // object for a typed parameter is counted as well: a deleted object is no value for the selection of a variant
+    // (qore#7760)
     std::vector<bool> nothing_trigger(supplied.size(), false), object_trigger(supplied.size(), false);
     if (committed) {
         bool may_reresolve = false;
@@ -7003,9 +7002,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
 // args_with_value tells which arguments always have a value (parse_arg_always_has_value()), so that a literal, a
 // call or a definitely assigned local variable does not keep the call from being committed.  The arguments can then
 // not match the committed variant only because of the state of a value (no value in an unassigned member or
-// variable), which CodeEvaluationHelper::init() handles by resolving the variant again (issue #5686), as for a list or
-// hash freed under a weak reference, which is no value for a type (qore#7760); a deleted object keeps its class for
-// the selection of a variant, at parse time and at run time (issue #6159).
+// variable), which CodeEvaluationHelper::init() handles by resolving the variant again (issue #5686), as for a deleted
+// object, or a list or hash freed under a weak reference, which are no value for a type (qore#7760).
 const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProgramLocation* loc,
         const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, int& err,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,

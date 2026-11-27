@@ -1932,7 +1932,12 @@ class SocketTest inherits QUnit::Test {
             printf("%y\n", v.fullType());
             map printf("%d: events: %y\n", $#, $1.events), v;
         }
-        assertEq(SOCK_POLLERR, v[0].events);
+        # the deleted socket has no element in the result, as a deleted object is no value for the socket member of
+        # SocketPollInfo (qore#7760); the other socket keeps its element
+        assertEq(Type::List, v.type());
+        assertEq(1, v.size(), "only the other socket has an element");
+        assertTrue(v[0].socket == s2, "the element of the other socket");
+        assertTrue(boolean(v[0].events & SOCK_POLLIN), "the other socket reads the end of the connection");
     }
 
     tls13Test() {
