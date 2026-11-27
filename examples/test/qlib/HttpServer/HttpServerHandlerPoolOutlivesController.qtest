@@ -174,6 +174,11 @@ class PoolController inherits HttpAsyncSocketIoController {
         return handler_pool;
     }
 
+    #! Submits a task that is not a runner of the controller to the handler pool, as a subclass can
+    submitForeign(code task) {
+        HttpAsyncSocketIoController::submitHandlerTask(handler_pool, task);
+    }
+
     private submitHandlerTask(ThreadPool pool, code task) {
         HttpAsyncSocketIoController::submitHandlerTask(pool, task);
         submitted.push("submitted");
@@ -227,6 +232,10 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         addTestCase("h1: a queued request runs on the pool after the controller is restarted", \restartTest());
         addTestCase("h1: a queued request that runs after the controller was deleted ends its count",
             \deletedControllerTest());
+        addTestCase("h1: a queued request that the pool cancels after the controller was deleted ends its count",
+            \deletedControllerCancelTest());
+        addTestCase("a task that is not a runner of the controller is not run when the pool cancels it",
+            \foreignTaskCancelTest());
         addTestCase("h1: a request whose controller is deleted after its result was handled ends its count",
             \deletedAfterResultTest());
         addTestCase("h1: a failed request whose controller is deleted while its dispatch ends ends its count",
@@ -442,6 +451,57 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         HttpServer::HttpListenerInterface bl = s.listener;
         assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
         assertEq("SOCKET-CLOSED", readEnd(s.b), "the connection of request B is closed");
+        assertEq(0, h.handled.size(), "the handler of request B does not run");
+    }
+
+    deletedControllerCancelTest() {
+        StopHandler h();
+        *hash<ExceptionInfo> stop_err;
+        *Counter stop_done;
+        # the controller is deleted in request A's handler, after its stop, while request B is queued in the held pool
+        hash<auto> s = startScenario(h, \stop_err, \stop_done, sub (ThreadPool pool, PoolController ctl) {
+            delete ctl;
+        }, False);
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        on_exit {
+            s.a.close();
+            s.b.close();
+        }
+        HttpServer::HttpListenerInterface al = s.a_listener;
+        assertEq(0, al.dispatch_counter.waitForZero(HangTimeout), "the count of request A ends");
+
+        # the pool, which outlived the controller, is deleted: its cancel callback ends B's dispatch through the
+        # static fallbacks, as the controller is gone; the deletion returns when the cancellation has run
+        delete s.pool;
+        HttpServer::HttpListenerInterface bl = s.listener;
+        assertEq(0, bl.dispatch_counter.getCount(), "the count of request B has ended when the deletion returns");
+        assertEq("SOCKET-CLOSED", readEnd(s.b), "the connection of request B is closed");
+        assertEq(0, h.handled.size(), "the handler of request B does not run");
+    }
+
+    foreignTaskCancelTest() {
+        StopHandler h();
+        *hash<ExceptionInfo> stop_err;
+        *Counter stop_done;
+        hash<auto> s = startScenario(h, \stop_err, \stop_done, NOTHING, False);
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        on_exit {
+            s.a.close();
+            s.b.close();
+        }
+        # tasks that a subclass submits, queued after request B in the held pool: the pool's cancel callback does not
+        # run them, whatever arguments they take
+        Queue ran();
+        PoolController ctl = srv.getPoolController();
+        ctl.submitForeign(sub () { ran.push("no arguments"); });
+        ctl.submitForeign(sub (*bool canceled) { ran.push("another argument"); });
+        ctl.submitForeign(sub (...) { ran.push("any arguments"); });
+        delete s.pool;
+        HttpServer::HttpListenerInterface bl = s.listener;
+        assertEq(0, bl.dispatch_counter.getCount(), "the count of request B has ended when the deletion returns");
+        assertEq(0, ran.size(), "no foreign task runs");
         assertEq(0, h.handled.size(), "the handler of request B does not run");
     }
 
