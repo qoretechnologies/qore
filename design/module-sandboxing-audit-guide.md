@@ -410,21 +410,37 @@ the registry holds runs or is used later for every caller, with that caller's da
 requests).  A functional-domain tag on the registration method is not enough: it stops only a Program that has the
 matching `PO_NO_*` option, and a sandboxed Program need not have it.
 
-The rule (issue #6743): such a registry refuses registration, replacement and removal by code that is sandboxed or
-acts for sandboxed code, with `SANDBOX-REGISTRATION-ERROR`:
+The rule (issue #6743, qore#7745): such a registry refuses registration, replacement and removal by code that is
+restricted or acts for restricted code, with `SANDBOX-REGISTRATION-ERROR`, and refuses code that a trusted (governed)
+sandbox governs values that would carry that sandbox to every later user:
 
-- Qore code calls `SandboxManager::checkProcessWideRegistration(<what>)` first in each method that changes the
-  registry; where the registration is only a side effect of an operation that the caller may perform (a server
-  setting its logger on the process-wide controller), it leaves the registration out when
-  `SandboxManager::isProcessWideRegistrationAllowed()` returns `False`, instead of refusing the operation;
-- C++ code calls `qore_check_process_wide_registration(<what>, xsink)` (`QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION`).
+- Qore code calls `SandboxManager::checkProcessWideRegistrationOf(<what>, <value>)` first in each method that changes
+  the registry, with the value that it registers (a list or hash for several; no value for a removal or a setting that
+  stores no code or object); where the registration is only a side effect of an operation that the caller may perform
+  (a server setting its logger on the process-wide controller), it leaves the registration out when
+  `SandboxManager::isProcessWideRegistrationAllowedFor(<value>)` returns `False`, instead of refusing the operation;
+- C++ code calls `qore_check_process_wide_registration_of(<what>, <values>, <count>, xsink)`
+  (`QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF`).
 
-Both decide with `qore_caller_is_sandboxed()`: the code of a sandboxed Program or of a Program that sandboxed code
-created, code that such a Program calls, and code that a sandbox governs, also through a policy barrier or a
-system-policy capability; fails closed.  Unlike the rules that restrict what code may do, which use the restricted
-classification (`qore_caller_is_restricted()`: only a sandbox that refuses uncontrolled APIs counts, qore#7737), a
-registration is refused also to code that a trusted (governed) sandbox governs, as what it registers carries that
-sandbox (its interrupts and limits) to every later user.  The initialization of library code is not refused, so registrations made in
+Restricted code (`qore_caller_is_restricted()`, fails closed) is refused whatever it registers.  Code that a trusted
+(governed) sandbox governs is refused a value (also in a list or hash, not in the members of an object) that records
+the provenance of a sandbox or the restrictions of the code that created it, or that runs the code of a sandboxed
+Program (an object of one of its classes, its closure, function or method, or a `Reflection::Class` that describes one
+of its classes, through `qore_register_sandbox_class_descriptor()`): a manager reaches the later users of such a value
+through its provenance, which can be left out, or through the Program of its code, which cannot.  Such code creates
+the objects and callbacks of library code that it registers in `SandboxManager::callDetached()`
+(`qore_sandbox_call_detached()`): the code still runs governed (interrupts, limits, accounting), but the objects and
+call references created while it runs do not record the managers that governed the caller when it was entered
+(`QoreSandboxDetachHelper`, applied in `qore_capture_sandbox_provenance()` only for a creation that found a manager);
+restricted provenance is never left out, and `callDetached()` is refused under a manager with an isolation domain.
+The owner of an object created there at tenant isolation (qore#6842) is the context that the creation would have
+recorded without the call: `qore_object_private::setCreatorOwnership()` is the one place where the owner and the
+provenance differ, also for an object that takes the owner of the object in whose method it is created.
+
+The no-value forms `SandboxManager::checkProcessWideRegistration()`, `isProcessWideRegistrationAllowed()` and
+`qore_check_process_wide_registration()` decide with `qore_caller_is_sandboxed()` (any manager, also a trusted one,
+also through a policy barrier or a system-policy capability; fails closed): a registry that cannot name the values that
+it stores stays refused to code that any sandbox governs.  The initialization of library code is not refused, so registrations made in
 a module's `init` closure or static initializers work whatever code loads the module first.  A registry that is an
 object the caller can also create for itself (`YamlTagHandlerRegistry`) refuses only on the process-wide instance,
 which it creates in its module's initialization, so that it carries no caller's sandbox.
