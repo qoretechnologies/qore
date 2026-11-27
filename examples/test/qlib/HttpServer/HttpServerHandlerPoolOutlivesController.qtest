@@ -376,7 +376,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             # the pool is deleted in another thread
             delete s.pool;
         }
-        # the pool cancels the task of request B: the release of its work item ends its count without running its
+        # the pool cancels the task of request B: its cancel callback ends the count without running its
         # handler
         HttpServer::HttpListenerInterface bl = s.listener;
         assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
@@ -437,7 +437,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq("SOCKET-CLOSED", readEnd(s.a), "the connection of request A is closed");
 
         # the pool, which request B's queued task refers to, is not destroyed: it runs the task, whose runner cannot
-        # call the deleted controller; the task's work item, released without having been taken, ends B's count
+        # call the deleted controller: it ends B's count without running its handler
         qore_test_thread_pool_hold_dispatch(pool, False);
         HttpServer::HttpListenerInterface bl = s.listener;
         assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");

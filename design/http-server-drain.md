@@ -349,28 +349,29 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   the counts that are left (see below).
 - a pool cancels its queued tasks only when it is stopped with `ThreadPool::stop()` (from outside: the controller
   never calls it) or deleted with tasks queued (the destructor, or `stopFromOwnWorker()` in a task of its own): it
-  marks itself stopped, which ends `stop()`, `stopWait()` and the destructor, and then releases the canceled tasks in
-  its own manager thread, which can be after the controller was deleted. A dispatch's work item ends the dispatch of
-  a task that never took it (qore#7784): `submitDispatchToHandlerPool()` creates a `Priv::HttpDispatchHandoff` (a
-  class of its own with the members of `HttpHandlerHandoff` only, so the work item carries nothing more), whose
-  destructor, when the work item was not taken, calls the body with `aborting_dispatch` set, in that thread only, so
-  a body that a task runs never takes it for an abort: the body ends the dispatch as for a failed
-  `saveDispatchContext()` (the request is not handled and its connection is closed). This covers a canceled task,
-  and a task whose runner raises before it takes the work item (it cannot call a deleted controller). A submission
-  that fails takes the work item first, as its caller ends the dispatch. The release takes no lock of the
-  controller, so a stop of the listener that waits for the count never blocks it.
-- the release of a task (`ThreadTask::del()`) installs none of the submission's context that its run and its cancel
-  callback install (sandbox scope, run-time parse options, caller Program; qore#6208, qore#6852, qore#7494), so the
-  abort of a canceled dispatch runs in the releasing thread's context (the pool's manager thread, or the worker
-  after the task's run; both start without inheriting a sandbox, `QTF_NO_SANDBOX_INHERIT`). The thread-level policy
-  and isolation of the submission (the sandbox context that the async I/O operation captured from its submitter)
-  therefore do not apply to the abort, while the run of the task and `endUnsubmittedDispatch()` keep them. The
-  abort runs only the controller's code, the controller's logger and the request's target's
-  `cancelPreparedHttpRequest()`, each in its own Program under that Program's own restrictions, and no code of the
-  request's handlers: code that restricted code gave the server runs with no more rights than its own Program has.
-  Doing the abort in a cancel callback, which has that context, costs every pool request the call reference (+25k
-  Ir per request, debug build, ir mode), and still needs the destructor (or a static runner) for a runner that
-  cannot call a deleted controller.
+  marks itself stopped, which ends `stop()`, `stopWait()` and the destructor, and then cancels the queued tasks in
+  its own manager thread, which can be after the controller was deleted. The handler pool's callback for its
+  canceled tasks ends the dispatch of a canceled task (qore#7784): `Priv::HttpHandlerPool` sets
+  `ThreadPool::setTaskCancelCallback()` once, in its constructor, to the static `HttpHandlerPool::cancelTask()`
+  (which refers to neither the pool nor the controller), which the pool calls exactly once for each task that it
+  cancels, with the task's callable. It calls the runner with `True`: the runner of a dispatch
+  (`dispatchTaskRunner()`) then calls `HttpHandlerHandoff::abortDispatch()`, which takes the work item and calls the
+  body with `aborting_dispatch` set, in that thread only, so a body that a task runs never takes it for an abort: the
+  body ends the dispatch as for a failed `saveDispatchContext()` (the request is not handled and its connection is
+  closed); the runner of another task (`handlerTaskRunner()`) returns. The runner of a dispatch whose run raises an
+  exception calls `abortDispatch()` too, before the exception is raised again: when the run took the work item, it
+  ended the dispatch and the abort finds nothing; when it did not, its runner could not call the controller, which
+  was deleted. The abort takes no lock of the controller, so a stop of the listener that waits for the count never
+  blocks it. A task costs nothing more for this than the runner's optional argument and its `try`: no destructor (a
+  work item class whose destructor ended the dispatch of a task that never took it was measured at +13-40k Ir per
+  pooled request, release AOT build) and no per-task cancel callback (+25k Ir per request, debug build, ir mode).
+- the pool calls its cancel callback with the context of the task's submission, as for a task's own cancel callback
+  (`ThreadTask::cancel()`: sandbox scope, run-time parse options, caller Program; qore#6208, qore#6852, qore#7494),
+  so the abort of a canceled dispatch runs under the thread-level policy and isolation of the submission (the
+  sandbox context that the async I/O operation captured from its submitter), as the run of the task and
+  `endUnsubmittedDispatch()` do. The abort runs only the controller's code, the controller's logger and the
+  request's target's `cancelPreparedHttpRequest()`, each in its own Program, and no code of the request's handlers.
+  The abort of a task whose runner cannot call a deleted controller runs in the worker, in the task's context.
 - a count that ends this way can end after `stop()` returned, so the controller's `stop()` no longer ends the counts
   that are left (`endStaleDispatches()` was removed: after a `ThreadPool::stop()` from outside it would race the
   pending cancellations), nor checks them: a count left after `stopWait()` need not belong to that pool (a pool that

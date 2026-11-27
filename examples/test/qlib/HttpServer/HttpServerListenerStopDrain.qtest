@@ -864,7 +864,7 @@ class HttpServerListenerStopDrainTest inherits QUnit::Test {
         assertEq("connections-closed", ev.waitFor(("connections-closed", "stop-returned")),
             "the stop closes the connections");
         assertEq(1, stop_done.getCount(), "the stop waits for the queued request");
-        # the pool is stopped: it cancels the queued task, whose work item, released without having been taken, ends
+        # the pool is stopped: it cancels the queued task, and its callback for the canceled tasks ends
         # the request's count without running its handler (qore#7784), so the stop of the listener returns while the
         # server runs
         pool.stop();
