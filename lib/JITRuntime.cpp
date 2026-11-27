@@ -784,6 +784,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_call_ref_value_float_v1", reinterpret_cast<void*>(&qore_rt_call_ref_value_float_v1) },
     { "qore_rt_call_ref_value_bool_v1", reinterpret_cast<void*>(&qore_rt_call_ref_value_bool_v1) },
     { "qore_rt_call_ref_boxed_v1", reinterpret_cast<void*>(&qore_rt_call_ref_boxed_v1) },
+    { "qore_rt_call_ref_boxed_given_v1", reinterpret_cast<void*>(&qore_rt_call_ref_boxed_given_v1) },
     { "qore_rt_leave_cross_module_call", reinterpret_cast<void*>(&qore_rt_leave_cross_module_call) },
     { "qore_rt_object_is_valid", reinterpret_cast<void*>(&qore_rt_object_is_valid) },
     { "qore_rt_date_kind_matches", reinterpret_cast<void*>(&qore_rt_date_kind_matches) },
@@ -16571,6 +16572,11 @@ struct QoreCallRefNativeCall {
     const std::string* call_name = nullptr;
     //! the statements of the call's frame, or nullptr
     const StatementBlock* statements = nullptr;
+    //! the cleanup slots of the temporaries among the arguments that the call gives to the callee, or nullptr (see
+    //! qore_rt_call_ref_t())
+    uint64_t** arg_cleanups = nullptr;
+    //! the number of arguments
+    int nargs = 0;
 };
 
 //! returns the AOT context of the variant of an admitted call, building it for a lazily registered function, or
@@ -16617,6 +16623,10 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_invoke_ente
         fromBits(raw_result).discard(xsink);
         raw_result = 0;
     }
+    // the temporaries given to the call are released in its frame
+    if (call.arg_cleanups) {
+        qore_rt_clear_given_arg_cleanups(call.arg_cleanups, call.nargs, xsink);
+    }
     return QoreCallRefOutcome::Called;
 }
 
@@ -16630,6 +16640,10 @@ static QORE_INTERN_NOINLINE QoreCallRefOutcome qore_rt_call_ref_invoke_cross(Qor
     // destroyed after the frame
     QoreRtCrossModuleCallState cross;
     if (cross.enter(call.explicit_pgm, call.uvb, call.caller_pgm, true, xsink)) {
+        // a refused call releases the temporaries given to it, as the generic call path does
+        if (call.arg_cleanups) {
+            clearConsumedArgCleanups(call.arg_cleanups, call.nargs, xsink);
+        }
         return QoreCallRefOutcome::Refused;
     }
     return qore_rt_call_ref_invoke_entered(call, raw_args, raw_result, ret_kind, xsink);
@@ -16820,7 +16834,8 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_call_ref_plain_closure(const QoreC
 */
 template <typename KindsOk, typename Fill>
 static QORE_INTERN_NOINLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(const QoreClosureBase* cb, int nargs,
-        KindsOk&& kinds_ok, Fill&& fill, uint64_t& raw_result, uint8_t& ret_kind, ExceptionSink* xsink) {
+        KindsOk&& kinds_ok, Fill&& fill, uint64_t& raw_result, uint8_t& ret_kind, ExceptionSink* xsink,
+        uint64_t** arg_cleanups) {
     static constinit QoreEnvFlag disabled_env("QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRIES");
     if (!qore_rt_call_ref_plain_closure(cb) || cb->getClassCtx() || cb->getTypeContext() || disabled_env.get()) {
         return QoreCallRefOutcome::Miss;
@@ -16893,10 +16908,16 @@ static QORE_INTERN_NOINLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(const 
     // a call that the expression of the background operator makes itself, of code of a Program that may not control
     // threads, is refused before the Program is entered, as execClosureDirect_t() refuses it (qore#7087)
     if (qore_check_background_direct_entry(call.td, uvb->pgm, false, xsink)) {
+        // a refused call releases the temporaries given to it, as the generic call path does
+        if (arg_cleanups) {
+            clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
+        }
         return QoreCallRefOutcome::Refused;
     }
     call.uvb = uvb;
     call.entry = entry;
+    call.arg_cleanups = arg_cleanups;
+    call.nargs = nargs;
     call.call_name = &qore_rt_closure_call_name;
     fill(raw_args, *entry);
     return qore_rt_call_ref_invoke(call, raw_args, raw_result, ret_kind, xsink);
@@ -16926,15 +16947,21 @@ static QORE_INTERN_NOINLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(const 
 
     @param kinds_ok called as <tt>bool(const QoreAOTCallRefEntry&, const UserVariantBase*)</tt> once the variant's
     signature can be read: returns true if the entry's parameter and return kinds and the variant's parameters take
-    the call's arguments and give its result
+    the call's arguments and give its result (for a closure too)
     @param fill called as <tt>void(uint64_t* raw_args, const QoreAOTCallRefEntry&)</tt> to fill the raw arguments of the
     entry
     @param raw_result set to the raw value that the entry returned, if it was called
     @param ret_kind set to the return kind of the entry, if it was called
+    @param arg_cleanups the cleanup slots of the temporaries among the (NaN-boxed) arguments that the call gives to the
+    callee, or nullptr: the entry borrows them, and they are released in the frame of the call once the entry returns,
+    unless an exception is pending (the caller releases them then, after the value of the call), as a direct call of
+    a native fast entry releases them (QoreIRToLLVM::endAotInlineCallFrame()); a refused call releases them as the
+    runtime's fast call through a reference does; a miss leaves them to the generic call path
 */
 template <typename KindsOk, typename Fill>
 static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t ref_bits, int nargs,
-        KindsOk&& kinds_ok, Fill&& fill, uint64_t& raw_result, uint8_t& ret_kind, ExceptionSink* xsink) {
+        KindsOk&& kinds_ok, Fill&& fill, uint64_t& raw_result, uint8_t& ret_kind, ExceptionSink* xsink,
+        uint64_t** arg_cleanups = nullptr) {
     static constinit QoreEnvFlag disabled_env("QORE_DISABLE_AOT_CALLREF_ENTRIES");
     // the switch of every call through a reference without the generic call path disables these calls too
     static constinit QoreEnvFlag fast_calls_disabled_env("QORE_DISABLE_FUNCTION_REFERENCE_FAST_CALLS");
@@ -16948,7 +16975,7 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
     if (node->getType() != NT_FUNCREF) {
         return node->getType() == NT_RUNTIME_CLOSURE
             ? qore_rt_call_ref_closure_t(static_cast<const QoreClosureBase*>(node), nargs,
-                std::forward<KindsOk>(kinds_ok), std::forward<Fill>(fill), raw_result, ret_kind, xsink)
+                std::forward<KindsOk>(kinds_ok), std::forward<Fill>(fill), raw_result, ret_kind, xsink, arg_cleanups)
             : QoreCallRefOutcome::Miss;
     }
     if (fast_calls_disabled_env.get()) {
@@ -17001,6 +17028,9 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
         case QoreFunctionReferenceAdmission::Miss:
             return QoreCallRefOutcome::Miss;
         case QoreFunctionReferenceAdmission::Refused:
+            if (arg_cleanups) {
+                clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
+            }
             return QoreCallRefOutcome::Refused;
         case QoreFunctionReferenceAdmission::Admitted:
             break;
@@ -17020,6 +17050,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
     // named by the function, at the caller's current location, as AOT code names the frame of a direct call
     call.call_name = &admitted.uvb->getCallName();
     call.statements = admitted.uvb->getStatementBlock();
+    call.arg_cleanups = arg_cleanups;
+    call.nargs = nargs;
     uint64_t raw_args[QORE_AOT_CALLREF_MAX_PARAMS];
     fill(raw_args, *entry);
     // the reference's sandbox provenance is not applied (QoreSandboxProvenanceHelper): the admission found none
@@ -17222,7 +17254,7 @@ extern "C" DLLEXPORT int qore_rt_call_ref_value_bool_v1(uint64_t ref_bits, int64
 
 //! qore_rt_call_ref_boxed_v1() for a reference to a function or a closure
 static QORE_INTERN_NOINLINE int qore_rt_call_ref_boxed_impl(uint64_t ref_bits, const uint64_t* args, int nargs,
-        uint64_t* result, ExceptionSink* xsink) {
+        uint64_t* result, ExceptionSink* xsink, uint64_t** arg_cleanups) {
     uint64_t raw;
     uint8_t ret_kind;
     QoreCallRefOutcome rc = qore_rt_call_ref_t(ref_bits, nargs,
@@ -17276,7 +17308,7 @@ static QORE_INTERN_NOINLINE int qore_rt_call_ref_boxed_impl(uint64_t ref_bits, c
                         break;
                 }
             }
-        }, raw, ret_kind, xsink);
+        }, raw, ret_kind, xsink, arg_cleanups);
     switch (rc) {
         case QoreCallRefOutcome::Miss:
             return 0;
@@ -17293,8 +17325,15 @@ static QORE_INTERN_NOINLINE int qore_rt_call_ref_boxed_impl(uint64_t ref_bits, c
 extern "C" DLLEXPORT int qore_rt_call_ref_boxed_v1(uint64_t ref_bits, const uint64_t* args, int nargs,
         uint64_t* result, ExceptionSink* xsink) {
     // any other value than a reference to a function or a closure takes the generic call path at once
-    return qore_rt_call_ref_candidate(ref_bits) ? qore_rt_call_ref_boxed_impl(ref_bits, args, nargs, result, xsink)
-        : 0;
+    return qore_rt_call_ref_candidate(ref_bits)
+        ? qore_rt_call_ref_boxed_impl(ref_bits, args, nargs, result, xsink, nullptr) : 0;
+}
+
+extern "C" DLLEXPORT int qore_rt_call_ref_boxed_given_v1(uint64_t ref_bits, const uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, uint64_t* result, ExceptionSink* xsink) {
+    // any other value than a reference to a function or a closure takes the generic call path at once
+    return qore_rt_call_ref_candidate(ref_bits)
+        ? qore_rt_call_ref_boxed_impl(ref_bits, args, nargs, result, xsink, arg_cleanups) : 0;
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
