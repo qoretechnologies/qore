@@ -3173,7 +3173,21 @@ static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
                 case QoreIROpcode::RangeSliceFloat:
                     return inv->operands.size() >= 3 ? nullptr : &inv->expr;
 
+                // a unary or binary computation and a hash key access are evaluated from their operands by the IR
+                // interpreter (evalInvoke()) and by the LLVM lowering of an invoke, as outside a try block, where
+                // their instructions have no expression to walk (see the default case of the plain opcodes below):
+                // the expression is metadata, and a local that they read (as the catch variable "ex" in ex.err) does
+                // not become AST-visible because the instruction is in a try block (qore#7798)
+                case QoreIROpcode::HashKeyAccess:
+                case QoreIROpcode::HashKeyAccessInt:
+                    return inv->operands.empty() ? &inv->expr : nullptr;
+
                 default:
+                    if (!isLValueOp(inv->invoke_opcode)
+                            && ((isBinaryInvokeOpcode(inv->invoke_opcode) && inv->operands.size() >= 2)
+                                || (isUnaryInvokeOpcode(inv->invoke_opcode) && !inv->operands.empty()))) {
+                        return nullptr;
+                    }
                     return &inv->expr;
             }
         }
