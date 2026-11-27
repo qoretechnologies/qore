@@ -317,7 +317,9 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
             if (exists subr.errors) {
                 return new GraphQLSseStream(executor, NOTHING, {"errors": subr.errors});
             }
-            return new GraphQLSseStream(executor, subr.subscription, NOTHING);
+            # the context of the resolvers is decided again for each event (qore#7303)
+            return new GraphQLSseStream(executor, subr.subscription, NOTHING,
+                hash<auto> sub () { return getExecutionContext(cx); });
         }
 
         # query or mutation: execute once. GET remains query-only (CSRF defense), even over SSE

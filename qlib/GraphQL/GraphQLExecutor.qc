@@ -75,7 +75,8 @@ public class GraphQLExecutor {
 
     #! creates the executor for the given schema and resolver map
     /** @param n_schema the schema to execute against
-        @param n_resolvers the resolver map (type name -> field name -> resolver code)
+        @param n_resolvers the resolver map (type name -> field name -> resolver code); the resolvers of each type
+        are a hash
         @param n_scalar_coercers optional custom-scalar coercers, keyed by scalar type name; each
         value is a hash that may contain:
         - \c input: <tt>auto sub (auto value)</tt> — validates/parses a client input value for the
@@ -84,6 +85,8 @@ public class GraphQLExecutor {
 
         Built-in scalars (\c Int, \c Float, \c String, \c Boolean, \c ID) are always validated by
         the engine. A custom scalar with no registered coercer passes its value through unchanged.
+    
+        @throw GRAPHQL-EXECUTOR-ERROR the resolvers of a type are not a hash (qore#7303)
     */
     constructor(GraphQLSchema n_schema, hash<auto> n_resolvers, *hash<auto> n_scalar_coercers) {
         schema = n_schema;
@@ -105,10 +108,16 @@ public class GraphQLExecutor {
             };
         }
 
-        # the resolvers that the executor was given, for runsRestrictedCode() (qore#7303)
+        # the resolvers that the executor was given, for runsRestrictedCode() (qore#7303); the resolvers of a type are
+        # a hash of field resolvers: another value (such as an object whose members hold code) could hold code that
+        # the check does not see
         foreach hash<auto> type in (n_resolvers.pairIterator()) {
-            if (type.value.typeCode() != NT_HASH) {
+            if (!exists type.value) {
                 continue;
+            }
+            if (type.value.typeCode() != NT_HASH) {
+                throw "GRAPHQL-EXECUTOR-ERROR", sprintf("the resolvers of type %y are given as %s; expecting a hash of "
+                    "field resolvers", type.key, type.value.fullType());
             }
             foreach string field in (keys type.value) {
                 auto resolver = type.value{field};
