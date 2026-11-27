@@ -21,22 +21,24 @@
     function lost its native fast entry, which needs every body local in IR storage, so that its callers called it
     through the runtime and a call that it made with the removed value took the generic call path.  The value is now
     moved out of the local's storage, and the functions of remove-local-cost.q, which remove body locals (typed,
-    untyped and of an object type, as statements, values and call arguments), have fast entries in qcc code and call
-    no generic lvalue helper in qcc or JIT code.
+    untyped and of an object type, as statements, values and call arguments, and the locals of nested blocks of a
+    function whose root block declares no locals), have fast entries in qcc code and call no generic lvalue helper in
+    qcc or JIT code; so do they in a Program that allows a debugger (remove-local-cost-debugger.q).
 */
 class AotRemoveLocalTest inherits QUnit::Test {
     public {
         #! the output of remove-local-cost.q
-        const Expected = "6 8 o 3\n";
+        const Expected = "6 8 o 3 s2-\n";
 
         #! the functions of remove-local-cost.q that remove a body local
-        const RemoveFunctions = ("remove_stmt", "remove_arg", "remove_object_arg", "remove_untyped");
+        const RemoveFunctions = ("remove_stmt", "remove_arg", "remove_object_arg", "remove_untyped", "remove_nested");
     }
 
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string dir = get_script_dir();
-        string src = dir + "/remove-local-cost.q";
+        #! the scripts, which print the same output
+        list<string> srcs = (dir + "/remove-local-cost.q", dir + "/remove-local-cost-debugger.q");
         string libdir;
         string env;
     }
@@ -77,6 +79,13 @@ class AotRemoveLocalTest inherits QUnit::Test {
         if (!qcc_bin) {
             testSkip("qcc is not available");
         }
+        foreach string src in (srcs) {
+            checkAot(qcc_bin, src);
+        }
+    }
+
+    private checkAot(string qcc_bin, string src) {
+        string what = basename(src);
         TmpDir tmp("qore-aot-remove-local-");
         # -O0 keeps the calls as they are emitted
         string exe = tmp.path + "/remove-local-cost";
@@ -84,39 +93,46 @@ class AotRemoveLocalTest inherits QUnit::Test {
         int rc;
         string out = backquote(sprintf("%s QORE_DUMP_LLVM_IR=1 %s -O0 -o %s %s >%s 2>&1", env, qcc_bin, exe, src,
             dump), \rc);
-        assertEq(0, rc, sprintf("qcc: %s %s", out, ReadOnlyFile::readTextFile(dump)));
+        assertEq(0, rc, sprintf("qcc %s: %s %s", what, out, ReadOnlyFile::readTextFile(dump)));
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
-        assertEq(0, r.rc, sprintf("exit status (output: %y)", r.out));
-        assertEq(Expected, r.stdout);
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", what, r.out));
+        assertEq(Expected, r.stdout, what);
 
         hash<string, string> funcs = functions(ReadOnlyFile::readTextFile(dump));
         foreach string name in (RemoveFunctions) {
             list<string> names = functionNames(funcs, name);
-            assertTrue(names.size() > 0, sprintf("%s: compiled (%y)", name, keys funcs));
+            assertTrue(names.size() > 0, sprintf("%s %s: compiled (%y)", what, name, keys funcs));
             assertTrue((select names, $1 =~ /_fast_/).size() > 0,
-                sprintf("%s: has a native fast entry (%y)", name, names));
+                sprintf("%s %s: has a native fast entry (%y)", what, name, names));
             foreach string fname in (names) {
                 assertFalse(funcs{fname} =~ /qore_rt_lv_path_unary/,
-                    sprintf("%s: %s calls no generic lvalue helper", name, fname));
+                    sprintf("%s %s: %s calls no generic lvalue helper", what, name, fname));
             }
         }
     }
 
     testJit() {
+        foreach string src in (srcs) {
+            checkJit(src);
+        }
+    }
+
+    private checkJit(string src) {
+        string what = basename(src);
         TmpDir tmp("qore-jit-remove-local-");
         string dump = tmp.path + "/jit.ll";
         int rc;
         string out = backquote(sprintf("%s QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 QORE_DUMP_LLVM_IR=1 %s -b "
             "--exec-mode=jit %s 2>%s", env, qore_bin, src, dump), \rc);
-        assertEq(0, rc, out);
-        assertEq(Expected, out);
+        assertEq(0, rc, what + ": " + out);
+        assertEq(Expected, out, what);
         hash<string, string> funcs = functions(ReadOnlyFile::readTextFile(dump));
         foreach string name in (RemoveFunctions) {
             list<string> names = functionNames(funcs, name);
-            assertTrue(names.size() > 0, sprintf("%s: compiled (%y)", name, keys funcs));
+            assertTrue(names.size() > 0, sprintf("%s %s: compiled (%y)", what, name, keys funcs));
             foreach string fname in (names) {
                 assertFalse(funcs{fname} =~ /qore_rt_lv_path_unary/,
-                    sprintf("%s: %s calls no generic lvalue helper", name, fname));
+                    sprintf("%s %s: %s calls no generic lvalue helper", what, name, fname));
             }
         }
     }

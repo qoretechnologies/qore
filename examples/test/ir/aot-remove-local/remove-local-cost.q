@@ -61,4 +61,18 @@ auto sub remove_untyped(int i) {
     return r.i + (v ? 1 : 0);
 }
 
-printf("%d %d %s %d\n", remove_stmt(4), remove_arg(4), remove_object_arg("o"), remove_untyped(3));
+#! removed locals of nested blocks of a function whose root block declares no locals
+string sub remove_nested(int i) {
+    if (i > 0) {
+        string s = sprintf("s%d", i);
+        auto r = remove s;
+        return r + (s ?? "-");
+    }
+    if (True) {
+        hash<auto> h = {"i": i};
+        return sprintf("%d", take_hash(remove h));
+    }
+}
+
+printf("%d %d %s %d %s\n", remove_stmt(4), remove_arg(4), remove_object_arg("o"), remove_untyped(3),
+    remove_nested(2));
