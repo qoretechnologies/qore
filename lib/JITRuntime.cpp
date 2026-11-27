@@ -3496,7 +3496,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_weak_value(uint64_t value, ExceptionS
     }
     QoreValue val = fromBits(value);
     if (!val.hasNode()) {
-        return value;
+        // a value without a node can still own a reference: an enum member, or an opaque reference; the caller owns
+        // the value returned, so it is referenced as any other value (qore#7781)
+        return toBits(val.refSelf());
     }
     switch (val.getType()) {
         case NT_OBJECT:
@@ -3520,7 +3522,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_opaque_value(uint64_t value, Exceptio
     }
     QoreValue val = fromBits(value);
     if (!val.hasNode()) {
-        return value;
+        // as in qore_rt_make_weak_value(): an enum member or an opaque reference owns a reference (qore#7781)
+        return toBits(val.refSelf());
     }
     switch (val.getType()) {
         case NT_OBJECT:
