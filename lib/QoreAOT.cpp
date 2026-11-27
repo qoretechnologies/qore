@@ -18117,7 +18117,7 @@ static bool qore_aot_closure_body_admits_entry_captures(const QoreIRFunction& ir
     for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
         index.emplace(ir_func.blocks[i].get(), i);
     }
-    // the normal successors of each block
+    // the successors of each block: the normal ones and the exception edges
     std::vector<std::vector<size_t>> successors(ir_func.blocks.size());
     for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
         for (const auto& inst : ir_func.blocks[i]->instructions) {
@@ -18129,8 +18129,19 @@ static bool qore_aot_closure_body_admits_entry_captures(const QoreIRFunction& ir
             if (opcode == QoreIROpcode::Invoke) {
                 opcode = static_cast<const QoreIRInvokeInstruction*>(inst.get())->invoke_opcode;
             }
-            if (opcode == QoreIROpcode::CallDirect || opcode == QoreIROpcode::CallStaticDirect) {
+            // a throw's exception edge is the target of its own instruction class; a body that throws is not
+            // context-independent anyway
+            if (opcode == QoreIROpcode::CallDirect || opcode == QoreIROpcode::CallStaticDirect
+                    || inst->opcode == QoreIROpcode::Throw || inst->opcode == QoreIROpcode::Rethrow) {
                 return false;
+            }
+            // the exception edge of the instruction, which a loop can close through as well
+            if (inst->exception_target) {
+                auto it = index.find(inst->exception_target);
+                if (it == index.end()) {
+                    return false;
+                }
+                successors[i].push_back(it->second);
             }
             bool unknown = false;
             qore_ir_visit_successors(*inst, [&](QoreIRBasicBlock* target) {

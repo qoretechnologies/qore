@@ -121,7 +121,9 @@ others_done.waitForZero();
     try {
         polled.get(60000);
     } catch (hash<ExceptionInfo> ex) {
-        failures.push("the polling closure did not see the write of its captured variable: " + ex.err);
+        # the polling thread never ends then: the failure is reported and the process ends at once
+        printf("the polling closure did not see the write of its captured variable: %s\n", ex.err);
+        exit(1);
     }
 }
 if (failures.size()) {
