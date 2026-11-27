@@ -371,7 +371,7 @@ auto result = p.callFunction("main");
     SandboxManager::callDetached()); refused under a sandbox with an isolation domain|refused
     |process-wide settings that store no code (\c SandboxManager::checkProcessWideRegistrationOf() with no value), \
     and changes of the standard I/O objects (\c stdin, \c stdout and \c stderr)|allowed (refused under a sandbox \
-    with an isolation domain)|refused
+    with an isolation domain: the domain is the tenant boundary for process-wide settings)|refused
     |the module blacklist (\c qore_add_module_to_blacklist()), a security control of the host|refused|refused
     |the registries that check with \c SandboxManager::checkProcessWideRegistration() or \c \
     isProcessWideRegistrationAllowed() (they do not name the values that they store)|refused|refused
