@@ -2554,6 +2554,57 @@ private:
 */
 DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
 
+//! Returns the restriction epoch of the process (qore#7303)
+/** A process-wide counter, never 0, that changes before and after every change of state that can make the code of a
+    Program, a class or a call reference restricted (see QoreRestrictionChangeHelper): an answer that code is not
+    restricted, made while the epoch did not change, stays valid while the epoch has the same value.  Read with
+    acquire ordering, so that a reader that sees a value also sees the state changes made before it.
+*/
+DLLLOCAL int64 qore_restriction_epoch();
+
+//! Changes the restriction epoch (qore#7303); see QoreRestrictionChangeHelper
+DLLLOCAL void qore_restriction_epoch_bump();
+
+#ifdef DEBUG
+//! Pauses a change of state after its first change of the restriction epoch if a test asked for it (debug builds)
+DLLLOCAL void qore_dbg_restriction_change_pause();
+//! Makes the next change of state that can make code restricted in the given Qore thread pause after its first
+//! change of the epoch
+DLLLOCAL void qore_dbg_restriction_change_arm(int tid);
+//! Waits until a change of state is paused; returns false if the timeout passed first
+DLLLOCAL bool qore_dbg_restriction_change_wait_paused(int64 timeout_ms);
+//! Lets a paused change of state go on
+DLLLOCAL void qore_dbg_restriction_change_resume();
+//! Counts a check made by a check that gives an epoch (debug builds)
+DLLLOCAL void qore_dbg_restriction_check_inc();
+//! Returns the number of checks made by the checks that give an epoch (debug builds)
+DLLLOCAL int64 qore_dbg_restriction_check_count();
+#endif
+
+//! Marks a change of state that can make code restricted (qore#7303)
+/** Changes the restriction epoch before the change is made, so that no answer that the code is trusted made before
+    can be reused once the change can be seen, and again after it is made, so that no answer made while the change
+    was being made (with the new epoch, from the state before the change) can be reused once it is made.  Create it
+    in the scope of the change, before the first store.
+*/
+class QoreRestrictionChangeHelper {
+public:
+    DLLLOCAL QoreRestrictionChangeHelper() {
+        qore_restriction_epoch_bump();
+#ifdef DEBUG
+        // a test can pause the change here, between the changes of the epoch (see qore_dbg_restriction_change_arm())
+        qore_dbg_restriction_change_pause();
+#endif
+    }
+
+    DLLLOCAL ~QoreRestrictionChangeHelper() {
+        qore_restriction_epoch_bump();
+    }
+
+    QoreRestrictionChangeHelper(const QoreRestrictionChangeHelper&) = delete;
+    QoreRestrictionChangeHelper& operator=(const QoreRestrictionChangeHelper&) = delete;
+};
+
 //! Releases the values of the per-Program cache of library classes of the Program (see
 //! SandboxManager::setProgramCacheValue()); called when the Program is deleted, while its code can still run
 DLLLOCAL void qore_program_cache_release_values(QoreProgram* pgm, ExceptionSink* xsink);
