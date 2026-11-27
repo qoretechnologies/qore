@@ -933,7 +933,13 @@ authenticate();
     object: restricted code is refused, and code that a trusted (governed) sandbox governs is refused a value that
     records the provenance of a sandbox or runs the code of a sandboxed %Program (see @ref sandbox_manager_classes); it
     creates the objects and callbacks of library code that it registers in
-    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()".  The no-value form
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()".  The check walks the value: the
+    elements of lists and hashes, the members of objects at every access level, the values that closures captured and
+    the private data of builtin classes.  The private data of a builtin class is accepted only if the class declares
+    that it holds no Qore value, object or code, or registers a visitor of the values that it holds, which are then
+    checked (\c Queue, \c LazySharedValue and \c LazySharedMap); an object with the private data of any other builtin
+    class (also \c File, \c Socket, \c HTTPClient, \c Datasource, iterators, and the loggers of the \c logger_bin
+    module) is refused to code that a sandbox governs, as the check cannot see what it holds.  The no-value form
     @ref Qore::SandboxManager::checkProcessWideRegistration() "SandboxManager::checkProcessWideRegistration()"
     (\c qore_check_process_wide_registration(), \c QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION) refuses code that any
     sandbox governs, for a registry that cannot name the values that it stores.  Where the registration is only a
@@ -1355,8 +1361,9 @@ authenticate();
     The value is published as it is: the builder marks or freezes the objects that it shares, as for any shared
     object; the check of the value before it is published refuses objects and callable values that record the
     provenance of a sandbox or the restrictions of the code that created them, or that run the code of a sandboxed
-    %Program, in the value and in the lists, hashes and members of objects that it holds (the rule of the
-    process-wide registrations, see @ref sandbox_process_wide_registries).  The build of a process-shared object that
+    %Program, in the value and in the lists and hashes that it holds, and for a build detached from a trusted
+    (governed) sandbox also in what its objects and closures hold (the rule of the process-wide registrations, see
+    @ref sandbox_process_wide_registries).  The build of a process-shared object that
     code which a trusted (governed) sandbox governs created is detached from that sandbox, as in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()": the builder still runs governed by it,
     but the objects and callbacks of library code that it creates do not record it, so they are published and its

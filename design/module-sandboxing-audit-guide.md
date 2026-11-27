@@ -439,6 +439,22 @@ The owner of an object created there at tenant isolation (qore#6842) is the cont
 recorded without the call: `qore_object_private::setCreatorOwnership()` is the one place where the owner and the
 provenance differ, also for an object that takes the owner of the object in whose method it is created.
 
+The value check walks the value: the elements of lists and hashes, the members of objects at every access level
+(`qore_object_private::getMemberValuesForCheck()`), the values that closures captured
+(`QoreClosureBase::getCapturedValuesForCheck()`), the callbacks of capabilities, the objects of method references and
+the private data of builtin classes.  It cannot see into private data, so the private data of a builtin class is
+judged by the rule that the class declares, and refused without one (fails closed, also for a class added later):
+
+- a builtin class whose private data holds no Qore value, object or code (only data such as strings, numbers, C++
+  state) declares it with the qpp class flag `noQoreValues` (`qore_class_set_private_data_value_free()`); declare it
+  only after reading the private data: a class that wraps another object (a stream over a stream, a `File` or a
+  `Socket`) holds one
+- a builtin class whose private data holds Qore values may register a visitor with the qpp class property
+  `values_visitor=<function>` (`qore_class_set_private_data_visitor()`): it gives the values under the class's own
+  lock, and nullptr if they cannot be read safely now, and each value is checked
+- the private data of any other class makes its object refused to code that a sandbox governs;
+  `examples/test/runner/test_private_data_rules.py` lists those classes
+
 The no-value forms `SandboxManager::checkProcessWideRegistration()`, `isProcessWideRegistrationAllowed()` and
 `qore_check_process_wide_registration()` decide with `qore_caller_is_sandboxed()` (any manager, also a trusted one,
 also through a policy barrier or a system-policy capability; fails closed): a registry that cannot name the values that
