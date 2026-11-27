@@ -1372,6 +1372,7 @@ DLLEXPORT void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sand
 //! defined if qore_register_sandbox_class_descriptor() is available
 #define QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR 1
 
+
 //! Returns the ID of the caller Program: the Program whose code called the running code (qore#6852)
 /** The caller Program is the first Program, from the running code outward, that is not a module's Program: library
     module code that serves a call from a Program's code, also through more library code, returns that Program.  A

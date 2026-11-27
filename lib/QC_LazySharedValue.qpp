@@ -110,7 +110,7 @@ class MySchema {
 
     @since %Qore 3.0
 */
-qclass LazySharedValue [arg=QoreLazySharedValue* v; ns=Qore::Thread];
+qclass LazySharedValue [arg=QoreLazySharedValue* v; ns=Qore::Thread; values_visitor=qore_lazy_shared_check_values];
 
 //! Creates the object with the builder of its value
 /** @param builder the code that builds the value; it takes no arguments; a plain callback (not a bound callback or a

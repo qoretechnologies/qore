@@ -274,3 +274,36 @@ QoreObject* QoreObjectClosureNode::refSelfForBackground(ExceptionSink* xsink) co
 
     return obj;
 }
+
+int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values) const {
+    if (!cvec) {
+        return 0;
+    }
+    try {
+        for (const ClosureVarValue* cvv : *cvec) {
+            // referenced: given to the caller, which releases it
+            values.push_back(QoreValue());
+            if (cvv->getValueForCheck(values.back())) {
+                return -1;
+            }
+        }
+    } catch (std::bad_alloc&) {
+        return -1;
+    }
+    return 0;
+}
+
+int QoreObjectClosureNode::getCapturedValuesForCheck(std::vector<QoreValue>& values) const {
+    if (QoreClosureBase::getCapturedValuesForCheck(values)) {
+        return -1;
+    }
+    if (obj) {
+        try {
+            values.push_back(QoreValue());
+        } catch (std::bad_alloc&) {
+            return -1;
+        }
+        values.back() = obj->refSelf();
+    }
+    return 0;
+}

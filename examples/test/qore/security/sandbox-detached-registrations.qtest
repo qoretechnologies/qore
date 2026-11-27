@@ -62,6 +62,13 @@ class HostHolder {
     }
 }
 
+#! a host class with a member of a builtin class whose private data holds no Qore value
+class HostMutexHolder {
+    public {
+        Mutex m();
+    }
+}
+
 #! a serializable host class with a private member
 class HostSerSecret inherits Serializable {
     private {
@@ -92,6 +99,47 @@ sub keep(auto v) {
 #! the host creates an object of its own class for its caller
 HostBox sub host_new() {
     return new HostBox();
+}
+
+#! the host creates a closure of its own code that captures what its caller gives it
+code sub host_wrap(auto v) {
+    return auto sub () { return v; };
+}
+
+#! the host creates a queue for its caller
+Queue sub host_queue() {
+    return new Queue();
+}
+
+#! the host creates a lazy value with the builder that its caller gives
+LazySharedValue sub host_lazy(code builder) {
+    return new LazySharedValue(builder);
+}
+
+#! the host creates a lazy value whose builder is the host's own code and builds data
+LazySharedValue sub host_lazy_data() {
+    LazySharedValue v(int sub () { return 1; });
+    v.get();
+    return v;
+}
+
+#! the host creates a tree map with data
+TreeMap sub host_treemap() {
+    TreeMap t();
+    t.put("/a", 1);
+    return t;
+}
+
+#! the host creates an object with a member of a value-free builtin class
+HostMutexHolder sub host_mutex_holder() {
+    return new HostMutexHolder();
+}
+
+#! the host creates an object whose member is a logger
+HostHolder sub host_logger_holder() {
+    HostHolder h();
+    h.v = new Logger("q7745");
+    return h;
 }
 
 #! the host creates a holder object for its caller
@@ -451,6 +499,92 @@ string sub member_cycle() {
     });
 }
 
+string sub captured_closure() {
+    return run(sub () {
+        code c = sub () {};
+        set_app_registry('q7745-captured', SandboxManager::callDetached(sub () { return host_wrap(c); }));
+        return 'registered';
+    });
+}
+
+string sub captured_nested_closure() {
+    return run(sub () {
+        code c = sub () {};
+        set_app_registry('q7745-captured-nested', SandboxManager::callDetached(sub () {
+            return host_wrap({'l': (1, c)});
+        }));
+        return 'registered';
+    });
+}
+
+string sub captured_data() {
+    return run(sub () {
+        set_app_registry('q7745-captured-data', SandboxManager::callDetached(sub () {
+            return host_wrap({'l': (1, 'two')});
+        }));
+        return 'registered';
+    });
+}
+
+string sub queue_closure() {
+    return run(sub () {
+        code c = sub () {};
+        object q = SandboxManager::callDetached(sub () { return host_queue(); });
+        q.push(c);
+        set_app_registry('q7745-queue', q);
+        return 'registered';
+    });
+}
+
+string sub queue_data() {
+    return run(sub () {
+        object q = SandboxManager::callDetached(sub () { return host_queue(); });
+        q.push({'a': 1});
+        set_app_registry('q7745-queue-data', q);
+        return 'registered';
+    });
+}
+
+string sub lazy_closure() {
+    return run(sub () {
+        code c = sub () { return 1; };
+        set_app_registry('q7745-lazy', SandboxManager::callDetached(sub () { return host_lazy(c); }));
+        return 'registered';
+    });
+}
+
+string sub lazy_data() {
+    return run(sub () {
+        set_app_registry('q7745-lazy-data', SandboxManager::callDetached(sub () { return host_lazy_data(); }));
+        return 'registered';
+    });
+}
+
+string sub unmarked_data() {
+    return run(sub () {
+        set_app_registry('q7745-treemap', SandboxManager::callDetached(sub () { return host_treemap(); }));
+        return 'registered';
+    });
+}
+
+string sub value_free_member() {
+    return run(sub () {
+        set_app_registry('q7745-mutex', SandboxManager::callDetached(sub () { return host_mutex_holder(); }));
+        return 'registered';
+    });
+}
+
+string sub logger_member() {
+    try {
+        set_app_registry('q7745-logger-member', SandboxManager::callDetached(sub () {
+            return host_logger_holder();
+        }));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
 string sub too_deep() {
     return run(sub () {
         list<auto> v = ();
@@ -494,6 +628,7 @@ string sub check_no_value() {
         addTestCase("the serialization of a detached object that a sandbox owns", \ownerSerializeTest());
         addTestCase("the members of objects", \memberTest());
         addTestCase("isolation domains and the module blacklist", \domainRegistrationTest());
+        addTestCase("the private data of builtin classes", \privateDataTest());
         addTestCase("the value-aware checks", \checkOfTest());
         addTestCase("a sandbox that cannot be resolved fails closed", \resolutionFailureTest());
         set_return_value(main());
@@ -534,7 +669,8 @@ string sub check_no_value() {
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
         foreach string f in (("keep", "host_new", "host_factory", "host_closure", "interrupt_me",
-                "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_deregister_exit_hook", "fail_resolutions",
+                "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_wrap", "host_queue", "host_lazy", "host_lazy_data", "host_treemap",
+                "host_mutex_holder", "host_logger_holder", "host_deregister_exit_hook", "fail_resolutions",
                 "kept_box")) {
             p.importFunction(f);
         }
@@ -657,7 +793,8 @@ string sub check_no_value() {
     builtinRegistryTest() {
         check("signal_handler", "\"set\"", "error: SANDBOX-CAPABILITY-ERROR");
         check("signal_handler_plain", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
-        check("async_logger", "\"set\"", "error: SANDBOX-CAPABILITY-ERROR");
+        # a logger holds private data that cannot be checked: refused to code that a sandbox governs
+        check("async_logger", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
         check("async_logger_plain", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
     }
 
@@ -753,11 +890,40 @@ string sub check_no_value() {
         assertNothing(get_app_registry("q7745-member"));
         assertNothing(get_app_registry("q7745-private-member"));
         assertNothing(get_app_registry("q7745-nested-member"));
+        # the values that a closure of library code captured: a closure of the governed Program, also nested, is
+        # refused; data passes
+        check("captured_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("captured_nested_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7745-captured"));
+        assertNothing(get_app_registry("q7745-captured-nested"));
+        check("captured_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq({"l": (1, "two")}, get_app_registry("q7745-captured-data")());
         # a cycle of objects without code passes
         check("member_cycle", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
         # a value too deep to be checked is refused (fails closed)
         check("too_deep", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
         assertNothing(get_app_registry("q7745-deep"));
+    }
+
+    #! the private data of builtin classes: a value-free class passes, a class with a visitor is checked by what it
+    #! holds, any other class is refused
+    privateDataTest() {
+        check("queue_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("queue_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("lazy_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("lazy_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("unmarked_data", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("value_free_member", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7745-queue"));
+        assertNothing(get_app_registry("q7745-lazy"));
+        assertNothing(get_app_registry("q7745-treemap"));
+        # an object with a logger: refused, naming the class whose data cannot be checked
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*builtin class 'Logger' that cannot be checked",
+            p.callFunction("logger_member"));
+        remove current_sm;
+        assertNothing(get_app_registry("q7745-logger-member"));
     }
 
     #! code that a sandbox with an isolation domain governs is refused every process-wide registration and setting,

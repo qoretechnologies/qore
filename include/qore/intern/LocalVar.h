@@ -520,6 +520,40 @@ public:
         v.discard(xsink);
     }
 
+    //! Gives the value of the variable referenced in \a rv for the value-aware registration checks (qore#7745)
+    /** The target of a weak reference to an object, or the list or hash of a weak reference to one, is given.
+
+        @return 0 for OK, -1 if the value cannot be read safely now (the current thread holds the variable's write lock)
+        or the variable holds a reference, whose target is not resolved here (fails closed)
+    */
+    DLLLOCAL int getValueForCheck(QoreValue& rv) const {
+        bool lock = !frameExclusive();
+        if (lock && rml.hasWriteLock()) {
+            return -1;
+        }
+        QoreSafeVarRWReadLocker sl(rml, lock);
+        switch (val.getType()) {
+            case NT_REFERENCE:
+                return -1;
+            case NT_WEAKREF: {
+                QoreObject* obj = val.get<WeakReferenceNode>()->get();
+                if (obj) {
+                    rv = obj->refSelf();
+                }
+                return 0;
+            }
+            case NT_WEAKREF_HASH:
+                rv = val.get<WeakHashReferenceNode>()->lock();
+                return 0;
+            case NT_WEAKREF_LIST:
+                rv = val.get<WeakListReferenceNode>()->lock();
+                return 0;
+            default:
+                rv = val.getReferencedValue();
+                return 0;
+        }
+    }
+
     DLLLOCAL QoreValue eval(bool& needs_deref, ExceptionSink* xsink) const {
         QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
         if (val.getType() == NT_REFERENCE) {

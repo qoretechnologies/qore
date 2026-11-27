@@ -151,7 +151,7 @@ printf("%s\n", sha.getDigest().toHex());
 
     @since %Qore 3.0
 */
-qclass Digest [arg=QoreDigest* d; ns=Qore; flags=final];
+qclass Digest [arg=QoreDigest* d; ns=Qore; flags=final,noQoreValues];
 
 //! Creates the object and starts a digest calculation
 /** @param digest the digest algorithm to use; for supported digests, see @ref Qore::DigestMap "DigestMap"
