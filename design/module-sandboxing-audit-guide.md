@@ -455,6 +455,14 @@ judged by the rule that the class declares, and refused without one (fails close
 - the private data of any other class makes its object refused to code that a sandbox governs;
   `examples/test/runner/test_private_data_rules.py` lists those classes
 
+The reflection classes Type, Class and PseudoClass are value-free: their private data holds a type or a class and its
+Program.  A Class object is judged by the class that it describes (the class descriptor); a Type object can name a
+class of a sandboxed Program without that check, but runs no code of the class by itself.
+
+The publication of a process-shared lazy value applies the same walk when code that a sandbox governs created the
+value, detached or not; a value that the host created is checked as before (the value, its lists and hashes and their
+objects and call references), so that the host's values that hold a logger or a client keep publishing.
+
 The no-value forms `SandboxManager::checkProcessWideRegistration()`, `isProcessWideRegistrationAllowed()` and
 `qore_check_process_wide_registration()` decide with `qore_caller_is_sandboxed()` (any manager, also a trusted one,
 also through a policy barrier or a system-policy capability; fails closed): a registry that cannot name the values that
