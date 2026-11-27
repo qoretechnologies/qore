@@ -5853,8 +5853,13 @@ public class HttpAsyncSocketIoController {
                 }
             }
         }
-        dispatch_counter.dec();
-        Priv::running_dispatch = NOTHING;
+        # the log above runs the logger's appenders, and a drain that one of them starts in this thread ends the count
+        # of the dispatch that this thread runs and clears it (endOwnDispatch()): the count ends here only if it has
+        # not ended yet
+        if (Priv::running_dispatch === dispatch_counter) {
+            Priv::running_dispatch = NOTHING;
+            dispatch_counter.dec();
+        }
     }
 
     #! Handles completion of H1 async body reading
@@ -7862,10 +7867,13 @@ class HttpDispatchHandoff {
         manager thread, or the worker after the task's run).  It runs only the controller's code and the cleanup of
         the request's own target (HttpAsyncTarget::cancelPreparedHttpRequest()) and the controller's logger: code
         that the server's owner gave the controller, each part in its own Program, whose own sandbox restrictions
-        apply as for any call of it; no code of the request's handlers runs.  The submission of a dispatch is made by
-        the controller itself (the completion of the request's header or body), not by restricted code that the
-        context would govern.  A cancel callback, which runs in the submitter's context, cost every pool request the
-        creation of a call reference (+25k Ir, debug build, ir mode); see design/http-server-drain.md
+        apply as for any call of it; no code of the request's handlers runs.  The releasing thread starts without
+        inheriting a sandbox (\c QTF_NO_SANDBOX_INHERIT), so the thread-level policy and isolation of the submission
+        (the sandbox context that the async I/O operation captured from its submitter) do not apply to the abort,
+        while the run of the task and endUnsubmittedDispatch() keep them; code that restricted code gave the server
+        runs with no more rights than its own Program has.  A cancel callback, which runs in the submitter's
+        context, cost every pool request the creation of a call reference (+25k Ir, debug build, ir mode); see
+        design/http-server-drain.md
     */
     destructor() {
         *hash<auto> t = take();
