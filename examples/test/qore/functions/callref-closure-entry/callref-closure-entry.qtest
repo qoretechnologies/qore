@@ -43,7 +43,8 @@
     a thread writes a captured variable and another reads the call stacks of all threads; every result must be one that
     the closure's code can give.
 
-    CallRefClosureEntryDebugger.q, compiled with qcc, attaches a debugger while a loop calls closures: every call made
+    CallRefClosureEntryDebugger.q, compiled with qcc -g (code that a debugger attaches to is compiled with debugging,
+    qore#7676), attaches a debugger while a loop calls closures: every call made
     after it attached must give the debugger the closure's entry, and none may take an entry.
 */
 class CallRefClosureEntryTest inherits QUnit::Test {
@@ -110,10 +111,10 @@ class CallRefClosureEntryTest inherits QUnit::Test {
     }
 
     #! compiles a script with qcc and returns the path of the program
-    private string compile(string tmp, string script, int opt, *string env) {
+    private string compile(string tmp, string script, int opt, *string env, *string opts) {
         string program = tmp + "/" + basename(script) + ".O" + opt;
-        string output = backquote(sprintf("cd %s && %s%s -O%d -o %s %s 2>&1", shellQuote(dir), env ? env + " " : "",
-            shellQuote(qcc()), opt, shellQuote(program), shellQuote(script)));
+        string output = backquote(sprintf("cd %s && %s%s -O%d %s-o %s %s 2>&1", shellQuote(dir), env ? env + " " : "",
+            shellQuote(qcc()), opt, opts ? opts + " " : "", shellQuote(program), shellQuote(script)));
         assertTrue(is_file(program), "the fixture compiled: " + output);
         return program;
     }
@@ -229,7 +230,8 @@ class CallRefClosureEntryTest inherits QUnit::Test {
         on_exit remove_tree(tmp);
         assertEq(DebuggerExpected, backquote(sprintf("%s --exec-mode=ast %s 2>&1", shellQuote(qore_bin),
             shellQuote(debugger_fixture))), "AST");
-        string program = compile(tmp, debugger_fixture, 3);
+        # compiled with debugging (qcc -g), as code that a debugger attaches to must be (qore#7676)
+        string program = compile(tmp, debugger_fixture, 3, NOTHING, "-g");
         assertEq(DebuggerExpected, runProgram(program));
         if (can_report) {
             # the warm-up takes the entries, so the test of the calls after the attach is not vacuous
