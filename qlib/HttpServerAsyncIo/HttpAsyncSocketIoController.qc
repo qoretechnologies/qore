@@ -1036,8 +1036,8 @@ public class HttpAsyncSocketIoController {
         *list<AbstractPollOperation> stream_ops_to_abort;
         # the drain tokens of HTTP/3 listeners that stopped accepting
         list<HttpDrainToken> h3_listener_tokens = ();
-        # the dispatch Counters of the listeners, whose remaining counts are ended at the end of the stop
-        list<Counter> stale_dispatch_counts = ();
+        # the dispatch Counters of the listeners, which have no count left once the pool has stopped (checked in a
+        # debug build)
         list<Counter> detached_dispatch_counts = ();
         {
             AutoWriteLock al(m);
@@ -1218,7 +1218,10 @@ public class HttpAsyncSocketIoController {
                     HttpAsyncSocketIoController::getPoolStop(pool, stop_logger));
                 background stop_pool();
             } catch (hash<ExceptionInfo> ex) {
-                # no thread can be started (a thread limit): the pool is stopped when it is destroyed
+                # no thread can be started (a thread limit): the pool is not stopped; its queued tasks keep it alive
+                # and run when a worker can be started, also after this controller was deleted, and a task that does
+                # not run (the pool is deleted, or the task's runner cannot call a deleted controller) ends its
+                # dispatch when its work item is released (qore#7784)
                 logShutdownException("stopping handler pool", ex);
             }
             # Only started handlers count. A queued callback can require this very worker to return first.
@@ -1231,11 +1234,21 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 logShutdownException("stopping handler pool", ex);
             }
-            # no task of the pool runs any more: a dispatch that is still counted at the end of the stop was canceled
-            # by the pool before its task ran, and a stop of its listener that waits for it must not wait forever
-            # (qore#7692)
-            if (pool_stopped) {
-                stale_dispatch_counts = detached_dispatch_counts;
+            # stopWait() runs every queued task (when no worker can be started, it waits and retries rather than
+            # cancel a task), and every task ends its dispatch, on each of its exits, also when its body does not run
+            # (qore#7769) or the task does not run at all (qore#7784, see Priv::HttpDispatchHandoff::destructor()):
+            # no dispatch of the pool is left.  The counts are not ended here: the queued tasks of a pool that was
+            # stopped from outside with ThreadPool::stop() are canceled in the pool's thread after stop() returned,
+            # and end their counts themselves, so a test that stops the pool waits for that.  A stop in a dispatch
+            # that runs in this thread (an inline request, the preparation of a request) can run beside other
+            # dispatches on the other callback dispatcher workers
+            @debug {
+                if (pool_stopped && !Priv::running_dispatch) {
+                    foreach Counter c in (detached_dispatch_counts + (dispatch_count,)) {
+                        @assert(!c.getCount(), sprintf("%d dispatch count(s) left after the handler pool stopped",
+                            c.getCount()));
+                    }
+                }
             }
         }
         # NOTE: We don't recreate the pool here anymore. The pool will be recreated
@@ -1331,34 +1344,6 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 logShutdownException("closing an HTTP/3 listener socket", ex);
             }
-        }
-        # after the last flush of the callbacks (see above)
-        map endStaleDispatches($1), stale_dispatch_counts;
-    }
-
-    #! Ends the count of the dispatches of a listener whose tasks never ran (qore#7692)
-    /** Called at the end of the stop of the controller, after its handler pool has stopped with stopWait(), which
-        runs the queued tasks, and the callbacks have been flushed: a count left then is that of a task that the pool
-        canceled (an outside ThreadPool::stop()), or of the dispatch that the current thread runs (a stop in a
-        request), whose count ends here too.  Not done when the pool is stopped in the background by one of its own
-        threads, which still runs its queued tasks (stopWait() cancels none), nor when that background thread cannot
-        be started (a thread limit): the pool is then not stopped and runs its tasks, until it is destroyed (start()
-        replacing it, or the destruction of the controller), when its destructor cancels the tasks that are still
-        queued, whose counts are not ended (see waitListenerDispatches())
-    */
-    private endStaleDispatches(Counter c) {
-        if (Priv::running_dispatch === c) {
-            Priv::running_dispatch = NOTHING;
-        }
-        int n = c.getCount();
-        try {
-            while (n-- > 0) {
-                c.dec();
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            # not expected: no dispatch can end any more (see above)
-            @assert(False, sprintf("%s: %s", ex.err, ex.desc));
-            logShutdownException("ending the counts of the canceled dispatches", ex);
         }
     }
 
@@ -1518,15 +1503,26 @@ public class HttpAsyncSocketIoController {
     #! Submits the work item of an HTTP/1.1 dispatch to the handler pool; see submitToHandlerPool()
     /** The task's runner ends the dispatch if the target's saveDispatchContext() raises an exception, so that the body,
         which ends it otherwise, does not run (see runDispatchBody(), qore#7769); its success path is that of
-        submitToHandlerPool()
+        submitToHandlerPool().  A task that never takes its work item ends the dispatch when the work item is released
+        (see Priv::HttpDispatchHandoff::destructor(), qore#7784): the pool canceled it (it was stopped with
+        ThreadPool::stop() or deleted before a worker took the task), or its runner could not call the controller,
+        which was deleted (the pool outlived it)
+
+        @throw any exception raised by ThreadPool::submit(); the dispatch is then the caller's to end
     */
     private submitDispatchToHandlerPool(HttpAsyncTarget target, code<nothing()> body) {
         check_thread_callable(body, "HttpAsyncSocketIoController::submitToHandlerPool()");
         check_thread_callable(target, "HttpAsyncSocketIoController::submitToHandlerPool()");
         body = AsyncIoController::wrapModuleCleanupWork(body);
         Priv::HttpHandlerPool pool = handler_pool;
-        Priv::HttpHandlerHandoff handoff(target, body);
-        submitHandlerTask(pool, dispatchTaskRunner(pool, handoff));
+        Priv::HttpDispatchHandoff handoff(target, body);
+        try {
+            submitHandlerTask(pool, dispatchTaskRunner(pool, handoff));
+        } catch (hash<ExceptionInfo> ex) {
+            # the task was not queued: the caller ends the dispatch, not the work item when it is released here
+            handoff.take();
+            rethrow;
+        }
     }
 
     #! Submits a task that runs a work item of submitToHandlerPool() to the handler pool
@@ -1571,7 +1567,7 @@ public class HttpAsyncSocketIoController {
     }
 
     #! The runner of the task of an HTTP/1.1 dispatch (see submitDispatchToHandlerPool())
-    private code<nothing()> dispatchTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
+    private code<nothing()> dispatchTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpDispatchHandoff handoff) {
         return sub () { runDispatchPoolTask(pool, handoff); };
     }
 
@@ -1580,7 +1576,7 @@ public class HttpAsyncSocketIoController {
         the release of the submitted callable runs is recognized (qore#6253), and the worker counts as active until
         its body and work item are released (qore#7494)
     */
-    private runDispatchPoolTask(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
+    private runDispatchPoolTask(Priv::HttpHandlerPool pool, Priv::HttpDispatchHandoff handoff) {
         Priv::running_handler_pool = pool;
         Counter count = pool.active;
         count.inc();
@@ -1600,14 +1596,14 @@ public class HttpAsyncSocketIoController {
     /** Keep in step with runHandlerBody(): the worker takes the work item of its own submission only (qore#7494), and
         the body, target and dispatch context are released before the worker drops its active count
     */
-    private runDispatchBody(Priv::HttpHandlerHandoff handoff) {
+    private runDispatchBody(Priv::HttpDispatchHandoff handoff) {
         *hash<auto> task = handoff.take();
 
         *HttpAsyncTarget target = task.target;
         *code<nothing()> body = task.body;
-        # cannot happen: the handoff is created with both, and only this runner takes them; without its body the
-        # dispatch cannot be ended here either, as only the body has its Counter (which a controller's stop ends, see
-        # endStaleDispatches())
+        # cannot happen: the handoff is created with both, and only this runner takes them (or the submission, for a
+        # task that was not queued); without its body the dispatch cannot be ended here either, as only the body has
+        # its Counter
         if (!exists target || !exists body) {
             log(LoggerLevel::ERROR, "HTTP/1.1 dispatch task without its %s: the request is not handled",
                 exists target ? "body" : (exists body ? "target" : "target and body"));
@@ -2391,12 +2387,16 @@ public class HttpAsyncSocketIoController {
           exception ends its dispatch without being handled, and its connection is closed (see runDispatchBody(),
           qore#7769)
         - a request whose task is still queued when the controller stops is run: the controller stops its pool with
-          stopWait(), which runs every queued task (and waits for a thread to run it when a thread limit is reached);
-          the pool cancels a queued task only if it is stopped otherwise: ThreadPool::stop() from outside, whose
-          counts the stop of the controller ends (see endStaleDispatches()), or the destruction of a pool with queued
-          tasks: when the controller is stopped in a task of its own pool and the thread that stops the pool cannot be
-          started (a thread limit), the pool is not stopped, runs its tasks, and cancels those still queued when it is
-          destroyed (start() replacing it, or the destruction of the controller), and their counts are not ended
+          stopWait(), which runs every queued task (and waits for a thread to run it when a thread limit is reached)
+        - when the controller is stopped in a task of its own pool and the thread that stops the pool cannot be
+          started (a thread limit), the pool is not stopped: its queued tasks keep it alive (a task refers to its
+          pool), also when start() replaces it or the controller is deleted, and run when a worker can be started
+          (qore#7784)
+        - a request whose task never runs it ends its dispatch when the task's work item is released (qore#7784): the
+          pool canceled the task (it was stopped with ThreadPool::stop(), or deleted, before a worker took the task;
+          the work item is released in the pool's thread after it has stopped), or the task could not call the
+          controller, which was deleted; a request whose result cannot be handled as the controller was deleted
+          while it ran ends its dispatch too.  The request is not handled, and its connection is closed
 
         @param listener the listener (an HttpListener, or the UDP socket of an HTTP/3 listener)
 
@@ -5533,10 +5533,13 @@ public class HttpAsyncSocketIoController {
         # block while waiting for controller-backed socket I/O, so it must run
         # on a handler thread, not the call_dispatcher worker.
         code<nothing()> request_handler = sub () {
-            # the task cannot run the request (its target's saveDispatchContext() raised an exception): the dispatch
-            # ends without it (see runDispatchBody(), qore#7769)
+            # the task cannot run the request (its target's saveDispatchContext() raised an exception, or the task
+            # never took its work item): the dispatch ends without it (see runDispatchBody(), qore#7769, and
+            # Priv::HttpDispatchHandoff::destructor(), qore#7784)
             if (Priv::aborting_dispatch) {
-                endAbortedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, conn_info,
+                # static, so that the dispatch ends also when the controller was deleted (qore#7784)
+                HttpAsyncSocketIoController::endAbortedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                    dispatch_target, conn_info,
                     dispatch_state != HttpConnectionState::Http3
                         && dispatch_state != HttpConnectionState::Http3Sending);
                 return;
@@ -5551,9 +5554,11 @@ public class HttpAsyncSocketIoController {
                 handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, result,
                     dispatch_target);
             } catch (hash<ExceptionInfo> ex) {
-                # the connection is closed, then the dispatch ends, unless a drain in this thread ended it
-                endFailedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, dispatch_listener,
-                    dispatch_cx, ex, "handling keep-alive request", "keep-alive request",
+                # the connection is closed, then the dispatch ends, unless a drain in this thread ended it; static, so
+                # that the dispatch ends also when the controller was deleted (qore#7784)
+                HttpAsyncSocketIoController::endFailedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                    dispatch_target, dispatch_listener, dispatch_cx, ex, "handling keep-alive request",
+                    "keep-alive request",
                     dispatch_state != HttpConnectionState::Http3
                         && dispatch_state != HttpConnectionState::Http3Sending);
                 return;
@@ -5600,13 +5605,81 @@ public class HttpAsyncSocketIoController {
         Priv::running_dispatch = dispatch_counter;
         on_exit endRunningDispatch(uh, dispatch_counter);
         try {
-            log(LoggerLevel::ERROR, "Request of %y not handled: the dispatch context of the handler could not be "
-                "saved: %s: %s", uh, ex.err, ex.desc);
+            log(LoggerLevel::ERROR, "Request of %y not handled: %s: %s", uh, ex.err, ex.desc);
         } catch () {
         }
         cancelPreparedRequest(uh, target, conn_info);
         if (close_sock) {
             try { sock.close(); } catch () {}
+        }
+    }
+
+    #! Ends an HTTP/1.1 dispatch whose task cannot run the request, also when the controller was deleted (qore#7784)
+    /** Called by the dispatch's closure: endAbortedDispatch(), and if the controller was deleted (a task of a handler
+        pool that outlived it), endOrphanedDispatch(); static, as no method of a deleted controller can be called.
+        Raises no exception
+    */
+    private:internal static endAbortedDispatchOf(HttpAsyncSocketIoController ctrl, string uh,
+            Counter dispatch_counter, Socket sock, HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info,
+            bool close_sock) {
+        # the dispatch is the one that this thread runs until it ends, also if the controller is gone
+        Priv::running_dispatch = dispatch_counter;
+        try {
+            ctrl.endAbortedDispatch(uh, dispatch_counter, sock, target, conn_info, close_sock);
+        } catch () {
+        }
+        if (Priv::running_dispatch === dispatch_counter) {
+            HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, sock, close_sock, target, conn_info);
+        }
+    }
+
+    #! Ends an HTTP/1.1 dispatch whose request failed in its handler-pool task, also when the controller was deleted
+    #! (qore#7784)
+    /** Called by the dispatch's closure: endFailedDispatch(), and if the controller was deleted while the request ran
+        (a task of a handler pool that outlived it), endOrphanedDispatch(), unless a drain in this thread ended the
+        dispatch; static, as no method of a deleted controller can be called.  Raises no exception
+    */
+    private:internal static endFailedDispatchOf(HttpAsyncSocketIoController ctrl, string uh, Counter dispatch_counter,
+            Socket sock, HttpAsyncTarget target, *HttpServer::HttpListenerInterface listener, hash<auto> cx,
+            hash<ExceptionInfo> ex, string what, string phase, bool close_sock) {
+        try {
+            ctrl.endFailedDispatch(uh, dispatch_counter, sock, target, listener, cx, ex, what, phase, close_sock);
+        } catch () {
+        }
+        if (Priv::running_dispatch === dispatch_counter) {
+            HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, sock, close_sock);
+        }
+    }
+
+    #! Ends an HTTP/1.1 dispatch of a controller that was deleted (qore#7784)
+    /** A task of a handler pool that outlived its controller (the controller was stopped in a task of its own pool,
+        and the thread that stops the pool could not be started) runs, or is canceled, after the controller was
+        deleted: the methods that end its dispatch cannot be called.  The connection is closed, then the dispatch
+        ends; static and with no lock, it raises no exception
+
+        @param dispatch_counter the Counter that counts the dispatch
+        @param sock the connection's socket
+        @param close_sock @ref True to close the socket (not the shared UDP socket of an HTTP/3 listener)
+        @param target the target of a request whose handler did not run, whose preparation of the request is canceled
+        @param conn_info the request, with \a target
+    */
+    private:internal static endOrphanedDispatch(Counter dispatch_counter, Socket sock, bool close_sock,
+            *HttpAsyncTarget target, *hash<HttpConnectionInfo> conn_info) {
+        Priv::running_dispatch = NOTHING;
+        if (target && conn_info) {
+            try {
+                target.cancelPreparedHttpRequest(conn_info);
+            } catch () {
+            }
+        }
+        if (close_sock) {
+            try { sock.close(); } catch () {}
+        }
+        try {
+            dispatch_counter.dec();
+        } catch (hash<ExceptionInfo> ex) {
+            # not expected: the dispatch is counted until here
+            @assert(False, sprintf("%s: %s", ex.err, ex.desc));
         }
     }
 
@@ -5806,10 +5879,13 @@ public class HttpAsyncSocketIoController {
 
         # Dispatch to handler pool (same as handleHeaderComplete)
         code<nothing()> request_handler = sub () {
-            # the task cannot run the request (its target's saveDispatchContext() raised an exception): the dispatch
-            # ends without it (see runDispatchBody(), qore#7769)
+            # the task cannot run the request (its target's saveDispatchContext() raised an exception, or the task
+            # never took its work item): the dispatch ends without it (see runDispatchBody(), qore#7769, and
+            # Priv::HttpDispatchHandoff::destructor(), qore#7784)
             if (Priv::aborting_dispatch) {
-                endAbortedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, conn_info, True);
+                # static, so that the dispatch ends also when the controller was deleted (qore#7784)
+                HttpAsyncSocketIoController::endAbortedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                    dispatch_target, conn_info, True);
                 return;
             }
             # the dispatch that this thread runs, which a drain that this thread waits for ends (see waitDrain())
@@ -5822,9 +5898,11 @@ public class HttpAsyncSocketIoController {
                 handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, result,
                     dispatch_target);
             } catch (hash<ExceptionInfo> ex) {
-                # the connection is closed, then the dispatch ends, unless a drain in this thread ended it
-                endFailedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, dispatch_listener,
-                    dispatch_cx, ex, "handling request after body read", "request after body read", True);
+                # the connection is closed, then the dispatch ends, unless a drain in this thread ended it; static, so
+                # that the dispatch ends also when the controller was deleted (qore#7784)
+                HttpAsyncSocketIoController::endFailedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                    dispatch_target, dispatch_listener, dispatch_cx, ex, "handling request after body read",
+                    "request after body read", True);
                 return;
             }
             # the dispatch ends here, unless a drain in this thread ended it
@@ -7647,6 +7725,54 @@ class HttpHandlerHandoff {
     }
 }
 
+#! The work item of an HTTP/1.1 dispatch, which ends the dispatch of a task that never takes it (qore#7784)
+/** As HttpHandlerHandoff, which only the worker of its own submission takes (qore#7494), with nothing more (a member of
+    the work item costs every request, see design/http-server-drain.md), and a class of its own rather than a subclass,
+    so that its creation is not a call more: its body is the request's dispatch closure, which ends the dispatch
+    without the request when it is called with \c aborting_dispatch set
+*/
+class HttpDispatchHandoff {
+    private {
+        *hash<auto> task;
+    }
+
+    constructor(object target, code body) {
+        task = {"target": target, "body": body};
+    }
+
+    #! Returns the work item and releases the handoff's reference to it; the worker calls it once
+    *hash<auto> take() {
+        *hash<auto> rv = remove task;
+        return rv;
+    }
+
+    #! Ends the dispatch of a task that never took the work item
+    /** The work item is released with the task's runner: the pool canceled the task (it was stopped with
+        ThreadPool::stop(), or deleted, before a worker took it; the pool releases its canceled tasks in its own
+        thread once it has stopped, which can be after the controller was deleted), or the runner raised an exception
+        before it took the work item (it could not call the controller, which was deleted).  A task that ran took
+        the work item, so its body is not called again.  The body is called with \c aborting_dispatch set, in this
+        thread only, so a body that a task runs never takes it for an abort
+    */
+    destructor() {
+        *hash<auto> t = take();
+        if (!t.body) {
+            return;
+        }
+        aborting_dispatch = <ExceptionInfo>{
+            "err": "HTTP-DISPATCH-NOT-RUN",
+            "desc": "the request's task did not run: the handler pool canceled it, or the controller was deleted",
+        };
+        on_exit aborting_dispatch = NOTHING;
+        try {
+            t.body();
+        } catch (hash<ExceptionInfo> ex) {
+            # not expected: the body ends its dispatch without raising an exception
+            @assert(False, sprintf("%s: %s", ex.err, ex.desc));
+        }
+    }
+}
+
 #! The active-task counter for this worker's pool. A stop in the worker releases its share before waiting for peers.
 thread_local *Counter handler_task_count;
 
@@ -7671,7 +7797,8 @@ thread_local *Counter running_dispatch;
 thread_local *string running_stream_conn;
 
 #! Set while the body of an HTTP/1.1 dispatch is called only to end the dispatch, as its task cannot run it: the error
-#! (see HttpAsyncSocketIoController::runDispatchBody(), qore#7769)
+#! (see HttpAsyncSocketIoController::runDispatchBody(), qore#7769, and HttpDispatchHandoff::destructor(), for a task
+#! that never took its work item, qore#7784); set in the calling thread only around that call
 thread_local *hash<ExceptionInfo> aborting_dispatch;
 
 #! Returns the character sets and the media type of a request for its header information

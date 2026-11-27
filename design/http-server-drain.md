@@ -343,13 +343,36 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
 - a task that is still queued when the controller stops is run: the controller stops its pool with `stopWait()`,
   whose manager gives every queued task to a worker and, when no worker can be started (a thread limit), waits and
   retries instead of cancelling (`ThreadPool::worker()` leaves its loop on a failed start only with `stopflag`, which
-  `stopWait()` does not set). A pool cancels its queued tasks only when it is stopped with `stop()`, or destroyed
-  with tasks queued (`stopFromOwnWorker()`, the destructor). The controller's `stop()` ends the counts that are left
-  after `stopWait()` (`endStaleDispatches()`), which covers a `stop()` from outside. One branch remains, under a
-  thread limit only: when the controller is stopped in a task of its own pool and `background stop_pool()` cannot
-  start its thread, the pool is not stopped and keeps running its tasks until it is destroyed (`start()` replacing
-  it, or the destruction of the controller); its destructor then cancels the tasks still queued, whose counts are not
-  ended.
+  `stopWait()` does not set). After `stopWait()` no dispatch of the pool is left, which a debug build asserts (unless
+  the stop runs in a dispatch on a callback dispatcher worker, beside which others can run); the controller ends no
+  count itself.
+- a pool cancels its queued tasks only when it is stopped with `ThreadPool::stop()` (from outside: the controller
+  never calls it) or deleted with tasks queued (the destructor, or `stopFromOwnWorker()` in a task of its own): it
+  marks itself stopped, which ends `stop()`, `stopWait()` and the destructor, and then releases the canceled tasks in
+  its own manager thread, which can be after the controller was deleted. A dispatch's work item ends the dispatch of
+  a task that never took it (qore#7784): `submitDispatchToHandlerPool()` creates a `Priv::HttpDispatchHandoff` (a
+  subclass of `HttpHandlerHandoff` with no member, so the work item carries nothing more), whose destructor, when the
+  work item was not taken, calls the body with `aborting_dispatch` set, in that thread only, so a body that a task
+  runs never takes it for an abort: the body ends the dispatch as for a failed `saveDispatchContext()` (the request
+  is not handled and its connection is closed). This covers a canceled task, and a task whose runner raises before
+  it takes the work item (it cannot call a deleted controller). A submission that fails takes the work item first,
+  as its caller ends the dispatch. The release takes no lock of the controller, so a stop of the listener that waits
+  for the count never blocks it. A count that ends this way can end after `stop()` returned, so the controller's
+  `stop()` no longer ends the counts that are left (`endStaleDispatches()` was removed: after a `ThreadPool::stop()`
+  from outside it would race the pending cancellations); a debug build asserts that none is left after its
+  `stopWait()`. A per-task cancel callback (a call reference to a method of the work item) was measured first: it
+  cost every pool request the creation of the reference and its check and release by the pool.
+- when the controller is stopped in a task of its own pool and `background stop_pool()` cannot start its thread (a
+  thread limit), the pool is not stopped. Its queued tasks refer to it (the task's runner captures the pool), so it is
+  not destroyed when `start()` replaces it or the controller is deleted: it runs its tasks when a worker can be
+  started, and cancels them only if it is deleted. A task that runs while, or after, the controller is deleted cannot
+  call the controller's methods: the dispatch closure's error path and its abort path end the dispatch through static
+  methods (`endFailedDispatchOf()`, `endAbortedDispatchOf()`), which call the controller's end of the dispatch in a
+  `try` and, if the dispatch is still the one that the thread runs (`running_dispatch`), end it with the static
+  `endOrphanedDispatch()` (the request's preparation is canceled, the connection closed, then the count ends); the
+  closure has the same shape as before, and the `try` blocks are on error paths only. The success exit (`if (draining) ... else dispatch_counter.dec()`) still reads
+  the controller: a controller deleted by another thread between the end of `handleRequestResult()` and that read
+  leaves the count, which a stop of the listener that waits for it then waits for without end; no test covers it.
 - the HTTP/2, HTTP/3, SSE and WebSocket bodies of a task whose target's `saveDispatchContext()` raises an exception
   are skipped as before; their connections are counted by the drain, which waits for them until the drain timeout
   (not a hang). They are outside the scope of qore#7769.
@@ -369,3 +392,7 @@ HTTP/3 listener stopped accepting (`h3_stop_tokens`).
 `HttpAsyncSocketIoController::getListenerConnectionCount()` counts the entries of a listener.
 `examples/test/qlib/HttpServer/HttpServerListenerStopDrain.qtest` holds a request's result after its handler returned (a
 wrapped async target) to show the response is delivered whole over HTTP/1.1, HTTP/2 and HTTP/3.
+`examples/test/qlib/HttpServer/HttpServerHandlerPoolOutlivesController.qtest` stops the controller in a task of its own
+pool while no thread can be created (`set_default_thread_stack_size(1 << 50)`), with a request queued in the held pool
+(`qore_test_thread_pool_hold_dispatch()`), and deletes the pool in its own task, in a task of another pool and in
+another thread, restarts the controller, or deletes it (qore#7784).
