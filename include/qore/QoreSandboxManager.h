@@ -1322,8 +1322,12 @@ DLLEXPORT int qore_check_process_wide_registration(const char* what, ExceptionSi
     module keeps for the whole process:
     - code that is restricted or acts for restricted code (see \c SandboxManager::isRestricted()) is refused, whatever
       it registers (also if the governing sandbox cannot be resolved: it fails closed)
+    - code that a sandbox with an isolation domain governs (or a mixed one, or one that cannot be resolved) is refused,
+      also a setting with no value: what it registers or changes would be shared with the code of other domains
     - code that a trusted (governed) sandbox governs (one that allows uncontrolled APIs) is allowed only if no value
-      that it registers (also in a list or hash, not in the members of an object) records the provenance of a sandbox
+      that it registers (also in lists and hashes, and in the members of objects at every access level, also of
+      nested objects; a value that is nested too deeply or too large to be checked, or whose members cannot be read
+      at the time of the call, is refused) records the provenance of a sandbox
       or the restrictions of the code that created it, or runs the code of a sandboxed %Program (an object of one of
       its classes, its closure, function or method): such a value would bring the interrupts, limits and accounting of
       the sandbox to every later user of the registry.  Such code creates the values that it registers in
@@ -1331,7 +1335,7 @@ DLLEXPORT int qore_check_process_wide_registration(const char* what, ExceptionSi
     - code that no sandbox governs is not affected
 
     A registry or setting that stores no code or object (a flag, a number, a string) passes no values (\a count 0):
-    then only restricted code is refused.  The no-value form qore_check_process_wide_registration() still refuses code
+    then restricted code and code under an isolation domain are refused.  The no-value form qore_check_process_wide_registration() still refuses code
     that any sandbox governs, for registries that do not name the values they store.
 
     @param what what the caller tried to do, for the exception (ex: \c "set a signal handler")

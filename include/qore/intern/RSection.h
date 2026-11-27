@@ -340,6 +340,11 @@ public:
         return static_cast<qore_rsection_priv*>(priv)->checkRSectionHeld(tid);
     }
 
+    //! returns true if the thread holds the write lock (qore#7745)
+    DLLLOCAL bool hasWriteLock(int tid = q_gettid()) const {
+        return priv->write_tid == tid;
+    }
+
     DLLLOCAL void upgradeReadToRSection(int tid = q_gettid()) {
         assert(priv->write_tid >= -1);
         static_cast<qore_rsection_priv*>(priv)->upgradeReadToRSection(tid);

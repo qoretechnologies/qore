@@ -47,6 +47,28 @@ class HostSecret {
     }
 }
 
+#! a host class whose members hold values that its caller gives it
+class HostHolder {
+    public {
+        auto v;
+    }
+
+    private {
+        auto p;
+    }
+
+    setPrivate(auto v) {
+        p = v;
+    }
+}
+
+#! a serializable host class with a private member
+class HostSerSecret inherits Serializable {
+    private {
+        string secret = "q7745-ser-secret";
+    }
+}
+
 #! a host class that creates an object in a method: the owned-creation path of the owner rule (qore#6842)
 class HostFactory {
     HostBox make() {
@@ -70,6 +92,11 @@ sub keep(auto v) {
 #! the host creates an object of its own class for its caller
 HostBox sub host_new() {
     return new HostBox();
+}
+
+#! the host creates a holder object for its caller
+HostHolder sub host_holder() {
+    return new HostHolder();
 }
 
 #! the host creates a factory object for its caller
@@ -330,6 +357,17 @@ string sub keep_owned_secret() {
     return run(sub () { keep(SandboxManager::callDetached(sub () { return new HostSecret(); })); return 'kept'; });
 }
 
+string sub keep_owned_ser_secret() {
+    return run(sub () {
+        keep(SandboxManager::callDetached(sub () { return new HostSerSecret(); }));
+        return 'kept';
+    });
+}
+
+string sub serialize_kept() {
+    return run(sub () { return cast<Serializable>(kept_box()).serializeToData(); });
+}
+
 string sub format_kept() {
     return host_format(kept_box());
 }
@@ -367,6 +405,67 @@ string sub check_of() {
     });
 }
 
+string sub member_closure() {
+    return run(sub () {
+        code c = sub () {};
+        object o = SandboxManager::callDetached(sub () { return host_holder(); });
+        o.v = c;
+        set_app_registry('q7745-member', o);
+        return 'registered';
+    });
+}
+
+string sub private_member_closure() {
+    return run(sub () {
+        code c = sub () {};
+        object o = SandboxManager::callDetached(sub () { return host_holder(); });
+        o.setPrivate(c);
+        set_app_registry('q7745-private-member', o);
+        return 'registered';
+    });
+}
+
+string sub nested_member_closure() {
+    return run(sub () {
+        code c = sub () {};
+        list<object> l = SandboxManager::callDetached(sub () { return (host_holder(), host_holder()); });
+        l[0].v = l[1];
+        l[1].setPrivate({'c': c});
+        set_app_registry('q7745-nested-member', l[0]);
+        return 'registered';
+    });
+}
+
+string sub member_cycle() {
+    return run(sub () {
+        list<object> l = SandboxManager::callDetached(sub () { return (host_holder(), host_holder()); });
+        l[0].v = l[1];
+        l[1].setPrivate(l[0]);
+        l[1].v = (1, 'two', {'three': 3});
+        set_app_registry('q7745-cycle', l[0]);
+        # the cycle is broken so that the objects are released
+        set_app_registry('q7745-cycle');
+        remove l[1].v;
+        l[1].setPrivate();
+        return 'registered';
+    });
+}
+
+string sub too_deep() {
+    return run(sub () {
+        list<auto> v = ();
+        for (int i = 0; i < 300; ++i) {
+            v = (v,);
+        }
+        set_app_registry('q7745-deep', v);
+        return 'registered';
+    });
+}
+
+string sub blacklist() {
+    return run(sub () { qore_add_module_to_blacklist('Q7745NoSuchModule'); return 'changed'; });
+}
+
 string sub check_of_plain() {
     return run(sub () { SandboxManager::checkProcessWideRegistrationOf('register a test value', host_new()); });
 }
@@ -392,6 +491,9 @@ string sub check_no_value() {
         addTestCase("process-shared lazy values", \lazyValueTest());
         addTestCase("the owner of a detached object", \ownerTest());
         addTestCase("the non-public members of a detached object that a sandbox owns", \ownerReadTest());
+        addTestCase("the serialization of a detached object that a sandbox owns", \ownerSerializeTest());
+        addTestCase("the members of objects", \memberTest());
+        addTestCase("isolation domains and the module blacklist", \domainRegistrationTest());
         addTestCase("the value-aware checks", \checkOfTest());
         addTestCase("a sandbox that cannot be resolved fails closed", \resolutionFailureTest());
         set_return_value(main());
@@ -432,13 +534,14 @@ string sub check_no_value() {
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
         foreach string f in (("keep", "host_new", "host_factory", "host_closure", "interrupt_me",
-                "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_deregister_exit_hook", "fail_resolutions",
+                "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_deregister_exit_hook", "fail_resolutions",
                 "kept_box")) {
             p.importFunction(f);
         }
         p.importClass("HostBox");
         p.importClass("HostFactory");
         p.importClass("HostSecret");
+        p.importClass("HostSerSecret");
         p.setSandboxManager(sm);
         p.parse(TenantSource, "tenant");
         return p;
@@ -624,6 +727,52 @@ string sub check_no_value() {
         assertNRegex("q7745-secret", p2.callFunction("format_kept"), "another tenant");
         remove kept;
         remove current_sm;
+    }
+
+    #! the method form of serialization judges a detached object that a sandbox owns by its owner: another tenant does
+    #! not get its non-public members, its owner and trusted host code do
+    ownerSerializeTest() {
+        current_sm = manager("trusted", NOTHING, NOTHING, True);
+        Program p = tenant(current_sm);
+        assertEq("\"kept\"", p.callFunction("keep_owned_ser_secret"));
+        assertRegex("q7745-ser-secret", p.callFunction("serialize_kept"), "the owner");
+        assertRegex("q7745-ser-secret", sprintf("%y", kept.serializeToData()), "trusted host code");
+        SandboxManager other = manager("trusted", NOTHING, NOTHING, True);
+        Program p2 = tenant(other);
+        # refused: the non-public state is not given to another tenant
+        assertEq("error: SERIALIZATION-ERROR", p2.callFunction("serialize_kept"), "another tenant");
+        remove kept;
+        remove current_sm;
+    }
+
+    #! the values that the members of objects hold, at every access level and nested, are checked as the value is
+    memberTest() {
+        check("member_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("private_member_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("nested_member_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7745-member"));
+        assertNothing(get_app_registry("q7745-private-member"));
+        assertNothing(get_app_registry("q7745-nested-member"));
+        # a cycle of objects without code passes
+        check("member_cycle", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        # a value too deep to be checked is refused (fails closed)
+        check("too_deep", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
+        assertNothing(get_app_registry("q7745-deep"));
+    }
+
+    #! code that a sandbox with an isolation domain governs is refused every process-wide registration and setting,
+    #! also one without a value; the module blacklist, a security control of the host, is refused to code that any
+    #! sandbox governs
+    domainRegistrationTest() {
+        current_sm = manager("trusted", NOTHING, "q7745-domain");
+        Program p = tenant(current_sm);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("thread_stack_size"), "setting");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("data_setting"), "value");
+        assertEq("error: SHARED-OBJECT-ERROR", p.callFunction("system_object"), "system object");
+        remove current_sm;
+        check("blacklist", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
+        # without a domain, a setting is still allowed
+        check("thread_stack_size", "\"set\"", "error: SANDBOX-REGISTRATION-ERROR");
     }
 
     checkOfTest() {

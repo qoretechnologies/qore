@@ -367,9 +367,12 @@ auto result = p.callFunction("main");
     filesystem and network policy|apply|apply
     |@ref sandbox_process_wide_registries "process-wide registrations" of callbacks and objects (\c \
     SandboxManager::checkProcessWideRegistrationOf()), and exit hooks|allowed for values that record no sandbox \
-    provenance and run no code of a sandboxed %Program (created in \c SandboxManager::callDetached())|refused
+    provenance and run no code of a sandboxed %Program, also in the members of objects (created in \c \
+    SandboxManager::callDetached()); refused under a sandbox with an isolation domain|refused
     |process-wide settings that store no code (\c SandboxManager::checkProcessWideRegistrationOf() with no value), \
-    and changes of the standard I/O objects (\c stdin, \c stdout and \c stderr)|allowed|refused
+    and changes of the standard I/O objects (\c stdin, \c stdout and \c stderr)|allowed (refused under a sandbox \
+    with an isolation domain)|refused
+    |the module blacklist (\c qore_add_module_to_blacklist()), a security control of the host|refused|refused
     |the registries that check with \c SandboxManager::checkProcessWideRegistration() or \c \
     isProcessWideRegistrationAllowed() (they do not name the values that they store)|refused|refused
     |\c SandboxManager::callDetached()|allowed (refused under a sandbox with an isolation domain)|refused
@@ -1357,7 +1360,7 @@ authenticate();
     The value is published as it is: the builder marks or freezes the objects that it shares, as for any shared
     object; the check of the value before it is published refuses objects and callable values that record the
     provenance of a sandbox or the restrictions of the code that created them, or that run the code of a sandboxed
-    %Program, in the value and in the lists and hashes that it holds, not in the members of objects (the rule of the
+    %Program, in the value and in the lists, hashes and members of objects that it holds (the rule of the
     process-wide registrations, see @ref sandbox_process_wide_registries).  The build of a process-shared object that
     code which a trusted (governed) sandbox governs created is detached from that sandbox, as in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()": the builder still runs governed by it,
