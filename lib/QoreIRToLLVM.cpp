@@ -6898,9 +6898,11 @@ void QoreIRToLLVM::emitTempReleaseSequence(llvm::Module& module, const std::vect
 void QoreIRToLLVM::emitCleanupSlotRelease(llvm::Value* alloca_ptr, llvm::FunctionCallee decref) {
     llvm::Value* val = builder->CreateLoad(i64_type, alloca_ptr);
     llvm::BasicBlock* next = nullptr;
-    if (builder->GetInsertPoint() == builder->GetInsertBlock()->end() && released_constructor_slots.count(alloca_ptr)) {
+    if (builder->GetInsertPoint() == builder->GetInsertBlock()->end() && (released_constructor_slots.count(alloca_ptr)
+            || fallback_given_cleanup_slots.count(alloca_ptr))) {
         // Paths that skipped the consuming truth test still own the object. Where the release
-        // dominates this cleanup, LLVM folds the empty-slot test and the call away (#6657).
+        // dominates this cleanup, LLVM folds the empty-slot test and the call away (#6657); so on the fast path of a
+        // call whose cold fallback the runtime makes, which empties the slots that it gives (qore#7850).
         auto* func = builder->GetInsertBlock()->getParent();
         auto* release = llvm::BasicBlock::Create(ctx, "constructor.release", func);
         next = llvm::BasicBlock::Create(ctx, "constructor.done", func);
@@ -9524,6 +9526,12 @@ void QoreIRToLLVM::releaseCleanupForValueId(uint32_t value_id,
 
     auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
             llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+    if (alloca_it->second && fallback_given_cleanup_slots.count(alloca_it->second)) {
+        // the fast path of the call emptied the slot: the release is tested inline (qore#7850)
+        emitCleanupSlotRelease(alloca_it->second, decref_fn);
+        invoke_alloca_map.erase(alloca_it);
+        return;
+    }
     if (alloca_it->second) {
         llvm::Value* old_val = builder->CreateLoad(i64_type,
                 alloca_it->second);
@@ -10709,6 +10717,7 @@ llvm::Value* QoreIRToLLVM::buildArgCleanupArray(const QoreIRInstruction* inst,
         return rv;
     }
     store_slots();
+    arg_cleanup_array_slots[cleanup_array] = std::move(slot_ptrs);
     return cleanup_array;
 }
 
@@ -15028,7 +15037,11 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             fallback_args.push_back(object_base);
         }
         fallback_args.push_back(args_array);
-        fallback_args.push_back(arg_cleanups);
+        // a call that cannot unwind is given slots of its own (see giveFallbackArgCleanupCopies()); a call that can
+        // is given the slots, as its landing pad releases what they hold
+        std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>> copied_slots;
+        fallback_args.push_back(fallback_consume_throwing_name ? arg_cleanups
+            : giveFallbackArgCleanupCopies(llvm_func, arg_cleanups, nargs, copied_slots));
         fallback_args.push_back(llvm::ConstantInt::get(i32_type, nargs));
         fallback_args.push_back(xsink_arg);
         if (fallback_consume_throwing_name) {
@@ -15038,6 +15051,7 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
                 module, llvm_func, inst);
         } else {
             fallback_result = builder->CreateCall(helper, fallback_args);
+            restoreFallbackArgCleanupCopies(copied_slots);
         }
     } else {
         auto ft = object_base
@@ -15085,6 +15099,51 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
     }
     (void)inst;
     return result;
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::giveFallbackArgCleanupCopies(llvm::Function* llvm_func, llvm::Value* arg_cleanups,
+        int nargs, std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>>& copied_slots) {
+    assert(copied_slots.empty());
+    // an array that buildArgCleanupArray() gives only when a read through a reference holds its value may be null,
+    // and is given as it is
+    auto slots_it = arg_cleanup_array_slots.find(arg_cleanups);
+    if (slots_it == arg_cleanup_array_slots.end()
+            || QORE_ENV_IS_SET("QORE_DISABLE_AOT_FALLBACK_PRIVATE_ARG_CLEANUPS")) {
+        return arg_cleanups;
+    }
+    const std::vector<llvm::Value*>& slots = slots_it->second;
+    assert(slots.size() == static_cast<size_t>(nargs));
+    llvm::IRBuilder<> ab(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+    llvm::Value* given_cleanups = ab.CreateAlloca(ptr_type, llvm::ConstantInt::get(i32_type, nargs),
+        "aot_fallback_arg_cleanups");
+    copied_slots.reserve(nargs);
+    for (int i = 0; i < nargs; ++i) {
+        if (i && !(i % 100)) {
+            (void)qore_check_cancel(nullptr, "AOT fallback call cleanup slot copy");
+        }
+        llvm::Value* given = slots[i];
+        if (!llvm::isa<llvm::ConstantPointerNull>(given)) {
+            llvm::AllocaInst* own = ab.CreateAlloca(i64_type, nullptr, "aot_fallback_arg_cleanup");
+            builder->CreateStore(builder->CreateLoad(i64_type, given), own);
+            copied_slots.emplace_back(given, own);
+            if (llvm::isa<llvm::AllocaInst>(given)) {
+                fallback_given_cleanup_slots.insert(given);
+            }
+            given = own;
+        }
+        builder->CreateStore(given, builder->CreateGEP(ptr_type, given_cleanups, llvm::ConstantInt::get(i32_type, i)));
+    }
+    return given_cleanups;
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::restoreFallbackArgCleanupCopies(
+        const std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>>& copied_slots) {
+    // what the runtime took over or left is what the slots hold after the call
+    for (const auto& [from, own] : copied_slots) {
+        builder->CreateStore(builder->CreateLoad(i64_type, own), from);
+    }
 }
 
 // documented in QoreIRToLLVM.h
@@ -15143,8 +15202,12 @@ llvm::Value* QoreIRToLLVM::emitAotDebuggerGuardedFastCall(llvm::Module& module, 
     if (has_arg_cleanups) {
         auto helper = module.getOrInsertFunction(fallback_consume_name, llvm::FunctionType::get(i64_type,
             {ptr_type, i32_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
+        // the runtime is given slots of its own (see giveFallbackArgCleanupCopies())
+        std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>> copied_slots;
+        llvm::Value* given_cleanups = giveFallbackArgCleanupCopies(llvm_func, arg_cleanups, nargs, copied_slots);
         debugger_result = builder->CreateCall(helper, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
-            args_array, arg_cleanups, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
+            args_array, given_cleanups, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
+        restoreFallbackArgCleanupCopies(copied_slots);
     } else {
         auto helper = module.getOrInsertFunction(fallback_name, llvm::FunctionType::get(i64_type,
             {ptr_type, i32_type, ptr_type, i32_type, ptr_type}, false));
@@ -18099,6 +18162,8 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     exit_temp_cleanup_slot.clear();
     persistent_cleanup_allocas.clear();
     released_constructor_slots.clear();
+    arg_cleanup_array_slots.clear();
+    fallback_given_cleanup_slots.clear();
     call_return_cleanup_allocas.clear();
     rarely_held_cleanup_allocas.clear();
     element_read_held_flag = nullptr;

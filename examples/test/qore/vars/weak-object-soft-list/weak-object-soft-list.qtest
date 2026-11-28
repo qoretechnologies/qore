@@ -188,6 +188,7 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         addTestCase("compiled program", \testCompiledProgram());
         addTestCase("no leak under valgrind", \testValgrind());
         addTestCase("compiled guard of deleted objects and freed containers", \testCompiledGuard());
+        addTestCase("compiled guard keeps the cleanup slots of its fast path", \testCompiledGuardCleanupSlots());
 
         set_return_value(main());
     }
@@ -255,6 +256,34 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         assertEq(0, (select guards, $1 =~ /'int_call'/).size(), "an int is not checked");
         # a warning of the module loader on stderr is not output
         assertEq("2 2 1 1 1", trim(ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
+            "QORE_JIT_TIMING=1").out));
+    }
+
+    #! the call that a compiled guard sends through the runtime (an argument that fails the check) is given cleanup
+    #! slots of its own, so that the argument's cleanup slot of the fast path is optimized away (qore#7850)
+    testCompiledGuardCleanupSlots() {
+        TmpDir tmp("qore-weak-object-soft-list-slots-");
+        string src = tmp.path + DirSep + "slots.q";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n%allow-weak-references\n"
+            "int sub size_of(list<int> l) { return l.size(); }\n"
+            "int sub weak_loop(int n) { list<int> l = (1, 2); list<int> w; w := l; int t = 0; "
+            "for (int i = 0; i < n; ++i) { t += size_of(w); } return t; }\n"
+            "printf(\"%d\\n\", weak_loop(3));\n");
+        f.close();
+        string exe = tmp.path + DirSep + "slots";
+        string out = backquote(sprintf("%s QORE_DUMP_IR_AFTER_OPT=1 %s -O3 -o %s %s 2>&1", getEnv(), qcc_bin, exe,
+            src));
+        assertTrue(is_file(exe), out);
+        *list<*string> fn = (out =~ x/(define [^\n]*@weak_loop[^\n]*\n(?:[^\n]*\n)*?\}\n)/);
+        assertTrue(exists fn[0], "the optimized function is dumped: " + out);
+        string body = fn[0] ?? "";
+        # the call through the runtime is given the copies of the slots, not the slots of the fast path
+        assertRegex("call i64 @qore_rt_call_direct_aot_consume_args\\([^\\n]*%aot_fallback_arg_cleanups", body,
+            "the call through the runtime is given the copies of the cleanup slots");
+        assertFalse(body =~ /%cleanup[0-9]* = alloca/, "the cleanup slot of the argument is optimized away: " + body);
+        assertEq("6", trim(ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
             "QORE_JIT_TIMING=1").out));
     }
 
