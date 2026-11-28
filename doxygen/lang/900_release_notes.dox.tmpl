@@ -3104,6 +3104,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - bulk reads of @ref mewsrestdataproviderintro "MewsRestDataProvider" tables give a value for each record in
+      every column when records lack fields, and end after a full last page instead of requesting it again
+      (<a href="https://github.com/qoretechnologies/qore/issues/7934">issue 7934</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
