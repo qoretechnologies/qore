@@ -5302,10 +5302,15 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
 */
 class QoreModuleMaskAddedClearHelper {
 public:
-    DLLLOCAL QoreModuleMaskAddedClearHelper(QoreProgram* pgm) : pgm(pgm) {
+    DLLLOCAL QoreModuleMaskAddedClearHelper(QoreProgram* pgm) : pgm(pgm),
+            old_parse_pgm(qore_program_private::module_source_parse_pgm) {
+        // the module's source is parsed in its Program with the restrictions of its loader and the masks, not with
+        // those of the code on the call stack (see qore_program_private::checkCallerParseRestrictions())
+        qore_program_private::module_source_parse_pgm = pgm;
     }
 
     DLLLOCAL ~QoreModuleMaskAddedClearHelper() {
+        qore_program_private::module_source_parse_pgm = old_parse_pgm;
         qore_program_private::setModuleMaskAddedParseOptions(*pgm, QoreParseOptions());
     }
 
@@ -5314,6 +5319,7 @@ public:
 
 private:
     QoreProgram* pgm;
+    const QoreProgram* old_parse_pgm;
 };
 
 QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,

@@ -2741,6 +2741,23 @@ public:
     //! used yet, or nullptr
     DLLLOCAL static thread_local const CallerCreationRestrictions* precomputed_cr;
 
+    //! the Program whose module source the module loader parses on the thread, or nullptr (see
+    //! checkCallerParseRestrictions())
+    DLLLOCAL static thread_local const QoreProgram* module_source_parse_pgm;
+
+    //! refuses a parse of code in the Program for calling code with restrictions that the Program does not have
+    /** Code parsed in a Program while restricted code is on the call stack (by module or host code that parses code
+        or templates for it in a Program that exists already, or an Expression of the Program) would have the
+        Program's options: the parse is refused with \c PROGRAM-ERROR if the calling code has functional-domain
+        restrictions (qore_caller_program_creation_restrictions(), the walk of the creation of a Program, with its
+        exemptions) that the Program's own options lack, and if the calling code cannot be resolved (qore#7860).  The
+        Program's options are not changed.  Not for the module loader's parse of the source of a module in the
+        module's Program, which has the restrictions of its loader with the module parse option masks applied.
+
+        @return 0 if the parse may go on, -1 if it is refused (an exception is raised in \a xsink)
+    */
+    DLLLOCAL int checkCallerParseRestrictions(ExceptionSink* xsink) const;
+
     DLLLOCAL qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
             QoreProgram* p_pgm = nullptr, const QoreParseOptions* p_parse_options = nullptr,
             ExceptionSink* xsink = nullptr)
@@ -4482,6 +4499,10 @@ public:
         }
         //printd(5, "qore_program_private::parsePending() wm=0x%x UV=0x%x on: %d\n", wm, QP_WARN_UNREFERENCED_VARIABLE, wm & QP_WARN_UNREFERENCED_VARIABLE);
 
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860)
+        if (checkCallerParseRestrictions(xsink)) {
+            return -1;
+        }
         // before the parse switches to the Program: the caller stays the caller of the code that runs for it
         QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
         if (*xsink) {
@@ -4632,6 +4653,11 @@ public:
         // the number of exceptions not shown, reported when the parse lock has been released
         int skipped = 0;
 
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860);
+        // checked once for a nested parse
+        if (!outer_pcs && checkCallerParseRestrictions(xsink)) {
+            return;
+        }
         // before the parse switches to the Program: the caller stays the caller of the code that runs for it
         QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
         if (*xsink) {
@@ -4745,6 +4771,10 @@ public:
         }
         assert(xsink);
 
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860)
+        if (checkCallerParseRestrictions(xsink)) {
+            return;
+        }
         // before the parse switches to the Program: the caller stays the caller of the code that runs for it
         QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
         if (*xsink) {
@@ -4861,6 +4891,10 @@ public:
         assert(code && code[0]);
         assert(xsink);
 
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860)
+        if (checkCallerParseRestrictions(xsink)) {
+            return -1;
+        }
         ProgramRuntimeParseCommitContextHelper pch(xsink, pgm);
         if (*xsink) {
             return -1;
@@ -4918,6 +4952,10 @@ public:
         assert(!code.empty());
         assert(xsink);
 
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860)
+        if (checkCallerParseRestrictions(xsink)) {
+            return nullptr;
+        }
         // before the parse switches to the Program: the caller stays the caller of the code that runs for it
         QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
         if (*xsink) {

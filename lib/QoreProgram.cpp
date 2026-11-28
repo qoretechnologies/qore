@@ -1132,6 +1132,29 @@ qore_program_private::CallerCreationRestrictions qore_program_private::getCaller
 
 thread_local const qore_program_private::CallerCreationRestrictions* qore_program_private::precomputed_cr = nullptr;
 
+thread_local const QoreProgram* qore_program_private::module_source_parse_pgm = nullptr;
+
+int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) const {
+    // the module loader parses the source of a module in its Program
+    if (module_source_parse_pgm == pgm) {
+        return 0;
+    }
+    QoreParseOptions restrictions;
+    bool lock;
+    if (qore_caller_program_creation_restrictions(restrictions, lock)) {
+        xsink->raiseException("PROGRAM-ERROR", "the restrictions of the calling code could not be resolved, so no code "
+            "can be parsed in the Program for it");
+        return -1;
+    }
+    // the restrictions of the calling code that the Program's own options lack
+    if (restrictions & ~pwo.parse_options.loadShared()) {
+        xsink->raiseException("PROGRAM-ERROR", "the calling code has functional-domain restrictions that the Program "
+            "does not have, so no code can be parsed in the Program for it");
+        return -1;
+    }
+    return 0;
+}
+
 qore_program_private::CallerCreationRestrictions qore_program_private::takeCallerCreationRestrictions() {
     // the Program of a module has the restrictions of its loader with the module parse option masks applied
     if (q_module_program_creation) {

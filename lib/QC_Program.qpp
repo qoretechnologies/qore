@@ -1715,6 +1715,15 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     as the code that created the capability, and the Program of a module has the restrictions of the %Program that
     loads it first (see @ref module_parse_option_masks).  If the restrictions of the calling code cannot be resolved,
     no Program is created.  The new Program also keeps the sandbox of the calling code (see @ref sandbox_provenance).
+    @par
+    For the same reason, no code is parsed in a Program that exists already (with Program::parse(),
+    Program::parsePending() or an @ref Qore::Expression "Expression" of the Program, for example) while code with a
+    functional-domain restriction that the Program's own options lack is on the call stack, by the same rule and with
+    the same exceptions: the parse raises \c PROGRAM-ERROR, also if the restrictions of the calling code cannot be
+    resolved, and the Program's options are not changed, so that other callers use it as before.  Code parsed in a
+    Program has its options at run time, also for its dynamic calls, so no code that restricted code had parsed runs
+    with fewer restrictions than that code.  The module loader parses the source of a module in the module's Program
+    with the restrictions of its loader and the module parse option masks (see @ref module_parse_option_masks).
  */
 qclass Program [arg=QoreProgram* p];
 
@@ -1949,6 +1958,8 @@ while (wh) {
 
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has
     running threads
+    @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
+    stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
 
     @note A complete parse action (Program::parse() or Program::parseCommit()) can only be performed once; subsequent
     attempts to parse code into the same %Program object will fail with an exception.  If parsing fails due to a parse
@@ -2013,6 +2024,8 @@ pgm.parseCommit();
     - Qore::parse()
 
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has running threads
+    @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
+    stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
 
     @note A complete parse action (Program::parse() or Program::parseCommit()) can only be performed once; subsequent attempts to parse
     code into the same %Program object will fail with an exception.  If parsing fails due to a parse exception, the Program
