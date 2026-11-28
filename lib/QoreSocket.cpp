@@ -2018,7 +2018,8 @@ private:
     DLLLOCAL QoreHashNode* getPollInfo(ExceptionSink* xsink) const {
         ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
         info->setKeyValue("events", events, xsink);
-        info->setKeyValue("socket", sock_obj->objectRefSelf(), xsink);
+        // a socket deleted while it is polled is kept as it is: it is closed for the poll (qore#7779)
+        qore_hash_private::setKeyValueAsStored(**info, "socket", sock_obj->objectRefSelf(), xsink);
         if (*xsink) {
             return nullptr;
         }
@@ -11989,6 +11990,13 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
             cancel_owner();
             return -1;
         }
+        // a socket deleted after its element was read (by the code of another element's object, or by another
+        // thread) is closed for the poll: it is reported with SOCK_POLLERR, as a socket deleted while it is polled, and
+        // is not submitted (qore#7779); one that is being deleted is closed too, as entry_closed() takes it
+        if (!poll_obj->isCurrent()) [[unlikely]] {
+            result_events[entry.index] |= SOCK_POLLERR;
+            return 0;
+        }
 
         ReferenceHolder<SocketPollOperationBase> poller(
             new QoreSocketPollListReadinessPollOperation(poll_obj, event, armed), xsink);
@@ -12015,7 +12023,9 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
         uint64_t target = target_seq++;
         QoreStringMaker key("Socket::poll:%" PRIu64 ":%zu:%" PRIu64 ":%d", seq, entry.index, target, event);
         ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-        info->setKeyValue("sock", poll_obj->objectRefSelf(), xsink);
+        // a socket deleted before its operation is submitted is kept as it is: the operation sees it closed, and the
+        // poll reports it with SOCK_POLLERR (qore#7779)
+        qore_hash_private::setKeyValueAsStored(**info, "sock", poll_obj->objectRefSelf(), xsink);
         info->setKeyValue("spop", (*op_obj)->objectRefSelf(), xsink);
         info->setKeyValue("owner", new QoreStringNode(owner.c_str()), xsink);
         info->setKeyValue("key", new QoreStringNode(key.c_str()), xsink);
@@ -12031,6 +12041,13 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
         ReferenceHolder<QoreObject> submit_rv(ctrl->submit(*ctl_obj, info.release(), false, xsink, &thread_idx),
             xsink);
         if (*xsink) {
+            // a socket deleted by another thread while its operation was submitted, which then cannot read it, is
+            // closed for the poll, as above (qore#7779)
+            if (!poll_obj->isCurrent()) {
+                xsink->clear();
+                result_events[entry.index] |= SOCK_POLLERR;
+                return 0;
+            }
             cancel_owner();
             return -1;
         }
@@ -12289,8 +12306,9 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
             const QoreHashNode* orig = poll_list->retrieveEntry(idx).get<const QoreHashNode>();
             QoreValue sock = orig->getKeyValue("socket");
             // a socket deleted while it is polled has no entry in the result: a deleted object is no value for the
-            // type of the entry's socket member, which would refuse it (qore#7760)
-            if (QoreTypeInfo::isDeadValue(sock)) [[unlikely]] {
+            // type of the entry's socket member, which would refuse it (qore#7779); one that another thread is
+            // deleting has none either, as it is closed for the poll (entry_closed())
+            if (sock.getType() == NT_OBJECT && !sock.get<const QoreObject>()->isCurrent()) [[unlikely]] {
                 continue;
             }
             ReferenceHolder<QoreHashNode> entry(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);

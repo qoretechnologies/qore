@@ -1416,6 +1416,17 @@ public:
     DLLLOCAL __attribute__((noinline)) HashMember* createMemberKnownAbsentFor(const char* key, QoreValue value,
         ExceptionSink* xsink);
 
+    //! assigns \a value to the member \a key of \a hash as it is stored where a runtime API took it from: a value
+    //! that the member's type takes as no value (a deleted object: see QoreTypeInfo::isDeadValue()) is stored as it
+    //! is, without the member's type check, any other value is assigned as QoreHashNode::setKeyValue() assigns it
+    /** for the objects that an operation was submitted with or that a queue held before they were deleted
+        (qore#7779); the reference to \a value is taken over
+
+        @return 0 if the value was stored, -1 if an exception was raised
+    */
+    DLLLOCAL static int setKeyValueAsStored(QoreHashNode& hash, const char* key, QoreValue value,
+        ExceptionSink* xsink);
+
     //! releases a value whose member could not be created (qore#7763)
     DLLLOCAL static void discardUnstoredValue(QoreValue value, ExceptionSink* xsink) __attribute__((noinline, cold));
 

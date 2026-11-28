@@ -109,7 +109,13 @@
     list or hash to a list or hash type makes a new one (see @ref weak_assignment_operator), and a cast of a deleted
     object to an object type gives the deleted object (which a variable of a type then takes as above).
     @ref auto_type "auto" and @ref any_type "any" keep these values as they are, and so does a variable that held an
-    object or a container before it was deleted or freed.
+    object or a container before it was deleted or freed.  A runtime API keeps an object that it took before the
+    object was deleted: @ref Qore::Thread::Queue::tryGet() "Queue::tryGet()" and
+    @ref Qore::Thread::Queue::tryPop() "Queue::tryPop()" give the object as the queue held it, and the result and the
+    state events of an @ref Qore::AsyncIoController "AsyncIoController" operation keep the operation and the socket
+    that it was submitted with (ex: an operation canceled by its deletion); a poll operation and
+    @ref Qore::Socket::poll() "Socket::poll()" take a deleted socket as a closed one, and a socket deleted while it is
+    polled has no element in the result of @ref Qore::Socket::poll() "Socket::poll()".
 
     <hr>
     @section int_type int

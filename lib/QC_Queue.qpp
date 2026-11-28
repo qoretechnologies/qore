@@ -333,7 +333,8 @@ if (exists result) {
     (returns \c {"value": NOTHING}).
 
     @return a hash with a \c "value" key containing the first entry on the queue, or @ref nothing if the queue
-    is empty
+    is empty; an object that was deleted after it was queued is given as the queue held it (see
+    @ref type_deleted_values)
 
     @throw QUEUE-ERROR The queue was deleted while at least one thread was blocked on it
     @throw &lt;configured-error&gt; if Queue::setError() has been called, the configured error is thrown
@@ -358,8 +359,8 @@ if (exists result) {
     if (*xsink) {
         return QoreValue();
     }
-    h->setKeyValue("value", rv, xsink);
-    if (*xsink) {
+    // the value as the queue held it: an object deleted after it was queued is kept (qore#7779)
+    if (qore_hash_private::setKeyValueAsStored(**h, "value", rv, xsink)) {
         return QoreValue();
     }
     return h.release();
@@ -381,7 +382,8 @@ if (exists result) {
     (returns \c {"value": NOTHING}).
 
     @return a hash with a \c "value" key containing the last entry on the queue, or @ref nothing if the queue
-    is empty
+    is empty; an object that was deleted after it was queued is given as the queue held it (see
+    @ref type_deleted_values)
 
     @throw QUEUE-ERROR The queue was deleted while at least one thread was blocked on it
     @throw &lt;configured-error&gt; if Queue::setError() has been called, the configured error is thrown
@@ -406,8 +408,8 @@ if (exists result) {
     if (*xsink) {
         return QoreValue();
     }
-    h->setKeyValue("value", rv, xsink);
-    if (*xsink) {
+    // the value as the queue held it: an object deleted after it was queued is kept (qore#7779)
+    if (qore_hash_private::setKeyValueAsStored(**h, "value", rv, xsink)) {
         return QoreValue();
     }
     return h.release();
