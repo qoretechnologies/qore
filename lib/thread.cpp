@@ -8245,6 +8245,15 @@ bool qore_sandbox_context_is_restricted(const QoreSandboxContext* ctx) {
     return !any && (ctx->origin_sandboxed || ctx->capturer_sandboxed);
 }
 
+//! Returns true if \a caller, the frame below a builtin call's own frame, is the frame of the Qore code that made the
+//! call: the frame of user code, or none (the first call of a thread)
+/** Another frame (the frame of another builtin, such as call_function() or Program::callFunction(), which can have
+    changed the Program context of the call) is not the code that made the call
+*/
+static bool qore_frame_called_by_code(const QoreStackLocation* caller) {
+    return !caller || caller->getCallType() == CT_USER;
+}
+
 const char* thread_capability_call_refusal(const char* call_name) {
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -8258,8 +8267,7 @@ const char* thread_capability_call_refusal(const char* call_name) {
     }
     // the code that made the call: Qore code, not another builtin (call_static_method(), call_function(), a call
     // reference to a builtin), whose caller is not the code that runs in the frame below
-    const QoreStackLocation* caller = own->getNext();
-    if (caller && caller->getCallType() != CT_USER) {
+    if (!qore_frame_called_by_code(own->getNext())) {
         return "it is not called directly by Qore code";
     }
     // the Program of the calling code and the Program running on the thread, restricted by a manager that refuses
@@ -8351,8 +8359,19 @@ QoreProgram* qore_get_builtin_call_site_program() {
         return const_cast<QoreProgram*>(code_pgm);
     }
     // the Program of the code that made the call, which the frame records (a function, closure or method body runs with
-    // its own Program as the Program context of the calls that it makes, qore#7394)
-    return own->getProgram();
+    // its own Program as the Program context of the calls that it makes, qore#7394), if the builtin was called by
+    // Qore code, directly or through builtins that that code called (call_function() with a name), which record the
+    // same Program: a builtin that changed the Program context of the calls that it makes (Program::callFunction() of
+    // another Program) records that Program in the frames below it, which is not the code that made the call, and fails
+    // closed (qore#7028)
+    QoreProgram* pgm = own->getProgram();
+    const QoreStackLocation* caller = own->getNext();
+    for (; caller && caller->getCallType() == CT_BUILTIN; caller = caller->getNext()) {
+        if (caller->getProgram() != pgm) {
+            return nullptr;
+        }
+    }
+    return qore_frame_called_by_code(caller) ? pgm : nullptr;
 }
 
 bool qore_caller_of_builtin_caller_is_library_code() {

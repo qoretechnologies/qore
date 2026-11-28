@@ -1329,18 +1329,35 @@ DLLEXPORT QoreProgram* qore_get_caller_program();
 
     A callback, closure or call reference reports the Program of the code that runs in it, not the Program of the
     code that called it: a closure that a Program created runs that Program's code, wherever it is called and whoever
-    calls it, so the builtins that it calls report the closure's Program.
+    calls it, so the builtins that it calls report the closure's Program.  This holds for a call reference to a
+    builtin too: the builtin's call is made by the code that created the reference, so a Program that gives others a
+    call reference to a builtin gives them its own identity for the checks of the builtin's module.
 
     Unlike qore_get_caller_program(), library code is not resolved to the code that it serves: a builtin that the
     code of a module calls reports the module's Program.
 
+    The call site is that of the builtin call that runs, which is not always code that acts for the module: the call
+    of a builtin destructor is made by the code that released the last reference to the object, whoever that is, so
+    a destructor must not decide what may be done with the call site.
+
+    The result is meaningful only in the C++ code of the builtin function or method that the library called (the body
+    of its variant), before that code pushes a stack location of its own (QoreExternalRuntimeStackLocationHelper) or
+    calls %Qore code.  Other C++ code of a module that runs while a builtin runs gets the call site of that outer
+    builtin, which is not its caller: the C++ code of a call reference of the module that a builtin such as
+    call_function() or sort() runs, or of a hook that the library calls for an object's private data.
+
     The function fails closed: it returns nullptr where the calling code cannot be identified, which the caller must
     treat as unknown code, and so as restricted code (it refuses what it would refuse a sandboxed caller):
     - on a thread that is not a %Qore thread (without %Qore thread data)
-    - when the innermost frame of the thread's call stack is not the frame of the builtin call: it must be called by
-      the builtin's own code before the builtin pushes a stack location of its own
-      (QoreExternalRuntimeStackLocationHelper) or calls %Qore code
+    - when the innermost frame of the thread's call stack is not the frame of a builtin call
+    - when the builtin was not called by %Qore code, directly or through builtins that that code called that make
+      their calls in the same Program (call_function() with a name, for example): a builtin that makes its calls in
+      another Program (Program::callFunction() of a builtin) is not the code that the call is made for, and the
+      Program that it makes the call in is not the calling code's
     - when the frame records no Program
+
+    A builtin call with no frame below it (the first call of a thread, such as the builtin call of a \c background
+    expression) reports the Program of its frame.
 
     @return the Program of the code that made the innermost builtin call, which is not referenced and is valid during
     the call only, or nullptr if that code cannot be identified; a caller that keeps it longer takes a reference of its

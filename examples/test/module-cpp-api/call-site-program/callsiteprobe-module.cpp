@@ -5,7 +5,8 @@
     with QoreBuiltinClass(QoreProgram*, ...), which keeps that Program as its source Program, as language bridge
     modules do, and returns an object of it.  The object's method \c report() and its static method \c sreport(), and
     the module function <tt>CallSiteProbe::report()</tt>, return what libqore tells a builtin about the code that
-    called it; <tt>CallSiteProbe::creatorSandbox()</tt> returns what qore_program_get_creator_sandbox() tells of a
+    called it, as does the constructor of the module's class <tt>CallSiteProbe::CtorProbe</tt> (<tt>seen()</tt>);
+    <tt>CallSiteProbe::creatorSandbox()</tt> returns what qore_program_get_creator_sandbox() tells of a
     Program.  This module is built into the build tree and never installed.
 
     Qore Programming Language
@@ -168,6 +169,47 @@ QoreValue f_creator_sandbox(const void* ptr, const QoreListNode* args, RuntimeCo
 #endif
 }
 
+//! the private data of a CtorProbe object: what its constructor reported
+class CtorProbeData : public AbstractPrivateData {
+public:
+    CtorProbeData(QoreHashNode* seen) : seen(seen) {
+    }
+
+    //! returns a new reference to what the constructor reported
+    QoreHashNode* getSeen() const {
+        return seen->hashRefSelf();
+    }
+
+    virtual void deref(ExceptionSink* xsink) override {
+        if (ROdereference()) {
+            seen->deref(xsink);
+            delete this;
+        }
+    }
+
+private:
+    QoreHashNode* seen;
+};
+
+//! the class of the module's namespace whose constructor reports its call site
+QoreClass* QC_CTORPROBE = nullptr;
+
+//! CtorProbe::constructor(): records what the constructor's call reports
+void ctorprobe_constructor(const QoreMethod& method, const void* ptr, QoreObject* self, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> seen(report(xsink), xsink);
+    if (*xsink) {
+        return;
+    }
+    self->setPrivate(QC_CTORPROBE->getID(), new CtorProbeData(seen.release()));
+}
+
+//! CtorProbe::seen(): returns what the constructor's call reported
+QoreValue ctorprobe_seen(const QoreMethod& method, const void* ptr, QoreObject* self, AbstractPrivateData* private_data,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<CtorProbeData*>(private_data)->getSeen();
+}
+
 //! returns an object of a builtin class created for the calling Program
 QoreValue f_make(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     // the class keeps the calling Program as its source Program; the object holds the class
@@ -188,6 +230,11 @@ void callsiteprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
         bigIntTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "creatorSandbox", f_creator_sandbox, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo,
         2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", boolTypeInfo, QORE_PARAM_NO_ARG, "no_policy");
+    // QoreClass has a protected destructor; the namespace takes ownership
+    QC_CTORPROBE = new QoreClass("CtorProbe", "CallSiteProbe::CtorProbe");
+    QC_CTORPROBE->addConstructor(nullptr, ctorprobe_constructor);
+    QC_CTORPROBE->addMethod(nullptr, "seen", ctorprobe_seen, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    ProbeNs.addSystemClass(QC_CTORPROBE);
 }
 
 void callsiteprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

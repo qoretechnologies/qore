@@ -1779,10 +1779,16 @@ authenticate();
       another %Program, as a call of a method of a class or an object that another %Program owns does
     - a closure, call reference or callback reports the %Program of the code that runs in it, whoever calls it: a
       closure that a sandboxed %Program created and that the host calls is the sandboxed %Program's code
+    - a call reference to a builtin is the code of the %Program that created it, which gives its identity to the code
+      that it hands the reference to
     - library code is not resolved to the code that it serves: a builtin that a module's code calls reports the
       module's %Program
-    - it is \c nullptr where the calling code cannot be identified (no %Qore thread, or the innermost frame of the call
-      stack is not the builtin's own), which the module must treat as sandboxed code
+    - it is \c nullptr where the calling code cannot be identified (no %Qore thread, the innermost frame of the call
+      stack is not a builtin's, or the builtin was called by another builtin that makes its calls in another %Program,
+      such as @ref Qore::Program::callFunction() "Program::callFunction()"), which the module must treat as sandboxed
+      code
+    - it is meaningful only in the C++ code of the builtin that the library called, and not in a builtin destructor,
+      whose caller is the code that released the object's last reference
 
     The sandbox that a %Program keeps of the code that created it or added code to it, which governs the %Program's
     code together with its own sandbox manager, is returned by <tt>qore_program_get_creator_sandbox()</tt> (feature

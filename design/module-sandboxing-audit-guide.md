@@ -418,14 +418,26 @@ calls it.
   (qore#7394), so the frame of a builtin call that it makes records its Program.
 - Library code is not resolved to the code that it serves (unlike `qore_get_caller_program()`): a builtin that a
   module's code calls reports the module's Program, which the module resolves itself if it must.
-- `nullptr` (no Qore thread, the innermost frame is not the builtin's, or the frame records no Program) is unknown
-  code: refuse what a sandboxed caller would be refused.
+- A call reference to a builtin is the code of the Program that created it: a Program that hands out such a
+  reference hands out its own identity for the module's checks.
+- The builtin must have been called by Qore code, directly or through builtins that make their calls in the same
+  Program (`call_function()` with a name): a builtin that makes its calls in another Program
+  (`Program::callFunction()` of a builtin) is not the code that the call is made for, and gives `nullptr`.  A builtin
+  call with no frame below it (the first call of a thread) reports its frame's Program.
+- `nullptr` (no Qore thread, the innermost frame is not a builtin's, the builtin was not called by Qore code as
+  above, or the frame records no Program) is unknown code: refuse what a sandboxed caller would be refused.
+- The answer is meaningful only in the C++ body of the builtin variant that the library called: other module C++ code
+  that runs inside a builtin (a module call reference that `call_function()` or `sort()` runs, a private-data hook)
+  gets that outer builtin's call site.  A builtin destructor's call site is whatever code released the last
+  reference, so a destructor must not decide by it.
 - The Program is not referenced: it is valid during the call; a module that keeps it takes a reference of its own
   during the call.
 
-The same frame reading backs the library's own checks (`qore_builtin_caller_program()`,
-`qore_builtin_caller_is_restricted()`, `qore_caller_of_builtin_caller_is_library_code()` in `lib/thread.cpp`), which
-share `qore_innermost_builtin_frame()`.
+The same frame reading backs the library's own checks, which share `qore_innermost_builtin_frame()` in
+`lib/thread.cpp`: `qore_builtin_caller_program()`, `qore_builtin_caller_is_sandboxed()`,
+`qore_builtin_caller_is_restricted()`, `qore_caller_of_builtin_caller_is_library_code()` and
+`qore_innermost_frame_is_builtin()`; `thread_capability_call_refusal()` and the call-site API share the test that the
+frame below a builtin's is the calling code's (`qore_frame_called_by_code()`).
 
 A Program also keeps the sandbox of the code that created it or added code to it, which governs its code together
 with its own manager; `QoreSandboxManagerHelper(QoreProgram*)` returns only its own manager, and
