@@ -220,7 +220,8 @@ public namespace EdifactUtil {
                         }
                         out += serializeCacheValue(val[i]);
                     }
-                    return out + ")";
+                    # Util::parse_to_qore_value() reads "(x)" as x and "(x,)" as a list with one element
+                    return out + (val.size() == 1 ? ",)" : ")");
                 case NT_HASH:
                     if (!val.size()) {
                         return "{}";
@@ -240,11 +241,25 @@ public namespace EdifactUtil {
         }
 
         #! Loads a cached schema for a release if available
+        /** @param release the release
+            @param opts options:
+                - cache_error: how to handle a cache file that cannot be read or whose contents are not a valid
+                  schema: \c "ignore" (return \c NOTHING), \c "warn" (the default: return \c NOTHING with a warning)
+                  or \c "error" (raise \c EDIFACT-CACHE-ERROR)
+                - cache_warnings: a reference to a list that receives the warnings; otherwise they are written to
+                  \c stderr if terminal I/O is allowed
+
+            @return the cached schema, or \c NOTHING if the release has no cache file or the cache cannot be used
+            (see \c cache_error)
+
+            @throw EDIFACT-CACHE-ERROR invalid option; the cache cannot be used and \c cache_error is \c "error"
+
+            Other errors are raised as they are
+        */
         *EdifactSchema loadSchema(string release, *hash opts = NOTHING) {
             string schema_path = getSchemaPath(release);
-            try {
-                hstat(schema_path);
-            } catch (hash ex) {
+            # hstat() returns NOTHING for a path that does not exist
+            if (!hstat(schema_path)) {
                 return NOTHING;
             }
             string cache_error = opts ? (opts.cache_error ?? "warn") : "warn";
@@ -259,10 +274,12 @@ public namespace EdifactUtil {
                 string contents = FileLocationHandler::getTextFileFromLocation(schema_path);
                 hash data = cast<hash>(decodeCacheValue(Util::parse_to_qore_value(contents)));
                 return new EdifactSchema(data);
-            } catch (hash ex) {
+            } catch (hash<ExceptionInfo> ex) {
+                # a cache file that cannot be opened or read, or whose contents are not a valid schema
                 if (ex.err == "LOCATION-ERROR" || ex.err == "FILE-ERROR"
+                    || ex.err == "FILE-OPEN2-ERROR" || ex.err == "FILE-READ-ERROR"
                     || ex.err == "PARSE-ERROR" || ex.err == "PARSE-EXCEPTION"
-                    || ex.err == "RUNTIME-TYPE-ERROR"
+                    || ex.err == "RUNTIME-TYPE-ERROR" || ex.err == "RUNTIME-OVERLOAD-ERROR"
                     || ex.err == "SERIALIZATION-ERROR" || ex.err == "RUNTIME-CAST-ERROR") {
                     if (cache_error == "error") {
                         throw "EDIFACT-CACHE-ERROR",
@@ -279,7 +296,7 @@ public namespace EdifactUtil {
                     }
                     return NOTHING;
                 }
-                throw ex;
+                rethrow;
             }
         }
 
