@@ -5994,7 +5994,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 return;
             } else {
                 hi = handlers.findHandler(hdr, \score, False, \root_path);
-                if (score < 3) {
+                # the dynamic handlers are searched only if there are any: a server without them does not take their
+                # lock and pass the references of the call for each request (qore#5759); a dynamic handler that is
+                # set while this request runs serves the requests that read it as set
+                if (score < 3 && dhandlers.handlers) {
                     *HandlerInfo dhi = dhandlers.findHandler(hdr, \score, \dhh, \root_path);
                     if (dhi)
                         hi = dhi;
