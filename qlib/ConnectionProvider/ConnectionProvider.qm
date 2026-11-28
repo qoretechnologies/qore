@@ -161,10 +161,11 @@ public bool sub get_mod_caller_scoped() {
     connection's URL, options and credentials, as it can use its clients (see @ref sandbox_lent_connections and
     @ref sandbox_lent_ownership).  Code that may not receive the host's secrets therefore gets connection objects from
     the functions above only from modules that resolve names for it, and other connection objects only when trusted code
-    lends or grants them; other restricted code can look up the host's connections itself.  A host that wants restricted
-    code to use a connection without its credentials lends it a data provider or a client created from the connection
-    instead: a data provider does not give restricted code the connection object that it was created from, nor
-    credentials that it keeps itself (see @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
+    lends or grants them or when it creates them itself; other restricted code can look up the host's connections
+    itself.  A host that wants restricted code to use a connection without its credentials lends it a data provider or a
+    client created from the connection instead: a data provider does not give restricted code the connection object that
+    it was created from, nor credentials that it keeps itself (see
+    @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
     "AbstractConnection::checkCallerMayReceiveConnection()"), while a client, also the client that a data provider uses
     and returns, keeps its credentials from restricted code only where its class documents it: a client whose class
     returns them to the code that holds the object (as the URL methods of @ref Qore::HTTPClient "HTTPClient" do) lends

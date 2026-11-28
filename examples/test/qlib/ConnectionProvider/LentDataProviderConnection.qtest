@@ -14,6 +14,8 @@
 %requires GoogleCloudStorageDataProvider
 %requires ConnectDataProvider
 %requires QoreRagUtils
+%requires WebSocketClient
+%requires ServerSentEventClient
 
 %exec-class LentDataProviderConnectionTest
 
@@ -145,6 +147,7 @@ string sub str(object obj, string method) {
         addTestCase("restricted code is refused a lent data provider's connection and credentials", \borrowerTest());
         addTestCase("restricted code that was lent a connection reads it", \lentConnectionTest());
         addTestCase("a data provider's name shows no password", \nameTest());
+        addTestCase("a data provider's connection information shows no password", \connectionInfoTest());
         addTestCase("every data provider that returns its connection checks the caller", \sourceTest());
         set_return_value(main());
     }
@@ -214,6 +217,22 @@ string sub str(object obj, string method) {
                     sprintf("%s %s", mode, borrower));
             }
         }
+    }
+
+    connectionInfoTest() {
+        WebSocketClient::WebSocketClientDelayedDataProvider ws({
+            "url": "ws://user:ws-pw@localhost:1/path",
+            "data": "none",
+        });
+        string url = ws.getConnectionInfo().url;
+        assertEq(-1, url.find("ws-pw"));
+        assertEq("ws://user:***@localhost:1/path", url);
+
+        ServerSentEventClient::ServerSentEventClientDataProvider sse(
+            new ServerSentEventClient::ServerSentEventClientIo({"url": "http://user:sse-pw@localhost:1/events"}));
+        url = sse.getConnectionInfo().url;
+        assertEq(-1, url.find("sse-pw"));
+        assertEq("http://localhost:1/events", url);
     }
 
     sourceTest() {
