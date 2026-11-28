@@ -115,7 +115,7 @@ public class WatchCheckpointCommit {
     ordered provider, @ref DataProvider::AbstractOrderedWatchDataProvider::advanceWatchCursor() "advanceWatchCursor(hash<WatchItemInfo>, WatchCheckpointCommit)") and calls
     @ref DataProvider::WatchCheckpointCommit::commit() "WatchCheckpointCommit::commit()".  Code that the provider does
     not give the object to (its logger, its observers, any other holder of the provider) cannot store its checkpoint,
-    and a watch provider cannot be copied, as a copy would store its checkpoints with the original's saver.
+    and a copy of a provider does not keep the original's saver (see copy()).
 
     @anchor watch_removal_semantics
     @par Removal follows the delivery call, not the consumer's work
@@ -165,10 +165,6 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
 
         #! True if the subclass commits per item (AbstractOrderedWatchDataProvider), not per poll
         bool item_commits = False;
-
-        #! True in a copy of a provider, which copy() refuses: its members are the original's, so that the
-        #! destructor of the copy must not stop the original's polling (qore#7032)
-        bool is_copy = False;
     }
 
     private {
@@ -277,17 +273,17 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
     }
 
     #! Stops event generation and waits for the polling thread to exit
-    /** Does nothing in a copy that copy() refused, whose members are the original's (its destructor may call this
-        method)
+    /** A provider whose polling never started is only marked stopped: it has no polling operation to cancel and no
+        thread to wait for (also a copy, which does not share the original's polling, see copy())
     */
     private stopEventsIntern() {
-        if (is_copy) {
-            return;
-        }
         {
             AutoLock al(sleep_m);
             stop_flag = True;
             sleep_cond.broadcast();
+            if (!started) {
+                return;
+            }
         }
         # Cancel any in-flight polling operation (e.g., a blocked HTTP request)
         try {
@@ -620,19 +616,27 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         return v;
     }
 
-    #! A watch provider cannot be copied (qore#7032)
-    /** A copy would keep the saver that the host configured for this provider with
-        @ref setCheckpointPersistence(), so that the copy's watch cycle would store its checkpoints in this provider's
-        place in the host's store.
+    #! Makes the copy a provider of its own (qore#7032)
+    /** The data provider framework copies providers (a child provider made from a template, for example).  A copy
+        does not keep the saver that the host configured for the original with @ref setCheckpointPersistence(), so
+        that its watch cycle cannot store its checkpoints in the original's place in the host's store: the host
+        configures one for the copy before it starts.  The copy has polling state of its own and has not started, so
+        that stopping or destroying it does not stop, cancel or wait for the original's polling.
 
-        @throw WATCH-PROVIDER-ERROR always
+        A subclass whose members hold state that a copy must not share (a connection that its polling uses, for
+        example) gives the copy its own in its copy() method.
     */
     copy() {
-        # the copy is destroyed when this method throws: it has the members of the original, so its destructor must
-        # not stop the original's polling, cancel its thread or wait for it
-        is_copy = True;
-        throw "WATCH-PROVIDER-ERROR", sprintf("watch provider %y cannot be copied: a copy would store its checkpoints "
-            "with the saver that the host configured for the original", self.className());
+        remove checkpoint_saver;
+        wg = new WaitGroup();
+        sleep_m = new Mutex();
+        sleep_cond = new Condition();
+        stop_flag = False;
+        started = False;
+        remove poll_tid;
+        remove current_commit;
+        commit_per_item = False;
+        commit_done = False;
     }
 
     #! Restores a provider-owned checkpoint

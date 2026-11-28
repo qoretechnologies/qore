@@ -423,14 +423,17 @@ object sub make_no_advance() {
     return new TNoAdvance();
 }
 
-# a holder of a provider that copies it
+# a holder of a provider that copies it, and starts the copy
+object sub copy_and_start(object provider) {
+    object c = provider.copy();
+    c.observersReady();
+    return c;
+}
+
+# a holder of a provider that copies it, and drops the copy
 string sub copy_of(object provider) {
-    try {
-        provider.copy();
-        return 'copied';
-    } catch (hash<ExceptionInfo> ex) {
-        return ex.err;
-    }
+    provider.copy();
+    return 'copied';
 }
 
 object sub make_observer(object provider) {
@@ -479,7 +482,7 @@ string sub forge(object provider) {
         addTestCase("a failed save does not advance the cursor", \failedSaveTest());
         addTestCase("a provider that implements no poll", \noPollTest());
         addTestCase("an ordered provider that implements no advance", \noAdvanceTest());
-        addTestCase("a watch provider cannot be copied", \copyTest());
+        addTestCase("a copy of a watch provider does not keep its saver", \copyTest());
         addTestCase("the saver receives an untyped checkpoint", \typedTest());
         addTestCase("a subclass method named persistCheckpoint() does not hide the saver", \overrideTest());
         set_return_value(main());
@@ -685,27 +688,41 @@ string sub forge(object provider) {
         assertEq((), saved);
     }
 
-    #! a copy would keep the saver that the host configured for the original
+    #! a copy does not keep the saver that the host configured for the original, and does not share its polling
     copyTest() {
         object w = tenant.callFunction("make_ordered", "plain", (1,));
         w.setCheckpointPersistence(NOTHING, saver());
-        assertEq("WATCH-PROVIDER-ERROR", other.callFunction("copy_of", w), "another tenant");
-        assertEq("WATCH-PROVIDER-ERROR", tenant.callFunction("copy_of", w), "the tenant");
-        assertThrows("WATCH-PROVIDER-ERROR", "cannot be copied", sub () { w.copy(); });
-        HostLogged h();
-        assertThrows("WATCH-PROVIDER-ERROR", "cannot be copied", sub () { h.copy(); });
-        # a started provider whose destructor stops polling: the destructor of the refused copy, which has the
-        # original's members, leaves the original as it is
+        # another tenant copies the provider and starts the copy: the copy's commits do not reach the original's saver
+        object c = other.callFunction("copy_and_start", w);
+        on_exit c.stopEvents();
+        assertEq("advanced:1", Sig::signals.get(), "the copy's cycle");
+        assertEq((), saved, "nothing stored in the original's place");
+        assertFalse(w.isActive(), "the original did not start");
+        # the original's own cycle stores through its saver
+        w.observersReady();
+        on_exit w.stopEvents();
+        assertEq("advanced:1", Sig::signals.get(), "the original's cycle");
+        assertEq(({"cursor": 1},), saved);
+        # a started provider whose destructor stops polling: a copy that is dropped leaves the original as it is
         HostStopping s();
         s.observersReady();
         assertEq("host-polled", Sig::signals.get());
-        assertEq("WATCH-PROVIDER-ERROR", tenant.callFunction("copy_of", s), "a tenant copies a started provider");
-        assertThrows("WATCH-PROVIDER-ERROR", "cannot be copied", sub () { s.copy(); });
+        assertEq("copied", tenant.callFunction("copy_of", s), "a tenant copies a started provider");
+        {
+            object sc = s.copy();
+            assertFalse(sc.isActive(), "the copy has not started");
+        }
         assertEq(0, s.cancels, "the polling operation of the original was not cancelled");
         assertTrue(s.isActive(), "the original still polls");
         s.stopEvents();
         assertEq(1, s.cancels, "the original's own stop");
         assertFalse(s.isActive());
+        # a provider that never started is only marked stopped
+        HostStopping n();
+        n.stopEvents();
+        assertEq(0, n.cancels, "nothing to cancel");
+        n.observersReady();
+        assertFalse(n.isActive(), "a stopped provider does not start");
     }
 
     #! the containers typed with the types of the provider's code reach the host as hash<auto> and list<auto>, so that
