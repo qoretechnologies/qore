@@ -826,6 +826,36 @@ static bool qore_aot_visit_module_closure(qore_program_private* pp,
     return true;
 }
 
+//! Returns the requests of the failed %try-module directives that code compiled in a Program is compiled without:
+//! those of the Program and of the modules that it requires, directly or not (qore#6157)
+/** A module that requires a module compiled without an optional module is compiled against the declarations that
+    the module has without it, so it is out of date as well once the optional module is available: the module loader
+    refuses it then (AOT-MODULE-STALE), and the build rebuilds it (qcc --check-module-sources); a module loaded from its
+    source has the requests of its Program, one loaded from a qmod those recorded in it, which include those of its own
+    dependencies
+*/
+static bool qore_aot_get_unavailable_try_modules(qore_program_private* pp, std::vector<std::string>& specs,
+        std::string& error) {
+    specs = pp->unavailable_try_modules;
+    auto add = [&specs](const std::string& spec) {
+        if (std::find(specs.begin(), specs.end(), spec) == specs.end()) {
+            specs.emplace_back(spec);
+        }
+    };
+    return qore_aot_visit_module_closure(pp, [&add](const std::string&, QoreAbstractModule* m) {
+        for (const std::string& spec : m->getUnavailableOptionalModules()) {
+            add(spec);
+        }
+        if (m->isUser()) {
+            if (QoreProgram* mpgm = m->getModuleProgram()) {
+                for (const std::string& spec : qore_program_private::get(*mpgm)->unavailable_try_modules) {
+                    add(spec);
+                }
+            }
+        }
+    }, error);
+}
+
 //! Appends the files of everything an AOT module depends on to \a files; see qore_aot_set_module_closure_dep_sink()
 static bool qore_aot_add_module_closure_files(qore_program_private* pp, std::vector<std::string>& files,
         std::string& error) {
@@ -884,8 +914,13 @@ static bool qore_aot_record_module_deps(QoreProgram* pgm,
         // The artifact is compiled without the modules of failed %try-module directives, so the build depends on
         // the files that could provide them: replacing a module that was too old, for example, must rebuild the
         // artifact.  A module that is installed later is detected when the artifact is loaded (see
-        // QoreAOTModuleFileInfo), and by the build through the paths where it could be installed (qore#6145).
-        for (const std::string& spec : pp->unavailable_try_modules) {
+        // QoreAOTModuleFileInfo), and by the build through the paths where it could be installed (qore#6145); those
+        // of the modules that the artifact requires as well (qore#6157)
+        std::vector<std::string> unavailable;
+        if (!qore_aot_get_unavailable_try_modules(pp, unavailable, error)) {
+            return false;
+        }
+        for (const std::string& spec : unavailable) {
             size_t end = spec.find_first_of(" \t<>=!");
             std::string name = spec.substr(0, end);
             if (!name.empty()) {
@@ -28098,7 +28133,10 @@ static bool buildAOTModuleInfoRecord(const QoreAOTModuleInfo& mod_info, QoreProg
     info.dependencies = mod_info.dependencies;
     // the builtin metadata that the module's code can have built in (qore#7183)
     info.builtin_api_identity = qore_aot_get_compile_builtin_api_identity();
-    info.unavailable_optional_modules = pp->unavailable_try_modules;
+    // and those of the modules that it requires (qore#6157)
+    if (!qore_aot_get_unavailable_try_modules(pp, info.unavailable_optional_modules, error)) {
+        return false;
+    }
     // the modules the module was compiled with, by name: the module loader checks those it loads for the module;
     // the names of the files of a depfile do not say which of them are modules (an %include file can have the name
     // of one)
