@@ -221,7 +221,17 @@ DLLLOCAL void qore_dbg_fs_swap_on_open(const char* fn);
 //! the stateless resets that the QUIC listeners of the process sent and that its QUIC clients received (qore#6931);
 //! see dbg_quic_stateless_reset_counts()
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_sent;
+
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_received;
+
+//! Adds to the bytes that bounded CONNECT stream Queues had no room for (negative to remove them; issue #5877)
+/** Tells the Queue that dbg_quic_connect_queue_watch() gave, once, when the bytes reach its threshold
+*/
+DLLLOCAL void qore_dbg_quic_connect_queue_pending_add(int64_t delta);
+
+//! Tells the Queue that dbg_quic_client_stream_blocked_watch() gave, once, that a QUIC client's stream has no
+//! flow-control credit for its data (issue #5877)
+DLLLOCAL void qore_dbg_quic_client_stream_blocked(int64_t stream_id);
 
 //! the responses that the HTTP/3 servers of the process were given for streams that had closed before them, and
 //! did not send (qore#7803); see dbg_quic_responses_on_closed_streams()

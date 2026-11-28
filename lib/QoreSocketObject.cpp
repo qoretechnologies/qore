@@ -2270,10 +2270,15 @@ public:
 
 
             case Action::RegisterConnectQueue:
-                session->registerConnectStreamQueue(stream_id, queue);
+            {
+                // the room listener of a bounded queue wakes the socket's I/O thread (issue #5877); the reference is
+                // the session's from the call
+                Queue* q = queue;
                 queue = nullptr;
+                session->registerConnectStreamQueue(stream_id, q, sock->getIoIdentityHash());
                 output = 0;
                 break;
+            }
 
             case Action::DeregisterConnectQueue:
                 session->deregisterConnectStreamQueue(stream_id);

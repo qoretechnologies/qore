@@ -10718,9 +10718,18 @@ nothing Socket::cleanupQuicStream(int session_id, int stream_id) [flags=NAMED_AR
     immediately.  When END_STREAM arrives, a @ref nothing sentinel is pushed
     and the registration is automatically removed.
 
+    A Queue with a maximum size is pushed to without waiting: the data that it has no room for waits on the
+    connection without the stream's flow-control credit, so that the client sends no more than the stream's window
+    beyond what the Queue holds, and is given to the Queue, in order, as it gets room, when the credit is granted.
+    The end of the stream follows the data; the data that waits then is pushed whatever the Queue's maximum size, as
+    no more data can arrive.  A Queue that is deleted or set to an error state receives no more data, which is
+    discarded, also after Queue::clearError().  The data that waits when the Queue is replaced by another registration
+    goes to the new Queue first; when it is deregistered, the data is kept for the next registration.  The data is
+    moved by the I/O thread of the async I/O controller that serves the QUIC session, as for an HttpServer.
+
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID
-    @param queue the Queue for data delivery (must be unlimited, i.e. created with max = -1)
+    @param queue the Queue for data delivery, unlimited or with a maximum size
 
     @throw QUIC-ERROR if session_id or stream_id is invalid
 
@@ -10736,13 +10745,7 @@ nothing Socket::registerQuicConnectStreamQueue(int session_id, int stream_id,
         xsink->raiseException("QUIC-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
         return QoreValue();
     }
-    // Queue must be unlimited to ensure pushAndTakeRef() never blocks inside
-    // ngtcp2/nghttp3 callbacks where blocking would stall all QUIC I/O
-    if (queue->getMax() != -1) {
-        xsink->raiseException("QUIC-ERROR", "Queue must be unlimited (max = -1) for "
-            "CONNECT stream data delivery; got max = %lld", (long long)queue->getMax());
-        return QoreValue();
-    }
+    // a bounded Queue is pushed to without waiting, with flow control (issue #5877)
     // Transfer the reference to QuicSession — it will deref() on cleanup
     s->registerQuicConnectStreamQueue(session_id, stream_id, queue.release(), xsink);
 }

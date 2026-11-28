@@ -37910,6 +37910,127 @@ static QoreValue f_dbg_http2_fail_next_submit(const QoreListNode* params, Runtim
     return QoreValue();
 }
 
+//! the bytes that bounded CONNECT stream Queues have no room for, and the most since dbg_quic_connect_queue_watch()
+//! (issue #5877)
+static std::atomic<int64_t> qore_dbg_quic_connect_queue_pending{0};
+static std::atomic<int64_t> qore_dbg_quic_connect_queue_max_pending{0};
+//! the Queue told when the bytes reach the threshold, and the threshold; under qore_dbg_quic_connect_queue_lock
+static std::mutex qore_dbg_quic_connect_queue_lock;
+static Queue* qore_dbg_quic_connect_queue_notify = nullptr;
+static int64_t qore_dbg_quic_connect_queue_threshold = 0;
+
+void qore_dbg_quic_connect_queue_pending_add(int64_t delta) {
+    int64_t now = qore_dbg_quic_connect_queue_pending.fetch_add(delta) + delta;
+    int64_t max = qore_dbg_quic_connect_queue_max_pending.load();
+    while (now > max && !qore_dbg_quic_connect_queue_max_pending.compare_exchange_weak(max, now)) {
+    }
+    if (delta <= 0) {
+        return;
+    }
+    Queue* notify = nullptr;
+    {
+        std::lock_guard<std::mutex> lg(qore_dbg_quic_connect_queue_lock);
+        if (qore_dbg_quic_connect_queue_notify && now >= qore_dbg_quic_connect_queue_threshold) {
+            notify = qore_dbg_quic_connect_queue_notify;
+            qore_dbg_quic_connect_queue_notify = nullptr;
+        }
+    }
+    if (notify) {
+        // the Queue takes no lock of the session's; told once
+        notify->pushAndTakeRef(now);
+        notify->deref(nullptr);
+    }
+}
+
+//! Debug-only: the Queue is told the bytes whose stream credit is withheld for bounded CONNECT stream Queues, once,
+//! when they reach the threshold (at once if they have); the most bytes seen is reset (issue #5877)
+/** The Queue must be unlimited: it is pushed to by the I/O thread, which does not wait
+*/
+static QoreValue f_dbg_quic_connect_queue_watch(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64_t threshold = get_param_value(params, 0).getAsBigInt();
+    QoreObject* queue_obj = get_param_value(params, 1).get<QoreObject>();
+    Queue* queue = queue_obj ? static_cast<Queue*>(queue_obj->getReferencedPrivateData(CID_QUEUE, xsink)) : nullptr;
+    if (*xsink) {
+        return QoreValue();
+    }
+    Queue* old;
+    Queue* notify = nullptr;
+    int64_t notify_value = 0;
+    {
+        std::lock_guard<std::mutex> lg(qore_dbg_quic_connect_queue_lock);
+        old = qore_dbg_quic_connect_queue_notify;
+        int64_t now = qore_dbg_quic_connect_queue_pending.load();
+        qore_dbg_quic_connect_queue_max_pending.store(now);
+        if (queue && threshold > 0 && now >= threshold) {
+            // already reached: told now; no Queue is told later
+            qore_dbg_quic_connect_queue_notify = nullptr;
+            notify = queue;
+            notify_value = now;
+        } else {
+            qore_dbg_quic_connect_queue_notify = queue;
+            qore_dbg_quic_connect_queue_threshold = threshold;
+        }
+    }
+    if (notify) {
+        notify->pushAndTakeRef(notify_value);
+        notify->deref(xsink);
+    }
+    if (old) {
+        old->deref(xsink);
+    }
+    return QoreValue();
+}
+
+//! the Queue told when a QUIC client's stream is blocked by flow control; under qore_dbg_quic_connect_queue_lock
+static Queue* qore_dbg_quic_client_stream_blocked_notify = nullptr;
+
+void qore_dbg_quic_client_stream_blocked(int64_t stream_id) {
+    Queue* notify;
+    {
+        std::lock_guard<std::mutex> lg(qore_dbg_quic_connect_queue_lock);
+        notify = qore_dbg_quic_client_stream_blocked_notify;
+        qore_dbg_quic_client_stream_blocked_notify = nullptr;
+    }
+    if (notify) {
+        // the Queue takes no lock of the session's; told once
+        notify->pushAndTakeRef(new QoreStringNode("blocked"));
+        notify->deref(nullptr);
+    }
+}
+
+//! Debug-only: the Queue is told "blocked", once, when a QUIC client's stream has no flow-control credit for its
+//! data (issue #5877)
+/** The Queue must be unlimited: it is pushed to by the I/O thread, which does not wait
+*/
+static QoreValue f_dbg_quic_client_stream_blocked_watch(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* queue_obj = get_param_value(params, 0).get<QoreObject>();
+    Queue* queue = queue_obj ? static_cast<Queue*>(queue_obj->getReferencedPrivateData(CID_QUEUE, xsink)) : nullptr;
+    if (*xsink) {
+        return QoreValue();
+    }
+    Queue* old;
+    {
+        std::lock_guard<std::mutex> lg(qore_dbg_quic_connect_queue_lock);
+        old = qore_dbg_quic_client_stream_blocked_notify;
+        qore_dbg_quic_client_stream_blocked_notify = queue;
+    }
+    if (old) {
+        old->deref(xsink);
+    }
+    return QoreValue();
+}
+
+//! Debug-only: returns the bytes that bounded CONNECT stream Queues have no room for (\c pending) and the most since
+//! dbg_quic_connect_queue_watch() (\c max_pending; issue #5877)
+static QoreValue f_dbg_quic_connect_queue_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), xsink);
+    h->setKeyValue("pending", qore_dbg_quic_connect_queue_pending.load(), xsink);
+    h->setKeyValue("max_pending", qore_dbg_quic_connect_queue_max_pending.load(), xsink);
+    return h.release();
+}
+
 std::atomic<int64_t> qore_dbg_quic_stateless_resets_sent{0};
 std::atomic<int64_t> qore_dbg_quic_stateless_resets_received{0};
 std::atomic<int64_t> qore_dbg_quic_responses_on_closed_streams{0};
@@ -41670,6 +41791,14 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_http2_fail_next_submit", f_dbg_http2_fail_next_submit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_connect_queue_watch", f_dbg_quic_connect_queue_watch, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "threshold", QC_QUEUE->getOrNothingTypeInfo(),
+        QORE_PARAM_NO_ARG, "queue");
+    qns.addBuiltinVariant("dbg_quic_connect_queue_stats", f_dbg_quic_connect_queue_stats, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_client_stream_blocked_watch", f_dbg_quic_client_stream_blocked_watch,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_QUEUE->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG,
+        "queue");
     qns.addBuiltinVariant("dbg_fs_swap_on_open", f_dbg_fs_swap_on_open, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "link", stringTypeInfo, QORE_PARAM_NO_ARG, "target",
         bigIntTypeInfo, QoreValue(0), "skip");
