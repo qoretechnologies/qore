@@ -435,8 +435,10 @@ the objects and callbacks of library code that it registers in `SandboxManager::
 call references created while it runs do not record the managers that governed the caller when it was entered
 (`QoreSandboxDetachHelper`, applied in `qore_capture_sandbox_provenance()` only for a creation that found a manager);
 restricted provenance is never left out, and `callDetached()` is refused under a manager with an isolation domain.
-The owner of an object created there at tenant isolation (qore#6842) is the context that the creation would have
-recorded without the call: `qore_object_private::setCreatorOwnership()` is the one place where the owner and the
+The check runs when the value is registered: a later change through a reference that the caller kept (adding a filter
+of its own to the appender of a registered logger, for example) is not checked, so a registry copies, freezes or owns
+what it registers (qore#7882).  The owner of an object created there at tenant isolation (qore#6842) is the context
+that the creation would have recorded without the call: `qore_object_private::setCreatorOwnership()` is the one place where the owner and the
 provenance differ, also for an object that takes the owner of the object in whose method it is created.
 
 The value check walks the value: the elements of lists and hashes, the members of objects at every access level
