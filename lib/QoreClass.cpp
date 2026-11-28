@@ -10745,6 +10745,25 @@ int BCList::addBaseClassesToSubclassIntern(QoreClass* thisparent, QoreClass* chi
     // the base classes of the class itself from its class list (sml)
     assert(this == thisparent->priv->scl);
     HierarchyWalkStack<AddBaseClassesFrame> stack;
+    // the subclass must not be an ancestor of a base class that the walk below adds: every such class is an ancestor
+    // of thisparent, so the subclass is checked once against the hierarchy of thisparent, not against the hierarchy
+    // of each class added, which made the walk quadratic in the depth of the hierarchy, and the initialization of
+    // a deep hierarchy whose classes have no complete sml (as when the initialization of a base class failed)
+    // cubic (qore#7964); a hierarchy with a cycle is refused before (BCNode::initializeHierarchy()), so this does
+    // not happen
+    if (!smlComplete() && findInHierarchy(*child->priv)) {
+        // the location of the first base class of thisparent, as the check of each base class gave: a builtin class
+        // has no location of its own
+        const QoreProgramLocation* eloc = !empty() && (*this)[0]->loc ? (*this)[0]->loc : thisparent->priv->loc;
+        if (cap) {
+            cap->set(nullptr, eloc, std::string("OOPS ") + child->getName());
+            return -1;
+        }
+        if (eloc) {
+            parse_error(*eloc, "OOPS %s", child->getName());
+        }
+        return -1;
+    }
     // each base class is walked once: a class reached again through another path of a diamond hierarchy has been
     // added to the subclass with its base classes already (BCSMList::add() keeps the first entry, also its virtual
     // flag), so that the walk is linear in the hierarchy, not in its paths (issue #6499)
@@ -10766,21 +10785,17 @@ int BCList::addBaseClassesToSubclassIntern(QoreClass* thisparent, QoreClass* chi
             if (!visited.insert(n.sclass->priv).second) {
                 continue;
             }
-            if (n.sclass->priv->scl && n.sclass->priv->scl->findInHierarchy(*child->priv)) {
-                if (cap) {
-                    cap->set(nullptr, n.loc, std::string("OOPS ") + child->getName());
-                    return -1;
-                }
-                parse_error(*n.loc, "OOPS %s", child->getName());
-                return -1;
-            }
             bool virt = f.is_virtual || n.is_virtual;
             stack.push({n.sclass->priv->cls, n.sclass->priv, virt, 0});
             continue;
         }
         // the base classes of the class have been added: the class list of the class, then the class itself, unless
-        // it is thisparent, which the caller adds
-        if (l && l->sml.addBaseClassesToSubclass(f.cls, child, f.is_virtual, &t, cap)) {
+        // it is thisparent, which the caller adds; the class list of a user class whose list is not complete holds the
+        // classes that the walk of its base classes has just added, so it is not added again: each of its entries was
+        // a duplicate, and adding them for each class of a deep hierarchy whose lists are not complete (as when the
+        // initialization of a base class failed) was cubic in its depth (qore#7964)
+        if (l && (l->smlComplete() || f.c->sys) && l->sml.addBaseClassesToSubclass(f.cls, child, f.is_virtual, &t,
+                cap)) {
             return -1;
         }
         QoreClass* cls = f.cls;
