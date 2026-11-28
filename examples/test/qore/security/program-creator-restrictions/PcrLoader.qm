@@ -1,0 +1,37 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of program-creator-restrictions-modules.qtest: it loads modules that its callers choose
+
+%modern
+
+module PcrLoader {
+    version = "1.0";
+    desc = "loads the modules that its callers choose (program-creator-restrictions-modules.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrLoader {
+#! loads the module with the given path in the module's Program; returns \c "loaded" or the error of the load
+public string sub load_path(string path) {
+    try {
+        load_module(path);
+        return "loaded";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! loads a module from source text in the module's Program (debug builds); returns \c "loaded" or the error of the
+#! load
+public string sub load_source(string name, string src) {
+    try {
+        call_function("dbg_register_user_module_from_source", name, src);
+        return "loaded";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+}

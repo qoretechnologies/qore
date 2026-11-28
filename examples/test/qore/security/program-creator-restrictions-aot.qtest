@@ -15,13 +15,16 @@
 
 #! The Programs of modules have the same restrictions as source and compiled with qcc (qore#7860)
 /** Code with restrictions loads a module by its path and a library module under a module parse option mask that
-    strips one of its restrictions: the Program of each module has the restrictions of its loader with the mask
-    applied, whether the module is loaded from source or compiled with qcc -m (the Program of a module does not take
-    the restrictions of the code on the call stack, as other Programs do), and its code is refused the restriction that
-    the mask keeps.  A Program that a module creates when it is initialized takes the restrictions of the loader only
-    for a module that is not library code, and every Program that a module creates for the restricted code takes
-    them.  The checks are in program-creator-restrictions/mask/pcr-mask-worker.q, which is run in each execution mode,
-    with the modules as source and compiled with qcc, and as a program compiled with qcc.
+    strips one of its restrictions: the Program of the library module has the restrictions of its loader with the
+    mask applied, and the Program of the module loaded by its path has all of the restrictions of its loader, locked,
+    which the mask does not strip, whether the modules are loaded from source or compiled with qcc -m, and their code is
+    refused the restrictions that they have.  A Program that a module creates when it is initialized takes the
+    restrictions of the loader only for a module that is not library code, and every Program that a module creates
+    for the restricted code takes them.  The checks are in program-creator-restrictions/mask/pcr-mask-worker.q, which
+    is run in each execution mode, with the modules as source and compiled with qcc, and as a program compiled with
+    qcc.  Restricted code that calls trusted code through each kind of call that crosses Programs has the Programs
+    that the trusted code creates restricted, in each execution mode and compiled with qcc
+    (program-creator-restrictions/mask/pcr-xpgm-worker.q).
 */
 class ProgramCreatorRestrictionsAotTest inherits QUnit::Test {
     private {
@@ -35,6 +38,7 @@ class ProgramCreatorRestrictionsAotTest inherits QUnit::Test {
         addTestCase("source modules in each execution mode", \testSource());
         addTestCase("modules compiled with qcc in each execution mode", \testAot());
         addTestCase("the worker compiled with qcc", \testCompiled());
+        addTestCase("calls that cross Programs in each execution mode and compiled with qcc", \testCrossProgram());
         set_return_value(main());
     }
 
@@ -48,15 +52,17 @@ class ProgramCreatorRestrictionsAotTest inherits QUnit::Test {
             + quote(libdir) + " QORE_MODULE_DIR=" + quote(lib) + ":$QORE_MODULE_DIR ";
     }
 
-    #! the expected output of the worker, with the effective options of the modules' Programs, which are the same for
-    #! both modules as source and compiled
-    private static hash<auto> expected(string options) {
+    #! the expected output of the worker, with the effective options of the modules' Programs, which are the same as
+    #! source and compiled
+    private static hash<auto> expected(hash<string, string> options) {
         hash<auto> rv = {};
         foreach string m in (("PcrMasked", "PcrMaskedLib")) {
-            rv{m + "-options"} = options;
-            # the restriction that the mask strips is not the modules', the other one is
-            rv{m + "-restrictions"} = "no-external-info: False, no-external-process: True";
-            rv{m + "-runtime-external-info"} = "allowed";
+            rv{m + "-options"} = options{m};
+            # the restriction that the mask strips is not the library module's, the other one is; the module that is
+            # not library code has both: the mask strips no restriction of the code that loads it
+            bool lib = m == "PcrMaskedLib";
+            rv{m + "-restrictions"} = sprintf("no-external-info: %y, no-external-process: True", !lib);
+            rv{m + "-runtime-external-info"} = lib ? "allowed" : "INVALID-FUNCTION-ACCESS";
             rv{m + "-runtime-external-process"} = "INVALID-FUNCTION-ACCESS";
             # the initialization of a module that is not library code is a call by the code that loads it; that of
             # library code is not
@@ -83,12 +89,14 @@ class ProgramCreatorRestrictionsAotTest inherits QUnit::Test {
         return rv;
     }
 
-    #! checks the output of a run: the effective options of the modules' Programs are the same, and the rest is as
-    #! expected; returns the effective options
-    private string check(string out, string label, *string options) {
+    #! checks the output of a run: the effective options of the modules' Programs are those that they have as source,
+    #! and the rest is as expected; returns the effective options
+    private hash<string, string> check(string out, string label, *hash<string, string> options) {
         hash<auto> h = parse(out);
-        assertEq(h."PcrMasked-options", h."PcrMaskedLib-options", label + " (options)");
-        string opts = h."PcrMasked-options" ?? "";
+        hash<string, string> opts = {
+            "PcrMasked": h."PcrMasked-options" ?? "",
+            "PcrMaskedLib": h."PcrMaskedLib-options" ?? "",
+        };
         if (options) {
             assertEq(options, opts, label + " (options as source)");
         }
@@ -97,7 +105,7 @@ class ProgramCreatorRestrictionsAotTest inherits QUnit::Test {
     }
 
     #! the options of the modules' Programs as source, in the default execution mode
-    private string sourceOptions(string module_dir, string lib) {
+    private hash<string, string> sourceOptions(string module_dir, string lib) {
         string cmd = makePrefix(lib) + quote(qore_bin) + " -b --enable-debug --exec-mode=ast "
             + quote(dir + DirSep + "pcr-mask-worker.q") + " " + quote(module_dir + DirSep + "PcrMasked.qm");
         return check(ExecModeHarness::run(cmd, ExecModeHarness::NativeCheck::None), "source ast");
@@ -106,7 +114,7 @@ class ProgramCreatorRestrictionsAotTest inherits QUnit::Test {
     testSource() {
         string lib = dir + DirSep + "lib";
         string worker = quote(dir + DirSep + "pcr-mask-worker.q");
-        string options = sourceOptions(dir, lib);
+        hash<string, string> options = sourceOptions(dir, lib);
         foreach string mode in (ExecModeHarness::ExecModes) {
             string cmd = makePrefix(lib) + quote(qore_bin) + " -b --enable-debug --exec-mode=" + mode + " " + worker
                 + " " + quote(dir + DirSep + "PcrMasked.qm");
@@ -119,7 +127,7 @@ class ProgramCreatorRestrictionsAotTest inherits QUnit::Test {
         if (!qcc_bin) {
             testSkip("qcc is not available");
         }
-        string options = sourceOptions(dir, dir + DirSep + "lib");
+        hash<string, string> options = sourceOptions(dir, dir + DirSep + "lib");
         TmpDir tmp("qore-pcr-aot-");
         string lib = tmp.path + DirSep + "lib";
         mkdir(lib);
@@ -146,7 +154,7 @@ class ProgramCreatorRestrictionsAotTest inherits QUnit::Test {
             testSkip("qcc is not available");
         }
         string lib = dir + DirSep + "lib";
-        string options = sourceOptions(dir, lib);
+        hash<string, string> options = sourceOptions(dir, lib);
         TmpDir tmp("qore-pcr-exe-");
         foreach string opt in (("-O0", "-O3")) {
             string exe = tmp.path + DirSep + "pcr-mask-worker" + opt;
@@ -155,6 +163,37 @@ class ProgramCreatorRestrictionsAotTest inherits QUnit::Test {
             assertTrue(is_file(exe), "qcc " + opt + " produced the executable");
             check(ExecModeHarness::run_any(makePrefix(lib) + quote(exe) + " -b "
                 + quote(dir + DirSep + "PcrMasked.qm")), "qcc " + opt, options);
+        }
+    }
+
+    #! the expected output of the cross-Program worker
+    const CrossProgramExpected = "call reference: PARSE-EXCEPTION
+closure: PARSE-EXCEPTION
+imported function: PARSE-EXCEPTION
+callFunction: PARSE-EXCEPTION
+callStaticMethod: PARSE-EXCEPTION
+trusted: parsed
+host: parsed
+";
+
+    #! restricted code calls trusted code through each kind of call that crosses Programs: the Program that the
+    #! trusted code creates is restricted, in each execution mode and compiled with qcc
+    testCrossProgram() {
+        string worker = dir + DirSep + "pcr-xpgm-worker.q";
+        string prefix = makePrefix(dir + DirSep + "lib");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(CrossProgramExpected, ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug "
+                "--exec-mode=" + mode + " " + quote(worker), ExecModeHarness::NativeCheck::None), mode);
+        }
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-pcr-xpgm-");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + "pcr-xpgm-worker" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(exe) + " " + quote(worker));
+            assertTrue(is_file(exe), "qcc " + opt + " produced the executable");
+            assertEq(CrossProgramExpected, ExecModeHarness::run_any(prefix + quote(exe) + " -b"), "qcc " + opt);
         }
     }
 }
