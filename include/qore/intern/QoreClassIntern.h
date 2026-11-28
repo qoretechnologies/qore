@@ -5798,6 +5798,8 @@ public:
                 }
                 rch.reset(new QoreRestrictionChangeHelper);
             }
+            // the epoch changes again once the state is stored, before the Program is released (as above)
+            rch.reset();
             if (p) {
                 // see above
                 qore_bump_method_dispatch_epoch();
