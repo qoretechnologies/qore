@@ -89,9 +89,13 @@ class QoreObject;
     builtin class: the functional-domain restrictions of the creating code are recorded too if the code runs where the
     creating code is not on the stack (see qore_creation_origin_for()) (qore#6520, qore#6844)
     @param spans true if a base class of the object's class has the code of another Program
+    @param capability if not nullptr, set to true if the object is a capability (see qore_creation_by_lending_code())
+    @param builtin_class true for an object of a builtin class (also one of a binary module): its methods run where
+    the code that creates it is not on the stack, so the restrictions of that code are recorded, and a builtin method
+    that checks its caller when it runs applies them (qore#7039)
 */
 DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr,
-    bool spans = false, bool* capability = nullptr);
+    bool spans = false, bool* capability = nullptr, bool builtin_class = false);
 //! Returns true if the sandboxes that govern the current code governed the creation of an object (qore#6842)
 /** For sandboxed code: true if every sandbox manager that governs the current code (the members of a composition) is
     one of those that governed the creation of the object, as recorded in its provenance \a creation (the

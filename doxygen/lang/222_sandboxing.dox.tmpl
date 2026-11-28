@@ -2188,7 +2188,10 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
     depends on the code that gets the path, not on the code that made the object: the host gets the paths of the host
     from an object that restricted code made, and restricted code gets the paths that derive from the current
     directory relative to it also from an object that the host lends it (but the absolute paths of a lent object that
-    the host changed to an absolute path).  Code that is not restricted from external information, including
+    the host changed to an absolute path).  This receiver rule decides only the form of a path that is returned to the
+    code that gets it: every other check that a builtin method makes of its caller, one that allows or refuses what the
+    method does for the object, applies the restrictions of the code that created or copied the object, also when
+    trusted code calls the method (issue #7039).  Code that is not restricted from external information, including
     sandboxed code, which may call @ref Qore::getcwd() "getcwd()", gets the paths of the host.  The C++ API
     (\c QoreDir::dirname(), \c QoreFile::getFileName() and \c QoreFile::getFileNameStr()) returns the paths of the
     host: C++ code that gives them to %Qore code applies this rule itself.

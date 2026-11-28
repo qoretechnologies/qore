@@ -2022,6 +2022,13 @@ DLLLOCAL const char* qore_msg_detail(const char* text);
 //! Returns true if a host directory that the code running on the thread did not give itself, such as the process's
 //! current directory, is hidden from it: the messages are restricted (qore_msg_restricted()) or the code is restricted
 //! from external information (qore_caller_no_external_info(); qore#7662)
+/** The only form-only predicate (qore#7039): it decides the form of a path returned to the code that gets it, which
+    follows that code (the receiver rule of qore#7662): the provenance frame of the receiver of the running builtin
+    method (an object of a builtin class records the restrictions of the code that created it) does not count; every
+    other check of the caller applies them (the creator rule).  A new predicate follows the creator rule unless it
+    only decides the form of what it returns and is documented with the receiver rule in the sandboxing manual
+    (sandbox_fs_dir_cwd)
+*/
 DLLLOCAL bool qore_caller_no_host_dirs();
 
 //! Returns \a path relative to the host directory \a base, a directory that the code did not give itself (qore#7662)

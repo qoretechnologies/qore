@@ -166,7 +166,7 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
         code_pgm = oc->getProgram();
     }
     std::unique_ptr<QoreSandboxContext> provenance(qore_capture_sandbox_provenance(code_pgm,
-        code_pgm && qc->spansPrograms(), &capability_origin));
+        code_pgm && qc->spansPrograms(), &capability_origin, !code_pgm && oc->isSystem()));
     //printd(5, "qore_object_private::qore_object_private() this: %p obj: %p '%s'\n", this, obj, oc->getName());
 #ifdef QORE_DEBUG_OBJ_REFS
     printd(QORE_DEBUG_OBJ_REFS, "qore_object_private::qore_object_private() this: %p obj: %p pgm: %p class: %s "
@@ -2888,11 +2888,25 @@ int qore_object_private::checkSandboxedMemberReadIntern(const char* mem, const q
 void qore_object_private::setCopyProvenance(const qore_object_private& source) {
     QoreSandboxContext* src = source.sandbox_provenance;
     QoreSandboxContext* src_owner = source.getSandboxOwner();
-    if (src) {
-        src->ref();
+    // the restrictions of the code that copies an object of a builtin class, recorded when the copy was created (see
+    // qore_capture_sandbox_provenance()), are kept with those of the source's creator: the copy's builtin methods run
+    // where the copying code is not on the stack, as the source's do (qore#7039); its sandbox stays the source's
+    QoreParseOptions copier_origin = sandbox_provenance && theclass->isSystem()
+        ? sandbox_provenance->origin_restrictions & ~(src ? src->origin_restrictions : QoreParseOptions())
+        : QoreParseOptions();
+    QoreSandboxContext* prov;
+    if (copier_origin) {
+        // allocated before anything is changed: std::bad_alloc leaves the copy as it was
+        prov = new QoreSandboxContext(src, QoreSandboxContext::CopyGoverning::Copy);
+        prov->origin_restrictions |= copier_origin;
+    } else {
+        prov = src;
+        if (prov) {
+            prov->ref();
+        }
     }
     // the context of a sandbox that the source was transferred to is referenced on its own
-    if (src_owner && src_owner != src) {
+    if (src_owner && src_owner != prov) {
         src_owner->ref();
     }
     QoreSandboxContext* old_owner = sandbox_owner.exchange(src_owner, std::memory_order_acq_rel);
@@ -2902,7 +2916,7 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
     if (sandbox_provenance) {
         sandbox_provenance->deref();
     }
-    sandbox_provenance = src;
+    sandbox_provenance = prov;
 }
 
 int qore_object_private::checkSandboxedMethodCallIntern(const QoreObject& obj, const char* mname,

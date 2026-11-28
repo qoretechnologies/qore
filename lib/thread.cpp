@@ -11024,17 +11024,23 @@ bool qore_trusted_build_hides_nothing() {
     return !qore_creation_by_lending_code(td, in_lent_method, lent_pgm);
 }
 
-QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability) {
+QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability,
+        bool builtin_class) {
     // no provenance is recorded where neither a sandbox nor restrictions of the creating code are found: restricted
     // code always has one of them (a restricting manager, or the context or frame that recorded it, which carries a
     // manager in practice), so restricted code is not looked up here, which would cost every unsandboxed creation a
     // walk (qore#7737)
     // Check before allocating: the common unsandboxed object/callback needs no context storage.
     ReferenceHolder<QoreSandboxManager> manager(qore_find_thread_sandbox_manager_ref(), nullptr);
-    // the restrictions of the code that creates an object whose code runs where that code is not on the stack: an
-    // object of a builtin class runs builtin code, and the user code that it calls (a callback) has its own (qore#6520,
-    // qore#6844)
-    QoreParseOptions origin = code_pgm ? qore_creation_origin_for(code_pgm, spans) : QoreParseOptions();
+    // the restrictions of the code that creates an object whose code runs where that code is not on the stack
+    // (qore#6520, qore#6844): also an object of a builtin class, whose methods run builtin code that is not the
+    // creating code's: a builtin method that checks its caller when it runs, called later by other code (trusted code
+    // under a host grant, for example), applies them as for an object of a module's class (qore#7039)
+    // (no lookup in a process in which no Program ever had a restriction: no code is restricted then, see
+    // qore_program_restrictions_seen; an object of a builtin class that unrestricted code creates costs nothing more)
+    QoreParseOptions origin = code_pgm ? qore_creation_origin_for(code_pgm, spans)
+        : (builtin_class && qore_program_restrictions_seen.load(std::memory_order_relaxed)
+            ? qore_creation_origin_restrictions() : QoreParseOptions());
     // an object of module code that code without restrictions creates is a capability: its methods can do what they
     // do for whoever it is lent to; a sandbox that governed the creating code still governs it (qore#7052)
     // (the loading of native code is never lent: a restriction of it is recorded with the object, and does not keep
@@ -12402,7 +12408,38 @@ std::string qore_path_relative_to_base(const char* path, const std::string& base
 }
 
 bool qore_caller_no_host_dirs() {
-    return qore_msg_restricted_scope || qore_caller_no_external_info();
+    if (qore_msg_restricted_scope) {
+        return true;
+    }
+    // a form-only predicate (qore#7039): it decides only the form of a path returned to the code that gets it, which
+    // follows that code, not the code that made the object (qore#7662): the provenance frame that the call of a builtin
+    // method applied for its receiver, an object of a builtin class that records the restrictions of the code that
+    // created it, does not count; every frame of the calling code does, as does a borrower of a lent Program, and a
+    // frame that was not recorded as the receiver's counts (the restricted form: fails closed)
+    ThreadData* td = thread_data.get();
+    if (td && td->sandbox_provenance && !td->receiver_provenance.empty()) {
+        const ThreadData::ReceiverProvenance& rp = td->receiver_provenance.back();
+        if (rp.frame == td->sandbox_provenance && rp.receiver && rp.receiver->getClass()->isSystem()) {
+            // the frame is hidden for the check only, and restored also if it throws
+            struct ReceiverFrameHider {
+                ThreadData* td;
+                const QoreSandboxProvenanceHelper* frame;
+
+                ReceiverFrameHider(ThreadData* td) : td(td), frame(td->sandbox_provenance) {
+                    td->sandbox_provenance = frame->getPrevious();
+                }
+
+                ~ReceiverFrameHider() {
+                    td->sandbox_provenance = frame;
+                }
+
+                ReceiverFrameHider(const ReceiverFrameHider&) = delete;
+                ReceiverFrameHider& operator=(const ReceiverFrameHider&) = delete;
+            } hider(td);
+            return qore_caller_no_external_info();
+        }
+    }
+    return qore_caller_no_external_info();
 }
 
 int qore_canonical_path_for_caller(const char* arg, QoreString& canon, ExceptionSink* xsink) {

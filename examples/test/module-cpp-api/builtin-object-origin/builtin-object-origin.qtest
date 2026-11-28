@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class BuiltinObjectOriginTest
+
+#! Tests that an object of a builtin class records the restrictions of the code that created it (issue #7039)
+/** A builtin method that checks its caller when it runs (ProgramContextProbe::callerRestrictsDomain(), which calls
+    qore_caller_restricts_domain() as binary modules do before reading host information) applies the restrictions of
+    the code that created the object also when other code calls it: trusted code, also under a host grant
+    (SandboxManager::callWithSystemPolicy()).  Before issue #7039 was fixed, an object of a builtin class recorded
+    nothing, and such a method judged the trusted code that called it instead of the object's creator.
+*/
+class BuiltinObjectOriginTest inherits QUnit::Test {
+    private {
+        Program tenant;
+    }
+
+    const TenantSource = "%modern
+object sub make() {
+    return new Qore::CppApiTest::ProgramContextProbe();
+}
+bool sub check(object o, int domain) {
+    return o.callerRestrictsDomain(domain);
+}
+object sub copy_of(object o) {
+    return o.copy();
+}
+Dir sub make_dir() {
+    return new Dir();
+}
+string sub dir_path(Dir d) {
+    return d.path();
+}
+";
+
+    constructor() : Test("BuiltinObjectOrigin", "1.0", \ARGV) {
+        addTestCase("an object that restricted code created", \restrictedCreatorTest());
+        addTestCase("an object that unrestricted code created", \unrestrictedCreatorTest());
+        addTestCase("copies", \copyTest());
+        addTestCase("the form of a path follows the code that gets it", \pathFormTest());
+        addTestCase("the recorded restrictions", \recordedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tenant = new Program(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        tenant.parse(TenantSource, "tenant");
+    }
+
+    restrictedCreatorTest() {
+        object o = tenant.callFunction("make");
+        # the restricted code itself is judged restricted
+        assertTrue(tenant.callFunction("check", o, DOM_EXTERNAL_INFO), "the creator");
+        # trusted code that calls the method of the object that the restricted code created: the creator's restrictions
+        assertTrue(o.callerRestrictsDomain(DOM_EXTERNAL_INFO), "trusted code");
+        # also under a host grant, which lends external information only to the trusted code's own work
+        assertTrue(SandboxManager::callWithSystemPolicy(bool sub () {
+            return o.callerRestrictsDomain(DOM_EXTERNAL_INFO);
+        }), "trusted code under a host grant");
+        # only the creator's restrictions: it is not restricted from the network
+        assertFalse(o.callerRestrictsDomain(DOM_NETWORK), "a domain that the creator is not restricted from");
+    }
+
+    unrestrictedCreatorTest() {
+        object o = new ProgramContextProbe();
+        assertFalse(o.callerRestrictsDomain(DOM_EXTERNAL_INFO), "trusted code");
+        assertFalse(SandboxManager::callWithSystemPolicy(bool sub () {
+            return o.callerRestrictsDomain(DOM_EXTERNAL_INFO);
+        }), "trusted code under a host grant");
+        # restricted code that calls the method of an object that the host created is restricted itself
+        assertTrue(tenant.callFunction("check", o, DOM_EXTERNAL_INFO), "restricted code");
+    }
+
+    copyTest() {
+        # a copy that restricted code makes of an object that the host created has the copier's restrictions
+        object host_made = new ProgramContextProbe();
+        object tenant_copy = tenant.callFunction("copy_of", host_made);
+        assertTrue(tenant_copy.callerRestrictsDomain(DOM_EXTERNAL_INFO), "a copy that restricted code made");
+        assertFalse(tenant_copy.callerRestrictsDomain(DOM_NETWORK), "only the copier's restrictions");
+        # the source keeps its own
+        assertFalse(host_made.callerRestrictsDomain(DOM_EXTERNAL_INFO), "the source of the copy");
+        # a copy that the host makes of an object that restricted code created keeps the creator's restrictions
+        object tenant_made = tenant.callFunction("make");
+        assertTrue(tenant_made.copy().callerRestrictsDomain(DOM_EXTERNAL_INFO), "a copy of a restricted object");
+        # a copy that the host makes of its own object has none
+        assertFalse(host_made.copy().callerRestrictsDomain(DOM_EXTERNAL_INFO), "a copy of the host's object");
+    }
+
+    #! the form of a path that a builtin method returns follows the code that gets it, not the object's creator
+    #! (the receiver rule of issue #7662, which the restrictions that an object records do not change)
+    pathFormTest() {
+        string cwd = getcwd();
+        # an object that restricted code made: the host gets the host's form, also under a host grant
+        Dir tenant_dir = tenant.callFunction("make_dir");
+        assertEq(cwd, tenant_dir.path(), "the host: an object that restricted code made");
+        assertEq(cwd, SandboxManager::callWithSystemPolicy(string sub () { return tenant_dir.path(); }),
+            "the host under a host grant");
+        # restricted code gets the restricted form from its own object and from one that the host lends it
+        assertEq(".", tenant.callFunction("dir_path", tenant_dir), "restricted code: its own object");
+        Dir host_dir();
+        assertEq(".", tenant.callFunction("dir_path", host_dir), "restricted code: the host's object");
+        # a copy that restricted code made of the host's object
+        Dir tenant_copy = tenant.callFunction("copy_of", host_dir);
+        assertEq(cwd, tenant_copy.path(), "the host: a copy that restricted code made");
+        assertEq(".", tenant.callFunction("dir_path", tenant_copy), "restricted code: its copy");
+        # the operations of the same object follow its creator (see restrictedCreatorTest())
+        object probe = tenant.callFunction("make");
+        assertTrue(probe.callerRestrictsDomain(DOM_EXTERNAL_INFO), "an operation for an object of restricted code");
+    }
+
+    recordedTest() {
+        # the restrictions that a scheduler sees for the object (qore_callable_origin_restrictions(), issue #7056)
+        object o = tenant.callFunction("make");
+        assertEq(PO_NO_EXTERNAL_INFO, cpp_api_callable_origin_restrictions(o) & PO_NO_EXTERNAL_INFO);
+        assertEq(0, cpp_api_callable_origin_restrictions(new ProgramContextProbe()));
+    }
+}
