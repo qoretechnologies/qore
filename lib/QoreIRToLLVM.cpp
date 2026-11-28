@@ -17500,8 +17500,9 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     // they hold in their cache are stored as IR-only locals (see QoreIRFunction::reference_slot_locals)
     // locals that keep a reference they hold in their cache are stored as IR-only locals (see
     // QoreIRFunction::reference_slot_locals), as are object locals, whose object has a real reference from the cache
-    // (see QoreIRFunction::real_reference_locals)
-    if (func.reference_slot_locals.empty() && func.real_reference_locals.empty()) {
+    // (see QoreIRFunction::real_reference_locals), and the locals that the code removes itself (see
+    // QoreIRFunction::remove_slot_locals, qore#7791)
+    if (func.reference_slot_locals.empty() && func.real_reference_locals.empty() && func.remove_slot_locals.empty()) {
         ir_storage_locals.clear();
         ir_only_locals_set = func.ir_only_locals.empty()
             ? nullptr : &func.ir_only_locals;
@@ -17509,6 +17510,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
         ir_storage_locals = func.ir_only_locals;
         ir_storage_locals.insert(func.reference_slot_locals.begin(), func.reference_slot_locals.end());
         ir_storage_locals.insert(func.real_reference_locals.begin(), func.real_reference_locals.end());
+        ir_storage_locals.insert(func.remove_slot_locals.begin(), func.remove_slot_locals.end());
         ir_only_locals_set = &ir_storage_locals;
     }
     reload_exempt_locals_set = ir_only_locals_set;
@@ -18840,7 +18842,9 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                     || store->mode != AssignmentMode::Normal || store->is_ref
                     || !store->initial_assignment
                     || store->operands.size() != 1
-                    || readsThroughReference(local)) {
+                    || readsThroughReference(local)
+                    // a remove of the local writes it too (qore#7791)
+                    || func.remove_slot_locals.count(reinterpret_cast<const void*>(local))) {
                 continue;
             }
             QoreIRValue source = store->operands.front();
@@ -18983,6 +18987,8 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                     || readsThroughReference(local)
                     || func.has_opaque_ast_local_access
                     || func.isAstVisibleLocal(local_key)
+                    // a remove of the local writes it too, which the stores of the local do not show (qore#7791)
+                    || func.remove_slot_locals.count(local_key)
                     || !assigned_non_nothing_locals.count(local_key)) {
                 continue;
             }
@@ -19515,9 +19521,10 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                 }
                 auto loads = local_load_instructions.find(local);
                 const void* local_key = reinterpret_cast<const void*>(local);
+                // a remove of the local writes it too, which the stores of the local do not show (qore#7791)
                 if (!local || stores.size() != 1
                         || loads == local_load_instructions.end()
-                        || loads->second.empty()) {
+                        || loads->second.empty() || func.remove_slot_locals.count(local_key)) {
                     continue;
                 }
                 const QoreIRLocalInstruction* store = stores.front();
@@ -43106,6 +43113,35 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
 
             const void* local_key = findLVPathRootLocalKey(path_inst);
+            // the remove of a local itself (qore#7791): a local whose native cache is its storage (an IR-only body
+            // local that is not native scalar, see QoreIRFunction::computeIROnlyLocals()) has its value moved out of
+            // the cache, and a local on the runtime stack is removed there by a helper of its own
+            const bool remove_local_root = inst->opcode == QoreIROpcode::LValuePathUnary
+                && path_inst->unary_op == LVUnaryOp::Remove && !direct_self_mutation && local_key
+                && path_inst->path.size() == 1 && path_inst->path[0].kind == LVPathStepKind::LocalVar;
+            const bool remove_root_ir_only = remove_local_root && ir_only_locals_set
+                && ir_only_locals_set->count(local_key);
+            // a body local in the IR storage set of the native code (ir_only_locals_set, which the AOT adjustment
+            // narrows to the locals that the native code keeps off the runtime stack) has its native cache as its
+            // storage: its stores do not publish it to the runtime stack
+            const bool removed_ir_local = remove_root_ir_only && current_ir_func->hasIRStorage(local_key)
+                && ir_only_body_locals.count(local_key)
+                && !native_int_locals.count(local_key) && !native_float_locals.count(local_key)
+                && !native_bool_locals.count(local_key)
+                && !preinstantiated_entry_cleanup_by_local.count(local_key)
+                && !fast_entry_param_allocas_by_local.count(local_key);
+            const bool removed_runtime_local = remove_local_root && !remove_root_ir_only
+                && !reinterpret_cast<const LocalVar*>(local_key)->closureUse();
+            // a local that the native code keeps off the runtime stack cannot be removed by the generic helper, which
+            // resolves the variable there; unreachable: the classification gives IR storage only to removed body locals
+            // whose cache is a boxed value (see qore_ir_remove_root_keeps_storage()), and the local-assignment analysis
+            // makes every root of an lvalue path native-unsafe (qore_ir_analyze_local_assignment()), so that no such
+            // local gets a native representation; a release build fails the lowering of the function instead
+            if (remove_root_ir_only && !removed_ir_local) {
+                assert(false);
+                error = "remove of a local that has native storage";
+                return false;
+            }
             // an assignment can be the first write of a closure-use local of this function: it is created in this
             // frame first, as for StoreLValue; a variable of another scope (a top-level local or a variable that a
             // closure captures) already exists and must not be shadowed in this frame
@@ -43479,6 +43515,51 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 static_cast<int32_t>(path_inst->unary_op)),
                              llvm::ConstantInt::get(i32_type, path_inst->ref_rv ? 1 : 0),
                              xsink_arg}, module, llvm_func, inst);
+                    } else if (removed_ir_local) {
+                        // the remove of a local whose native cache is its storage (qore#7791): the value is moved out
+                        // of the cache, which is left without a value, as the AST interpreter moves it out of the
+                        // variable (qore_ir_remove_storage_value()); such a local never holds a reference there (see
+                        // QoreIRFunction::computeIROnlyLocals())
+                        auto cache_it = local_allocas.find(local_key);
+                        if (cache_it == local_allocas.end()) {
+                            // no store to the local has been emitted yet: a body local starts as NOTHING
+                            llvm::IRBuilder<> alloca_builder(&llvm_func->getEntryBlock(),
+                                llvm_func->getEntryBlock().begin());
+                            llvm::AllocaInst* new_alloca = alloca_builder.CreateAlloca(i64_type, nullptr, "local");
+                            alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), new_alloca);
+                            local_allocas[local_key] = LocalCacheSlot(new_alloca);
+                            cache_it = local_allocas.find(local_key);
+                        }
+                        // raw local cache: the value that the local holds is taken with the cache's reference
+                        llvm::Value* storage = cache_it->second.storage();
+                        result_val = builder->CreateLoad(i64_type, storage);
+                        builder->CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), storage);
+                        if (isRealReferenceLocal(local_key)) {
+                            // the object loses the real reference that it has from the cache
+                            auto unmark_fn = module.getOrInsertFunction("qore_rt_object_slot_unmark",
+                                llvm::FunctionType::get(void_type, {i64_type}, false));
+                            builder->CreateCall(unmark_fn, {result_val});
+                        }
+                    } else if (removed_runtime_local) {
+                        // the remove of a local on the runtime stack (qore#7791): the variable is removed as the AST
+                        // interpreter removes it (LocalVar::remove()), without the navigation of an lvalue path
+                        if (aot_slots) {
+                            int32_t remove_slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(local_key);
+                            auto ft = llvm::FunctionType::get(i64_type, {ptr_type, i32_type, ptr_type}, false);
+                            auto fn = module.getOrInsertFunction("qore_rt_remove_local_aot", ft);
+                            auto fn_throwing = module.getOrInsertFunction("qore_rt_remove_local_aot_throwing", ft);
+                            result_val = emitMaybeInvoke(fn, fn_throwing,
+                                {aot_ctx_arg, llvm::ConstantInt::get(i32_type, remove_slot), xsink_arg},
+                                module, llvm_func, inst);
+                        } else {
+                            auto ft = llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false);
+                            auto fn = module.getOrInsertFunction("qore_rt_remove_local", ft);
+                            auto fn_throwing = module.getOrInsertFunction("qore_rt_remove_local_throwing", ft);
+                            llvm::Value* var_ptr = builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type,
+                                reinterpret_cast<uint64_t>(local_key)), ptr_type);
+                            result_val = emitMaybeInvoke(fn, fn_throwing, {var_ptr, xsink_arg}, module, llvm_func,
+                                inst);
+                        }
                     } else if (aot_slots) {
                         auto ft = llvm::FunctionType::get(i64_type,
                             {ptr_type, i32_type, ptr_type, ptr_type}, false);
@@ -43623,7 +43704,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // and force unnecessary COW. Refresh that known root immediately;
             // lazy bulk invalidation can otherwise leave control-flow tests
             // reading the cleared/stale cache.
-            if (local_key && canReloadLocalFromRuntime(local_key, false)) {
+            if (removed_ir_local) {
+                // the local's storage is its native cache, which the remove changed itself (qore#7791)
+            } else if (local_key && canReloadLocalFromRuntime(local_key, false)) {
                 reloadLocalFromRuntime(local_key, module, llvm_func, false);
             } else {
                 // Conservative fallback: reference/global paths can still make

@@ -2745,6 +2745,48 @@ static inline void setValueSlot(IRValueSlots& values,
     values[id] = new_val;
 }
 
+//! Executes the remove of a local that keeps its value in its slot (qore#7791)
+/** The value is moved out of the slot, which is left without a value, as the AST interpreter moves it out of the
+    variable (qore_ir_remove_storage_value()), and becomes the instruction's result, or is released when the result is
+    not used (a remove statement, qore#6823); the value of the local's initializer that the frame still holds is
+    released first, as for the remove of a variable on the runtime stack.  Out of line, so that the frame of
+    QoreIRInterpreter::execute() holds none of its state.  The caller releases the slots of earlier loads of the local
+    first.
+
+    @return true if an exception was raised
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_exec_remove_slot_local(IRCallFrame& frame, IRValueSlots& values,
+        const QoreIRLValuePathInstruction* path_inst, ExceptionSink* xsink) {
+    uint32_t sid = path_inst->lvalue_slot_id;
+    if (sid < frame.local_init_slots.size() && frame.local_init_slots[sid] != UINT32_MAX) {
+        uint32_t init_slot = frame.local_init_slots[sid];
+        if (init_slot < values.size()) {
+            removeCleanupEntry(frame.cleanup, init_slot);
+            values[init_slot].discard(xsink);
+            values[init_slot] = QoreValue();
+        }
+        frame.local_init_slots[sid] = UINT32_MAX;
+    }
+    QoreValue res = qore_ir_remove_storage_value(frame.locals_slot_cache.storage(sid),
+        frame.locals_slot_cache.isRealSlot(sid), xsink);
+    // the slot holds the value of the local, also when it is NOTHING
+    if (sid < frame.locals_instantiated.size()) {
+        frame.locals_instantiated[sid] = true;
+    }
+    if (sid < frame.locals_lvar_cache.size()) {
+        frame.locals_lvar_cache[sid] = nullptr;
+    }
+    if (path_inst->result.isValid() && !*xsink) {
+        setValueSlot(values, path_inst->result.id, res, xsink);
+        if (res.needsRef()) {
+            frame.cleanup.push_back(path_inst->result.id);
+        }
+    } else {
+        res.discard(xsink);
+    }
+    return static_cast<bool>(*xsink);
+}
+
 //! Executes ReadReferenceThrough: the referenced value of a reference element, or the value itself (qore#6662)
 /** @return true if an exception was raised
 */
@@ -21862,6 +21904,28 @@ load_local_done:
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
+                }
+                // the remove of a local that keeps its value in its slot (qore#7791): the value is moved out of the
+                // slot, which is left without a value, as the AST interpreter moves it out of the variable
+                if (path_inst->unary_op == LVUnaryOp::Remove && path_inst->path.size() == 1
+                        && path_inst->path[0].kind == LVPathStepKind::LocalVar
+                        && path_inst->lvalue_slot_id < locals_ir_only.size() && locals_ir_only[path_inst->lvalue_slot_id]
+                        && path_inst->lvalue_slot_id < locals_slot_cache.size()) {
+                    // the interpreter's own references to the value (the slots of earlier loads of the local and the
+                    // value of its initializer) are released, as for the remove of a variable on the runtime stack
+                    clearLoadSlots(path_inst->lvalue_slot_id);
+                    bool raised = qore_ir_exec_remove_slot_local(frame, values, path_inst, xsink);
+                    markParentLValuePathDirty(path_inst);
+                    if (raised) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
+                    ++ip;
+                    break;
                 }
                 // Per-invocation private path copy; see patchLVPathLocal for why
                 // mutating path_inst->path directly is a data race.  This is the

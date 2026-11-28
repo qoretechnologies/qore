@@ -552,6 +552,9 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_cleanup_run_frame", reinterpret_cast<void*>(&qore_rt_cleanup_run_frame) },
     { "qore_rt_cleanup_release_frame_slots", reinterpret_cast<void*>(&qore_rt_cleanup_release_frame_slots) },
     { "qore_rt_object_slot_release", reinterpret_cast<void*>(&qore_rt_object_slot_release) },
+    { "qore_rt_object_slot_unmark", reinterpret_cast<void*>(&qore_rt_object_slot_unmark) },
+    { "qore_rt_remove_local", reinterpret_cast<void*>(&qore_rt_remove_local) },
+    { "qore_rt_remove_local_aot", reinterpret_cast<void*>(&qore_rt_remove_local_aot) },
     { "qore_rt_object_slot_replace", reinterpret_cast<void*>(&qore_rt_object_slot_replace) },
     { "qore_rt_iterator_cleanup_frame", reinterpret_cast<void*>(&qore_rt_iterator_cleanup_frame) },
     { "qore_rt_reload_chain_rotate", reinterpret_cast<void*>(&qore_rt_reload_chain_rotate) },
@@ -1476,6 +1479,17 @@ extern "C" DLLEXPORT void qore_rt_cleanup_push(uint64_t** stack, int32_t* count,
 extern "C" DLLEXPORT void qore_rt_object_slot_release(uint64_t value, ExceptionSink* xsink) {
     QoreValue v = fromBits(value);
     qore_release_real_reference_value(v, xsink);
+}
+
+//! Takes the real reference that the native cache of an object local gave the object it held from the object, when
+//! the value is moved out of the cache by the remove operator (qore#7791)
+/** The value keeps its reference, which passes to the code; see qore_ir_remove_storage_value()
+*/
+extern "C" DLLEXPORT void qore_rt_object_slot_unmark(uint64_t value) {
+    QoreValue v = fromBits(value);
+    if (v.getType() == NT_OBJECT) {
+        qore_object_private::get(*v.get<QoreObject>())->unsetRealReference();
+    }
 }
 
 //! Stores a value in the native cache of an object local: the object stored is marked with a real reference, and the
@@ -19184,6 +19198,52 @@ extern "C" DLLEXPORT void qore_rt_unique_local_aot(QoreAOTContext* ctx, int32_t 
     if (old) {
         old->deref(xsink);
     }
+}
+
+//! Removes the value of a local variable on the runtime stack, as the remove operator on the variable does (qore#7791)
+/** The variable is removed as the AST interpreter removes it (LocalVar::remove()): a variable holding a reference
+    removes the referenced lvalue, and a read-only variable raises its error; native code calls this instead of the
+    generic lvalue path helper (qore_rt_lv_path_unary()) for the remove of a local itself that is not closure-bound
+
+    @return the value removed, with a reference for the code
+*/
+extern "C" DLLEXPORT uint64_t qore_rt_remove_local(LocalVar* var, ExceptionSink* xsink) try {
+    assert(var && !var->closureUse());
+    LValueRemoveHelper lvrh(*var, xsink, false);
+    if (!lvrh) {
+        return toBits(QoreValue());
+    }
+    bool static_assignment = false;
+    QoreValue rv = lvrh.remove(static_assignment);
+    // a borrowed value (self, which is not removed here) is not given to the code, as in the IR interpreter
+    if (static_assignment) {
+        rv = QoreValue();
+    }
+    return toBits(rv);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
+extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_remove_local_throwing(LocalVar* var,
+        ExceptionSink* xsink) {
+    uint64_t result = qore_rt_remove_local(var, xsink);
+    if (xsink && *xsink) {
+        throw QoreJITException();
+    }
+    return result;
+}
+
+//! qore_rt_remove_local() for the local of an AOT local slot
+extern "C" DLLEXPORT uint64_t qore_rt_remove_local_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink) {
+    assert(ctx && idx >= 0 && idx < ctx->num_locals);
+    return qore_rt_remove_local(ctx->locals[idx], xsink);
+}
+
+extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_remove_local_aot_throwing(QoreAOTContext* ctx,
+        int32_t idx, ExceptionSink* xsink) {
+    uint64_t result = qore_rt_remove_local_aot(ctx, idx, xsink);
+    if (xsink && *xsink) {
+        throw QoreJITException();
+    }
+    return result;
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_weak_assignment_source_local_aot(QoreAOTContext* ctx, int32_t idx,

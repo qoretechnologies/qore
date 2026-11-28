@@ -5926,6 +5926,10 @@ private:
             if (fn->real_reference_ir_only_locals.count(key)) {
                 helper->real_reference_ir_only_locals.insert(key);
             }
+            // a removed local keeps its storage in the helper too (qore#7791)
+            if (fn->remove_slot_locals.count(key)) {
+                helper->remove_slot_locals.insert(key);
+            }
         }
         for (const LocalVar* lv : region.shared_locals) {
             const void* key = reinterpret_cast<const void*>(lv);
@@ -5940,6 +5944,8 @@ private:
             // and an object local is on the runtime stack in both functions, which marks its object as a variable
             fn->real_reference_locals.erase(key);
             fn->real_reference_ir_only_locals.erase(key);
+            // and a removed local, which both functions remove there (qore#7791)
+            fn->remove_slot_locals.erase(key);
             if (fn->reference_store_locals.count(key)) {
                 helper->reference_store_locals.insert(key);
             }
