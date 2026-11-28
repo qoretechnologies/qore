@@ -459,6 +459,8 @@ public:
     template <typename F>
     QoreIRValue lowerWithImplicitContext(QoreIRValue element, QoreIRValue index, const QoreProgramLocation* loc,
             QoreIRBasicBlock* loop_cleanup, std::string& error, F&& lower);
+    //! Builds the list<auto> exposed by $$ in a functional operator.
+    QoreIRValue createImplicitArgList(QoreIRValue first, QoreIRValue second, const QoreProgramLocation* loc);
     //! Lowers code that runs with the implicit argument list (arg0) or (arg0, arg1) (see the definition)
     template <typename F>
     QoreIRValue lowerWithImplicitArgs(QoreIRValue arg0, QoreIRValue arg1, QoreIRValue index,
