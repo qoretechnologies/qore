@@ -1,0 +1,369 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires GroqDataProvider
+%requires reflection
+
+%exec-class DataProviderDetachedRegistrationsTest
+
+#! The process-wide catalog and registries of DataProvider for code that a trusted (governed) sandbox governs
+/** Such code registers factories, types, apps, actions, listeners and child provider classes whose values record no
+    sandbox provenance (created in SandboxManager::callDetached()) and run no code of its own Program; values that
+    record its sandbox, and its own classes and closures, are refused, as is everything for restricted code.  The
+    sandbox's interrupts do not reach the later users of what it registered (qore#7745).  The host's code plays the
+    library.
+*/
+
+#! a factory of the host (library code)
+class HostFactory inherits AbstractDataProviderFactory {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    #! has a cancellation point
+    string block() {
+        Mutex m();
+        m.lock();
+        m.unlock();
+        return "ran";
+    }
+
+    private hash<DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProviderFactoryInfo>{
+            "name": name,
+            "desc": "test factory",
+        };
+    }
+
+    private hash<DataProviderInfo> getProviderInfoImpl() {
+        return <DataProviderInfo>{"type": "HostChild"};
+    }
+
+    private Class getClassImpl() {
+        return Class::forName("HostChild");
+    }
+}
+
+#! a child data provider of the host
+class HostChild inherits AbstractDataProvider {
+    constructor(*hash<auto> opts) {
+    }
+
+    string getName() {
+        return "host-child";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "HostChild"};
+    }
+}
+
+#! a catalog change listener of the host
+class HostListener inherits DataProviderCatalogChangeListener {
+    public {
+        int calls = 0;
+    }
+
+    catalogChanged(int revision) {
+        Mutex m();
+        m.lock();
+        m.unlock();
+        ++calls;
+    }
+}
+
+#! the manager of the current case
+our *SandboxManager current_sm;
+#! the names of the cases
+our int seq;
+
+string sub new_name(string prefix) {
+    return sprintf("%s-%d-%d", prefix, getpid(), ++seq);
+}
+
+HostFactory sub host_factory(string name) {
+    return new HostFactory(name);
+}
+
+AbstractDataProviderType sub host_type() {
+    return new HashDataType("q7745");
+}
+
+#! the last listener that the host created
+our *HostListener last_listener;
+
+HostListener sub host_listener() {
+    return last_listener = new HostListener();
+}
+
+Class sub host_child_class() {
+    return Class::forName("HostChild");
+}
+
+#! an initialization of library code that registers an app
+code sub host_app_init(string app) {
+    return sub () {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app + " Display",
+            "short_desc": "test",
+            "desc": "test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        }));
+    };
+}
+
+class DataProviderDetachedRegistrationsTest inherits QUnit::Test {
+    public {
+        const Modes = ("trusted", "restricting");
+
+        #! the code of the tenant
+        const TenantSource = "%requires reflection
+%requires DataProvider
+%requires GroqDataProvider
+class TFactory inherits DataProvider::AbstractDataProviderFactory {
+    private hash<DataProvider::DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProvider::DataProviderFactoryInfo>{'name': 'q7745-tenant-factory', 'desc': 'tenant'};
+    }
+    private hash<DataProvider::DataProviderInfo> getProviderInfoImpl() {
+        return <DataProvider::DataProviderInfo>{'type': 'TFactory'};
+    }
+    private Class getClassImpl() {
+        return Class::forName('TFactory');
+    }
+}
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+string sub factory_detached(string name) {
+    return run(sub () {
+        DataProvider::DataProvider::registerFactory(SandboxManager::callDetached(sub () {
+            return host_factory(name);
+        }));
+        return 'registered';
+    });
+}
+
+string sub factory_plain(string name) {
+    return run(sub () { DataProvider::DataProvider::registerFactory(host_factory(name)); return 'registered'; });
+}
+
+string sub factory_own() {
+    return run(sub () {
+        DataProvider::DataProvider::registerFactory(SandboxManager::callDetached(sub () { return new TFactory(); }));
+        return 'registered';
+    });
+}
+
+string sub type_detached(string path) {
+    return run(sub () {
+        DataProvider::DataProvider::registerType(path, SandboxManager::callDetached(sub () { return host_type(); }));
+        return 'registered';
+    });
+}
+
+string sub type_plain(string path) {
+    return run(sub () { DataProvider::DataProvider::registerType(path, host_type()); return 'registered'; });
+}
+
+string sub listener_detached() {
+    return run(sub () {
+        return DataProvider::DataProviderActionCatalog::addCatalogChangeListener(SandboxManager::callDetached(
+            sub () { return host_listener(); }));
+    });
+}
+
+string sub listener_plain() {
+    return run(sub () {
+        return DataProvider::DataProviderActionCatalog::addCatalogChangeListener(host_listener());
+    });
+}
+
+string sub pending_app(string app) {
+    return run(sub () {
+        DataProvider::DataProviderActionCatalog::registerPendingApp(app, SandboxManager::callDetached(sub () {
+            return host_app_init(app);
+        }));
+        return 'registered';
+    });
+}
+
+string sub pending_app_own(string app) {
+    return run(sub () {
+        DataProvider::DataProviderActionCatalog::registerPendingApp(app, sub () {});
+        return 'registered';
+    });
+}
+
+string sub child_detached(string name) {
+    return run(sub () {
+        GroqDataProvider::GroqDataProvider::registerChild(name, SandboxManager::callDetached(sub () {
+            return host_child_class();
+        }));
+        return 'registered';
+    });
+}
+
+string sub child_own(string name) {
+    return run(sub () {
+        GroqDataProvider::GroqDataProvider::registerChild(name, SandboxManager::callDetached(sub () {
+            return Class::forName('TFactory');
+        }));
+        return 'registered';
+    });
+}
+";
+    }
+
+    constructor() : QUnit::Test("DataProviderDetachedRegistrationsTest", "1.0") {
+        addTestCase("data provider factories", \factoryTest());
+        addTestCase("data provider types", \typeTest());
+        addTestCase("catalog change listeners", \listenerTest());
+        addTestCase("pending apps", \pendingAppTest());
+        addTestCase("child data provider classes", \childTest());
+        set_return_value(main());
+    }
+
+    private static SandboxManager manager(string mode) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (mode == "trusted") {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        return sm;
+    }
+
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_factory", "host_type", "host_listener", "host_child_class", "host_app_init")) {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! calls \a func with \a args in a tenant of each mode; returns the result for each
+    private hash<auto> runAll(string func, *softlist<auto> args) {
+        hash<auto> rv;
+        foreach string mode in (Modes) {
+            current_sm = manager(mode);
+            Program p = tenant(current_sm);
+            rv{mode} = p.callFunctionArgs(func, args);
+            remove current_sm;
+        }
+        return rv;
+    }
+
+    factoryTest() {
+        string trusted_name = new_name("q7745-factory");
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        assertEq("\"registered\"", p.callFunction("factory_detached", trusted_name));
+        # the factory runs without the sandbox's interrupts for its later users
+        current_sm.requestInterrupt();
+        assertEq("ran", cast<HostFactory>(DataProvider::getFactoryEx(trusted_name)).block());
+        current_sm.clearInterrupt();
+        # a factory that records the sandbox, and a factory of the tenant's own class, are refused
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("factory_plain", new_name("q7745-plain")));
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("factory_own"));
+        remove current_sm;
+        # restricted code is refused
+        current_sm = manager("restricting");
+        p = tenant(current_sm);
+        assertRegex("^error: (DATA-PROVIDER-REGISTRATION-DENIED|SANDBOX-CAPABILITY-ERROR)$",
+            p.callFunction("factory_detached", new_name("q7745-r")));
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("factory_plain", new_name("q7745-r")));
+        remove current_sm;
+    }
+
+    typeTest() {
+        string path = "/qore/test/" + new_name("q7745-type");
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        assertEq("\"registered\"", p.callFunction("type_detached", path));
+        current_sm.requestInterrupt();
+        assertEq("q7745", DataProvider::getType(path).getName());
+        current_sm.clearInterrupt();
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("type_plain",
+            "/qore/test/" + new_name("q7745-type")));
+        remove current_sm;
+        current_sm = manager("restricting");
+        p = tenant(current_sm);
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("type_plain",
+            "/qore/test/" + new_name("q7745-type")));
+        remove current_sm;
+    }
+
+    listenerTest() {
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        string id = p.callFunction("listener_detached");
+        assertRegex("^[0-9]+$", id);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id.toInt());
+        # a change of the catalog by the host calls the listener on the host's thread, without the sandbox's
+        # interrupts
+        current_sm.requestInterrupt();
+        string app = new_name("q7745-app");
+        host_app_init(app)();
+        current_sm.clearInterrupt();
+        assertEq((), DataProviderActionCatalog::getCatalogChangeListenerFailures(id.toInt()));
+        assertGt(0, last_listener.calls);
+        assertEq("error: DATA-PROVIDER-LISTENER-ERROR", p.callFunction("listener_plain"));
+        remove current_sm;
+        current_sm = manager("restricting");
+        p = tenant(current_sm);
+        assertEq("error: DATA-PROVIDER-LISTENER-ERROR", p.callFunction("listener_plain"));
+        remove current_sm;
+    }
+
+    pendingAppTest() {
+        string app = new_name("q7745-pending");
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        assertEq("\"registered\"", p.callFunction("pending_app", app));
+        assertEq(app, DataProviderActionCatalog::getAppEx(app).name);
+        # an initialization of the tenant's own code is refused
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("pending_app_own",
+            new_name("q7745-pending")));
+        remove current_sm;
+        current_sm = manager("restricting");
+        p = tenant(current_sm);
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("pending_app_own",
+            new_name("q7745-pending")));
+        remove current_sm;
+    }
+
+    childTest() {
+        hash<auto> rv = runAll("child_detached", new_name("q7745-child"));
+        assertEq("\"registered\"", rv.trusted);
+        assertRegex("^error: (SANDBOX-REGISTRATION-ERROR|SANDBOX-CAPABILITY-ERROR)$", rv.restricting);
+        # a class of the tenant's own Program is refused, also as a class object created detached
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("child_own", new_name("q7745-child")));
+        remove current_sm;
+    }
+}

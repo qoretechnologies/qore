@@ -2199,7 +2199,7 @@ string get_global_http2_mode() {
 
     @throw BLACKLIST-ERROR the module name contains a NUL character; see @ref path_nul_characters
     @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the registry,
-        which is process-wide (see @ref sandbox_process_wide_registries)
+        which is process-wide and a security control of the host (see @ref sandbox_process_wide_registries)
 
     A blacklisted module is refused in every form and however it is loaded: as a binary module, an AOT module, a
     source module or a @ref separated_modules "separated module" (by name, by the path of its file or directory, with
@@ -2211,7 +2211,8 @@ string get_global_http2_mode() {
     @since %Qore 2.1
 */
 int qore_add_module_to_blacklist(string name, string message = "by an API call") [flags=NAMED_ARGS;dom=PROCESS] {
-    // the blacklist is process-wide: code that a sandbox governs cannot change it (qore#6744)
+    // the blacklist is process-wide and a security control of the host: code that any sandbox governs cannot change
+    // it (qore#6744, qore#7745)
     if (qore_check_process_wide_registration("change the module blacklist", xsink)) {
         return QoreValue();
     }
@@ -2234,7 +2235,7 @@ int qore_add_module_to_blacklist(string name, string message = "by an API call")
     blacklisted
     @throw BLACKLIST-ERROR the module name contains a NUL character; see @ref path_nul_characters
     @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the registry,
-        which is process-wide (see @ref sandbox_process_wide_registries)
+        which is process-wide and a security control of the host (see @ref sandbox_process_wide_registries)
 
     If the given module is already in the blacklist, then no error is raised
 
@@ -2243,7 +2244,8 @@ int qore_add_module_to_blacklist(string name, string message = "by an API call")
     @since %Qore 2.1
 */
 int qore_add_module_to_blacklist_ex(string name, string message = "by an API call") [flags=NAMED_ARGS;dom=PROCESS] {
-    // the blacklist is process-wide: code that a sandbox governs cannot change it (qore#6744)
+    // the blacklist is process-wide and a security control of the host: code that any sandbox governs cannot change
+    // it (qore#6744, qore#7745)
     if (qore_check_process_wide_registration("change the module blacklist", xsink)) {
         return QoreValue();
     }

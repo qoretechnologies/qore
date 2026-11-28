@@ -80,14 +80,18 @@
     getEnforcementLevel(), isEnforcementLevelFixed() and qore_caller_tenant_isolated()) with its feature macro
     QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL (#6842), qore_caller_owns_object(), qore_check_caller_owns_object() and
     qore_check_caller_deletes_object() with their feature macro QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK (#7102, #6842),
-    and qore_transfer_object_to_caller() with its feature macro QORE_HAVE_SANDBOX_OBJECT_TRANSFER (#6842), and the
-    restriction classes of uncontrolled APIs (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS,
-    qore_uncontrolled_api_refused_options(), qore_program_refuses_uncontrolled_apis(),
-    qore_caller_uncontrolled_api_restricted_classes(), qore_class_uncontrolled_api_refused_classes(),
-    qore_variant_uncontrolled_api_refused_classes(), QoreCallerRestrictionSnapshot,
-    qore_module_declare_enforced_domains(), qore_module_get_enforced_domains(), QoreModuleEnforcementScope,
-    QoreModuleCommandRestrictions::getCallerRestrictions(int64), QoreClass::setEnforcedDomains() and
-    QoreClass::getEnforcedDomains()) with their feature macro QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT (#7832);
+    and qore_transfer_object_to_caller() with its feature macro QORE_HAVE_SANDBOX_OBJECT_TRANSFER (#6842),
+    qore_check_process_wide_registration_of() with its feature macro QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF and
+    qore_register_sandbox_class_descriptor() with its feature macro QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR, and
+    qore_class_set_private_data_value_free() and qore_class_set_private_data_visitor() with their feature macro
+    QORE_HAVE_PRIVATE_DATA_VALUE_CHECK (#7745), and the restriction classes of uncontrolled APIs
+    (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS, qore_uncontrolled_api_refused_options(),
+    qore_program_refuses_uncontrolled_apis(), qore_caller_uncontrolled_api_restricted_classes(),
+    qore_class_uncontrolled_api_refused_classes(), qore_variant_uncontrolled_api_refused_classes(),
+    QoreCallerRestrictionSnapshot, qore_module_declare_enforced_domains(), qore_module_get_enforced_domains(),
+    QoreModuleEnforcementScope, QoreModuleCommandRestrictions::getCallerRestrictions(int64),
+    QoreClass::setEnforcedDomains() and QoreClass::getEnforcedDomains()) with their feature macro
+    QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT (#7832);
     changed in 2.3 (never in a released module API): qore_type_get_code_param_types() and
     qore_type_get_type_arguments() have forms that copy the types to a type_vec_t that the caller gives and return a
     bool (#6419), with their feature macros _QORE_HAS_CODE_PARAM_TYPES_BY_REF and _QORE_HAS_TYPE_ARGUMENTS_BY_REF;

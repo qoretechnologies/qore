@@ -51,12 +51,15 @@ public class GoogleCalendarDataProvider inherits GoogleDataProvider::GoogleApiPa
     }
 
     #! Register a new child data provider for Google calendars
-    /** @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
-            registry, which is process-wide (see @ref sandbox_process_wide_registries)
+    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+            registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
+            registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
+            in Qore::SandboxManager::callDetached())
     */
     static registerChild(string pathname, Reflection::Class cls) [dom=PROCESS_CONTROL] {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("register a child data provider");
+        # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
+        # registers only values that record no sandbox (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("register a child data provider", cls);
         if (childMap{pathname} || pathname == "events") {
             throw "GOOGLE-CALENDAR-CHILD-ERROR", sprintf("child %y already registered", pathname);
         }
@@ -65,12 +68,12 @@ public class GoogleCalendarDataProvider inherits GoogleDataProvider::GoogleApiPa
     }
 
     #! Deregister the named child data provider
-    /** @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
+    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries)
     */
     private static deregisterChild(string pathname) {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("register a child data provider");
+        # the registry is process-wide: restricted code cannot change it (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("register a child data provider", NOTHING);
         remove childMap{pathname};
     }
 

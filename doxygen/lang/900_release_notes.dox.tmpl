@@ -1610,6 +1610,12 @@
     send @ref Qore::Program::issueModuleCmd() "module commands" to another Program; trusting sandboxes keep interrupts,
     limits and I/O policies (@ref sandbox_manager_classes; <a href="https://github.com/qoretechnologies/qore/issues/7737">issue 7737</a>).
 
+    @par Process-Wide Registrations by Trusted (Governed) Code
+    Code that a trusted (governed) sandbox governs registers process-wide values that it creates in
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" in the registries of the library and of
+    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()"),
+    and loads modules as library code (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>).
+
     @par Configurable Exception Report Limit
     @ref exception_report_limit "QORE_EXCEPTION_REPORT_LIMIT" controls how many chained exceptions appear in an
     unhandled text report, including the errors from a syntax check (issue #2311).

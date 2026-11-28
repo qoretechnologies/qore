@@ -389,6 +389,14 @@ public:
     DLLLOCAL static qore_queue_private* get(QoreQueue& q) {
         return q.priv;
     }
+
+    //! returns a new list of the values in the queue, referenced, or nullptr for lack of memory (qore#7745)
+    /** Taken under the queue's lock, which no thread holds while it runs code of its own
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck() const;
 };
+
+//! the values that the private data of a Queue holds, for the value-aware registration checks (qore#7745)
+DLLLOCAL QoreListNode* qore_queue_check_values(AbstractPrivateData* pd);
 
 #endif // _QORE_QOREQUEUEINTERN_H

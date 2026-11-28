@@ -1,0 +1,23 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module outside the module path that the initialization of PcrNestInit loads by its path
+# (program-creator-restrictions-governed.qtest, PcrNestedInitChild.q): it runs an external process, so it cannot be
+# loaded with the restriction
+
+%modern
+
+module PcrNestMod {
+    version = "1.0";
+    desc = "a module that runs an external process";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrNestMod {
+#! runs an external process
+public string sub run() {
+    return backquote('true');
+}
+}

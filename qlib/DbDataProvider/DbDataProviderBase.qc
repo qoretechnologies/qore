@@ -279,15 +279,17 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
     #! Sets the datasource lookup
     static setDatasourceLookup(code datasource_lookup) [dom=PROCESS_CONTROL] {
-        # the lookup is process-wide and gives every caller's datasources (qore#6747)
-        DataProvider::checkSharedRegistration("DbDataProvider configuration", "datasource lookup", "");
+        # the lookup is process-wide and gives every caller's datasources (qore#6747); code that a trusted (governed)
+        # sandbox governs sets only one with no code or provenance of a sandbox (qore#7838)
+        DataProvider::checkSharedRegistrationOf("DbDataProvider configuration", "datasource lookup", "",
+            datasource_lookup);
         DbDataProviderBase::datasource_lookup = datasource_lookup;
     }
 
     #! Sets the table lookup
     static setTableLookup(code table_lookup) [dom=PROCESS_CONTROL] {
-        # the lookup is process-wide and gives every caller's tables (qore#6747)
-        DataProvider::checkSharedRegistration("DbDataProvider configuration", "table lookup", "");
+        # the lookup is process-wide and gives every caller's tables (qore#6747, qore#7838)
+        DataProvider::checkSharedRegistrationOf("DbDataProvider configuration", "table lookup", "", table_lookup);
         DbDataProviderBase::table_lookup = table_lookup;
     }
 
