@@ -1914,8 +1914,9 @@ DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
 
 //! the test hook that the first-run initialization of a static variable calls (qore#7876)
 /** Called with the variable and the phase: 0 after the initializer is evaluated, before its value is stored, with no
-    lock of the variable held; 1 while the value is stored, with the write lock of the variable held.  See
-    qore_dbg_set_static_var_init_hook()
+    lock of the variable held; 1 while the value is stored, with the write lock of the variable held; 2 when a first
+    access is about to wait for the initializer that another thread runs (qore#7880); 3 when the initializer starts,
+    with the variable's initialization gate held (qore#7880).  See qore_dbg_set_static_var_init_hook()
 */
 DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
 #endif
@@ -1931,6 +1932,18 @@ public:
         value; read without the lock by the fast path of an access, which then reads the value under the lock
     */
     std::atomic<bool> eval_init{false};
+    //! the gate of the first-run initialization (qore#7880)
+    /** Held by the thread that runs the initializer; a concurrent first access waits for it instead of running the
+        initializer itself, as for a C++ function-local static.  A recursive lock with deadlock detection: an
+        initializer that reads its own variable does not reach it (see evalInit()), and a cycle of initializers in
+        different threads raises THREAD-DEADLOCK instead of hanging
+    */
+    mutable VRMutex init_gate;
+    //! the number of runs of the initializer that ended, guarded by init_gate (qore#7880)
+    std::atomic<uint64_t> init_runs{0};
+    //! the exceptions of the last run of the initializer that failed, which a first access that waited for it gets;
+    //! guarded by init_gate (qore#7880)
+    QoreException* init_failure = nullptr;
     // flag telling if the initial value was provided by a builtin class rather than a Qore initializer
     bool builtin_value = false;
     //! set when the variable's value is held in external storage owned by a module
@@ -1992,8 +2005,12 @@ public:
 
     DLLLOCAL ~QoreVarInfo() {
         assert(!val.hasValue());
+        setInitFailure(nullptr);
         delete trusted_module.load(std::memory_order_relaxed);
     }
+
+    //! Replaces the exceptions of the last failed run of the initializer (qore#7880); \a e is taken over
+    DLLLOCAL void setInitFailure(QoreException* e);
 
     //! Records that the variable belongs to a class of a trusted module; the first record is kept
     /** @param pgm_id the ID of the module's Program

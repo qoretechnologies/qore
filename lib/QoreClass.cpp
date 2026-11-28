@@ -17024,6 +17024,14 @@ void static_var_init_hook(const QoreVarInfo* var, int phase) {
 #endif
 }
 
+void QoreVarInfo::setInitFailure(QoreException* e) {
+    if (init_failure) {
+        ExceptionSink xs;
+        init_failure->del(&xs);
+    }
+    init_failure = e;
+}
+
 int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pending) {
     printd(5, "QoreVarInfo::evalInit() %s committing %s var (exp: %s)\n", name, privpub(access), exp.getFullTypeName());
 
@@ -17033,6 +17041,31 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     // an initializer that reads its own variable sees its current value instead of recursing
     if (StaticVarInitScope::running(this)) {
         return 0;
+    }
+
+    // a first access while another thread runs the initializer waits for it, and the initializer runs once
+    // (qore#7880); a cycle of initializers in different threads raises THREAD-DEADLOCK, and the wait ends with the
+    // cancellation of the thread, as for any lock
+    uint64_t runs_seen = init_runs.load(std::memory_order_acquire);
+#ifdef DEBUG
+    {
+        int holder = init_gate.get_tid();
+        if (holder > 0 && holder != q_gettid()) {
+            static_var_init_hook(this, 2);
+        }
+    }
+#endif
+    if (init_gate.enter(xsink) < 0) {
+        return -1;
+    }
+    ON_BLOCK_EXIT([this] () { init_gate.exit(); });
+    if (eval_init.load(std::memory_order_acquire)) {
+        return 0;
+    }
+    // the initializer that this access waited for failed: its exceptions are this access's too
+    if (init_runs.load(std::memory_order_relaxed) != runs_seen && init_failure) {
+        qore_es_private::get(*xsink)->insert(new QoreException(*init_failure));
+        return -1;
     }
 
     // a variable whose value has been released (see clear()) is not initialized again: its value stays NOTHING, like
@@ -17052,6 +17085,11 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     // it uninitialized, and initializes it itself, instead of seeing it initialized without a value.  An initializer
     // that another thread runs at the same time is not waited for; the first value stored is the initial value.
     StaticVarInitScope init_scope(this);
+#ifdef DEBUG
+    static_var_init_hook(this, 3);
+#endif
+    // the run is counted when it ends, whatever its outcome; a waiting access compares the count (qore#7880)
+    ON_BLOCK_EXIT([this] () { init_runs.fetch_add(1, std::memory_order_release); });
     if (exp) {
         // the initializer runs with the parse options of the code that declares the variable, as a constant's does
         // (qore#6205) and as the code of a function runs with those of its declaration, not with those of the code
@@ -17092,14 +17130,24 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
         }
     }
     if (!init_xsink) {
+        setInitFailure(nullptr);
         return 0;
     }
 
     // a variable whose initialization failed has no value and stays uninitialized, so that every later read reports
     // the failure instead of returning a value that was never assigned
     if (defer_pending && qore_is_deferred_runtime_init_exception(&init_xsink)) {
+        setInitFailure(nullptr);
         init_xsink.clear();
         return 0;
+    }
+    // the exceptions are kept for the first accesses that waited for this run (qore#7880); a copy that cannot be made
+    // leaves them without one, and they run the initializer themselves
+    try {
+        const QoreException* head = qore_es_private::get(init_xsink)->head;
+        setInitFailure(head ? new QoreException(*head) : nullptr);
+    } catch (std::bad_alloc&) {
+        setInitFailure(nullptr);
     }
     xsink->assimilate(init_xsink);
     return -1;
