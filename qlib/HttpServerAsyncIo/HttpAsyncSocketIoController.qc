@@ -1605,8 +1605,8 @@ public class HttpAsyncSocketIoController {
     #! Submits a task that runs a work item of submitToHandlerPool() to the handler pool
     /** The task runs with the context (sandbox restrictions and provenance) of the code that submits it: the code
         that called submitToHandlerPool(), and an override of this method on the call stack.  An override must submit
-        the task by calling this method of HttpAsyncSocketIoController in the calling thread, and hand it over
-        (<tt>remove task</tt>), so that the worker releases it (qore#7792).
+        the task by calling this method of HttpAsyncSocketIoController in the calling thread; it should hand it over
+        (<tt>remove task</tt>), so that the worker releases it (qore#7792), unless it keeps the task on purpose.
 
         This is a test hook, not an extension point: a test holds a submission here, after its task was submitted, to
         make submissions overlap at a point of its choice (qore#7494).
