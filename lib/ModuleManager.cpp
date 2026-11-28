@@ -3197,7 +3197,8 @@ static void qore_module_record_enforced_domains(const char* feature, int64 dom) 
     try {
         std::lock_guard<std::mutex> lck(reg.m);
         reg.map[feature] = dom;
-    } catch (std::bad_alloc&) {
+    } catch (std::exception&) {
+        // std::bad_alloc, or std::system_error from the lock: not recorded (fail closed)
     }
 }
 
@@ -3212,7 +3213,8 @@ int64 qore_module_get_enforced_domains(const char* module_name) {
         std::lock_guard<std::mutex> lck(reg.m);
         auto i = reg.map.find(key);
         return i == reg.map.end() ? 0 : i->second;
-    } catch (std::bad_alloc&) {
+    } catch (std::exception&) {
+        // std::bad_alloc, or std::system_error from the lock: nothing declared (fail closed)
         return 0;
     }
 }

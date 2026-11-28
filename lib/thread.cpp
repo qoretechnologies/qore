@@ -9722,6 +9722,35 @@ static QoreParseOptions qore_get_calling_code_restrictions(ThreadData* td, bool 
         | (qore_get_calling_code_restrictions_intern(td, mib, nullptr, nullptr, runtime) & ~lent);
 }
 
+int64 qore_uncontrolled_api_library_relief(const QoreProgram* code_pgm) {
+    if (!qore_program_trusts_uncontrolled_apis(code_pgm)) {
+        return 0;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    // code compiled in another Program than the one it runs in is that Program's code, not the library's (qore#7202)
+    if (runtime_get_foreign_code_program(td)) {
+        return 0;
+    }
+    int64 relief = qore_program_private::getParseOptions(*code_pgm).getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+    // the restrictions that the library's code inherits from the code that calls it (a sandboxed caller, a restricted
+    // Program) still refuse: only the classes that the library's own Program has and the caller does not impose
+    if (td->runtime_po_state.module_pgm) {
+        relief &= ~td->runtime_po_state.caller_restrictions.getLo();
+    }
+    // module code that runs for a sandboxed caller has the caller's restrictions composed with its own, and the
+    // record of the caller's restrictions leaves out those that the module's Program has as well: a class that both
+    // have is the caller's too, so only the classes that module code always takes from its own Program (the file-system
+    // and network options, see get_module_own_access_parse_options()) are relieved then (fail closed); for any other
+    // caller the restrictions of the calling code are not composed into the module's, as for PO_NO_UNCONTROLLED_APIS
+    if (td->runtime_po_state.sandboxed) {
+        relief &= QORE_MODULE_OWN_ACCESS_OPTIONS;
+    }
+    return relief;
+}
+
 bool qore_caller_restricts_domain(int64 domain) {
     // only the restricting options are domains; the positive options (PO_ALLOW_*) and PO_IN_MODULE are not
     const QoreParseOptions dom = QoreParseOptions(domain) & qore_restricting_domain_options();

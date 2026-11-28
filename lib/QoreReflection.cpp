@@ -575,6 +575,12 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_reflection_function_impl(Lexical
     // Keep domain errors ahead of the Program-access error for a builtin that the caller already cannot use.
     bool caller_refused = false;
     int64 dom = variant ? variant->getDomain() : external.getDomain();
+    // a fixed variant of an uncontrolled API is refused for the restriction classes that its runtime does not enforce,
+    // as in a call (the evaluation does not check it again; a variant resolved at run time is checked when it is
+    // resolved, qore#7832)
+    if (variant) {
+        dom |= qore_variant_uncontrolled_api_refused_classes(*variant);
+    }
     if (!caller.allowsDomain(dom, pgm, &caller_refused)) {
         xsink->raiseException("INVALID-FUNCTION-ACCESS", "%s do not allow access to function '%s(%s)'; "
             "functional domain: %s", caller_refused ? "parse options" : "the parse options of the Program it was "

@@ -7584,6 +7584,10 @@ public:
         return QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~enforced_dom;
     }
 
+    //! marks a builtin method variant that the code of another module than the class's adds to the class: it is
+    //! judged by its own stamp, at most the class's (qore#7832)
+    DLLLOCAL void stampForeignBuiltinMethod(MethodVariantBase* variant) const;
+
     DLLLOCAL static bool isPublic(const QoreClass& qc) {
         return qc.priv->pub;
     }

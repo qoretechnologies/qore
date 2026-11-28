@@ -106,8 +106,7 @@ const Paths = {
         "return uncontrolled_lib_value(); }",
     "library-module-dynamic": "%requires UncontrolledApiLib\nauto sub t(auto lent, auto host) { "
         "return uncontrolled_lib_dynamic_value(); }",
-    # qore#7860 (not in the base yet): the Program that library code creates for restricted code takes on its
-    # restrictions; expected to change when it lands (allowed now)
+    # qore#7860: the Program that library code creates for restricted code takes on its restrictions
     "library-new-program": "%requires UncontrolledApiLibProgram\nauto sub t(auto lent, auto host) { "
         "return uncontrolled_lib_pgm_new_program(); }",
 };
@@ -136,7 +135,7 @@ if (!mode_name || !exists Modes{mode_name}) {
 auto mode = Modes{mode_name};
 
 # a library module that declares the uncontrolled-API domain, loaded first by code without restrictions: the Programs
-# that it creates have none (until qore#7860)
+# that it creates for restricted code take the restrictions of that code (qore#7860)
 load_module("UncontrolledApiLibProgram");
 
 # a library module that declares the uncontrolled-API domain, loaded first by code restricted from the file system:
@@ -149,6 +148,47 @@ load_module("UncontrolledApiLibProgram");
             "uncontrolled-api-lib-first");
         return first.callFunction("t");
     }));
+    # the same, loaded first by code restricted from external processes: the module's own Program has the restriction,
+    # which does not refuse its code at parse time nor at run time, for callers that do not impose it themselves
+    Program ext_first(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+    ext_first.setExecMode(mode);
+    printf("first-load|library-module-ext|%y\n", run(auto sub () {
+        ext_first.parse("%modern\n%requires UncontrolledApiLibExt\nauto sub t() { "
+            "return uncontrolled_lib_ext_value(); }", "uncontrolled-api-lib-ext-first");
+        return ext_first.callFunction("t");
+    }));
+    printf("first-load|library-module-ext-dynamic|%y\n", run(auto sub () {
+        return ext_first.callFunction("uncontrolled_lib_ext_dynamic_value");
+    }));
+    Program ext_user(PO_NEW_STYLE);
+    ext_user.setExecMode(mode);
+    printf("first-load|library-module-ext-dynamic-unrestricted|%y\n", run(auto sub () {
+        ext_user.parse("%modern\n%requires UncontrolledApiLibExt\nauto sub t() { "
+            "return uncontrolled_lib_ext_dynamic_value(); }", "uncontrolled-api-lib-ext-user");
+        return ext_user.callFunction("t");
+    }));
+    # callers under a sandbox, restricted from external processes or with the baseline restriction: the module's code
+    # is refused or allowed for both alike
+    foreach hash<auto> i in ({"sandboxed": PO_NO_EXTERNAL_PROCESS,
+            "sandboxed-baseline": PO_NO_UNCONTROLLED_APIS}.pairIterator()) {
+        foreach bool trusting in ((True, False)) {
+            SandboxManager ext_sm();
+            if (trusting) {
+                ext_sm.setUncontrolledApiPolicy(True);
+                ext_sm.setFilesystemDefaultPolicy(True);
+                ext_sm.setNetworkDefaultPolicy(True);
+            }
+            Program ext_sandboxed(PO_NEW_STYLE | i.value);
+            ext_sandboxed.setExecMode(mode);
+            ext_sandboxed.setSandboxManager(ext_sm);
+            printf("first-load|library-module-ext-dynamic-%s-%s|%y\n", i.key, trusting ? "trusting" : "refusing",
+                run(auto sub () {
+                ext_sandboxed.parse("%modern\n%requires UncontrolledApiLibExt\nauto sub t() { "
+                    "return uncontrolled_lib_ext_dynamic_value(); }", "uncontrolled-api-lib-ext-sandboxed");
+                return ext_sandboxed.callFunction("t");
+            }));
+        }
+    }
     # a library module that does not declare the domain, loaded first by code with a restriction class or with the
     # baseline restriction: refused as for the baseline
     Program undeclared(PO_NEW_STYLE | PO_NO_NETWORK);

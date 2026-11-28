@@ -66,7 +66,8 @@ public class UncontrolledApiRestrictionClassesTest inherits QUnit::Test {
         #! domain); a probe that the host lent is refused to a call resolved at run time, as for the baseline
         const BaselineAllowed = ("host-method", "library-module", "library-module-dynamic");
 
-        #! the paths whose result depends on qore#7860, which is not in the base yet: allowed now
+        #! the paths whose result depends on qore#7860: a Program that library code creates for restricted code takes
+        #! the restrictions of that code
         const Depends7860 = ("library-new-program",);
 
         #! the paths that the mapper case of Qorus (PO_LOCKDOWN without PO_NO_MODULES and PO_NO_UNCONTROLLED_APIS)
@@ -282,6 +283,7 @@ auto sub n() { object o = create_object(\"UncontrolledProbe::Probe\"); return o.
             "uncontrolled": PO_NO_UNCONTROLLED_APIS,
             "filesystem": PO_NO_FILESYSTEM,
             "network": PO_NO_NETWORK,
+            "external-process": PO_NO_EXTERNAL_PROCESS,
             "none": 0,
         };
         hash<string, hash<string, auto>> res;
@@ -291,19 +293,32 @@ auto sub n() { object o = create_object(\"UncontrolledProbe::Probe\"); return o.
 auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
 auto sub cls(string c) { return run(auto sub () { return Reflection::Class::forName(c).newObject().value(); }); }
 auto sub func() { return run(auto sub () { return Reflection::Function::forName(\"UncontrolledProbe::call\").call(); }); }
+auto sub vcall() {
+    return run(auto sub () {
+        return Reflection::Function::forName(\"UncontrolledProbe::call\").getVariants()[0].call();
+    });
+}
+auto sub vcallargs() {
+    return run(auto sub () {
+        return Reflection::Function::forName(\"UncontrolledProbe::call\").getVariants()[0].callArgs();
+    });
+}
 ", "reflection-" + i.key);
             res{i.key} = {
                 "probe": p.callFunction("cls", "UncontrolledProbe::Probe"),
                 "fs": p.callFunction("cls", "UncontrolledProbe::FsProbe"),
                 "func": p.callFunction("func"),
+                # a fixed variant (FunctionVariant::call(), callArgs()) is checked as a call is (qore#7832)
+                "vcall": p.callFunction("vcall"),
+                "vcallargs": p.callFunction("vcallargs"),
             };
         }
-        assertEq({"probe": 42, "fs": 43, "func": 3}, res.none);
-        assertNeq(42, res.uncontrolled.probe, "baseline");
-        assertNeq(3, res.uncontrolled.func, "baseline");
-        foreach string k in (("filesystem", "network")) {
-            assertEq(res.uncontrolled.probe, res{k}.probe, k + ": as PO_NO_UNCONTROLLED_APIS");
-            assertEq(res.uncontrolled.func, res{k}.func, k + ": as PO_NO_UNCONTROLLED_APIS");
+        assertEq({"probe": 42, "fs": 43, "func": 3, "vcall": 3, "vcallargs": 3}, res.none);
+        foreach string f in (("probe", "func", "vcall", "vcallargs")) {
+            assertRegex("^[A-Z-]+$", res.uncontrolled{f}, "baseline refuses " + f);
+            foreach string k in (("filesystem", "network", "external-process")) {
+                assertEq(res.uncontrolled{f}, res{k}{f}, k + " " + f + ": as PO_NO_UNCONTROLLED_APIS");
+            }
         }
         assertEq(43, res.filesystem.fs, "FsProbe enforces FILESYSTEM");
         assertEq(res.uncontrolled.fs, res.network.fs, "FsProbe does not enforce NETWORK");
@@ -400,6 +415,11 @@ auto sub func() { return run(auto sub () { return Reflection::Function::forName(
         Program target(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS);
         target.issueModuleCmd("uncontrolledprobe", "snapshot");
         assertEq(0, UncontrolledProbe::commandResults().snapshot_classes, "the issuer, not the target");
+        # on a thread that Qore does not know: every class (fail closed)
+        Program::issueModuleCmd("uncontrolledprobe", "snapshot-thread");
+        hash<auto> th = UncontrolledProbe::commandResults();
+        assertEq(UNCONTROLLED_API_RESTRICTION_DOMAINS, th.snapshot_classes, "a foreign thread");
+        assertEq(1, th.snapshot_sandboxed, "a foreign thread");
     }
 
     #! a command of a compiled program is replayed with the restrictions of its directive, before the augmentation,
@@ -485,6 +505,21 @@ auto sub func() { return run(auto sub () { return Reflection::Function::forName(
         assertEq("42", res."first-load"."library-module", mode + ": a declaring library module loaded first by a "
             "PO_NO_FILESYSTEM loader");
         assertRegex("^\"", res."first-load"."undeclared-module-class", mode + ": refused");
+        # a library module loaded first by a PO_NO_EXTERNAL_PROCESS loader: its own Program's restriction refuses its
+        # code neither at parse time nor at run time (a call resolved at run time), for a caller that does not impose
+        # the restriction; for a sandboxed caller, the result is that of the baseline
+        assertEq("42", res."first-load"."library-module-ext", mode + ": PO_NO_EXTERNAL_PROCESS loader, parse");
+        assertEq("42", res."first-load"."library-module-ext-dynamic",
+            mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, the loader calls it");
+        assertEq("42", res."first-load"."library-module-ext-dynamic-unrestricted",
+            mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, unrestricted caller");
+        foreach string sb in (("trusting", "refusing")) {
+            assertEq(res."first-load"."library-module-ext-dynamic-sandboxed-baseline-" + sb,
+                res."first-load"."library-module-ext-dynamic-sandboxed-" + sb,
+                mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, " + sb + " sandbox: as PO_NO_UNCONTROLLED_APIS");
+        }
+        assertRegex("^\"[A-Z-]+\"$", res."first-load"."library-module-ext-dynamic-sandboxed-refusing",
+            mode + ": a refusing sandbox refuses");
         assertEq(res."first-load"."undeclared-module-baseline", res."first-load"."undeclared-module-class",
             mode + ": an undeclared library module loaded first by a PO_NO_NETWORK loader is refused as by a "
             "PO_NO_UNCONTROLLED_APIS loader");
@@ -499,11 +534,14 @@ auto sub func() { return run(auto sub () { return Reflection::Function::forName(
         foreach string path in (BaselineAllowed) {
             assertEq(none{path}, base{path}, mode + ": baseline allows " + path);
         }
-        # qore#7860 (not in the base): a Program that library code creates for restricted code has no restrictions;
-        # expected to change to the baseline's refusal for every class when it lands
+        # qore#7860: a Program that library code creates while restricted code is on the call stack takes the
+        # restrictions of that code, so the uncontrolled API in it is refused for each class as for the baseline
         foreach string path in (Depends7860) {
-            foreach string opt in (("uncontrolled",) + Classes) {
-                assertEq("42", res{opt}{path}, sprintf("%s: %s %s (qore#7860 will change it)", mode, opt, path));
+            assertRegex("^\"[A-Z-]+\"$", base{path}, mode + ": baseline refuses " + path);
+            assertEq("42", none{path}, mode + ": no restriction allows " + path);
+            foreach string opt in (Classes) {
+                assertEq(base{path}, res{opt}{path}, sprintf("%s: %s %s as PO_NO_UNCONTROLLED_APIS (qore#7860)",
+                    mode, opt, path));
             }
         }
         foreach string opt in (Classes) {

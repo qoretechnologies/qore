@@ -3592,11 +3592,14 @@ std::string qore_uncontrolled_api_denial_note(int64 implied_denied) {
 }
 
 int64 qore_class_uncontrolled_api_refused_classes(const QoreClass& cls) {
-    return qore_class_private::get(cls)->getUncontrolledApiImpliedDomain();
+    int64 rv = qore_class_private::get(cls)->getUncontrolledApiImpliedDomain();
+    return rv ? rv & ~qore_uncontrolled_api_library_relief(getProgram()) : 0;
 }
 
 int64 qore_variant_uncontrolled_api_refused_classes(const QoreExternalVariant& variant) {
-    return qore_variant_uncontrolled_api_implied_domain(reinterpret_cast<const AbstractQoreFunctionVariant*>(&variant));
+    int64 rv = qore_variant_uncontrolled_api_implied_domain(reinterpret_cast<const AbstractQoreFunctionVariant*>(
+        &variant));
+    return rv ? rv & ~qore_uncontrolled_api_library_relief(getProgram()) : 0;
 }
 
 int64 qore_uncontrolled_api_refused_options(int64 restrictions, int64 enforced) {
@@ -3663,9 +3666,8 @@ public:
             code = runtime_get_parse_options().getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
             // the code of a library module trusted with uncontrolled APIs is trusted with the classes that it takes
             // from its own Program, as for the checks of the builtins (see qore_uncontrolled_api_implied_denied())
-            const QoreProgram* pgm = getProgram();
-            if (code && qore_program_trusts_uncontrolled_apis(pgm)) {
-                code &= ~(pgm->getParseOptions64() & get_module_own_access_parse_options().getLo());
+            if (code) {
+                code &= ~qore_uncontrolled_api_library_relief(getProgram());
             }
             caller = qore_caller_restricted_classes(false);
             lent_to = qore_caller_restricted_classes(true);
@@ -3708,11 +3710,14 @@ QoreCallerRestrictionSnapshot::QoreCallerRestrictionSnapshot(const QoreModuleCom
         // the handler runs with the target Program current: the issuer's restrictions are those of the command, not
         // those of the code running on the thread (which are the target's)
         priv = new qore_caller_restriction_snapshot_private(false);
-        int64 issuer = ctx.getParseOptions().getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+        // a thread that Qore does not know: every class (fail closed), as for the snapshot of the calling code
+        const bool known = qore_get_thread_data() != nullptr;
+        int64 issuer = known ? (ctx.getParseOptions().getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)
+            : QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
         priv->code = issuer;
         priv->caller = issuer;
         priv->lent_to = issuer;
-        priv->sandboxed = ctx.isSandboxed();
+        priv->sandboxed = !known || ctx.isSandboxed();
     } catch (std::bad_alloc&) {
         if (priv) {
             priv->deref();

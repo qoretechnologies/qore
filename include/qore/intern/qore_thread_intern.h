@@ -3789,6 +3789,16 @@ private:
 //! is trusted with the restriction classes that they reach (qore#7832)
 DLLLOCAL bool qore_program_trusts_uncontrolled_apis(const QoreProgram* pgm);
 
+//! returns the restriction classes that the code of \a code_pgm is relieved of for uncontrolled APIs at run time
+//! (qore#7832)
+/** For the Program of a library module that its header trusts with uncontrolled APIs: the classes that its own Program
+    has (inherited from the code that loaded the module first) and that the restrictions that its code inherits from
+    its caller do not impose (for a sandboxed caller, whose restrictions are composed with the module's, only the
+    file-system and network classes, which module code takes from its own Program); 0 for any other Program, and for
+    code that another Program compiled (qore#7202)
+*/
+DLLLOCAL int64 qore_uncontrolled_api_library_relief(const QoreProgram* code_pgm);
+
 //! returns the names of the restriction classes in \a classes, for an error message (qore#7832)
 DLLLOCAL std::string qore_uncontrolled_api_class_desc(int64 classes);
 

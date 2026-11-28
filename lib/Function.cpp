@@ -4847,10 +4847,15 @@ int64 qore_variant_uncontrolled_api_implied_domain(const AbstractQoreFunctionVar
     if (variant->isUser() || !(variant->getFunctionality() & QDOM_UNCONTROLLED_API)) {
         return 0;
     }
-    if (const QoreClass* cls = variant->getClass()) {
-        return qore_class_private::get(*cls)->getUncontrolledApiMethodImpliedDomain();
+    int64 enforced = variant->getUncontrolledApiEnforcedDomains();
+    if (enforced < 0) {
+        // a method of the class's own module: the class decides
+        const QoreClass* cls = variant->getClass();
+        assert(cls);
+        return cls ? qore_class_private::get(*cls)->getUncontrolledApiMethodImpliedDomain()
+            : QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
     }
-    return QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~variant->getUncontrolledApiEnforcedDomains();
+    return QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~enforced;
 }
 
 int64 qore_uncontrolled_api_implied_denied(const AbstractQoreFunctionVariant* variant, const QoreParseOptions& po,
@@ -4858,11 +4863,10 @@ int64 qore_uncontrolled_api_implied_denied(const AbstractQoreFunctionVariant* va
     int64 denied = po.getLo() & qore_variant_uncontrolled_api_implied_domain(variant);
     // the code of a library module that its header trusts with uncontrolled APIs is trusted with the classes that its
     // own Program has (inherited from the code that loaded the module first), as the trust removed the restriction of
-    // uncontrolled APIs from that Program; at run time, only the classes that module code always takes from its own
-    // Program (the file-system and network options, see get_module_own_access_parse_options()): the other classes can
-    // come from the restrictions of its caller, which still refuse them (fail closed)
-    if (denied && qore_program_trusts_uncontrolled_apis(code_pgm)) {
-        denied &= ~(code_pgm->getParseOptions64() & get_module_own_access_parse_options().getLo());
+    // uncontrolled APIs from that Program, as at parse time; the classes that the restrictions of its caller impose on
+    // it still refuse them (see qore_uncontrolled_api_library_relief())
+    if (denied) {
+        denied &= ~qore_uncontrolled_api_library_relief(code_pgm);
     }
     return denied;
 }

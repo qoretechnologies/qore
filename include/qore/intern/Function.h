@@ -1508,7 +1508,7 @@ public:
     DLLLOCAL virtual int64 getFunctionality() const = 0;
 
     //! returns the restriction classes that the runtime of a builtin variant of the uncontrolled-API domain enforces
-    //! (qore#7832); not called for a method, whose class decides (see qore_variant_uncontrolled_api_implied_domain())
+    //! (qore#7832), or -1 for a method whose class decides (see qore_variant_uncontrolled_api_implied_domain())
     /** 0 (fail closed) for a variant that does not record them; user variants are never checked
     */
     DLLLOCAL virtual int64 getUncontrolledApiEnforcedDomains() const {

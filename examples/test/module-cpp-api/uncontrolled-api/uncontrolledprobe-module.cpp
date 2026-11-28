@@ -26,8 +26,9 @@
       \c classRefused(path), \c classEnforced(path): the module API of qore#7832
     - the class \c Snapshot: a QoreCallerRestrictionSnapshot of the code that creates it
     - \c foreignThread(): a snapshot and the caller's classes on a thread that Qore does not know
-    - the module commands \c uc (refused by \c PO_NO_UNCONTROLLED_APIS, counted otherwise) and \c snapshot (records
-      the classes of a snapshot of the issuer); \c commandResults()
+    - the module commands \c uc (refused by \c PO_NO_UNCONTROLLED_APIS, counted otherwise), \c snapshot (records
+      the classes of a snapshot of the issuer) and \c snapshot-thread (the same on a thread that Qore does not know);
+      \c commandResults()
 
     Qore Programming Language
 
@@ -372,6 +373,20 @@ void uncontrolledprobe_module_parse_cmd(const QoreString& cmd, ExceptionSink* xs
         QoreCallerRestrictionSnapshot s(*ctx);
         snapshot_classes = s.getRestrictedClasses();
         snapshot_sandboxed = s.isSandboxed() ? 1 : 0;
+        return;
+    }
+    if (cmd == "snapshot-thread") {
+        // a snapshot of the issuer taken on a thread that Qore does not know: every class (fail closed)
+        int64 classes = -1;
+        bool sandboxed = false;
+        std::thread t([&]() {
+            QoreCallerRestrictionSnapshot s(*ctx);
+            classes = s.getRestrictedClasses();
+            sandboxed = s.isSandboxed();
+        });
+        t.join();
+        snapshot_classes = classes;
+        snapshot_sandboxed = sandboxed ? 1 : 0;
         return;
     }
     xsink->raiseException("UNCONTROLLEDPROBE-COMMAND-ERROR", "unknown command '%s'", cmd.c_str());

@@ -127,7 +127,9 @@ public:
 #define COMMON_BUILTIN_VARIANT_FUNCTIONS DLLLOCAL virtual int64 getFunctionality() const {\
         const QoreClass* cls = getClass(); return functionality | (cls ? cls->getDomain() : 0);\
     } \
-    DLLLOCAL int64 getUncontrolledApiEnforcedDomains() const override { return enforced_dom; } \
+    DLLLOCAL int64 getUncontrolledApiEnforcedDomains() const override { \
+        return (own_enforced || !getClass()) ? enforced_dom : -1; \
+    } \
     DLLLOCAL virtual AbstractFunctionSignature* getSignature() const { return const_cast<BuiltinSignature*>(&signature); } \
     DLLLOCAL QoreCallMatch matchCallArguments(const QoreCallMatchInput& input) const override { \
         return qore_match_default_call(this, &signature, input); \
@@ -153,6 +155,8 @@ public:
     //! the restriction classes that the runtime of the variant enforces: the declaration of the module whose
     //! initialization created it, else 0 (qore#7832); a method's class decides for it
     int64 enforced_dom = qore_module_take_ambient_enforced_domains();
+    //! true for a method that another module than the class's added: enforced_dom decides for it, not the class
+    bool own_enforced = false;
 
     DLLLOCAL BuiltinFunctionVariantBase(int64 flags = 0, int64 functionality = QDOM_DEFAULT,
             const QoreTypeInfo* returnTypeInfo = nullptr, const type_vec_t& typeList = type_vec_t(),

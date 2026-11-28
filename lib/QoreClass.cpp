@@ -4304,10 +4304,24 @@ void qore_class_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
     }
 }
 
+void qore_class_private::stampForeignBuiltinMethod(MethodVariantBase* variant) const {
+    // a method that the code of another module than the class's adds (in that module's context) is that module's
+    // code: it enforces what its own stamp says, at most what the class enforces (qore#7832)
+    const char* ctx = get_module_context_name();
+    if (!ctx || from_module == ctx) {
+        return;
+    }
+    if (BuiltinFunctionVariantBase* b = dynamic_cast<BuiltinFunctionVariantBase*>(variant)) {
+        b->own_enforced = true;
+        b->enforced_dom &= enforced_dom;
+    }
+}
+
 void qore_class_private::addBuiltinMethod(const char* mname, MethodVariantBase* variant) {
     assert(strcmp(mname, "constructor"));
     assert(strcmp(mname, "destructor"));
     assert(strcmp(mname, "copy"));
+    stampForeignBuiltinMethod(variant);
 
     if (!sys) {
         sys = committed = true;
@@ -4339,6 +4353,7 @@ void qore_class_private::addBuiltinMethod(const char* mname, MethodVariantBase* 
 void qore_class_private::addBuiltinStaticMethod(const char* mname, MethodVariantBase* variant) {
     assert(strcmp(mname, "constructor"));
     assert(strcmp(mname, "destructor"));
+    stampForeignBuiltinMethod(variant);
 
     if (!sys) {
         sys = committed = true;
@@ -4362,6 +4377,7 @@ void qore_class_private::addBuiltinStaticMethod(const char* mname, MethodVariant
 }
 
 void qore_class_private::addBuiltinConstructor(BuiltinConstructorVariantBase* variant) {
+    stampForeignBuiltinMethod(variant);
     if (!sys) {
         sys = committed = true;
     }
@@ -7401,10 +7417,10 @@ static int qore_runtime_check_class_domain(const qore_class_private& qc, const Q
     }
     if (qc.domain & QDOM_UNCONTROLLED_API) {
         int64 denied = po.getLo() & qc.getUncontrolledApiImpliedDomain();
-        // the code of a library module trusted with uncontrolled APIs is trusted with the classes that it takes from its
-        // own Program (see qore_uncontrolled_api_implied_denied())
-        if (denied && qore_program_trusts_uncontrolled_apis(code_pgm)) {
-            denied &= ~(code_pgm->getParseOptions64() & get_module_own_access_parse_options().getLo());
+        // the code of a library module trusted with uncontrolled APIs is trusted with the classes of its own Program
+        // that its caller does not impose (see qore_uncontrolled_api_library_relief())
+        if (denied) {
+            denied &= ~qore_uncontrolled_api_library_relief(code_pgm);
         }
         if (denied) {
             xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
