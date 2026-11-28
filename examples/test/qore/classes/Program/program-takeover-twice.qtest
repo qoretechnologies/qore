@@ -41,7 +41,7 @@ class ProgramTakeoverTwiceTest inherits QUnit::Test {
     }
 
     #! takes over the Program object with the given call; returns "ok" or the exception code
-    #! (the object is given as auto: a deleted Program object is no value for the class type, qore#7760)
+    #! (the object is given as auto: a deleted Program object is no value for the class type, qore#7779)
     static string take(string form, auto p) {
         try {
             switch (form) {
@@ -81,7 +81,7 @@ class ProgramTakeoverTwiceTest inherits QUnit::Test {
 
     #! returns the exception code of a call with a deleted Program object: a call on the object raises
     #! OBJECT-ALREADY-DELETED, while a function or method that takes it as an argument does not take a deleted object,
-    #! which is no value for the parameter's class type (qore#7760)
+    #! which is no value for the parameter's class type (qore#7779)
     static string deletedResult(string form) {
         return form =~ /^load(_user_module_with_program|UserModuleWithProgram)/
             ? "RUNTIME-OVERLOAD-ERROR"

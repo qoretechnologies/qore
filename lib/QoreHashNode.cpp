@@ -1627,8 +1627,10 @@ int qore_hash_private::setKeyValueLexical(QoreHashNode& hash, const char* key, Q
 int qore_hash_private::setKeyValueAsStored(QoreHashNode& hash, const char* key, QoreValue value,
         ExceptionSink* xsink) {
     // a deleted object is no value for the member's type, which would refuse it (qore#7760, qore#7779): it is kept
-    // as the object that the runtime API was given; any other value is assigned as usual
-    if (value.isPointer() && QoreTypeInfo::isDeadValue(value)) [[unlikely]] {
+    // as the object that the runtime API was given; any object is stored without the member's type check, as its
+    // state can change between a check of it and the assignment, which checks it again (another thread can delete
+    // it); any other value is assigned as usual
+    if (value.getType() == NT_OBJECT) {
         bool created;
         HashMember* om = hash.priv->findCreateMemberFor(key, value, xsink, created);
         hash_assignment_priv ha(*hash.priv, om, created);

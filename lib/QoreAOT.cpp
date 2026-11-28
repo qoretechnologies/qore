@@ -7373,8 +7373,8 @@ static bool qore_aot_fast_entry_args_need_no_binding(
 }
 
 //! Returns true if an argument can be a value that its parameter's type takes as no value (qore#7760)
-/** A deleted object (which any reference can see deleted) for a parameter of a type that can take an object other
-    than a class type, or a list or hash freed under a weak reference for a parameter of a type that can take one,
+/** A deleted object (which any reference can see deleted) for a parameter of a type that can take an object, a class
+    type too (qore#7779), or a list or hash freed under a weak reference for a parameter of a type that can take one,
     unless the argument is a value that the function makes, the result of a call or the read of a local that is never
     assigned with := nor from the elements of a container (as QoreIRToLLVM::fastEntryArgumentNeedsLiveGuard()
     decides for a fast-entry call).  An optimization that removes the call (a fold, a projection, a fused predicate)

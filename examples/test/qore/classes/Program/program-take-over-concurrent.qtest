@@ -46,7 +46,7 @@ class ProgramTakeOverConcurrentTest inherits QUnit::Test {
     }
 
     #! takes over the Program object with the given method; returns "ok" or the exception code
-    #! (the object is given as auto: a deleted Program object is no value for the class type, qore#7760)
+    #! (the object is given as auto: a deleted Program object is no value for the class type, qore#7779)
     static string take(string form, auto p) {
         try {
             switch (form) {

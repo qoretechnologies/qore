@@ -167,7 +167,7 @@ class AsyncIoQopStaleEntryTest inherits QUnit::Test {
         AsyncIoController::getInfo();
         delete op;
         # submitted again while its first operation may still be registered: the deleted object is no value for the
-        # type of the operation's member, which refuses it (qore#7760)
+        # type of the operation's member, which refuses it (qore#7779)
         assertThrows("RUNTIME-TYPE-ERROR", sub () {
             AsyncIoController::submit(<SocketPollOperationInfo>{
                 "sock": n,

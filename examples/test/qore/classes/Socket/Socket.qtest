@@ -1933,7 +1933,7 @@ class SocketTest inherits QUnit::Test {
             map printf("%d: events: %y\n", $#, $1.events), v;
         }
         # the deleted socket has no element in the result, as a deleted object is no value for the socket member of
-        # SocketPollInfo (qore#7760); the other socket keeps its element
+        # SocketPollInfo (qore#7779); the other socket keeps its element
         assertEq(Type::List, v.type());
         assertEq(1, v.size(), "only the other socket has an element");
         assertTrue(v[0].socket == s2, "the element of the other socket");

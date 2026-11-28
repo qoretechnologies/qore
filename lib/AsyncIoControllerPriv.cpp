@@ -994,12 +994,11 @@ static void reset_socket_poll_info(QoreHashNode* info, int events, QoreObject* s
                 }
                 sock = nullptr;
                 socket_set = true;
-            } else if (!sock || !QoreTypeInfo::isDeadValue(sock)) {
+            } else if (!sock) {
                 hi.assign(sock, xsink);
-                sock = nullptr;
                 socket_set = true;
             }
-            // a deleted socket is set below as it is
+            // a socket is set below as it is, without a check of its state, which another thread can change
         } else if (!strcmp(key, "extra_fds")) {
             if (extra_fds || !hi.get().isNothing()) {
                 hi.assign(extra_fds, xsink);

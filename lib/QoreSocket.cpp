@@ -704,6 +704,20 @@ static int qore_socket_check_connect_ready(int fd) {
     return qore_socket_confirm_connect(fd);
 }
 
+//! returns true if the exception in \a xsink is the error of an access to a deleted object or its private data, which
+//! the submission of the operation of a socket that another thread deletes raises (Socket::poll(), qore#7779)
+static bool qore_socket_poll_is_deleted_object_error(ExceptionSink& xsink) {
+    if (!xsink.isException()) {
+        return false;
+    }
+    QoreValue err = xsink.getExceptionErr();
+    if (err.getType() != NT_STRING) {
+        return false;
+    }
+    const char* e = err.get<const QoreStringNode>()->c_str();
+    return !strcmp(e, "OBJECT-ALREADY-DELETED") || !strcmp(e, "OBJECT-INCOMPATIBLE");
+}
+
 static void qore_socket_raise_poll_result_exception(const QoreHashNode* ex, ExceptionSink* xsink) {
     QoreValue err = ex->getKeyValue("err");
     QoreValue desc = ex->getKeyValue("desc");
@@ -3876,8 +3890,9 @@ static QoreHashNode* qore_socket_exec_poll_operation(QoreObject* sock_obj, Abstr
     key += std::to_string(++qore_socket_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", sock_obj->objectRefSelf(), xsink);
-    info->setKeyValue("spop", op_obj->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", sock_obj->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", op_obj->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -8817,8 +8832,9 @@ QoreFuture* qore_socket_resolve_addrinfo_asyncio_future(ExceptionSink* xsink, co
     key += std::to_string(++qore_socket_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", (*sock_obj)->objectRefSelf(), xsink);
-    info->setKeyValue("spop", (*op_obj)->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", (*sock_obj)->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", (*op_obj)->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -9431,8 +9447,9 @@ QoreFuture* qore_socket_resolve_nameinfo_asyncio_future(ExceptionSink* xsink, co
     key += std::to_string(++qore_socket_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", (*sock_obj)->objectRefSelf(), xsink);
-    info->setKeyValue("spop", (*op_obj)->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", (*sock_obj)->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", (*op_obj)->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -12042,8 +12059,8 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
             xsink);
         if (*xsink) {
             // a socket deleted by another thread while its operation was submitted, which then cannot read it, is
-            // closed for the poll, as above (qore#7779)
-            if (!poll_obj->isCurrent()) {
+            // closed for the poll, as above (qore#7779): only the error of the read of the deleted socket is cleared
+            if (!poll_obj->isCurrent() && qore_socket_poll_is_deleted_object_error(*xsink)) {
                 xsink->clear();
                 result_events[entry.index] |= SOCK_POLLERR;
                 return 0;
@@ -12313,7 +12330,8 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
             }
             ReferenceHolder<QoreHashNode> entry(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
             entry->setKeyValue("events", events, xsink);
-            entry->setKeyValue("socket", sock.refSelf(), xsink);
+            // stored as it is: another thread can delete it after the check above
+            qore_hash_private::setKeyValueAsStored(**entry, "socket", sock.refSelf(), xsink);
             rv->push(entry.release(), xsink);
             if (*xsink) {
                 return nullptr;

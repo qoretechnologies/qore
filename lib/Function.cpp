@@ -2298,8 +2298,8 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         const AbstractQoreFunctionVariant* v = variant;
         ExceptionSink xsink2;
         CodeEvaluationArgRestoreHelper saved(xsink);
-        // A parse-time commitment may fail because a value is NOTHING, or is no value for a type (a deleted object, or a
-        // list or hash freed under a weak reference: qore#7760).
+        // A parse-time commitment may fail because a value is NOTHING, or is no value for a type (a deleted object,
+        // or a list or hash freed under a weak reference: qore#7760, qore#7779).
         // Retry with the caller's original arguments; the newly selected variant supplies its own argument-binding
         // entry.
         if (prepareDefaultArgsImpl<ARG_OTHER>(&xsink2, sig, variant, is_copy, self, &saved.args, policy)) {

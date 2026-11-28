@@ -13,11 +13,11 @@
 
 %exec-class DeletedObjectOverloadTest
 
-#! A deleted object is no value for the selection of a variant, in every call form and execution mode (qore#7760)
+#! A deleted object is no value for the selection of a variant, in every call form and execution mode (qore#7779)
 /** A deleted object matched no class type when the variant was resolved at run time, while a variant selected at
     parse time took it: k(Obj) beside k(int) was called with a typed argument, and an untyped one raised
     RUNTIME-OVERLOAD-ERROR, and the compiled modes resolved method calls again at run time.  A deleted object is now no
-    value for the selection of a variant, whatever the declared type of the argument (qore#7760): the probes
+    value for the selection of a variant, whatever the declared type of the argument (qore#7779): the probes
     (deleted-object-overload/probes.q) call each case (k(Obj) and k(int), the lone n1(Obj), p(*Obj) and p(int),
     a(Obj) and a(auto), g<X>(X) and g(auto) with explicit type arguments, and a variant that uses the object) as
     functions, static methods and normal methods with typed and untyped arguments, through call references,
@@ -44,7 +44,7 @@ class DeletedObjectOverloadTest inherits QUnit::Test {
             # a child class object
             "Obj",
         );
-        #! the results of the same calls with the object deleted, which is no value for the selection (qore#7760): a
+        #! the results of the same calls with the object deleted, which is no value for the selection (qore#7779): a
         #! class type does not match it, *Obj takes it as no value, and the untyped variant is selected beside a typed
         #! one; the last call is made with a live object of a child class
         const Deleted = (
