@@ -310,6 +310,13 @@ public:
     QoreProgram* pgm;
     //! Immutable creation context; does not retain a Program or any Qore object
     QoreSandboxContext* sandbox_provenance = nullptr;
+    //! The restrictions of the code that created (or copied) an object of a class of a Program that is not a module's
+    //! that inherits a builtin class, applied for the calls of its builtin methods only (QoreBuiltinOriginFrame), or
+    //! nullptr (qore#7039)
+    /** The class's own methods run with its Program on the stack, which decides for them (they record nothing, see
+        qore_creation_origin_for()); the builtin methods that it inherits run where the creating code is not on the stack
+    */
+    QoreSandboxContext* builtin_origin = nullptr;
     //! The sandbox context that owns the object, or nullptr if no sandbox owns it (qore#6842)
     /** Set if sandboxed code created the object, or trusted class code directly in a method of an object that the
         sandbox that its caller is governed by owns (the object then also takes that object's provenance): then it

@@ -11381,6 +11381,22 @@ void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame) 
     }
 }
 
+void QoreBuiltinOriginFrame::set(const QoreObject* self) {
+    if (!self) {
+        return;
+    }
+    QoreSandboxContext* ctx = qore_object_private::get(*self)->builtin_origin;
+    if (!ctx) {
+        return;
+    }
+    ctx->ref();
+    frame.apply(ctx);
+    if (frame.getContext()) {
+        qore_record_receiver_provenance(&frame, self);
+        qore_mark_builtin_receiver_frame(frame);
+    }
+}
+
 bool qore_clear_serializing_receiver_frame(const QoreObject* receiver) {
     ThreadData* td = thread_data.get();
     if (receiver && td && !td->receiver_provenance.empty()) {
@@ -12434,15 +12450,25 @@ bool qore_caller_no_host_dirs() {
     // recorded as the frame of a builtin method's receiver counts (the restricted form: fails closed)
     ThreadData* td = thread_data.get();
     if (td && td->sandbox_provenance && !td->receiver_provenance.empty()) {
-        const ThreadData::ReceiverProvenance& rp = td->receiver_provenance.back();
-        if (rp.frame == td->sandbox_provenance && rp.builtin_method) {
-            // the frame is hidden for the check only, and restored also if it throws
+        // the innermost frames that builtin method calls applied for their receivers (a call can apply two: the
+        // receiver's provenance and its builtin origin, see QoreBuiltinOriginFrame)
+        const QoreSandboxProvenanceHelper* top = td->sandbox_provenance;
+        for (size_t i = td->receiver_provenance.size(); top && i; --i) {
+            const ThreadData::ReceiverProvenance& rp = td->receiver_provenance[i - 1];
+            if (rp.frame != top || !rp.builtin_method) {
+                break;
+            }
+            top = top->getPrevious();
+        }
+        if (top != td->sandbox_provenance) {
+            // the frames are hidden for the check only, and restored also if it throws
             struct ReceiverFrameHider {
                 ThreadData* td;
                 const QoreSandboxProvenanceHelper* frame;
 
-                ReceiverFrameHider(ThreadData* td) : td(td), frame(td->sandbox_provenance) {
-                    td->sandbox_provenance = frame->getPrevious();
+                ReceiverFrameHider(ThreadData* td, const QoreSandboxProvenanceHelper* top) : td(td),
+                        frame(td->sandbox_provenance) {
+                    td->sandbox_provenance = top;
                 }
 
                 ~ReceiverFrameHider() {
@@ -12451,7 +12477,7 @@ bool qore_caller_no_host_dirs() {
 
                 ReceiverFrameHider(const ReceiverFrameHider&) = delete;
                 ReceiverFrameHider& operator=(const ReceiverFrameHider&) = delete;
-            } hider(td);
+            } hider(td, top);
             return qore_caller_no_external_info();
         }
     }

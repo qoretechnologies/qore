@@ -2920,6 +2920,22 @@ DLLLOCAL void qore_mark_serializing_receiver_frame(const QoreSandboxProvenanceHe
 */
 DLLLOCAL bool qore_clear_serializing_receiver_frame(const QoreObject* receiver);
 
+//! Applies the origin that an object records for the calls of its builtin methods (qore_object_private::builtin_origin)
+//! as a provenance frame for the call of a builtin method, recorded as a builtin method's receiver frame (qore#7039)
+class QoreBuiltinOriginFrame {
+public:
+    DLLLOCAL QoreBuiltinOriginFrame() = default;
+
+    //! applies \a self's builtin origin, if it has one
+    DLLLOCAL void set(const QoreObject* self);
+
+    QoreBuiltinOriginFrame(const QoreBuiltinOriginFrame&) = delete;
+    QoreBuiltinOriginFrame& operator=(const QoreBuiltinOriginFrame&) = delete;
+
+private:
+    QoreSandboxProvenanceHelper frame;
+};
+
 //! Marks the provenance frame that \a frame applied for the receiver of a call of a builtin method (qore#7039)
 /** The form-only predicate qore_caller_no_host_dirs() does not count such a frame when it is the innermost one
 */

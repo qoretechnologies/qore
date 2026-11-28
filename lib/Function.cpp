@@ -2050,6 +2050,14 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
             return;
         }
     }
+    // the restrictions that an object of a class that inherits a builtin class records for the builtin methods that it
+    // inherits (qore#7039)
+    if (self && qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
+        const QoreClass* method_class = func ? func->getClass() : nullptr;
+        if (method_class && method_class->isSystem()) {
+            builtin_origin_frame.set(self);
+        }
+    }
     //printd(5, "CodeEvaluationHelper::init() this: %p '%s()' file: %s line: %d variant: %p cctx: %p (%s)\n", this,
     //    func->getName(), loc->getFile(), loc->start_line, variant, cctx, cctx ? cctx->name.c_str() : "n/a");
 

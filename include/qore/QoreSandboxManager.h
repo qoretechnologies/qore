@@ -1614,6 +1614,8 @@ private:
 
     // applies the sandbox of the caller of a parse or a module load in another Program
     friend class QoreCallerSandboxHelper;
+    // applies the origin that an object records for the calls of its builtin methods (qore#7039)
+    friend class QoreBuiltinOriginFrame;
 };
 
 //! The sandbox that governs the current thread, captured so that it can govern work run on another thread

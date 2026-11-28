@@ -14573,6 +14573,9 @@ public:
                 return -1;
             }
         }
+        // the restrictions that an object of a class that inherits this builtin class records for its builtin
+        // methods (qore#7039)
+        builtin_origin.set(self);
 #ifdef QORE_MANAGE_STACK
         if (check_stack(td, xsink)) {
             return -1;
@@ -14647,6 +14650,8 @@ private:
     const QoreProgramLocation* hidden_call_site = nullptr;
     const QoreProgramLocation* loc;
     QoreSandboxProvenanceHelper provenance;
+    //! the builtin origin of the receiver (qore#7039); destroyed before provenance
+    QoreBuiltinOriginFrame builtin_origin;
     CodeEvaluationCallName call_name;
     QoreProgram* pgm = nullptr;
     const AbstractStatement* stmt = nullptr;

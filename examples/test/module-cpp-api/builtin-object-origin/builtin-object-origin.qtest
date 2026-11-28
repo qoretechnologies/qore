@@ -13,6 +13,11 @@
 
 %exec-class BuiltinObjectOriginTest
 
+#! host code that the tenant imports: whether the code that calls it is restricted from external information
+bool sub host_fn() {
+    return SandboxManager::isCallerRestricted(DOM_EXTERNAL_INFO);
+}
+
 #! Tests that an object of a builtin class records the restrictions of the code that created it (issue #7039)
 /** A builtin method that checks its caller when it runs (ProgramContextProbe::callerRestrictsDomain(), which calls
     qore_caller_restricts_domain() as binary modules do before reading host information) applies the restrictions of
@@ -31,6 +36,24 @@ class BuiltinObjectOriginTest inherits QUnit::Test {
 class MyProbe inherits Qore::CppApiTest::ProgramContextProbe {
 }
 class MyDir inherits Dir {
+}
+# the tenant's own user methods run with its Program on the stack, which decides for them, also in a class that
+# inherits a builtin class
+class Plain {
+    bool m() {
+        return host_fn();
+    }
+}
+class Ser inherits Serializable {
+    bool m() {
+        return host_fn();
+    }
+}
+object sub make_plain() {
+    return new Plain();
+}
+object sub make_ser() {
+    return new Ser();
 }
 object sub make_sub() {
     return new MyProbe();
@@ -60,6 +83,7 @@ string sub dir_path(Dir d) {
         addTestCase("an object that unrestricted code created", \unrestrictedCreatorTest());
         addTestCase("copies", \copyTest());
         addTestCase("a class of restricted code that inherits a builtin class", \subclassTest());
+        addTestCase("the user methods of a class of restricted code", \userMethodTest());
         addTestCase("the form of a path follows the code that gets it", \pathFormTest());
         addTestCase("the recorded restrictions", \recordedTest());
         set_return_value(main());
@@ -67,6 +91,7 @@ string sub dir_path(Dir d) {
 
     globalSetUp() {
         tenant = new Program(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        tenant.importFunction("host_fn");
         tenant.parse(TenantSource, "tenant");
     }
 
@@ -111,6 +136,18 @@ string sub dir_path(Dir d) {
         assertEq("MyDir", d.className());
         assertEq(cwd, d.path(), "the host: the path of an object of a subclass that restricted code made");
         assertEq(".", tenant.callFunction("dir_path", d), "restricted code: its own object of a subclass");
+    }
+
+    #! host code that the user method of an object of the tenant calls is judged as host code, whether or not the
+    #! tenant's class inherits a builtin class: the recorded restrictions apply to the inherited builtin methods only
+    userMethodTest() {
+        object plain = tenant.callFunction("make_plain");
+        object ser = tenant.callFunction("make_ser");
+        assertFalse(plain.m(), "a class without a parent");
+        assertFalse(ser.m(), "a class that inherits a builtin class");
+        # the inherited builtin methods of such an object follow its creator (see subclassTest())
+        object probe = tenant.callFunction("make_sub");
+        assertTrue(probe.callerRestrictsDomain(DOM_EXTERNAL_INFO), "an inherited builtin method");
     }
 
     copyTest() {

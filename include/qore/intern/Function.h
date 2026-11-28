@@ -931,6 +931,8 @@ DLLLOCAL QoreCallMatch qore_match_lexical_user_call(const AbstractQoreFunctionVa
 */
 class CodeEvaluationHelper : public QoreStackLocation, private QoreSandboxProvenanceHelper,
         public ProgramThreadCountContextHelper {
+    //! the builtin origin of the receiver of a builtin method (qore#7039); destroyed before the receiver's frame
+    QoreBuiltinOriginFrame builtin_origin_frame;
 public:
     using ProgramThreadCountContextHelper::set;
 
