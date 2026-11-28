@@ -3139,6 +3139,9 @@
       previously could not be created, can be created and its target is fixed to Gmail's POP3 server with the
       connection's credentials: a \c url, \c token, \c password or \c username option that would replace them
       raises \c DATA-PROVIDER-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/7886">issue 7886</a>)
+    - the top-level local variables of a %Program are instantiated for its top-level code also when a debugger attaches
+      to it while its constants are initialized; they raised \c LVALUE-ERROR when used
+      (<a href="https://github.com/qoretechnologies/qore/issues/5860">issue 5860</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
