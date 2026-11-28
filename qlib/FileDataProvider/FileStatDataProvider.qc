@@ -93,9 +93,12 @@ public class FileStatDataProvider inherits FileDataProviderBase {
             }
             return h;
         });
+        # code restricted from external information gets the path relative to the root directory (qore#7954)
+        string rpath = getResponsePath(path);
         rv += {
-            "name": basename(path),
-            "filepath": path,
+            # the name of the root directory itself is not given either
+            "name": rpath == "." ? "." : basename(rpath),
+            "filepath": rpath,
         };
         return rv;
     }

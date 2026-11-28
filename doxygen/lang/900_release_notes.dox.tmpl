@@ -127,6 +127,12 @@
     sandboxed code, so data providers take no options from the environment (see @ref sandbox_ambient_host_data;
     <a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>).
 
+    @par File Data Providers and Connections Give Restricted Code Paths Relative to Their Root Directory
+    For code restricted from external information, a locked @ref FileDataProvider::FileDataProvider "FileDataProvider"
+    gives the paths of its responses and errors relative to its root directory, and a
+    @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" shows its directory as the root directory
+    (see @ref filedataprovider_root_lock; <a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>).
+
     @par Host Code That Sandboxed Code Calls Acts for the Caller's Application
     The host's code that sandboxed code calls, or that runs in its async I/O callbacks or in threads and thread pool
     tasks started for it, acts only on the async I/O operations and timers of the caller's application unless it

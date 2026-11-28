@@ -215,6 +215,11 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 
 
     @section connectionprovider_3_1 ConnectionProvider 3.1
+    - a @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" gives code restricted from external
+      information its directory as the root directory: its URL methods, its information, its ping results and its
+      errors do not name the directory, and its data provider gives that code the paths relative to it (see
+      @ref ConnectionProvider::FilesystemConnection "FilesystemConnection")
+      (<a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>)
     - the @ref FileDataProvider::FileDataProvider "FileDataProvider" that
       @ref ConnectionProvider::FilesystemConnection::getDataProvider() "FilesystemConnection::getDataProvider()"
       returns is rooted at and locked to the connection's directory, and it is read-only if the connection is

@@ -287,8 +287,12 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     /** The paths of a request are made absolute in the root directory by checkPath(), so the errors of the file
         system name the root directory; code restricted from external information (see
         @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
-        code that the provider is lent to, gets them relative to it.  The exception is rethrown with its call stack;
-        exceptions chained to it are not changed.
+        code that the provider is lent to, gets them relative to it: in the error codes, the descriptions and the
+        arguments (also the strings in a hash or a list argument) of the exception and of the exceptions chained to
+        it (qore#7954).  The exception is rethrown with its call stack; if a chained exception names the root
+        directory, the exception is raised again here with the chained exceptions rewritten, as a rethrow keeps the
+        chain as it is: only the error codes, descriptions and arguments are kept then, and the call stacks and
+        locations of the exception and of the chained exceptions start here.
 
         @param real_root the real path of the root directory
         @param op the operation
@@ -302,16 +306,193 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         try {
             return op();
         } catch (hash<ExceptionInfo> ex) {
-            auto desc = ex.desc;
-            if (desc.typeCode() == NT_STRING) {
-                desc = hideRoot(desc, real_root);
+            auto err = hideRootValue(ex.err, real_root);
+            auto desc = hideRootValue(ex.desc, real_root);
+            auto arg = hideRootValue(ex.arg, real_root);
+            # the chained exceptions, rewritten; raised again only if one of them names the root directory
+            list<hash<auto>> chain = ();
+            bool chain_changed;
+            *hash<auto> next = ex.next;
+            while (next) {
+                hash<auto> e = {
+                    "err": hideRootValue(next.err, real_root),
+                    "desc": hideRootValue(next.desc, real_root),
+                    "arg": hideRootValue(next.arg, real_root),
+                };
+                if (!chain_changed && (e.err !== next.err || e.desc !== next.desc || e.arg !== next.arg)) {
+                    chain_changed = True;
+                }
+                push chain, e;
+                next = next.next;
             }
-            auto arg = ex.arg;
-            if (arg.typeCode() == NT_STRING) {
-                arg = hideRoot(arg, real_root);
+            if (chain_changed) {
+                # its destructor raises the chained exceptions after this one (qore#7954)
+                FileDataProviderChainedExceptions chained(chain);
+                throw err, desc, arg;
             }
-            rethrow ex.err, desc, arg;
+            rethrow err, desc, arg;
         }
+    }
+
+    #! Returns the value with the root directory's host paths hidden in its strings, as hideRoot() does (qore#7954)
+    /** Strings, and the strings in hashes and lists, are rewritten; other values are returned as they are
+    */
+    private:internal auto hideRootValue(auto v, string real_root) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+                return hideRoot(v, real_root);
+            case NT_HASH: {
+                # the type of a typed hash is kept: only its string values change
+                foreach string k in (keys v) {
+                    auto val = v{k};
+                    switch (val.typeCode()) {
+                        case NT_STRING:
+                        case NT_HASH:
+                        case NT_LIST:
+                            v{k} = hideRootValue(val, real_root);
+                            break;
+                    }
+                }
+                return v;
+            }
+            case NT_LIST: {
+                for (int i = 0, int e = v.size(); i < e; ++i) {
+                    auto val = v[i];
+                    switch (val.typeCode()) {
+                        case NT_STRING:
+                        case NT_HASH:
+                        case NT_LIST:
+                            v[i] = hideRootValue(val, real_root);
+                            break;
+                    }
+                }
+                return v;
+            }
+        }
+        return v;
+    }
+
+    #! Returns @ref True if the paths of the responses and errors are given relative to the root directory
+    /** That is for code restricted from external information (see
+        @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
+        code that the provider is lent to, when the provider is locked to its root directory (qore#7954)
+    */
+    final private bool hidesRoot() {
+        return root.val() && lock && !SandboxManager::callerMayReadExternalInfo();
+    }
+
+    #! Returns the path for the response of a request (qore#7954)
+    /** For code restricted from external information, when the provider is locked to its root directory (see
+        hidesRoot()), a path under the root directory is given relative to it (\c "." for the root directory itself);
+        for other code, the path as it is
+
+        @param path a normalized path under the root directory, such as a path that checkPath() checked
+    */
+    final private string getResponsePath(string path) {
+        if (!hidesRoot()) {
+            return path;
+        }
+        return getHiddenRootPath(path);
+    }
+
+    #! Returns the path under the root directory relative to it, or with the root directory's host paths hidden
+    private:internal string getHiddenRootPath(string path) {
+        if (FileDataProviderBase::isUnder(path, root)) {
+            return getRootRelativePath(path);
+        }
+        *string real_root = FileDataProviderBase::getRealPath(root);
+        if (real_root && absolute_path(path) && FileDataProviderBase::isUnder(path, real_root)) {
+            if (path == real_root) {
+                return ".";
+            }
+            return path.substr(real_root.length() + (real_root[real_root.length() - 1] == DirSep ? 0 : 1));
+        }
+        # the root directory cannot be resolved: only its path as given is hidden
+        return hideRoot(path, exists real_root ? real_root : "");
+    }
+
+    #! Returns the target of a symbolic link in a directory under the root directory for a listing (qore#7954)
+    /** For code restricted from external information, when the provider is locked to its root directory (see
+        hidesRoot()): a relative target that does not lead above the root directory (followed on disk from the real
+        path of the link's directory) as it is, an absolute target under the root directory (also by its real path) relative to
+        the link's directory, as a relative target names it, and @ref nothing for any other target (one that leads
+        above the root directory names host directories, and the provider refuses to reach one outside of it); for
+        other code, the target as it is
+
+        @param dir_path the normalized path of the directory that holds the link, under the root directory
+        @param link the target of the link
+    */
+    final private *string getResponseLinkTarget(string dir_path, *string link) {
+        if (!exists link || !hidesRoot()) {
+            return link;
+        }
+        try {
+            # the components of the real path of the link's directory under the real root directory, as the targets
+            # of the link are resolved from there
+            *string real_root = FileDataProviderBase::getRealPath(root);
+            *string real_dir = FileDataProviderBase::getRealPath(dir_path);
+            if (!real_root || !real_dir || !FileDataProviderBase::isUnder(real_dir, real_root)) {
+                return;
+            }
+            list<string> dir_names = FileDataProviderBase::getPathNames(getRealRootRelativePath(real_dir,
+                real_root));
+            if (absolute_path(link)) {
+                string path = normalize_dir(link);
+                string target;
+                if (FileDataProviderBase::isUnder(path, root)) {
+                    target = getRootRelativePath(path);
+                } else {
+                    *string real = FileDataProviderBase::getRealPath(path);
+                    if (!real || !FileDataProviderBase::isUnder(real, real_root)) {
+                        return;
+                    }
+                    target = getRealRootRelativePath(real, real_root);
+                }
+                # the target relative to the link's directory
+                list<string> target_names = FileDataProviderBase::getPathNames(target);
+                int i = 0;
+                while (i < dir_names.size() && i < target_names.size() && dir_names[i] == target_names[i]) {
+                    ++i;
+                }
+                list<string> rel = (map "..", xrange(dir_names.size() - i)) + target_names[i..];
+                return rel ? rel.join(DirSep) : ".";
+            }
+            # a relative target names no host directory unless it leads above the root directory: it is followed
+            # on disk component by component, as a symbolic link in it can lead elsewhere than its name
+            string current = real_dir;
+            foreach string name in (link.split(DirSep)) {
+                if (name == "..") {
+                    if (current == real_root) {
+                        return;
+                    }
+                    current = dirname(current);
+                } else if (name.val() && name != ".") {
+                    *string real = FileDataProviderBase::getRealPath(current == DirSep ? DirSep + name
+                        : current + DirSep + name);
+                    if (!real || !FileDataProviderBase::isUnder(real, real_root)) {
+                        return;
+                    }
+                    current = real;
+                }
+            }
+            return link;
+        } catch (hash<ExceptionInfo> ex) {
+            # a target that cannot be resolved is not given
+            return;
+        }
+    }
+
+    #! Returns the path under the real path of the root directory relative to it (\c "." for the root)
+    private:internal static string getRealRootRelativePath(string real, string real_root) {
+        if (real == real_root) {
+            return ".";
+        }
+        return real.substr(real_root.length() + (real_root[real_root.length() - 1] == DirSep ? 0 : 1));
+    }
+
+    #! Returns the names of the components of a relative path (none for \c ".")
+    private:internal static list<string> getPathNames(string rel) {
+        return map $1, rel.split(DirSep), $1.val() && $1 != ".";
     }
 
     #! Returns the text with the paths under the root directory relative to it, and the root directory as \c "."
@@ -418,6 +599,32 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         if (readonly) {
             throw "READONLY-ERROR", sprintf("the read-only flag is set; cannot perform %y operation", op);
         }
+    }
+}
+
+#! Raises the exceptions of a chain from its destructor, each after the one before it (qore#7954)
+/** Used to raise the chained exceptions of an exception that is raised again with their texts rewritten: the
+    exceptions that a destructor raises while an exception is raised follow it
+*/
+class FileDataProviderChainedExceptions {
+    private:internal {
+        #! the exceptions to raise: \c err, \c desc and \c arg
+        list<hash<auto>> chain;
+    }
+
+    #! Creates the object with the exceptions to raise
+    constructor(list<hash<auto>> chain) {
+        self.chain = chain;
+    }
+
+    #! Raises the first exception, and the others when the object that holds them is destroyed after it
+    destructor() {
+        if (!chain) {
+            return;
+        }
+        hash<auto> e = shift chain;
+        FileDataProviderChainedExceptions rest(chain);
+        throw e.err, e.desc, e.arg;
     }
 }
 }
