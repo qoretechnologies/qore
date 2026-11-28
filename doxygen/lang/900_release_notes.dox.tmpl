@@ -3249,6 +3249,9 @@
       as a class created from Java by the \c jni module) gets the ancestors that the parent class gets afterwards,
       so that its objects are instances of them and keep their private data
       (<a href="https://github.com/qoretechnologies/qore/issues/7614">issue 7614</a>)
+    - an import of a class with @ref Qore::Program::importClass() "Program::importClass()" that fails to allocate
+      memory no longer leaks the parts of the copy made, and leaves the source class unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>)
     - @ref Qore::Serializable "Serializable" did not apply the member access of the classes declared by trusted code to
       sandboxed code, which could read and set their non-public state through serialization (see
       @ref sandbox_serialization; <a href="https://github.com/qoretechnologies/qore/issues/7146">issue 7146</a>)

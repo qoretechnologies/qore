@@ -245,9 +245,21 @@ typedef std::map<std::string, AbstractMethod*> amap_t;
 
 struct AbstractMethodMap : amap_t {
     DLLLOCAL AbstractMethodMap(const AbstractMethodMap& old) : relaxed_match(old.relaxed_match) {
-        for (auto& i : old) {
-            assert(!i.second->vlist.empty());
-            insert(amap_t::value_type(i.first, new AbstractMethod(*(i.second))));
+        // the destructor does not run if the constructor fails: the methods copied are freed here (qore#7708)
+        try {
+            for (auto& i : old) {
+                assert(!i.second->vlist.empty());
+                QORE_CLASS_COPY_FAULT_POINT();
+                std::unique_ptr<AbstractMethod> m(new AbstractMethod(*(i.second)));
+                insert(amap_t::value_type(i.first, m.get()));
+                m.release();
+            }
+        } catch (...) {
+            for (auto& i : *this) {
+                delete i.second;
+            }
+            clear();
+            throw;
         }
     }
 
@@ -3206,8 +3218,19 @@ public:
             has_internal_inheritance(old.has_internal_inheritance) {
         assert(old.valid);
         reserve(old.size());
-        for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i)
-            push_back(new BCNode(*(*i)));
+        // the destructor does not run if the constructor fails: the nodes copied are freed here (qore#7708)
+        try {
+            for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
+                QORE_CLASS_COPY_FAULT_POINT();
+                push_back(new BCNode(*(*i)));
+            }
+        } catch (...) {
+            for (BCNode* n : *this) {
+                delete n;
+            }
+            clear();
+            throw;
+        }
     }
 
     DLLLOCAL ~BCList() {
@@ -3312,12 +3335,7 @@ public:
 
     //! resolves the copies of the base classes; the classes of the replaced entries of the list of ancestors, whose
     //! references the caller takes over, are added to \a released (see BCSMList::resolveCopy())
-    /**
-        Known limitation (qore#7704; not reachable today, as QoreClassList::resolveCopy() has no callers): when the
-        copies of a whole namespace are resolved, a copy B' of a class B whose parent class A is not complete yet is
-        registered with A (the class of the source Program), while resolveCopy() repoints the base classes of B' to
-        the copy A' of A, which was copied before A got its later base classes: when the ancestry of A is complete,
-        B' is rebuilt from A', so B' never gets the later ancestors of A, and A' itself never closes.
+    /** Only called for a class whose ancestry is final (see qore_class_private::checkResolveCopy())
     */
     DLLLOCAL void resolveCopy(std::vector<QoreClass*>& released);
 
@@ -3657,7 +3675,7 @@ public:
     const QoreProgramLocation* loc; // location of declaration
     std::string name;               // the name of the class
     std::string path;               // the full namespace path for the class
-    QoreClass* cls;                 // parent class
+    QoreClass* cls = nullptr;       // parent class
     //! parent namespace; cleared by namespaceDeleted() when that namespace is destroyed
     /** A class can outlive its namespace: the namespace tree is destroyed with the owning
         Program's data (qore_program_private::del()), while an object of the class keeps only a
@@ -4137,8 +4155,15 @@ public:
     DLLLOCAL qore_class_private(QoreClass* n_cls, std::string&& nme, std::string&& path, int64 dom = QDOM_DEFAULT,
             QoreClassTypeInfo* n_typeinfo = nullptr);
 
-    // only called while the parse lock for the QoreProgram owning "old" is held
-    // called for injected classes only
+    //! makes the import copy of a class (Program::importClass())
+    /** Only called while the parse lock for the QoreProgram owning \a old is held.
+
+        Strong exception guarantee (qore#7708): if the copy fails (an allocation, or the copy of the class's managed
+        user data), the parts made are released, and \a old and what it references are as they were: the
+        \c new_copy pointers of \a old and of the functions of its methods, the reference counts of \a old, of its
+        source Program and of \a injectedClass, and the registry of ancestries (relinkCopiedAncestry() undoes its own
+        changes).
+    */
     DLLLOCAL qore_class_private(const qore_class_private& old, qore_ns_private* ns, QoreProgram* spgm,
             const char* nme, bool inject, const qore_class_private* injectedClass, q_setpub_t set_pub);
 
@@ -4598,16 +4623,25 @@ public:
     //! resolves the copies of the base classes and of the classes in the method lists after all namespaces and classes
     //! of a Program have been copied
     /** The copies of the base classes are resolved first, then the base classes and the list of ancestors of this
-        class are changed with the lock of the registry of ancestries held if the class is registered with a parent
-        class (qore#7614), and the classes replaced are released without it.
+        class are changed, and the classes replaced are released.
 
-        Known limitation (qore#7704; not reachable today, as QoreClassList::resolveCopy() has no callers): when the
-        copies of a whole namespace are resolved, a copy B' of a class B whose parent class A is not complete yet is
-        registered with A (the class of the source Program), while resolveCopy() repoints the base classes of B' to
-        the copy A' of A, which was copied before A got its later base classes: when the ancestry of A is complete,
-        B' is rebuilt from A', so B' never gets the later ancestors of A, and A' itself never closes.
+        The ancestry of the class and of the copies of its base classes must be final (checked by the caller with
+        checkResolveCopy()): a copy is then registered with no parent class in the registry of ancestries, and no
+        other thread completes its ancestry while it is resolved (qore#7704).
     */
     DLLLOCAL void resolveCopy();
+
+    //! checks that the copy can be resolved with resolveCopy(); raises \c CLASS-COPY-ERROR and returns -1 if not
+    /** A copy whose ancestry is not final, or one of the copies of its base classes, which resolveCopy() resolves with
+        it, cannot be resolved (qore#7704): the copy of a class whose parent class A is not complete yet is registered
+        with A, the class of the source Program, while its resolution repoints its base classes to the copy A' of A,
+        which was copied before A got its later base classes; so it would be rebuilt from A' when the ancestry of A is
+        complete, without the later ancestors of A, and A' itself, a copy of a class that was not closed, never
+        closes.  The classes must then be copied again once their ancestries are complete.
+
+        @return 0 if the copy can be resolved, -1 if \c CLASS-COPY-ERROR was raised
+    */
+    DLLLOCAL int checkResolveCopy(ExceptionSink* xsink) const;
 
     DLLLOCAL void setUserData(const void* n_ptr) {
         assert(!ptr);
@@ -7229,11 +7263,10 @@ public:
         again from the base classes of the copy, which are those of the source Program, and the copy is registered
         with each of them whose ancestry is not final; if this fails, the registration is undone.
 
-        Known limitation (qore#7704; not reachable today, as QoreClassList::resolveCopy() has no callers): when the
-        copies of a whole namespace are resolved, a copy B' of a class B whose parent class A is not complete yet is
-        registered with A (the class of the source Program), while resolveCopy() repoints the base classes of B' to
-        the copy A' of A, which was copied before A got its later base classes: when the ancestry of A is complete,
-        B' is rebuilt from A', so B' never gets the later ancestors of A, and A' itself never closes.
+        A copy of the whole namespace whose copies are registered so, or that has the copy of a class whose ancestry
+        was not final, is not resolved (qore#7704; see checkResolveCopy()): the copy B' of a class B whose parent
+        class A is not complete yet would be repointed to the copy A' of A, which never gets the later base classes
+        of A.
     */
     DLLLOCAL void relinkCopiedAncestry(const qore_class_private& old);
 
@@ -7967,6 +8000,11 @@ public:
     //! returns the declaration sequence number of the method
     DLLLOCAL static uint64_t getDeclSeq(const QoreMethod& m) {
         return m.priv->decl_seq;
+    }
+
+    //! returns the function of the method
+    DLLLOCAL static const MethodFunctionBase* getMethodFunction(const QoreMethod& m) {
+        return m.priv->func;
     }
 
     DLLLOCAL ~qore_method_private() {

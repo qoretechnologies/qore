@@ -5271,6 +5271,16 @@ DLLLOCAL const QoreTypeInfo* qore_get_signature_type_parameter_type(const UserSi
 */
 DLLLOCAL void qore_purge_derived_types(const void* owner, const QoreTypeInfo* ti1, const QoreTypeInfo* ti2);
 
+//! Returns true if a derived type or an entry of a generic type cache is keyed by \a owner, \a ti1 or \a ti2
+/** If not, qore_purge_derived_types() purges nothing for them and allocates no memory (qore#7708).  Allocates no
+    memory itself.
+
+    @param owner a class, hashdecl or signature, as for qore_purge_derived_types(); may be nullptr
+    @param ti1 a type; may be nullptr
+    @param ti2 a second type; may be nullptr
+*/
+DLLLOCAL bool qore_derived_types_keyed(const void* owner, const QoreTypeInfo* ti1, const QoreTypeInfo* ti2);
+
 
 //! What a generic cache removed, released after every lock is released
 /** A removed entry can hold the last reference to an object whose destruction purges types
