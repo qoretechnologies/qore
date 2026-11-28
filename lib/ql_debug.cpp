@@ -17933,9 +17933,13 @@ static void ut_foreign_code_counts_for_scopes(UnitTestCounters& c, QoreProgram* 
                 UT_ASSERT(c, tenant_policy(), "foreign code: the tenant's sandbox governs the code that it calls");
                 UT_ASSERT(c, qore_caller_cache_program() == tenant,
                     "foreign code: code that the tenant's code calls uses the tenant's cache");
+                UT_ASSERT(c, qore_caller_restricts_process_control(),
+                    "foreign code: code that the tenant's code calls is refused process control (qore#7871)");
                 // a host grant established by that code lends to the code inside it, as the walk of the Program
                 // contexts stops at the grant
                 UT_ASSERT(c, !qore_push_sandbox_policy_barrier(), "foreign code: the policy barrier is pushed");
+                UT_ASSERT(c, !qore_caller_restricts_process_control(),
+                    "foreign code: inside the grant, trusted code keeps process control for the tenant (qore#7871)");
                 UT_ASSERT(c, qore_caller_may_receive_host_secrets(),
                     "foreign code: inside the grant, the tenant's code entered before it does not count");
                 UT_ASSERT(c, !tenant_policy(), "foreign code: inside the grant, the tenant's sandbox does not govern");
@@ -17951,6 +17955,9 @@ static void ut_foreign_code_counts_for_scopes(UnitTestCounters& c, QoreProgram* 
                         "foreign code: inside the grant, the tenant's code entered there counts");
                     UT_ASSERT(c, tenant_policy(), "foreign code: inside the grant, the tenant's code entered there is "
                         "governed by its sandbox");
+                    UT_ASSERT(c, qore_caller_restricts_process_control(),
+                        "foreign code: inside the grant, the tenant's code entered there is refused process control "
+                        "(qore#7871)");
                 }
                 qore_pop_sandbox_policy_barrier();
             }

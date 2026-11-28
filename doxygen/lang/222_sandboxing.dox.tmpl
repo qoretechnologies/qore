@@ -2070,6 +2070,28 @@ sm.setFilesystemDefaultPolicy(True);
 sm.addFilesystemAllowedPath("/bin/sh", QSEC_EXECUTE);
     @endcode
 
+    @subsection sandbox_process_control Process Control
+
+    kill() and the functions that act on the whole process - exit(), abort(), fork(), setuid(), seteuid(), setgid(),
+    setegid(), setgroups(), setsid() and close_all_fd() - raise \c PROCESS-ACCESS-DENIED when the code that calls them
+    is restricted:
+    when a sandbox that refuses uncontrolled APIs governs it (the default; see
+    @ref Qore::SandboxManager::setUncontrolledApiPolicy() "SandboxManager::setUncontrolledApiPolicy()"), also when its
+    %Program was parsed with parse options that allow process control, for host code run with
+    @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()" for such a %Program, and for the objects
+    and callbacks created under such a sandbox.  The check is made when the call runs, in every execution mode.  The
+    sandbox is resolved as for a filesystem or network policy check, so a system-policy capability that trusted code
+    created (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") can make
+    these calls for its sandboxed callers.  Trusted code that a trusting sandbox governs (one that allows uncontrolled
+    APIs) keeps them: such a sandbox bounds its limits, interrupts and I/O policies.  The code of a %Program that
+    restricted code created, the threads that restricted code starts and the closures and objects that it creates are
+    restricted as well.  @ref Qore::GetOpt::parse3() "GetOpt::parse3()" and
+    @ref Qore::GetOpt::parseExit() "GetOpt::parseExit()" raise \c GETOPT-ERROR for restricted code instead of ending
+    the process.
+
+    system(), exec(), backquote() and the @ref backquote_operator "backquote operator" are governed by the filesystem
+    policy instead, which must allow the program that they run to be executed (see @ref sandbox_fs_shell).
+
     @section sandbox_network Network Security
 
     The network security system controls socket connections and provides SSRF (Server-Side Request Forgery)

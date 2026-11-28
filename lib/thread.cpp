@@ -9275,6 +9275,77 @@ static QoreParseOptions qore_get_calling_code_restrictions(ThreadData* td, bool 
         | (qore_get_calling_code_restrictions_intern(td, mib, nullptr, nullptr, runtime) & ~lent);
 }
 
+bool qore_caller_restricts_process_control() {
+    ThreadData* td = thread_data.get();
+    // before the library is initialized, only the embedding application runs
+    if (!td) {
+        return false;
+    }
+    // a governing sandbox that refuses uncontrolled APIs, resolved as for a policy check: through the Programs on the
+    // stack, the provenance of the code that runs and the sandbox that the thread carries, inside the innermost
+    // policy barrier or capability of trusted code
+    if (!qore_thread_sandbox_allows_uncontrolled_apis(true)) {
+        return true;
+    }
+    // the innermost grant of trusted code: a policy barrier (SandboxManager::callWithSystemPolicy(), also pushed for a
+    // capability of SandboxManager::createSystemPolicyCall()) or a capability frame (a method of a lent object)
+    const ThreadData::CapabilityFrame* cf = qore_get_innermost_capability_frame(td);
+    if (!cf && !td->sandbox_policy_barrier) {
+        // without a grant, restricted code as the rules that restrict what code may do classify it (qore#7737): also
+        // a Program restricted without a manager, a restricted context or provenance frame that records only a
+        // trusting manager, a hidden restricted caller and the class of restricted code; fails closed
+        return qore_caller_is_restricted();
+    }
+    // under a grant, trusted code acts for its sandboxed callers: the restricted code that the grant does not hide
+    // counts, as for the policy walk above: what was entered inside the grant (Programs, code compiled in another
+    // Program), the class of the code that runs, the contexts and provenance frames that the policy walk visits under
+    // the grant, and the code that calls the builtin
+    if (qore_calling_code_is_restricted()) {
+        return true;
+    }
+    QoreThreadProgramMarker marker;
+    const ThreadData::GrantSnapshot* grant;
+    if (cf) {
+        marker.ctx = cf->ctx;
+        grant = &cf->snapshot;
+    } else {
+        assert(!td->sandbox_policy_barrier_ctx.empty());
+        marker.ctx = td->sandbox_policy_barrier_ctx.back();
+        grant = &td->sandbox_policy_barrier_snapshots.back();
+    }
+    marker.foreign_entries = grant->foreign_entries;
+    // the code compiled in another Program that runs now counts if the policy walk counts it under the grant
+    const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
+        || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
+    if (qore_foreign_code_counts(td, mib, grant) && qore_program_is_restricted(td->runtime_po_state.code_pgm)) {
+        return true;
+    }
+    marker.code_pgm = td->runtime_po_state.code_pgm;
+    // the thread's contexts count where the policy walk visits them: not under the trusted policy of a capability
+    if (td->trusted_policy_depth || cf) {
+        marker.sandbox_context = td->sandbox_context;
+        marker.inherited_sandbox_context = td->inherited_sandbox_context;
+    }
+    // a restricted caller that a parse or module load hid is below the grant
+    marker.sandboxed_caller = td->sandboxed_caller;
+    if (qore_thread_sandboxed_entered_since(marker)) {
+        return true;
+    }
+    // a provenance frame of restricted code that the policy walk visits under the grant: inside the boundary of a
+    // capability's trusted policy or of a capability frame, every frame under a plain policy barrier
+    const QoreSandboxProvenanceHelper* boundary = cf ? cf->provenance
+        : (td->trusted_policy_depth ? td->trusted_policy_boundary : nullptr);
+    for (const auto* frame = td->sandbox_provenance; frame && frame != boundary; frame = frame->getPrevious()) {
+        if (mib && frame == mib->provenance) {
+            break;
+        }
+        if (frame->getContext()->restricted) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool qore_caller_restricts_domain(int64 domain) {
     // only the restricting options are domains; the positive options (PO_ALLOW_*) and PO_IN_MODULE are not
     const QoreParseOptions dom = QoreParseOptions(domain) & qore_restricting_domain_options();
