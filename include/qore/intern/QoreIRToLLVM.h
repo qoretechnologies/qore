@@ -976,13 +976,59 @@ private:
         registered first, and takes a number of instructions in the number of skipped entries and not in \a count
         (qore#5989).
         @param skip the indexes of the entries not to release, in any order
+
+        Each call is recorded in exit_cleanup_calls, so that inlineExitCleanupCalls() can replace it with the inline
+        sequence once the function is lowered.
     */
     void emitCleanupArrayRunSkipping(llvm::Module& module, CleanupFrameTable& table, const char* name,
         unsigned count, std::vector<unsigned> skip);
 
+    //! A call of qore_rt_cleanup_run_frame() that releases temporaries at an exit (emitCleanupArrayRunSkipping())
+    struct ExitCleanupCall {
+        //! the call
+        llvm::CallInst* call;
+        //! true for a call of emitInvokeCleanup() (invoke_cleanup_table), false for one of
+        //! emitExitStatementCleanup() (exit_temp_cleanup_table)
+        bool invoke;
+        //! the first entry of the table that the call releases
+        unsigned first;
+        //! the number of entries that it releases, from the last
+        unsigned count;
+    };
+    //! the calls of qore_rt_cleanup_run_frame() that release temporaries at the exits of the function being lowered
+    std::vector<ExitCleanupCall> exit_cleanup_calls;
+
+    //! Replaces the calls of exit_cleanup_calls with the inline release of their entries, if that is cheap enough
+    /** At an exit, the call reads every entry of its table, about 18 instructions for each temporary, also at a
+        return taken before any temporary holds a value, while the inline sequence of a promoted slot folds away
+        there; but the slots that a table covers are slots of the cleanup frame, in memory, so the inline sequence
+        is a gain only when no other code reads the tables (qore#7905).  The calls are therefore emitted at the exits
+        of a function with 32 or more temporaries, which bounds the code of a function with many exits
+        (qore#5989), and replaced here, once the function is lowered, when they are the only code that reads
+        invoke_cleanup_table and exit_temp_cleanup_table (no qore_rt_cleanup_release_frame_slots() call of an
+        exception edge does), the inline sequences, one release for each entry of each call, do not exceed
+        getCleanupPhiBudget() (0 replaces them in any case), the function is no initializer (of a constant, a
+        static or global variable or a module), which runs once, and the function is optimized: a function compiled
+        without optimization (getBigFunctionThreshold()) keeps every instruction of the inline sequences, and their
+        blocks must not make it one.  The tables are then not made, and SROA promotes the slots.
+
+        QORE_IR_OPT_STATS prints the choice for each function (temp-exit-cleanup), with the reason that a function
+        keeps the calls: budget, init, other-reads, optnone, big-fn (the inline sequences would make it optnone),
+        slot (a slot that is no entry-block alloca of the function) or cancelled.
+    */
+    void inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func);
+
+    //! Returns the number of LLVM blocks from which a function is compiled without optimization
+    //! (QORE_AOT_BIG_FN_THRESHOLD, which qcc sets from --big-fn-threshold), or 0 if none is
+    static size_t getBigFunctionThreshold();
+
+    //! Emits the release of the temporary of the slot \a alloca_ptr of the inline sequence of emitInvokeCleanup()
+    void emitInvokeSlotRelease(llvm::Value* alloca_ptr, llvm::FunctionCallee decref);
+
     // The slots of invoke_result_allocas, as a table of the cleanup frame.  Large
     // functions use qore_rt_cleanup_run_frame() to avoid emitting thousands
-    // of load/decref/store triples at every cleanup exit.
+    // of load/decref/store triples at every cleanup exit, unless the inline
+    // sequences are cheap enough (inlineExitCleanupCalls()).
     CleanupFrameTable invoke_cleanup_table;
     unsigned invoke_cleanup_array_capacity = 0;
     unsigned invoke_cleanup_array_count = 0;
@@ -992,7 +1038,8 @@ private:
     // (emitExitStatementCleanup()); emitted inline, that is a load/store/decref triple per temporary of the whole
     // function at every exit, so a function with many statements and many exits (ex: a large switch whose cases
     // return) grew quadratically -- 3.9 million LLVM instructions and over 6 GiB of compile memory for 1600
-    // returning cases.  Large functions release them with one qore_rt_cleanup_run_frame() call instead.
+    // returning cases.  Large functions release them with one qore_rt_cleanup_run_frame() call instead, unless the
+    // inline sequences are cheap enough (inlineExitCleanupCalls()).
     CleanupFrameTable exit_temp_cleanup_table;
     unsigned exit_temp_cleanup_array_count = 0;
     bool exit_temp_cleanup_array_overflow = false;
