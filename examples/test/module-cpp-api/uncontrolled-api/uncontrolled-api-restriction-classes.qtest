@@ -519,6 +519,8 @@ auto sub vcallargs() {
             mode + ": reflection objects of a library's Program: as PO_NO_UNCONTROLLED_APIS");
         assertNRegex("\\b(3|42)\\b", res."first-load"."library-module-refl-filesystem",
             mode + ": reflection objects of a library's Program: refused");
+        assertEq("[3, 3, 42]", res."first-load"."library-module-refl-none",
+            mode + ": reflection objects of a library's Program: allowed to unrestricted code");
         foreach string sb in (("trusting", "refusing")) {
             assertEq(res."first-load"."library-module-ext-dynamic-sandboxed-baseline-" + sb,
                 res."first-load"."library-module-ext-dynamic-sandboxed-" + sb,

@@ -68,14 +68,9 @@ int reflection_check_structural_access(const QoreReflectionCaller& caller, const
     return caller.checkProgramAccess(pgm, what, QoreReflectionCaller::Access::Structural, xsink);
 }
 
-//! returns the functional domain of \a cls with the restriction classes that its uncontrolled-API runtime does not
-//! enforce (qore#7832)
-static int64 reflection_class_checked_domain(const QoreClass* cls) {
-    int64 dom = cls->getDomain();
-    if (dom & QDOM_UNCONTROLLED_API) {
-        dom |= qore_class_uncontrolled_api_refused_classes(*cls);
-    }
-    return dom;
+//! returns the restriction classes that the uncontrolled-API runtime of \a cls does not enforce (qore#7832)
+static int64 reflection_class_implied_domain(const QoreClass* cls) {
+    return (cls->getDomain() & QDOM_UNCONTROLLED_API) ? qore_class_uncontrolled_api_refused_classes(*cls) : 0;
 }
 
 //! returns the restriction classes that the uncontrolled-API runtime of \a variant does not enforce (qore#7832)
@@ -83,11 +78,41 @@ static int64 reflection_variant_implied_domain(const QoreExternalVariant& varian
     return qore_variant_uncontrolled_api_refused_classes(variant);
 }
 
+//! returns true if the caller and the target Program allow the functional domain \a dom and the restriction classes
+//! \a implied of an uncontrolled API whose runtime does not enforce them (qore#7832)
+/** The caller is checked for the classes by its options; the target Program as the builtins check the code of a
+    Program (qore_program_refuses_uncontrolled_apis()): a library module's Program that its header trusts with
+    uncontrolled APIs does not refuse them for the classes that it has
+*/
+static bool reflection_allows(const QoreReflectionCaller& caller, int64 dom, int64 implied, const QoreProgram* target,
+        bool* caller_refused) {
+    if (!caller.allowsDomain(dom, target, caller_refused)) {
+        return false;
+    }
+    if (!implied) {
+        return true;
+    }
+    if (!caller.allowsDomain(implied, nullptr)) {
+        if (caller_refused) {
+            *caller_refused = true;
+        }
+        return false;
+    }
+    if (target
+            && qore_program_refuses_uncontrolled_apis(target, QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~implied)) {
+        if (caller_refused) {
+            *caller_refused = false;
+        }
+        return false;
+    }
+    return true;
+}
+
 int reflection_check_class_call(const QoreReflectionCaller& caller, const QoreClass* cls, const QoreProgram* target,
         bool create, ExceptionSink* xsink) {
     bool caller_refused = false;
     // an uncontrolled API is refused for the restriction classes that its runtime does not enforce (qore#7832)
-    if (caller.allowsDomain(reflection_class_checked_domain(cls), target, &caller_refused)) {
+    if (reflection_allows(caller, cls->getDomain(), reflection_class_implied_domain(cls), target, &caller_refused)) {
         return caller.checkClassCallAccess(cls, target, xsink);
     }
     // the message of create_object() when the calling code's restrictions refuse the class
@@ -178,7 +203,7 @@ int reflection_check_typed_hash_init(const QoreReflectionCaller& caller, const Q
 int reflection_check_class_value_access(const QoreReflectionCaller& caller, const QoreClass* cls,
         const QoreProgram* target, ExceptionSink* xsink) {
     bool caller_refused = false;
-    if (caller.allowsDomain(reflection_class_checked_domain(cls), target, &caller_refused)) {
+    if (reflection_allows(caller, cls->getDomain(), reflection_class_implied_domain(cls), target, &caller_refused)) {
         return 0;
     }
     xsink->raiseException("REFLECTION-ACCESS-ERROR", "%s sandboxing restrictions do not allow access to the members "
@@ -225,8 +250,9 @@ int reflection_check_variant_call(const QoreReflectionCaller& caller, const Qore
     }
     bool caller_refused = false;
     // an uncontrolled API is refused for the restriction classes that its runtime does not enforce (qore#7832)
-    const int64 vdom = variant->getDomain() | reflection_variant_implied_domain(*variant);
-    if (caller.allowsDomain(vdom, target, &caller_refused)) {
+    const int64 implied = reflection_variant_implied_domain(*variant);
+    const int64 vdom = variant->getDomain() | implied;
+    if (reflection_allows(caller, variant->getDomain(), implied, target, &caller_refused)) {
         return caller.checkClassCallAccess(variant->getClass(), target, xsink);
     }
     // the message of a call resolved at run time when the calling code's restrictions refuse the variant

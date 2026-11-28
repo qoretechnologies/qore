@@ -191,8 +191,8 @@ load_module("UncontrolledApiLibProgram");
     }
     # reflection objects bound to the Program of a library module loaded first by restricted code, which the library
     # hands to that code: the code is refused them as with the baseline restriction
-    foreach hash<auto> i in ({"refl-filesystem": PO_NO_FILESYSTEM, "refl-baseline": PO_NO_UNCONTROLLED_APIS}
-            .pairIterator()) {
+    foreach hash<auto> i in ({"refl-filesystem": PO_NO_FILESYSTEM, "refl-baseline": PO_NO_UNCONTROLLED_APIS,
+            "refl-none": 0}.pairIterator()) {
         Program rp(PO_NEW_STYLE | i.value);
         rp.setExecMode(mode);
         printf("first-load|library-module-%s|%y\n", i.key, run(auto sub () {
