@@ -5046,6 +5046,9 @@
     - fixed the upserts and the \c delete_others upsert option of @ref sqlutilintro "SqlUtil" on MySQL without a strict
       SQL mode, which did not find the row of an integer key out of the range of its column
       (<a href="https://github.com/qoretechnologies/qore/issues/6689">issue 6689</a>); see @ref sqlutilv3_11_0
+    - PostgreSQL inserts, updates and upserts preserve @ref pgsql_array_column_values "array column values"
+      of different lengths, including empty arrays
+      (<a href="https://github.com/qoretechnologies/qore/issues/6706">issue 6706</a>)
     - fixed the upserts of @ref sqlutilintro "SqlUtil" on PostgreSQL with an array column in the upsert key, which
       failed with a missing operator for the array types
       (<a href="https://github.com/qoretechnologies/qore/issues/6695">issue 6695</a>); see @ref sqlutilv3_11_0
