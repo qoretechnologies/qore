@@ -130,9 +130,10 @@ private:
 };
 
 //! Returns 0 if the value that a builder returned can be published, or raises SHARED-INIT-ERROR and returns -1
-/** The value is published as it is: an object or callable value in it (also in lists and hashes, not in the members of
-    objects) that sandboxed code created or that records the restrictions of the code that created it, or of a class
-    of a sandboxed Program, is refused, so that no value that a tenant made becomes the value of every caller
+/** The value is published as it is: an object or callable value in it (also in lists and hashes, and with \a deep in
+    the members of objects and the values of closures) that sandboxed code created or that records the restrictions of
+    the code that created it, or of a class of a sandboxed Program, is refused, so that no value that a tenant made
+    becomes the value of every caller
 */
 int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, ExceptionSink* xsink) {
     // the rule of the process-wide registrations of trusted (governed) code (qore#7745): no sandbox provenance, no
@@ -171,7 +172,19 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
         QoreSandboxContext* creation = qore_get_call_reference_provenance(b);
         if (creation) {
             shared = !qore_sandbox_context_is_restricted(creation);
+            // a builder that code which a sandbox governs created runs under that provenance, whoever creates the
+            // value: what it returns is checked in depth when it is published (qore#7838)
+            if (creation->manager || creation->policy_manager || creation->provenance_manager
+                    || creation->provenance_policy_manager || creation->origin_sandboxed
+                    || creation->capturer_sandboxed) {
+                deep_publish = true;
+            }
             creation->deref();
+        }
+        // and a builder whose code is the code of a sandboxed Program, which that Program's sandbox governs whoever
+        // calls it (qore#7838)
+        if (!deep_publish && qore_program_is_sandboxed(qore_call_reference_code_program(b))) {
+            deep_publish = true;
         }
     }
     if (shared) {
