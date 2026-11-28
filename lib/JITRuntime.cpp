@@ -5206,6 +5206,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_self_member_for_call(const char* memb
     return toBits(val.release());
 }
 
+extern "C" DLLEXPORT int64_t qore_rt_restriction_epoch() {
+    return qore_restriction_epoch_for_caller();
+}
+
 //! Finds the entry of a self-member site cache for the class of the object and the class context; true if found
 /** See QoreSelfMemberSiteCache: the entry is read under its sequence lock, and \a member_class_ctx and \a key_hash
     are set from a consistent copy of it

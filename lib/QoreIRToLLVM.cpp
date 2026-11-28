@@ -16484,11 +16484,53 @@ static bool qore_ir_is_aot_string_trim_call(const QoreValue& expr, const Abstrac
     return !QORE_ENV_IS_SET("QORE_DISABLE_AOT_STRING_TRIM");
 }
 
+//! true if a static method call is a call of the builtin SandboxManager::getRestrictionEpoch(), which JIT and AOT
+//! code makes with qore_rt_restriction_epoch() (qore#7856)
+/** The method is identified by its class (CID_SANDBOXMANAGER), by the method and variant that its class holds, and by
+    the variant's signature, flags and functional domain, never by its name alone: no arguments, an int return,
+    QCF_RET_VALUE_ONLY and QDOM_DEFAULT.  The runtime function returns what the method returns
+    (qore_restriction_epoch_for_caller()) and raises nothing, so the call needs neither a frame nor an exception
+    check; the method is a builtin that no debugger stops in.  QORE_DISABLE_AOT_RESTRICTION_EPOCH=1 keeps the static
+    method call.
+*/
+static bool qore_ir_is_restriction_epoch_call(const QoreMethod* method, const AbstractQoreFunctionVariant* variant,
+        int nargs) {
+    // a call without arguments passes no reference (has_ref_args is set for an invoke of a builtin variant whatever
+    // its parameters)
+    if (!method || !variant || nargs || variant->isUser() || !method->isStatic()) {
+        return false;
+    }
+    const QoreClass* qc = variant->getClass();
+    if (!qc || qc->getID() != CID_SANDBOXMANAGER || method->getClass() != qc
+            || qc->findLocalStaticMethod("getRestrictionEpoch") != method
+            || qore_method_private::get(*method)->getFunction()->first() != variant) {
+        return false;
+    }
+    if (variant->numParams() || variant->getReturnTypeInfo() != bigIntTypeInfo
+            || variant->getFunctionality() != QDOM_DEFAULT || variant->getFlags() != QCF_RET_VALUE_ONLY) {
+        return false;
+    }
+    return !QORE_ENV_IS_SET("QORE_DISABLE_AOT_RESTRICTION_EPOCH");
+}
+
+//! Emits the call of qore_rt_restriction_epoch(): a native int (qore#7856)
+llvm::Value* QoreIRToLLVM::emitRestrictionEpoch(llvm::Module& module) {
+    return builder->CreateCall(module.getOrInsertFunction("qore_rt_restriction_epoch",
+        llvm::FunctionType::get(i64_type, {}, false)), {}, "restriction_epoch");
+}
+
 //! Returns the method of a static method call expression, or nullptr if it is not one or its method is not resolved
 static const QoreMethod* qore_ir_static_call_node_method(const QoreValue& expr) {
     const auto* static_call = expr.hasNode()
         ? qore_get_static_method_call_node(expr.getInternalNode()) : nullptr;
     return static_call ? static_call->getMethod() : nullptr;
+}
+
+//! Returns the variant of a static method call expression, or nullptr if it is not one or its variant is not resolved
+static const AbstractQoreFunctionVariant* qore_ir_static_call_node_variant(const QoreValue& expr) {
+    const auto* static_call = expr.hasNode()
+        ? qore_get_static_method_call_node(expr.getInternalNode()) : nullptr;
+    return static_call ? static_call->getVariant() : nullptr;
 }
 
 static bool canEmitAotInvokeExprFallback(const QoreIRInstruction* inst) {
@@ -26120,6 +26162,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
                 // Regex ops don't modify locals — no reload needed
 
+            } else if (inv->invoke_opcode == QoreIROpcode::CallStaticDirect
+                    && qore_ir_is_restriction_epoch_call(qore_ir_static_call_node_method(inv->expr),
+                        qore_ir_static_call_node_variant(inv->expr), static_cast<int>(inv->operands.size()))) {
+                // the call raises nothing: the invoke continues on its normal edge (see below)
+                result = emitRestrictionEpoch(module);
+                invoke_return_kind = BatchCalleeReturnKind::NativeInt;
+                result_proven_nothrow = true;
             } else if (isCallInvokeOpcode(inv->invoke_opcode)
                     && (!inv->operands.empty()
                         || inv->invoke_opcode == QoreIROpcode::Call
@@ -31215,6 +31264,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         // === CallStaticDirect (resolved static method call, skips AST round-trip) ===
         case QoreIROpcode::CallStaticDirect: {
             const auto* direct_inst = static_cast<const QoreIRCallStaticDirectInstruction*>(inst);
+            if (direct_inst->aot_string_consumer == QoreIRCallDirectInstruction::AOTStringConsumerKind::None
+                    && qore_ir_is_restriction_epoch_call(direct_inst->method, direct_inst->variant,
+                        static_cast<int>(inst->operands.size()))) {
+                // a native int, which needs no cleanup; the call changes no local and raises nothing
+                values[inst->result.id] = emitRestrictionEpoch(module);
+                native_call_result_kinds.emplace(inst->result.id, BatchCalleeReturnKind::NativeInt);
+                return true;
+            }
             const auto* static_call = qore_get_static_method_call_node(
                 direct_inst->expr.getInternalNode());
             const QoreTypeInfo* receiver_type_info =

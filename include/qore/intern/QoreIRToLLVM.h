@@ -1946,6 +1946,9 @@ private:
             const AbstractQoreFunctionVariant* variant, llvm::Module& module,
             BatchCalleeReturnKind& return_kind);
 
+    //! Emits the call of qore_rt_restriction_epoch() in place of SandboxManager::getRestrictionEpoch() (qore#7856)
+    llvm::Value* emitRestrictionEpoch(llvm::Module& module);
+
     //! Loads the member of self of a LoadSelfMember site through the site's cache (qore#7856)
     /** @param for_call true for a value used only as the base of a method call (qore_rt_load_self_member_for_call())
     */

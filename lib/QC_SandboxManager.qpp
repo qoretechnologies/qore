@@ -511,6 +511,11 @@ static bool qore_restriction_epoch_hidden() {
     return qore_calling_code_is_untrusted() && !qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::All);
 }
 
+int64 qore_restriction_epoch_for_caller() {
+    // restricted code gets no epoch: the epoch of the process tells of the changes of other Programs
+    return qore_restriction_epoch_hidden() ? 0 : qore_restriction_epoch();
+}
+
 // the check of SandboxManager::isFromRestrictedProgram() and isCodeFromRestrictedProgram() with the restriction epoch
 // (qore#7303): the code is always checked, and an answer that it is trusted is given as the epoch at which it was
 // made, which the caller keeps and compares with getRestrictionEpoch() itself; it is valid while the epoch has that
@@ -2471,8 +2476,8 @@ if (!trusted_epoch || trusted_epoch != SandboxManager::getRestrictionEpoch()) {
     @since %Qore 3.0
 */
 static int SandboxManager::getRestrictionEpoch() [flags=RET_VALUE_ONLY] {
-    // restricted code gets no epoch: the epoch of the process tells of the changes of other Programs
-    return qore_restriction_epoch_hidden() ? 0 : qore_restriction_epoch();
+    // JIT and AOT code calls qore_rt_restriction_epoch() in place of this method (qore#7856), which returns the same
+    return qore_restriction_epoch_for_caller();
 }
 
 //! Returns @ref True if the object is of a restricted %Program, with the epoch of a trusted answer (qore#7303)

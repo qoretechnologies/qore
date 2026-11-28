@@ -1286,6 +1286,12 @@ int64_t qore_rt_load_self_getter_bool_typed_aot(QoreAOTContext* ctx, const char*
 //! Load a member for use as a method-call base; preserves raw weak-reference results.
 uint64_t qore_rt_load_self_member_for_call(const char* member_name, ExceptionSink* xsink);
 
+//! Returns the restriction epoch that the calling code gets, as SandboxManager::getRestrictionEpoch() does (qore#7856)
+/** JIT and AOT code calls it in place of the static method (see qore_ir_is_restriction_epoch_call() in
+    lib/QoreIRToLLVM.cpp): a plain call with a native result, which raises nothing; 0 for restricted code
+*/
+int64_t qore_rt_restriction_epoch();
+
 //! The cache of one LoadSelfMember site of JIT or AOT code: the class-side resolution of the member (qore#7856)
 /** The layout is that of the zero-initialized LLVM global that QoreIRToLLVM::getSelfMemberSiteCache() emits for the
     site: <tt>[QORE_SELF_MEMBER_SITE_CACHE_WORDS x i64]</tt>, in the image's writable data, so it needs no slot in the
