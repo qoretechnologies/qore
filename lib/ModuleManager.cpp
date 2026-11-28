@@ -9140,8 +9140,14 @@ void QoreModuleManager::issueParseCmd(const QoreProgramLocation* loc, const char
     mi->issueModuleCmd(loc, cmd, qore_program_ops(pgm).getParseExceptionSink());
     // a compiled program replays the command with the restrictions that were in force at the directive, before the
     // augmentation, which the replay recomputes for the module that it loads then (qore#7832)
+    // (a sandbox that refuses uncontrolled APIs is recorded as PO_NO_UNCONTROLLED_APIS, so that the replay refuses
+    // them whatever the sandbox of the code that loads the compiled program then)
+    QoreParseOptions recorded_po = po | QoreParseOptions(sandbox_classes);
+    if (sandboxed && !qore_thread_sandbox_allows_uncontrolled_apis(true)) {
+        recorded_po |= QoreParseOptions(PO_NO_UNCONTROLLED_APIS);
+    }
     qore_program_private::get(*pgm)->addModuleParseCommand(mname, cmd,
-        (po | QoreParseOptions(sandbox_classes)) & QoreModuleCommandRestrictions::getRestrictingOptions());
+        recorded_po & QoreModuleCommandRestrictions::getRestrictingOptions());
 }
 
 #define QORE_MAX_MODULE_ERROR_DESC 200

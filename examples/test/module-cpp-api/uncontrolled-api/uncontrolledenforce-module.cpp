@@ -249,6 +249,13 @@ void uncontrolledenforce_module_parse_cmd(const QoreString& cmd, ExceptionSink* 
         MM.issueRuntimeCmd("uncontrolledprobe", getProgram(), QoreString("uc"), xsink);
         return;
     }
+    if (cmd == "nested-barrier") {
+        // the same, inside a policy barrier: the thread's walk does not find the issuer's sandbox there, only the
+        // context of the outer command keeps its classes
+        QoreSandboxPolicyBarrierHelper barrier;
+        MM.issueRuntimeCmd("uncontrolledprobe", getProgram(), QoreString("uc"), xsink);
+        return;
+    }
     xsink->raiseException("UNCONTROLLEDENFORCE-COMMAND-ERROR", "unknown command '%s'", cmd.c_str());
 }
 

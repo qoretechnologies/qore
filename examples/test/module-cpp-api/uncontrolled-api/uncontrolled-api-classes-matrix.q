@@ -189,11 +189,12 @@ load_module("UncontrolledApiLibProgram");
             }));
         }
     }
-    # code of restricted callers that a library module loaded first by code restricted from the file system parses in
-    # its own Program (qore#7860 takes the caller's restrictions there; the library's relief of uncontrolled APIs must
-    # not reach the code: refused as the baseline is) and in an evaluation Program of it
+    # code of restricted callers that a library module loaded first by code restricted from every restriction class
+    # parses in its own Program (qore#7860 takes the caller's restrictions there; the library's relief of uncontrolled
+    # APIs must not reach the code: refused as the baseline is) and in an evaluation Program of it; the first loader
+    # has every class, so that the library's Program has the relief of each of them
     {
-        Program parse_first(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        Program parse_first(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS);
         parse_first.setExecMode(mode);
         parse_first.parse("%modern\n%requires UncontrolledApiLibParse\nauto sub t() { return 1; }",
             "uncontrolled-api-lib-parse-first");
@@ -212,6 +213,21 @@ load_module("UncontrolledApiLibProgram");
             "uncontrolled-api-lib-parse-" + i.key);
         printf("first-load|library-parse-own-%s|%y\n", i.key, run(auto sub () { return pp.callFunction("own"); }));
         printf("first-load|library-parse-eval-%s|%y\n", i.key, run(auto sub () { return pp.callFunction("eval"); }));
+    }
+    # the same for sandboxed callers: one whose sandbox allows uncontrolled APIs but restricts the file system and the
+    # network (a new manager's defaults), and one whose sandbox refuses them
+    foreach hash<auto> i in ({"sandboxed-allowing": True, "sandboxed-refusing": False}.pairIterator()) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(i.value);
+        Program sp(PO_NEW_STYLE);
+        sp.setExecMode(mode);
+        sp.setSandboxManager(sm);
+        sp.parse("%modern\n%requires UncontrolledApiLibParse\n"
+            "auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
+            "auto sub own() { return run(auto sub () { "
+            "return uncontrolled_lib_parse_own(\"(new UncontrolledProbe::Probe()).value()\"); }); }",
+            "uncontrolled-api-lib-parse-" + i.key);
+        printf("first-load|library-parse-own-%s|%y\n", i.key, run(auto sub () { return sp.callFunction("own"); }));
     }
 
     # reflection objects bound to the Program of a library module loaded first by restricted code, which the library

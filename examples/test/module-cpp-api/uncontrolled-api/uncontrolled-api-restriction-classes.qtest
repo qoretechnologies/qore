@@ -550,6 +550,12 @@ auto sub added() { return run(auto sub () { object o = make(); return o.added();
             assertEq(res."first-load"."library-parse-eval-uncontrolled", res."first-load"{"library-parse-eval-" + opt},
                 mode + ": " + opt + " caller's code in an evaluation Program of the library: as the baseline");
         }
+        # sandboxed callers' code parsed in the trusted library's Program: refused (a sandbox that restricts the file
+        # system and the network, and one that refuses uncontrolled APIs)
+        foreach string sb in (("sandboxed-allowing", "sandboxed-refusing")) {
+            assertRegex("^\"", res."first-load"{"library-parse-own-" + sb},
+                mode + ": " + sb + " caller's code parsed in a trusted library's Program: refused");
+        }
 
         # reflection objects bound to the Program of a library loaded first by restricted code: refused to that code
         # as with the baseline

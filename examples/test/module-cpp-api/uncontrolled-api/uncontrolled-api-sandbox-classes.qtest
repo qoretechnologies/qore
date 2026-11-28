@@ -15,6 +15,10 @@
 %requires uncontrolledenforce
 %requires QUnit
 
+# the library module of the nested command in a policy barrier, loaded here so that the sandboxed Programs import it
+%append-module-path "${SCRIPT_DIR}"
+%requires UncontrolledApiCmdLib
+
 %exec-class UncontrolledApiSandboxClassesTest
 
 #! Tests the sandbox classes of uncontrolled APIs (qore#7832, the sandbox half)
@@ -23,7 +27,8 @@
 */
 public class UncontrolledApiSandboxClassesTest inherits QUnit::Test {
     public {
-        const Source = "auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+        const Source = "%requires UncontrolledApiCmdLib
+auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
 auto sub probe() { return run(sub () { return UncontrolledProbe::call(); }); }
 auto sub probe_desc() {
     try { return UncontrolledProbe::call(); } catch (hash<ExceptionInfo> ex) { return ex.desc; }
@@ -41,6 +46,11 @@ auto sub barrier(code c) { return run(sub () { return c(); }); }
 auto sub nested() {
     return run(sub () { Program::issueModuleCmd(\"uncontrolledenforce\", \"nested\"); return \"ok\"; });
 }
+auto sub nested_barrier() {
+    # called directly, not in a closure, whose provenance would keep the sandbox visible through the barrier
+    try { return uncontrolled_cmd_lib_nested_barrier(); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+auto sub foreign_thread(int e) { return UncontrolledProbe::sandboxRefusesOnForeignThread(e); }
 ";
     }
 
@@ -91,7 +101,13 @@ auto sub nested() {
         assertFalse(p.callFunction("caller", 0));
         assertEq("ok", p.callFunction("command"));
         assertEq("ok", p.callFunction("nested"), "the nested command");
+        assertEq("ok", p.callFunction("nested_barrier"), "the nested command in a policy barrier");
         assertFalse(p.callFunction("refuses", 0), "qore_sandbox_refuses_uncontrolled_api_classes()");
+        # on a thread that Qore does not know, no sandbox can be resolved: it refuses, also for a module that enforces
+        # every class (fails closed, L6)
+        assertTrue(p.callFunction("foreign_thread", 0), "foreign thread: refuses");
+        assertTrue(p.callFunction("foreign_thread", UNCONTROLLED_API_RESTRICTION_DOMAINS),
+            "foreign thread: refuses for every class enforced");
 
         # a file-system policy that restricts
         p = getProgram(sub (SandboxManager sm) { sm.setFilesystemDefaultPolicy(False); });
@@ -109,6 +125,10 @@ auto sub nested() {
         # a command that the enforcing module's handler issues to the probe module for the same issuer keeps the
         # issuer's sandbox classes (carried in the command context)
         assertRegex("COMMAND-ERROR", p.callFunction("nested"), "FS sandbox: nested command");
+        # issued by a library's code for the sandboxed code, which runs in the library's Program; the handler issues
+        # the nested command in a policy barrier, where the walk does not find the sandbox: the classes of the outer
+        # command's issuer refuse it (M2)
+        assertRegex("COMMAND-ERROR", p.callFunction("nested_barrier"), "FS sandbox: nested command in a barrier");
         # a %module-cmd directive of code that the sandbox governs
         assertRegex("COMMAND-ERROR", directive("uncontrolledprobe"), "FS sandbox: directive of the probe module");
         assertEq("ok", directive("uncontrolledenforce"), "FS sandbox: directive of the enforcing module");

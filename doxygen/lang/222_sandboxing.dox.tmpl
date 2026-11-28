@@ -2827,15 +2827,19 @@ socket) and connects to the checked addresses only
     governs (@ref Qore::SandboxManager::filesystemRestricts() "filesystemRestricts()",
     @ref Qore::SandboxManager::networkRestricts() "networkRestricts()") refuses an uncontrolled API whose module does
     not enforce that class, at run time, with \c INVALID-FUNCTION-ACCESS, and the module commands of such a module:
-    its policy would not apply to the foreign runtime.  The sandbox is resolved as for the refusal of uncontrolled
+    its policy would not apply to the foreign runtime (the \c v8, \c python and \c jni modules and the device methods
+    of the \c ml module enforce neither class).  A new sandbox restricts files and the network, so a host that trusts
+    code with uncontrolled APIs opens both (@ref Qore::SandboxManager::setFilesystemDefaultPolicy()
+    "setFilesystemDefaultPolicy(True)", @ref Qore::SandboxManager::setNetworkDefaultPolicy()
+    "setNetworkDefaultPolicy(True)").  The sandbox is resolved as for the refusal of uncontrolled
     APIs (see @ref sandbox_uncontrolled_api): a system-policy capability of trusted code
     (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") is not governed.
     A module command sees \c PO_NO_UNCONTROLLED_APIS in its restrictions as above, also a command that a module
     issues from a command that a sandbox restricts (\c QoreModuleCommandContext::getSandboxRestrictedClasses()); a
     command that a compiled program records under such a sandbox records the classes that the sandbox restricts as
     \c PO_NO_FILESYSTEM and \c PO_NO_NETWORK in its restrictions, so its replay is refused as well and the module
-    sees those classes as parse options then, while a command that is issued in the sandbox sees only
-    \c PO_NO_UNCONTROLLED_APIS (a compiled program records only options; only unsandboxed code compiles a program,
+    sees those classes as parse options then (and \c PO_NO_UNCONTROLLED_APIS, if the sandbox refuses uncontrolled
+    APIs), while a command that is issued in the sandbox sees only \c PO_NO_UNCONTROLLED_APIS (a compiled program records only options; only unsandboxed code compiles a program,
     so no recorded command has them now).  A module that runs a foreign runtime checks the sandbox of the code
     that calls it with \c qore_sandbox_refuses_uncontrolled_api_classes() (feature macro
     \c QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES), which refuses on a thread that %Qore does not know.

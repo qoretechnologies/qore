@@ -59,6 +59,7 @@
 #include <atomic>
 #include <cassert>
 #include <string>
+#include <system_error>
 #include <thread>
 
 namespace {
@@ -363,18 +364,40 @@ QoreValue f_foreignThread(const void* ptr, const QoreListNode* args, RuntimeConf
     int64 classes = -1;
     int64 caller = -1;
     bool sandboxed = false;
-    std::thread t([&]() {
-        QoreCallerRestrictionSnapshot s;
-        classes = s.getRestrictedClasses();
-        sandboxed = s.isSandboxed();
-        caller = qore_caller_uncontrolled_api_restricted_classes();
-    });
-    t.join();
+    try {
+        std::thread t([&]() {
+            QoreCallerRestrictionSnapshot s;
+            classes = s.getRestrictedClasses();
+            sandboxed = s.isSandboxed();
+            caller = qore_caller_uncontrolled_api_restricted_classes();
+        });
+        t.join();
+    } catch (const std::system_error& e) {
+        xsink->raiseException("UNCONTROLLEDPROBE-THREAD-ERROR", "cannot start a thread: %s", e.what());
+        return QoreValue();
+    }
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("snapshot", classes, xsink);
     h->setKeyValue("sandboxed", sandboxed, xsink);
     h->setKeyValue("caller", caller, xsink);
     return h.release();
+}
+
+//! returns qore_sandbox_refuses_uncontrolled_api_classes() for the Policy purpose on a thread that Qore does not know
+QoreValue f_sandboxRefusesOnForeignThread(const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const int64 enforced = HARD_QORE_VALUE_INT(args, 0);
+    bool refuses = false;
+    try {
+        std::thread t([&]() {
+            refuses = qore_sandbox_refuses_uncontrolled_api_classes(enforced, QoreSandboxManagerHelper::Policy);
+        });
+        t.join();
+    } catch (const std::system_error& e) {
+        xsink->raiseException("UNCONTROLLEDPROBE-THREAD-ERROR", "cannot start a thread: %s", e.what());
+        return QoreValue();
+    }
+    return refuses;
 }
 
 void uncontrolledprobe_module_parse_cmd(const QoreString& cmd, ExceptionSink* xsink) {
@@ -523,6 +546,8 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
         autoTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "code", stringTypeInfo, QORE_PARAM_NO_ARG, "func");
     ns->addBuiltinVariant(nullptr, "sandboxRefuses", f_sandboxRefuses, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "a11");
+    ns->addBuiltinVariant(nullptr, "sandboxRefusesOnForeignThread", f_sandboxRefusesOnForeignThread, QCF_NO_FLAGS,
+        QDOM_DEFAULT, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "enforced");
 }
 
 void uncontrolledprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
