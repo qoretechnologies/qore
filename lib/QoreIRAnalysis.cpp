@@ -17713,8 +17713,11 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
                     if (exception_edges_elided) {
                         ++*exception_edges_elided;
                     }
+                    // the block can keep another edge to the handler: an operation before the invoke that keeps its
+                    // exception target (a comparison or a member read in a try block, qore#7904)
                     if (removed_target
-                            && removed_target != normal_target) {
+                            && removed_target != normal_target
+                            && !block_reaches(block.get(), removed_target)) {
                         repair_removed_edge_phis(block.get(), removed_target);
                     }
                     continue;

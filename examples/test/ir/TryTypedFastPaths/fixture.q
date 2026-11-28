@@ -206,6 +206,24 @@ string sub key_object(bool del) {
     }
 }
 
+#! a comparison that keeps its exception edge and an arithmetic invoke that loses its edge in one block of a try block
+#! (the late exception-edge elision of the invoke): the handler reads a local assigned before and in the block
+int sub cmp_elided_invoke(*int value, auto a, auto b) {
+    int c = 10;
+    for (int i = 0; i < 2; ++i) {
+        try {
+            c = 1;
+            bool ne = a != b;
+            c = ne ? 2 : 3;
+            int r = (value * 3) + c;
+            c = r;
+        } catch (hash<ExceptionInfo> ex) {
+            return -c;
+        }
+    }
+    return c;
+}
+
 C deleted();
 delete deleted;
 string iso = convert_encoding("abc", "ISO-8859-1");
@@ -248,6 +266,8 @@ for (int pass = 0; pass < 2; ++pass) {
             printf("key_auto(%s, %d): %s\n", b.key, op, key_auto(b.value, op));
         }
     }
+    printf("cmp_elided_invoke: %d %d %d\n", cmp_elided_invoke(2, 1, 2), cmp_elided_invoke(NOTHING, 1, 1),
+        cmp_elided_invoke(2, iso, euro));
     printf("key_object: %s\n", key_object(False));
     printf("key_object deleted: %s\n", key_object(True));
 }

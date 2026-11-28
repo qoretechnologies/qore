@@ -99,7 +99,23 @@ string sub try_elide(int i) {
     }
 }
 
-printf(\"%d %d %d %s %s\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, <T>{}), try_elide(3), try_elide(1));
+# a comparison that keeps its exception edge before an arithmetic invoke that loses it, in one block: the handler keeps
+# the edge of the comparison
+int sub try_mixed(*int value, auto a, auto b) {
+    int c = 10;
+    try {
+        c = 1;
+        bool ne = a != b;
+        int r = (value * 3) + 1;
+        c = ne ? r : -r;
+    } catch (hash<ExceptionInfo> ex) {
+        return -c;
+    }
+    return c;
+}
+
+printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, <T>{}), try_elide(3), try_elide(1),
+    try_mixed(2, 1, 2), try_mixed(NOTHING, 1, 1), try_mixed(2, convert_encoding(\"abc\", \"ISO-8859-1\"), \"€uro\"));
 ";
         #! the functions of the probe
         const ProbeFunctions = ("try_ne", "try_cmp", "try_key");
@@ -284,9 +300,13 @@ printf(\"%d %d %d %s %s\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, <T>{}), t
         assertTrue(m.size() == 2, out);
         assertEq(1, m[0].toInt(), "native-specializations");
         assertEq(1, m[1].toInt(), "exception-edges-elided");
+        # the invoke of try_mixed() loses its edge, and its comparison keeps the handler's
+        m = out =~ x/^IR-OPT-AOT-EFFECTS: try_mixed[^ ]*: .* native-specializations=([0-9]+) exception-edges-elided=([0-9]+)$/m;
+        assertTrue(m.size() == 2, out);
+        assertEq(1, m[1].toInt(), "try_mixed exception-edges-elided");
         hash<ExecModeHarness::ModeRunResult> r = runResult((dir.path + "/probe",));
         assertEq(0, r.rc, r.out);
-        assertEq("3 3 3 eq ne\n", r.stdout);
+        assertEq("3 3 3 eq ne 7 -1 -1\n", r.stdout);
         assertEq(r.stdout, runFixture((qore, "--exec-mode=ast", writeProbe())));
     }
 
