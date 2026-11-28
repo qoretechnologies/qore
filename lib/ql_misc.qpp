@@ -2715,6 +2715,9 @@ hash<string, hash<auto>> getModuleHash() [flags=DEPRECATED] {
     - \c api_minor: the minor number of the %Qore module API version the module support
     - \c url: the module's URL
     - \c license: the module's license
+    - \c library: (since %Qore 3.0) @ref True "True" if the module is library code: one found in a directory of
+      library code (see @ref module_parse_option_masks); a module loaded by its path from elsewhere, from source
+      text, or found in a directory added at run time is not
     - \c child-modules: (only present if the module declares child modules with
       @ref try-child-module "%try-child-module") a hash keyed by child module name in declaration order,
       where each value is a hash with the following keys:

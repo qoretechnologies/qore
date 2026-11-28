@@ -1987,6 +1987,8 @@ QoreHashNode* QoreAbstractModule::getHashIntern(bool with_filename) const {
     }
     ph->setKeyValueIntern("injected", injected);
     ph->setKeyValueIntern("reinjected", reinjected);
+    // whether the module is library code (qore#7860)
+    ph->setKeyValueIntern("library", trusted);
 
     return h;
 }
@@ -5311,6 +5313,42 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
     qore_program_private_base::parseCheckModernConflict()); code parsed into the Program later is not the module's
     code under the mask
 */
+//! gives the restrictions that the Program of a module that is not library code takes and locks (qore#7860)
+/** The source of a module that is not library code (one that its loader chose by path, source text, or a module
+    found outside the trusted module directories) is the loader's code: its Program takes the functional-domain
+    restrictions of the code on the call stack, which no module parse option mask strips, also when it is a container
+    Program that other code created; a library module is initialized under a module initialization barrier, where
+    the code that loads it is not looked at, and has the restrictions of its loader with the masks applied
+
+    @param trusted true for library code, which takes none
+    @param restrictions set to the restrictions
+    @param xsink the exception if the calling code cannot be resolved (fails closed)
+
+    @return 0 for success, -1 if an exception was raised
+*/
+static int q_module_caller_restrictions(bool trusted, QoreParseOptions& restrictions, ExceptionSink& xsink) {
+    restrictions = QoreParseOptions();
+    if (trusted) {
+        return 0;
+    }
+    bool lock;
+    if (qore_caller_program_creation_restrictions(restrictions, lock)) {
+        xsink.raiseException("PROGRAM-ERROR", "the restrictions of the code that loads a module could not be "
+            "resolved, so the module cannot be loaded");
+        return -1;
+    }
+    return 0;
+}
+
+//! gives the Program of a module that is not library code the restrictions of the code on the call stack, locked
+/** Only the restrictions are locked: the module's own code keeps the positive options that change only its syntax,
+    unless the Program was locked before it was given to the loader (\a was_locked)
+*/
+static void q_module_lock_caller_restrictions(QoreProgram& mpgm, const QoreParseOptions& restrictions,
+        bool was_locked) {
+    qore_program_private::lockModuleCallerRestrictions(mpgm, restrictions, was_locked);
+}
+
 class QoreModuleMaskAddedClearHelper {
 public:
     DLLLOCAL QoreModuleMaskAddedClearHelper(QoreProgram* pgm) : pgm(pgm) {
@@ -5369,6 +5407,13 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     // a module in a directory of library code is read as library code, also into a container (qore#7518)
     const bool sep_library_file = isTrustedModulePath(path, &trusted_path, found_in);
     const bool trusted = !untrusted_container && sep_library_file;
+    // a trusted build of library code loads only library code: the walk of the restrictions of the calling code stops
+    // at its barrier, so it would add none to a module that is not library code (qore#7860)
+    if (!trusted && qore_runtime_in_library_trusted_build()) {
+        xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
+            "trusted build of library code", feature ? feature : path);
+        return nullptr;
+    }
     // the files that were found to be library code are the files that are read; the module keeps the path that it was
     // found by in a directory of the process-wide module path (its script path, its file names and its errors are those
     // of that path), and otherwise the canonical path judged (qore#7319)
@@ -5431,14 +5476,26 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
 
     const char* td = p ? qore_program_ops(p).parseGetScriptDir() : nullptr;
 
+    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
+    QoreParseOptions caller_restrictions;
+    if (q_module_caller_restrictions(trusted, caller_restrictions, xsink)) {
+        return nullptr;
+    }
+    parseOptions |= caller_restrictions;
+
     if (mpgm) {
+        // a container Program that was locked before keeps its lock of all options
+        const bool was_locked = qore_program_private::optionsLocked(*mpgm);
         qore_program_private::forceReplaceParseOptions(*mpgm, parseOptions);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, was_locked);
         // the restrictions that the mask added, named in the error of a directive that conflicts with them
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
         pholder = mpgm = new QoreProgram(parseOptions);
+        // the only lock that the new Program can have is that of the same restrictions (qore#7860)
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, false);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
@@ -6729,6 +6786,13 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     // code that is not trusted, where it is not library code (qore#7518)
     const bool library_file = isTrustedModulePath(path, &trusted_path, found_in);
     const bool trusted = !untrusted_container && library_file;
+    // a trusted build of library code loads only library code: the walk of the restrictions of the calling code stops
+    // at its barrier, so it would add none to a module that is not library code (qore#7860)
+    if (!trusted && qore_runtime_in_library_trusted_build()) {
+        xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
+            "trusted build of library code", feature ? feature : path);
+        return nullptr;
+    }
     // the file that was found to be library code is the file that is read; the module keeps the path that it was
     // found by in a directory of the process-wide module path (its script path, its file name and its errors are those
     // of that path), and otherwise the canonical path judged (qore#7319)
@@ -6791,14 +6855,26 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
 
     const char* td = p ? qore_program_ops(p).parseGetScriptDir() : nullptr;
 
+    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
+    QoreParseOptions caller_restrictions;
+    if (q_module_caller_restrictions(trusted, caller_restrictions, xsink)) {
+        return nullptr;
+    }
+    po |= caller_restrictions;
+
     if (mpgm) {
+        // a container Program that was locked before keeps its lock of all options
+        const bool was_locked = qore_program_private::optionsLocked(*mpgm);
         qore_program_private::forceReplaceParseOptions(*mpgm, po);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, was_locked);
         // the restrictions that the mask added, named in the error of a directive that conflicts with them
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
         pholder = mpgm = new QoreProgram(po);
+        // the only lock that the new Program can have is that of the same restrictions (qore#7860)
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, false);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
@@ -6913,6 +6989,13 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
         return nullptr;
     }
 
+    // a trusted build of library code loads only library code: the walk of the restrictions of the calling code stops
+    // at its barrier, so it would add none to a module that is not library code (qore#7860)
+    if (qore_runtime_in_library_trusted_build()) {
+        xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
+            "trusted build of library code", feature ? feature : path);
+        return nullptr;
+    }
     // source text is never library code; loaded while library code is initialized, it is governed by the sandbox of
     // the code that loaded that, if it is not trusted
     QoreModuleInitSandboxBarrierHelper init_barrier(false);
@@ -6950,14 +7033,26 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
         | get_masked_module_parse_options(p, PO_REQUIRE_TYPES, load_mask, &mask_added, mpgm);
     mask_added &= ~QoreParseOptions(USER_MOD_PO);
 
+    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
+    QoreParseOptions caller_restrictions;
+    if (q_module_caller_restrictions(false, caller_restrictions, xsink)) {
+        return nullptr;
+    }
+    po |= caller_restrictions;
+
     if (mpgm) {
+        // a container Program that was locked before keeps its lock of all options
+        const bool was_locked = qore_program_private::optionsLocked(*mpgm);
         qore_program_private::forceReplaceParseOptions(*mpgm, po);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, was_locked);
         // the restrictions that the mask added, named in the error of a directive that conflicts with them
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
         pholder = mpgm = new QoreProgram(po);
+        // the only lock that the new Program can have is that of the same restrictions (qore#7860)
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, false);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
@@ -7398,6 +7493,13 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     // loading it, and its path is canonical
     std::string trusted_path;
     const bool trusted = isTrustedModulePath(found_path ? found_path : path, &trusted_path, found_in);
+    // a trusted build of library code loads only library code: the walk of the restrictions of the calling code stops
+    // at its barrier, so it would add none to a module that is not library code (qore#7860)
+    if (!trusted && qore_runtime_in_library_trusted_build()) {
+        xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
+            "trusted build of library code", feature ? feature : path);
+        return nullptr;
+    }
     // the file that was found to be library code is the file that is read and loaded; the module keeps the path that
     // it was found by in a directory of the process-wide module path (its file name and its errors are those of that
     // path), and otherwise the canonical path judged; this build's module of a link into another build keeps its own
@@ -7432,7 +7534,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     // that code; checked before the barrier is set
     // as checkShadowingLoad() (qore#7737)
     if (trusted && path_pgm && !qore_program_private::get(*path_pgm)->library_module
-            && qore_caller_is_untrusted()) {
+            && qore_caller_is_untrusted_module_loader()) {
         path_pgm = nullptr;
     }
     QoreModuleInitSandboxBarrierHelper init_barrier(trusted);

@@ -135,6 +135,8 @@ printf("borrower callStaticMethod: %s\n", showInfo(r.callFunction("csm", host)))
 printf("borrower callStaticMethodArgs: %s\n", showInfo(r.callFunction("csma", host)));
 printf("borrower function reference: %s\n", showInfo(r.callFunction("fref", host, "info")));
 printf("borrower method reference: %s\n", showInfo(r.callFunction("mref", host)));
+# an Expression that the restricted borrower compiles in the lent Program, which has fewer restrictions than the
+# borrower, is refused (qore#7860): the borrower compiles its expressions in its own Program
 printf("borrower expression: %s\n", showInfo(r.callFunction("expr", host)));
 printf("borrower reference to callFunction(): %s\n", showInfo(r.callFunction("cfref", host)));
 r.callFunction("run", runner);
