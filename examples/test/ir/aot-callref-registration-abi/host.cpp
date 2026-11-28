@@ -11,14 +11,14 @@
     usage: host <scenario>
 
     scenarios:
-    - v1-register-bounds, v1-unregister-bounds: a table of 40-byte records (format v54: no captured values) given to
-      qore_aot_register_callref_entries_v1() / qore_aot_unregister_callref_entries_v1(); the table ends where an
-      inaccessible page starts, so a runtime that reads the records with another stride faults
+    - v1-register-bounds, v1-unregister-bounds: a table of 40-byte records (qcc of qore#5578 A1b: no captured
+      values) given to qore_aot_register_callref_entries_v1() / qore_aot_unregister_callref_entries_v1(); the table
+      ends where an inaccessible page starts, so a runtime that reads the records with another stride faults
     - v1-register-captures: a table of 40-byte records whose first record has a nonzero byte at the offset where a
       48-byte record has its number of captured values, followed by a record whose standard entry is the address 16:
       a runtime that reads the records as 48-byte records takes that address as the array of the captured variables'
       names and faults reading it
-    - v2: a table of 48-byte records (format v55: with captured values) given to
+    - v2: a table of 48-byte records (qcc of qore#5578 A2: with captured values) given to
       qore_aot_register_callref_entries_v2() and qore_aot_unregister_callref_entries_v2(); the table ends where an
       inaccessible page starts
 
@@ -68,18 +68,18 @@ constexpr uint8_t KindFloat = 2;
 //! the kind of a native bool (BatchCalleeParamKind::NativeBool)
 constexpr uint8_t KindBool = 3;
 
-//! a record of format v54 (qcc of qore#5578 A1b): 40 bytes
-struct EntryV54 {
+//! a record of qcc of qore#5578 A1b: 40 bytes
+struct EntryA1b {
     const void* fn;
     const void* cref_fn;
     uint32_t sig_code;
     uint8_t nparams;
     uint8_t kinds[MaxParams];
 };
-static_assert(sizeof(EntryV54) == 40, "a v54 record has 40 bytes");
+static_assert(sizeof(EntryA1b) == 40, "an A1b record has 40 bytes");
 
-//! a record of format v55 (qcc of qore#5578 A2): 48 bytes
-struct EntryV55 {
+//! a record of qcc of qore#5578 A2: 48 bytes
+struct EntryA2 {
     const void* fn;
     const void* cref_fn;
     uint32_t sig_code;
@@ -88,11 +88,11 @@ struct EntryV55 {
     uint8_t ncaptures;
     const char* const* capture_names;
 };
-static_assert(sizeof(EntryV55) == 48, "a v55 record has 48 bytes");
-// the byte of a v54 record that a v55 record reads as its number of captured values, and the next v54 record's
-// standard entry, which a v55 record reads as its array of names
-static_assert(offsetof(EntryV55, ncaptures) == 36, "the number of captured values is at offset 36");
-static_assert(offsetof(EntryV55, capture_names) == sizeof(EntryV54), "the names are where the next v54 record starts");
+static_assert(sizeof(EntryA2) == 48, "an A2 record has 48 bytes");
+// the byte of an A1b record that an A2 record reads as its number of captured values, and the next A1b record's
+// standard entry, which an A2 record reads as its array of names
+static_assert(offsetof(EntryA2, ncaptures) == 36, "the number of captured values is at offset 36");
+static_assert(offsetof(EntryA2, capture_names) == sizeof(EntryA1b), "the names are where the next A1b record starts");
 
 using table_fn_t = void (*)(const void* entries, int32_t num_entries);
 
@@ -110,8 +110,8 @@ uint32_t sig_code(uint8_t ret_kind, const uint8_t* kinds, unsigned nslots) {
     return code;
 }
 
-//! fills a well-formed v54 record of a function with one int parameter returning an int
-void fill_v54(EntryV54& e, unsigned index) {
+//! fills a well-formed A1b record of a function with one int parameter returning an int
+void fill_a1b(EntryA1b& e, unsigned index) {
     memset(&e, 0, sizeof e);
     e.fn = &fake_code[2 * index];
     e.cref_fn = &fake_code[2 * index + 1];
@@ -166,15 +166,15 @@ table_fn_t find(const char* name) {
     return f;
 }
 
-//! a v54 table of 6 records that ends at an inaccessible page: read with a 48-byte stride, the sixth record starts
+//! an A1b table of 6 records that ends at an inaccessible page: read with a 48-byte stride, the sixth record starts
 //! there
 constexpr int32_t BoundsCount = 6;
 
-//! a record that is well formed in both layouts: a v55 record of a function, whose first 40 bytes are a v54 record
+//! a record that is well formed in both layouts: an A2 record of a function, whose first 40 bytes are an A1b record
 /** It is registered through each function that the library has before an unregistration, so that the registry is
     not empty: a lookup in an empty registry need not read the record's standard entry.
 */
-EntryV55 resident;
+EntryA2 resident;
 
 int v1_bounds(const char* name, const char* step, bool unregister) {
     table_fn_t f = find(name);
@@ -200,9 +200,9 @@ int v1_bounds(const char* name, const char* step, bool unregister) {
         }
     }
     GuardedMemory mem;
-    EntryV54* entries = static_cast<EntryV54*>(mem.tail(sizeof(EntryV54) * BoundsCount));
+    EntryA1b* entries = static_cast<EntryA1b*>(mem.tail(sizeof(EntryA1b) * BoundsCount));
     for (int32_t i = 0; i < BoundsCount; ++i) {
-        fill_v54(entries[i], static_cast<unsigned>(i));
+        fill_a1b(entries[i], static_cast<unsigned>(i));
     }
     f(entries, BoundsCount);
     printf("%s: returned\n", step);
@@ -222,13 +222,13 @@ int v1_register_captures() {
         return 1;
     }
     // zeroed beyond the two records that are given, so that a 48-byte stride reads nothing else that is not zero
-    EntryV54 entries[4];
+    EntryA1b entries[4];
     memset(entries, 0, sizeof entries);
-    fill_v54(entries[0], 0);
-    fill_v54(entries[1], 1);
-    // the byte after the kinds, which a v54 record does not use; a v55 record reads it as its number of captured
+    fill_a1b(entries[0], 0);
+    fill_a1b(entries[1], 1);
+    // the byte after the kinds, which an A1b record does not use; an A2 record reads it as its number of captured
     // values, and takes the next record's standard entry as the array of their names
-    reinterpret_cast<unsigned char*>(&entries[0])[offsetof(EntryV55, ncaptures)] = 1;
+    reinterpret_cast<unsigned char*>(&entries[0])[offsetof(EntryA2, ncaptures)] = 1;
     entries[1].fn = reinterpret_cast<const void*>(static_cast<uintptr_t>(16));
     f(entries, 2);
     printf("v1-register-captures: returned\n");
@@ -244,9 +244,9 @@ int v2() {
     static const char* const names[] = {"a", "b"};
     constexpr int32_t count = 3;
     GuardedMemory mem;
-    EntryV55* entries = static_cast<EntryV55*>(mem.tail(sizeof(EntryV55) * count));
+    EntryA2* entries = static_cast<EntryA2*>(mem.tail(sizeof(EntryA2) * count));
     for (int32_t i = 0; i < count; ++i) {
-        EntryV55& e = entries[i];
+        EntryA2& e = entries[i];
         e.fn = &fake_code[2 * i];
         e.cref_fn = &fake_code[2 * i + 1];
         e.nparams = 1;

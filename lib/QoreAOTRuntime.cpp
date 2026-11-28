@@ -15519,8 +15519,8 @@ static_assert(sizeof(QoreAOTCallRefEntry) == 48 && offsetof(QoreAOTCallRefEntry,
     && QORE_AOT_CALLREF_MAX_PARAMS == 15, "the layout of the call-reference entries of registration version 2");
 
 extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const void*, int32_t) {
-    // the 40-byte records of a v54 image, which the reader refuses once the image's constructor functions have run:
-    // never read with the layout of QoreAOTCallRefEntry, and nothing is registered
+    // the 40-byte records of an image of qcc of qore#5578 A1b, which Qore refuses once the image's constructor
+    // functions have run: never read with the layout of QoreAOTCallRefEntry, and nothing is registered
 }
 
 extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v1(const void*, int32_t) {

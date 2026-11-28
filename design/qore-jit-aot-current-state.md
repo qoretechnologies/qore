@@ -175,9 +175,9 @@ count and kinds) that a constructor function of the image registers when it is l
 (`qore_aot_unregister_callref_entries_v2()`), keyed by the standard entry (`QoreAOTRuntime.cpp`); both reference the
 runtime functions weakly and call them only if present, so that an image loaded by an older library reaches its AOT
 runtime identity check.  As the constructor runs before that check, a layout of the records has registration functions
-of its own: the records of format v54 (40 bytes, without the captured values of closures) were given to the `_v1`
-functions, which the library keeps as functions that do nothing, so that the table of a v54 image, which the reader
-then refuses, is never read as 48-byte records (`AOTCallRefRegistrationAbi.qtest`).
+of its own: the images of qcc of qore#5578 A1b give their records of 40 bytes (without the captured values of
+closures) to the `_v1` functions, which the library keeps as functions that do nothing, so that the table of such an
+image, which Qore then refuses, is never read as 48-byte records (`AOTCallRefRegistrationAbi.qtest`).
 The first call through a reference to the function looks the entry up by the
 standard entry that its variant holds and publishes it on the variant (`UserVariantBase::getAOTCallRefEntry()`: once,
 with a release store; a lookup that found nothing is made again only after more registrations), so the entry serves

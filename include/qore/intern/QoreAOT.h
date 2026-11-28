@@ -995,8 +995,8 @@ struct QoreAOTCallRefEntry {
     qore_aot_unregister_callref_entries_v2() when the image is unloaded.  Malformed entries are ignored.
 
     The records have the layout of QoreAOTCallRefEntry with the captured values of closures (48 bytes, qore#5578 A2);
-    the records of format v54 (40 bytes, without them) are given to qore_aot_register_callref_entries_v1(), which
-    registers nothing.
+    the 40-byte records (without them) of the images of qcc of qore#5578 A1b are given to
+    qore_aot_register_callref_entries_v1(), which registers nothing.
 */
 extern "C" DLLEXPORT void qore_aot_register_callref_entries_v2(const QoreAOTCallRefEntry* entries,
     int32_t num_entries);
@@ -1006,22 +1006,22 @@ extern "C" DLLEXPORT void qore_aot_register_callref_entries_v2(const QoreAOTCall
 extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v2(const QoreAOTCallRefEntry* entries,
     int32_t num_entries);
 
-//! Does nothing: the registration function of the call-reference entries of images of format v54 (qore#5578 A1b)
-/** The constructor function of an image of format v54 calls it when the image is loaded, before the reader checks the
-    image's format and refuses it, with a table of 40-byte records (QoreAOTCallRefEntry without \c ncaptures and
-    \c capture_names).  The table is not read: read as an array of QoreAOTCallRefEntry, its records would be misaligned
-    and read beyond its end, and the bytes after a record's kinds and the next record's standard entry would be taken
-    as the number and the names of captured values.  Nothing is registered, so a call through a reference to a function
-    of such an image would take the generic call path.  Later formats register through
-    qore_aot_register_callref_entries_v2().
+//! Does nothing: the registration function of the call-reference entries of the images of qcc of qore#5578 A1b
+/** The constructor function of such an image calls it when the image is loaded, before Qore checks the image (its AOT
+    runtime identity and format) and refuses it, with a table of 40-byte records (QoreAOTCallRefEntry without
+    \c ncaptures and \c capture_names).  The table is not read: read as an array of QoreAOTCallRefEntry, its
+    records would be misaligned and read beyond its end, and the bytes after a record's kinds and the next record's
+    standard entry would be taken as the number and the names of captured values.  Nothing is registered, so a call
+    through a reference to a function of such an image would take the generic call path.  Images with the 48-byte
+    records register through qore_aot_register_callref_entries_v2().
 
     @param entries the image's table of 40-byte records, which is not read
     @param num_entries the number of records
 */
 extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const void* entries, int32_t num_entries);
 
-//! Does nothing: the unregistration function of the call-reference entries of images of format v54 (qore#5578 A1b)
-/** The destructor function of an image of format v54 calls it with the table that its constructor function gave to
+//! Does nothing: the unregistration function of the call-reference entries of the images of qcc of qore#5578 A1b
+/** The destructor function of such an image calls it with the table that its constructor function gave to
     qore_aot_register_callref_entries_v1(), which registered nothing; the table is not read.
 
     @param entries the image's table of 40-byte records, which is not read

@@ -18245,10 +18245,10 @@ static bool emitAOTClosureCallRefAdapter(llvm::LLVMContext& ctx, llvm::Module& m
     of the closures that emitAOTClosureCallRefAdapter() emitted whose standard entries are defined in the module; then
     emits a table of QoreAOTCallRefEntry records that a constructor function of the image registers when it is loaded
     (qore_aot_register_callref_entries_v2()) and a destructor function unregisters when it is unloaded
-    (qore_aot_unregister_callref_entries_v2(), qore#5578).  The _v1 functions take the 40-byte records of format v54 and
-    register nothing: the constructor runs before the reader checks the image's format, so a layout of the records
-    needs functions of its own.  Every image (executable, script object or module) registers its own table, so the
-    entries need no other registration path.
+    (qore_aot_unregister_callref_entries_v2(), qore#5578).  The _v1 functions take the 40-byte records of the images of
+    qcc of qore#5578 A1b and register nothing: the constructor runs before Qore checks the image, so a layout of the
+    records needs functions of its own.  Every image (executable, script object or module) registers its own table,
+    so the entries need no other registration path.
 
     @return false if the compilation was cancelled
 */

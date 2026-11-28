@@ -18,11 +18,11 @@
 #! The tables of call-reference entries of AOT images are read with the layout of the image's format
 /** An AOT image registers its table of call-reference entries (QoreAOTCallRefEntry) from a constructor function when
     it is loaded, which runs before Qore checks the image's format, and unregisters it from a destructor function
-    (qore#5578).  The records of format v54 (qcc of qore#5578 A1b) have 40 bytes and are given to
-    qore_aot_register_callref_entries_v1() and qore_aot_unregister_callref_entries_v1(); the records of later formats
+    (qore#5578).  The records of the images of qcc of qore#5578 A1b have 40 bytes and are given to
+    qore_aot_register_callref_entries_v1() and qore_aot_unregister_callref_entries_v1(); the records of later images
     have 48 bytes (the captured values of closures, qore#5578 A2) and are given to
     qore_aot_register_callref_entries_v2() and qore_aot_unregister_callref_entries_v2().  The library keeps the _v1
-    functions, which do nothing: a v54 image calls them with its table before the reader refuses the image, which
+    functions, which do nothing: an A1b image calls them with its table before Qore refuses the image, which
     must never be read as 48-byte records (beyond its end, or with the next record's standard entry taken as the array
     of the names of captured values).
 
@@ -55,13 +55,13 @@ class AOTCallRefRegistrationAbiTest inherits QUnit::Test {
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
             libqore_dir);
 
-        addTestCase("a v54 table registered through _v1 is not read beyond its end", sub () {
+        addTestCase("an A1b table registered through _v1 is not read beyond its end", sub () {
             checkScenario("v1-register-bounds");
         });
-        addTestCase("a v54 table unregistered through _v1 is not read beyond its end", sub () {
+        addTestCase("an A1b table unregistered through _v1 is not read beyond its end", sub () {
             checkScenario("v1-unregister-bounds");
         });
-        addTestCase("a v54 table registered through _v1 is not read as records with captured values", sub () {
+        addTestCase("an A1b table registered through _v1 is not read as records with captured values", sub () {
             checkScenario("v1-register-captures");
         });
         addTestCase("a 48-byte table is registered and unregistered through _v2 within its end", sub () {
@@ -135,7 +135,8 @@ class AOTCallRefRegistrationAbiTest inherits QUnit::Test {
         string out = backquote(sprintf("%s -std=c++17 %s %s/aot-callref-registration-abi/host.cpp %s %s -o %s %s "
             "2>&1", cxx, includes, get_script_dir(), link, conf.dynamic_libs ?? "", host_exe, flags));
         if (!is_file(host_exe)) {
-            if (out =~ /not found/) {
+            # only a compiler that the shell cannot run skips: a header or a library that is not found fails
+            if (out =~ /(command not found|^sh: [0-9]+: [^:]+: not found$)/m) {
                 skip_reason = "no C++ compiler to build the host: " + out;
                 testSkip(skip_reason);
             }
@@ -174,7 +175,7 @@ class AOTCallRefRegistrationAbiTest inherits QUnit::Test {
             "registration");
         assertRegex("call void @qore_aot_unregister_callref_entries_v2\\(ptr @qore_aot_callref_entries, i32 ", ir,
             "unregistration");
-        assertFalse(ir =~ /callref_entries_v1/, "no call of the v54 functions");
+        assertFalse(ir =~ /callref_entries_v1/, "no call of the A1b functions");
         assertEq("42\n", backquote(sprintf("%s %s 2>&1", env, shellQuote(dir.path + "/program"))), "result");
     }
 }
