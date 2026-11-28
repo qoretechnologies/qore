@@ -709,9 +709,15 @@ fi
 #   refused wrongly:
 #   - a configure that is not followed by a build hides a change of a CMake file (CMakeCache.txt is written), and a
 #     source of lib/ that a CMake file adds is in no depfile until a build compiles it (see read_libqore_sources());
-#   - a CMake file that CMake did not read when it configured the build is not compared (cmake_read_file()): a script
-#     that the build runs (cmake -P), a record that a tool reads, and a new file that the next configure would read (a
-#     Find module, a file that a glob or an EXISTS test finds), which is in no list of what CMake read;
+#   - a CMake file that CMake did not read when it configured the build and that no custom command of the build depends
+#     on is not compared (cmake_read_file(), read_cmake_inputs()): a script that a command runs without naming it in
+#     its DEPENDS (as the commands of a target that runs them at each build, such as qcc-format-version, which run
+#     cmake/QoreWriteAOTRuntimeIdentity.cmake, and whose outputs keep their times when their content stays the same),
+#     a record that a tool reads, and a new file that the next configure would read (a Find module, a file that a glob
+#     or an EXISTS test finds), which is in no list of what CMake read;
+#   - a script that a custom command depends on is compared with each output of the command, which keeps its time when
+#     the command writes it only if its content changes (as most cmake -P scripts of cmake/ do): a change of the script
+#     that leaves the output as it was is refused, until the output changes or the change is committed and built;
 #   - a file removed from libqore, a module in qlib, a binary module or the test programs and not built since;
 #   - a header of include/ counts as built when anything that includes such headers was built after it (libqore, qcc,
 #     qore, a binary module), so an old libqore is accepted when a module that includes the header was built again;
@@ -1119,15 +1125,31 @@ $libqore_sources
 # CMAKE_MAKEFILE_DEPENDS list of <build>/CMakeFiles/Makefile.cmake (the Makefile generators) or the inputs of the
 # RERUN_CMAKE statement of <build>/build.ninja (Ninja), and CMAKE_INPUTS_KNOWN to 1; where neither can be read within
 # the time limit, or the list does not name the tree's CMakeLists.txt, CMAKE_INPUTS_KNOWN is 0, and every CMake file is
-# compared (issue #7900).  A path that is not absolute
-# is relative to the build directory; "x/../" and "./" are removed, and the source directory that CMake was configured
-# with (build_source) or the tree's physical path is removed from the start.  Ninja escapes a space, ":" and "$" with
-# "$" and continues a statement on the next line (without its leading blanks) after a "$" at the end of a line.
+# compared (issue #7900).
+# In the same read, it sets CMAKE_COMMAND_DEPS to the files of the CMake kinds of the tree (those of the case in
+# build_references()) that a custom command of the build depends on, each with an output of the command, as
+# "<file><TAB><output>" lines, the output an absolute path (issue #7902): a script that the build runs (cmake -P), a
+# helper script or a template that a command reads, which the build runs the command again for when it changes.  The
+# Makefile generators write a command as rules of <build>/<directory>/CMakeFiles/<target>.dir/build.make, for each
+# target of the CMAKE_DEPEND_INFO_FILES list of Makefile.cmake (not the projects that FetchContent builds while CMake
+# configures, under _deps/*-subbuild): "<output>: <file>", where make's escapes are removed ("\" and the character
+# after it are that character, "$$" is "$", "$(EQUALS)" is "="); Ninja writes it as a CUSTOM_COMMAND statement of
+# build.ninja: "build <outputs> | <implicit outputs>: CUSTOM_COMMAND <inputs> | <implicit inputs> || <order-only
+# inputs>", of which only the explicit outputs count (as the Makefile generators name only the first output of a command
+# in its rules): the implicit ones are its BYPRODUCTS, which it need not write again, and
+# "${cmake_ninja_workdir}<output>".  Only a command's dependencies count: a script
+# that a command runs without naming it in its DEPENDS is in no list: a command of a target that runs its commands at
+# each build, or one that the build does not run again when the script changes.
+# A path that is not absolute is relative to the build directory; "x/../" and "./" are removed, and the source directory
+# that CMake was configured with (build_source) or the tree's physical path is removed from the start of a file of the
+# tree.  Ninja escapes a space, ":" and "$" with "$" and continues a statement on the next line (without its leading
+# blanks) after a "$" at the end of a line.
 CMAKE_INPUTS_READ=0
 read_cmake_inputs() {
     CMAKE_INPUTS_READ=1
     CMAKE_INPUTS_KNOWN=0
     CMAKE_INPUTS=""
+    CMAKE_COMMAND_DEPS=""
     if [ -f "$QORE_BUILD_DIR/CMakeFiles/Makefile.cmake" ]; then
         cmake_inputs_file=$QORE_BUILD_DIR/CMakeFiles/Makefile.cmake
         cmake_inputs_kind=make
@@ -1137,7 +1159,9 @@ read_cmake_inputs() {
     else
         return
     fi
-    # $(...): backslashes in the program are not taken by the shell, as in `...`
+    # $(...): backslashes in the program are not taken by the shell, as in `...`.  The program prints "I<TAB><file>"
+    # for a file that CMake read, "C<TAB><file><TAB><output>" for a dependency of a custom command, and "K" at the end
+    # if the list of the files that CMake read names the tree's CMakeLists.txt.
     cmake_inputs=$(run_build_check env QORE_DEP_PREFIX_A="${build_source%/}/" QORE_DEP_PREFIX_B="$QORE_SOURCE_DIR/" \
         QORE_DEP_BUILD="${QORE_BUILD_DIR%/}/" QORE_DEP_KIND="$cmake_inputs_kind" awk '
         # removes the escapes of Ninja: "$" and the character after it are that character
@@ -1156,55 +1180,238 @@ read_cmake_inputs() {
             }
             return r
         }
-        function add(t,   a, b) {
-            if (t == "") {
-                return
+        # removes the escapes of the Makefile generators: "\" and the character after it are that character, "$$" is "$"
+        # and "$(EQUALS)" is "="
+        function make_unescape(s,   r, i, n, c) {
+            if (!index(s, "\\") && !index(s, "$")) {
+                return s
             }
+            r = ""
+            n = length(s)
+            for (i = 1; i <= n; ++i) {
+                c = substr(s, i, 1)
+                if (c == "\\" && i < n) {
+                    c = substr(s, ++i, 1)
+                } else if (c == "$" && substr(s, i + 1, 1) == "$") {
+                    ++i
+                } else if (c == "$" && substr(s, i + 1, 8) == "(EQUALS)") {
+                    c = "="
+                    i += 8
+                }
+                r = r c
+            }
+            return r
+        }
+        # splits the given text at its spaces into words[1..n] and returns n: a part that ends in an odd number of the
+        # escape character ("$" for Ninja, "\" for make) is joined with the next one (the space is escaped), and empty
+        # words are left out; the words keep their escapes.  The text is split, not read character by character (a line
+        # of thousands of paths would take seconds so with some awks).
+        function split_words(s, words, e,   parts, n, j, k, m, t, esc, part) {
+            n = split(s, parts, / /)
+            m = 0
+            t = ""
+            esc = 0
+            for (j = 1; j <= n; ++j) {
+                part = parts[j]
+                if (esc) {
+                    t = t " " part
+                } else {
+                    if (t != "") {
+                        words[++m] = t
+                    }
+                    t = part
+                }
+                k = length(part)
+                while (k > 0 && substr(part, k, 1) == e) {
+                    --k
+                }
+                esc = (length(part) - k) % 2
+            }
+            if (t != "") {
+                words[++m] = t
+            }
+            return m
+        }
+        # the given path made absolute (relative to the build directory), with "x/../" and "./" removed
+        function absolute(t) {
             if (substr(t, 1, 1) != "/") {
                 t = ENVIRON["QORE_DEP_BUILD"] t
             }
-            # "x/../" and "./" are removed
             while (sub(/\/\.\//, "/", t)) {
             }
             while (sub(/\/[^\/]+\/\.\.\//, "/", t)) {
             }
+            return t
+        }
+        # the given path relative to the tree, or "" if it is not in the tree
+        function tree_path(t,   a, b) {
+            if (t == "") {
+                return ""
+            }
+            t = absolute(t)
             a = ENVIRON["QORE_DEP_PREFIX_A"]
             b = ENVIRON["QORE_DEP_PREFIX_B"]
             if (a != "/" && index(t, a) == 1) {
-                t = substr(t, length(a) + 1)
-            } else if (index(t, b) == 1) {
-                t = substr(t, length(b) + 1)
-            } else {
+                return substr(t, length(a) + 1)
+            }
+            if (index(t, b) == 1) {
+                return substr(t, length(b) + 1)
+            }
+            return ""
+        }
+        # a file that CMake read
+        function add(t) {
+            t = tree_path(t)
+            if (t == "") {
                 return
             }
             if (t == "CMakeLists.txt") {
                 top = 1
             }
-            print t
+            print "I\t" t
+        }
+        # a dependency of a custom command whose outputs are outs[1..nouts]: only a file of the CMake kinds of the tree
+        function add_command_input(t,   j) {
+            t = tree_path(t)
+            if (t == "" || index(t, "\t") || !(t ~ /(^|\/)CMakeLists\.txt$/ || t ~ /\.cmake$/ || t ~ /^cmake\// \
+                    || t ~ /\.in$/)) {
+                return
+            }
+            for (j = 1; j <= nouts; ++j) {
+                print "C\t" t "\t" outs[j]
+            }
+        }
+        # a CUSTOM_COMMAND statement of build.ninja (without "build "): its outputs end at the word that ends in a ":"
+        # that is not escaped (an even number of "$" before it), then come the rule and the inputs
+        function ninja_command(s,   words, n, j, k, m, t, phase, sep, implicit) {
+            n = split_words(s, words, "$")
+            nouts = 0
+            phase = 0
+            implicit = 0
+            for (j = 1; j <= n; ++j) {
+                t = words[j]
+                if (phase == 0) {
+                    sep = 0
+                    k = length(t)
+                    if (substr(t, k, 1) == ":") {
+                        m = k - 1
+                        while (m > 0 && substr(t, m, 1) == "$") {
+                            --m
+                        }
+                        if ((k - 1 - m) % 2 == 0) {
+                            sep = 1
+                            t = substr(t, 1, k - 1)
+                        }
+                    }
+                    # the implicit outputs after "|" are the BYPRODUCTS of the command, which it need not write again, and
+                    # "${cmake_ninja_workdir}<output>" (a "$" of a path is "$$"): only the explicit outputs count, as
+                    # with the Makefile generators
+                    if (t == "|") {
+                        implicit = 1
+                    } else if (t != "" && !implicit && substr(t, 1, 2) != "${") {
+                        outs[++nouts] = absolute(unescape(t))
+                    }
+                    if (sep) {
+                        phase = 1
+                    }
+                } else if (phase == 1) {
+                    if (t != "CUSTOM_COMMAND") {
+                        return
+                    }
+                    phase = 2
+                } else if (t == "||" || t == "|@") {
+                    return
+                } else if (t != "|") {
+                    add_command_input(unescape(t))
+                }
+            }
+        }
+        # the position of the ":" of a rule of make: the first one that a blank or the end of the line follows and
+        # that is not escaped, or 0
+        function make_colon(l,   i, p, c) {
+            p = 0
+            while ((i = index(substr(l, p + 1), ":")) > 0) {
+                p += i
+                c = substr(l, p + 1, 1)
+                if ((c == " " || c == "\t" || c == "") && substr(l, p - 1, 1) != "\\") {
+                    return p
+                }
+            }
+            return 0
+        }
+        # the rules of the build.make next to the given DependInfo.cmake (of CMAKE_DEPEND_INFO_FILES): each
+        # dependency with the targets of its rule (the outputs of a custom command; others depend on no file of the
+        # CMake kinds of the tree)
+        function build_make(f,   l, c, i, deps, targets, n, j) {
+            sub(/DependInfo\.cmake$/, "build.make", f)
+            if (substr(f, 1, 1) != "/") {
+                f = ENVIRON["QORE_DEP_BUILD"] f
+            }
+            while ((getline l < f) > 0) {
+                c = substr(l, 1, 1)
+                # a command, a comment or an empty line (an output can start with ".", as .grammar-conflicts-ok), or a
+                # line that names no file of the CMake kinds (most rules are those of the objects)
+                if (c == "\t" || c == "#" || c == "" || !(index(l, ".cmake") || index(l, "cmake/") \
+                        || index(l, "CMakeLists.txt") || index(l, ".in"))) {
+                    continue
+                }
+                i = make_colon(l)
+                if (!i) {
+                    continue
+                }
+                deps = substr(l, i + 1)
+                if (deps !~ /[^ \t]/) {
+                    continue
+                }
+                gsub(/\t/, " ", deps)
+                n = split_words(substr(l, 1, i - 1), targets, "\\")
+                nouts = 0
+                for (j = 1; j <= n; ++j) {
+                    outs[++nouts] = absolute(make_unescape(targets[j]))
+                }
+                n = split_words(deps, targets, "\\")
+                for (j = 1; j <= n; ++j) {
+                    add_command_input(make_unescape(targets[j]))
+                }
+            }
+            close(f)
         }
         BEGIN {
             kind = ENVIRON["QORE_DEP_KIND"]
         }
-        # Makefile.cmake: one quoted path per line in the list of set(CMAKE_MAKEFILE_DEPENDS ...)
+        # Makefile.cmake: one quoted path per line in the lists of set(CMAKE_MAKEFILE_DEPENDS ...) and
+        # set(CMAKE_DEPEND_INFO_FILES ...)
         kind == "make" && /^set\(CMAKE_MAKEFILE_DEPENDS/ {
             in_list = 1
             next
         }
-        kind == "make" && in_list {
+        kind == "make" && /^set\(CMAKE_DEPEND_INFO_FILES/ {
+            in_info = 1
+            next
+        }
+        kind == "make" && (in_list || in_info) {
             if ($0 ~ /^[ \t]*\)/) {
-                found = 1
-                exit
+                if (in_list) {
+                    found = 1
+                }
+                in_list = 0
+                in_info = 0
+                next
             }
             line = $0
             sub(/^[ \t]*"/, "", line)
             sub(/"[ \t]*$/, "", line)
-            add(line)
+            if (in_list) {
+                add(line)
+            } else {
+                build_make(line)
+            }
             next
         }
-        # build.ninja: the statement "build build.ninja ...: RERUN_CMAKE | <inputs>", continued after a "$" at the
-        # end of a line
+        # build.ninja: the statements "build build.ninja ...: RERUN_CMAKE | <inputs>" and
+        # "build <outputs>: CUSTOM_COMMAND <inputs>", continued after a "$" at the end of a line
         kind == "ninja" {
-            if (!in_stmt && $0 !~ /^build build\.ninja[ :]/) {
+            if (!in_stmt && substr($0, 1, 6) != "build ") {
                 next
             }
             line = $0
@@ -1226,46 +1433,35 @@ read_cmake_inputs() {
                 next
             }
             in_stmt = 0
-            if (stmt !~ /: *RERUN_CMAKE/) {
-                stmt = ""
-                next
-            }
-            i = index(stmt, "|")
-            if (i) {
-                rest = substr(stmt, i + 1)
-                # paths are separated by spaces, and "$" escapes the next character ("$ ", "$:", "$$"): the line is
-                # split at each space, and a part that ends in an odd number of "$" is joined with the next one (the
-                # space is escaped); only a path with a "$" is read character by character (a line of thousands of
-                # paths would take seconds so with some awks)
-                n = split(rest, parts, / /)
-                t = ""
-                esc = 0
-                for (j = 1; j <= n; ++j) {
-                    part = parts[j]
-                    if (esc) {
-                        t = t " " part
-                    } else {
-                        add(unescape(t))
-                        t = part
+            s = stmt
+            stmt = ""
+            if (s ~ /^build build\.ninja[ :]/ && s ~ /: *RERUN_CMAKE/) {
+                i = index(s, "|")
+                if (i) {
+                    n = split_words(substr(s, i + 1), parts, "$")
+                    for (j = 1; j <= n; ++j) {
+                        add(unescape(parts[j]))
                     }
-                    k = length(part)
-                    while (k > 0 && substr(part, k, 1) == "$") {
-                        --k
-                    }
-                    esc = (length(part) - k) % 2
                 }
-                add(unescape(t))
+                found = 1
+            } else if (index(s, "CUSTOM_COMMAND")) {
+                ninja_command(substr(s, 7))
             }
-            found = 1
-            exit
+            next
         }
         END {
-            if (!found || !top) {
-                exit 1
+            if (found && top) {
+                print "K"
             }
         }' "$cmake_inputs_file") || return
+    CMAKE_COMMAND_DEPS=`printf '%s\n' "$cmake_inputs" | sed -n 's/^C	//p'`
+    case "$cmake_inputs" in
+        K|*"
+K") ;;
+        *) return ;;
+    esac
     CMAKE_INPUTS="
-$cmake_inputs
+`printf '%s\n' "$cmake_inputs" | sed -n 's/^I	//p'`
 "
     CMAKE_INPUTS_KNOWN=1
 }
@@ -1287,6 +1483,27 @@ $1
     return 1
 }
 
+# Adds to BUILD_REFS the outputs of the custom commands of the build that depend on the given file of the tree (see
+# read_cmake_inputs())
+add_command_outputs() {
+    if [ $CMAKE_INPUTS_READ -eq 0 ]; then
+        read_cmake_inputs
+    fi
+    case "
+$CMAKE_COMMAND_DEPS" in
+        *"
+$1	"*) ;;
+        *) return ;;
+    esac
+    while IFS='	' read -r command_input command_output; do
+        if [ "$command_input" = "$1" ]; then
+            add_build_refs "$command_output"
+        fi
+    done <<COMMAND_DEPS_EOF
+$CMAKE_COMMAND_DEPS
+COMMAND_DEPS_EOF
+}
+
 # Sets BUILD_REFS to the files that the tests use that the build makes from the given changed file (relative to the
 # tree), one per line, whose times tell whether the build has the change (see above), or to nothing if the tests use
 # nothing that the build makes from it.  BUILD_REFS_ANY is 1 if the build has the change when the file is older than
@@ -1295,7 +1512,9 @@ $1
 # never with an object of a helper target that a normal build does not make again (such as one that compiles libqore's
 # sources once more), which would keep a file refused for good:
 # - a CMake file: CMakeCache.txt, which CMake writes when it configures the build again, if CMake read the file when
-#   it configured the build (cmake_read_file()); under examples/, only one in a directory that CMake has processed;
+#   it configured the build (cmake_read_file()), and the outputs of the custom commands that depend on it (a script
+#   that the build runs; see read_cmake_inputs()); under examples/, only CMakeCache.txt, and only for one in a
+#   directory that CMake has processed;
 # - a source of a module in qlib (.qm, .qc; not its other files, which the .qmod does not hold): the module's .qmod
 #   (see qlib_module_qmod()), or nothing (it is loaded from its source);
 # - a source of libqore (lib/: C, C++, qpp, bison, flex, assembler and headers): libqore, but nothing for a C or C++
@@ -1327,6 +1546,9 @@ build_references() {
             if cmake_read_file "$1"; then
                 add_build_refs "$QORE_BUILD_DIR/CMakeCache.txt"
             fi
+            # and the outputs of the custom commands that depend on it, which the build makes again when it changes: a
+            # script that the build runs, such as cmake/QoreWriteAOTLinkConfig.cmake (issue #7902)
+            add_command_outputs "$1"
             ;;
         qlib/*.qm|qlib/*.qc)
             ref_module=${1#qlib/}
