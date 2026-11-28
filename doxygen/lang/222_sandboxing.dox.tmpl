@@ -1013,7 +1013,12 @@ authenticate();
     \c qore_transfer_object_to_caller()); the transfer is one-way, and only to sandboxed code at the enforcement level
     of tenant isolation.  The bound of the rule: an object that the code of a trusted class creates directly in a
     method of an object that a sandbox owns, while it serves that sandbox, is that sandbox's, also if the method stores
-    it in a static member or a global variable, where other code can reach it.
+    it in a static member or a global variable, where other code can reach it.  A copy (\c copy()) keeps the
+    provenance and the owner of the object that it copies, also when trusted code makes it for the sandboxed code that
+    it serves: a copy of an object that a sandbox does not own, such as a per-caller copy of a shared object, is owned
+    by no sandbox and cannot be transferred, so that copying never gives a sandbox an object of another owner; to give
+    the caller an object of its own, the trusted code creates a new object while it serves the caller and transfers
+    it, or creates it in a method of an object that the caller owns.
 
     The rule does not apply to:
     - a write of a member of \c self, or of an object of the writing code's class or of a subclass of it, whose behavior
