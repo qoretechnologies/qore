@@ -1437,6 +1437,10 @@ bool active_exception() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
     return value of @ref True means the request was delivered, not that it was necessarily
     honored; an out-of-scope request is dropped by the target thread and has no effect.
 
+    Requests are kept per requester: a request never changes or removes the pending request of another requester,
+    so every pending request is honored at the next cancellation check point of code it applies to, whatever the
+    order of the requests.  A repeat request of the same requester replaces its reason if it gives one.
+
     A thread can be cancelled with the TID returned by the \c background operator as soon as it is returned, also
     if the new thread has not begun running yet: the request is kept and takes effect at the thread's first
     cancellation check point.

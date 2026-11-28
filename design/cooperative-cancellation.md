@@ -704,15 +704,10 @@ int QoreThreadList::cancelThread(int tid, const char* reason, unsigned scope_pgm
     if (!entry[tid].active()) {
         return -1;
     }
-    if (reason) {
-        if (entry[tid].cancel_reason) {
-            entry[tid].cancel_reason->deref();
-        }
-        entry[tid].cancel_reason = new QoreStringNode(reason);
-    }
-    // publish the scope before the flag; the target reads it only after observing the flag
-    entry[tid].cancel_scope_pgm_id.store(scope_pgm_id, std::memory_order_release);
-    entry[tid].cancel_requested.store(true, std::memory_order_seq_cst);
+    // allocate the reason (and the requester's slot) first: a failure throws and changes nothing
+    // record the request in the requester's slot: the unscoped slot, or the slot of scope_pgm_id
+    // (see "Program Scope"); a repeat request of the same requester replaces its reason
+    entry[tid].cancel_requested.fetch_or(QCR_THREAD_CANCEL, std::memory_order_seq_cst);
     // wake a condition wait (see "Condition waits") and a descriptor wait (see "Wakeup descriptor")
     wakeCondWaiter(tid);
     signalWaitingFd(tid);
@@ -1294,10 +1289,24 @@ Two consequences of evaluating on the target:
   objects in the target's own frames; walking it from the requesting thread would be a
   use-after-free hazard.
 - **Delivery is not the same as effect.** `cancel_thread()` returning `True` means the request
-  was delivered; an out-of-scope request is dropped by the target when it observes it
-  (`dropCancelRequest()`), which keeps the steady-state cost of a cancellation point at a single
-  atomic load. The drop is conditional on the scope being unchanged, so a request that arrives
-  while the target is evaluating an older one is never lost.
+  was delivered; an out-of-scope request is dropped by the target when it observes it, which
+  keeps the steady-state cost of a cancellation point at a single atomic load.
+
+Requests are kept **per requester** in the target's `ThreadEntry`, under `thread_list.lck`: one
+unscoped slot (`cancel_unscoped`, `cancel_reason`) and one slot per requesting `Program`
+(`cancel_scoped`: `{pgm_id, reason}`, oldest first).  A repeat request of the same requester
+replaces its reason if it gives one; a request of another requester never changes or removes it.
+`QCR_THREAD_CANCEL` is set while any slot is pending.  At a cancellation point the target selects
+the request to deliver under the lock (`QoreThreadList::takeCancelRequest()`): the unscoped request
+if there is one (it applies anywhere), otherwise the oldest scoped request that applies to its
+current code; only the scoped requests evaluated before it and found not to apply are dropped, and
+the flag is cleared when no slot is left.  The reason raised is the selected request's own.  A
+request made after the lock is released fills its slot and sets the flag again, so it is never
+lost.  With no reason needed (`thread_cancelled()`, `qore_check_cancel(nullptr)`), an unscoped
+request is seen without the lock (`cancel_unscoped`, stored with release before the flag).
+`clear_thread_cancel()` and the clears at the end of a thread or task discard every slot.  If the
+allocation of a request fails, `cancelThread()` throws before it changes anything: the requester
+sees the failure, and a scoped request is never recorded as an unscoped one instead.
 
 Rationale for the scope rule:
 
@@ -1477,7 +1486,8 @@ do_io_operation();  # Works normally, no overhead
 - Thread cancellation tests (loop, sleep, queue, counter, I/O)
 - `clear_thread_cancel()` continuation test
 - Program scope tests (child program, nested child program, sandboxed requester in and out of scope,
-  dropped request followed by an in-scope request, `thread_cancelled()` ignoring an out-of-scope request)
+  dropped request followed by an in-scope request, `thread_cancelled()` ignoring an out-of-scope request;
+  requests of several requesters in every order: `threads/cancel-requesters/cancel-requesters.qtest`)
 - Program interrupt + thread cancel interaction test
 - ThreadPool task cancellation test
 - Per-module cancellation tests
