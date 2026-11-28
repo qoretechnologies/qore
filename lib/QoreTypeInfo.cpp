@@ -7318,18 +7318,20 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
             return true;
 
         case QTS_CLASS: {
-            if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
+            // a deleted object is no value for a class type too (qore#7779): checked where the object is read, with
+            // one load of its state
+            const QoreObject* obj = nullptr;
+            if (t == NT_OBJECT) {
+                obj = static_cast<const QoreObject*>(n.getPtr());
+            } else if (t == NT_WEAKREF) {
+                obj = n.get<const WeakReferenceNode>()->get();
+            } else if ((t == NT_LIST || t == NT_HASH) && qore_container_is_freed(n.getPtr(), t)) [[unlikely]] {
                 goto dead_value;
             }
-            if (t == NT_OBJECT) {
-                const QoreObject* obj = n.get<const QoreObject>();
-                const qore_class_private* target = qore_class_private::get(*uQc());
-                if (!obj->getInstantiatedTypeInfo() || !target->hasTypeParams()
-                        || target->rawAcceptsParameterized()) {
-                    ok = type_spec_accept_object(*uQc(), *obj->getClass(), priv_error);
+            if (obj) {
+                if (!qore_object_private::isValidInline(obj)) [[unlikely]] {
+                    goto dead_value;
                 }
-            } else if (t == NT_WEAKREF) {
-                const QoreObject* obj = n.get<const WeakReferenceNode>()->get();
                 const qore_class_private* target = qore_class_private::get(*uQc());
                 if (!obj->getInstantiatedTypeInfo() || !target->hasTypeParams()
                         || target->rawAcceptsParameterized()) {
@@ -7339,14 +7341,17 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
             break;
         }
         case QTS_PARAMCLASS: {
-            if (QoreTypeInfo::mayBeDeadType(t) && qore_value_is_dead(n, t)) [[unlikely]] {
-                goto dead_value;
-            }
+            // a deleted object is no value (see QTS_CLASS above; qore#7779)
             const QoreObject* obj = nullptr;
             if (t == NT_OBJECT) {
-                obj = n.get<const QoreObject>();
+                obj = static_cast<const QoreObject*>(n.getPtr());
             } else if (t == NT_WEAKREF) {
                 obj = n.get<const WeakReferenceNode>()->get();
+            } else if ((t == NT_LIST || t == NT_HASH) && qore_container_is_freed(n.getPtr(), t)) [[unlikely]] {
+                goto dead_value;
+            }
+            if (obj && !qore_object_private::isValidInline(obj)) [[unlikely]] {
+                goto dead_value;
             }
             if (obj && obj->getInstantiatedTypeInfo() == uTi()) {
                 ok = true;
@@ -7761,11 +7766,10 @@ template <typename MatchPolicy>
 qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, bool exact, bool fold,
         MatchPolicy policy) const {
     qore_type_t ot = n.getType();
-    // a value that a type takes as no value is matched as no value, as it is accepted (qore#7760; see
-    // QoreTypeInfo::isDeadValue())
-    if (QoreTypeInfo::mayBeDeadType(ot) && qore_value_is_dead(n, ot)) [[unlikely]] {
-        return runtimeAcceptsValueImpl(QoreValue(), exact, fold, policy);
-    }
+    // a value that a type takes as no value (qore#7760; see QoreTypeInfo::isDeadValue()) is matched as no value, as it
+    // is accepted: each spec that can match such a value checks it where it reads the value (goto dead_value), so that
+    // the other values pay nothing for it; a class spec does not match a deleted object (issue #3272), also to select a
+    // variant (qore#7779)
     // issue #2928 we must ensure that each typespec only access its own data in the union
     switch (typespec) {
         case QTS_CLASS: {
@@ -7785,9 +7789,8 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
                 if (rv == QTI_NOT_EQUAL) {
                     return rv;
                 }
-                // issue #3272: a deleted object does not match (one held as a weak reference: any other value
-                // that a type takes as no value is matched as no value above; qore#7760)
-                if (!obj->isValid()) {
+                // issue #3272: a deleted object does not match, also to select a variant (qore#7779)
+                if (!qore_object_private::isValidInline(obj)) [[unlikely]] {
                     return QTI_NOT_EQUAL;
                 }
                 return (rv == QTI_IDENT && exact) ? QTI_IDENT : QTI_AMBIGUOUS;
@@ -7806,7 +7809,7 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
                 return QTI_NOT_EQUAL;
             }
             // issue #3272: a deleted object does not match (see QTS_CLASS above)
-            if (!obj->isValid()) {
+            if (!qore_object_private::isValidInline(obj)) [[unlikely]] {
                 return QTI_NOT_EQUAL;
             }
             if (obj->getInstantiatedTypeInfo() == uTi()) {
