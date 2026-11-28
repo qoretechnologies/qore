@@ -2543,12 +2543,15 @@ if (x || y)
     queries the datasource that it observes (see @ref sql_mutation_observer_capture).  Once the last strong reference to a hash or a
     list is released, a weak reference to it reads it as empty, and any attempt to change it through a new
     reference raises \c HASH-ERROR or \c LIST-ERROR.  A @ref new "new" expression made from it, and a value made
-    from it with another type, by a @ref cast "cast" or the conversion of a variable, a parameter, a member or a return
-    value of a type that converts it (ex: \c hash, <tt>list&lt;softint&gt;</tt> for a <tt>list&lt;int&gt;</tt>), is a
-    new hash or list that can be changed (empty, or with the default values of a @ref hashdecl "hashdecl"), while any
-    other value that keeps its type (ex: a cast to its own type or to its or-nothing type, or a variable of type
-    \c auto, <tt>hash&lt;auto&gt;</tt> or <tt>*list&lt;int&gt;</tt> for a <tt>list&lt;int&gt;</tt>) is the same freed
-    hash or list.  An element or a key assigned, removed or deleted through a
+    from it with another type by a @ref cast "cast" (ex: <tt>cast&lt;hash&gt;</tt>, or
+    <tt>cast&lt;list&lt;softint&gt;&gt;</tt> for a <tt>list&lt;int&gt;</tt>), is a new hash or list that can be changed
+    (empty, or with the default values of a @ref hashdecl "hashdecl"), while a cast to its own type or to its
+    or-nothing type, and a variable of type \c auto, keep the same freed hash or list.  A type that checks the freed
+    hash or list at run time (a variable, a parameter, a member, a list element, a hash value or a return value of a
+    declared type) takes it as no value: a type that accepts @ref nothing gives @ref nothing (ex: <tt>*hash</tt>,
+    <tt>*list&lt;int&gt;</tt>) or converts it as @ref nothing (\c softlist gives an empty list), and any other type
+    (ex: \c hash, <tt>hash&lt;auto&gt;</tt>, <tt>list&lt;int&gt;</tt>) refuses it (see @ref type_deleted_values); a
+    copy of it without its type, as for a parameter of type @ref any_type "any", is a new hash or list.  An element or a key assigned, removed or deleted through a
     weak reference to a list or a hash changes the list or the hash that the weak reference designates (see
     @ref remove_weak_reference). Calling a method through a local weak reference to a destroyed
     object raises \c OBJECT-ALREADY-DELETED, including pseudo-methods such as <tt>val()</tt> and calls from

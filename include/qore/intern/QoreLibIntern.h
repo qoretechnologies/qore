@@ -3149,4 +3149,8 @@ private:
     bool old;
 };
 
+// the inline check of the state of a list or hash that the fast path of parameters makes (QoreTypeInfo.h): the
+// private data of lists and hashes is complete here (qore#7760)
+#include "qore/intern/QoreContainerFreed.h"
+
 #endif

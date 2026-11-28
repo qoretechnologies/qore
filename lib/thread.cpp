@@ -984,6 +984,24 @@ public:
     // own manager, so re-entering sandboxed code (a callback) stays sandboxed.
     unsigned sandbox_policy_barrier = 0;
 
+    //! a file-system confinement of a call on this thread (qore#7821)
+    struct FsConfinement {
+        //! the manager whose file-system policy allows only the directory of the call (referenced)
+        QoreSandboxManager* sm;
+        //! the policy barriers, trusted policy boundaries and module initialization barriers when it was pushed
+        unsigned policy_barriers;
+        unsigned trusted_policy_depth;
+        size_t module_init_barriers;
+    };
+    //! the file-system confinements of the calls on this thread, innermost last (qore#7821)
+    /** Pushed by SandboxManager::callWithFilesystemRoot().  Policy resolution
+        (qore_find_thread_sandbox_policy_manager_ref()) combines each one with the managers that govern the code, but
+        not under a policy barrier, a system-policy capability or a module initialization barrier established inside
+        its call: the code that pushed it does not decide the policy of the trusted code that it calls through them.
+        They are not captured for the work of other threads
+    */
+    std::vector<FsConfinement> fs_confinements;
+
     // the program context helper that was current when each active policy barrier was pushed, innermost last;
     // POLICY resolution under a barrier still walks the caller Programs entered after the innermost barrier was
     // pushed and stops at this helper.  So a callback that re-enters a sandboxed Program inside the barrier
@@ -1182,6 +1200,9 @@ public:
     // (qore_scope_creator_is_sandboxed())
     const QoreSandboxContext* thread_start_sandbox_context = nullptr;
     const QoreSandboxProvenanceHelper* sandbox_provenance = nullptr;
+    //! the innermost detached call of the thread (qore_sandbox_call_detached()), or nullptr: what the thread creates
+    //! does not record the trusting managers that it leaves out (qore#7745)
+    const QoreSandboxDetachHelper* sandbox_detach = nullptr;
     //! the provenance frames applied for the receivers of method calls, innermost last, with their receivers
     //! (qore_receiver_caller_is_restricted()); a frame that could not be recorded is not in it
     struct ReceiverProvenance {
@@ -8619,6 +8640,24 @@ bool qore_caller_is_untrusted() {
     return static_cast<bool>(governing);
 }
 
+bool qore_caller_is_untrusted_module_loader() {
+    if (!qore_caller_is_untrusted()) {
+        return false;
+    }
+    // restricting parse options, a restricted loader of the library code being initialized, a restricting sandbox or
+    // restricted code: untrusted
+    if (qore_caller_is_restricted_or_untrusted()) {
+        return true;
+    }
+    // a trusted (governed) sandbox with an isolation domain (or a mixed one): its domain would be lost with its sandbox
+    // in a module that every later caller uses; fails closed
+    try {
+        return !qore_caller_isolation_domain().empty();
+    } catch (std::bad_alloc&) {
+        return true;
+    }
+}
+
 bool qore_caller_is_restricted_or_untrusted() {
     // the in-module domain only marks the Programs of modules
     static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
@@ -10488,8 +10527,9 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
         return;
     }
     if (active) {
-        // the code that loads the library module, which nested loads are checked for (see qore_caller_is_untrusted())
-        const bool untrusted = qore_caller_is_untrusted();
+        // the code that loads the library module, which nested loads are checked for (see qore_caller_is_untrusted());
+        // a loader that only a trusted (governed) sandbox governs loads library code as trusted code does (qore#7745)
+        const bool untrusted = qore_caller_is_untrusted_module_loader();
         // and whether it is restricted as well, for the rules that restrict what code may do (qore#7737)
         const bool restricted = untrusted && qore_caller_is_restricted_or_untrusted();
         try {
@@ -10737,7 +10777,50 @@ const QoreProgram* qore_reflection_get_module_application_program(const QoreProg
 }
 
 QoreSandboxManager* qore_find_thread_sandbox_policy_manager_ref() {
-    return find_thread_sandbox_manager_ref_intern(nullptr, true);
+    ReferenceHolder<QoreSandboxManager> base(find_thread_sandbox_manager_ref_intern(nullptr, true), nullptr);
+    ThreadData* td = thread_data.get();
+    if (!td || td->fs_confinements.empty()) {
+        return base.release();
+    }
+    // the confinements of the calls on the thread restrict every policy check made in them (qore#7821), except under
+    // a barrier established inside the call (see ThreadData::fs_confinements)
+    std::vector<QoreSandboxManager*> managers;
+    managers.reserve(td->fs_confinements.size() + 1);
+    managers.push_back(base.operator->());
+    for (const ThreadData::FsConfinement& c : td->fs_confinements) {
+        if (c.policy_barriers == td->sandbox_policy_barrier && c.trusted_policy_depth == td->trusted_policy_depth
+                && c.module_init_barriers == td->module_init_barriers.size()) {
+            managers.push_back(c.sm);
+        }
+    }
+    if (managers.size() == 1) {
+        return base.release();
+    }
+    return QoreSandboxComposition::combine(managers);
+}
+
+int qore_push_fs_confinement(QoreSandboxManager* sm) {
+    assert(sm);
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return -1;
+    }
+    try {
+        td->fs_confinements.push_back({sm, td->sandbox_policy_barrier, td->trusted_policy_depth,
+            td->module_init_barriers.size()});
+    } catch (std::bad_alloc&) {
+        return -1;
+    }
+    sm->ref();
+    return 0;
+}
+
+void qore_pop_fs_confinement() {
+    ThreadData* td = thread_data.get();
+    assert(td && !td->fs_confinements.empty());
+    QoreSandboxManager* sm = td->fs_confinements.back().sm;
+    td->fs_confinements.pop_back();
+    sm->deref(nullptr);
 }
 
 int qore_push_sandbox_policy_barrier() {
@@ -11040,8 +11123,143 @@ bool qore_trusted_build_hides_nothing() {
     return !qore_creation_by_lending_code(td, in_lent_method, lent_pgm);
 }
 
+//! The provenance of a creation in a detached call (qore#7745): see qore_capture_sandbox_provenance()
+static QoreSandboxContext* qore_capture_detached_provenance(const QoreSandboxDetachHelper& detach,
+        QoreParseOptions origin, QoreSandboxContext** undetached) {
+    // released unless returned or handed over, also when an allocation below fails
+    struct ContextHolder {
+        QoreSandboxContext* ctx;
+        ~ContextHolder() {
+            if (ctx) {
+                ctx->deref();
+            }
+        }
+    } full{new QoreSandboxContext(false)};
+    full.ctx->origin_restrictions = origin;
+    // restricted code, or code that acts for it (also if that cannot be told: the context is then restricted, see
+    // QoreSandboxContext::restricted), and code with restrictions of its own record their provenance as outside of a
+    // detached call: restricted provenance is never left out
+    if (full.ctx->restricted || origin) {
+        QoreSandboxContext* rv = full.ctx;
+        full.ctx = nullptr;
+        return rv;
+    }
+    QoreSandboxManager* QoreSandboxContext::* const slots[] = {
+        &QoreSandboxContext::manager,
+        &QoreSandboxContext::policy_manager,
+        &QoreSandboxContext::provenance_manager,
+        &QoreSandboxContext::provenance_policy_manager,
+    };
+    bool omitted = false;
+    bool kept = false;
+    for (auto slot : slots) {
+        if (QoreSandboxManager* sm = full.ctx->*slot) {
+            if (detach.omits(sm)) {
+                omitted = true;
+            } else {
+                kept = true;
+            }
+        }
+    }
+    // no manager that the detached call leaves out: as outside of it
+    if (!omitted) {
+        QoreSandboxContext* rv = full.ctx;
+        full.ctx = nullptr;
+        return rv;
+    }
+    ContextHolder stripped{nullptr};
+    // another manager, which governs code that the detached call called (another Program with its own trusting
+    // manager, the governed Program of SandboxManager::callGoverned()), is kept with the rest of the context
+    if (kept) {
+        stripped.ctx = new QoreSandboxContext(false);
+        stripped.ctx->origin_restrictions = origin;
+        for (auto slot : slots) {
+            QoreSandboxManager*& sm = stripped.ctx->*slot;
+            if (sm && detach.omits(sm)) {
+                sm->deref(nullptr);
+                sm = nullptr;
+            }
+        }
+    }
+    if (undetached) {
+        *undetached = full.ctx;
+        full.ctx = nullptr;
+    }
+    QoreSandboxContext* rv = stripped.ctx;
+    stripped.ctx = nullptr;
+    return rv;
+}
+
+QoreSandboxDetachHelper::QoreSandboxDetachHelper(const QoreSandboxContext* c) : ctx(c) {
+    if (ctx) {
+        ctx->ref();
+    }
+    // the managers are flattened before the helper is pushed, as this can throw std::bad_alloc: the destructor does not
+    // run then
+    struct Guard {
+        const QoreSandboxContext*& ctx;
+        bool done = false;
+        ~Guard() {
+            if (!done && ctx) {
+                ctx->deref();
+                ctx = nullptr;
+            }
+        }
+    } guard{ctx};
+    if (ctx) {
+        for (const QoreSandboxManager* sm : {ctx->manager, ctx->policy_manager, ctx->provenance_manager,
+                ctx->provenance_policy_manager}) {
+            if (!sm) {
+                continue;
+            }
+            if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+                managers.insert(managers.end(), members->begin(), members->end());
+            } else {
+                managers.push_back(sm);
+            }
+        }
+    }
+    guard.done = true;
+    ThreadData* td = thread_data.get();
+    if (td && !managers.empty()) {
+        previous = td->sandbox_detach;
+        td->sandbox_detach = this;
+        pushed = true;
+    }
+}
+
+QoreSandboxDetachHelper::~QoreSandboxDetachHelper() {
+    if (pushed) {
+        ThreadData* td = thread_data.get();
+        assert(td && td->sandbox_detach == this);
+        td->sandbox_detach = previous;
+    }
+    if (ctx) {
+        ctx->deref();
+    }
+}
+
+bool QoreSandboxDetachHelper::omitsOne(const QoreSandboxManager* sm) const {
+    for (const QoreSandboxDetachHelper* h = this; h; h = h->previous) {
+        if (std::find(h->managers.begin(), h->managers.end(), sm) != h->managers.end()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool QoreSandboxDetachHelper::omits(const QoreSandboxManager* sm) const {
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+        // a composition is left out only if every member is: one with another sandbox keeps governing
+        return std::all_of(members->begin(), members->end(), [this](const QoreSandboxManager* m) {
+            return omitsOne(m);
+        });
+    }
+    return omitsOne(sm);
+}
+
 QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability,
-        bool builtin_class) {
+        QoreSandboxContext** undetached, bool builtin_class) {
     // no provenance is recorded where neither a sandbox nor restrictions of the creating code are found: restricted
     // code always has one of them (a restricting manager, or the context or frame that recorded it, which carries a
     // manager in practice), so restricted code is not looked up here, which would cost every unsandboxed creation a
@@ -11091,6 +11309,14 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     }
     if (!manager && !origin) {
         return nullptr;
+    }
+    // in a detached call, the trusting managers that governed its caller are left out (qore#7745); looked up only for a
+    // creation that found a manager
+    if (manager) {
+        ThreadData* td = thread_data.get();
+        if (td && td->sandbox_detach) {
+            return qore_capture_detached_provenance(*td->sandbox_detach, origin, undetached);
+        }
     }
     QoreSandboxContext* ctx = new QoreSandboxContext(false);
     ctx->origin_restrictions = origin;
@@ -14698,6 +14924,8 @@ private:
                     abort();
                 }
                 qore_counter_ops(thread_counter).dec();
+                // a thread has ended and its resources are free: a callback worker may start again (qore#7834)
+                qore_async_io_worker_start_possible();
                 lock.lock();
                 if (afterJoinLocked()) {
                     return;
@@ -14723,6 +14951,8 @@ private:
             }
             arg.reset();
             qore_counter_ops(tp_thread_counter).dec();
+            // a thread has ended and its resources are free: a callback worker may start again (qore#7834)
+            qore_async_io_worker_start_possible();
             lock.lock();
             if (afterJoinLocked()) {
                 return;

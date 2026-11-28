@@ -78,7 +78,7 @@ static void LoggerLevel_deserializer(QoreObject& self, const QoreHashNode* sdata
     are shared by the whole process: no code can add members to them (\c SYSTEM-OBJECT-ERROR), so that no data
     passes through them from one caller to another (since logger_bin 3.0)
 */
-qclass LoggerLevel [ns=Qore::Logger; arg=QoreLoggerLevel* level; vparent=Serializable; serializer=reinterpret_cast<q_serializer_t>(LoggerLevel_serializer); deserializer=LoggerLevel_deserializer];
+qclass LoggerLevel [ns=Qore::Logger; arg=QoreLoggerLevel* level; vparent=Serializable; serializer=reinterpret_cast<q_serializer_t>(LoggerLevel_serializer); deserializer=LoggerLevel_deserializer; flags=noQoreValues];
 
 //! Creates the level with the supplied arguments
 /** @param code integer log level value

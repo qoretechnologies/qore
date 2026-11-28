@@ -2311,7 +2311,9 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         const AbstractQoreFunctionVariant* v = variant;
         ExceptionSink xsink2;
         CodeEvaluationArgRestoreHelper saved(xsink);
-        // A parse-time commitment may fail because a value is NOTHING (a deleted object keeps its class, issue #6159).
+        // A parse-time commitment may fail because a value is NOTHING (a deleted object keeps its class, issue #6159),
+        // or is no value for a type (a list or hash freed under a weak reference, or a deleted object for a type that
+        // is not a class type: qore#7760).
         // Retry with the caller's original arguments; the newly selected variant supplies its own argument-binding
         // entry.
         if (prepareDefaultArgsImpl<ARG_OTHER>(&xsink2, sig, variant, is_copy, self, &saved.args, policy)) {
@@ -2350,7 +2352,10 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
                 bool runtime_state = dbg_runtime_chosen_variant;
                 for (size_t i = 0, e = tmp.size(); i < e && !runtime_state; ++i) {
                     QoreValue a = tmp->retrieveEntry(i);
-                    runtime_state = a.isNothing() || (a.getType() == NT_OBJECT && !a.get<const QoreObject>()->isValid());
+                    // a deleted object, or a list or hash freed under a weak reference, is no value for a type
+                    // (qore#7760)
+                    runtime_state = a.isNothing()
+                        || (QoreTypeInfo::mayBeDeadType(a.getType()) && QoreTypeInfo::isDeadValue(a));
                 }
                 if (!runtime_state) {
                     printd(0, "CodeEvaluationHelper::init() %s(): the variant committed at parse time %s(%s) does "
@@ -7016,8 +7021,9 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
 // args_with_value tells which arguments always have a value (parse_arg_always_has_value()), so that a literal, a
 // call or a definitely assigned local variable does not keep the call from being committed.  The arguments can then
 // not match the committed variant only because of the state of a value (no value in an unassigned member or
-// variable), which CodeEvaluationHelper::init() handles by resolving the variant again (issue #5686); a deleted object
-// keeps its class for the selection of a variant, at parse time and at run time (issue #6159).
+// variable), which CodeEvaluationHelper::init() handles by resolving the variant again (issue #5686), as for a list or
+// hash freed under a weak reference, which is no value for a type (qore#7760); a deleted object keeps its class for
+// the selection of a variant, at parse time and at run time (issue #6159).
 const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProgramLocation* loc,
         const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, int& err,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
@@ -8387,11 +8393,12 @@ void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const 
             ir->needs_call_frame = true;
             ir->reflective_frame = true;
             if (!ir->ir_only_locals.empty() || !ir->reference_slot_locals.empty()
-                    || !ir->real_reference_locals.empty()) {
+                    || !ir->real_reference_locals.empty() || !ir->remove_slot_locals.empty()) {
                 ir->ir_only_locals.clear();
                 ir->reference_slot_locals.clear();
                 ir->real_reference_locals.clear();
                 ir->real_reference_ir_only_locals.clear();
+                ir->remove_slot_locals.clear();
                 ir->ast_visible_body_locals = ir->all_body_locals;
             }
         }
@@ -9092,11 +9099,12 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         func->needs_call_frame = true;
         func->reflective_frame = true;
         if (!func->ir_only_locals.empty() || !func->reference_slot_locals.empty()
-                || !func->real_reference_locals.empty()) {
+                || !func->real_reference_locals.empty() || !func->remove_slot_locals.empty()) {
             func->ir_only_locals.clear();
             func->reference_slot_locals.clear();
             func->real_reference_locals.clear();
             func->real_reference_ir_only_locals.clear();
+            func->remove_slot_locals.clear();
             func->ast_visible_body_locals = func->all_body_locals;
         }
     }

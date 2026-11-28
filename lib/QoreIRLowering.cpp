@@ -9350,10 +9350,13 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
             QoreIRBasicBlock* handler = exception_stack.back();
             auto* inst = builder.createInvoke(expr, {}, normal_block, handler, self_ref->loc);
             inst->invoke_opcode = QoreIROpcode::LoadSelfMember;
+            builder.setSelfMemberFacts(inst->result, self_ref->getMemberTypeInfo());
             builder.setBlock(normal_block);
             return inst->result;
         }
-        return builder.createLoadSelfMember(self_ref->str, self_ref->loc)->result;
+        QoreIRValue result = builder.createLoadSelfMember(self_ref->str, self_ref->loc)->result;
+        builder.setSelfMemberFacts(result, self_ref->getMemberTypeInfo());
+        return result;
     }
     // Static class variable references (e.g., AbstractDataProviderType::anyDataType)
     if (auto* static_var = dynamic_cast<const StaticClassVarRefNode*>(node)) {
@@ -16850,8 +16853,9 @@ static bool qore_ir_method_target_is_final(const QoreClass* qc,
     if (QORE_ENV_IS_SET("QORE_DISABLE_IR_FINAL_METHOD_DEVIRTUALIZATION")) {
         return false;
     }
+    // a final variant, or a private:internal one, which is never called virtually (qore#7798)
     const auto* method_variant = dynamic_cast<const MethodVariantBase*>(variant);
-    return method_variant && method_variant->isFinal();
+    return method_variant && method_variant->isNonOverridable();
 }
 
 struct QoreIRFixedSprintfIntFormat {

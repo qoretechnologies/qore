@@ -1661,8 +1661,9 @@ static bool qore_ir_is_non_overridable_method_call(const QoreIRInstruction& inst
     if (QORE_ENV_IS_SET("QORE_DISABLE_IR_FINAL_METHOD_DEVIRTUALIZATION")) {
         return false;
     }
+    // a final variant, or a private:internal one, which is never called virtually (qore#7798)
     const auto* method_variant = dynamic_cast<const MethodVariantBase*>(variant);
-    return method_variant && method_variant->isFinal();
+    return method_variant && method_variant->isNonOverridable();
 }
 
 static bool qore_ir_is_read_only_list_use(const QoreIRInstruction& inst,

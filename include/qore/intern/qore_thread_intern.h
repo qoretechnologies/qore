@@ -1051,6 +1051,16 @@ DLLLOCAL int qore_check_background_direct_call(ExceptionSink* xsink);
 */
 DLLLOCAL bool qore_caller_is_untrusted();
 
+//! Returns true if the code running on the current thread is not trusted to load modules as library code (qore#7745)
+/** As qore_caller_is_untrusted(), except for code that only a trusted (governed) sandbox governs (one that allows
+    uncontrolled APIs) and that has no restricting parse options, no isolation domain and is not restricted (see
+    qore_caller_is_restricted_or_untrusted()): such code loads a module as library code is loaded, initialized behind
+    the module initialization barrier with no sandbox of its own, so that the module (also one that replaces a module
+    of the module path) brings no sandbox of the loader to its later users.  Fails closed: true if the sandboxes cannot
+    be resolved.
+*/
+DLLLOCAL bool qore_caller_is_untrusted_module_loader();
+
 //! returns true while library code that untrusted code loaded is initialized on the current thread (qore#7566)
 DLLLOCAL bool qore_caller_in_untrusted_module_init();
 
@@ -1387,6 +1397,19 @@ DLLLOCAL bool qore_thread_sandbox_governed_by(const QoreSandboxManager* sm);
 
 //! Pushes a sandbox policy barrier on the current thread; returns 0 for OK, -1 for no thread data
 DLLLOCAL int qore_push_sandbox_policy_barrier();
+
+//! Pushes a file-system confinement on the current thread (SandboxManager::callWithFilesystemRoot(), qore#7821)
+/** Every policy check on the thread (qore_find_thread_sandbox_policy_manager_ref()) is also checked against \a sm until
+    the confinement is popped, except under a policy barrier, a system-policy capability or a module initialization
+    barrier established after it was pushed; the work of other threads, including the threads and operations that the
+    code starts, is not confined.  \a sm is referenced while it is pushed.
+
+    @return 0 for OK, -1 for no thread data or no memory (nothing is pushed)
+*/
+DLLLOCAL int qore_push_fs_confinement(QoreSandboxManager* sm);
+
+//! Pops the innermost file-system confinement pushed with qore_push_fs_confinement()
+DLLLOCAL void qore_pop_fs_confinement();
 
 //! Counts a piece of work that the module cleanup has handed over and that has not ended yet (qore#6928)
 /** See QoreModuleCleanupWorkFlag and qore_module_cleanup_drain_work()
@@ -2796,6 +2819,62 @@ private:
     Never changes from true to false.
 */
 DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
+
+//! Returns the restriction epoch of the process (qore#7303)
+/** A process-wide counter, never 0, that changes before and after every change of state that can make the code of a
+    Program, a class or a call reference restricted (see QoreRestrictionChangeHelper): an answer that code is not
+    restricted, made while the epoch did not change, stays valid while the epoch has the same value.  Read with
+    acquire ordering, so that a reader that sees a value also sees the state changes made before it.
+*/
+DLLLOCAL int64 qore_restriction_epoch();
+//! Returns the restriction epoch that the calling code gets: 0 for restricted code (qore#7303)
+/** What SandboxManager::getRestrictionEpoch() returns, and qore_rt_restriction_epoch(), which JIT and AOT code calls
+    in its place (qore#7856); defined in lib/QC_SandboxManager.qpp
+*/
+DLLLOCAL int64 qore_restriction_epoch_for_caller();
+
+//! Changes the restriction epoch (qore#7303); see QoreRestrictionChangeHelper
+DLLLOCAL void qore_restriction_epoch_bump();
+
+#ifdef DEBUG
+//! Pauses a change of state after its first change of the restriction epoch if a test asked for it (debug builds)
+DLLLOCAL void qore_dbg_restriction_change_pause();
+//! Makes the next change of state that can make code restricted in the given Qore thread pause after its first
+//! change of the epoch
+DLLLOCAL void qore_dbg_restriction_change_arm(int tid);
+//! Waits until a change of state is paused; returns false if the timeout passed first
+DLLLOCAL bool qore_dbg_restriction_change_wait_paused(int64 timeout_ms);
+//! Lets a paused change of state go on
+DLLLOCAL void qore_dbg_restriction_change_resume();
+//! Counts a check made by a check that gives an epoch (debug builds)
+DLLLOCAL void qore_dbg_restriction_check_inc();
+//! Returns the number of checks made by the checks that give an epoch (debug builds)
+DLLLOCAL int64 qore_dbg_restriction_check_count();
+#endif
+
+//! Marks a change of state that can make code restricted (qore#7303)
+/** Changes the restriction epoch before the change is made, so that no answer that the code is trusted made before
+    can be reused once the change can be seen, and again after it is made, so that no answer made while the change
+    was being made (with the new epoch, from the state before the change) can be reused once it is made.  Create it
+    in the scope of the change, before the first store.
+*/
+class QoreRestrictionChangeHelper {
+public:
+    DLLLOCAL QoreRestrictionChangeHelper() {
+        qore_restriction_epoch_bump();
+#ifdef DEBUG
+        // a test can pause the change here, between the changes of the epoch (see qore_dbg_restriction_change_arm())
+        qore_dbg_restriction_change_pause();
+#endif
+    }
+
+    DLLLOCAL ~QoreRestrictionChangeHelper() {
+        qore_restriction_epoch_bump();
+    }
+
+    QoreRestrictionChangeHelper(const QoreRestrictionChangeHelper&) = delete;
+    QoreRestrictionChangeHelper& operator=(const QoreRestrictionChangeHelper&) = delete;
+};
 
 //! Releases the values of the per-Program cache of library classes of the Program (see
 //! SandboxManager::setProgramCacheValue()); called when the Program is deleted, while its code can still run
@@ -6188,5 +6267,13 @@ private:
 
 template <typename T, typename Tag>
 thread_local T* QoreThreadLocalObject<T, Tag>::ptr = nullptr;
+
+//! tells the async I/O controllers that a thread may be started again (a thread has ended and been joined, or the default
+//! thread stack size has changed): a controller whose callback worker could not be started, with work queued for it,
+//! starts one (qore#7834)
+/** Takes no lock unless such a controller is registered, and then only the leaf lock of the registry; needs no Qore
+    thread data (the reaper calls it) and never raises an exception
+*/
+DLLLOCAL void qore_async_io_worker_start_possible() noexcept;
 
 #endif

@@ -245,9 +245,21 @@ typedef std::map<std::string, AbstractMethod*> amap_t;
 
 struct AbstractMethodMap : amap_t {
     DLLLOCAL AbstractMethodMap(const AbstractMethodMap& old) : relaxed_match(old.relaxed_match) {
-        for (auto& i : old) {
-            assert(!i.second->vlist.empty());
-            insert(amap_t::value_type(i.first, new AbstractMethod(*(i.second))));
+        // the destructor does not run if the constructor fails: the methods copied are freed here (qore#7708)
+        try {
+            for (auto& i : old) {
+                assert(!i.second->vlist.empty());
+                QORE_CLASS_COPY_FAULT_POINT();
+                std::unique_ptr<AbstractMethod> m(new AbstractMethod(*(i.second)));
+                insert(amap_t::value_type(i.first, m.get()));
+                m.release();
+            }
+        } catch (...) {
+            for (auto& i : *this) {
+                delete i.second;
+            }
+            clear();
+            throw;
         }
     }
 
@@ -392,6 +404,16 @@ public:
 
     DLLLOCAL bool isFinal() const {
         return final;
+    }
+
+    //! returns true if no other variant can be called in place of this one by a call that resolved it at parse time
+    /** A final variant cannot be overridden; a \c private:internal variant that is not abstract is called by its own
+        class only and always as it is, also on an object of a subclass that declares a method of the same name (an
+        unqualified self call and a call on another object alike), so a call of it can be made directly (qore#7798);
+        an abstract one is implemented by subclasses
+    */
+    DLLLOCAL bool isNonOverridable() const {
+        return final || (access == Internal && !abstract);
     }
 
     DLLLOCAL bool isConstMethod() const {
@@ -1884,13 +1906,31 @@ private:
     DLLLOCAL QoreMemberInfo(const QoreMemberInfo& old, const qore_class_private* cls, ClassAccess cls_access);
 };
 
+#ifdef DEBUG
+//! the test hook that the copy of a static variable calls with the read lock of the source variable held (qore#7843)
+/** Called with the source variable; see qore_dbg_set_static_var_copy_hook()
+*/
+DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
+
+//! the test hook that the first-run initialization of a static variable calls (qore#7876)
+/** Called with the variable and the phase: 0 after the initializer is evaluated, before its value is stored, with no
+    lock of the variable held; 1 while the value is stored, with the write lock of the variable held.  See
+    qore_dbg_set_static_var_init_hook()
+*/
+DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
+#endif
+
 class QoreVarInfo : public QoreMemberInfoBaseAccess {
 public:
     mutable QoreVarRWLock rwl;
     QoreLValueGeneric val;
     bool finalized;
-    // flag telling if the static var has been evaluated
-    bool eval_init = false;
+    //! set once the variable has been initialized: its initial value is stored (qore#7876)
+    /** Set under the write lock of the variable together with the value (see assignInitFiltered()), so that a copy
+        made under the read lock (the import copy of the class) sees either an uninitialized variable or its initial
+        value; read without the lock by the fast path of an access, which then reads the value under the lock
+    */
+    std::atomic<bool> eval_init{false};
     // flag telling if the initial value was provided by a builtin class rather than a Qore initializer
     bool builtin_value = false;
     //! set when the variable's value is held in external storage owned by a module
@@ -1928,12 +1968,12 @@ public:
         QoreMemberInfoBaseAccess(loc, n_typeinfo, n_parseTypeInfo, e, n_access), finalized(false) {
     }
 
+    //! Copies the variable, its value read under the read lock of \a old (qore#7843)
+    /** The copy of a class imported into another Program copies its static variables while the code of the source
+        Program can assign them; the value is read and referenced with the lock held, as getReferencedValue() does.
+    */
     DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access = Public)
-            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized), eval_init(old.eval_init),
-            builtin_value(old.builtin_value),
-            // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
-            // not copied, since the module data belongs to the variable the module registered
-            get_cb(old.get_cb), set_cb(old.set_cb), cb_data(old.cb_data), cb_cls(old.cb_cls) {
+            : QoreVarInfo(old, n_access, CopyReadLock(old)) {
     }
 
     //! Makes the parse initialization of the static variable of a builtin class (parseInit()), when it is added
@@ -1987,7 +2027,37 @@ public:
     */
     DLLLOCAL int checkTrustedModuleWriter(const QoreProgram* writer, ExceptionSink* xsink) const;
 
+#ifdef DEBUG
+    //! Replaces the value of the variable with \a v if its write lock is free; for tests (qore#7843)
+    /** @return true if the value was replaced; false if the lock is held, in which case \a v is released
+    */
+    DLLLOCAL bool dbgTryReplaceValue(QoreValue v, ExceptionSink* xsink);
+#endif
+
 private:
+    //! Holds the read lock of the variable copied for the whole copy (qore#7843)
+    struct CopyReadLock {
+        QoreAutoVarRWReadLocker al;
+
+        DLLLOCAL explicit CopyReadLock(const QoreVarInfo& old) : al(old.rwl) {
+#ifdef DEBUG
+            if (void (*hook)(const void*) = qore_static_var_copy_hook.load(std::memory_order_acquire)) {
+                hook(&old);
+            }
+#endif
+        }
+    };
+
+    //! Copies the variable with the read lock of \a old held by \a lock, which lives until the copy is made
+    DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access, const CopyReadLock&)
+            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized),
+            eval_init(old.eval_init.load(std::memory_order_relaxed)),
+            builtin_value(old.builtin_value),
+            // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
+            // not copied, since the module data belongs to the variable the module registered
+            get_cb(old.get_cb), set_cb(old.set_cb), cb_data(old.cb_data), cb_cls(old.cb_cls) {
+    }
+
     DLLLOCAL int checkTrustedModuleWriteIntern(const TrustedModuleStatic& tm, LValueHelper& lvh) const;
     //! Returns true if the current code may not write the variable of a class of a trusted module
     DLLLOCAL bool trustedModuleWriteRestricted(const TrustedModuleStatic& tm) const;
@@ -2015,7 +2085,11 @@ public:
 
         @return 0 for OK, -1 if an exception was raised
     */
-    DLLLOCAL int assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink);
+    /** @param from_initializer true when called by evalInit() with the value of the initializer: the value is then
+        stored only if the variable is not initialized and its value has not been released, and the variable is
+        marked initialized with it (qore#7876)
+    */
+    DLLLOCAL int assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink, bool from_initializer = false);
 
 #ifdef DEBUG
     DLLLOCAL void del() {
@@ -2105,7 +2179,7 @@ public:
             // back through the accessor when the lvalue is released
             return lvh.setStaticVarAccessorLValue(*this);
         }
-        if (!eval_init && evalInit(name, lvh.vl.xsink)) {
+        if (!eval_init.load(std::memory_order_acquire) && evalInit(name, lvh.vl.xsink)) {
             return -1;
         }
         lvh.setAndLock(rwl);
@@ -2137,7 +2211,7 @@ public:
         if (get_cb) {
             return getAccessorValue(xsink);
         }
-        if (!eval_init && evalInit(name, xsink)) {
+        if (!eval_init.load(std::memory_order_acquire) && evalInit(name, xsink)) {
             return QoreValue();
         }
         QoreAutoVarRWReadLocker al(rwl);
@@ -3196,8 +3270,19 @@ public:
             has_internal_inheritance(old.has_internal_inheritance) {
         assert(old.valid);
         reserve(old.size());
-        for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i)
-            push_back(new BCNode(*(*i)));
+        // the destructor does not run if the constructor fails: the nodes copied are freed here (qore#7708)
+        try {
+            for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
+                QORE_CLASS_COPY_FAULT_POINT();
+                push_back(new BCNode(*(*i)));
+            }
+        } catch (...) {
+            for (BCNode* n : *this) {
+                delete n;
+            }
+            clear();
+            throw;
+        }
     }
 
     DLLLOCAL ~BCList() {
@@ -3302,12 +3387,7 @@ public:
 
     //! resolves the copies of the base classes; the classes of the replaced entries of the list of ancestors, whose
     //! references the caller takes over, are added to \a released (see BCSMList::resolveCopy())
-    /**
-        Known limitation (qore#7704; not reachable today, as QoreClassList::resolveCopy() has no callers): when the
-        copies of a whole namespace are resolved, a copy B' of a class B whose parent class A is not complete yet is
-        registered with A (the class of the source Program), while resolveCopy() repoints the base classes of B' to
-        the copy A' of A, which was copied before A got its later base classes: when the ancestry of A is complete,
-        B' is rebuilt from A', so B' never gets the later ancestors of A, and A' itself never closes.
+    /** Only called for a class whose ancestry is final (see qore_class_private::checkResolveCopy())
     */
     DLLLOCAL void resolveCopy(std::vector<QoreClass*>& released);
 
@@ -3647,7 +3727,7 @@ public:
     const QoreProgramLocation* loc; // location of declaration
     std::string name;               // the name of the class
     std::string path;               // the full namespace path for the class
-    QoreClass* cls;                 // parent class
+    QoreClass* cls = nullptr;       // parent class
     //! parent namespace; cleared by namespaceDeleted() when that namespace is destroyed
     /** A class can outlive its namespace: the namespace tree is destroyed with the owning
         Program's data (qore_program_private::del()), while an object of the class keeps only a
@@ -4130,8 +4210,15 @@ public:
     DLLLOCAL qore_class_private(QoreClass* n_cls, std::string&& nme, std::string&& path, int64 dom = QDOM_DEFAULT,
             QoreClassTypeInfo* n_typeinfo = nullptr);
 
-    // only called while the parse lock for the QoreProgram owning "old" is held
-    // called for injected classes only
+    //! makes the import copy of a class (Program::importClass())
+    /** Only called while the parse lock for the QoreProgram owning \a old is held.
+
+        Strong exception guarantee (qore#7708): if the copy fails (an allocation, or the copy of the class's managed
+        user data), the parts made are released, and \a old and what it references are as they were: the
+        \c new_copy pointers of \a old and of the functions of its methods, the reference counts of \a old, of its
+        source Program and of \a injectedClass, and the registry of ancestries (relinkCopiedAncestry() undoes its own
+        changes).
+    */
     DLLLOCAL qore_class_private(const qore_class_private& old, qore_ns_private* ns, QoreProgram* spgm,
             const char* nme, bool inject, const qore_class_private* injectedClass, q_setpub_t set_pub);
 
@@ -4366,26 +4453,36 @@ public:
         @param ns_data true if the holder releases its reference to the static variables (data_refs), i.e. it has
         not deleted its class data with deleteClassData()
         @param in_del true if called from the destructor of the class object
+        @param xsink if not nullptr, the sink for the exceptions of the release of the last references, which then
+        allocates no sink: a caller that releases a class while an exception unwinds (qore#7841) makes it before
 
         @return true if the class was deleted
     */
-    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false) {
+    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false, ExceptionSink* xsink = nullptr) {
         if (ns_const && const_refs.ROdereference()) {
             // constants may not be empty when deleting an uninitialized user class
             if (!constlist.empty()) {
-                constlist.deleteAll(nullptr);
+                constlist.deleteAll(xsink);
             }
         }
         // the values are released before the variables, as for deleteClassData(); exceptions raised by the
-        // destructors are reported when each sink goes out of scope, as no caller has a sink here
+        // destructors are reported when each sink goes out of scope, unless the caller gives one
         if (ns_vars && var_refs.ROdereference()) {
             // the key-value data is released with the values, also for a class without static variables
-            ExceptionSink xsink;
-            releaseVarValues(&xsink);
+            if (xsink) {
+                releaseVarValues(xsink);
+            } else {
+                ExceptionSink local_xsink;
+                releaseVarValues(&local_xsink);
+            }
         }
         if (ns_data && data_refs.ROdereference() && !vars.empty()) {
-            ExceptionSink xsink;
-            vars.del(&xsink);
+            if (xsink) {
+                vars.del(xsink);
+            } else {
+                ExceptionSink local_xsink;
+                vars.del(&local_xsink);
+            }
         }
 
         if (refs.ROdereference()) {
@@ -4429,9 +4526,11 @@ public:
     /** Deletes the wrapper when the last pointer reference is released; see refClass() for the pointer
         reference contract, and deref() for the other arguments.  A holder releasing a Program's references
         (\a ns_data) also releases the reference to the values that the wrapper itself still holds, if any (see
-        takeWrapperVarRef()); \a ns_vars is a reference that the caller (a class list entry) took over.
+        takeWrapperVarRef()); \a ns_vars is a reference that the caller (a class list entry) took over; \a xsink as
+        for deref().
     */
-    DLLLOCAL static void derefClass(QoreClass& qc, bool ns_const, bool ns_vars, bool ns_data) {
+    DLLLOCAL static void derefClass(QoreClass& qc, bool ns_const, bool ns_vars, bool ns_data,
+            ExceptionSink* xsink = nullptr) {
         qore_class_private* priv = qc.priv;
         if (ns_data && priv->takeWrapperVarRef(qc)) {
             assert(!ns_vars);
@@ -4460,7 +4559,7 @@ public:
             }
         }
 
-        priv->deref(ns_const, ns_vars, ns_data);
+        priv->deref(ns_const, ns_vars, ns_data, false, xsink);
         if (del) {
             delete &qc;
         }
@@ -4591,16 +4690,25 @@ public:
     //! resolves the copies of the base classes and of the classes in the method lists after all namespaces and classes
     //! of a Program have been copied
     /** The copies of the base classes are resolved first, then the base classes and the list of ancestors of this
-        class are changed with the lock of the registry of ancestries held if the class is registered with a parent
-        class (qore#7614), and the classes replaced are released without it.
+        class are changed, and the classes replaced are released.
 
-        Known limitation (qore#7704; not reachable today, as QoreClassList::resolveCopy() has no callers): when the
-        copies of a whole namespace are resolved, a copy B' of a class B whose parent class A is not complete yet is
-        registered with A (the class of the source Program), while resolveCopy() repoints the base classes of B' to
-        the copy A' of A, which was copied before A got its later base classes: when the ancestry of A is complete,
-        B' is rebuilt from A', so B' never gets the later ancestors of A, and A' itself never closes.
+        The ancestry of the class and of the copies of its base classes must be final (checked by the caller with
+        checkResolveCopy()): a copy is then registered with no parent class in the registry of ancestries, and no
+        other thread completes its ancestry while it is resolved (qore#7704).
     */
     DLLLOCAL void resolveCopy();
+
+    //! checks that the copy can be resolved with resolveCopy(); raises \c CLASS-COPY-ERROR and returns -1 if not
+    /** A copy whose ancestry is not final, or one of the copies of its base classes, which resolveCopy() resolves with
+        it, cannot be resolved (qore#7704): the copy of a class whose parent class A is not complete yet is registered
+        with A, the class of the source Program, while its resolution repoints its base classes to the copy A' of A,
+        which was copied before A got its later base classes; so it would be rebuilt from A' when the ancestry of A is
+        complete, without the later ancestors of A, and A' itself, a copy of a class that was not closed, never
+        closes.  The classes must then be copied again once their ancestries are complete.
+
+        @return 0 if the copy can be resolved, -1 if \c CLASS-COPY-ERROR was raised
+    */
+    DLLLOCAL int checkResolveCopy(ExceptionSink* xsink) const;
 
     DLLLOCAL void setUserData(const void* n_ptr) {
         assert(!ptr);
@@ -5837,10 +5945,14 @@ public:
             QoreProgram* expected = const_cast<QoreProgram*>(pgm);
             bool taken;
             {
+                // a class whose sandboxed source Program is released is restricted from now on (qore#7303): the state
+                // is decided once, and the restriction epoch changes only when it can make the class restricted
+                const bool sandboxed = qore_program_is_sandboxed(pgm);
+                std::unique_ptr<QoreRestrictionChangeHelper> rch(sandboxed ? new QoreRestrictionChangeHelper : nullptr);
                 // see getReferencedSourceProgram()
                 std::lock_guard<std::mutex> al(dataLock());
                 released_spgm_id.store(pgm->getProgramId());
-                released_sandboxed.store(qore_program_is_sandboxed(pgm));
+                released_sandboxed.store(sandboxed);
                 taken = spgm.compare_exchange_strong(expected, nullptr);
             }
             if (taken) {
@@ -5852,17 +5964,33 @@ public:
         }
         if (deref_data && data_refs.ROdereference()) {
             vars.del(xsink);
-            QoreProgram* p;
-            {
-                // see getReferencedSourceProgram()
-                std::lock_guard<std::mutex> al(dataLock());
-                p = spgm.load();
-                if (p) {
-                    released_spgm_id.store(p->getProgramId());
-                    released_sandboxed.store(qore_program_is_sandboxed(p));
-                    p = spgm.exchange(nullptr);
+            QoreProgram* p = nullptr;
+            // a class whose sandboxed source Program is released is restricted from now on (qore#7303); the state is
+            // decided once, and the restriction epoch changes only when it can make the class restricted, before the
+            // state is stored and outside dataLock() (a change of state can be paused between its changes of the
+            // epoch in a debug build, and the lock must not be held then): if the release can restrict the class, the
+            // epoch changes and the release is decided again under the lock
+            std::unique_ptr<QoreRestrictionChangeHelper> rch;
+            while (true) {
+                {
+                    // see getReferencedSourceProgram()
+                    std::lock_guard<std::mutex> al(dataLock());
+                    QoreProgram* cur = spgm.load();
+                    if (!cur) {
+                        break;
+                    }
+                    const bool sandboxed = qore_program_is_sandboxed(cur);
+                    if (!sandboxed || rch) {
+                        released_spgm_id.store(cur->getProgramId());
+                        released_sandboxed.store(sandboxed);
+                        p = spgm.exchange(nullptr);
+                        break;
+                    }
                 }
+                rch.reset(new QoreRestrictionChangeHelper);
             }
+            // the epoch changes again once the state is stored, before the Program is released (as above)
+            rch.reset();
             if (p) {
                 // see above
                 qore_bump_method_dispatch_epoch();
@@ -6259,8 +6387,14 @@ public:
             const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
 
     //! Releases the source Program of the class, which has been taken from spgm
+    /** Releases the strong reference (deref_source_program) or the dependency reference (dep_source_program) that the
+        class holds on its source Program, exactly once: the caller has taken the Program from spgm, so no other path
+        can release it again (qore#7890)
+    */
     DLLLOCAL void releaseSourceProgram(QoreProgram* p, ExceptionSink* xsink) {
         assert(p);
+        // the two kinds of reference are mutually exclusive
+        assert(!deref_source_program || !dep_source_program);
         if (deref_source_program) {
             p->deref(xsink);
         } else if (dep_source_program) {
@@ -7229,11 +7363,10 @@ public:
         again from the base classes of the copy, which are those of the source Program, and the copy is registered
         with each of them whose ancestry is not final; if this fails, the registration is undone.
 
-        Known limitation (qore#7704; not reachable today, as QoreClassList::resolveCopy() has no callers): when the
-        copies of a whole namespace are resolved, a copy B' of a class B whose parent class A is not complete yet is
-        registered with A (the class of the source Program), while resolveCopy() repoints the base classes of B' to
-        the copy A' of A, which was copied before A got its later base classes: when the ancestry of A is complete,
-        B' is rebuilt from A', so B' never gets the later ancestors of A, and A' itself never closes.
+        A copy of the whole namespace whose copies are registered so, or that has the copy of a class whose ancestry
+        was not final, is not resolved (qore#7704; see checkResolveCopy()): the copy B' of a class B whose parent
+        class A is not complete yet would be repointed to the copy A' of A, which never gets the later base classes
+        of A.
     */
     DLLLOCAL void relinkCopiedAncestry(const qore_class_private& old);
 
@@ -7967,6 +8100,11 @@ public:
     //! returns the declaration sequence number of the method
     DLLLOCAL static uint64_t getDeclSeq(const QoreMethod& m) {
         return m.priv->decl_seq;
+    }
+
+    //! returns the function of the method
+    DLLLOCAL static const MethodFunctionBase* getMethodFunction(const QoreMethod& m) {
+        return m.priv->func;
     }
 
     DLLLOCAL ~qore_method_private() {

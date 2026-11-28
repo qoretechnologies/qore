@@ -1,0 +1,312 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+%requires Logger
+%requires QoreLlmTypes
+%requires YamlTagHandler
+%requires FileLocationHandler
+
+%exec-class ProcessWideRegistriesDetachedTest
+
+#! The process-wide registries of the standard modules for code that a trusted (governed) sandbox governs
+/** Such code registers factories, handlers and loggers whose values record no sandbox provenance (created in
+    SandboxManager::callDetached()); values that record its sandbox, and the code of its own Program, are refused, as
+    is everything for restricted code.  The sandbox's interrupts do not reach the later users of what it registered
+    (qore#7745).  The host's code plays the library.
+*/
+
+#! an LLM provider factory of the host
+class HostLlmFactory inherits AbstractLlmProviderFactory {
+    private {
+        string mode;
+    }
+
+    constructor(string mode) {
+        self.mode = mode;
+    }
+
+    string getMode() {
+        return mode;
+    }
+
+    string getDisplayName() {
+        return mode;
+    }
+
+    AbstractLlmProvider create(hash<LlmBackendConfig> config) {
+        throw "UNSUPPORTED", "not supported";
+    }
+
+    #! has a cancellation point
+    string block() {
+        Mutex m();
+        m.lock();
+        m.unlock();
+        return "ran";
+    }
+}
+
+#! a YAML tag handler of the host
+class HostYamlHandler inherits AbstractYamlTagHandler {
+    private {
+        string prefix;
+    }
+
+    constructor(string prefix) {
+        self.prefix = prefix;
+    }
+
+    string getTagPrefix() {
+        return prefix;
+    }
+
+    auto parseScalar(string tag, string value) {
+        return value;
+    }
+
+    bool canEmit(auto value) {
+        return False;
+    }
+
+    hash<YamlTagEmitInfo> getEmitInfo(auto value) {
+        return <YamlTagEmitInfo>{"tag": prefix, "value": ""};
+    }
+}
+
+#! a file location handler of the host: its read has a cancellation point
+class HostLocationHandler inherits AbstractFileLocationHandler {
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        Mutex m();
+        m.lock();
+        m.unlock();
+        return "text:" + location;
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        return binary("data:" + location);
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}
+
+our int seq;
+
+string sub new_name(string prefix) {
+    return sprintf("%s%d%d", prefix, getpid(), ++seq);
+}
+
+HostLlmFactory sub host_llm_factory(string mode) {
+    return new HostLlmFactory(mode);
+}
+
+HostYamlHandler sub host_yaml_handler(string prefix) {
+    return new HostYamlHandler(prefix);
+}
+
+HostLocationHandler sub host_location_handler() {
+    return new HostLocationHandler();
+}
+
+Logger sub host_logger() {
+    return new Logger("q7745", LoggerLevel::getLevelInfo());
+}
+
+class ProcessWideRegistriesDetachedTest inherits QUnit::Test {
+    public {
+        #! the code of the tenant
+        const TenantSource = "%requires QoreLlmTypes
+%requires YamlTagHandler
+%requires FileLocationHandler
+%requires AsyncSocketIo
+%requires Logger
+
+class TLlmFactory inherits AbstractLlmProviderFactory {
+    string getMode() { return 'q7745-tenant'; }
+    string getDisplayName() { return 'tenant'; }
+    AbstractLlmProvider create(hash<LlmBackendConfig> config) { throw 'UNSUPPORTED'; }
+}
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+string sub llm_detached(string mode) {
+    return run(sub () {
+        LlmProviderRegistry::registerFactory(SandboxManager::callDetached(sub () { return host_llm_factory(mode); }));
+        return 'registered';
+    });
+}
+
+string sub llm_plain(string mode) {
+    return run(sub () { LlmProviderRegistry::registerFactory(host_llm_factory(mode)); return 'registered'; });
+}
+
+string sub llm_own() {
+    return run(sub () {
+        LlmProviderRegistry::registerFactory(SandboxManager::callDetached(sub () { return new TLlmFactory(); }));
+        return 'registered';
+    });
+}
+
+string sub llm_remove(string mode) {
+    return run(sub () { LlmProviderRegistry::deregisterFactory(mode); return 'removed'; });
+}
+
+string sub yaml_detached(string prefix) {
+    return run(sub () {
+        register_yaml_tag_handler(SandboxManager::callDetached(sub () { return host_yaml_handler(prefix); }));
+        return 'registered';
+    });
+}
+
+string sub yaml_plain(string prefix) {
+    return run(sub () { register_yaml_tag_handler(host_yaml_handler(prefix)); return 'registered'; });
+}
+
+string sub location_detached(string scheme) {
+    return run(sub () {
+        FileLocationHandler::registerHandler(scheme, SandboxManager::callDetached(sub () {
+            return host_location_handler();
+        }));
+        return 'registered';
+    });
+}
+
+string sub location_plain(string scheme) {
+    return run(sub () { FileLocationHandler::registerHandler(scheme, host_location_handler()); return 'registered'; });
+}
+
+string sub controller_logger(bool detached) {
+    return run(sub () {
+        Logger l = detached ? SandboxManager::callDetached(sub () { return host_logger(); }) : host_logger();
+        AsyncSocketIoController ctrl(l);
+        return AsyncIoController::getLogger() == l;
+    });
+}
+";
+    }
+
+    constructor() : QUnit::Test("ProcessWideRegistriesDetachedTest", "1.0") {
+        addTestCase("the LLM provider factory registry", \llmTest());
+        addTestCase("the YAML tag handler registry", \yamlTest());
+        addTestCase("the file location handler registry", \locationTest());
+        addTestCase("the logger of the process-wide async I/O controller", \controllerLoggerTest());
+        set_return_value(main());
+    }
+
+    private static SandboxManager manager(bool trusted) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(trusted);
+        return sm;
+    }
+
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_llm_factory", "host_yaml_handler", "host_location_handler", "host_logger")) {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    llmTest() {
+        string mode = new_name("q7745-llm-");
+        SandboxManager sm = manager(True);
+        Program p = tenant(sm);
+        assertEq("\"registered\"", p.callFunction("llm_detached", mode));
+        on_exit LlmProviderRegistry::deregisterFactory(mode);
+        # the registered factory runs without the sandbox's interrupts for its later users
+        sm.requestInterrupt();
+        assertEq("ran", cast<HostLlmFactory>(LlmProviderRegistry::getFactory(mode)).block());
+        sm.clearInterrupt();
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("llm_plain", new_name("q7745-llm-")));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("llm_own"));
+        # a removal stores nothing: allowed
+        assertEq("\"removed\"", p.callFunction("llm_remove", new_name("q7745-llm-")));
+        SandboxManager rsm = manager(False);
+        Program r = tenant(rsm);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", r.callFunction("llm_plain", new_name("q7745-llm-")));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", r.callFunction("llm_remove", mode));
+    }
+
+    yamlTest() {
+        string prefix = "!" + new_name("q") + ":";
+        SandboxManager sm = manager(True);
+        Program p = tenant(sm);
+        assertEq("\"registered\"", p.callFunction("yaml_detached", prefix));
+        on_exit unregister_yaml_tag_handler(prefix);
+        assertTrue(inlist(prefix, get_yaml_tag_handlers()));
+        assertEq("error: YAML-TAG-REGISTRATION-DENIED", p.callFunction("yaml_plain", "!" + new_name("q") + ":"));
+        SandboxManager rsm = manager(False);
+        Program r = tenant(rsm);
+        assertEq("error: YAML-TAG-REGISTRATION-DENIED", r.callFunction("yaml_plain", "!" + new_name("q") + ":"));
+    }
+
+    locationTest() {
+        string scheme = new_name("qx");
+        SandboxManager sm = manager(True);
+        Program p = tenant(sm);
+        assertEq("\"registered\"", p.callFunction("location_detached", scheme));
+        # the handler reads without the sandbox's interrupts for its later users
+        sm.requestInterrupt();
+        assertEq("text:loc", FileLocationHandler::getTextFileFromLocation(scheme + "://loc"));
+        sm.clearInterrupt();
+        assertEq("error: FILE-LOCATION-REGISTRATION-DENIED", p.callFunction("location_plain", new_name("qx")));
+        SandboxManager rsm = manager(False);
+        Program r = tenant(rsm);
+        assertEq("error: FILE-LOCATION-REGISTRATION-DENIED", r.callFunction("location_plain", new_name("qx")));
+    }
+
+    #! a logger that the controller wrapper sets on the process-wide controller as a side effect is left out for code
+    #! that a sandbox governs: one that records the sandbox, and also one created detached, whose private data of the
+    #! builtin logger classes the value check cannot see (qore#7745)
+    controllerLoggerTest() {
+        *LoggerInterfaceBase old_logger = Qore::AsyncIoController::getLogger();
+        on_exit Qore::AsyncIoController::setLogger(old_logger);
+        SandboxManager sm = manager(True);
+        Program p = tenant(sm);
+        assertEq("False", p.callFunction("controller_logger", True));
+        assertEq("False", p.callFunction("controller_logger", False));
+    }
+}

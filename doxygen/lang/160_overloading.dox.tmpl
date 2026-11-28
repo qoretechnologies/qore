@@ -39,9 +39,10 @@ string sub example(string str) {
     <tt>f(auto x)</tt>, a call with an argument of type \c Obj calls <tt>f(Obj x)</tt>.  A variant selected at parse
     time can still not
     match at run time only because of the state of a value, which declared types do not describe: an argument that has
-    no value (a member or variable of the type that was not assigned); then the variant is resolved again at run time,
-    as for a call resolved at run time, with the arguments as given.  A deleted object keeps its class for the
-    selection of a variant (see @ref overloading_deleted_objects).
+    no value (a member or variable of the type that was not assigned), or a list or hash freed under a weak reference,
+    which is no value for a type (see @ref type_deleted_values); then the variant is resolved again at run time, as
+    for a call resolved at run time, with the arguments as given.  A deleted object keeps its class for the selection
+    of a variant (see @ref overloading_deleted_objects).
 
     A call through a @ref call_reference "call reference" is always resolved at run time: a reference names a function or method, not one of its variants, so the variant of an overloaded function or
     method is selected each time the reference is called, with the arguments of that call.
@@ -69,9 +70,11 @@ string sub example(string str) {
     <tt>f(Obj x)</tt> also when \c o is a deleted object, and with <tt>f(Obj x)</tt> and <tt>f(int x)</tt> it calls
     <tt>f(Obj x)</tt> instead of raising \c RUNTIME-OVERLOAD-ERROR.  A deleted object is passed to a parameter of a
     class type as it is: calling one of its methods there raises \c OBJECT-ALREADY-DELETED, and reading one of its
-    members gives no value.  A parameter of type @ref object_type "object" does not accept a deleted object, which
-    raises \c RUNTIME-TYPE-ERROR when the variant is called.  The @ref instanceof "instanceof operator" does not
-    match a deleted object.
+    members gives no value.  Any other parameter type matches a deleted object, and a list or hash freed under a
+    @ref weak_assignment_operator "weak reference", as @ref nothing (see @ref type_deleted_values): a parameter of type
+    @ref object_type "object" does not accept a deleted object, and one of type <tt>*object</tt> or <tt>*int</tt>
+    takes it as @ref nothing, and one of type @ref softlist_type "softlist<int>" as an empty list, for a variant
+    selected at run time as for a closure.  The @ref instanceof "instanceof operator" does not match a deleted object.
 
     @section overloading_named_arguments Named Arguments And Overloading
     Named-argument calls are resolved by applying the argument names to each accessible candidate variant's own

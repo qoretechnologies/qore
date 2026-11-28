@@ -9133,6 +9133,7 @@ static void finalizeDeserializedDebugIR(QoreIRFunction& ir, QoreProgram* pgm) {
         ir.reference_slot_locals.clear();
         ir.real_reference_locals.clear();
         ir.real_reference_ir_only_locals.clear();
+        ir.remove_slot_locals.clear();
         ir.ast_visible_body_locals = ir.all_body_locals;
     }
 
@@ -15487,23 +15488,48 @@ void qore_aot_callref_next_generation(QoreAOTCallRefRegistry& reg) noexcept {
     }
 }
 
-//! returns true if the entry is well formed: a function, an entry and parameter and return kinds that exist
+//! returns true if the entry is well formed: a function, an entry and parameter and return kinds that exist, and
+//! captured values (of a closure) of native kinds only
 bool qore_aot_callref_entry_valid(const QoreAOTCallRefEntry& e) {
-    if (!e.fn || !e.cref_fn || e.nparams > QORE_AOT_CALLREF_MAX_PARAMS) {
+    const unsigned nslots = static_cast<unsigned>(e.nparams) + e.ncaptures;
+    if (!e.fn || !e.cref_fn || nslots > QORE_AOT_CALLREF_MAX_PARAMS || e.ncaptures > QORE_AOT_CALLREF_MAX_CAPTURES
+            || (e.ncaptures && !e.capture_names)) {
         return false;
     }
-    for (unsigned i = 0; i < e.nparams; ++i) {
-        if (e.kinds[i] > static_cast<uint8_t>(BatchCalleeParamKind::NativeBool)) {
+    for (unsigned i = 0; i < e.ncaptures; ++i) {
+        if (!e.capture_names[i]) {
+            return false;
+        }
+    }
+    for (unsigned i = 0; i < nslots; ++i) {
+        if (e.kinds[i] > static_cast<uint8_t>(BatchCalleeParamKind::NativeBool)
+                || (i >= e.nparams && e.kinds[i] == static_cast<uint8_t>(BatchCalleeParamKind::Boxed))) {
             return false;
         }
     }
     // the kinds are given twice: in the signature code too
-    return e.sig_code == qore_aot_callref_sig_code(e.retKind(), e.kinds, e.nparams)
-        && (e.nparams == QORE_AOT_CALLREF_MAX_PARAMS || !(e.sig_code >> (2 + 2 * e.nparams)));
+    return e.sig_code == qore_aot_callref_sig_code(e.retKind(), e.kinds, nslots)
+        && (nslots == QORE_AOT_CALLREF_MAX_PARAMS || !(e.sig_code >> (2 + 2 * nslots)));
 }
 }
 
-extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const QoreAOTCallRefEntry* entries,
+// the layout of the records that qcc generates (emitAOTCallRefEntries(): {ptr, ptr, i32, i8, [15 x i8], i8, ptr}) and
+// that qore_aot_register_callref_entries_v2() reads; a change needs registration functions of a new version
+static_assert(sizeof(QoreAOTCallRefEntry) == 48 && offsetof(QoreAOTCallRefEntry, sig_code) == 16
+    && offsetof(QoreAOTCallRefEntry, nparams) == 20 && offsetof(QoreAOTCallRefEntry, kinds) == 21
+    && offsetof(QoreAOTCallRefEntry, ncaptures) == 36 && offsetof(QoreAOTCallRefEntry, capture_names) == 40
+    && QORE_AOT_CALLREF_MAX_PARAMS == 15, "the layout of the call-reference entries of registration version 2");
+
+extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const void*, int32_t) {
+    // the 40-byte records of an image of qcc of qore#5578 A1b, which Qore refuses once the image's constructor
+    // functions have run: never read with the layout of QoreAOTCallRefEntry, and nothing is registered
+}
+
+extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v1(const void*, int32_t) {
+    // qore_aot_register_callref_entries_v1() registered nothing
+}
+
+extern "C" DLLEXPORT void qore_aot_register_callref_entries_v2(const QoreAOTCallRefEntry* entries,
         int32_t num_entries) {
     if (!entries || num_entries <= 0) {
         return;
@@ -15530,12 +15556,21 @@ extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const QoreAOTCall
     }
 }
 
-extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v1(const QoreAOTCallRefEntry* entries,
+extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v2(const QoreAOTCallRefEntry* entries,
         int32_t num_entries) {
     if (!entries || num_entries <= 0) {
         return;
     }
     // called by a destructor function of the image: nothing may escape
+    //
+    // Only the rows of the registry are removed: a variant that has published one of these entries
+    // (UserVariantBase::aot_callref_entry, which is never cleared) keeps pointing into the image's table, and the
+    // call-reference helpers read it (QoreAOTCallRefEntry::fn and cref_fn) as they read the variant's native entry
+    // (cached_aot_fn) of the same image.  This relies on the invariant that an AOT image is never unmapped while
+    // code can run: Qore's binary module loader never dlcloses a loaded module, even on reinjection or shutdown
+    // (see getAOTMetadataStorage() and ~QoreBuiltinModule()), and an executable's own image lives as long as the
+    // process, so the destructor functions run only at process exit.  A loader that unmaps images must clear the
+    // published entries of the variants of the image first.
     try {
         QoreAOTCallRefRegistry& reg = QoreAOTCallRefRegistry::get();
         QoreAutoRWWriteLocker al(reg.lock);

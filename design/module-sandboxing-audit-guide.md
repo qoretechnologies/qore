@@ -410,21 +410,69 @@ the registry holds runs or is used later for every caller, with that caller's da
 requests).  A functional-domain tag on the registration method is not enough: it stops only a Program that has the
 matching `PO_NO_*` option, and a sandboxed Program need not have it.
 
-The rule (issue #6743): such a registry refuses registration, replacement and removal by code that is sandboxed or
-acts for sandboxed code, with `SANDBOX-REGISTRATION-ERROR`:
+The rule (issue #6743, qore#7745): such a registry refuses registration, replacement and removal by code that is
+restricted or acts for restricted code, with `SANDBOX-REGISTRATION-ERROR`, and refuses code that a trusted (governed)
+sandbox governs values that would carry that sandbox to every later user:
 
-- Qore code calls `SandboxManager::checkProcessWideRegistration(<what>)` first in each method that changes the
-  registry; where the registration is only a side effect of an operation that the caller may perform (a server
-  setting its logger on the process-wide controller), it leaves the registration out when
-  `SandboxManager::isProcessWideRegistrationAllowed()` returns `False`, instead of refusing the operation;
-- C++ code calls `qore_check_process_wide_registration(<what>, xsink)` (`QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION`).
+- Qore code calls `SandboxManager::checkProcessWideRegistrationOf(<what>, <value>)` first in each method that changes
+  the registry, with the value that it registers (a list or hash for several; no value for a removal or a setting that
+  stores no code or object); where the registration is only a side effect of an operation that the caller may perform
+  (a server setting its logger on the process-wide controller), it leaves the registration out when
+  `SandboxManager::isProcessWideRegistrationAllowedFor(<value>)` returns `False`, instead of refusing the operation;
+- C++ code calls `qore_check_process_wide_registration_of(<what>, <values>, <count>, xsink)`
+  (`QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF`).
 
-Both decide with `qore_caller_is_sandboxed()`: the code of a sandboxed Program or of a Program that sandboxed code
-created, code that such a Program calls, and code that a sandbox governs, also through a policy barrier or a
-system-policy capability; fails closed.  Unlike the rules that restrict what code may do, which use the restricted
-classification (`qore_caller_is_restricted()`: only a sandbox that refuses uncontrolled APIs counts, qore#7737), a
-registration is refused also to code that a trusted (governed) sandbox governs, as what it registers carries that
-sandbox (its interrupts and limits) to every later user.  The initialization of library code is not refused, so registrations made in
+Restricted code (`qore_caller_is_restricted()`, fails closed) is refused whatever it registers, and so is code that a
+sandbox with an isolation domain governs (the admission rule of `callDetached()`), also for a setting with no value.  Code that a trusted
+(governed) sandbox governs is refused a value (also in lists and hashes and in the members of objects at every access
+level, walked with a visited set and bounds that fail closed) that records
+the provenance of a sandbox or the restrictions of the code that created it, or that runs the code of a sandboxed
+Program (an object of one of its classes, its closure, function or method, or a `Reflection::Class` that describes one
+of its classes, through `qore_register_sandbox_class_descriptor()`): a manager reaches the later users of such a value
+through its provenance, which can be left out, or through the Program of its code, which cannot.  Such code creates
+the objects and callbacks of library code that it registers in `SandboxManager::callDetached()`
+(`qore_sandbox_call_detached()`): the code still runs governed (interrupts, limits, accounting), but the objects and
+call references created while it runs do not record the managers that governed the caller when it was entered
+(`QoreSandboxDetachHelper`, applied in `qore_capture_sandbox_provenance()` only for a creation that found a manager);
+restricted provenance is never left out, and `callDetached()` is refused under a manager with an isolation domain.
+The check runs when the value is registered: a later change through a reference that the caller kept (adding a filter
+of its own to the appender of a registered logger, for example) is not checked, so a registry copies, freezes or owns
+what it registers (qore#7882).  The owner of an object created there at tenant isolation (qore#6842) is the context
+that the creation would have recorded without the call: `qore_object_private::setCreatorOwnership()` is the one place where the owner and the
+provenance differ, also for an object that takes the owner of the object in whose method it is created.
+
+The value check walks the value: the elements of lists and hashes, the members of objects at every access level
+(`qore_object_private::getMemberValuesForCheck()`), the values that closures captured
+(`QoreClosureBase::getCapturedValuesForCheck()`), the callbacks of capabilities, the objects of every kind of method
+reference (`RunTimeObjectMethodReferenceNode`, `RunTimeResolvedMethodReferenceNode`, `MethodCallReferenceNode`), the
+value of a pseudo-method reference (`RunTimePseudoMethodReferenceNode`) and the private data of builtin classes.  It cannot see into private data, so the private data of a builtin class is
+judged by the rule that the class declares, and refused without one (fails closed, also for a class added later):
+
+- a builtin class whose private data holds no Qore value, object or code (only data such as strings, numbers, C++
+  state) declares it with the qpp class flag `noQoreValues` (`qore_class_set_private_data_value_free()`); declare it
+  only after reading the private data: a class that wraps another object (a stream over a stream, a `File` or a
+  `Socket`) holds one
+- a builtin class whose private data holds Qore values may register a visitor with the qpp class property
+  `values_visitor=<function>` (`qore_class_set_private_data_visitor()`): it gives the values under the class's own
+  lock, and nullptr if they cannot be read safely now, and each value is checked
+- the private data of any other class makes its object refused to code that a sandbox governs;
+  `examples/test/runner/test_private_data_rules.py` lists those classes
+
+The reflection classes Type, Class and PseudoClass are value-free: their private data holds a type or a class and its
+Program.  A Class object is judged by the class that it describes (the class descriptor); a Type object can name a
+class of a sandboxed Program without that check, but runs no code of the class by itself.
+
+The publication of a process-shared lazy value applies the same walk when code that a sandbox governs created the
+value, detached or not, and when the host created it with a builder whose provenance records a sandbox (a closure
+that governed code created) or whose code is the code of a sandboxed Program (also one created in `callDetached()`),
+as such a builder runs governed whoever creates the value (qore#7838); a value that the host created with its own
+builder is checked as before (the value, its lists and hashes and their objects and call references), so that the
+host's values that hold a logger or a client keep publishing.
+
+The no-value forms `SandboxManager::checkProcessWideRegistration()`, `isProcessWideRegistrationAllowed()` and
+`qore_check_process_wide_registration()` decide with `qore_caller_is_sandboxed()` (any manager, also a trusted one,
+also through a policy barrier or a system-policy capability; fails closed): a registry that cannot name the values that
+it stores stays refused to code that any sandbox governs.  The initialization of library code is not refused, so registrations made in
 a module's `init` closure or static initializers work whatever code loads the module first.  A registry that is an
 object the caller can also create for itself (`YamlTagHandlerRegistry`) refuses only on the process-wide instance,
 which it creates in its module's initialization, so that it carries no caller's sandbox.
@@ -433,8 +481,20 @@ A registry that tenants are meant to use may instead keep the entries of each is
 caller's own, once isolation domains exist (qore#6536); until then it refuses.  A module that raises its own
 exception for this rule (`DataProvider`: `DATA-PROVIDER-CALLBACK-ERROR`, `DATA-PROVIDER-LISTENER-ERROR`) keeps it,
 as do the registries, lookups, resolvers, serializers, codecs, schemas and type caches of the standard modules,
-which use `DataProvider::checkSharedRegistration()` / `mayRegisterShared()` or a check of their own (qore#6747; see
-`examples/test/runner/test_shared_registry_checks.py`).
+which raise `DATA-PROVIDER-REGISTRATION-DENIED` (qore#6747; see `examples/test/runner/test_shared_registry_checks.py`).
+Those that name their values use the value-aware `DataProvider::checkSharedRegistrationOf()` (qore#7838): the
+datasource serializer, deserializer and credential resolver and the table resolver of `SqlUtil`, the lookups of
+`DbDataProviderBase`, `RestSchemaActionCodecs::registerCodec()`, `Hl7v2SchemaRegistry::registerSchema()`, and the
+schemes and pending schemes of `ConnectionSchemeCache`, which run a registration of trusted governed code again in
+`SandboxManager::callDetached()` (a module-private thread flag ends the re-run), as the rollback closure and the
+module-init wrapper that the registry creates for it would otherwise record the sandbox; removals pass no value.
+The initialization of a pending scheme that the lookup of such a caller runs (`ConnectionSchemeCache::runPendingInit()`)
+runs detached in the same way, and what it registers is checked as that caller's registration; for restricted code
+and under an isolation domain, which cannot detach, it runs as the deferred initialization of trusted code.
+The caches that a module fills on the caller's thread keep `checkSharedRegistration()` / `mayRegisterShared()` (any
+manager), with a comment at each, and so cache nothing for code that any sandbox governs (its value is returned to it
+uncached): the `SqlUtil` table cache, the schema files that `Hl7v2SchemaRegistry::loadFile()` caches and the schemes
+that a caller's loader gives `ConnectionSchemeCache::getSchemeImpl()`.
 
 #### Process-wide state built on first use
 

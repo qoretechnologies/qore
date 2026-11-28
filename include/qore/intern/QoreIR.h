@@ -1414,6 +1414,13 @@ enum class QoreIRValueOwnership : uint8_t {
 //! Parse- and IR-derived facts attached to an SSA value.
 struct QoreIRValueFacts {
     const QoreTypeInfo* type_info = nullptr;
+    //! a type that the value is known to have exactly, as the value of an lvalue of this declared type (qore#7856)
+    /** Set for the value of a member of self whose declared type is one that an assignment leaves such a value
+        unchanged with (see qore_ir_store_type_is_exact()): a store to a local of the identical type needs no
+        conversion.  Unlike \c type_info, which the other optimizations read, it is read only by that store; it is not
+        propagated through a phi.
+    */
+    const QoreTypeInfo* exact_lvalue_type = nullptr;
     QoreIRAssignedState assigned_state = QoreIRAssignedState::Unknown;
     QoreIRValueRepresentation representation = QoreIRValueRepresentation::Unknown;
     QoreIRListDensity list_density = QoreIRListDensity::Unknown;
@@ -5429,6 +5436,16 @@ public:
     */
     std::unordered_set<const void*> real_reference_ir_only_locals;
 
+    //! Body locals that would be IR-only but for a remove of the local itself, which keep their value in IR storage
+    /** The remove of a body local itself (\c remove x) is an lvalue path operation, which the engines make on the
+        local's IR storage: they move the value out of the storage and leave it without a value, as the AST interpreter
+        moves it out of the variable (qore_ir_remove_storage_value(), qore#7791).  These locals are not in
+        ir_only_locals, so that the IR optimizations keyed on that set, which take an IR-only local to be read and
+        written only by the instructions of locals (LoadLocal, StoreLocal), leave them alone; the engines store them as
+        IR-only locals (see hasIRStorage()).  Such a local of no type is in real_reference_ir_only_locals too.
+    */
+    std::unordered_set<const void*> remove_slot_locals;
+
     //! Returns true if the object a local holds has a real reference from its IR storage (see real_reference_locals
     //! and real_reference_ir_only_locals)
     bool hasRealReferenceStorage(const void* key) const {
@@ -5437,7 +5454,8 @@ public:
 
     //! Returns true if a local keeps its value in IR storage only and has none on the runtime stack
     bool hasIRStorage(const void* key) const {
-        return ir_only_locals.count(key) || reference_slot_locals.count(key) || real_reference_locals.count(key);
+        return ir_only_locals.count(key) || reference_slot_locals.count(key) || real_reference_locals.count(key)
+            || remove_slot_locals.count(key);
     }
 
     // Locals referenced by AST expression subtrees retained in otherwise
@@ -5626,7 +5644,7 @@ public:
     //! instantiating/uninstantiating body locals on the thread-local stack.
     bool areAllBodyLocalsIROnly() const {
         return !all_body_locals.empty() && (!ir_only_locals.empty() || !reference_slot_locals.empty()
-                || !real_reference_locals.empty())
+                || !real_reference_locals.empty() || !remove_slot_locals.empty())
             && std::all_of(all_body_locals.begin(), all_body_locals.end(),
                 [this](const LocalVar* lv) {
                     return hasIRStorage(reinterpret_cast<const void*>(lv));

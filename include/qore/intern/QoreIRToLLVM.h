@@ -300,13 +300,16 @@ public:
             const FunctionEntry* fe = nullptr,
             const std::vector<BatchCalleeParamKind>* param_kinds = nullptr,
             const std::vector<uint8_t>* param_rejects_nothing = nullptr,
-            BatchCalleeReturnKind return_kind = BatchCalleeReturnKind::Boxed) {
+            BatchCalleeReturnKind return_kind = BatchCalleeReturnKind::Boxed,
+            const std::vector<uint8_t>* param_dead_value_checks = nullptr) {
         aot_self_recursive_fast_entry = name;
         aot_self_recursive_fe = fe;
         aot_self_recursive_param_kinds = param_kinds ? *param_kinds
             : std::vector<BatchCalleeParamKind>();
         aot_self_recursive_param_rejects_nothing = param_rejects_nothing
             ? *param_rejects_nothing : std::vector<uint8_t>();
+        aot_self_recursive_param_dead_value_checks = param_dead_value_checks
+            ? *param_dead_value_checks : std::vector<uint8_t>();
         aot_self_recursive_return_kind = return_kind;
     }
 
@@ -498,6 +501,9 @@ private:
     const FunctionEntry* aot_self_recursive_fe = nullptr;
     std::vector<BatchCalleeParamKind> aot_self_recursive_param_kinds;
     std::vector<uint8_t> aot_self_recursive_param_rejects_nothing;
+    //! The values that the parameters of the self-recursive fast entry take as no value (empty: unknown, every
+    //! argument that can be one is checked; BatchCalleeInfo::param_dead_value_checks)
+    std::vector<uint8_t> aot_self_recursive_param_dead_value_checks;
     BatchCalleeReturnKind aot_self_recursive_return_kind = BatchCalleeReturnKind::Boxed;
 
     // IR builder
@@ -1856,6 +1862,15 @@ private:
         qore_ir_fast_entry_args_need_no_binding(); the check of a date argument for a date<absolute> or date<relative>
         parameter that the fast entry does not check (#5730)
     */
+    //! Returns @a can_use_fast_entry ANDed with the live-value checks of the arguments of a call that need one
+    //! (fastEntryArgumentNeedsLiveGuard(): a deleted object or a freed list or hash is no value for the parameter,
+    //! qore#7760), so that a JIT call keeps its direct call of the fast entry for live values
+    llvm::Value* emitFastEntryLiveGuards(llvm::Module& module, llvm::Value* can_use_fast_entry,
+            const BatchCalleeInfo& info, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args);
+    //! true if no argument of a call needs the NOTHING check of fastEntryArgumentNeedsNothingGuard() and one needs
+    //! the live-value check of fastEntryArgumentNeedsLiveGuard(), which emitFastEntryLiveGuards() emits
+    bool fastEntryArgsNeedOnlyLiveGuards(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids) const;
     llvm::Value* emitFastEntryDateKindGuards(llvm::Module& module, llvm::Value* can_use_fast_entry,
             const std::vector<uint8_t>& date_kind_guards, const std::vector<llvm::Value*>& raw_args,
             const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args);
@@ -1946,6 +1961,14 @@ private:
             const AbstractQoreFunctionVariant* variant, llvm::Module& module,
             BatchCalleeReturnKind& return_kind);
 
+    //! Emits the call of qore_rt_restriction_epoch() in place of SandboxManager::getRestrictionEpoch() (qore#7856)
+    llvm::Value* emitRestrictionEpoch(llvm::Module& module);
+
+    //! Loads the member of self of a LoadSelfMember site through the site's cache (qore#7856)
+    /** @param for_call true for a value used only as the base of a method call (qore_rt_load_self_member_for_call())
+    */
+    llvm::Value* emitLoadSelfMember(llvm::Value* member_name, bool for_call, llvm::Module& module);
+
     // Load an imported exact explicit-object getter in its declared scalar representation.
     llvm::Value* emitAOTObjectGetter(const BatchCalleeInfo& info,
             const AbstractQoreFunctionVariant* variant, int32_t slot,
@@ -1972,6 +1995,21 @@ private:
     */
     bool fastEntryArgumentNeedsNothingGuard(const BatchCalleeInfo& callee_info, unsigned index,
             uint32_t value_id) const;
+    //! true if the argument of a fast entry is checked before the call for a value that is no value for the
+    //! parameter's type: a list or hash freed under a weak reference, or a deleted object (qore#7760)
+    /** The type of the argument, which the parameter accepts unchecked, does not describe that state.  A list or hash
+        is checked only if it can be read through a weak reference (a value that the function makes, the result of a
+        call, whose return type is checked, and the read of a local that is never assigned with := or from the
+        elements of a container are not); an object, which any reference can see deleted, is checked unless it is a
+        new object; either only if the parameter's type takes it as no value (BatchCalleeInfo::param_dead_value_checks;
+        always if that is not known), so the other calls pay nothing; buildAotFastEntryArgs() boxes such an argument
+        and emitAotBatchFastEntryOrFallback() checks it, and the generic call of a failed check raises the parameter's
+        error or converts the value
+    */
+    bool fastEntryArgumentNeedsLiveGuard(const BatchCalleeInfo& callee_info, unsigned index, uint32_t value_id) const;
+    //! true if an argument of a call, given as IR operands, needs the check of fastEntryArgumentNeedsLiveGuard()
+    bool fastEntryOperandsNeedLiveGuard(const BatchCalleeInfo& info, const std::vector<QoreIRValue>& operands,
+            int arg_start, int nargs) const;
     BatchCalleeParamKind getFastEntryArgKind(const void* key) const;
     llvm::Value* getFastEntryCallArgument(const BatchCalleeInfo& info,
             unsigned index, const std::vector<llvm::Value*>& raw_args,
@@ -3329,22 +3367,6 @@ private:
     */
     DLLLOCAL llvm::Value* emitBoxedCallRefEntryCall(llvm::Value* ref_boxed, llvm::Value* args_array, int nargs,
             llvm::Value* arg_cleanups, llvm::Module& module, llvm::Function* llvm_func, bool cleanups_given = false);
-
-    //! Emits the test of a call site's last value that was not a function reference (qore#5578)
-    /** A call site keeps the last value with which a call-reference helper returned QORE_RT_CALL_REF_NOT_FUNCREF (a
-        closure, for example) in a slot of the function's entry block, which holds NOTHING when the function is
-        entered: a call with that value goes to \a generic_bb, the generic call path, without the helper, which costs a
-        closure called through the site one load and one compare.  The generic call path is always correct, so a value
-        that the slot keeps after it was released, and whose address a reference to a function took, only takes it
-        too.  Leaves the builder in the block of the helper's call.
-
-        @return the slot, which emitCallRefSiteNote() writes
-    */
-    DLLLOCAL llvm::AllocaInst* emitCallRefSiteSkip(llvm::Value* ref_boxed, llvm::Function* llvm_func,
-            llvm::BasicBlock* generic_bb);
-    //! Returns a block that keeps the value in the slot of emitCallRefSiteSkip() and goes to \a generic_bb
-    DLLLOCAL llvm::BasicBlock* emitCallRefSiteNote(llvm::AllocaInst* not_funcref, llvm::Value* ref_boxed,
-            llvm::Function* llvm_func, llvm::BasicBlock* generic_bb);
 
     //! Returns the entry-block slot of the result of a call through a call-reference entry
     DLLLOCAL llvm::AllocaInst* getCallRefEntryResultSlot(llvm::Function* llvm_func);

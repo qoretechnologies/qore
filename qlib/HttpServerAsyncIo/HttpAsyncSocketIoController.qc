@@ -390,11 +390,13 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller in the thread of the drain, or @ref nothing to remove it; an
         exception that it raises is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetDrainSnapshotHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the drain snapshot hook of HTTP servers");
+        SandboxManager::checkProcessWideRegistrationOf("set the drain snapshot hook of HTTP servers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the drain snapshot hook of HTTP servers from a context with "
@@ -411,12 +413,14 @@ public class HttpAsyncSocketIoController {
         completion, when the connection has been removed, or @ref nothing to remove it; an exception that it raises
         is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetLingeringCloseHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
             [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the lingering close hook of HTTP connections");
+        SandboxManager::checkProcessWideRegistrationOf("set the lingering close hook of HTTP connections", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the lingering close hook of HTTP connections from a context with "
@@ -432,11 +436,13 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller in the thread of the destructor, or @ref nothing to remove
         it; an exception that it raises is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetDestructorHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the destructor hook of HTTP I/O controllers");
+        SandboxManager::checkProcessWideRegistrationOf("set the destructor hook of HTTP I/O controllers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the destructor hook of HTTP I/O controllers from a context with "
@@ -455,11 +461,13 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller and the unique hash of the connection in the thread of the
         completion, or @ref nothing to remove it; an exception that it raises is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetAcceptHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the accept hook of HTTP servers");
+        SandboxManager::checkProcessWideRegistrationOf("set the accept hook of HTTP servers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the accept hook of HTTP servers from a context with restricted "
@@ -2918,6 +2926,26 @@ public class HttpAsyncSocketIoController {
         };
     }
 
+    #! Returns the numbers of the stream registrations of the HTTP/3 listeners' poll operations (for diagnostics)
+    /** @return a list of hashes, one for each HTTP/3 listener with a poll operation, as given by
+        @ref Qore::Http3ServerPollOperation::getStreamRegistrationInfo() "Http3ServerPollOperation::getStreamRegistrationInfo()",
+        which are bounded by the streams in use (qore#7802)
+
+        @since HttpServerAsyncIo 1.0
+    */
+    list<hash<auto>> getQuicStreamRegistrationInfo() {
+        list<Http3ServerPollOperation> ops = ();
+        {
+            AutoReadLock al(m);
+            foreach hash<auto> i in (listeners.pairIterator()) {
+                if (i.value.h3op) {
+                    push ops, i.value.h3op;
+                }
+            }
+        }
+        return map $1.getStreamRegistrationInfo(), ops;
+    }
+
     #! Returns the total number of operations in all I/O controller caches (useful for testing cleanup)
     /** This method returns the sum of cache sizes across all I/O threads. A non-zero value
         after connections are closed indicates a cache leak (poll operations not properly cancelled).
@@ -3743,7 +3771,15 @@ public class HttpAsyncSocketIoController {
                 listener.registerQuicConnectStreamQueue(session_id, stream_id,
                     stream_data_queue);
             }
-            # Register the Queue with the H3 poll operation for dispatch tracking
+            # test hook: widens the window between the read of the request and the registration of its Queue, in
+            # which the client can close the stream's session (qore#7836); compiled out without --enable-debug
+            @debug {
+                if (*string delay_ms = getenv("QORE_H3_CONNECT_QUEUE_DELAY_MS")) {
+                    usleep(delay_ms.toInt() * 1000);
+                }
+            }
+            # Register the Queue with the H3 poll operation for dispatch tracking; a Queue of a stream whose session
+            # has closed meanwhile is not registered, and gets the end of the stream (qore#7836)
             h3op.registerStreamQueue(session_id, stream_id, stream_data_queue, !stream_uses_frame_state);
         }
 
@@ -4103,6 +4139,15 @@ public class HttpAsyncSocketIoController {
                     log(LoggerLevel::DEBUG, "HTTP/3 session=%d stream=%d on %y: the handler submitted the response",
                         session_id, stream_id, uh);
                     wakeSocketIfPresent(cinfo.sock, uh, "HTTP/3 response submitted by the handler");
+                    return;
+                }
+                # the stream closed before the response, as when the client reset it at the deadline of its request
+                # while the handler still ran: the client takes no response on it, and has nothing to be told
+                # (qoretechnologies/qore#7803; a response with a body in memory is then not sent without an error, as
+                # with HTTP/2)
+                if (ex.err == "QUIC-STREAM-CLOSED") {
+                    log(LoggerLevel::DEBUG, "HTTP/3 session=%d stream=%d on %y: the response is not sent: %s",
+                        session_id, stream_id, uh, ex.desc);
                     return;
                 }
                 log(LoggerLevel::ERROR,

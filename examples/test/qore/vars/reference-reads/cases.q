@@ -271,7 +271,9 @@ sub weak_cases() {
         RefReadHolder wo := o;
         out("weak-object-same", read_auto(\wo) == o);
         delete o;
-        out("weak-object-deleted-is-object", read_auto(\wo) instanceof object);
+        # the deleted object is read as it is (instanceof does not match a deleted object, which is no value for the
+        # object type: qore#7760)
+        out("weak-object-deleted-is-object", type(read_auto(\wo)) == Type::Object);
     }
 }
 

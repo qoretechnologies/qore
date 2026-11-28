@@ -102,6 +102,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par A Deleted Object or a Freed Weak Container Is No Value for a Type
+    A deleted object or a list or hash freed under a weak reference is @ref nothing for a type that accepts it (ex:
+    \c *int no longer holds a deleted object) and a type error otherwise (ex: \c object, \c list for a freed list),
+    also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof (see @ref type_deleted_values;
+    <a href="https://github.com/qoretechnologies/qore/issues/7760">issue 7760</a>).
+
     @par Data Provider Labels Are in Sentence Case
     @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders a display name
     in sentence case in English and without a locale (ex: \c "max_tokens_per_request" -> \c "Max tokens per request"),
@@ -1571,6 +1577,11 @@
     relatives; see @ref interruptible_io_sandbox_shared_objects;
     <a href="https://github.com/qoretechnologies/qore/issues/7669">issue 7669</a>).
 
+    @par Calls Confined to a Directory
+    @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
+    file-system access of a call to a directory by real path, pinned against concurrent path changes, in addition to
+    the sandboxes in force (<a href="https://github.com/qoretechnologies/qore/issues/7821">issue 7821</a>).
+
     @par Process-Wide Values Built on First Use as Trusted Code
     @ref Qore::Thread::LazySharedValue "LazySharedValue" and @ref Qore::Thread::LazySharedMap "LazySharedMap" build
     process-wide state once, as trusted code, for whichever caller needs it first, so that it is marked as shared and
@@ -1589,7 +1600,9 @@
     @ref Qore::SandboxManager::isRestricted() "isRestricted()" does for the calling code (see
     @ref sandbox_restricts).
     @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "SandboxManager::isCodeFromRestrictedProgram()" does
-    the same for the %Program of a call reference or a closure
+    the same for the %Program of a call reference or a closure; with
+    @ref Qore::SandboxManager::getRestrictionEpoch() "SandboxManager::getRestrictionEpoch()" library code keeps an
+    answer that code is trusted until a change of state could restrict it
     (<a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>).
 
     @par Trusted (Governed) and Restricting Sandbox Managers
@@ -1597,6 +1610,12 @@
     capabilities, deferral) apply only to code that a restricting sandbox governs, also code acting for it, which cannot
     send @ref Qore::Program::issueModuleCmd() "module commands" to another Program; trusting sandboxes keep interrupts,
     limits and I/O policies (@ref sandbox_manager_classes; <a href="https://github.com/qoretechnologies/qore/issues/7737">issue 7737</a>).
+
+    @par Process-Wide Registrations by Trusted (Governed) Code
+    Code that a trusted (governed) sandbox governs registers process-wide values that it creates in
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" in the registries of the library and of
+    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()"),
+    and loads modules as library code (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>).
 
     @par Configurable Exception Report Limit
     @ref exception_report_limit "QORE_EXCEPTION_REPORT_LIMIT" controls how many chained exceptions appear in an
@@ -2453,6 +2472,8 @@
     - @ref filedataproviderintro "FileDataProvider" module
       - the get request takes the \c encoding_errors field for text (see @ref encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
+      - the \c lock of a root directory holds against symbolic links (see @ref filedataprovider_root_lock)
+        (<a href="https://github.com/qoretechnologies/qore/issues/7821">issue 7821</a>)
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
@@ -3222,6 +3243,10 @@
       hash with too many keys in one bucket switches to a keyed hash function with a secret key of the process (see
       @ref hash_key_hardening;
       <a href="https://github.com/qoretechnologies/qore/issues/7557">issue 7557</a>)
+    - keys chosen to share their internal hash value can no longer make the lookups of the internal hash tables of
+      %Qore and of the \c json and \c dataframe modules slow when the data that they process chooses the keys: these
+      tables use the keyed hash function of the process from the start (see @ref keyed_internal_tables;
+      <a href="https://github.com/qoretechnologies/qore/issues/7750">issue 7750</a>)
     - an operand of an operator keeps the value of the variable that it read when a later operand changes the
       variable in place, as in <tt>a == (a += x)</tt>, in the AST interpreter as in the other execution modes
       (<a href="https://github.com/qoretechnologies/qore/issues/7722">issue 7722</a>)
@@ -3232,6 +3257,9 @@
       as a class created from Java by the \c jni module) gets the ancestors that the parent class gets afterwards,
       so that its objects are instances of them and keep their private data
       (<a href="https://github.com/qoretechnologies/qore/issues/7614">issue 7614</a>)
+    - an import of a class with @ref Qore::Program::importClass() "Program::importClass()" that fails to allocate
+      memory no longer leaks the parts of the copy made, and leaves the source class unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>)
     - @ref Qore::Serializable "Serializable" did not apply the member access of the classes declared by trusted code to
       sandboxed code, which could read and set their non-public state through serialization (see
       @ref sandbox_serialization; <a href="https://github.com/qoretechnologies/qore/issues/7146">issue 7146</a>)
@@ -3241,6 +3269,10 @@
     - the request handlers, Connect, JSON-RPC and YAML-RPC method handlers and WebSocket, socket and SSE connection
       setups of restricted code get the request without its credentials and without the objects of the server, such
       as its logger (@ref httpserverutil_request_credentials;
+      <a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>)
+    - the code of a restricted %Program that a trusted HTTP request handler calls with the request (its authenticator,
+      MCP readers, prompts and tools, GraphQL resolvers, ONE Record authorizers, DPQL and REPL WebSocket authentication
+      callbacks and WebUtil templates) gets it without its credentials (@ref httpserverutil_request_credentials;
       <a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>)
     - the @ref push "push" and @ref unshift "unshift" operators whose operand is the lvalue's own list (\c push l, l)
       add the value that the list had, as \c += does; they added the changed list to itself, and \c unshift failed an
@@ -3537,6 +3569,10 @@
       file system, also with a lent provider, as do providers created with a path and the file options of locations;
       see @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()"
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
+    - security fix: a file data provider locked to a root directory (as of a file connection) holds against symbolic
+      links and concurrent path changes, with the new
+      @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()"; see
+      @ref filedataprovider_root_lock (<a href="https://github.com/qoretechnologies/qore/issues/7821">issue 7821</a>)
     - \c qcc refuses a user module for the warnings that the module loader refuses it for, with the loader's
       diagnostics, so that a module that \c qcc compiles also loads from source (see @ref qcc_module_warnings;
       issue #7314)
@@ -3806,6 +3842,10 @@
       handler leaves on a server thread (its persistence, its close notification and its user thread context) is
       kept for that handler only, so that a handler of another tenant that runs on the same thread later neither sees
       nor uses it (see @ref httputil1_6 and @ref http1_7; issue #6847)
+    - @ref httpserverutilintro "HttpServerUtil" module: a request to a handler whose authenticator was deleted fails
+      closed with an error response instead of being served without authentication, in every handler family (see
+      @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "AbstractHttpRequestHandler::authenticateRequest()";
+      issue #7903)
     - \c UNREFERENCED-VARIABLE warnings ignored the code's own warning directives when the code was committed, and
       qcc and qore could disagree; a @ref disable-warning "%disable-warning" or @ref enable-warning "%enable-warning"
       directive now applies to the variables declared after it (issue #6589)

@@ -171,9 +171,14 @@ float or a bool, or a borrowed NaN-boxed value) and returns its value in the sam
 checks the stack for its frame, is never inlined into it.  Each image (executable, script object or module) emits a
 table of `QoreAOTCallRefEntry` records (standard entry, adapter, signature code `ret | kind_i << (2 + 2i)`, parameter
 count and kinds) that a constructor function of the image registers when it is loaded
-(`qore_aot_register_callref_entries_v1()`) and a destructor function unregisters when it is unloaded, keyed by the
-standard entry (`QoreAOTRuntime.cpp`); both reference the runtime functions weakly and call them only if present, so
-that an image loaded by an older library reaches its AOT runtime identity check.  The first call through a reference to the function looks the entry up by the
+(`qore_aot_register_callref_entries_v2()`) and a destructor function unregisters when it is unloaded
+(`qore_aot_unregister_callref_entries_v2()`), keyed by the standard entry (`QoreAOTRuntime.cpp`); both reference the
+runtime functions weakly and call them only if present, so that an image loaded by an older library reaches its AOT
+runtime identity check.  As the constructor runs before that check, a layout of the records has registration functions
+of its own: the images of qcc of qore#5578 A1b give their records of 40 bytes (without the captured values of
+closures) to the `_v1` functions, which the library keeps as functions that do nothing, so that the table of such an
+image, which Qore then refuses, is never read as 48-byte records (`AOTCallRefRegistrationAbi.qtest`).
+The first call through a reference to the function looks the entry up by the
 standard entry that its variant holds and publishes it on the variant (`UserVariantBase::getAOTCallRefEntry()`: once,
 with a release store; a lookup that found nothing is made again only after more registrations), so the entry serves
 every reference to the function, whoever made it.
@@ -186,7 +191,7 @@ that branch); the two values are joined.  `qore_rt_call_ref_<r>_<a>_v1()` give a
 instead.  The helper (`qore_rt_call_ref_t()` in `JITRuntime.cpp`) takes the call only if the checks of the runtime's
 fast call through a reference pass (`qore_rt_admit_function_reference()`, shared with it: exact reference class,
 cached facts, creator context, plain call Program context, background refusals, `pgm_deleted`, debugger), the function
-runs in the caller's Program (a call into another Program takes the generic path), its variant has the native code of
+runs in the caller's Program or in a module's (see below), its variant has the native code of
 the image with an entry whose kinds take the arguments (and, for NaN-boxed arguments, the parameters' types take them
 as they are), and no thread entry handler of the Program must run first; it then pushes the frame of the call in its
 own storage (`QoreAOTNativeCallStackLocation`, named by the function, at the caller's location, recording the caller's
@@ -196,6 +201,57 @@ on every call, in every compilation mode.  `QORE_DISABLE_AOT_CALLREF_ENTRIES` di
 `QORE_DISABLE_AOT_CALLREF_ENTRY_EMISSION` and `QORE_DISABLE_AOT_CALLREF_ENTRY_CALLS` the entries and their calls in
 generated code (testing only); debug builds count the calls (`dbg_function_reference_native_calls()`).
 `callref-native-entry.qtest` compares the results with the AST interpreter.
+
+#### Call-reference entries of AOT closures and calls across Programs
+
+The same call sites and helpers call AOT closures through call-reference entries (qore#5578 A2).  qcc emits one for
+each closure created outside a method (no class type) whose body has a context-independent native fast entry
+`<closure>_direct_fast(params..., captures..., ctx, xsink)` (the entry that call sites in the closure's own creating
+function use), with no varargs, no default arguments and no reference parameter, also when no call site of the owner
+calls the closure directly; a closure that captures variables qualifies only if they are read-only variables of the
+exact types int, float or bool (`qore_ir_get_readonly_scalar_closure_captures()`) and its body makes no call and has
+no loop (`qore_aot_closure_body_admits_entry_captures()`: no `CallDirect` or `CallStaticDirect`, the only calls that a
+context-independent body can make, and no cycle in its control flow).  The adapter takes the raw arguments, then one native raw value for each captured
+variable, in the order of the closure's captured variables; the table record gives their number
+(`QoreAOTCallRefEntry::ncaptures`) and their kinds after the parameters' (in the signature code too).  A closure body
+that the IR leaf executor could run gets its standard native entry as well, as the entry is registered and found by it;
+that decision is made without the batch callees, so that every compilation of a module (the metadata-only one of a split
+compilation too) makes it alike.
+
+The helper's closure branch (`qore_rt_call_ref_closure_t()`) replaces `execClosureDirect_t()` for these closures.  It
+takes the call only for a closure of exactly `QoreClosureNode` (an object closure keeps its path) without a class or
+generic type context, whose variant has the image's native code with an entry for it that takes the arguments and as
+many captured values as the closure has, which runs in the Program that defined its code (`QoreClosureNode::getProgram()
+== uvb->pgm`; a closure created in another Program than its code's takes the generic path), that Program being the
+caller's or a module's (module lifetime), without fast-call blocks (`UserVariantBase::fastCallBlocked()`: its
+Program's deletion started, or a closure of its code runs in another Program) and without a debugger, with a plain call Program context,
+no sandbox provenance or origin restriction recorded for the closure, no thread entry handler to run and no exception
+pending.  It reads each captured value under its variable's lock (`ClosureVarValue::tryReadNativeInt()`,
+`tryReadNativeFloat()`, `tryReadNativeBool()`); a variable that holds no value of its type (emptied with `delete`, or
+a reference) is a miss before the body starts, and the generic path runs the closure's code.  Reading the values when
+the call is made instead of at each use is indistinguishable from the closure's code only because the body runs no
+other code and makes a bounded number of reads without waiting for a write (no loop: a loop polling a captured
+variable would see another thread's write in the closure's code): nothing it does can write a captured variable or
+order the call against another thread, so a write that
+another thread or the creator makes is either before the call, and read, or after all of the closure's reads, as it can
+be for the closure's code, which takes no lock between its reads.  A body with calls and captured variables has no entry
+(a read at its use could not decline once the body has started).  The call then runs without the closure's parameter
+instantiation, `CVecInstantiator`, closure environment, class and call Program context (`CalleeProgramContextHelper`),
+none of which a context-independent body observes; the frame is pushed as for a function, named `<anonymous closure>`.
+Closures are never cached by identity: everything is read from the closure and its variant on every call, and the entry
+is published on the variant.  `QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRIES` disables the closure branch and
+`QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRY_EMISSION` the closures' entries (testing only).
+
+A function or a closure of a module's Program (module lifetime) called from another Program takes its entry too: the
+helper (`qore_rt_call_ref_invoke_cross()`) enters the module's Program with the state of a direct cross-module call
+(`QoreRtCrossModuleCallState::enter()`, built from the variant and the reference's explicit Program instead of an AOT
+call slot): the Program with the thread's count taken before its deletion is checked (qore#5822; a deletion that
+started is refused as the call path refuses it), the runtime parse options of its code (`QoreRtUserCallOverrideHelper`),
+its call Program context (`QoreFunctionCallProgramContextHelper`, qore#7394) and the caller's Program for the frame of
+the call (qore#7101), then pushes the frame and calls the entry.  A callee of another Program without module lifetime
+takes the generic path, as the variant's signature could not be read before the Program is entered.  The admission's
+creator-context check of a function reference applies unchanged.  `callref-closure-entry.qtest` compares the results
+with the AST interpreter.
 
 ## Tiered Execution
 

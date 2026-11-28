@@ -606,7 +606,7 @@ conn.checkSandboxAccess(True);
     */
     static setPostProcessing(*code callback) [dom=PROCESS_CONTROL] {
         # process-wide: it runs for every caller, of other tenants and of trusted code (qore#6749)
-        SandboxManager::checkProcessWideRegistration("set the default post-processing code of connections");
+        SandboxManager::checkProcessWideRegistrationOf("set the default post-processing code of connections", callback);
         ConnectionPostProcessing::callback = callback;
     }
 
@@ -1122,9 +1122,9 @@ conn.checkSandboxAccess(True);
             handleConnected();
         };
         if (o instanceof HttpClientIo::HttpClientConnectionManager) {
-            cast<HttpClientIo::HttpClientConnectionManager>(o).setFirstConnectionCallback(cb);
+            cast<HttpClientIo::HttpClientConnectionManager>(o).setFirstConnectionCallback(cb, creator_proof);
         } else if (o.hasCallableMethod("setFirstConnectionCallback")) {
-            call_object_method(o, "setFirstConnectionCallback", cb);
+            call_object_method(o, "setFirstConnectionCallback", cb, creator_proof);
         }
     }
 
@@ -1757,11 +1757,13 @@ conn.checkSandboxAccess(True);
 
         @param hook the hook, called with the connection before its private copy is made, or @ref nothing to remove it
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
     */
     static dbgSetLentTargetHook(*code<nothing(AbstractConnection)> hook) [dom=PROCESS_CONTROL] {
         # the method's functional domain refuses a caller restricted from process control
-        SandboxManager::checkProcessWideRegistration("set the lent-target hook of connections");
+        SandboxManager::checkProcessWideRegistrationOf("set the lent-target hook of connections", hook);
         dbg_lent_target_hook = hook;
     }
     #! @endcond

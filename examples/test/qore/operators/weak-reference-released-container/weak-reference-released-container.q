@@ -44,15 +44,24 @@ sub copies() {
     auto cl = l;
     auto ch = h;
     printf("copies: %y %y\n", cl, ch);
-    list<auto> tl = l;
-    hash<auto> th = h;
-    printf("typed copies: %y %y\n", tl, th);
+    # a typed variable takes a released container as no value: list<auto> and hash<auto> refuse it, and an
+    # optional type gives no value (qore#7760)
+    try {
+        list<auto> tl = l;
+        printf("typed list copy: %y\n", tl);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("typed list copy: %s\n", ex.err);
+    }
+    try {
+        hash<auto> th = h;
+        printf("typed hash copy: %y\n", th);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("typed hash copy: %s\n", ex.err);
+    }
     printf("in a list: %y\n", (l, h));
     printf("arguments: %y %y\n", id_list(l), id_hash(h));
     remove cl;
     remove ch;
-    remove tl;
-    remove th;
     printf("after the copies: %y %y\n", l, h);
 }
 
@@ -73,29 +82,30 @@ sub changes() {
     l := list(1, 2);
     hash<auto> h;
     h := mkhash(3);
+    # the copies are held as auto, as a typed variable takes a released container as no value (qore#7760)
     {
-        list<auto> x = l;
+        auto x = l;
         change("list +=", sub () { x += 3; });
         change("list index", sub () { x[0] = 3; });
         change("list push", sub () { push x, 3; });
         change("list unshift", sub () { unshift x, 3; });
-        list<auto> y = l;
+        auto y = l;
         change("list with two references", sub () { x += 3; });
         printf("list references: %y %y %y\n", x, y, l);
     }
     {
-        hash<auto> x = h;
+        auto x = h;
         change("hash member", sub () { x.b = 3; });
-        hash<auto> y = h;
+        auto y = h;
         change("hash with two references", sub () { x.b = 3; });
         string k = "c";
         change("hash dynamic key", sub () { y{k} = 3; });
         printf("hash references: %y %y %y\n", x, y, h);
     }
     # a weak reference to the copy of a released list made by a change, released before and after the copy
-    list<auto> x = l;
+    auto x = l;
     change("list copy +=", sub () { x += 3; });
-    list<auto> wc;
+    auto wc;
     wc := x;
     remove wc;
     printf("copy after its weak holder: %y\n", x);
@@ -111,15 +121,16 @@ sub changes() {
     # values computed from a released container are new containers, which can be changed
     list<auto> sl;
     sl := list(4, 3);
-    list<auto> sorted = sort(sl);
-    sorted += 1;
+    # sort() takes the released list as no value, as its parameter does (qore#7760)
+    auto sorted = sort(sl);
+    printf("sorted: %y\n", sorted);
     list<auto> plus = sl + 2;
     plus += 1;
     hash<auto> sh;
     sh := mkhash(4);
     hash<auto> hplus = sh + {"b": 1};
     hplus.c = 2;
-    printf("computed: %y %y %y\n", sorted, plus, hplus);
+    printf("computed: %y %y\n", plus, hplus);
 }
 
 #! a released container read through a weak reference is given a weak holder again after its weak holders released
@@ -139,10 +150,11 @@ sub weak_holder_again() {
     # the last weak holders release theirs
     w = ();
     wh = {};
-    # a weak holder again, released after the strong reference
-    list<auto> w2;
+    # a weak holder again, released after the strong reference; held as auto, as a typed variable takes the
+    # released container as no value (qore#7760)
+    auto w2;
     w2 := s;
-    hash<auto> wh2;
+    auto wh2;
     wh2 := sh;
     remove s;
     remove sh;
@@ -153,9 +165,9 @@ sub weak_holder_again() {
     w2 = ();
     wh2 = {};
     {
-        list<auto> w3;
+        auto w3;
         w3 := s2;
-        hash<auto> wh3;
+        auto wh3;
         wh3 := sh2;
     }
     printf("reference after the weak holder: %y %y\n", s2, sh2);
@@ -181,7 +193,7 @@ class Reader {
 #! keeps the reference that it takes through the weak holder after the container is freed
 class Keeper {
     destructor() {
-        our list<auto> kept = gwl;
+        our auto kept = gwl;
     }
 }
 
@@ -247,7 +259,8 @@ for (int t = 0; t < 4; ++t) {
             list<auto> w;
             w := list(i);
             auto c = w;
-            list<auto> c2 = w;
+            # an optional typed copy takes the released list as no value (qore#7760)
+            *list<auto> c2 = w;
             remove c;
             remove c2;
         }

@@ -64,6 +64,14 @@ struct QoreIRRegionRecord {
     std::vector<QoreIRInstruction*> values;
 };
 
+//! Returns true if an assignment to an lvalue of the type leaves every value of an lvalue of the identical declared
+//! type unchanged, with no conversion and no check that depends on the context of the assignment (qore#7856)
+/** The or-nothing forms of \c object, of a hashdecl type and of a complex hash or list type (not a soft list),
+    without a type parameter; NOTHING passes such a type unchanged.  A store to a local of such a type of the value of
+    a member of self of the identical type needs no conversion (QoreIRValueFacts::exact_lvalue_type).
+*/
+DLLLOCAL bool qore_ir_store_type_is_exact(const QoreTypeInfo* ti);
+
 class QoreIRBuilder {
 public:
     explicit QoreIRBuilder(QoreIRFunction* func = nullptr);
@@ -367,6 +375,13 @@ public:
     //! @param variant resolved call variant providing the declared return type
     void setCallResultOwnership(QoreIRValue value,
         const AbstractQoreFunctionVariant* variant);
+    //! Gives the value of a member of self the facts of the member's declared type (qore#7856)
+    /** The value is boxed and owned; \c exact_lvalue_type is set if the type is one that an assignment leaves a value
+        of the type unchanged with (qore_ir_store_type_is_exact())
+        @param value SSA result value of a LoadSelfMember instruction or invoke
+        @param member_type the declared type of the member, as the parser resolved it, or nullptr
+    */
+    void setSelfMemberFacts(QoreIRValue value, const QoreTypeInfo* member_type);
     QoreIRPhiInstruction* createPhi(const std::vector<QoreIRPhiIncoming>& incoming,
         const QoreProgramLocation* loc = nullptr,
         QoreIRPhiValueKind value_kind = QoreIRPhiValueKind::QoreValue);
