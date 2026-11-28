@@ -7673,6 +7673,7 @@ private:
         dns.queries.clear();
         ExceptionSink xsink;
         bool confirmed = false;
+        size_t max_sockets = 0;
         {
             QoreCaresAddrInfoResolver r("mixed.qore-check.", nullptr, AF_UNSPEC, SOCK_STREAM, 0);
             int a_queries = 0;
@@ -7687,10 +7688,15 @@ private:
                 Answer a;
                 a.after_a = true;
                 return a;
-            }, [&r, &confirmed] () {
+            }, [&r, &confirmed, &max_sockets] () {
                 if (r.running_check == QoreCaresAddrInfoResolver::Check::Confirm) {
                     confirmed = true;
                 }
+                // the most sockets that the lookup used at once: with more than one, an answer that waited in a later
+                // socket was dropped as timed out before qore#7915
+                std::vector<std::pair<int, int>> fds;
+                r.getExtraFds(fds);
+                max_sockets = std::max(max_sockets, fds.size());
                 return false;
             }, xsink);
         }
@@ -7698,7 +7704,7 @@ private:
         UT_ASSERT(c, confirmed, "c-ares timeout: the lookup of each family ran");
         UT_ASSERT(c, status == "ETIMEOUT", "c-ares timeout: the failure is a timeout");
         if (!confirmed || status != "ETIMEOUT") {
-            printf("  status %s; queries:", status.c_str());
+            printf("  status %s; sockets: %zu; queries:", status.c_str(), max_sockets);
             for (const std::string& q : dns.queries) {
                 printf(" %s", q.c_str());
             }
