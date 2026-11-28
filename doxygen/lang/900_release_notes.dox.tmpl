@@ -2777,7 +2777,10 @@
     - @ref webutilintro "WebUtil" module
       - @ref WebUtil::FileHandler "FileHandler" sends caching headers, answers conditional and range requests, and
         serves pre-compressed files
-      - see @ref webutil_v1_8_1 for all changes
+      - restricted templates for template authors who are not fully trusted: templates are compiled under a
+        sandbox manager and get only plain request data (see @ref webutil_restricted_templates and
+        @ref webutil_template_trust; <a href="https://github.com/qoretechnologies/qore/issues/7857">issue 7857</a>)
+      - see @ref webutil_v1_9 and @ref webutil_v1_8_1 for all changes
 
     - @ref xdbcfirebirdsqlutilbaseintro "XdbcFirebirdSqlUtilBase" module
       - a create-as-select, which Firebird does not support, raises \c OPTION-ERROR instead of giving SQL that the
