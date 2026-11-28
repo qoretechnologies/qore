@@ -309,6 +309,46 @@ LoggerAppenderQueue sub host_appender_queue() {
     return new LoggerAppenderQueue();
 }
 
+#! the host creates an object whose member is a file with no event queue (qore#7848)
+HostHolder sub host_file_holder() {
+    HostHolder h();
+    h.v = new File();
+    return h;
+}
+
+#! the host creates a file whose event queue has the given argument (qore#7848)
+HostHolder sub host_file_event_arg(auto arg) {
+    HostHolder h();
+    File f();
+    f.setEventQueue(new Queue(), arg);
+    h.v = f;
+    return h;
+}
+
+#! the event queues of the host's files, which it keeps to read their events (the values outlive the queue object)
+our list<Queue> file_event_queues;
+
+#! the host creates a file whose event queue holds the given value: the registered value reaches the queue only through
+#! the file's private data
+HostHolder sub host_file_event_queue(auto v) {
+    HostHolder h();
+    Queue q();
+    q.push(v);
+    push file_event_queues, q;
+    File f();
+    f.setEventQueue(q);
+    h.v = f;
+    return h;
+}
+
+#! the host creates a logger with a file appender (qore#7848)
+Logger sub host_logger_file() {
+    Logger l("q7848");
+    # the appender is not opened: no file is written
+    l.addAppender(new LoggerAppenderFile(new LoggerLayoutPattern("%m%n"), "/dev/null"));
+    return l;
+}
+
 #! the host creates a layout for its caller (qore#7848)
 LoggerLayout sub host_layout() {
     return new HostLayout();
@@ -880,6 +920,59 @@ string sub appender_queue() {
     });
 }
 
+string sub file_data() {
+    return run(sub () {
+        set_app_registry('q7848-file-data', SandboxManager::callDetached(sub () { return host_file_holder(); }));
+        return 'registered';
+    });
+}
+
+string sub file_tenant_arg() {
+    return run(sub () {
+        set_app_registry('q7848-file-arg', SandboxManager::callDetached(sub () {
+            return host_file_event_arg(sub () { return 1; });
+        }));
+        return 'registered';
+    });
+}
+
+string sub file_tenant_queue() {
+    return run(sub () {
+        set_app_registry('q7848-file-queue', SandboxManager::callDetached(sub () {
+            return host_file_event_queue(sub () { return 1; });
+        }));
+        return 'registered';
+    });
+}
+
+string sub file_tenant_refusal(string which) {
+    try {
+        set_app_registry('q7848-file-refusal', SandboxManager::callDetached(sub () {
+            code c = sub () { return 1; };
+            return which == 'arg' ? host_file_event_arg(c) : host_file_event_queue(c);
+        }));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+string sub file_data_queue() {
+    return run(sub () {
+        set_app_registry('q7848-file-data-queue', SandboxManager::callDetached(sub () {
+            return host_file_event_queue({'data': 1});
+        }));
+        return 'registered';
+    });
+}
+
+string sub logger_file() {
+    return run(sub () {
+        set_app_registry('q7848-logger-file', SandboxManager::callDetached(sub () { return host_logger_file(); }));
+        return 'registered';
+    });
+}
+
 string sub socket_member() {
     try {
         set_app_registry('q7848-socket-member', SandboxManager::callDetached(sub () {
@@ -994,6 +1087,7 @@ string sub check_no_value() {
         addTestCase("isolation domains and the module blacklist", \domainRegistrationTest());
         addTestCase("the private data of builtin classes", \privateDataTest());
         addTestCase("the private data of the Logger classes", \loggerVisitorTest());
+        addTestCase("the private data of a file", \fileVisitorTest());
         addTestCase("the publication of lazy values of governed code", \lazyDeepTest());
         addTestCase("the value-aware checks", \checkOfTest());
         addTestCase("a sandbox that cannot be resolved fails closed", \resolutionFailureTest());
@@ -1039,6 +1133,7 @@ string sub check_no_value() {
                 "host_mutex_holder", "host_logger_holder", "host_socket_holder", "host_logger_data", "host_logger_layout",
                 "host_logger_appender", "host_locked_appender", "host_layout", "host_set_layout",
                 "host_logger_deleted_appender", "host_filter", "host_logger_pattern", "host_event", "host_appender_queue",
+                "host_file_holder", "host_file_event_arg", "host_file_event_queue", "host_logger_file",
                 "host_lazy_holder", "host_lazy_queue", "host_lazy_capture_set",
                 "host_lazy_capture_get", "host_deregister_exit_hook", "fail_resolutions", "host_holder_ref", "host_pseudo_ref",
                 "kept_box")) {
@@ -1305,6 +1400,31 @@ string sub check_no_value() {
             p.callFunction("socket_member"));
         remove current_sm;
         assertNothing(get_app_registry("q7848-socket-member"));
+    }
+
+    #! the private data of a file is checked with its visitor (qore#7848)
+    fileVisitorTest() {
+        check("file_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq("File", get_app_registry("q7848-file-data").v.className());
+        check("file_data_queue", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        # the argument of the file's events, and a value in its event queue, which only the file reaches
+        check("file_tenant_arg", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7848-file-arg"));
+        check("file_tenant_queue", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7848-file-queue"));
+        # refused for the closure that the visitor found, not because the file's data cannot be checked
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        foreach string which in (("arg", "queue")) {
+            string r = p.callFunction("file_tenant_refusal", which);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .* with a closure ", r, which);
+            assertFalse(r =~ /builtin class 'File' that cannot be checked/, which + ": " + r);
+        }
+        remove current_sm;
+        assertNothing(get_app_registry("q7848-file-refusal"));
+        # a logger with a file appender: its File is checked too
+        check("logger_file", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq("Logger", get_app_registry("q7848-logger-file").className());
     }
 
     #! the private data of the Logger classes is checked with their visitors (qore#7848)
