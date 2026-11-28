@@ -188,6 +188,84 @@ sm.requestInterrupt();
 printf(\"user-block: %s\\n\", user.callFunction(\"block\"));
 sm.clearInterrupt();
 ";
+
+        #! a module of the module path of the child process of injectionTest(), whose class is injected
+        const InjModSource = "%new-style
+module Q7745Inj {
+    version = '1.0';
+    desc = 'injection target';
+    author = 'test';
+    url = 'https://qore.org';
+    license = 'MIT';
+}
+
+public namespace Q7745Inj {
+    public class Tag {
+        string tag() {
+            return 'orig';
+        }
+    }
+
+    public string sub get_tag() {
+        return (new Tag()).tag();
+    }
+}
+";
+
+        #! the tenant code of the child process of injectionTest(): it injects a class of its own into Q7745Inj
+        const InjTenantSource = "string sub inject() {
+    try {
+        Program p(PO_NO_USER_API | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_INJECTION | PO_NEW_STYLE);
+        p.importClass('TenantTag', 'Q7745Inj::Tag', True);
+        p.loadApplyToUserModule('Q7745Inj', True);
+        return 'injected';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+class TenantTag {
+    string tag() {
+        return 'tenant';
+    }
+}
+";
+
+        #! the child process of injectionTest(): tenants with each kind of sandbox, then the host, inject a class into
+        #! Q7745Inj and load it again for later users (Program::loadApplyToUserModule() with reinjection); the tenant
+        #! code is read from the file given as the argument
+        const InjChildSource = "%new-style
+%no-child-restrictions
+%allow-injection
+
+class HostTag {
+    string tag() {
+        return 'injected';
+    }
+}
+
+string tenant_src = File::readTextFile(ARGV[0]);
+foreach string mode in (('governed', 'restricted')) {
+    SandboxManager sm();
+    sm.setFilesystemDefaultPolicy(True);
+    sm.setNetworkDefaultPolicy(True);
+    sm.setUncontrolledApiPolicy(mode == 'governed');
+    Program t(PO_NEW_STYLE | PO_ALLOW_INJECTION);
+    t.setSandboxManager(sm);
+    t.parse(tenant_src, mode);
+    printf(\"%s: %s\\n\", mode, t.callFunction('inject'));
+}
+Program before(PO_NEW_STYLE);
+before.parse(\"%requires Q7745Inj\\nstring sub tag() { return Q7745Inj::get_tag(); }\\n\", 'before');
+printf(\"before-host: %s\\n\", before.callFunction('tag'));
+Program p(PO_NO_USER_API | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_INJECTION | PO_NEW_STYLE);
+p.importClass('HostTag', 'Q7745Inj::Tag', True);
+p.loadApplyToUserModule('Q7745Inj', True);
+printf(\"host: injected\\n\");
+Program user(PO_NEW_STYLE);
+user.parse(\"%requires Q7745Inj\\nstring sub tag() { return Q7745Inj::get_tag(); }\\n\", 'user');
+printf(\"after-host: %s\\n\", user.callFunction('tag'));
+";
     }
 
     private {
@@ -205,6 +283,8 @@ sm.clearInterrupt();
         addTestCase("a trusted (governed) loader loads a module of the module path as library code",
             \libraryModuleTest());
         addTestCase("trusted code replaces a module of the module path", \trustedTest());
+        addTestCase("only trusted code injects a class into a module of the module path for later users",
+            \injectionTest());
         set_return_value(main());
     }
 
@@ -301,6 +381,25 @@ sm.clearInterrupt();
         # code, and the loader's interrupt does not reach the later user
         assertEq(("load: loaded", "init-sandboxed: False", "box-sandboxed: False", "user-block: ran"),
             (select out.split("\n"), $1), out);
+    }
+
+    #! dependency injection: trusted code injects a class into a module of the module path and loads it again for
+    #! later users; a tenant with a trusted (governed) or a restricting sandbox cannot, also with the injection domain
+    #! allowed; in a child process, whose module path has the module
+    injectionTest() {
+        string lib_dir = tmp.path + DirSep + "inj-lib";
+        mkdir(lib_dir);
+        write(lib_dir + DirSep + "Q7745Inj.qm", InjModSource);
+        string tenant = tmp.path + DirSep + "inj-tenant.q";
+        write(tenant, InjTenantSource);
+        string child = tmp.path + DirSep + "inj-child.q";
+        write(child, InjChildSource);
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string out = backquote(sprintf("QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b %s %s 2>&1",
+            lib_dir, libqore_dir, libqore_dir, qore_bin, child, tenant));
+        assertEq(("governed: LOAD-MODULE-ERROR", "restricted: LOAD-MODULE-ERROR", "before-host: orig",
+            "host: injected", "after-host: injected"), (select out.split("\n"), $1), out);
     }
 
     #! trusted code replaces a module of the module path
