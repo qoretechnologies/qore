@@ -441,8 +441,9 @@ provenance differ, also for an object that takes the owner of the object in whos
 
 The value check walks the value: the elements of lists and hashes, the members of objects at every access level
 (`qore_object_private::getMemberValuesForCheck()`), the values that closures captured
-(`QoreClosureBase::getCapturedValuesForCheck()`), the callbacks of capabilities, the objects of method references and
-the private data of builtin classes.  It cannot see into private data, so the private data of a builtin class is
+(`QoreClosureBase::getCapturedValuesForCheck()`), the callbacks of capabilities, the objects of every kind of method
+reference (`RunTimeObjectMethodReferenceNode`, `RunTimeResolvedMethodReferenceNode`, `MethodCallReferenceNode`), the
+value of a pseudo-method reference (`RunTimePseudoMethodReferenceNode`) and the private data of builtin classes.  It cannot see into private data, so the private data of a builtin class is
 judged by the rule that the class declares, and refused without one (fails closed, also for a class added later):
 
 - a builtin class whose private data holds no Qore value, object or code (only data such as strings, numbers, C++
@@ -460,8 +461,11 @@ Program.  A Class object is judged by the class that it describes (the class des
 class of a sandboxed Program without that check, but runs no code of the class by itself.
 
 The publication of a process-shared lazy value applies the same walk when code that a sandbox governs created the
-value, detached or not; a value that the host created is checked as before (the value, its lists and hashes and their
-objects and call references), so that the host's values that hold a logger or a client keep publishing.
+value, detached or not, and when the host created it with a builder whose provenance records a sandbox (a closure
+that governed code created) or whose code is the code of a sandboxed Program (also one created in `callDetached()`),
+as such a builder runs governed whoever creates the value (qore#7838); a value that the host created with its own
+builder is checked as before (the value, its lists and hashes and their objects and call references), so that the
+host's values that hold a logger or a client keep publishing.
 
 The no-value forms `SandboxManager::checkProcessWideRegistration()`, `isProcessWideRegistrationAllowed()` and
 `qore_check_process_wide_registration()` decide with `qore_caller_is_sandboxed()` (any manager, also a trusted one,
@@ -475,8 +479,16 @@ A registry that tenants are meant to use may instead keep the entries of each is
 caller's own, once isolation domains exist (qore#6536); until then it refuses.  A module that raises its own
 exception for this rule (`DataProvider`: `DATA-PROVIDER-CALLBACK-ERROR`, `DATA-PROVIDER-LISTENER-ERROR`) keeps it,
 as do the registries, lookups, resolvers, serializers, codecs, schemas and type caches of the standard modules,
-which use `DataProvider::checkSharedRegistration()` / `mayRegisterShared()` or a check of their own (qore#6747; see
-`examples/test/runner/test_shared_registry_checks.py`).
+which raise `DATA-PROVIDER-REGISTRATION-DENIED` (qore#6747; see `examples/test/runner/test_shared_registry_checks.py`).
+Those that name their values use the value-aware `DataProvider::checkSharedRegistrationOf()` (qore#7838): the
+datasource serializer, deserializer and credential resolver and the table resolver of `SqlUtil`, the lookups of
+`DbDataProviderBase`, `RestSchemaActionCodecs::registerCodec()`, `Hl7v2SchemaRegistry::registerSchema()`, and the
+schemes and pending schemes of `ConnectionSchemeCache`, which run a registration of trusted governed code again in
+`SandboxManager::callDetached()` (a module-private thread flag ends the re-run), as the rollback closure and the
+module-init wrapper that the registry creates for it would otherwise record the sandbox; removals pass no value.
+The caches that a module fills on the caller's thread keep `checkSharedRegistration()` / `mayRegisterShared()` (any
+manager), with a comment at each: the `SqlUtil` table cache, the schema files that `Hl7v2SchemaRegistry::loadFile()`
+caches and the schemes that a caller's loader gives `ConnectionSchemeCache::getSchemeImpl()`.
 
 #### Process-wide state built on first use
 
