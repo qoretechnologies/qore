@@ -460,8 +460,8 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                 }
                 return link;
             }
-            # the link followed by the system: its path is under the root directory, so that only files that may
-            # be reached are looked up
+            # the link followed by the system (the confined listing has left out the links that lead outside of
+            # the root directory)
             string current = realpath(real_dir == DirSep ? DirSep + name : real_dir + DirSep + name);
             if (!FileDataProviderBase::isUnder(current, real_root)) {
                 return;
@@ -497,37 +497,49 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     }
 
     #! Returns the text with the paths under the root directory relative to it, and the root directory as \c "."
-    /** The text is rewritten by its bytes, with the root directory's paths in the text's encoding, so that text
-        that is not valid in its encoding is rewritten as well and the rewriting raises no error of its own; only the
-        ASCII characters of names count as part of a name after the root directory's name, so that it is replaced
-        in any other case (qore#7954)
+    /** The text is rewritten by its bytes, so that text that is not valid in its encoding is rewritten as well and
+        the rewriting raises no error of its own: the root directory's paths are looked for by their bytes in the
+        text's encoding and by their own bytes (a text whose encoding does not match its bytes); only the ASCII
+        characters of names count as part of a name after the root directory's name, so that it is replaced in any
+        other case.  A text in an encoding that is not ASCII-compatible (UTF-16, UTF-32) is rewritten in UTF-8 and
+        converted back (qore#7954).
+
+        @throw INVALID-ENCODING a text in an encoding that is not ASCII-compatible is not valid in it
     */
     private:internal string hideRoot(string text, string real_root) {
-        # the longer path first, so that a root directory whose name is a prefix of the other one is replaced whole
-        list<string> dirs = map $1, (root, real_root), $1.val() && $1 != DirSep;
-        if (dirs.size() == 2) {
-            if (dirs[0] == dirs[1]) {
-                dirs = (dirs[0],);
-            } else if (dirs[1].length() > dirs[0].length()) {
-                dirs = (dirs[1], dirs[0]);
+        string enc = text.encoding();
+        if (enc =~ /^(UTF-?16|UTF-?32|UCS-?2|UCS-?4)/i) {
+            return convert_encoding(hideRoot(convert_encoding(text, "UTF-8"), real_root), enc);
+        }
+        # every byte is a character in ISO-8859-1: the bytes are compared and replaced, and no byte is invalid
+        list<string> dirs = ();
+        foreach string dir in ((root, real_root)) {
+            if (!dir.val() || dir == DirSep) {
+                continue;
+            }
+            # the path's own bytes, and its bytes in the text's encoding, if it has others there
+            push dirs, binary_to_string(binary(dir), "ISO-8859-1");
+            try {
+                push dirs, binary_to_string(binary(convert_encoding(dir, enc)), "ISO-8859-1");
+            } catch (hash<ExceptionInfo> ex) {
+                # the text's encoding cannot hold the path: only its own bytes are looked for
             }
         }
+        # without a trailing separator, each once; the longer paths first, so that a root directory whose name is a
+        # prefix of another one is replaced whole
+        hash<string, bool> seen;
+        foreach string dir in (dirs) {
+            if (dir.length() > 1 && dir[dir.length() - 1] == DirSep) {
+                dir = dir.substr(0, -1);
+            }
+            seen{dir} = True;
+        }
+        dirs = sort(keys seen, int sub (string l, string r) { return r.length() <=> l.length(); });
         if (!dirs) {
             return text;
         }
-        # every byte is a character in ISO-8859-1: the bytes are compared and replaced, and no byte is invalid
-        string enc = text.encoding();
         string bytes = binary_to_string(binary(text), "ISO-8859-1");
         foreach string dir in (dirs) {
-            # the bytes of the path in the text's encoding; a path that it cannot hold is not in the text
-            try {
-                dir = binary_to_string(binary(convert_encoding(dir, enc)), "ISO-8859-1");
-            } catch (hash<ExceptionInfo> ex) {
-                continue;
-            }
-            if (dir[dir.length() - 1] == DirSep) {
-                dir = dir.substr(0, -1);
-            }
             bytes = replace(bytes, dir + DirSep, "");
             # the root directory itself, but not a directory whose name starts with its name
             int i = 0;

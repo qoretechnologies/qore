@@ -296,8 +296,9 @@ module FileDataProvider {
       relative target that leads above the root directory (followed on disk from the link's directory), or of an
       absolute one that resolves outside of it, has no value; the host paths of the root directory (as given and by
       its real path) in the errors of the actions, including their error codes and arguments (also the strings in a
-      hash or a list) and the exceptions chained to them, are given relative to it, by their bytes in the text's
-      encoding, so also in text that is not valid in it (a text that cannot be rewritten is given as
+      hash or a list) and the exceptions chained to them, are given relative to it, by their bytes (in the text's
+      encoding and as they are), so also in text that is not valid in its encoding (a text that cannot be rewritten
+      is given as
       <tt>"&lt;path not shown&gt;"</tt>).  An error with a chained exception that names the
       root directory is raised again by the provider with the chained exceptions rewritten: only their error codes,
       descriptions and arguments are kept, and their call stacks start in the provider.  A provider without \c lock

@@ -164,11 +164,14 @@ hash<auto> sub chain3(string root, string host_dir, bool chained) {
     return {};
 }
 # raises an error whose description and argument name the host directory in ISO-8859-1
-hash<auto> sub chain4(string root, string host_dir) {
+hash<auto> sub chain4(string root, string host_dir, string enc = \"ISO-8859-1\", bool label_only = False) {
     ChainProvider p(root);
     try {
         p.run(sub () {
-            string text = convert_encoding(host_dir + \"/y\", \"ISO-8859-1\");
+            # the text in the encoding, or its UTF-8 bytes labeled with the encoding
+            string text = label_only
+                ? binary_to_string(binary(host_dir + \"/y\"), enc)
+                : convert_encoding(host_dir + \"/y\", enc);
             throw \"TOP-ERROR\", text, {\"a\": text};
         });
     } catch (hash<ExceptionInfo> ex) {
@@ -551,6 +554,14 @@ hash<auto> sub chain2(string root, string host_dir) {
                 assertEq("ISO-8859-1", rv.desc.encoding(), label + " ISO-8859-1");
                 assertEq("y", rv.desc, label + " ISO-8859-1");
                 assertEq({"a": "y"}, rv.arg, label + " ISO-8859-1");
+                # the UTF-8 bytes of the root directory in a text labeled ISO-8859-1
+                rv = p.callFunction("chain4", uroot, uroot, "ISO-8859-1", True);
+                assertEq(binary("y"), binary(rv.desc), label + " mislabeled");
+                assertEq(binary("y"), binary(rv.arg.a), label + " mislabeled");
+                # an encoding that is not ASCII-compatible
+                rv = p.callFunction("chain4", uroot, uroot, "UTF-16LE");
+                assertEq("UTF-16LE", rv.desc.encoding(), label + " UTF-16LE");
+                assertEq(binary(convert_encoding("y", "UTF-16LE")), binary(rv.desc), label + " UTF-16LE");
 
                 # code that may read external information gets the exceptions as they were raised
                 Program p2(PO_NEW_STYLE);
@@ -709,13 +720,9 @@ hash<auto> sub chain2(string root, string host_dir) {
         assertEq(-1, rv.find(root), label + ": root");
         assertEq(-1, rv.find(base), label + ": directory of the root");
         assertEq(-1, rv.find(tmp.path), label + ": temporary directory");
-        # a name as a component of a path
-        foreach string name in (keys host_names) {
-            string pattern = "(^|[^a-zA-Z0-9._-])" + regex_subst(name, "([^a-zA-Z0-9])", "\\$1", RE_Global)
-                + "($|[^a-zA-Z0-9._-])";
-            assertFalse(regex(rv, pattern),
-                sprintf("%s: host directory name %y", label, name));
-        }
+        # a name as a component of a path: the names in the text, delimited by other characters
+        *list<*string> names = (rv =~ x/([a-zA-Z0-9._-]+)/g);
+        assertEq((), (map $1, names, exists $1 && host_names{$1}) ?? (), label + ": host directory names");
     }
 
     #! makes a request with the given child of the provider and returns the response or the error
