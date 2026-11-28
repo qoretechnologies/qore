@@ -1099,27 +1099,8 @@ QoreStringNode* qore_get_caller_temp_dir() {
     return pgm ? qore_program_private::get(*pgm)->getTempDir() : nullptr;
 }
 
-namespace {
-//! true while the module loader creates the Program of a module (see qore_create_module_program())
-thread_local bool q_module_program_creation = false;
-}
-
-QoreProgram* qore_create_module_program(const QoreParseOptions& po) {
-    // only the construction is in the scope: no other code runs there; restored also if it throws
-    bool old = q_module_program_creation;
-    q_module_program_creation = true;
-    ON_BLOCK_EXIT([old] () {
-        q_module_program_creation = old;
-    });
-    return new QoreProgram(po);
-}
-
 qore_program_private::CallerCreationRestrictions qore_program_private::getCallerCreationRestrictions() {
     CallerCreationRestrictions cr;
-    // the Program of a module has the restrictions of its loader with the module parse option masks applied
-    if (q_module_program_creation) {
-        return cr;
-    }
     if (qore_caller_program_creation_restrictions(cr.restrictions, cr.lock)) {
         // the calling code cannot be resolved: the Program has every restriction (fails closed)
         cr.restrictions = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
@@ -1132,13 +1113,7 @@ qore_program_private::CallerCreationRestrictions qore_program_private::getCaller
 
 thread_local const qore_program_private::CallerCreationRestrictions* qore_program_private::precomputed_cr = nullptr;
 
-thread_local const QoreProgram* qore_program_private::module_source_parse_pgm = nullptr;
-
-int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) const {
-    // the module loader parses the source of a module in its Program
-    if (module_source_parse_pgm == pgm) {
-        return 0;
-    }
+int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
     QoreParseOptions restrictions;
     bool lock;
     if (qore_caller_program_creation_restrictions(restrictions, lock)) {
@@ -1146,20 +1121,27 @@ int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) con
             "can be parsed in the Program for it");
         return -1;
     }
+    if (!restrictions) {
+        return 0;
+    }
+    // the check and the lock are one step with the changes of the options that are checked against the lock: the
+    // write lock before po_mutex (see po_mutex)
+    std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+    std::lock_guard<std::mutex> po_guard(po_mutex);
     // the restrictions of the calling code that the Program's own options lack
     if (restrictions & ~pwo.parse_options.loadShared()) {
         xsink->raiseException("PROGRAM-ERROR", "the calling code has functional-domain restrictions that the Program "
             "does not have, so no code can be parsed in the Program for it");
         return -1;
     }
+    // the code parsed for the calling code runs with the options of the Program: they keep the restrictions that the
+    // parse was checked against for good, as for a Program that such code creates
+    locked_restrictions |= restrictions;
+    po_locked = true;
     return 0;
 }
 
 qore_program_private::CallerCreationRestrictions qore_program_private::takeCallerCreationRestrictions() {
-    // the Program of a module has the restrictions of its loader with the module parse option masks applied
-    if (q_module_program_creation) {
-        return CallerCreationRestrictions();
-    }
     if (precomputed_cr) {
         // only this Program uses them: a Program that its construction creates resolves its own
         CallerCreationRestrictions cr = *precomputed_cr;

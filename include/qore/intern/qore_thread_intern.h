@@ -3270,6 +3270,17 @@ public:
         return app_id;
     }
 
+    //! Returns the functional-domain restrictions of the caller that the switch to the target Program hides
+    //! (qore_caller_program_creation_restrictions(); qore#7860)
+    DLLLOCAL const QoreParseOptions& getCallerRestrictions() const {
+        return caller_restrictions;
+    }
+
+    //! Returns the helper with caller restrictions that was active before this one on the thread, if any
+    DLLLOCAL const QoreCallerSandboxHelper* getPreviousRestricted() const {
+        return previous_restricted;
+    }
+
     DLLLOCAL QoreCallerSandboxHelper(const QoreCallerSandboxHelper&) = delete;
     DLLLOCAL QoreCallerSandboxHelper& operator=(const QoreCallerSandboxHelper&) = delete;
 
@@ -3285,6 +3296,12 @@ private:
     bool restricted = false;
     //! the application that the caller acted for (see getAppId())
     qore_program_id_t app_id = 0;
+    //! see getCallerRestrictions()
+    QoreParseOptions caller_restrictions;
+    //! see getPreviousRestricted()
+    const QoreCallerSandboxHelper* previous_restricted = nullptr;
+    //! true if the helper is the thread's innermost one with caller restrictions
+    bool restrictions_pushed = false;
 };
 
 //! The generation of the sandbox managers of all Programs: incremented after a manager is set on any Program

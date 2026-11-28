@@ -5300,17 +5300,46 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
     qore_program_private_base::parseCheckModernConflict()); code parsed into the Program later is not the module's
     code under the mask
 */
+//! gives the restrictions that the Program of a module that is not library code takes and locks (qore#7860)
+/** The source of a module that is not library code (one that its loader chose by path, source text, or a module
+    found outside the trusted module directories) is the loader's code: its Program takes the functional-domain
+    restrictions of the code on the call stack, which no module parse option mask strips, also when it is a container
+    Program that other code created; a library module is initialized under a module initialization barrier, where
+    the code that loads it is not looked at, and has the restrictions of its loader with the masks applied
+
+    @param trusted true for library code, which takes none
+    @param restrictions set to the restrictions
+    @param xsink the exception if the calling code cannot be resolved (fails closed)
+
+    @return 0 for success, -1 if an exception was raised
+*/
+static int q_module_caller_restrictions(bool trusted, QoreParseOptions& restrictions, ExceptionSink& xsink) {
+    restrictions = QoreParseOptions();
+    if (trusted) {
+        return 0;
+    }
+    bool lock;
+    if (qore_caller_program_creation_restrictions(restrictions, lock)) {
+        xsink.raiseException("PROGRAM-ERROR", "the restrictions of the code that loads a module could not be "
+            "resolved, so the module cannot be loaded");
+        return -1;
+    }
+    return 0;
+}
+
+//! gives the Program of a module that is not library code the restrictions of the code on the call stack, locked
+static void q_module_lock_caller_restrictions(QoreProgram& mpgm, const QoreParseOptions& restrictions) {
+    if (restrictions) {
+        qore_program_private::lockCreatorRestrictions(mpgm, restrictions);
+    }
+}
+
 class QoreModuleMaskAddedClearHelper {
 public:
-    DLLLOCAL QoreModuleMaskAddedClearHelper(QoreProgram* pgm) : pgm(pgm),
-            old_parse_pgm(qore_program_private::module_source_parse_pgm) {
-        // the module's source is parsed in its Program with the restrictions of its loader and the masks, not with
-        // those of the code on the call stack (see qore_program_private::checkCallerParseRestrictions())
-        qore_program_private::module_source_parse_pgm = pgm;
+    DLLLOCAL QoreModuleMaskAddedClearHelper(QoreProgram* pgm) : pgm(pgm) {
     }
 
     DLLLOCAL ~QoreModuleMaskAddedClearHelper() {
-        qore_program_private::module_source_parse_pgm = old_parse_pgm;
         qore_program_private::setModuleMaskAddedParseOptions(*pgm, QoreParseOptions());
     }
 
@@ -5319,7 +5348,6 @@ public:
 
 private:
     QoreProgram* pgm;
-    const QoreProgram* old_parse_pgm;
 };
 
 QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
@@ -5420,14 +5448,23 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
 
     const char* td = p ? qore_program_ops(p).parseGetScriptDir() : nullptr;
 
+    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
+    QoreParseOptions caller_restrictions;
+    if (q_module_caller_restrictions(trusted, caller_restrictions, xsink)) {
+        return nullptr;
+    }
+    parseOptions |= caller_restrictions;
+
     if (mpgm) {
         qore_program_private::forceReplaceParseOptions(*mpgm, parseOptions);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
         // the restrictions that the mask added, named in the error of a directive that conflicts with them
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
-        pholder = mpgm = qore_create_module_program(parseOptions);
+        pholder = mpgm = new QoreProgram(parseOptions);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
@@ -6773,14 +6810,23 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
 
     const char* td = p ? qore_program_ops(p).parseGetScriptDir() : nullptr;
 
+    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
+    QoreParseOptions caller_restrictions;
+    if (q_module_caller_restrictions(trusted, caller_restrictions, xsink)) {
+        return nullptr;
+    }
+    po |= caller_restrictions;
+
     if (mpgm) {
         qore_program_private::forceReplaceParseOptions(*mpgm, po);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
         // the restrictions that the mask added, named in the error of a directive that conflicts with them
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
-        pholder = mpgm = qore_create_module_program(po);
+        pholder = mpgm = new QoreProgram(po);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
@@ -6931,14 +6977,23 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
         | get_masked_module_parse_options(p, PO_REQUIRE_TYPES, load_mask, &mask_added, mpgm);
     mask_added &= ~QoreParseOptions(USER_MOD_PO);
 
+    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
+    QoreParseOptions caller_restrictions;
+    if (q_module_caller_restrictions(false, caller_restrictions, xsink)) {
+        return nullptr;
+    }
+    po |= caller_restrictions;
+
     if (mpgm) {
         qore_program_private::forceReplaceParseOptions(*mpgm, po);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
         // the restrictions that the mask added, named in the error of a directive that conflicts with them
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
-        pholder = mpgm = qore_create_module_program(po);
+        pholder = mpgm = new QoreProgram(po);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);

@@ -2741,22 +2741,21 @@ public:
     //! used yet, or nullptr
     DLLLOCAL static thread_local const CallerCreationRestrictions* precomputed_cr;
 
-    //! the Program whose module source the module loader parses on the thread, or nullptr (see
-    //! checkCallerParseRestrictions())
-    DLLLOCAL static thread_local const QoreProgram* module_source_parse_pgm;
-
     //! refuses a parse of code in the Program for calling code with restrictions that the Program does not have
     /** Code parsed in a Program while restricted code is on the call stack (by module or host code that parses code
         or templates for it in a Program that exists already, or an Expression of the Program) would have the
         Program's options: the parse is refused with \c PROGRAM-ERROR if the calling code has functional-domain
         restrictions (qore_caller_program_creation_restrictions(), the walk of the creation of a Program, with its
-        exemptions) that the Program's own options lack, and if the calling code cannot be resolved (qore#7860).  The
-        Program's options are not changed.  Not for the module loader's parse of the source of a module in the
-        module's Program, which has the restrictions of its loader with the module parse option masks applied.
+        exemptions) that the Program's own options lack, and if the calling code cannot be resolved (qore#7860).  When
+        the parse may go on, the restrictions of the calling code, which the Program has already, are locked in it, so
+        that the code parsed for that code never runs with fewer restrictions; the Program's options are not changed
+        otherwise.  The source of a library module is parsed under a module initialization barrier, where the calling
+        code is not looked at; the Program of any other module has the restrictions of the code that loads it (see the
+        module loader).
 
         @return 0 if the parse may go on, -1 if it is refused (an exception is raised in \a xsink)
     */
-    DLLLOCAL int checkCallerParseRestrictions(ExceptionSink* xsink) const;
+    DLLLOCAL int checkCallerParseRestrictions(ExceptionSink* xsink);
 
     DLLLOCAL qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
             QoreProgram* p_pgm = nullptr, const QoreParseOptions* p_parse_options = nullptr,
@@ -2797,8 +2796,9 @@ public:
     DLLLOCAL ~qore_program_private();
 
     //! returns the restrictions that a Program created now takes from the code on the call stack (qore#7860)
-    /** None for the Program of a module that the module loader creates (see QoreModuleProgramCreationHelper): the
-        restrictions of a module's Program are those of its loader with the module parse option masks applied
+    /** The Program of a library module is created under a module initialization barrier, where the code that loads it
+        is not looked at, and has the restrictions of its loader with the module parse option masks applied; that of
+        any other module takes and locks the restrictions of the code on the call stack, which no mask strips
     */
     DLLLOCAL static CallerCreationRestrictions getCallerCreationRestrictions();
 
@@ -4653,9 +4653,9 @@ public:
         // the number of exceptions not shown, reported when the parse lock has been released
         int skipped = 0;
 
-        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860);
-        // checked once for a nested parse
-        if (!outer_pcs && checkCallerParseRestrictions(xsink)) {
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860),
+        // also for a nested parse
+        if (checkCallerParseRestrictions(xsink)) {
             return;
         }
         // before the parse switches to the Program: the caller stays the caller of the code that runs for it
@@ -5082,6 +5082,13 @@ public:
         QORE_TRACE("QoreProgram::parseFile()");
 
         printd(5, "QoreProgram::parseFile(%s)\n", filename);
+
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860):
+        // checked before the file is read
+        if (checkCallerParseRestrictions(xsink)) {
+            exceptions_raised++;
+            return;
+        }
 
         FILE *fp = nullptr;
         {
@@ -7552,9 +7559,19 @@ public:
         ProcessInfoRestrictionGuard pirg(*pgm.priv);
         std::lock_guard<std::recursive_mutex> lg(pgm.priv->pwo.parse_options.writeLock());
         QoreParseOptions rv = pgm.priv->pwo.parse_options.loadShared();
+        // the restrictions that the Program locked are kept: the Program of a module that is not library code keeps
+        // those of the code that loaded it, which no module parse option mask strips (qore#7860); po_mutex after the
+        // write lock (see po_mutex)
+        QoreParseOptions keep;
+        {
+            std::lock_guard<std::mutex> po_guard(pgm.priv->po_mutex);
+            if (pgm.priv->po_locked) {
+                keep = pgm.priv->locked_restrictions & ~lockedMayDisable();
+            }
+        }
         // the options that a directive set and that the replacement keeps are still the code's own (issue #6382)
         pgm.priv->directive_compat &= po;
-        pgm.priv->pwo.parse_options = withImplications(po);
+        pgm.priv->pwo.parse_options = withImplications(po | keep);
         pgm.priv->noteOwnOptionsChanged();
         pgm.priv->syncExecModeWithParseOptions();
         return rv;

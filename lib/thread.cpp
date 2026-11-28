@@ -819,6 +819,8 @@ public:
         user call saves and restores
     */
     QoreParseOptions thread_caller_restrictions;
+    //! the innermost QoreCallerSandboxHelper of the thread that recorded caller restrictions, or nullptr (qore#7860)
+    const QoreCallerSandboxHelper* restricted_caller = nullptr;
     //! the Program that the next user call is made on behalf of, or nullptr; see QoreCallbackCallerHelper
     const QoreProgram* callback_caller_pgm = nullptr;
     //! the Program running on the thread when callback_caller_pgm was set
@@ -9792,6 +9794,14 @@ int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bo
             }
             rv |= frame->getContext()->origin_restrictions;
         }
+        // the callers that a parse or module load in another Program hid from the walk above, as for a sandboxed
+        // caller (see QoreCallerSandboxHelper); not one that called library code whose initialization runs now
+        for (const QoreCallerSandboxHelper* h = td->restricted_caller; h; h = h->getPreviousRestricted()) {
+            if (mib && h->getBarrierDepth() < td->module_init_barriers.size()) {
+                break;
+            }
+            rv |= h->getCallerRestrictions();
+        }
         if (rc < 0) {
             return -1;
         }
@@ -11539,6 +11549,21 @@ QoreCallerSandboxHelper::QoreCallerSandboxHelper(const QoreProgram* target, Exce
         return;
     }
     barrier_depth = td->module_init_barriers.size();
+    // the functional-domain restrictions of the caller: the parse or module load in the target Program switches to it
+    // without a Program context, so that the caller's Programs are not on the call stack that
+    // qore_caller_program_creation_restrictions() walks for the Programs created and the code parsed meanwhile
+    // (qore#7860); fails closed: every restriction if the caller cannot be resolved
+    {
+        bool lock;
+        if (qore_caller_program_creation_restrictions(caller_restrictions, lock)) {
+            caller_restrictions = qore_restricting_domain_options();
+        }
+        if (caller_restrictions) {
+            previous_restricted = td->restricted_caller;
+            td->restricted_caller = this;
+            restrictions_pushed = true;
+        }
+    }
     // A caller can restrict uncontrolled APIs through its parse options alone. Preserve its native-load
     // decision before the target Program takes its place, independently of whether it has a sandbox manager.
     if (!qore_caller_may_load_native_code()) {
@@ -11581,6 +11606,10 @@ QoreCallerSandboxHelper::~QoreCallerSandboxHelper() {
     if (pushed) {
         assert(td->sandboxed_caller == this);
         td->sandboxed_caller = previous;
+    }
+    if (restrictions_pushed) {
+        assert(td->restricted_caller == this);
+        td->restricted_caller = previous_restricted;
     }
 }
 

@@ -12665,7 +12665,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init(
                 "version of Qore", mod_name ? mod_name : "<unknown>", po_error.c_str());
         }
     }
-    QoreProgram* local_pgm = qore_create_module_program(QoreParseOptions(parse_options));
+    QoreProgram* local_pgm = new QoreProgram(parse_options);
     // the module's Program from now on, also while it is initialized (qore#7077)
     qore_program_private::get(*local_pgm)->module_program.store(true, std::memory_order_release);
     if (mod_name && *mod_name && qore_program_private::get(*local_pgm)->addUserFeature(mod_name)) {
@@ -13518,7 +13518,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v2(
                 "version of Qore", mod_name ? mod_name : "<unknown>", po_error.c_str());
         }
     }
-    QoreProgram* local_pgm = qore_create_module_program(QoreParseOptions(parse_options));
+    QoreProgram* local_pgm = new QoreProgram(parse_options);
     // the module's Program from now on, also while it is initialized (qore#7077)
     qore_program_private::get(*local_pgm)->module_program.store(true, std::memory_order_release);
     if (mod_name && *mod_name && qore_program_private::get(*local_pgm)->addUserFeature(mod_name)) {
@@ -15686,7 +15686,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
                 "version of Qore", mod_name ? mod_name : "<unknown>", po_error.c_str());
         }
     }
-    QoreProgram* local_pgm = qore_create_module_program(QoreParseOptions(parse_options));
+    QoreProgram* local_pgm = new QoreProgram(parse_options);
     // the module's Program from now on, also while it is initialized (qore#7077)
     qore_program_private::get(*local_pgm)->module_program.store(true, std::memory_order_release);
     qore_program_private::setAOTInheritedParseOptions(*local_pgm, inherited_po);
