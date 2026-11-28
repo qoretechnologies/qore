@@ -1,5 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run the C++ host, qcc and the executable that qcc links in child processes
+# started without an execution mode
 # test-platform: macos - the registration functions that AOT image constructor functions call, looked up with dlsym() in a C++ host linked with libqore, and records followed by an inaccessible page (mmap/mprotect)
 
 # Copyright 2026 Qore Technologies, s.r.o.
@@ -11,6 +13,7 @@
 %requires QUnit
 %requires ../TestInterpreter.qm
 %requires ../TestBuildTools.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 %requires Util
 
@@ -150,11 +153,20 @@ class AOTCallRefRegistrationAbiTest inherits QUnit::Test {
         return exe = host_exe;
     }
 
+    #! runs a program: it must end normally, print the expected output and write nothing on stderr
+    /** the module loader's warnings are not output of the program (qore#7805)
+    */
+    private checkRun(string cmd, string expected, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", label, r.out));
+        assertEq(expected, r.stdout, label);
+        assertEq("", r.stderr, label + ": stderr");
+    }
+
     #! runs the host with the scenario: it must print the expected lines and end normally
     private checkScenario(string scenario, *string expected) {
         string host = getHost();
-        string out = trim(backquote(sprintf("%s %s %s 2>&1; echo \"exit: $?\"", env, host, scenario)));
-        assertEq((expected ?? scenario + ": returned") + "\nexit: 0", out, scenario);
+        checkRun(sprintf("%s %s %s", env, host, scenario), (expected ?? scenario + ": returned") + "\n", scenario);
     }
 
     #! the constructor and destructor functions that qcc generates call the _v2 functions, weakly
@@ -181,6 +193,6 @@ class AOTCallRefRegistrationAbiTest inherits QUnit::Test {
         assertRegex("call void @qore_aot_unregister_callref_entries_v2\\(ptr @qore_aot_callref_entries, i32 ", ir,
             "unregistration");
         assertFalse(ir =~ /callref_entries_v1/, "no call of the A1b functions");
-        assertEq("42\n", backquote(sprintf("%s %s 2>&1", env, shellQuote(dir.path + "/program"))), "result");
+        checkRun(sprintf("%s %s", env, shellQuote(dir.path + "/program")), "42\n", "result");
     }
 }
