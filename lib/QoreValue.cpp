@@ -664,9 +664,9 @@ qore_type_t QoreValue::getType() const {
         return NT_INT;
     }
     // no value, the most frequent value after those (an unassigned value, the result of a call that returns nothing),
-    // and an opaque value, which holds a node as a pointer value does; the value is not a pointer value from here on,
-    // so it is no value or null only as the encodings below, which isNothing() and isNull() would have been called
-    // for (qore#7936)
+    // and an opaque value, which holds a node as a pointer value does; after the opaque test the value is not a
+    // pointer value, so it is no value or null only as VAL_NOTHING or VAL_NULL, which isNothing() and isNull() were
+    // called for (qore#7936)
     if (bits == VAL_NOTHING) {
         return NT_NOTHING;
     }
