@@ -803,6 +803,10 @@ int JsonSaxParser::parse(const QoreStringNode* json_str, ResolvedCallReferenceNo
 int JsonSaxParser::parseStream(QoreObject* stream, ResolvedCallReferenceNode* callback,
     const QoreEncoding* encoding, ExceptionSink* xsink) {
     JsonStreamReadHandler read_handler(stream, encoding ? encoding : QCS_UTF8);
+    // the conversion of text in another encoding is opened before the stream is read
+    if (read_handler.init("parseStream", xsink)) {
+        return -1;
+    }
     JsonStreamReader reader(&read_handler);
 
     ParseState state;
@@ -975,15 +979,37 @@ nothing JsonSaxParser::parse(string json_str, code callback) {
     parser.parseStream(fis, sub(hash<auto> e) { process_event(e); });
     @endcode
 
+    Text in another encoding than UTF-8 is converted to UTF-8 as it is read, once, with the state of the conversion
+    kept from one read to the next: a character cut off by the end of a read is converted with the next read, a byte
+    order mark at the start of text in UTF-16 or UTF-32 is removed (in the generic \c "UTF-16" encoding, or another
+    Unicode encoding without a byte order such as \c "UTF-32", it gives the byte order of the text, which is
+    big-endian without one), and the text of a stateful encoding (ex: \c "ISO-2022-JP", \c "UTF-7") is decoded in
+    the shift state left by the text before it; every encoding that @ref Qore::convert_encoding() "convert_encoding()"
+    converts to UTF-8 is supported, and the memory used does not depend on the size of the stream (since json 3.0).
+
     @param is the input stream to read from (must support read() method)
     @param callback the callback code to execute for each SAX event
     @param encoding optional character encoding (default: UTF-8)
 
-    @throw JSON-SAX-PARSE-ERROR if there is a parsing error
-    @throw INVALID-ENCODING a string or key of the JSON text read in UTF-8 is not valid UTF-8; the description has
-    the line and column after its closing quote and the byte offset in its value of the first invalid byte sequence
-    (since json 3.0)
+    @throw JSON-SAX-PARSE-ERROR if there is a parsing error, or the stream raised an exception, which follows it
+    @throw INVALID-ENCODING the text read in another encoding than UTF-8 is not valid in its encoding (a byte
+    sequence that is not a character of the encoding, or a character or shift sequence cut off by the end of the
+    stream): it is raised when the first such sequence is read, without reading the rest of the stream, and the
+    description has its byte offset in the bytes read from the stream (counting a byte order mark), ex:
+    <tt>"JsonSaxParser::parseStream(): the JSON text is not valid Shift_JIS: invalid byte sequence at byte offset
+    1234"</tt> (since json 3.0); a string or key of the JSON text read in UTF-8 is not valid UTF-8: the description
+    has the line and column after its closing quote and the byte offset in its value of the first invalid byte
+    sequence (since json 3.0)
+    @throw ENCODING-CONVERSION-ERROR \a encoding cannot be converted to UTF-8 (raised before the stream is read), or
+    the text has a byte sequence that has the form of a character of the encoding but is not defined in it (ex:
+    \c 0x81 in \c "Windows-1252"); the description has its byte offset in the stream (since json 3.0)
     @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
+
+    @since json 3.0 text in another encoding than UTF-8 is converted as it is read, and the first invalid byte sequence
+    raises \c INVALID-ENCODING with its byte offset in the stream; it was converted again for each read after an
+    invalid sequence, the error was raised only at the end of the stream as \c JSON-SAX-PARSE-ERROR without the
+    offset, and the text of a stateful encoding or of UTF-16 with a byte order mark was decoded without the state of
+    the text read before it
 */
 nothing JsonSaxParser::parseStream(Qore::InputStream[InputStream] is, code callback, *string encoding) {
     const QoreEncoding* enc = encoding ? QEM.findCreate(encoding) : QCS_UTF8;
