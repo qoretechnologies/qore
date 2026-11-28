@@ -1262,20 +1262,23 @@ authenticate();
       that restricted code created runs for that code
     - an object that a method of a lent object creates is lent too if its class is of the module of the method's code
       (the %Program of the class that declares the method: for a method that the lent object's class inherits from a
-      class of another module, that module, not the module of the lent object's class), unless a library module is
-      initialized in the method (its first load): the objects that the initialization creates belong to nobody; an
-      object of another module's class, or of a class that the restricted code supplies (its subclass of a module's
-      class), is not, so a method that creates an object of a class that its caller names (a factory) does not hand
-      out capabilities of other modules' classes; it does hand out those of every class of its own module, with the
-      constructor arguments that the caller gives, and a method that deserializes data creates objects of its own
-      module's classes with the member values that the caller gives, which are lent too
+      class of another module, that module, not the module of the lent object's class), unless a module (library
+      code or not) is initialized in the method (its first load): the objects that the initialization creates
+      belong to nobody; an object of another module's class, or of a class that the restricted code supplies (its
+      subclass of a module's class), is not, so a method that creates an object of a class that its caller names (a
+      factory) does not hand out capabilities of other modules' classes; it does hand out those of every class of
+      its own module, with the constructor arguments that the caller gives, and a method that deserializes data
+      creates objects of its own module's classes with the member values that the caller gives, which are lent too
     - a thread that a method of a lent object starts keeps what was lent for its whole life, also after the method
       returns; code of the restricted code that such a thread runs (a callback that it is given) is still restricted,
       and the objects that the thread creates are not lent
-    - an object that library code creates in its initialization, or with no code of the host on the stack (the
-      library's own shared state), is not lent, and neither is an object that restricted code creates, a copy that it
-      makes of a lent object, or an object that trusted code creates for it under a host grant (a policy barrier or a
-      system-policy capability): the grant does not outlive itself
+    - an object that module code creates in its initialization (the initializers of its constants, of the static
+      members of its classes and its \c init closure), or with no code of the host on the stack (the module's own
+      shared state), is not lent, also when the module is not library code (one loaded by its path, or found
+      through a module path that a %Program added) and the host loaded it: every %Program that requires the module
+      reaches that state; neither is an object that restricted code creates, a copy that it makes of a lent object,
+      or an object that trusted code creates for it under a host grant (a policy barrier or a system-policy
+      capability): the grant does not outlive itself
     - a sandbox that governs the calling code still governs the method's code (its policy, limits and interrupts);
       only the restrictions of the calling code's functional domains are lent: the file-system and network policy of
       the sandbox also applies to the paths and locations that the host configured the object with, so that a host
