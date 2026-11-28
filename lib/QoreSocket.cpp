@@ -7371,6 +7371,11 @@ static std::string qore_cares_debug_servers(struct ares_options& options, int& o
             options.qcache_max_ttl = 0;
             optmask |= ARES_OPT_QUERY_CACHE;
         }
+        if (opts.udp_max_queries > 0) {
+            // a new UDP socket after this many queries: a lookup's queries in sockets of their own
+            options.udp_max_queries = opts.udp_max_queries;
+            optmask |= ARES_OPT_UDP_MAX_QUERIES;
+        }
     }
     return servers;
 #else
@@ -7831,6 +7836,41 @@ static inline bool qore_cares_inject_query_loss() {
     return false;
 }
 
+//! Processes the sockets that a channel watches, and then its timeouts, once
+/** Each call of ares_process_fd() processes the timeouts of the whole channel after its socket: with a call for each
+    socket, a query whose answer waits in a socket processed later was ended as timed out when the lookup was delayed
+    past its deadline, as when the process ran late under load (qore#7915).  ares_process_fds() reads every socket
+    before it processes the timeouts.
+
+    @param channel the channel
+    @param fds the sockets that the channel watches, with the events it watches them for (SOCK_POLLIN,
+        SOCK_POLLOUT); with none, only the timeouts are processed
+*/
+static void qore_cares_process_fds(ares_channel_t* channel, const std::vector<std::pair<int, int>>& fds) {
+#if ARES_VERSION >= 0x012200
+    std::vector<ares_fd_events_t> events;
+    events.reserve(fds.size());
+    for (auto& [fd, ev] : fds) {
+        unsigned int flags = ((ev & SOCK_POLLIN) ? ARES_FD_EVENT_READ : 0)
+            | ((ev & SOCK_POLLOUT) ? ARES_FD_EVENT_WRITE : 0);
+        if (flags) {
+            events.push_back({static_cast<ares_socket_t>(fd), flags});
+        }
+    }
+    ares_process_fds(channel, events.empty() ? nullptr : events.data(), events.size(), ARES_PROCESS_FLAG_NONE);
+#else
+    // c-ares before 1.34 has no ares_process_fds(); the build takes c-ares 1.34.9 or later (see
+    // cmake/third-party-sources.cmake)
+    if (fds.empty()) {
+        ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
+        return;
+    }
+    for (auto& [fd, ev] : fds) {
+        ares_process_fd(channel, (ev & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD, (ev & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD);
+    }
+#endif
+}
+
 //! Processes one poll and restarts an unfinished lookup whose query was lost.
 /** A debug loss takes precedence over a ready answer or an expired timer. A real loss is detected
     after events are processed. Each restart replaces the channel and can also complete the lookup.
@@ -8255,18 +8295,7 @@ void QoreCaresAddrInfoResolver::startRepeat() {
 void QoreCaresAddrInfoResolver::process(ExceptionSink* xsink) {
     std::vector<std::pair<int, int>> fds;
     getExtraFds(fds);
-    if (fds.empty()) {
-        ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
-    } else {
-        for (auto& [fd, events] : fds) {
-            ares_socket_t rfd = (events & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD;
-            ares_socket_t wfd = (events & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD;
-            ares_process_fd(channel, rfd, wfd);
-            if (done) {
-                break;
-            }
-        }
-    }
+    qore_cares_process_fds(channel, fds);
     advance();
     if (done && status != ARES_SUCCESS) {
         raiseError(xsink);
@@ -9014,19 +9043,7 @@ private:
     DLLLOCAL void process() {
         std::vector<std::pair<int, int>> fds;
         getExtraFds(fds);
-        if (fds.empty()) {
-            ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
-            return;
-        }
-
-        for (auto& [fd, events] : fds) {
-            ares_socket_t rfd = (events & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD;
-            ares_socket_t wfd = (events & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD;
-            ares_process_fd(channel, rfd, wfd);
-            if (done) {
-                break;
-            }
-        }
+        qore_cares_process_fds(channel, fds);
     }
 
     DLLLOCAL void complete(int new_status, struct hostent* he) {
@@ -9557,19 +9574,7 @@ int QoreCaresNameInfoResolver::start(ExceptionSink* xsink) {
 void QoreCaresNameInfoResolver::process() {
     std::vector<std::pair<int, int>> fds;
     getExtraFds(fds);
-    if (fds.empty()) {
-        ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
-        return;
-    }
-
-    for (auto& [fd, events] : fds) {
-        ares_socket_t rfd = (events & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD;
-        ares_socket_t wfd = (events & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD;
-        ares_process_fd(channel, rfd, wfd);
-        if (done) {
-            break;
-        }
-    }
+    qore_cares_process_fds(channel, fds);
 }
 
 void QoreCaresNameInfoResolver::callback(void* arg, int status, int, char* node, char*) {

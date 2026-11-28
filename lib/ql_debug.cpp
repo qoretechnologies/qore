@@ -6637,6 +6637,7 @@ public:
         timeoutDuringConfirmation(c, dns);
         synchronousTransport(c, dns);
         lateAnswer(c, dns);
+        answersInLaterSocket(c, dns);
     }
 
 private:
@@ -7619,6 +7620,88 @@ private:
         UT_ASSERT(c, elapsed >= 5500, "c-ares late answer: the answer was sent late");
     }
 
+    //! The answers of a lookup whose queries have sockets of their own are all read when the lookup is processed
+    //! after the queries' deadline
+    /** Each ares_process_fd() call processed the timeouts of the whole channel after its socket: an answer that waited
+        in a socket processed later was dropped as timed out (qore#7915).  The lookup is processed after the deadline
+        by waiting for the time to pass, once both answers are in the sockets; the result does not depend on the time
+        that it takes.
+    */
+    static void answersInLaterSocket(UnitTestCounters& c, DnsServer& dns) {
+        dns.drain();
+        static const std::string v4("\x0a\x01\x02\x07", 4);
+        static const std::string v6("\x20\x01\x0d\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x07", 16);
+        QoreDbgCaresQueryOptions opts;
+        opts.tries = 1;
+        opts.timeout_ms = 300;
+        opts.query_cache = false;
+        // each query in a UDP socket of its own
+        opts.udp_max_queries = 1;
+        QueryOptionsHelper query_options(opts);
+        ExceptionSink xsink;
+        std::string found;
+        {
+            QoreCaresAddrInfoResolver r("sockets.qore-check.", nullptr, AF_UNSPEC, SOCK_STREAM, 0);
+            // the lookup runs until the server has both of its queries
+            std::vector<Query> queries;
+            for (int i = 0; i < 20 && queries.size() < 2; ++i) {
+                int rc = r.continuePoll(&xsink);
+                UT_ASSERT_EQ(c, 1, rc, "c-ares sockets: the lookup waits for its answers");
+                if (rc != 1) {
+                    return;
+                }
+                Query q;
+                while (dns.receive(q)) {
+                    queries.push_back(q);
+                }
+                if (queries.size() < 2) {
+                    std::vector<std::pair<int, int>> fds;
+                    r.getExtraFds(fds);
+                    std::vector<struct pollfd> pfds;
+                    pfds.push_back({dns.fd, POLLIN, 0});
+                    for (int p : dns.peers) {
+                        pfds.push_back({p, POLLIN, 0});
+                    }
+                    for (auto& [fd, events] : fds) {
+                        if (events & SOCK_POLLOUT) {
+                            pfds.push_back({fd, POLLOUT, 0});
+                        }
+                    }
+                    ::poll(pfds.data(), pfds.size(), HangGuardMs);
+                }
+            }
+            UT_ASSERT_EQ(c, 2, static_cast<int>(queries.size()), "c-ares sockets: the lookup sent both queries");
+            if (queries.size() != 2) {
+                return;
+            }
+            std::vector<std::pair<int, int>> fds;
+            r.getExtraFds(fds);
+            UT_ASSERT(c, fds.size() >= 2, "c-ares sockets: the queries are in sockets of their own");
+            for (const Query& q : queries) {
+                Answer a;
+                a.addrs.push_back(q.type == TypeA ? v4 : v6);
+                dns.reply(q, a);
+            }
+            // both answers wait in their sockets; the lookup is processed after the queries' deadline (a wait that
+            // a signal ends early is resumed)
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(opts.timeout_ms + 200);
+            while (std::chrono::steady_clock::now() < deadline) {
+                ::poll(nullptr, 0, static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                    deadline - std::chrono::steady_clock::now()).count()) + 1);
+            }
+            UT_ASSERT_EQ(c, 0, r.continuePoll(&xsink), "c-ares sockets: the lookup is done with both answers");
+            found = addressesOf(r);
+        }
+        std::string status = statusOf(xsink);
+        UT_ASSERT(c, status.empty(), "c-ares sockets: the lookup succeeds");
+        UT_ASSERT(c, found.find("10.1.2.7") != std::string::npos && found.find("2001:db8::7") != std::string::npos,
+            "c-ares sockets: the addresses of both families are found");
+        if (!status.empty() || found.find("10.1.2.7") == std::string::npos
+                || found.find("2001:db8::7") == std::string::npos) {
+            printf("  status %s; found: %s\n", status.c_str(), found.c_str());
+        }
+    }
+
     //! The lookups of each family that time out make the failure a timeout
     static void timeoutDuringConfirmation(UnitTestCounters& c, DnsServer& dns) {
         // the queries of an earlier case that were sent but not read, such as those of a lookup destroyed before
@@ -7632,6 +7715,7 @@ private:
         dns.queries.clear();
         ExceptionSink xsink;
         bool confirmed = false;
+        size_t max_sockets = 0;
         {
             QoreCaresAddrInfoResolver r("mixed.qore-check.", nullptr, AF_UNSPEC, SOCK_STREAM, 0);
             int a_queries = 0;
@@ -7646,10 +7730,15 @@ private:
                 Answer a;
                 a.after_a = true;
                 return a;
-            }, [&r, &confirmed] () {
+            }, [&r, &confirmed, &max_sockets] () {
                 if (r.running_check == QoreCaresAddrInfoResolver::Check::Confirm) {
                     confirmed = true;
                 }
+                // the most sockets that the lookup used at once: with more than one, an answer that waited in a later
+                // socket was dropped as timed out before qore#7915
+                std::vector<std::pair<int, int>> fds;
+                r.getExtraFds(fds);
+                max_sockets = std::max(max_sockets, fds.size());
                 return false;
             }, xsink);
         }
@@ -7657,7 +7746,7 @@ private:
         UT_ASSERT(c, confirmed, "c-ares timeout: the lookup of each family ran");
         UT_ASSERT(c, status == "ETIMEOUT", "c-ares timeout: the failure is a timeout");
         if (!confirmed || status != "ETIMEOUT") {
-            printf("  status %s; queries:", status.c_str());
+            printf("  status %s; sockets: %zu; queries:", status.c_str(), max_sockets);
             for (const std::string& q : dns.queries) {
                 printf(" %s", q.c_str());
             }

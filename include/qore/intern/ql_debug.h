@@ -565,6 +565,8 @@ struct QoreDbgCaresQueryOptions {
     int ndots = -1;
     //! false to make the channels keep no answer in their query cache
     bool query_cache = true;
+    //! if > 0, the channels use a new UDP socket after this many queries (1: each query has a socket of its own)
+    int udp_max_queries = 0;
 };
 
 //! Sets the query options of the c-ares channels made from now on that ask the servers of
