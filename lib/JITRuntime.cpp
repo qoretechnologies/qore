@@ -789,6 +789,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_object_is_valid", reinterpret_cast<void*>(&qore_rt_object_is_valid) },
     { "qore_rt_date_kind_matches", reinterpret_cast<void*>(&qore_rt_date_kind_matches) },
     { "qore_rt_value_is_live", reinterpret_cast<void*>(&qore_rt_value_is_live) },
+    { "qore_rt_value_is_weak_shared", reinterpret_cast<void*>(&qore_rt_value_is_weak_shared) },
     { "qore_rt_check_valid_object_call_receiver",
         reinterpret_cast<void*>(&qore_rt_check_valid_object_call_receiver) },
     { "qore_rt_object_has_exact_aot_target_class",
@@ -2275,6 +2276,12 @@ void qore_init_value_layout() {
 // documented in JITRuntime.h
 const QoreValueLayout* qore_jit_value_layout() {
     return qore_rt_value_layout.known ? &qore_rt_value_layout : nullptr;
+}
+
+//! Returns 1 if \a value is a list or hash that a new holder takes as a copy of its own (qore_weak_shared()), else 0:
+//! the test that code makes inline when the layout is known (QoreValueLayout, qore#7946)
+extern "C" DLLEXPORT int qore_rt_value_is_weak_shared(uint64_t value) {
+    return qore_weak_shared(fromBits(value)) ? 1 : 0;
 }
 
 extern "C" DLLEXPORT bool qore_rt_call_target_is_valid_object(uint64_t target_bits, const QoreClass* qc,

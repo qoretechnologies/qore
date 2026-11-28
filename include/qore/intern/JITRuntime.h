@@ -463,7 +463,7 @@ struct QoreJITObjectLayout {
 */
 const QoreJITObjectLayout* qore_jit_object_layout();
 
-//! The layout of the fields of nodes that the inline tests of JIT and AOT code read (qore#7850)
+//! The layout of the fields of nodes that the inline tests of JIT and AOT code read (qore#7850, qore#7946)
 /** The private data of lists, hashes and objects is not covered by the AOT runtime identity (the digest of the
     fingerprinted sources), so AOT code never compiles these offsets in: it reads them from
     \c qore_rt_value_layout, which the libqore that runs it fills when it is initialized, and takes the runtime helper
@@ -2500,6 +2500,9 @@ int qore_rt_date_kind_matches(uint64_t value, int32_t flags);
 //! Returns 0 for a deleted object or a list or hash freed under a weak reference, which is no value for a type
 //! (qore#7760), else 1
 int qore_rt_value_is_live(uint64_t value);
+//! Returns 1 if a value is a list or hash that a new holder takes as a copy of its own (qore_weak_shared()), else 0
+//! (qore#7946)
+int qore_rt_value_is_weak_shared(uint64_t value);
 //! Raises OBJECT-ALREADY-DELETED unless the method-call receiver is valid.
 void qore_rt_check_valid_object_call_receiver(uint64_t value,
         ExceptionSink* xsink);

@@ -14,12 +14,12 @@
 %exec-class AOTValueLayoutTest
 
 #! Tests that AOT code reads the fields of lists, hashes and objects that it tests inline at the offsets of the libqore
-#! that runs it (qore#7850)
+#! that runs it (qore#7850, qore#7946)
 /** The private data of lists, hashes and objects is not covered by the AOT runtime identity: AOT code reads its
     offsets from \c qore_rt_value_layout, which libqore fills when it is initialized, and takes the runtime helper of
     the test when that libqore does not know the layout (a debug build leaves it unknown with
-    \c QORE_DEBUG_VALUE_LAYOUT_UNKNOWN).  The inline live-value check of a guarded call (qore#7850) is checked: its code, and its results with the layout
-    known and unknown.
+    \c QORE_DEBUG_VALUE_LAYOUT_UNKNOWN).  The inline live-value check of a guarded call (qore#7850) and the weak share
+    test of a store (qore#7342) are checked: their code, and their results with the layout known and unknown.
 */
 class AOTValueLayoutTest inherits QUnit::Test {
     public {
@@ -63,6 +63,20 @@ string sub deleted_call() {
 }
 printf(\"%d %s %s\\n\", weak_loop(3), freed_call(), deleted_call());
 ";
+
+        #! a weakly designated list stored in another local: the local gets a copy of its own (qore#7342)
+        const ShareSource = "%modern
+%allow-weak-references
+sub main() {
+    list<int> l = (1, 2);
+    list<int> w;
+    w := l;
+    list<int> c = w;
+    c[0] = 9;
+    printf(\"%y %y\\n\", l, c);
+}
+main();
+";
     }
 
     private {
@@ -74,6 +88,7 @@ printf(\"%d %s %s\\n\", weak_loop(3), freed_call(), deleted_call());
 
     constructor() : QUnit::Test("AOT value layout", "1.0", \ARGV) {
         addTestCase("the live-value check of a guarded call is inline", \liveCheck());
+        addTestCase("the weak share test of a store reads the layout of the running libqore", \weakShare());
         set_return_value(main());
     }
 
@@ -104,6 +119,19 @@ printf(\"%d %s %s\\n\", weak_loop(3), freed_call(), deleted_call());
         # the results of the AST interpreter and IR execution: a freed list and a deleted object are no value for the
         # parameter (qore#7760)
         checkRuns(exe, "6 RUNTIME-OVERLOAD-ERROR RUNTIME-OVERLOAD-ERROR");
+    }
+
+    weakShare() {
+        string dump;
+        string exe = compile("share", ShareSource, 0, "QORE_DUMP_LLVM_IR=1", \dump);
+        string fn = getFunction(dump, "main");
+        list<string> tests = select getBlocks(fn), $1 =~ /^ws_container/;
+        assertGt(0, tests.size(), "the store tests the container inline: " + fn);
+        foreach string block in (tests) {
+            assertRegex("@qore_rt_value_layout", block, "the offsets are read from the layout of the running libqore: "
+                + block);
+        }
+        checkRuns(exe, "[1, 2] [9, 2]");
     }
 
     #! compiles \a src with qcc -O\a opt and the dump option \a dump_env, and returns the executable; \a dump gets stderr

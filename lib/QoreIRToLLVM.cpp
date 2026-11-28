@@ -2949,47 +2949,6 @@ void QoreIRToLLVM::takeOrRefCleanupSlot(llvm::Value* boxed, llvm::Value* slot, l
     builder->SetInsertPoint(owned);
 }
 
-namespace {
-//! the layout of the nodes that the inline test of a weakly shared list or hash reads (qore#7342)
-struct QoreWeakSharedLayout {
-    size_t hash_priv, hash_holders, list_priv, list_holders;
-    //! the offset of the 16 bits whose low 11 bits are the type of a node (AbstractQoreNode::type, a bit field)
-    size_t type;
-};
-
-const QoreWeakSharedLayout& qore_weak_shared_layout() {
-    static const QoreWeakSharedLayout off = [] {
-        QoreWeakSharedLayout o;
-        qore_hash_private::weakSharedOffsets(o.hash_priv, o.hash_holders);
-        qore_list_private::weakSharedOffsets(o.list_priv, o.list_holders);
-        // the address of a bit field cannot be taken: the offset is the one at which nodes of three types read as
-        // their type
-        ReferenceHolder<QoreHashNode> h(new QoreHashNode, nullptr);
-        ReferenceHolder<QoreListNode> l(new QoreListNode, nullptr);
-        SimpleRefHolder<QoreStringNode> str(new QoreStringNode);
-        auto type_at = [](const AbstractQoreNode* n, size_t at) {
-            uint16_t v;
-            memcpy(&v, reinterpret_cast<const char*>(n) + at, sizeof(v));
-            return static_cast<qore_type_t>(v & 0x7ff);
-        };
-        o.type = 0;
-        for (size_t at = sizeof(void*); at < sizeof(void*) + 16; at += 2) {
-            if (type_at(*h, at) == NT_HASH && type_at(*l, at) == NT_LIST && type_at(*str, at) == NT_STRING) {
-                o.type = at;
-                break;
-            }
-        }
-        // the inline test reads the type there: a layout that it cannot find is a hard error
-        if (!o.type) {
-            fprintf(stderr, "qore: cannot find the type field of a node for the JIT's weak share test\n");
-            abort();
-        }
-        return o;
-    }();
-    return off;
-}
-}
-
 // documented in QoreIRToLLVM.h
 llvm::Value* QoreIRToLLVM::valueLayoutField(llvm::Module& module, size_t field_offset, uint32_t jit_value) {
     if (!aot_mode) {
@@ -3018,7 +2977,7 @@ llvm::Value* QoreIRToLLVM::emitWithValueLayout(llvm::Module& module, llvm::Funct
     if (!aot_mode) {
         return jit_layout ? inline_test(*jit_layout) : helper();
     }
-    // AOT code: the layout of the libqore that runs it, which may not know it (qore#7850)
+    // AOT code: the layout of the libqore that runs it, which may not know it (qore#7946)
     llvm::Value* known = builder->CreateICmpNE(valueLayoutField(module, offsetof(QoreValueLayout, known), 0),
         llvm::ConstantInt::get(i32_type, 0));
     llvm::BasicBlock* inline_bb = llvm::BasicBlock::Create(ctx, "layout_known", func);
@@ -3054,47 +3013,51 @@ llvm::Value* QoreIRToLLVM::emitNodeTypeInline(llvm::Module& module, llvm::Value*
 }
 
 llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value) {
-    const QoreWeakSharedLayout& off = qore_weak_shared_layout();
-    llvm::LLVMContext& ctx = module.getContext();
-    llvm::Type* i8 = llvm::Type::getInt8Ty(ctx);
-    llvm::Type* i16 = llvm::Type::getInt16Ty(ctx);
-    llvm::Type* i32 = llvm::Type::getInt32Ty(ctx);
     llvm::Type* i1 = llvm::Type::getInt1Ty(ctx);
-    llvm::BasicBlock* entry = builder->GetInsertBlock();
-    llvm::BasicBlock* node_bb = llvm::BasicBlock::Create(ctx, "ws_node", func);
-    llvm::BasicBlock* cont_bb = llvm::BasicBlock::Create(ctx, "ws_container", func);
-    llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "ws_tested", func);
-    // a plain node pointer: the tag of a pointer (QoreValue::TAG16_POINTER, which is private) in bits 63-48
-    llvm::Value* is_ptr = builder->CreateICmpEQ(builder->CreateLShr(value, 48),
-        llvm::ConstantInt::get(i64_type, 0xFFFA));
-    builder->CreateCondBr(is_ptr, node_bb, done_bb);
+    return emitWithValueLayout(module, func, i1, [&](const QoreValueLayout& l) -> llvm::Value* {
+        llvm::Type* i8 = llvm::Type::getInt8Ty(ctx);
+        llvm::BasicBlock* entry = builder->GetInsertBlock();
+        llvm::BasicBlock* node_bb = llvm::BasicBlock::Create(ctx, "ws_node", func);
+        llvm::BasicBlock* cont_bb = llvm::BasicBlock::Create(ctx, "ws_container", func);
+        llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "ws_tested", func);
+        // a plain node pointer: the tag of a pointer (QoreValue::TAG16_POINTER, which is private) in bits 63-48
+        llvm::Value* is_ptr = builder->CreateICmpEQ(builder->CreateLShr(value, 48),
+            llvm::ConstantInt::get(i64_type, 0xFFFA));
+        builder->CreateCondBr(is_ptr, node_bb, done_bb);
 
-    builder->SetInsertPoint(node_bb);
-    llvm::Value* ptr = builder->CreateIntToPtr(
-        builder->CreateAnd(value, llvm::ConstantInt::get(i64_type, 0xFFFFFFFFFFFFULL)), ptr_type);
-    llvm::Value* type = builder->CreateAnd(builder->CreateLoad(i16, builder->CreateConstGEP1_64(i8, ptr, off.type)),
-        llvm::ConstantInt::get(i16, 0x7ff));
-    llvm::Value* is_hash = builder->CreateICmpEQ(type, llvm::ConstantInt::get(i16, NT_HASH));
-    llvm::Value* is_list = builder->CreateICmpEQ(type, llvm::ConstantInt::get(i16, NT_LIST));
-    builder->CreateCondBr(builder->CreateOr(is_hash, is_list), cont_bb, done_bb);
+        builder->SetInsertPoint(node_bb);
+        llvm::Value* ptr = builder->CreateIntToPtr(
+            builder->CreateAnd(value, llvm::ConstantInt::get(i64_type, 0xFFFFFFFFFFFFULL)), ptr_type);
+        llvm::Value* type = emitNodeTypeInline(module, ptr, l);
+        llvm::Value* is_hash = builder->CreateICmpEQ(type, llvm::ConstantInt::get(i32_type, NT_HASH));
+        llvm::Value* is_list = builder->CreateICmpEQ(type, llvm::ConstantInt::get(i32_type, NT_LIST));
+        builder->CreateCondBr(builder->CreateOr(is_hash, is_list), cont_bb, done_bb);
 
-    builder->SetInsertPoint(cont_bb);
-    auto pick = [&](size_t h, size_t l) {
-        return builder->CreateSelect(is_hash, llvm::ConstantInt::get(i64_type, h), llvm::ConstantInt::get(i64_type, l));
-    };
-    llvm::Value* priv = builder->CreateLoad(ptr_type,
-        builder->CreateGEP(i8, ptr, pick(off.hash_priv, off.list_priv)));
-    llvm::Value* holders = builder->CreateLoad(i32,
-        builder->CreateGEP(i8, priv, pick(off.hash_holders, off.list_holders)));
-    llvm::Value* shared = builder->CreateICmpNE(holders, llvm::ConstantInt::get(i32, 0));
-    builder->CreateBr(done_bb);
+        builder->SetInsertPoint(cont_bb);
+        auto pick = [&](size_t h_field, uint32_t h, size_t l_field, uint32_t lv) {
+            return builder->CreateZExt(builder->CreateSelect(is_hash, valueLayoutField(module, h_field, h),
+                valueLayoutField(module, l_field, lv)), i64_type);
+        };
+        llvm::Value* priv = builder->CreateLoad(ptr_type, builder->CreateGEP(i8, ptr,
+            pick(offsetof(QoreValueLayout, hash_priv_offset), l.hash_priv_offset,
+                offsetof(QoreValueLayout, list_priv_offset), l.list_priv_offset)));
+        llvm::Value* holders = builder->CreateLoad(i32_type, builder->CreateGEP(i8, priv,
+            pick(offsetof(QoreValueLayout, hash_holders_offset), l.hash_holders_offset,
+                offsetof(QoreValueLayout, list_holders_offset), l.list_holders_offset)));
+        llvm::Value* shared = builder->CreateICmpNE(holders, llvm::ConstantInt::get(i32_type, 0));
+        builder->CreateBr(done_bb);
 
-    builder->SetInsertPoint(done_bb);
-    llvm::PHINode* phi = builder->CreatePHI(i1, 3);
-    phi->addIncoming(llvm::ConstantInt::getFalse(ctx), entry);
-    phi->addIncoming(llvm::ConstantInt::getFalse(ctx), node_bb);
-    phi->addIncoming(shared, cont_bb);
-    return phi;
+        builder->SetInsertPoint(done_bb);
+        llvm::PHINode* phi = builder->CreatePHI(i1, 3);
+        phi->addIncoming(llvm::ConstantInt::getFalse(ctx), entry);
+        phi->addIncoming(llvm::ConstantInt::getFalse(ctx), node_bb);
+        phi->addIncoming(shared, cont_bb);
+        return phi;
+    }, [&]() -> llvm::Value* {
+        auto helper = module.getOrInsertFunction("qore_rt_value_is_weak_shared",
+            llvm::FunctionType::get(i32_type, {i64_type}, false));
+        return builder->CreateICmpNE(builder->CreateCall(helper, {value}), llvm::ConstantInt::get(i32_type, 0));
+    });
 }
 
 // documented in QoreIRToLLVM.h

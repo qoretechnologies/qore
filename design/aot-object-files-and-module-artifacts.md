@@ -368,14 +368,15 @@ automatically:
   the restriction that a domain maps to changes the identity (qore#7526).
 - **Layout of the values tested inline.** The private data of lists, hashes and
   objects (`qore_list_private.h`, `QoreHashNodeIntern.h`, `QoreObjectIntern.h`)
-  is not fingerprinted, so AOT code must not compile its offsets in. The
-  live-value check of a guarded call (qore#7850) reads them from
-  `qore_rt_value_layout` (`QoreValueLayout`,
-  `include/qore/intern/JITRuntime.h`), which `qore_init()` fills from the
-  running libqore (`qore_init_value_layout()`), with invariant loads that LLVM
-  hoists out of loops; when that libqore does not know the layout (`known` is 0)
-  the code calls the runtime helper of the test (`qore_rt_value_is_live()`). A
-  change of that private data therefore needs no new identity. JIT code takes
+  is not fingerprinted, so AOT code never compiles its offsets in. The inline
+  tests that read it (the live-value check of a guarded call, qore#7850, and the
+  weak share test of a store, qore#7342) read them from `qore_rt_value_layout`
+  (`QoreValueLayout`, `include/qore/intern/JITRuntime.h`), which `qore_init()`
+  fills from the running libqore (`qore_init_value_layout()`), with invariant
+  loads that LLVM hoists out of loops; when that libqore does not know the
+  layout (`known` is 0) the code calls the runtime helper of the test
+  (`qore_rt_value_is_live()`, `qore_rt_value_is_weak_shared()`). A change of
+  that private data therefore needs no new identity (qore#7946). JIT code takes
   the offsets of the running libqore as constants. A debug build of the library
   leaves the layout unknown with `QORE_DEBUG_VALUE_LAYOUT_UNKNOWN`, for the
   tests of that path (`examples/test/ir/AOTValueLayout.qtest`).
