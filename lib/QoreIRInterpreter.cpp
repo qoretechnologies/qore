@@ -16146,11 +16146,16 @@ load_local_done:
             case QoreIROpcode::HashKeyAccess:
             case QoreIROpcode::HashKeyAccessHash:
             case QoreIROpcode::HashKeyAccessHashGuarded: {
+                // an exception goes to the instruction's exception target, the handler of the try block of an access
+                // that can raise (QoreIRLowering::lowerHashObjectDereference(), qore#7904)
                 auto* hka_inst = static_cast<QoreIRHashKeyAccessInstruction*>(inst);
                 bool preserve_weak_result = isDotEvalOnlyBase(inst);
                 QoreValue raw_base = getIRValue(values, hka_inst->operands[0]);
                 QoreIROperandHolder base_holder(raw_base, xsink);
                 if (xsink && *xsink) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -16165,6 +16170,9 @@ load_local_done:
                         out = qore_object_private::evalMember(o, hka_inst->key_name, xsink);
                     }
                     if (xsink && *xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -16175,6 +16183,9 @@ load_local_done:
                     if (h) {
                         out = h->getKeyValue(hka_inst->key_name.c_str(), xsink);
                         if (xsink && *xsink) {
+                            if (branchToExceptionTarget(inst)) {
+                                break;
+                            }
                             unwindForException();
                             cleanupLocalCaches();
                             return exitAfterUnwind();
@@ -16186,6 +16197,9 @@ load_local_done:
                     const QoreHashNode* h = base.get<const QoreHashNode>();
                     out = h->getKeyValue(hka_inst->key_name.c_str(), xsink);
                     if (xsink && *xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -16196,6 +16210,9 @@ load_local_done:
                     QoreObject* o = const_cast<QoreObject*>(base.get<const QoreObject>());
                     out = qore_object_private::evalMember(o, hka_inst->key_name, xsink);
                     if (xsink && *xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -16206,6 +16223,9 @@ load_local_done:
                     out = qore_ir_hash_key_access_through_reference(base, hka_inst->key_name.c_str(),
                         preserve_weak_result, xsink);
                     if (xsink && *xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -16217,6 +16237,9 @@ load_local_done:
                 if (!preserve_weak_result || qore_value_is_object_weak_reference(out)) {
                     evaluateOwnedWeakReferenceResult(out, xsink);
                     if (xsink && *xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
