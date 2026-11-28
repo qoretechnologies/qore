@@ -1997,7 +1997,28 @@ public:
     }
 };
 
-static QoreThreadLocalStorage<ThreadData> thread_data;
+//! The ThreadData of the current thread
+/** A thread-local pointer read directly: the runtime reads it about 20 times per call of Qore code, and
+    QoreThreadLocalStorage::get() costs an exported function call and a lookup for each read (qore#7936).  It is set
+    when the thread's data is created and cleared when it is deleted, as the storage key was.
+*/
+class ThreadDataTls {
+public:
+    DLLLOCAL ThreadData* get() const {
+        return td;
+    }
+
+    DLLLOCAL void set(ThreadData* p) {
+        td = p;
+    }
+
+private:
+    static constinit thread_local ThreadData* td;
+};
+
+constinit thread_local ThreadData* ThreadDataTls::td = nullptr;
+
+static ThreadDataTls thread_data;
 
 //! Sets the Program context of the thread, publishing its type retirement epoch when it enters or leaves Qore code
 /** The epoch is published when the context is set from none and cleared when it is cleared (see
