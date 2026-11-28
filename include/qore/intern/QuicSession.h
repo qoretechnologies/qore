@@ -1245,13 +1245,20 @@ public:
         the new path immediately while validating in the background. If validation
         fails, ngtcp2 falls back to the old path automatically.
 
+        A migration is made only when both sides have a spare connection ID: the client one of the server's for the
+        new path (ngtcp2 checks it: NGTCP2_ERR_CONN_ID_BLOCKED), and the server one of the client's to answer on the
+        new path (RFC 9000 section 5.1.1: the migrating endpoint should ensure it; see serverSpareClientCidsLocked()).
+        Without the latter, ngtcp2 1.25.0 took the migration on the connection ID of the path the client left and then
+        closed the connection with CONNECTION_ID_LIMIT_ERROR, and ngtcp2 1.26.0 stays on the path the client left,
+        so the connection stalls (qore#7847).
+
         @param new_local new local address (from getsockname on new socket)
         @param new_local_len local address length
         @param new_remote new remote address
         @param new_remote_len remote address length
         @param xsink exception sink
-        @param conn_id_blocked if not null, set to true instead of raising an exception when the peer has provided
-        no spare connection ID for a new path (NGTCP2_ERR_CONN_ID_BLOCKED); ngtcp2 changes nothing then
+        @param conn_id_blocked if not null, set to true instead of raising an exception when a side has no spare
+        connection ID for a new path; nothing is changed then
         @return 0 on success, 1 if the migration was not made for lack of a spare connection ID (only with
         \a conn_id_blocked), -1 on error
     */
@@ -1259,6 +1266,18 @@ public:
         const struct sockaddr* new_local, socklen_t new_local_len,
         const struct sockaddr* new_remote, socklen_t new_remote_len,
         ExceptionSink* xsink, bool* conn_id_blocked = nullptr);
+
+    //! Returns true if the server holds a spare connection ID of the client for a new path (qore#7847)
+    /** See serverSpareClientCidsLocked(); a client only.  Thread-safe: acquires mtx_.  A migration that finds none is
+        counted (see qore_quic_test_client_spare_cid_blocks(), debug builds only).
+    */
+    DLLLOCAL bool serverHoldsSpareClientCid();
+
+#ifdef DEBUG
+    //! Debug-only: true if the datagrams that the client sends are dropped (see
+    //! qore_quic_test_client_dead_next_migration())
+    DLLLOCAL bool testDeadPath() const { return test_dead_path_.load(std::memory_order_acquire); }
+#endif
 
     //! Get the peer (client) certificate after TLS handshake completes
     /** Returns the peer's X.509 certificate (with incremented reference count).
@@ -1851,6 +1870,34 @@ private:
     DLLLOCAL static void randCallback(uint8_t* dest, size_t destlen,
                              const ngtcp2_rand_ctx* rand_ctx);
 
+    //! Returns the number of the client's connection IDs that the server holds unused (qore#7847)
+    /** The client's connection IDs that it issued and ngtcp2 has not removed (client_cids_) and that the server has
+        neither used (seen as the destination of a received packet) nor taken for the path of a migration that the
+        client received nothing on, less one for each migration since the client last received a packet with a
+        connection ID that the server had not used before.  A connection ID that the server retires stays counted as
+        used or taken until ngtcp2 removes it.  The NEW_CONNECTION_ID frame of a connection ID issued is taken as
+        received by the server: its packet is sent before those of a migration made after it; if it is lost, the
+        server cannot follow the migration until it is sent again.  A client only; must be called with mtx_ held.
+    */
+    DLLLOCAL int64_t serverSpareClientCidsLocked() const;
+
+    //! Records the destination connection ID of a packet that the client received (a client only, mtx_ held)
+    /** A connection ID that the server had not used before, after migrations, is the one of the client's last path;
+        the server takes the client's unused connection IDs in the order it received them, so the unused ones issued
+        before it were taken for the paths of the migrations before the last one, at most one for each.  A packet with
+        a connection ID that the server used before tells nothing about a migration (it can also be one replayed by an
+        attacker).
+
+        Limitation: the client takes the order in which it issued its connection IDs for the order in which the server
+        received them.  When a NEW_CONNECTION_ID frame is lost and sent again after a later one, the server receives
+        them in another order, and a migration whose path the client received nothing on can be counted with the wrong
+        connection ID: the one marked as taken is still unused at the server, and the one taken stays counted as spare
+        until the server retires it (which removes it).  The count is right again when ngtcp2 removes the one taken,
+        except that the one marked stays counted as taken until the server retires it, which it does only when it uses
+        it; ngtcp2 does not tell the client which connection IDs the server holds.
+    */
+    DLLLOCAL void noteReceivedDcidLocked(const uint8_t* data, size_t len);
+
     //! Generate new connection ID
     DLLLOCAL static int getNewConnectionIdCallback(ngtcp2_conn* conn, ngtcp2_cid* cid,
                                           uint8_t* token, size_t cidlen,
@@ -2245,6 +2292,34 @@ private:
         assume a 1:1 mapping between increments and migration operations.
     */
     std::atomic<uint64_t> migration_gen_{0};
+
+    //! A connection ID of a client (its SCID) that the server can hold (qore#7847)
+    struct ClientCid {
+        std::string cid;
+        //! true once the server has used it as the destination of a packet that the client received
+        bool used = false;
+        //! true if the server took it for the path of a migration that the client received nothing on
+        bool taken = false;
+    };
+    //! A client's connection IDs from its first one and those it issued until ngtcp2 removes them; protected by mtx_
+    /** See serverSpareClientCidsLocked(); a client only
+    */
+    std::vector<ClientCid> client_cids_;
+    //! the migrations that the client made since it last received a packet with a connection ID that the server had
+    //! not used before: each can take a connection ID of the client at the server; protected by mtx_
+    uint64_t client_migrations_pending_ = 0;
+    //! true while initiateMigration() runs ngtcp2_conn_initiate_immediate_migration(): a path validation aborted then
+    //! is that of a path that a migration left; protected by mtx_
+    bool in_initiate_migration_ = false;
+    //! the local address of the client's last migration: the path that a failed path validation must be for to
+    //! release the migration's count (see pathValidationCallback()); protected by mtx_
+    struct sockaddr_storage last_migration_local_ = {};
+    socklen_t last_migration_local_len_ = 0;
+#ifdef DEBUG
+    //! the datagrams that the client sends are dropped until its next migration (see
+    //! qore_quic_test_client_dead_next_migration())
+    std::atomic<bool> test_dead_path_{false};
+#endif
     int64_t goaway_max_stream_id_{-1};               //!< max stream ID from received GOAWAY; protected by mtx_
     std::string host_;                               //!< server hostname for :authority fallback
     //! why the server certificate failed verification (see clientVerifyCallback()); protected by mtx_
@@ -2735,6 +2810,33 @@ DLLLOCAL void qore_quic_test_hold_client_settings(bool hold);
 //! Debug-only: server connections closed from now on send nothing to their peer: no HTTP/3 GOAWAY and no
 //! CONNECTION_CLOSE, as for a server process that is killed (qore#6930)
 DLLLOCAL void qore_quic_test_silent_server_close(bool silent);
+
+//! Debug-only: the active_connection_id_limit transport parameter of the server connections created from now on
+/** A server connection holds at most this number of the client's connection IDs, so the client provides it fewer
+    spare ones, and a test runs it out of them after fewer migrations (qore#7847).
+
+    @param limit the limit (at least 2, as RFC 9000 section 18.2 requires), or 0 for the default
+    (QuicSession::QUIC_ACTIVE_CONNECTION_ID_LIMIT)
+
+    @return the previous value (0 for the default)
+*/
+DLLLOCAL int64_t qore_quic_test_server_active_cid_limit(int64_t limit);
+
+//! Debug-only: the path of the next migration of a QUIC client cannot be validated (qore#7847)
+/** The datagrams that the client sends after its next migration are dropped until its migration after it, as on a
+    path that cannot reach the server; the client's path validation then fails.
+
+    @param on true to arm, false to disarm
+*/
+DLLLOCAL void qore_quic_test_client_dead_next_migration(bool on);
+
+//! Debug-only: true if the datagrams that a client session sends are to be dropped (see
+//! qore_quic_test_client_dead_next_migration())
+DLLLOCAL bool qore_quic_test_client_drops_sends(const QuicSession& session);
+
+//! Debug-only: the number of client migrations that waited because the server held no spare connection ID of the
+//! client (see QuicSession::serverHoldsSpareClientCid())
+DLLLOCAL int64_t qore_quic_test_client_spare_cid_blocks();
 
 //! Debug-only: the number of client sessions whose SETTINGS are held (see qore_quic_test_hold_client_settings())
 DLLLOCAL int64_t qore_quic_test_held_client_settings();

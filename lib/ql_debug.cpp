@@ -26726,6 +26726,42 @@ static QoreValue f_dbg_quic_silent_server_close(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+//! Debug-only: the path of the next migration of a QUIC client cannot be validated (qore#7847)
+/** See qore_quic_test_client_dead_next_migration()
+*/
+static QoreValue f_dbg_quic_client_dead_next_migration(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_quic_test_client_dead_next_migration(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! Debug-only: the number of QUIC client migrations that waited for the server to hold a spare connection ID
+/** See qore_quic_test_client_spare_cid_blocks()
+*/
+static QoreValue f_dbg_quic_client_spare_cid_blocks(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_quic_test_client_spare_cid_blocks();
+}
+
+//! Debug-only: sets the active_connection_id_limit of the server QUIC connections created from now on (qore#7847)
+/** See qore_quic_test_server_active_cid_limit()
+
+    @param limit the limit (2 or more), or 0 for the default
+
+    @return the previous value (0 for the default)
+*/
+static QoreValue f_dbg_quic_server_active_cid_limit(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64_t limit = get_param_value(params, 0).getAsBigInt();
+    // RFC 9000 section 18.2: the value must be at least 2
+    if (limit && (limit < 2 || limit > 64)) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_server_active_cid_limit(): invalid limit %lld; expecting "
+            "0 for the default or 2 - 64", (long long)limit);
+        return QoreValue();
+    }
+    return qore_quic_test_server_active_cid_limit(limit);
+}
+
 //! Debug-only: holds back the server's HTTP/3 SETTINGS from the client sessions, or releases them
 /** See qore_quic_test_hold_client_settings()
 */
@@ -40790,6 +40826,14 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_silent_server_close", f_dbg_quic_silent_server_close,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "silent");
+    qns.addBuiltinVariant("dbg_quic_client_dead_next_migration", f_dbg_quic_client_dead_next_migration,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_quic_client_spare_cid_blocks", f_dbg_quic_client_spare_cid_blocks,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_server_active_cid_limit", f_dbg_quic_server_active_cid_limit,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntOrNothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit");
     qns.addBuiltinVariant("dbg_quic_hold_client_settings", f_dbg_quic_hold_client_settings,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
