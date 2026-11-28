@@ -1743,7 +1743,13 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     module (one found in a directory of library code) has the restrictions of the Program that loads it first, with the
     module parse option masks applied (see @ref module_parse_option_masks); the Program of any other module (one that
     its loader chose by its path or as source text) also takes and locks the restrictions of the code on the call
-    stack when it is loaded, which no mask strips, and a module that code with restrictions has loaded that way
+    stack when it is loaded, which no mask strips; the module's parse directives still set its own options, except
+    the positive options that give code capabilities that the loading code may not have, which raise a parse
+    exception (@ref no-child-restrictions "%no-child-restrictions", @ref allow-injection "%allow-injection",
+    @ref allow-debugger "%allow-debugger", @ref enable-debug "%enable-debug", \c %allow-reparse and
+    @ref allow-opaque-references "%allow-opaque-references"): of the positive options, only
+    @ref allow-weak-references "%allow-weak-references", which changes only the syntax of code, can be set.  A
+    module that code with restrictions has loaded that way
     (also by module or library code that it gives the path or the source) is its own: it cannot take the name of a
     module of the module path.
     @par

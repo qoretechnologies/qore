@@ -192,8 +192,6 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - RestSchemaModuleLazyTypes-<n>: the modules are loaded and compared in child processes
         # - WebSocketProgramEnd: the server whose Program ends with an open connection is a child process; the
         #   WebSocket client in the test's own process only drives it
-        # - TerminalIoRestrictedLoad (#6438): the modules are loaded first in child processes that set their own
-        #   --exec-mode and in a qcc executable
         # - thread-data-clear-reentrant (#7265): its probe runs in child processes that set their own --exec-mode
         # - AOTModuleForeignThread (#6045 follow-up): it compiles a module with qcc and runs its probes in child
         #   processes that set their own --exec-mode
@@ -205,19 +203,10 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   differ
         # - default-encoding-keys (#6604): its checks run in child processes whose default character encodings
         #   differ
-        # - ParseStackBoundary-2 (#6047): the module loads that it checks in the primary thread run in child processes
-        # - ParseStackBoundary-5 (#6420): the AOT module loads that it checks run in child processes (the fixture)
         # - parse-load-module-location (#6047): its module loads run in child processes, one for each stack size
-        # - dataframe-aot-plugin-helpers (#6130): its probes run in child processes that set their own --exec-mode,
-        #   in qcc executables and with a module compiled by qcc
         # - dataframe-plugin-exception-handler (#6135): its probes run in child processes that set their own
         #   --exec-mode
-        # - plugin-order-identity (#6136): its probes run in child processes that set their own --exec-mode, in qcc
-        #   executables and with a module compiled by qcc
         # - dataframe-inline-mask-subscript (#6141): its probes run in child processes that set their own --exec-mode
-        # - declaration-initializer-scope (#6268): its scripts run in child processes that set their own --exec-mode
-        #   and in qcc executables
-        # - AOTBatchRefusedErrorOutput (#7700): its checks run qcc and the executables that it links in child processes
         # - parquet-memory-pool (#6171): its checks run in child processes without an execution mode, natively and
         #   under valgrind
         # - broken-list-range-past-end (#5757): its check runs a legacy script, which only the AST interpreter runs,
@@ -230,6 +219,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   reapers it inspects
         # - unhandled-exception-report: its checks run in child processes without an execution mode, whose threads
         #   raise unhandled exceptions at the same time
+        # - asyncio_callback_worker_start_failure (#7834): its checks run in child processes without an execution mode,
+        #   whose callback workers are only those they start and whose output the test checks
         # - asyncio_callback_exception_stderr (#6275): its checks run in child processes without an execution mode,
         #   whose standard output and error output it reads
         # - asyncio_poll_complete_notify (#6804): its checks run in child processes without an execution mode, whose
@@ -242,8 +233,6 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   and arm a debug hook in them
         # - entry-cpp-exception (#6255): its checks run in child processes that set their own --exec-mode and in qcc
         #   executables, which arm a debug hook
-        # - frame-check-stack (#6124, #6414): its checks run a fixture that sets its own execution mode, in child
-        #   processes and in qcc executables
         # - RestSchemaImportTool (#6190): its checks run tools/rest-schema-import.qr in child processes
         # - ir-guard-profile-types (#6421): its checks run in child processes that set their own --exec-mode
         # - ModuleCleanupCancel (#6510): its checks run in child processes that set their own --exec-mode
@@ -278,8 +267,6 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as qcc executables
         # - short-string-access of the dataframe, i18n, logger_bin and tokenizer modules (#7062): their probes run in
         #   child processes that set their own --exec-mode and as qcc executables
-        # - reflection-module-init-barrier-oom: its script runs in child processes that set their own execution
-        #   modes and as a qcc executable, which arm a debug hook and whose failed module load ends the process
         # - AOTModuleBuiltinApiIdentity (#7183): its checks compile modules and load them in child processes of its own
         #   binary started without an execution mode
         # - AOTGuardedMethodEntryReturnKind (#6860): its checks run qcc in child processes started without an execution
@@ -300,23 +287,15 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   started with a module directory of library code, as a module's initialization runs once in a process
         # - small-main-stack-startup (#7663): its checks run in child interpreters and a qcc executable without an
         #   execution mode, under a small stack rlimit, as the checks are of the start of the process
-        # - AOTStringSplitTrim (#5578 theme F), StringFastPathFrames (#7711) and ListJoinFastPathFrames (#7731): their
-        #   checks run in child processes that set their own execution modes and in qcc executables
         # - module-hash-deps and module-deps-hash (#7796): their checks load modules from source and compiled with qcc
         #   in child processes that set their own execution modes, as a module is loaded once in a process
         # - qcc-require-cycles (#7808): its checks compile modules with qcc and load them from source and AOT in child
         #   processes that set their own execution modes
-        # - TruncatedQmod (#7804): its checks cut a module that it compiles with qcc and load it in child processes that
-        #   set their own execution modes and from a qcc executable
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/misc/module-loader/qcc-require-cycles.qtest",
-                                 "examples/test/qore/misc/module-loader/TruncatedQmod.qtest",
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
                                  "examples/test/ir/AOTEmptyRegex.qtest",
-                                 "examples/test/ir/AOTStringSplitTrim.qtest",
-                                 "examples/test/ir/StringFastPathFrames.qtest",
-                                 "examples/test/ir/ListJoinFastPathFrames.qtest",
                                  "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",
                                  "examples/test/ir/AOTModuleBuiltinApiIdentity.qtest",
@@ -326,7 +305,6 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/ir/AOTFusedFoldVerify.qtest",
                                  "examples/test/ir/JITFinalizeCancellation.qtest",
                                  "examples/test/ir/ir-guard-profile-types/ir-guard-profile-types.qtest",
-                                 "examples/test/ir/AOTBatchRefusedErrorOutput.qtest",
                                  "examples/test/ir/AOTInstanceOfTypePath.qtest",
                                  "examples/test/ir/AOTDumpInfoPendingConstants.qtest",
                                  "examples/test/ir/AOTDumpInfoFindCallRef.qtest",
@@ -341,29 +319,24 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/threads/thread-reaper/thread-reaper.qtest",
                                  "examples/test/qore/diagnostics/exception-report-limit.qtest",
                                  "examples/test/qore/threads/unhandled-exception-report.qtest",
-                                 "examples/test/qore/threads/frame-check-stack.qtest",
                                  "examples/test/qore/threads/fork-child-signal-thread.qtest",
                                  "examples/test/qore/classes/Program/self-held-program-module-decls-exit.qtest",
                                  "examples/test/qore/classes/AsyncIoController/asyncio_callback_exception_stderr.qtest",
+                                 "examples/test/qore/classes/AsyncIoController/asyncio_callback_worker_start_failure.qtest",
                                  "examples/test/qore/classes/AsyncIoController/asyncio_poll_complete_notify.qtest",
                                  "examples/test/qore/classes/AsyncIoController/asyncio_cancel_fork.qtest",
                                  "examples/test/qore/classes/AsyncIoController/asyncio_worker_fork.qtest",
                                  "examples/test/ir/AOTModuleForeignThread.qtest",
-                                 "examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-2.qtest",
-                                 "examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-5.qtest",
                                  "examples/test/module-cpp-api/parse-load-module-location/"
                                  "parse-load-module-location.qtest",
                                  "examples/test/qore/strings/short-string-native-access.qtest",
                                  "examples/test/qore/security/sandbox-module-source-policy-library.qtest",
                                  "examples/test/qore/threads/deferred-callback-runtime-parse-options.qtest",
-                                 "examples/test/qore/misc/declaration-initializer-scope.qtest",
-                                 "examples/test/qore/misc/reflection-module-init-barrier-oom.qtest",
                                  "examples/test/qore/threads/thread-data-clear-reentrant.qtest",
                                  "examples/test/qore/vars/timezone-spelling-casefold.qtest",
                                  "examples/test/ir/AOTModuleDelClosure.qtest",
                                  "examples/test/ir/AOTNestedFind.qtest",
                                  "examples/test/ir/AOTModuleMissingDependencyFallback.qtest",
-                                 "examples/test/module-cpp-api/plugin-order/plugin-order-identity.qtest",
                                  "examples/test/ir/GenericCacheRelease.qtest",
                                  "examples/test/ir/IrEnvironmentLookups.qtest",
                                  "examples/test/qore/threads/restricted-first-modules.qtest",
@@ -408,7 +381,6 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/WebSocketClient/WebSocketAsyncTextEncoding.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketHandlerRestrictedTimers.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketProgramEnd.qtest",
-                                 "examples/test/qlib/TerminalIoRestrictedLoad/TerminalIoRestrictedLoad.qtest",
                                  "examples/test/qore/classes/Program/entry-cpp-exception/entry-cpp-exception.qtest",
                                  "examples/test/qlib/QUnit/global-error-label.qtest",
                                  "examples/test/qlib/QUnit/globalsetup-stop.qtest",
@@ -417,7 +389,6 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "modules/dataframe/test/dataframe-default-encoding-names.qtest",
                                  "modules/tokenizer/test/default-encoding-tokens.qtest",
                                  "modules/protobuf/test/default-encoding-keys.qtest",
-                                 "modules/dataframe/test/dataframe-aot-plugin-helpers.qtest",
                                  "modules/dataframe/test/dataframe-plugin-exception-handler.qtest",
                                  "modules/dataframe/test/dataframe-inline-mask-subscript.qtest",
                                  "modules/dataframe/test/parquet-memory-pool.qtest",

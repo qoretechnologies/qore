@@ -1,0 +1,390 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-injection
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/program-creator-restrictions"
+%requires QUnit
+%requires FsUtil
+# loaded here first, so that its Program has the options of this unrestricted Program
+%requires PcrLoader
+
+%exec-class ProgramCreatorRestrictionsModuleOptionsTest
+
+#! Tests the parse options of a module that restricted code chooses (qore#7860)
+/** The Program of a module that is not library code that restricted code loads has the restrictions of that code,
+    locked: the module's own code keeps the positive options that change only its syntax (\c %allow-weak-references),
+    and is refused those that give capabilities (\c %no-child-restrictions, \c %allow-injection,
+    \c %allow-debugger, \c %enable-debug, \c %allow-reparse) and the opaque references; no directive of the module
+    removes a restriction.  The same module loaded by trusted code is not restricted, and a container Program whose
+    options trusted code locked keeps that lock for the module that it holds.  The modules are loaded by the path of
+    their file and of their directory (a separated module), by library code that loads the path that restricted code
+    gives, and from source text (debug builds).
+*/
+class ProgramCreatorRestrictionsModuleOptionsTest inherits QUnit::Test {
+    public {
+        #! the functional domains tested: the restriction, a function body that uses it, and the error of its parse
+        const Domains = {
+            "EXTERNAL_PROCESS": {
+                "mask": PO_NO_EXTERNAL_PROCESS,
+                "use": "if (False) { return backquote('true'); }",
+                "err": "PARSE-EXCEPTION",
+            },
+            "FILESYSTEM": {
+                "mask": PO_NO_FILESYSTEM,
+                "use": "if (False) { return is_file('/') ? 'file' : 'none'; }",
+                "err": "PARSE-EXCEPTION",
+            },
+            "NETWORK": {
+                "mask": PO_NO_NETWORK,
+                "use": "if (False) { return sprintf('%y', new Socket()); }",
+                "err": "ILLEGAL-CLASS-INSTANTIATION",
+            },
+            "THREAD_CONTROL": {
+                "mask": PO_NO_THREAD_CONTROL,
+                "use": "if (False) { return sprintf('%d', background sleep(0)); }",
+                "err": "PARSE-EXCEPTION",
+            },
+        };
+
+        #! code that uses the weak reference assignment operator
+        const WeakUse = "hash<auto> h = {}; hash<auto> w = {}; w.h := h;";
+
+        #! the directives that give capabilities, which a module that restricted code chooses is refused
+        const CapabilityDirectives = (
+            "%no-child-restrictions",
+            "%allow-injection",
+            "%allow-debugger",
+            "%enable-debug",
+            "%allow-reparse",
+            "%allow-opaque-references",
+        );
+
+        #! directives that change the options of a module without giving it a capability; none removes a
+        #! restriction
+        const OtherDirectives = (
+            "%old-style\n%new-style",
+            "%loose-args",
+            "%lock-options",
+        );
+
+        #! the error of a refused option
+        const Locked = "PARSE-EXCEPTION: parse options have been locked on this program object";
+
+        #! the code of the restricted Programs
+        const TenantSource = "%modern
+%requires PcrLoader
+string sub load_in(Program p, string path) {
+    try {
+        p.loadModule(path);
+        return 'loaded';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub load_path(string path) {
+    return PcrLoader::load_path(path);
+}
+string sub load_source(string name, string src) {
+    return PcrLoader::load_source(name, src);
+}
+";
+    }
+
+    private {
+        TmpDir tmp("pcr-module-options-");
+        #! a counter for unique module names
+        int n = 0;
+    }
+
+    constructor() : QUnit::Test("ProgramCreatorRestrictionsModuleOptionsTest", "1.0", \ARGV) {
+        addTestCase("a module that restricted code chooses keeps its syntax options and its restrictions",
+            \syntaxOptions());
+        addTestCase("a module that restricted code chooses is refused the options that give capabilities",
+            \capabilityOptions());
+        addTestCase("no directive of a module that restricted code chooses removes a restriction",
+            \otherDirectives());
+        addTestCase("library code that loads the module that restricted code chooses", \libraryLoads());
+        addTestCase("a container Program that trusted code locked keeps its lock for the module", \lockedContainer());
+%ifdef QoreDebug
+        addTestCase("the module's code changes the options of its own Program at run time", \runTimeOptions());
+%endif
+        set_return_value(main());
+    }
+
+    #! returns the source of a module with the given directives and body
+    private string moduleText(string name, string directives, string body) {
+        return sprintf("%%modern
+%s
+module %s {
+    version = '1.0';
+    desc = 'test module';
+    author = 'Qore Technologies, s.r.o.';
+    url = 'https://qore.org';
+    license = 'MIT';
+}
+public namespace %s {
+public string sub use() { %s return 'ran'; }
+}
+", directives, name, name, body);
+    }
+
+    #! writes a module file (or a separated module's directory); returns its name and the path to load
+    private list<string> module(string directives, string body, *bool separated) {
+        string name = sprintf("PcrOptMod%d", ++n);
+        string dir = tmp.path;
+        if (separated) {
+            dir += DirSep + name;
+            mkdir(dir);
+        }
+        File f();
+        f.open2(dir + DirSep + name + ".qm", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(moduleText(name, directives, separated ? "" : body));
+        f.close();
+        if (separated) {
+            f.open2(dir + DirSep + "use.qc", O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(sprintf("public namespace %s {\npublic string sub use2() { %s return 'ran'; }\n}\n", name, body));
+            f.close();
+        }
+        return (name, separated ? dir : dir + DirSep + name + ".qm");
+    }
+
+    #! returns a restricted Program with the code of the tenants
+    private Program tenant(int mask) {
+        Program p(PO_NEW_STYLE | mask);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! restricted code loads a module in a Program that trusted code created and gave it; returns the result
+    private string loadIn(int mask, string path) {
+        Program restricted = tenant(mask);
+        Program host(PO_NEW_STYLE);
+        return restricted.callFunction("load_in", host, path);
+    }
+
+    #! trusted code loads the module and calls it; returns the result
+    private string trustedRun(string name, string path, *bool separated) {
+        Program host(PO_NEW_STYLE);
+        host.loadModule(path);
+        host.parse(sprintf("string sub u() { return %s::%s(); }", name, separated ? "use2" : "use"), "use");
+        return host.callFunction("u");
+    }
+
+    #! a module with %allow-weak-references that restricted code loads: it loads, and keeps the restrictions
+    syntaxOptions() {
+        hash<string, string> expected = {};
+        hash<string, string> actual = {};
+        foreach bool separated in ((False, True)) {
+            string how = separated ? "separated" : "file";
+            foreach hash<auto> d in (Domains.pairIterator()) {
+                # the module's syntax option applies
+                list<string> m = module("%allow-weak-references", WeakUse, separated);
+                expected{sprintf("%s %s: weak references", how, d.key)} = "loaded";
+                actual{sprintf("%s %s: weak references", how, d.key)} = loadIn(d.value.mask, m[1]);
+                # and its code is refused the restricted domain
+                m = module("%allow-weak-references", WeakUse + " " + d.value.use, separated);
+                string out = loadIn(d.value.mask, m[1]);
+                expected{sprintf("%s %s: restricted", how, d.key)} = d.value.err;
+                actual{sprintf("%s %s: restricted", how, d.key)} = (out =~ x/^([-A-Z]+):/)[0] ?? out;
+                assertEq(-1, out.find("locked"), sprintf("%s %s: %s", how, d.key, out));
+                # the same module loaded by trusted code runs
+                m = module("%allow-weak-references", WeakUse + " " + d.value.use, separated);
+                expected{sprintf("%s %s: trusted", how, d.key)} = "ran";
+                actual{sprintf("%s %s: trusted", how, d.key)} = trustedRun(m[0], m[1], separated);
+            }
+        }
+        assertEq(expected, actual);
+    }
+
+    #! a module with a directive that gives a capability that restricted code loads is refused it
+    capabilityOptions() {
+        hash<string, string> expected = {};
+        hash<string, string> actual = {};
+        foreach bool separated in ((False, True)) {
+            string how = separated ? "separated" : "file";
+            foreach string dir in (CapabilityDirectives) {
+                list<string> m = module(dir, "", separated);
+                expected{sprintf("%s %s", how, dir)} = Locked;
+                string out = loadIn(PO_NO_EXTERNAL_PROCESS, m[1]);
+                actual{sprintf("%s %s", how, dir)} = (out =~ x/^(PARSE-EXCEPTION: [^(]*[^ (])/)[0] ?? out;
+                # loaded by trusted code, the module has the option
+                m = module(dir, "", separated);
+                expected{sprintf("%s %s: trusted", how, dir)} = "ran";
+                actual{sprintf("%s %s: trusted", how, dir)} = trustedRun(m[0], m[1], separated);
+            }
+        }
+        assertEq(expected, actual);
+    }
+
+    #! a module with directives that change its options keeps the restrictions of the code that loads it
+    otherDirectives() {
+        hash<string, string> expected = {};
+        hash<string, string> actual = {};
+        foreach bool separated in ((False, True)) {
+            string how = separated ? "separated" : "file";
+            foreach string dir in (OtherDirectives) {
+                foreach hash<auto> d in (Domains.pairIterator()) {
+                    list<string> m = module(dir, d.value.use, separated);
+                    string out = loadIn(d.value.mask, m[1]);
+                    expected{sprintf("%s %s %s", how, dir, d.key)} = d.value.err;
+                    actual{sprintf("%s %s %s", how, dir, d.key)} = (out =~ x/^([-A-Z]+):/)[0] ?? out;
+                }
+            }
+        }
+        # a module that declares functional domains in its header keeps those of its loader as well
+        foreach hash<auto> d in (Domains.pairIterator()) {
+            string name = sprintf("PcrOptMod%d", ++n);
+            string path = tmp.path + DirSep + name + ".qm";
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(replace(moduleText(name, "", d.value.use), "license = 'MIT';",
+                "license = 'MIT';\n    domains = 'TERMINAL_IO';"));
+            f.close();
+            string out = loadIn(d.value.mask, path);
+            expected{"domains " + d.key} = d.value.err;
+            actual{"domains " + d.key} = (out =~ x/^([-A-Z]+):/)[0] ?? out;
+        }
+        assertEq(expected, actual);
+    }
+
+    #! library code loads the path or the source of a module with options that restricted code gives
+    libraryLoads() {
+        hash<string, string> expected = {};
+        hash<string, string> actual = {};
+        Program restricted = tenant(PO_NO_THREAD_CONTROL);
+        list<string> m = module("%allow-weak-references", WeakUse);
+        expected."path: weak references" = "loaded";
+        actual."path: weak references" = restricted.callFunction("load_path", m[1]);
+        m = module("%allow-weak-references", WeakUse + " " + Domains.THREAD_CONTROL.use);
+        expected."path: restricted" = "PARSE-EXCEPTION";
+        actual."path: restricted" = restricted.callFunction("load_path", m[1]);
+        foreach string dir in (CapabilityDirectives) {
+            m = module(dir, "");
+            expected{"path: " + dir} = "PARSE-EXCEPTION";
+            actual{"path: " + dir} = restricted.callFunction("load_path", m[1]);
+        }
+%ifdef QoreDebug
+        string name = sprintf("PcrOptSrc%d", ++n);
+        expected."source: weak references" = "loaded";
+        actual."source: weak references" = restricted.callFunction("load_source", name,
+            moduleText(name, "%allow-weak-references", WeakUse));
+        name = sprintf("PcrOptSrc%d", ++n);
+        expected."source: restricted" = "PARSE-EXCEPTION";
+        actual."source: restricted" = restricted.callFunction("load_source", name,
+            moduleText(name, "%allow-weak-references", WeakUse + " " + Domains.THREAD_CONTROL.use));
+        foreach string dir in (CapabilityDirectives) {
+            name = sprintf("PcrOptSrc%d", ++n);
+            expected{"source: " + dir} = "PARSE-EXCEPTION";
+            actual{"source: " + dir} = restricted.callFunction("load_source", name, moduleText(name, dir, ""));
+        }
+%endif
+        assertEq(expected, actual);
+    }
+
+    #! trusted code loads a module into a container Program that it locked: the module is refused every positive
+    #! option, as before
+    lockedContainer() {
+        list<string> m = module("%allow-weak-references", WeakUse);
+        Program container(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        container.lockOptions();
+        Program host(PO_NEW_STYLE);
+        assertThrows("PARSE-EXCEPTION", "parse options have been locked", \host.loadUserModuleWithProgram(), (m[1],
+            container));
+        # an unlocked container gives the module its option
+        m = module("%allow-weak-references", WeakUse);
+        Program container2(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        host.loadUserModuleWithProgram(m[1], container2);
+        host.parse(sprintf("string sub u() { return %s::use(); }", m[0]), "use");
+        assertEq("ran", host.callFunction("u"));
+    }
+
+%ifdef QoreDebug
+    #! the module's code changes the options of its own Program at run time with the entry points of
+    #! Program::setParseOptions() and Program::disableParseOptions() (no code has an object for the Program of a module
+    #! that it runs in, so a debug builtin calls them for the calling Program): the lock of the restrictions of its
+    #! loader allows the option that changes only syntax, and refuses the capabilities and the removal of a restriction
+    runTimeOptions() {
+        # the functions of the module: one changes the options of its Program, the other tells if they are set
+        string functions = "public string sub change(bool set, ParseOptions po) {
+    try {
+        call_function('dbg_change_own_parse_options', set, po);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ((ex.desc =~ x/^([^;]*)/)[0] ?? ex.desc);
+    }
+}
+public bool sub has(ParseOptions po) {
+    return call_function('dbg_own_parse_options').hasAll(po);
+}
+";
+        string locked = "OPTIONS-LOCKED: parse options have been locked on this program object";
+        # the module's own options and the results of its calls, for a module that restricted code loads and the same
+        # module that trusted code loads
+        hash<string, auto> expected = {};
+        hash<string, auto> actual = {};
+        ParseOptions weak(PO_ALLOW_WEAK_REFERENCES);
+        ParseOptions fs(PO_NO_FILESYSTEM);
+        hash<string, ParseOptions> capabilities = {
+            "no-child-restrictions": new ParseOptions(PO_NO_CHILD_PO_RESTRICTIONS),
+            "allow-injection": new ParseOptions(PO_ALLOW_INJECTION),
+            "allow-debugger": new ParseOptions(PO_ALLOW_DEBUGGER),
+            "enable-debug": new ParseOptions(PO_ENABLE_DEBUG),
+            "allow-reparse": new ParseOptions(PO_ALLOW_REPARSE),
+            "allow-opaque-references": new ParseOptions("allow-opaque-references"),
+        };
+        foreach bool restricted in ((True, False)) {
+            string how = restricted ? "restricted" : "trusted";
+            string name = sprintf("PcrOptMod%d", ++n);
+            string path = tmp.path + DirSep + name + ".qm";
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(replace(moduleText(name, "", ""), "public string sub use()", functions + "public string sub use()"));
+            f.close();
+            list<string> m = (name, path);
+            Program host(PO_NEW_STYLE);
+            if (restricted) {
+                Program loader = tenant(PO_NO_FILESYSTEM);
+                assertEq("loaded", loader.callFunction("load_in", host, m[1]), how);
+            } else {
+                host.loadModule(m[1]);
+            }
+            host.parse(sprintf("string sub change(bool set, ParseOptions po) { return %s::change(set, po); }
+bool sub has(ParseOptions po) { return %s::has(po); }", m[0], m[0]), "use");
+            # the restriction of the loader
+            expected{how + ": restriction"} = restricted;
+            actual{how + ": restriction"} = host.callFunction("has", fs);
+            # the option that changes only syntax is set and disabled again
+            expected{how + ": weak references before"} = False;
+            actual{how + ": weak references before"} = host.callFunction("has", weak);
+            expected{how + ": set weak references"} = "ok";
+            actual{how + ": set weak references"} = host.callFunction("change", True, weak);
+            expected{how + ": weak references set"} = True;
+            actual{how + ": weak references set"} = host.callFunction("has", weak);
+            expected{how + ": disable weak references"} = "ok";
+            actual{how + ": disable weak references"} = host.callFunction("change", False, weak);
+            expected{how + ": weak references disabled"} = False;
+            actual{how + ": weak references disabled"} = host.callFunction("has", weak);
+            # each capability is refused to the module that restricted code loads, and not set
+            foreach hash<auto> c in (capabilities.pairIterator()) {
+                expected{how + ": set " + c.key} = restricted ? locked : "ok";
+                actual{how + ": set " + c.key} = host.callFunction("change", True, c.value);
+                expected{how + ": " + c.key + " set"} = !restricted;
+                actual{how + ": " + c.key + " set"} = host.callFunction("has", c.value);
+            }
+            if (restricted) {
+                # the restriction of the loader cannot be removed
+                expected{how + ": disable the restriction"} = locked;
+                actual{how + ": disable the restriction"} = host.callFunction("change", False, fs);
+                expected{how + ": restriction kept"} = True;
+                actual{how + ": restriction kept"} = host.callFunction("has", fs);
+            }
+        }
+        assertEq(expected, actual);
+    }
+%endif
+}

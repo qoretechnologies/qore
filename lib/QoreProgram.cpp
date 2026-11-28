@@ -1143,7 +1143,11 @@ int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
         return -1;
     }
     // the code parsed for the calling code runs with the options of the Program: they keep the restrictions that the
-    // parse was checked against for good, as for a Program that such code creates
+    // parse was checked against for good, as for a Program that such code creates; the Program of a module that was
+    // not locked before keeps its own syntax options, as with the lock of its loader (lockModuleCallerRestrictions())
+    if (!po_locked && module_program.load(std::memory_order_acquire)) {
+        po_module_caller_lock = true;
+    }
     locked_restrictions |= restrictions;
     po_locked = true;
     return 0;
@@ -5408,6 +5412,8 @@ void QoreProgram::lockOptions() {
     // a file with %push-parse-options end with it
     priv->locked_compat |= priv->pwo.parse_options.loadShared()
         & qore_program_private_base::modernIncompatibleOptions();
+    // a lock of all options, also in the Program of a module (qore#7860)
+    priv->po_module_caller_lock = false;
     priv->po_locked = true;
     // the restrictions that a file with %push-parse-options locks are kept after it: they are the Program's own from
     // now on (issue #6207)
@@ -5475,6 +5481,25 @@ void qore_program_private_base::lockCreatorRestrictions(QoreProgram& pgm, const 
     assert((pgm.priv->pwo.parse_options & restrictions) == restrictions);
     pgm.priv->locked_restrictions |= restrictions;
     pgm.priv->po_locked = true;
+}
+
+void qore_program_private_base::lockModuleCallerRestrictions(QoreProgram& pgm, const QoreParseOptions& restrictions,
+        bool was_locked) {
+    std::lock_guard<std::mutex> po_guard(pgm.priv->po_mutex);
+    // the module loader gave the Program the restrictions
+    assert((pgm.priv->pwo.parse_options & restrictions) == restrictions);
+    // a Program that was locked before the module was loaded into it keeps its lock of all options
+    if (!was_locked) {
+        pgm.priv->po_module_caller_lock = true;
+    }
+    if (restrictions) {
+        pgm.priv->locked_restrictions |= restrictions;
+        pgm.priv->po_locked = true;
+    }
+}
+
+bool qore_program_private_base::optionsLocked(const QoreProgram& pgm) {
+    return pgm.priv->po_locked;
 }
 
 // setExecClass() NOTE: string passed here will copied

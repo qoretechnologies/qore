@@ -161,6 +161,9 @@ public bool sub get_mod_caller_scoped() {
     The modules that the variable names by their module name when this module is initialized are loaded as the
     host's, also for code with restrictions; a module that it names by its path, or that it names only later, is
     loaded by the calling code, with the calling code's restrictions (see @ref program_creator_restrictions).
+    For code that a sandbox or its parse options restrict, a provider module must therefore be configured by its
+    module name and found in a directory of library code in the module path; an entry that is a path is loaded as a
+    module of the calling code, restricted like it.
 
     Connection provider modules declared in the \c "QORE_CONNECTION_PROVIDERS" environment variable must
     be separated by the platform-specific @ref Qore::PathSep "PathSep" character as in the following
