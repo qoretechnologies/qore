@@ -3104,6 +3104,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a bulk read with @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface" no longer ends at a
+      block of records that have no fields, which left the records after it unread
+      (<a href="https://github.com/qoretechnologies/qore/issues/7933">issue 7933</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
