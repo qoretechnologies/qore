@@ -69,6 +69,7 @@
 
 class QoreDatagramDispatcher;
 class QoreEventNotifier;
+class QoreQueueRoomListener;
 class QoreSSLCertificate;
 class QoreSSLPrivateKey;
 
@@ -1313,14 +1314,41 @@ public:
         is flushed to the Queue immediately.  When END_STREAM arrives, a NOTHING
         sentinel is pushed and the registration is automatically removed.
 
+        A bounded Queue is pushed to without waiting (issue #5877): the data that it has no room for waits in the
+        registration without stream credit, so that the client cannot send more than the stream's window beyond what
+        the Queue holds, and a room listener wakes the socket's I/O thread, which moves the data to the Queue as it
+        gets room and grants the stream credit then (drainConnectStreamQueues()).  The end of the stream is pushed
+        after the data; the data that waits then is pushed whatever the Queue's maximum size, as no more data can
+        arrive.  A Queue that is deleted or set to an error state ends the delivery for good (Queue::clearError()
+        does not resume it): the stream's data is discarded from then on, with its credit granted.  The data that
+        waits when the registration is replaced is taken by the next one, and when the Queue is deregistered or a
+        frame state takes over, it is buffered or given to the frame state in its order, with its credit granted.
+        The data is moved by the I/O thread of the async I/O controller that serves the session.
+
         Ownership: the caller transfers ownership of one reference (+1 ref) to
         QuicSession.  QuicSession will call deref() when the registration ends
         (END_STREAM, stream close, cleanup, or session destruction).
 
         @param stream_id the HTTP/3 stream ID
         @param queue pointer to the Queue; ownership of one reference is transferred
+        @param wake_hash the I/O identity hash of the socket whose I/O thread serves the session, which a room
+        listener wakes
     */
-    DLLLOCAL void registerConnectStreamQueue(int64_t stream_id, Queue* queue);
+    DLLLOCAL void registerConnectStreamQueue(int64_t stream_id, Queue* queue, const std::string& wake_hash);
+
+    //! Moves the data that bounded CONNECT stream Queues had no room for to them, as they have room (issue #5877)
+    /** Called by the I/O thread; grants the stream credit of the data moved, and pushes the end of a stream whose
+        data has all been moved.
+
+        @return true if stream credit was granted, which the session's next packets carry (the I/O thread sends the
+        packets of every session after the drain)
+    */
+    DLLLOCAL bool drainConnectStreamQueues();
+
+    //! Returns true if a CONNECT stream Queue has data waiting for room (issue #5877)
+    DLLLOCAL bool hasPendingConnectStreamQueues() const {
+        return connect_queue_pending_.load(std::memory_order_acquire);
+    }
 
     //! Deregister a Queue for a CONNECT stream without pushing a sentinel
     /** Called during stream cleanup when the handler has already exited.
@@ -2466,6 +2494,28 @@ private:
     //! Removes a stream's extended-CONNECT buffer; called with connect_data_mutex_ held
     DLLLOCAL void eraseConnectStreamDataLocked(int64_t stream_id);
 
+    //! Data that a CONNECT stream Queue had no room for (issue #5877)
+    struct ConnectQueueData {
+        //! the data; null once a queue took it
+        SimpleRefHolder<BinaryNode> data;
+        //! true if the stream credit of the data is withheld until a queue takes it
+        bool withheld;
+
+        DLLLOCAL ConnectQueueData(BinaryNode* d, bool w) : data(d), withheld(w) {
+        }
+    };
+
+    //! A Queue registered for the data of a CONNECT stream (issue #5877)
+    struct ConnectStreamQueue {
+        Queue* queue = nullptr;
+        //! the data that the queue had no room for, in order
+        std::deque<ConnectQueueData> pending;
+        //! set when the queue was deleted or set to an error state: the stream's data is discarded
+        bool discarding = false;
+        //! the room listener, added to the queue when it was first found full
+        std::shared_ptr<QoreQueueRoomListener> room;
+    };
+
     //! Per-stream Queue for direct data delivery to CONNECT handlers
     /** When registered, h3RecvDataCallback pushes data directly to the Queue
         instead of buffering in connect_stream_data_.  Eliminates dependency on
@@ -2474,7 +2524,57 @@ private:
         Protected by connect_data_mutex_.
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
-    std::unordered_map<int64_t, Queue*> connect_stream_queues_;
+    std::unordered_map<int64_t, ConnectStreamQueue> connect_stream_queues_;
+
+    //! the I/O identity hash of the socket whose I/O thread serves the session, for the room listeners
+    std::string connect_queue_wake_hash_;
+
+    //! set while a CONNECT stream Queue has data waiting for room
+    std::atomic<bool> connect_queue_pending_{false};
+
+    //! The results of pushConnectQueueLocked()
+    enum class ConnectQueuePush {
+        //! the queue took the data
+        Pushed,
+        //! the data waits for room in the queue
+        Pending,
+        //! the queue takes no more data, which is discarded
+        Discarded,
+    };
+
+    //! Pushes data to a CONNECT stream's queue without waiting; called with connect_data_mutex_ held
+    /** @param data the data; the reference is taken
+        @param withheld true if the stream credit of the data is withheld until the queue takes it
+    */
+    DLLLOCAL ConnectQueuePush pushConnectQueueLocked(ConnectStreamQueue& e, BinaryNode* data, bool withheld);
+
+    //! Releases a registration's pending data; returns the bytes whose stream credit was withheld; called with
+    //! connect_data_mutex_ held
+    DLLLOCAL uint64_t releaseConnectQueuePendingLocked(ConnectStreamQueue& e);
+
+    //! Moves a registration's pending data to \a out, in order, unless its queue takes no more data; returns the bytes
+    //! whose stream credit was withheld; called with connect_data_mutex_ held
+    DLLLOCAL uint64_t takeConnectQueuePendingLocked(ConnectStreamQueue& e, std::deque<ConnectQueueData>& out);
+
+    //! Grants the stream credit of the data that a queue had no room for; called with mtx_ held
+    DLLLOCAL void grantConnectQueueCreditLocked(int64_t stream_id, uint64_t credit);
+
+    //! Registers a Queue for a CONNECT stream; returns the I/O identity hash of the socket to wake to send the stream
+    //! credit granted, if any (issue #5877)
+    DLLLOCAL std::string registerConnectStreamQueueIntern(int64_t stream_id, Queue* queue,
+            const std::string& wake_hash);
+
+    //! Registers a frame state for a CONNECT stream; returns the I/O identity hash of the socket to wake to send the
+    //! stream credit granted, if any (issue #5877)
+    DLLLOCAL std::string registerConnectStreamFrameStateIntern(int64_t stream_id, Queue* msg_queue);
+
+    //! Ends a registration: removes its room listener and releases its queue reference and its pending data;
+    //! returns the bytes whose stream credit was withheld; called with connect_data_mutex_ held
+    DLLLOCAL uint64_t finishConnectQueueLocked(ConnectStreamQueue& e, ExceptionSink* xsink);
+
+    //! Pushes the end of a stream to its queue after its pending data, which is pushed first without a limit, as no
+    //! more of the stream's data can arrive; called with connect_data_mutex_ held
+    DLLLOCAL void endConnectQueueLocked(ConnectStreamQueue& e, ExceptionSink* xsink);
 
     //! The records of the close frames of the WebSocket streams, created when their frame state is registered and
     //! kept for the session's life (getWebSocketCloseRecord(), #6077); protected by mtx_

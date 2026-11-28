@@ -3116,6 +3116,14 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                     }
                 }
 
+                // the data that bounded CONNECT stream queues had no room for goes to them as they have room, and
+                // its stream credit is sent in the pass below (issue #5877)
+                for (auto& entry : sessions_) {
+                    if (entry.second->hasPendingConnectStreamQueues()) {
+                        entry.second->drainConnectStreamQueues();
+                    }
+                }
+
                 // Coalesced: timer + write + send for all sessions (single pass)
                 {
                     ngtcp2_tstamp min_expiry;
