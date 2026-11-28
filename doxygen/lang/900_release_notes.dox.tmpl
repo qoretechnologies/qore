@@ -1587,6 +1587,11 @@
     update them in an update scope with a C++ API (\c qore_share_object(), \c qore_update_shared_object() and their
     relatives; see @ref interruptible_io_sandbox_shared_objects;
     <a href="https://github.com/qoretechnologies/qore/issues/7669">issue 7669</a>).
+    @par Socket Information Tells Whether an IPv6 Socket Is Dual-Stack
+    @ref Qore::Socket::getSocketInfo() "Socket::getSocketInfo()", and so the listener information of
+    @ref HttpServer::HttpServer "HttpServer", reports the effective \c IPV6_V6ONLY option of an IPv6 socket as the
+    \c v6only key of the @ref socket_info_hash "socket information hash"
+    (<a href="https://github.com/qoretechnologies/qore/issues/7951">issue 7951</a>).
 
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
