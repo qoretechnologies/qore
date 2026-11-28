@@ -92,10 +92,10 @@
     integers, floats and strings is about 100 to 200 MB higher than with the system allocator (at most about 200 MB
     after the first exports to Arrow IPC, then about 180 MB; about 100 MB for reads and writes).  The cached memory
     is reused: it reaches its level within the first calls and does not grow with more of them (measured over 60
-    calls each).  jemalloc, as Arrow configures it, returns freed memory to the operating system after a delay of
-    about one second (see \c arrow::jemalloc_set_decay_ms() in Arrow).  Where memory is limited (in a container with
-    a memory limit, for example), set \c ARROW_DEFAULT_MEMORY_POOL=system to make Arrow use the system allocator,
-    which returns large blocks to the operating system when they are freed.
+    calls each).  jemalloc, as Arrow configures it, purges freed memory with a decay time of about one second (see
+    \c arrow::jemalloc_set_decay_ms()), so it returns memory to the operating system sooner than mimalloc.  Where
+    memory is limited (in a container with a memory limit, for example), set \c ARROW_DEFAULT_MEMORY_POOL=system to
+    make Arrow use the system allocator, which returns large blocks to the operating system when they are freed.
 
     valgrind cannot follow the memory of jemalloc or mimalloc (with mimalloc, it reports an \c Invalid \c free()
     for each block that Arrow frees), so run code that reads or writes Parquet or Arrow IPC data under valgrind with
