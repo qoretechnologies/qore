@@ -91,18 +91,22 @@ void QoreLoggerAppender::setQueue(ExceptionSink* xsink, const QoreObject* queue,
     }
     //printd(5, "QoreLoggerAppender::setQueue() this: %p self: %p old queue: %p qq: %p new: %p\n", this, self,
     //    this->queue, qqueue, queue);
+    // the member holds the reference to the queue object: it is written first, so that a write that is refused (the
+    // object is shared or registered, or was deleted) leaves the queue as it was (qore#7882)
+    self->setValue("q", queue ? queue->objectRefSelf() : QoreValue(), xsink);
+    if (*xsink) {
+        return;
+    }
     if (qqueue) {
         qqueue->deref(xsink);
         qqueue = nullptr;
     }
     this->queue = const_cast<QoreObject*>(queue);
     if (queue) {
-        self->setValue("q", queue->objectRefSelf(), xsink);
         assert(holder);
         qqueue = holder.release();
     } else {
         assert(!holder);
-        self->setValue("q", QoreValue(), xsink);
     }
 }
 
@@ -171,10 +175,16 @@ void QoreLoggerAppender::addFilter(ExceptionSink* xsink, const QoreObject* filte
     setFiltersLocked(xsink, l.release());
 }
 
-void QoreLoggerAppender::setFiltersLocked(ExceptionSink* xsink, QoreListNode* l) {
+int QoreLoggerAppender::setFiltersLocked(ExceptionSink* xsink, QoreListNode* l) {
     assert(!owns_refs);
+    // the member holds the reference to the list: it is written first, so that a write that is refused (the object is
+    // shared or registered, or was deleted) leaves the filters as they were, and the list, which the write consumes,
+    // is not used (qore#7882)
+    if (self->setMemberValue("filters", QC_LOGGERAPPENDER, l, xsink)) {
+        return -1;
+    }
     filters = l;
-    self->setMemberValue("filters", QC_LOGGERAPPENDER, l, xsink);
+    return 0;
 }
 
 void QoreLoggerAppender::destructor(ExceptionSink* xsink) {
@@ -223,9 +233,12 @@ void QoreLoggerAppender::removeAllFilters(ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> removed(xsink);
     QoreAutoRWWriteLocker awl(lock);
     if (filters) {
+        // the member is written first: a write that is refused leaves the filters as they were (qore#7882)
         removed = filters->listRefSelf();
+        if (self->setMemberValue("filters", QC_LOGGERAPPENDER, QoreValue(), xsink)) {
+            return;
+        }
         filters = nullptr;
-        self->setMemberValue("filters", QC_LOGGERAPPENDER, QoreValue(), xsink);
     }
 }
 

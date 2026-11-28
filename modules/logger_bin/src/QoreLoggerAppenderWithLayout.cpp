@@ -47,13 +47,17 @@ QoreLoggerAppenderWithLayout::QoreLoggerAppenderWithLayout(QoreObject* self, con
 void QoreLoggerAppenderWithLayout::setLayout(ExceptionSink* xsink, const QoreObject* layout) {
     QoreAutoRWWriteLocker awl(lock);
     assert(!owns_refs);
+    // the reference to the layout is held by the layout internal member, where the garbage collector can follow it:
+    // the member is written first, so that a write that is refused (the object is shared or registered, or was
+    // deleted) leaves the layout as it was, with no layout that no reference keeps (qore#7882)
+    if (self->setMemberValue("layout", QC_LOGGERAPPENDERWITHLAYOUT, layout->objectRefSelf(), xsink)) {
+        return;
+    }
     if (llp) {
         llp->deref(xsink);
         llp = nullptr;
     }
-    // the reference to the layout is held by the layout internal member, where the garbage collector can follow it
     this->layout = const_cast<QoreObject*>(layout);
-    self->setMemberValue("layout", QC_LOGGERAPPENDERWITHLAYOUT, layout->objectRefSelf(), xsink);
 
     // the values of the host only for an appender whose layout code that may read them set (qore#7586)
     host_info = QoreLoggerLayoutPattern::callerMayReadExternalInfo();
