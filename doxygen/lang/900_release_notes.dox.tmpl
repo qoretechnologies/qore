@@ -3104,6 +3104,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the top-level local variables of a %Program are instantiated for its top-level code also when a debugger attaches
+      to it while its constants are initialized; they raised \c LVALUE-ERROR when used
+      (<a href="https://github.com/qoretechnologies/qore/issues/5860">issue 5860</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
