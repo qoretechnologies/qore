@@ -4990,6 +4990,9 @@
       others omitted with \c omit_update), which gave an invalid update statement, or with an update-only upsert
       inserted the row (SQL Server) or raised an error (Oracle)
       (<a href="https://github.com/qoretechnologies/qore/issues/6692">issue 6692</a>); see @ref sqlutilv3_11_0
+    - MySQL upserts and \c delete_others match a floating-point key of 2^63 or greater in a \c BIGINT \c UNSIGNED
+      column as the server stores it (see @ref mysql_type_mapping and
+      <a href="https://github.com/qoretechnologies/qore/issues/6696">issue 6696</a>)
     - fixed the upserts and the \c delete_others upsert option of @ref sqlutilintro "SqlUtil" on MySQL without a strict
       SQL mode, which did not find the row of an integer key out of the range of its column
       (<a href="https://github.com/qoretechnologies/qore/issues/6689">issue 6689</a>); see @ref sqlutilv3_11_0
