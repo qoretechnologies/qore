@@ -18,7 +18,7 @@
 #! Calls through references to functions with call-reference entries give the results of the generic call path
 /** A program compiled with qcc emits a call-reference entry for each plain function that has a context-independent
     native fast entry with parameters and a return of native or NaN-boxed kinds, and a table of the entries that its
-    image registers when it is loaded (qore_aot_register_callref_entries_v1()); a call through a reference whose
+    image registers when it is loaded (qore_aot_register_callref_entries_v2()); a call through a reference whose
     target is not known at the call calls the entry through a runtime helper (qore_rt_call_ref_<r>_<a>_v1(),
     qore_rt_call_ref_boxed_v1()) when the reference and the call allow it, and the generic call path otherwise
     (qore#5578).

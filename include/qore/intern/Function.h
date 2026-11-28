@@ -2319,7 +2319,7 @@ public:
 
     //! Returns the call-reference entry of the AOT-compiled function, or nullptr if its image registered none
     /** The entry that its image registered for the standard native entry of the function (getCachedAOTFunction();
-        qore_aot_register_callref_entries_v1()), with which a call through a reference to the function calls its native
+        qore_aot_register_callref_entries_v2()), with which a call through a reference to the function calls its native
         code with native arguments (qore#5578).  It serves every reference to the function, also the ones that AST or IR
         code or another image made.  It is published on the variant by the first lookup that finds it, with a release
         store, and read with an acquire load; a lookup that finds none is made again only once more entries have been

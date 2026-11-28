@@ -20,7 +20,7 @@
     context-independent native fast entry (<tt>\<closure\>_direct_fast(params..., captures..., ctx, xsink)</tt>) with
     parameters and a return of native or NaN-boxed kinds and read-only captured variables of the exact types int, float
     or bool, the latter only for a body without calls; its image registers the entries with those of its functions
-    (qore_aot_register_callref_entries_v1()).  A call of a closure whose target is not known at the call calls the
+    (qore_aot_register_callref_entries_v2()).  A call of a closure whose target is not known at the call calls the
     entry through the runtime helpers of the calls through references (qore_rt_call_ref_<r>_<a>_v1(),
     qore_rt_call_ref_boxed_v1()) when the closure and the call allow it, which read the captured values when the call is
     made, and the generic call path otherwise; a closure or a function of a module's Program is called through its
