@@ -105,6 +105,11 @@ hash<auto> sub module_background() { return CallSiteTenantMod::modBackground(); 
 hash<auto> sub module_expr_closure(Program p) { return CallSiteTenantMod::modExprClosure(p); }
 hash<auto> sub module_own_closure() { return CallSiteTenantMod::modOwnClosure(); }
 code sub mk_arg_closure() { return auto sub (auto a) { return a; }; }
+code sub mk_bmr(object o) { return \\\\o.report(); }
+# a method reference does not keep its object: the object lives in a global variable
+our object bmr_obj;
+code sub mk_bmr_own() { bmr_obj = CallSiteProbe::make(); return \\\\bmr_obj.report(); }
+code sub mk_bsr() { return \\\\CallSiteProbe::CtorProbe::sreport(); }
 code sub mk_arg_ref() { return \\\\ident(); }
 auto sub ident(auto a) { return a; }
 code sub module_arg_closure() { return CallSiteTenantMod::modArgClosure(); }
@@ -168,6 +173,15 @@ check_site(\"host-arg-named\", host, ac(a: CallSiteProbe::report()));
 check_site(\"host-arg-module-closure\", host, mc(CallSiteProbe::report()));
 code hc = hash<auto> sub () { return ac(CallSiteProbe::report()); };
 check_site(\"host-arg-in-closure\", host, hc());
+# the host's call of a tenant's reference to a builtin method or static method is not the host's call
+code bmr = tenant.callFunction(\"mk_bmr\", probe);
+check_site(\"host-tenant-method-ref\", -1, bmr());
+bmr = tenant.callFunction(\"mk_bmr_own\");
+check_site(\"host-tenant-own-method-ref\", -1, bmr());
+code bsr = tenant.callFunction(\"mk_bsr\");
+check_site(\"host-tenant-static-ref\", -1, bsr());
+code hbsr = hash<auto> sub () { return bsr(); };
+check_site(\"host-tenant-static-ref-in-closure\", -1, hbsr());
 # a closure of the module's own code is the module's code
 check_site(\"module-own-closure\", module_id, tenant.callFunction(\"module_own_closure\"));
 # a builtin that a background expression calls is the code of the Program that the expression runs in
@@ -180,7 +194,9 @@ check_site(\"host-background\", host, q.get());
         const Expected = "distinct ok\nhost ok\ntenant-closure ok\nmodule-function ok\nmodule-closure ok\n"
             + "module-via-ref ok\ntenant-via-ref ok\nmodule-expr-closure ok\ntenant-expr-closure ok\n"
             + "tenant-expr-background ok\nhost-arg-closure ok\nhost-arg-ref ok\nhost-arg-named ok\n"
-            + "host-arg-module-closure ok\nhost-arg-in-closure ok\nmodule-own-closure ok\nmodule-background ok\n"
+            + "host-arg-module-closure ok\nhost-arg-in-closure ok\nhost-tenant-method-ref ok\n"
+            + "host-tenant-own-method-ref ok\nhost-tenant-static-ref ok\nhost-tenant-static-ref-in-closure ok\n"
+            + "module-own-closure ok\nmodule-background ok\n"
             + "host-background ok\n";
     }
 
