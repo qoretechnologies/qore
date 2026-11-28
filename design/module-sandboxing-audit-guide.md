@@ -419,11 +419,23 @@ calls it.
 - Library code is not resolved to the code that it serves (unlike `qore_get_caller_program()`): a builtin that a
   module's code calls reports the module's Program, which the module resolves itself if it must.
 - A call reference to a builtin is the code of the Program that created it: a Program that hands out such a
-  reference hands out its own identity for the module's checks.
+  reference hands out its own identity for the module's checks.  A reference to a builtin that calls by name
+  (`call_function()`, `call_function_args()`, `call_builtin_function()` and similar) hands it out for every builtin
+  of every module.
 - The builtin must have been called by Qore code, directly or through builtins that make their calls in the same
   Program (`call_function()` with a name): a builtin that makes its calls in another Program
   (`Program::callFunction()` of a builtin) is not the code that the call is made for, and gives `nullptr`.  A builtin
-  call with no frame below it (the first call of a thread) reports its frame's Program.
+  call with no frame of Qore code below it (the first call of a thread, the call that a `background` expression makes
+  itself, also through `call_function()` with a name) reports its frame's Program; for a `background` expression,
+  only if it is the Program that the expression runs in (the `CT_NEWTHREAD` frame `ThreadData::bg_expr_frame`).
+- A call reference records the Program that its call enters, which is not the creating code's for a reference
+  obtained from another Program (`Program::getCallReference()`): a builtin frame entered through a call reference
+  whose sandbox provenance does not govern the frame's Program gives `nullptr`.  `QoreCallReferenceCallHelper`
+  records each reference call with the frame of the code that calls the reference (`ThreadData::call_ref_calls`,
+  only while a reference with provenance can exist), and the call-site API checks the reference's provenance
+  (`qore_provenance_exceeds_program()`: every manager that it records must govern the Program, restrictions need a
+  restricted Program) for each builtin frame of the walk.  A reference that a Program's own code creates while
+  sandboxed code called it records that sandbox, so it fails closed too.
 - `nullptr` (no Qore thread, the innermost frame is not a builtin's, the builtin was not called by Qore code as
   above, or the frame records no Program) is unknown code: refuse what a sandboxed caller would be refused.
 - The answer is meaningful only in the C++ body of the builtin variant that the library called: other module C++ code
