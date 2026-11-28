@@ -52,6 +52,8 @@ class SelfMemberSiteCacheTest inherits QUnit::Test {
         addTestCase("the reads of members use the site cache", \loads());
         addTestCase("the stores of the identical type skip the coercion", \stores());
         addTestCase("qcc executables match the interpreter", \aot());
+        addTestCase("concurrent fills of one site", \threads());
+        addTestCase("classes freed, private:internal shadowing and closures", \classes());
         set_return_value(main());
     }
 
@@ -212,6 +214,46 @@ class SelfMemberSiteCacheTest inherits QUnit::Test {
                 assertGt(0, coercions, control.name + " " + method);
             }
         }
+    }
+
+    #! runs a fixture in each execution mode and as a qcc -O3 executable: the outputs are those of the AST interpreter
+    /** @param name the name of the fixture next to the test, without its extension
+        @param lines lines that the output of the AST interpreter has, checked by hand
+
+        @return the output of the AST interpreter
+    */
+    private string checkFixture(string name, list<string> lines) {
+        string path = get_script_dir() + "/" + name + ".qr";
+        string ast = ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=ast " + quote(path));
+        map assertLine(ast, $1), lines;
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=" + mode + " "
+                + quote(path)), name + " " + mode);
+        }
+        string executable = dir.path + "/" + name;
+        compile("-O3 -o " + quote(executable) + " " + quote(path));
+        assertEq(ast, runExecutable(executable), name + " qcc -O3");
+        return ast;
+    }
+
+    #! 8 threads read one site with objects of 9 classes: the fills race, replace entries in turn, and the readers
+    #! reject entries that are being written; every value read is checked by the fixture
+    threads() {
+        checkFixture("SelfMemberSiteCacheThreads", ("threads 8 bad null",));
+    }
+
+    #! the sites of a base class read objects of subclasses of child Programs, which are deleted with their classes;
+    #! a closure that reads members of self is called from a method of another class
+    classes() {
+        checkFixture("SelfMemberSiteCacheClasses", (
+            "0 Derived readM={who: \"base-internal\"} readP=\"base-internal-p\"",
+            "0 Derived dReadM=[\"derived-internal\"] dReadP=\"derived-internal-p\"",
+            "0 Mid midReadM={who: \"base-internal\"}",
+            "0 Gated getX=\"gate:x\"",
+            "2 Cl closure=[\"base-private-q\", {who: \"base-public\"}]",
+            "pgm 0: [{who: \"base-internal\"}, \"base-internal-p\", {who: \"x0\"}]",
+            "pgm 7: [{who: \"base-internal\"}, \"base-internal-p\", {who: \"x7\"}]",
+        ));
     }
 
     aot() {

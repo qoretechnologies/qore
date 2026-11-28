@@ -45,6 +45,8 @@ class RestrictionEpochLoweringTest inherits QUnit::Test {
         addTestCase("the AOT object references the runtime function", \objectSymbols());
         addTestCase("the epoch calls do not call the static method", \calls());
         addTestCase("qcc executables match the interpreter", \aot());
+        addTestCase("foreign code: a class imported into a host Program", \foreign());
+        addTestCase("the code of a user module called by restricted code", \userModule());
         set_return_value(main());
     }
 
@@ -188,6 +190,51 @@ class RestrictionEpochLoweringTest inherits QUnit::Test {
             }
             assertEq(getExpected(), runExecutable(executable), control.name);
         }
+    }
+
+    #! runs a fixture in each execution mode and as a qcc -O3 executable: the outputs are those of the AST interpreter
+    /** @param name the name of the fixture next to the test, without its extension
+        @param lines lines that the output of the AST interpreter has, checked by hand
+
+        @return the output of the AST interpreter
+    */
+    private string checkFixture(string name, list<string> lines) {
+        string path = get_script_dir() + "/" + name + ".qr";
+        string ast = ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=ast " + quote(path));
+        map assertLine(ast, $1), lines;
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=" + mode + " "
+                + quote(path)), name + " " + mode);
+        }
+        string executable = dir.path + "/" + name;
+        compile("-O3 -o " + quote(executable) + " " + quote(path));
+        assertEq(ast, runExecutable(executable), name + " qcc -O3");
+        return ast;
+    }
+
+    #! the code of a class that a tenant Program exports to a host Program is the tenant's: restricted when the
+    #! tenant is, trusted when only the host is restricted
+    foreign() {
+        checkFixture("RestrictionEpochForeign", (
+            "both trusted: {tenant own: True, host own: True, obj.ep: True, obj.epTry: True, obj.cb: True, "
+                "via host: True, via host cb: True}",
+            "tenant restricted: {tenant own: False, host own: True, obj.ep: False, obj.epTry: False, obj.cb: False, "
+                "via host: False, via host cb: False}",
+            "host restricted: {tenant own: True, host own: False, obj.ep: True, obj.epTry: True, obj.cb: True, "
+                "via host: True, via host cb: True}",
+        ));
+    }
+
+    #! the code of a user module is the module's: it gets the epoch also when restricted code calls it; a closure of
+    #! restricted code that the module calls is restricted, and code of the host that restricted code calls is not
+    userModule() {
+        checkFixture("RestrictionEpochModule", (
+            "trusted: {own: True, lib: True, lib_try: True, lib_call_own: True, lib_call_lib: True, holder: 1, "
+                "host via child: True}",
+            "restricted: {own: False, lib: True, lib_try: True, lib_call_own: False, lib_call_lib: True, holder: 1, "
+                "host via child: True}",
+            "main lib: True",
+        ));
     }
 
     aot() {
