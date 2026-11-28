@@ -74,6 +74,25 @@
 
     To use this module, use \c "%requires dataframe" in your code.
 
+    @subsection dataframe_arrow_memory_pool Arrow Memory Pool
+
+    Parquet and Arrow IPC reads and writes allocate every Arrow and Parquet buffer from Arrow's default memory pool,
+    whose allocator the Arrow library chooses: the one that its build prefers (jemalloc, then mimalloc, then the
+    system allocator, of those it was built with; mimalloc in the Debian and Ubuntu packages of Arrow 23, for
+    example), or the one named by the \c ARROW_DEFAULT_MEMORY_POOL environment variable (\c "jemalloc",
+    \c "mimalloc" or \c "system"), which is read when Arrow first uses the pool.
+    @ref Qore::DataFrame::DataFrame::getArrowMemoryPoolInfo() "DataFrame::getArrowMemoryPoolInfo()" returns the
+    allocator and the allocation statistics of the pool, and
+    @ref Qore::DataFrame::DataFrame::getArrowMemoryBackends() "DataFrame::getArrowMemoryBackends()" the allocators
+    that the Arrow library supports.
+
+    valgrind cannot follow the memory of jemalloc or mimalloc (with mimalloc, it reports an \c Invalid \c free()
+    for each block that Arrow frees), so run code that reads or writes Parquet or Arrow IPC data under valgrind with
+    \c ARROW_DEFAULT_MEMORY_POOL=system, for example:
+    @verbatim
+ARROW_DEFAULT_MEMORY_POOL=system valgrind qore -b script.q
+    @endverbatim
+
     @section dataframeqlibmodules Qore User Modules
 
     - @ref dataproviderdataframeintro "DataProviderDataFrame" — DataProvider integration for the DataFrame module
