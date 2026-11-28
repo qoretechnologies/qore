@@ -375,7 +375,10 @@ automatically:
   fills from the running libqore (`qore_init_value_layout()`), with invariant
   loads that LLVM hoists out of loops; when that libqore does not know the
   layout (`known` is 0) the code calls the runtime helper of the test
-  (`qore_rt_value_is_live()`, `qore_rt_value_is_weak_shared()`). A change of
+  (`qore_rt_value_is_live()`, `qore_rt_value_is_weak_shared()`). The symbol is
+  referenced weakly: with a libqore that does not have it, the code reads a
+  private table of an unknown layout (all 0) in its place, so that the libqore
+  refuses it with its own error instead of failing in `dlopen()`. A change of
   that private data therefore needs no new identity (qore#7946). JIT code takes
   the offsets of the running libqore as constants. A debug build of the library
   leaves the layout unknown with `QORE_DEBUG_VALUE_LAYOUT_UNKNOWN`, for the

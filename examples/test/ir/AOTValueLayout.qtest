@@ -108,14 +108,19 @@ main();
         assertGt(0, calls, "the call of a weakly assigned local is checked: " + fn);
         # the offsets are read from the layout of the running libqore, with invariant loads that are taken out of the
         # loop: no block of the check reads them again
-        int loads;
+        int reads;
         foreach string block in (blocks) {
-            if (block =~ /load i32, ptr [^\n]*@qore_rt_value_layout/) {
-                ++loads;
+            if (block =~ /@qore_rt_value_layout/) {
+                ++reads;
                 assertFalse(block =~ /^(live_|layout_known)/, "the layout is read before the loop: " + block);
             }
         }
-        assertGt(0, loads, "the offsets are read from the layout of the running libqore: " + fn);
+        assertGt(0, reads, "the offsets are read from the layout of the running libqore: " + fn);
+        # a weak symbol: a libqore without the table still loads the code, which then reads an unknown layout of its
+        # own in place of the table
+        assertTrue(dump =~ /^@qore_rt_value_layout = extern_weak global /m, "the table is a weak external symbol");
+        assertTrue(fn =~ /select i1 [^\n]*@qore_aot_value_layout_unknown[^\n]*@qore_rt_value_layout/,
+            "a missing table reads as an unknown layout: " + fn);
         # the results of the AST interpreter and IR execution: a freed list and a deleted object are no value for the
         # parameter (qore#7760)
         checkRuns(exe, "6 RUNTIME-OVERLOAD-ERROR RUNTIME-OVERLOAD-ERROR");

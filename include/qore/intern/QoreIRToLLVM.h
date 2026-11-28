@@ -2289,7 +2289,7 @@ private:
     //! \a type
     /** JIT code takes the layout of the running libqore as constants, or the helper if it is not known.  AOT code
         reads it from \c qore_rt_value_layout, which the libqore that runs it fills, and takes the helper when that
-        libqore does not know it (qore#7850): the private data of lists, hashes and objects is not covered by the AOT
+        libqore does not have the table or does not know the layout (qore#7850): the private data of lists, hashes and objects is not covered by the AOT
         runtime identity, so their offsets are never compiled into AOT code.
     */
     llvm::Value* emitWithValueLayout(llvm::Module& module, llvm::Function* func, llvm::Type* type,
@@ -2298,6 +2298,9 @@ private:
     //! returns an i32 field of QoreValueLayout at \a field_offset: \a jit_value in JIT code, an invariant load of
     //! \c qore_rt_value_layout in AOT code
     llvm::Value* valueLayoutField(llvm::Module& module, size_t field_offset, uint32_t jit_value);
+    //! returns the address of \c qore_rt_value_layout in AOT code: a weak external symbol, or a private table of an
+    //! unknown layout (all 0) with a libqore that does not have it
+    llvm::Value* valueLayoutTable(llvm::Module& module);
     //! returns the 11-bit type of the node \a node as an i32, read inline with the layout \a l (see valueLayoutField())
     llvm::Value* emitNodeTypeInline(llvm::Module& module, llvm::Value* node, const QoreValueLayout& l);
     //! stores \a value in the local cache of \a key, which a store to the runtime stack gave the local, or reloads the

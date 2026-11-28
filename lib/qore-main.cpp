@@ -371,8 +371,7 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
     // create default type values
     init_qore_types();
 
-    // the layout of the fields that JIT and AOT code test inline, before any module or code is loaded (qore#7850,
-    // qore#7850)
+    // the layout of the fields that JIT and AOT code test inline, before any module or code is loaded (qore#7850)
     qore_init_value_layout();
 
     // init module subsystem

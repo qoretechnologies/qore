@@ -2950,19 +2950,39 @@ void QoreIRToLLVM::takeOrRefCleanupSlot(llvm::Value* boxed, llvm::Value* slot, l
 }
 
 // documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::valueLayoutTable(llvm::Module& module) {
+    llvm::Type* table_type = llvm::ArrayType::get(i32_type, sizeof(QoreValueLayout) / 4);
+    llvm::GlobalVariable* table = module.getNamedGlobal("qore_rt_value_layout");
+    if (!table) {
+        // weak, as the other symbols of the runtime that AOT code reads as data: a libqore without the table still
+        // loads the code, which then takes the runtime helpers, and refuses it with its own error if its identity
+        // differs, instead of failing in dlopen() with an unresolved symbol; not constant, as libqore writes it
+        table = new llvm::GlobalVariable(module, table_type, false, llvm::GlobalValue::ExternalWeakLinkage, nullptr,
+            "qore_rt_value_layout");
+        table->setAlignment(llvm::Align(4));
+    }
+    // an unknown layout in place of a table that is not there: the loads of the fields can then be made anywhere,
+    // and are taken out of loops, which a test of the table before them would prevent
+    llvm::GlobalVariable* unknown = module.getNamedGlobal("qore_aot_value_layout_unknown");
+    if (!unknown) {
+        unknown = new llvm::GlobalVariable(module, table_type, true, llvm::GlobalValue::PrivateLinkage,
+            llvm::ConstantAggregateZero::get(table_type), "qore_aot_value_layout_unknown");
+        unknown->setAlignment(llvm::Align(4));
+    }
+    return builder->CreateSelect(builder->CreateIsNotNull(table), table, unknown, "value_layout");
+}
+
+// documented in QoreIRToLLVM.h
 llvm::Value* QoreIRToLLVM::valueLayoutField(llvm::Module& module, size_t field_offset, uint32_t jit_value) {
     if (!aot_mode) {
         return llvm::ConstantInt::get(i32_type, jit_value);
     }
-    // the table that the libqore running the code filled when it was initialized, which does not change after that
-    llvm::GlobalVariable* table = module.getNamedGlobal("qore_rt_value_layout");
-    if (!table) {
-        table = new llvm::GlobalVariable(module, llvm::ArrayType::get(i32_type, sizeof(QoreValueLayout) / 4), true,
-            llvm::GlobalValue::ExternalLinkage, nullptr, "qore_rt_value_layout");
-    }
     assert(!(field_offset % 4) && field_offset < sizeof(QoreValueLayout));
+    // the libqore that runs the code filled the table when it was initialized, before any code ran, and does not
+    // change it after that
     llvm::LoadInst* load = builder->CreateAlignedLoad(i32_type,
-        builder->CreateConstInBoundsGEP1_64(llvm::Type::getInt8Ty(ctx), table, field_offset), llvm::MaybeAlign(4));
+        builder->CreateConstInBoundsGEP1_64(llvm::Type::getInt8Ty(ctx), valueLayoutTable(module), field_offset),
+        llvm::MaybeAlign(4));
     load->setMetadata(llvm::LLVMContext::MD_invariant_load, llvm::MDNode::get(ctx, {}));
     return load;
 }
@@ -2977,12 +2997,12 @@ llvm::Value* QoreIRToLLVM::emitWithValueLayout(llvm::Module& module, llvm::Funct
     if (!aot_mode) {
         return jit_layout ? inline_test(*jit_layout) : helper();
     }
-    // AOT code: the layout of the libqore that runs it, which may not know it (qore#7946)
-    llvm::Value* known = builder->CreateICmpNE(valueLayoutField(module, offsetof(QoreValueLayout, known), 0),
-        llvm::ConstantInt::get(i32_type, 0));
+    // AOT code: the layout of the libqore that runs it, which may not know it or not have the table (qore#7946)
     llvm::BasicBlock* inline_bb = llvm::BasicBlock::Create(ctx, "layout_known", func);
     llvm::BasicBlock* helper_bb = llvm::BasicBlock::Create(ctx, "layout_unknown", func);
     llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "layout_tested", func);
+    llvm::Value* known = builder->CreateICmpNE(valueLayoutField(module, offsetof(QoreValueLayout, known), 0),
+        llvm::ConstantInt::get(i32_type, 0));
     builder->CreateCondBr(known, inline_bb, helper_bb, llvm::MDBuilder(ctx).createBranchWeights(1000, 1));
     builder->SetInsertPoint(inline_bb);
     // the offsets are read from the table: the values of this one are not used
@@ -3056,6 +3076,12 @@ llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Functi
     }, [&]() -> llvm::Value* {
         auto helper = module.getOrInsertFunction("qore_rt_value_is_weak_shared",
             llvm::FunctionType::get(i32_type, {i64_type}, false));
+        if (auto* helper_fn = llvm::dyn_cast<llvm::Function>(helper.getCallee())) {
+            // it only reads the value
+            helper_fn->addFnAttr(llvm::Attribute::NoUnwind);
+            helper_fn->addFnAttr(llvm::Attribute::WillReturn);
+            helper_fn->setMemoryEffects(llvm::MemoryEffects::readOnly());
+        }
         return builder->CreateICmpNE(builder->CreateCall(helper, {value}), llvm::ConstantInt::get(i32_type, 0));
     });
 }
@@ -3086,9 +3112,12 @@ llvm::Value* QoreIRToLLVM::emitValueIsLiveTest(llvm::Module& module, llvm::Funct
         llvm::BasicBlock* not_cont_bb = llvm::BasicBlock::Create(ctx, "live_not_container", func);
         llvm::BasicBlock* obj_bb = llvm::BasicBlock::Create(ctx, "live_object", func);
         llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "live_tested", func);
-        // as qore_rt_value_is_live(): a value that is not a node, or a null node, is live
-        llvm::Value* is_ptr = builder->CreateICmpEQ(builder->CreateLShr(value, 48),
-            llvm::ConstantInt::get(i64_type, 0xFFFA));
+        // as qore_rt_value_is_live(): a value that is not a node, or a null node, is live; a node is held as a pointer
+        // (QoreValue::TAG16_POINTER, which is private, in bits 63-48) or as an opaque reference (TAG12_OPAQUE in bits
+        // 63-52), with the pointer in the low 48 bits (QoreValue::isPointer())
+        llvm::Value* is_ptr = builder->CreateOr(
+            builder->CreateICmpEQ(builder->CreateLShr(value, 48), llvm::ConstantInt::get(i64_type, 0xFFFA)),
+            builder->CreateICmpEQ(builder->CreateLShr(value, 52), llvm::ConstantInt::get(i64_type, 0xFFD)));
         builder->CreateCondBr(is_ptr, node_bb, done_bb);
 
         builder->SetInsertPoint(node_bb);
