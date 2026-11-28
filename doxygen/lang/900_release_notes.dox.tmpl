@@ -3192,6 +3192,10 @@
     - a bulk read with @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface" no longer ends at a
       block of records that have no fields, which left the records after it unread
       (<a href="https://github.com/qoretechnologies/qore/issues/7933">issue 7933</a>)
+    - bulk reads and writes of @ref dataproviderintro "DataProvider" records with no fields no longer lose them, and
+      the list overloads of bulk creates and upserts align records with different fields instead of refusing them
+      (see @ref dataprovider_bulk_empty_records)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7980">issue 7980</a>)
     - bulk reads of @ref mewsrestdataproviderintro "MewsRestDataProvider" tables give a value for each record in
       every column when records lack fields, and end after a full last page instead of requesting it again
       (<a href="https://github.com/qoretechnologies/qore/issues/7934">issue 7934</a>)
