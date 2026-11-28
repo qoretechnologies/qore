@@ -25,6 +25,7 @@ class StaticVarInitWaitTest inherits QUnit::Test {
     constructor() : QUnit::Test("StaticVarInitWaitTest", "1.0") {
         addTestCase("a concurrent first read waits for the initializer", \waitTest());
         addTestCase("the initializer's exception is the waiting read's", \failureTest());
+        addTestCase("a waiting read that cannot copy the initializer's exception", \failedCopyTest());
         addTestCase("an initializer that reads its own variable", \recursionTest());
         addTestCase("initializers that read each other's variables in two threads", \cycleTest());
         set_return_value(main());
@@ -120,6 +121,45 @@ int sub calls() {
         }
         assertEq(2, src.callFunction("calls"));
         # the variable stays uninitialized: a later read runs the initializer again
+        assertEq("init-3", src.callFunction("read_v"));
+        assertEq(3, src.callFunction("calls"));
+    }
+
+    #! a read that waited for a failed initializer and cannot copy its exceptions (std::bad_alloc) runs the initializer
+    #! itself; another read that waited for the failed run then reads the value of that run
+    failedCopyTest() {
+        Program src = makeSource(2);
+        if (!AncestryProbe::staticVarWaitArm(src, "SV", ("v",), False, 2)) {
+            testSkip("the libqore initialization hook is only available in debug builds");
+        }
+        AncestryProbe::staticVarFailNextCopies(1);
+        list<auto!> reads = (NOTHING, NOTHING, NOTHING);
+        hash<auto> h;
+        {
+            on_exit h = AncestryProbe::staticVarWaitDisarm();
+            Counter done(3);
+            for (int t = 0; t < 3; ++t) {
+                background sub (int t) {
+                    on_exit done.dec();
+                    try {
+                        reads[t] = src.callFunction("read_v");
+                    } catch (hash<ExceptionInfo> ex) {
+                        reads[t] = ex;
+                    }
+                }(t);
+            }
+            done.waitForZero();
+        }
+        AncestryProbe::staticVarFailNextCopies(0);
+        assertEq(0, h.timeouts);
+        # the failed run, and the run of the read whose copy failed
+        assertEq(2, h.starts);
+        assertEq(3, src.callFunction("calls"));
+        list<auto> errors = select reads, $1.typeCode() == NT_HASH;
+        list<auto> values = select reads, $1.typeCode() != NT_HASH;
+        assertEq(1, errors.size(), "the read that ran the failed initializer has its exception");
+        assertEq("INIT-ERROR", errors[0].err);
+        assertEq(("init-3", "init-3"), values, "the other reads have the value of the second run");
         assertEq("init-3", src.callFunction("read_v"));
         assertEq(3, src.callFunction("calls"));
     }
