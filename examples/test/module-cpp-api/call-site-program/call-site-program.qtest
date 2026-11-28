@@ -77,6 +77,18 @@ hash<auto> sub expr_ref(Program p) {
     return r();
 }
 code sub getref(Program p, string name) { return p.getCallReference(name); }
+hash<auto> sub expr_closure(Program p) {
+    code c = p.getExpression('auto sub () { return CallSiteProbe::report(); }', \"expr\").eval();
+    return c();
+}
+hash<auto> sub expr_background(Program p) {
+    code c = p.getExpression('auto sub () { Queue q(); background q.push(CallSiteProbe::report()); return q.get(); }',
+        \"expr\").eval();
+    return c();
+}
+code sub get_expr_closure(Program p) {
+    return p.getExpression('auto sub () { return CallSiteProbe::report(); }', \"expr\").eval();
+}
 hash<auto> sub self_ref() { code r = \\CallSiteProbe::report(); return r(); }
 hash<auto> sub self_ref_static() { code r = \\CallSiteProbe::CtorProbe::sreport(); return r(); }
 hash<auto> sub self_ref_cf() { return call_function(\\CallSiteProbe::report()); }
@@ -111,6 +123,10 @@ hash<auto> sub rep_o(object o) { return o.report(); }
 hash<auto> sub own_ref() { code r = \\CallSiteProbe::report(); return r(); }
 hash<auto> sub own_ref_cf() { return call_function(\\CallSiteProbe::report()); }
 code sub mk_ref() { return \\CallSiteProbe::report(); }
+code sub mk_closure() { return auto sub () { return CallSiteProbe::report(); }; }
+code sub mk_closure_background() {
+    return auto sub () { Queue q(); background q.push(CallSiteProbe::report()); return q.get(); };
+}
 ";
     }
 
@@ -261,6 +277,12 @@ code sub mk_ref() { return \\CallSiteProbe::report(); }
             checkCallSite(tl + "Program::callFunction() of get_call_reference()", -1,
                 t.callFunction("pgm_get_call_reference", p), False);
             checkCallSite(tl + "Program::getExpression()", -1, t.callFunction("expr_ref", p), False);
+            # a closure that the tenant's expression makes in the other Program, and a background expression in it
+            checkCallSite(tl + "Program::getExpression() closure", -1, t.callFunction("expr_closure", p), False);
+            checkCallSite(tl + "Program::getExpression() background", -1, t.callFunction("expr_background", p),
+                False);
+            code ec = t.callFunction("get_expr_closure", p);
+            checkCallSite(tl + "the host calls the expression closure", -1, ec(), False);
             # the reference keeps the tenant's sandbox when the host calls it
             code r = t.callFunction("getref", p, "CallSiteProbe::report");
             checkCallSite(tl + "the host calls the reference", -1, r(), False);
@@ -286,6 +308,13 @@ code sub mk_ref() { return \\CallSiteProbe::report(); }
         # the host's reference from Program::getCallReference(): the host's own call
         code gr = p.getCallReference("CallSiteProbe::report");
         checkCallSite("Program::getCallReference() by the host", pid, gr(), False);
+        # closures of the Program's own code, and a background expression in one
+        code c = p.callFunction("mk_closure");
+        checkCallSite("its closure called by the host", pid, c(), False);
+        code cb = p.callFunction("mk_closure_background");
+        checkCallSite("a background expression of its closure", pid, cb(), False);
+        code ec = p.getExpression("auto sub () { return CallSiteProbe::report(); }", "host-expr").eval();
+        checkCallSite("a closure of the host's expression", pid, ec(), False);
         # the call that a sandboxed caller makes through it is governed by the caller's sandbox, which the reference
         # that the Program's code makes then records
         checkCallSite("own reference that a tenant's call makes", -1, tenant.callFunction("via_pgm_own_ref", p),

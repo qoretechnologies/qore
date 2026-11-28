@@ -65,6 +65,18 @@ public namespace CallSiteTenantMod {
         return r();
     }
 
+    #! calls the builtin function in a closure that it makes in a Program with an expression
+    public hash<auto> sub modExprClosure(Program p) {
+        code c = p.getExpression('auto sub () { return CallSiteProbe::report(); }', 'expr').eval();
+        return c();
+    }
+
+    #! calls the builtin function in a closure of its own
+    public hash<auto> sub modOwnClosure() {
+        code c = auto sub () { return CallSiteProbe::report(); };
+        return c();
+    }
+
     #! calls the builtin function in a background expression
     public hash<auto> sub modBackground() {
         Queue q();
@@ -85,6 +97,17 @@ code sub module_closure() { return CallSiteTenantMod::modClosure(); }
 int sub module_program_id() { return CallSiteTenantMod::modProgramId(); }
 hash<auto> sub module_via_ref(Program p) { return CallSiteTenantMod::modViaRef(p); }
 hash<auto> sub module_background() { return CallSiteTenantMod::modBackground(); }
+hash<auto> sub module_expr_closure(Program p) { return CallSiteTenantMod::modExprClosure(p); }
+hash<auto> sub module_own_closure() { return CallSiteTenantMod::modOwnClosure(); }
+hash<auto> sub expr_closure(Program p) {
+    code c = p.getExpression('auto sub () { return CallSiteProbe::report(); }', 'expr').eval();
+    return c();
+}
+hash<auto> sub expr_background(Program p) {
+    code c = p.getExpression('auto sub () { Queue q(); background q.push(CallSiteProbe::report()); return q.get(); }',
+        'expr').eval();
+    return c();
+}
 hash<auto> sub via_ref(Program p) { code r = p.getCallReference(\\\"CallSiteProbe::report\\\"); return r(); }
 code sub own_closure() { return hash<auto> sub (object o) { return o.report(); }; }
 \";
@@ -122,6 +145,12 @@ Program trusted(PO_MODERN);
 trusted.parse(\"%requires callsiteprobe\\n\", \"trusted\");
 check_site(\"module-via-ref\", -1, tenant.callFunction(\"module_via_ref\", trusted));
 check_site(\"tenant-via-ref\", -1, tenant.callFunction(\"via_ref\", trusted));
+# nor is a closure that the code makes in another Program with an expression, or a background expression in it
+check_site(\"module-expr-closure\", -1, tenant.callFunction(\"module_expr_closure\", trusted));
+check_site(\"tenant-expr-closure\", -1, tenant.callFunction(\"expr_closure\", trusted));
+check_site(\"tenant-expr-background\", -1, tenant.callFunction(\"expr_background\", trusted));
+# a closure of the module's own code is the module's code
+check_site(\"module-own-closure\", module_id, tenant.callFunction(\"module_own_closure\"));
 # a builtin that a background expression calls is the code of the Program that the expression runs in
 check_site(\"module-background\", module_id, tenant.callFunction(\"module_background\"));
 Queue q();
@@ -130,7 +159,8 @@ check_site(\"host-background\", host, q.get());
 ";
 
         const Expected = "distinct ok\nhost ok\ntenant-closure ok\nmodule-function ok\nmodule-closure ok\n"
-            + "module-via-ref ok\ntenant-via-ref ok\nmodule-background ok\nhost-background ok\n";
+            + "module-via-ref ok\ntenant-via-ref ok\nmodule-expr-closure ok\ntenant-expr-closure ok\n"
+            + "tenant-expr-background ok\nmodule-own-closure ok\nmodule-background ok\nhost-background ok\n";
     }
 
     private {
