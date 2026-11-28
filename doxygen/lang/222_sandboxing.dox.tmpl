@@ -1381,6 +1381,14 @@ authenticate();
     the creator's paths): a host that wants its tenants to use such a connection allows those paths and targets in
     the sandbox.
 
+    The \c "discordws" data provider of a @ref DiscordRestClient::DiscordRestConnection "DiscordRestConnection"
+    connects to the connection's gateway with the connection's token for any caller: a \c token constructor option
+    that is not the connection's, a \c wsclient constructor option, or a \c wsclient_options constructor option that
+    names another gateway or sets more than the client's timeouts and retries raises \c DATA-PROVIDER-ERROR, so that
+    code that is given the connection cannot send its token to a server of its own, and a logger that such code gives
+    the data provider does not get the token
+    (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>).
+
     @since %Qore 3.0
 
     @subsection sandbox_ambient_host_data The Host's Environment and Ambient Credentials
