@@ -72,6 +72,16 @@ class MlRefitStateMiscTest inherits QUnit::Test {
         assertEq(("a", "b"), knn.getFieldNames());
         assertEq(before, knn.predictClassification({"a": 4.0, "b": 4.0}));
 
+        # a refit with a class label that is not a number or not an integer is refused (qore#7852)
+        assertThrows("ML-KNN-ERROR", \knn.fit(), (({"c": 0.0, "d": 0.0, "y": @nan@}, {"c": 1.0, "d": 1.0, "y": 0},
+            {"c": 2.0, "d": 2.0, "y": 0}), "y"), "a refit with a NaN label");
+        assertThrows("ML-KNN-ERROR", \knn.fit(), (({"b": 0.0, "a": 9.0, "y": 1e300}, {"b": 1.0, "a": 9.0, "y": 0},
+            {"b": 2.0, "a": 9.0, "y": 0}), "y"), "a refit with a label outside the integer range");
+        assertThrows("ML-KNN-ERROR", \knn.fitMatrix(), (((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (2.0, 2.0, 2.0)),
+            (@nan@, 0.0, 0.0)), "a matrix refit with a NaN label");
+        assertEq(("a", "b"), knn.getFieldNames());
+        assertEq(before, knn.predictClassification({"a": 4.0, "b": 4.0}));
+
         # a refused refit on a matrix keeps the model too
         assertThrows("ML-KNN-ERROR", \knn.fitMatrix(), (((0.0, 0.0), (1.0, 1.0)), (2.0,)),
             "a matrix refit with fewer labels than rows");
@@ -90,6 +100,11 @@ class MlRefitStateMiscTest inherits QUnit::Test {
         assertThrows("ML-KNN-ERROR", \knn.fit(), (({"a": 0.0, "y": 0},), "y"), "a first fit with fewer rows than k");
         assertFalse(knn.isFitted());
         assertEq((), knn.getFieldNames(), "an unfitted model has no field names");
+        # a first fit with a class label that is not a number is refused (qore#7852)
+        assertThrows("ML-KNN-ERROR", \knn.fit(), (({"a": 0.0, "y": @nan@}, {"a": 1.0, "y": 0}, {"a": 2.0, "y": 0}),
+            "y"), "a first fit with a NaN label");
+        assertFalse(knn.isFitted());
+        assertEq((), knn.getFieldNames());
         assertThrows("ML-KNN-ERROR", \knn.predictClassification(), {"a": 0.0});
 
         ML::KNN reg({"k": 3, "task": "regression"});

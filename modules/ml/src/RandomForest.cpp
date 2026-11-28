@@ -66,10 +66,14 @@ int QoreRandomForest::computeMaxFeatures() const {
     if (max_features == "log2") {
         return std::max(1, (int)(std::log2(n_features)));
     }
-    // Try to parse as integer
+    // Try to parse as integer: a value less than 1 is taken as 1 and one greater than the number of features as the
+    // number of features, also beyond the range of an integer (qore#7853)
     try {
-        int val = std::stoi(max_features);
-        return std::max(1, std::min(val, n_features));
+        long long val = std::stoll(max_features);
+        return (int)std::max(1LL, std::min(val, (long long)n_features));
+    } catch (const std::out_of_range&) {
+        size_t i = max_features.find_first_not_of(" \t\n\v\f\r");
+        return (i != std::string::npos && max_features[i] == '-') ? 1 : n_features;
     } catch (...) {
         return n_features;  // default: all features
     }

@@ -28,6 +28,8 @@
 #include "qore/Qore.h"
 #include "QC_LOF.h"
 
+#include <limits>
+
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclLOFResult;
 
@@ -75,7 +77,7 @@ qclass LOF [arg=QoreLOF* lof; ns=Qore::ML; vparent=AbstractMLAnomalyDetector];
 
 //! Creates an LOF model with the given options
 /** @param options a hash with the following optional keys:
-    - \c k (int): number of nearest neighbors to use (default: 20)
+    - \c k (int): number of nearest neighbors to use (default: 20); 1 to 2147483647
     - \c threshold (float): LOF score threshold for anomaly classification (default: 1.5)
 
     @par Example:
@@ -101,9 +103,10 @@ LOF::constructor(*hash<auto> options) {
         }
     }
 
-    if (k < 1) {
+    // k is checked as a 64-bit value before it is stored as an int (qore#7853)
+    if (k < 1 || k > std::numeric_limits<int>::max()) {
         xsink->raiseException("ML-LOF-ERROR",
-            "k must be >= 1; got " QLLD, k);
+            "k must be 1 to %d; got " QLLD, std::numeric_limits<int>::max(), k);
         return;
     }
     // a threshold that is not a number is refused (qore#7852)

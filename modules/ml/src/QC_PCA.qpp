@@ -46,7 +46,8 @@ qclass PCA [arg=QorePCA* pca; ns=Qore::ML; vparent=AbstractMLTransformer];
 
 //! Creates a PCA instance with the given options
 /** @param options a hash with the following optional keys:
-    - \c n_components (int, default 0 = all): number of components to keep
+    - \c n_components (int, default 0 = all): number of components to keep; -2147483648 to 2147483647 (0 or less
+      keeps all components)
     - \c variance_threshold (float, default 0.0): keep components explaining >= this ratio (0-1)
     - \c center (bool, default True): subtract mean before PCA
     - \c scale (bool, default False): scale to unit variance before PCA
@@ -77,6 +78,12 @@ PCA::constructor(*hash<auto> options) {
         if (!v.isNullOrNothing()) {
             scale = v.getAsBool();
         }
+    }
+
+    if (n_components < INT32_MIN || n_components > INT32_MAX) {
+        xsink->raiseException("ML-PCA-ERROR",
+            "n_components must be in %d to %d; got " QLLD, INT32_MIN, INT32_MAX, n_components);
+        return;
     }
 
     self->setPrivate(CID_PCA,

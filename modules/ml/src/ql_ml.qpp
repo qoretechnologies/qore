@@ -451,7 +451,7 @@ hashdecl Qore::ML::OnnxProviderDiagnostic {
 hashdecl Qore::ML::OnnxDeviceBindingConfig {
     //! enables device-aware input/output binding; default False
     *bool enabled;
-    //! default device for provider-managed outputs: "cpu", "provider", or an explicit provider/device name; default "provider"
+    //! default device for provider-managed outputs: "cpu", "provider", or an explicit provider/device name (with an optional ":<device_id>" suffix of 0 to 2147483647); default "provider"
     *string default_output_device;
     //! allow host copies when a requested device path is unavailable; default False
     *bool allow_host_fallback;
@@ -494,9 +494,9 @@ hashdecl Qore::ML::OnnxSessionConfig {
     *bool allow_cpu_fallback;
     //! whether an auto-selected provider failure should raise instead of using CPU fallback; default False
     *bool fail_on_provider_fallback;
-    //! number of threads for parallelism within a single operation (e.g. one large matrix multiply); default 1; must be >= 1
+    //! number of threads for parallelism within a single operation (e.g. one large matrix multiply); default 1; 1 to 2147483647
     *int intra_op_threads;
-    //! number of threads for running independent operations in parallel (e.g. two unrelated layers); 0 = let the runtime decide; must be >= 0
+    //! number of threads for running independent operations in parallel (e.g. two unrelated layers); 0 = let the runtime decide; 0 to 2147483647
     *int inter_op_threads;
     //! how aggressively to optimize the model graph before inference: 0=disabled, 1=basic, 2=extended, 99=all; default 99
     *int graph_optimization_level;

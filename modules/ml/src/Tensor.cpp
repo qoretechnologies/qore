@@ -1008,9 +1008,10 @@ QoreTensor* qore_ml_make_mock_device_tensor(const QoreTensor* host, const std::s
 QoreTensor* qore_ml_make_device_tensor(const QoreTensor* host, const std::string& device_kind,
         int64_t device_id, ExceptionSink* xsink) {
     QoreBufferDeviceKind kind = mockDeviceKindFromName(device_kind);
-    if (device_id < 0) {
+    // a device runtime takes a device id as an int
+    if (device_id < 0 || device_id > INT32_MAX) {
         xsink->raiseException("ML-TENSOR-DEVICE-ERROR",
-            "device_id must be >= 0; got " QLLD, (long long)device_id);
+            "device_id must be in the range 0 to 2147483647; got " QLLD, (long long)device_id);
         return nullptr;
     }
 

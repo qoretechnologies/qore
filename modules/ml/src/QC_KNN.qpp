@@ -28,6 +28,8 @@
 #include "qore/Qore.h"
 #include "QC_KNN.h"
 
+#include <limits>
+
 // Extern declarations for hashdecls (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclKNNClassificationResult;
 extern const TypedHashDecl* hashdeclKNNRegressionResult;
@@ -66,7 +68,7 @@ qclass KNN [arg=QoreKNN* knn; ns=Qore::ML; vparent=AbstractMLClassifier];
 
 //! Creates a KNN instance with the given options
 /** @param options a hash with the following keys:
-    - \c k (int, required): number of nearest neighbors to use; must be >= 1
+    - \c k (int, required): number of nearest neighbors to use; 1 to 2147483647
     - \c metric (string, default "euclidean"): distance metric; allowed values: "euclidean", "manhattan", "cosine"
     - \c task (string, default "classification"): prediction task; allowed values: "classification", "regression"
     - \c weight_func (string, default "uniform"): neighbor weighting; allowed values: "uniform", "distance"
@@ -110,9 +112,10 @@ KNN::constructor(hash<auto> options) {
         weight_func = mlStdString(**weight);
     }
 
-    if (k < 1) {
+    // k is checked as a 64-bit value before it is stored as an int (qore#7853)
+    if (k < 1 || k > std::numeric_limits<int>::max()) {
         xsink->raiseException("ML-KNN-ERROR",
-            "k must be >= 1; got " QLLD, k);
+            "k must be 1 to %d; got " QLLD, std::numeric_limits<int>::max(), k);
         return;
     }
 

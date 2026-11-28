@@ -28,6 +28,8 @@
 #include "qore/Qore.h"
 #include "QC_DBSCAN.h"
 
+#include <limits>
+
 extern const TypedHashDecl* hashdeclDBSCANResult;
 
 //! The DBSCAN class implements density-based spatial clustering
@@ -51,7 +53,7 @@ qclass DBSCAN [arg=QoreDBSCAN* dbscan; ns=Qore::ML; flags=final];
 //! Creates a DBSCAN instance with the given options
 /** @param options a hash with the following keys:
     - \c epsilon (float, required): maximum distance between neighbors
-    - \c min_points (int, default 5): minimum points to form a dense region
+    - \c min_points (int, default 5): minimum points to form a dense region; 1 to 2147483647
     - \c metric (string, default "euclidean"): distance metric ("euclidean", "manhattan", "cosine")
 
     @throw ML-DBSCAN-ERROR invalid option values
@@ -86,9 +88,10 @@ DBSCAN::constructor(hash<auto> options) {
             "epsilon must be > 0; got %f", epsilon);
         return;
     }
-    if (min_points < 1) {
+    // min_points is checked as a 64-bit value before it is stored as an int (qore#7853)
+    if (min_points < 1 || min_points > std::numeric_limits<int>::max()) {
         xsink->raiseException("ML-DBSCAN-ERROR",
-            "min_points must be >= 1; got " QLLD, min_points);
+            "min_points must be 1 to %d; got " QLLD, std::numeric_limits<int>::max(), min_points);
         return;
     }
 
