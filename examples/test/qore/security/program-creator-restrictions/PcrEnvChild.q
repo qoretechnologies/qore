@@ -12,7 +12,8 @@
 # loaded first by this unrestricted code, when QORE_DATA_PROVIDERS names PcrDpReg
 %requires DataProvider
 
-string dir = ARGV[0] + DirSep + "tenant" + DirSep;
+# the modules of the restricted code, outside the module path
+string dir = ARGV[0] + DirSep + ".." + DirSep + "program-creator-restrictions-tenant" + DirSep;
 
 Program r(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
 r.parse("%modern

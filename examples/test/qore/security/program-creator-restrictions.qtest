@@ -9,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %prepend-module-path "${SCRIPT_DIR}/program-creator-restrictions"
 %requires QUnit
+%requires ../../TestInterpreter.qm
 %requires WebUtil
 # loaded here first, so that the Programs of the modules have the options of this unrestricted Program
 %requires PcrCompiler
@@ -399,10 +400,7 @@ auto sub outer(code c, string src) {
     #! library code that restricted code loads creates a Program for itself while it is initialized: it does not take
     #! the restrictions of its loader; it does when the restricted code calls it
     moduleInit() {
-        string dir = get_script_dir() + "program-creator-restrictions";
-        string cmd = sprintf("QORE_MODULE_DIR=%s %s %s/PcrInitChild.q 2>&1", (dir, get_script_dir()
-            + "../../../../qlib", ENV.QORE_MODULE_DIR ?? "").join(PathSep), QORE_ARGV[0], dir);
-        assertEq("init: parsed\ncall: PARSE-EXCEPTION\n", backquote(cmd));
+        assertEq("init: parsed\ncall: PARSE-EXCEPTION\n", runChild("PcrInitChild.q"));
     }
 
     #! the sandbox of the restricted code governs the code of a Program that module code creates for it
@@ -441,5 +439,27 @@ auto sub outer(code c, string src) {
 %else
         testSkip("needs a debug build of the library");
 %endif
+    }
+
+    #! runs a child script of the fixture directory with the interpreter under test, with the fixture directory
+    #! and the qlib directory in its module path (so that the fixture modules there are library code), and returns
+    #! its output
+    private string runChild(string script, *list<string> args, *hash<auto> env, *bool no_stderr) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = get_script_dir() + "program-creator-restrictions";
+        string vars = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s",
+            PcrQuote(libdir), PcrQuote(libdir), PcrQuote(libdir), PcrQuote((dir, get_script_dir()
+            + "../../../../qlib", ENV.QORE_MODULE_DIR ?? "").join(PathSep)));
+        foreach hash<auto> i in (env.pairIterator()) {
+            vars += sprintf(" %s=%s", i.key, PcrQuote(i.value));
+        }
+        return backquote(sprintf("%s %s -b %s %s %s", vars, PcrQuote(qore_bin), PcrQuote(dir + "/" + script),
+            args ? (map PcrQuote($1), args).join(" ") : "", no_stderr ? "2>/dev/null" : "2>&1"));
+    }
+
+    #! quotes a value for the shell
+    private static string PcrQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
     }
 }

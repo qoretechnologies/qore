@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %prepend-module-path "${SCRIPT_DIR}/program-creator-restrictions"
 %requires QUnit
+%requires ../../TestInterpreter.qm
 %requires FsUtil
 # loaded here first, so that its Program has the options of this unrestricted Program
 %requires PcrLoader
@@ -115,6 +116,8 @@ hash<auto> sub relax(Program p) {
             \source());
         addTestCase("the restrictions that a parse was checked against cannot be removed", \relax());
         addTestCase("the provider loaders load only the module names that the process configured", \providerEnv());
+        addTestCase("code restricted by its parse options cannot load its module under a library module's name",
+            \shadow());
         addTestCase("the initialization of library code does not run for its loader, its loader's callbacks do",
             \initCallbacks());
         set_return_value(main());
@@ -239,28 +242,58 @@ public string sub use() { %s return 'ran'; }
         assertThrows("OPTIONS-LOCKED", \host.disableParseOptions(), PO_NO_EXTERNAL_PROCESS);
     }
 
-    #! runs a child script of the fixture directory with the directory and the qlib directory in the module path
-    private string runChild(string script, *hash<auto> env, *bool no_stderr) {
-        string dir = get_script_dir() + "program-creator-restrictions";
-        string vars = sprintf("QORE_MODULE_DIR=%s", (dir, get_script_dir() + "../../../../qlib",
-            ENV.QORE_MODULE_DIR ?? "").join(PathSep));
-        foreach hash<auto> i in (env.pairIterator()) {
-            vars += sprintf(" %s='%s'", i.key, i.value);
-        }
-        return backquote(sprintf("%s %s %s/%s %s %s", vars, QORE_ARGV[0], dir, script, dir,
-            no_stderr ? "2>/dev/null" : "2>&1"));
-    }
-
     #! restricted code sets the variables of the provider loaders to the paths of modules of its own: they are not
     #! loaded; a module name that the process configured is loaded
     providerEnv() {
+        string dir = get_script_dir() + "program-creator-restrictions";
         assertEq("data provider path: False\ndata provider name: True\nconnection provider path: False\n"
-            "datasource provider path: False\n", runChild("PcrEnvChild.q", {"QORE_DATA_PROVIDERS": "PcrDpReg"}, True));
+            "datasource provider path: False\n",
+            runChild("PcrEnvChild.q", (dir,), {"QORE_DATA_PROVIDERS": "PcrDpReg"}, True));
+        # a module name that resolves outside the directories of library code is not loaded as the host's, whoever
+        # loads the provider module first
+        foreach string order in (("tenant-first", "host-first")) {
+            assertEq(order + ": False\n", runChild("PcrEnvRuntimeChild.q", (order,), NOTHING, True), order);
+        }
+    }
+
+    #! code restricted only by its parse options loads a module of its own by its path in a Program of trusted code,
+    #! named after a library module that is not loaded yet: the load is treated as the restricted code's own, and the
+    #! trusted code that loads the module by its name gets the library module
+    shadow() {
+        # in a Program of trusted code, and through library code that loads the path that the restricted code gives
+        foreach string how in (("program", "library-code")) {
+            string out = runChild("PcrShadowChild.q", (get_script_dir() + "program-creator-restrictions", how));
+            # the load is refused, or the module stays the restricted code's own: the library module's name is not
+            # taken process-wide
+            assertRegex("^restricted load: [A-Za-z-]+\nhost: library\n$", out, how);
+        }
     }
 
     #! the initialization of library code that restricted code loads creates a Program as library code, and a
     #! callback of the restricted code that the initialization calls creates one as the restricted code
     initCallbacks() {
         assertEq("own: parsed\ncallback: PARSE-EXCEPTION\n", runChild("PcrBarrierChild.q"));
+    }
+
+    #! runs a child script of the fixture directory with the interpreter under test, with the fixture directory
+    #! and the qlib directory in its module path (so that the fixture modules there are library code), and returns
+    #! its output
+    private string runChild(string script, *list<string> args, *hash<auto> env, *bool no_stderr) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = get_script_dir() + "program-creator-restrictions";
+        string vars = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s",
+            PcrQuote(libdir), PcrQuote(libdir), PcrQuote(libdir), PcrQuote((dir, get_script_dir()
+            + "../../../../qlib", ENV.QORE_MODULE_DIR ?? "").join(PathSep)));
+        foreach hash<auto> i in (env.pairIterator()) {
+            vars += sprintf(" %s=%s", i.key, PcrQuote(i.value));
+        }
+        return backquote(sprintf("%s %s -b %s %s %s", vars, PcrQuote(qore_bin), PcrQuote(dir + "/" + script),
+            args ? (map PcrQuote($1), args).join(" ") : "", no_stderr ? "2>/dev/null" : "2>&1"));
+    }
+
+    #! quotes a value for the shell
+    private static string PcrQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
     }
 }
