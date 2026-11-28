@@ -394,6 +394,16 @@ public:
         return final;
     }
 
+    //! returns true if no other variant can be called in place of this one by a call that resolved it at parse time
+    /** A final variant cannot be overridden; a \c private:internal variant that is not abstract is called by its own
+        class only and always as it is, also on an object of a subclass that declares a method of the same name (an
+        unqualified self call and a call on another object alike), so a call of it can be made directly (qore#7798);
+        an abstract one is implemented by subclasses
+    */
+    DLLLOCAL bool isNonOverridable() const {
+        return final || (access == Internal && !abstract);
+    }
+
     DLLLOCAL bool isConstMethod() const {
         return const_method;
     }
