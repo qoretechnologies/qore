@@ -1263,6 +1263,11 @@ public:
     // current implicit argument
     QoreListNode* current_implicit_arg = nullptr;
 
+    //! empty implicit argument lists kept for reuse (see thread_push_single_implicit_arg())
+    QoreListNode* spare_implicit_argv[QORE_THREAD_SPARE_IMPLICIT_ARGV];
+    //! the number of lists in spare_implicit_argv
+    unsigned spare_implicit_argv_count = 0;
+
     // this data structure is stored in the current Program object on a per-thread basis
     ThreadLocalProgramData* tlpd = nullptr;
 
@@ -1577,6 +1582,12 @@ public:
         assert(!trlist->prev);
         delete pcs;
         delete trlist;
+        // the spare implicit argument lists are empty: their release runs no code
+        while (spare_implicit_argv_count) {
+            ExceptionSink xsink;
+            spare_implicit_argv[--spare_implicit_argv_count]->deref(&xsink);
+            assert(!xsink);
+        }
         // the program call stack and the thread resource list hold no Qore code to run, and the members destroyed
         // after this body run none either, so no QoreThreadLocalObject is first used after the cleanups above; one
         // that were would register a release that never runs
@@ -5310,11 +5321,8 @@ int get_implicit_element() {
 }
 
 int save_implicit_element(int n_element) {
-    // Update tl_runtime_config - the authoritative source for element
-    RuntimeConfig& rc = rc_get_tls_ref();
-    int old = rc.getElement();
-    rc.setElement(n_element);
-    return old;
+    // Update tl_runtime_config - the authoritative source for element - directly (qore#5694)
+    return rc_tls_swap_element(n_element);
 }
 
 void qore_get_runtime_context(QoreRuntimeContext* rc) {
@@ -5704,6 +5712,25 @@ void qore_thread_shared_update_scope_end(const QoreThreadProgramMarker& marker) 
     }
 }
 
+//! Replaces the thread's implicit arguments with \a restore and then releases them
+/** The arguments are no longer the thread's current ones when their release starts: the code that the destructors of
+    their values run cannot see a list whose count reached 0 as the current arguments, which code that saves them with a
+    reference of its own (qore_rt_push_implicit_arg(), SetImplicitArgv) would raise from 0 and release again, freeing
+    the list a second time while its free runs (qore#5694)
+
+    \a restore and \a xsink are references to the members of the helper, so that they are read after the thread's data
+    is looked up, only where they are used: read before, they were kept in registers saved across the lookup, which
+    cost each call two instructions
+*/
+static inline void thread_release_implicit_args(ThreadData* td, QoreListNode* const& restore,
+        ExceptionSink* const& xsink) {
+    QoreListNode* argv = td->current_implicit_arg;
+    td->current_implicit_arg = restore;
+    if (argv) {
+        argv->deref(xsink);
+    }
+}
+
 CalleeContextHelper::CalleeContextHelper(void* thread_data_ptr, const qore_class_private* cls)
         : td(static_cast<ThreadData*>(thread_data_ptr)) {
     assert(td && td == thread_data.get());
@@ -5778,18 +5805,14 @@ void CalleeContextHelper::restoreContext() {
 }
 
 void CalleeContextHelper::releaseArgv() {
-    if (argv_set && td->current_implicit_arg) {
-        td->current_implicit_arg->deref(xsink);
-        td->current_implicit_arg = nullptr;
+    if (argv_set) {
+        thread_release_implicit_args(td, nullptr, xsink);
     }
 }
 
 void CalleeContextHelper::restoreArgv() {
     // as ~ArgvContextHelper()
-    if (td->current_implicit_arg) {
-        td->current_implicit_arg->deref(xsink);
-    }
-    td->current_implicit_arg = old_argv;
+    thread_release_implicit_args(td, old_argv, xsink);
 }
 
 ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_class_private* c)
@@ -6081,19 +6104,12 @@ ArgvContextHelper::ArgvContextHelper(QoreListNode* argv, ExceptionSink* n_xsink)
 }
 
 ArgvContextHelper::~ArgvContextHelper() {
-    ThreadData* td  = thread_data.get();
-    if (td->current_implicit_arg)
-        td->current_implicit_arg->deref(xsink);
-    td->current_implicit_arg = old_argv;
+    thread_release_implicit_args(thread_data.get(), old_argv, xsink);
     //printd(5, "ArgvContextHelper::~ArgvContextHelper() setting argv: %p\n", old_argv);
 }
 
 void ArgvContextHelper::releaseArgv() {
-    ThreadData* td  = thread_data.get();
-    if (td->current_implicit_arg) {
-        td->current_implicit_arg->deref(xsink);
-        td->current_implicit_arg = nullptr;
-    }
+    thread_release_implicit_args(thread_data.get(), nullptr, xsink);
 }
 
 SingleArgvContextHelper::SingleArgvContextHelper(QoreValue val, ExceptionSink* n_xsink) : xsink(n_xsink) {
@@ -6111,10 +6127,7 @@ SingleArgvContextHelper::SingleArgvContextHelper(QoreValue val, ExceptionSink* n
 }
 
 SingleArgvContextHelper::~SingleArgvContextHelper() {
-    ThreadData* td = thread_data.get();
-    if (td->current_implicit_arg)
-        td->current_implicit_arg->deref(xsink);
-    td->current_implicit_arg = old_argv;
+    thread_release_implicit_args(thread_data.get(), old_argv, xsink);
 }
 
 const QoreListNode* thread_get_implicit_args() {
@@ -6124,6 +6137,63 @@ const QoreListNode* thread_get_implicit_args() {
 
 void thread_set_implicit_args(QoreListNode* argv) {
     thread_data.get()->current_implicit_arg = argv;
+}
+
+// documented in qore_thread_intern.h
+const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool canonical, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    QoreListNode* old_argv = td->current_implicit_arg;
+    // the current arguments are never a list whose free has started (see thread_pop_implicit_args()): native code
+    // saves them with a reference of its own (qore_rt_push_implicit_arg())
+    assert(!old_argv || old_argv->reference_count());
+    // a value of NOTHING gives no list, as SingleArgvContextHelper gives none, so that $$ is NOTHING (qore#5804); NULL
+    // is a value
+    if (val.isNothing()) {
+        td->current_implicit_arg = nullptr;
+        return old_argv;
+    }
+    QoreListNode* argv;
+    if (td->spare_implicit_argv_count) {
+        argv = td->spare_implicit_argv[--td->spare_implicit_argv_count];
+        qore_list_private::prepareReuse(*argv);
+    } else {
+        argv = new QoreListNode(autoTypeInfo);
+        qore_list_private::get(*argv)->implicit_argv = true;
+    }
+    if (canonical) {
+        qore_list_private::pushCanonical(*argv, val, xsink);
+    } else {
+        // preserves the complex type of the value (ex: hash<string, bool>)
+        qore_list_private::get(*argv)->pushIntern(val);
+    }
+    td->current_implicit_arg = argv;
+    return old_argv;
+}
+
+// documented in qore_thread_intern.h
+void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    QoreListNode* argv = td->current_implicit_arg;
+    // the old arguments are restored before the list is released, as by thread_release_implicit_args(): the list is
+    // not the current arguments of the thread while the destructors of its values run code, so that code cannot take a
+    // reference to it, and it gets another spare list or a new one if it needs one
+    td->current_implicit_arg = old_argv;
+    if (!argv) {
+        return;
+    }
+    // the thread holds the only reference to the list while its values are released for reuse; it goes to the spare
+    // lists only after their release, empty and still referenced only by the thread (qore#5694)
+    if (qore_list_private::releaseForReuse(*argv, xsink)) {
+        assert(argv->reference_count() == 1);
+        assert(argv->empty());
+        if (td->spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV) {
+            td->spare_implicit_argv[td->spare_implicit_argv_count++] = argv;
+            return;
+        }
+        // the spare lists are full (code that the destructors ran can have filled them): the empty list is freed,
+        // which runs no code
+    }
+    argv->deref(xsink);
 }
 
 bool runtime_in_object_method(const char* name, const QoreObject* o) {

@@ -1511,6 +1511,41 @@ bool QoreListNode::derefImpl(ExceptionSink* xsink) {
     return false;
 }
 
+// documented in qore_list_private.h
+bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink) {
+    qore_list_private* p = list.priv;
+    if (!p->implicit_argv || list.reference_count() != 1 || p->freed || !p->valid
+            || p->weak_pinned.load(std::memory_order_relaxed) || p->weak_holders.load(std::memory_order_relaxed)
+            || p->weakRefs.hasHolders() || p->eval_pos_map
+            // only storage of the size of a new list's is kept (a list that code kept and grew is freed)
+            || p->allocated > LIST_PAD + 1) {
+        return false;
+    }
+    // a list whose values the last release would leave to the loop of free_nested_containers() is released by it, so
+    // that its values are released when they would be (see qore_container_free_helper)
+    unsigned& depth = container_free_depth;
+    if (depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
+        return false;
+    }
+    // the values are released as QoreListNode::derefImpl() releases them with a qore_container_free_helper that frees
+    // them itself
+    ++depth;
+    for (size_t i = 0; i < p->length; ++i) {
+        p->entry[i].discard(xsink);
+    }
+    assert(depth);
+    --depth;
+    p->length = 0;
+    p->obj_count = 0;
+    // as a new list (see thread_push_single_implicit_arg())
+    p->complexTypeInfo = autoListTypeInfo;
+    // the storage is charged again when the list is reused (see prepareReuse())
+    p->sb.release();
+    // code that a destructor ran while the values were released and that took a reference to the list (the thread's
+    // current implicit arguments) keeps it: it is not reused, and the caller releases its own reference
+    return list.reference_count() == 1;
+}
+
 size_t QoreListNode::size() const {
     return priv->length;
 }
