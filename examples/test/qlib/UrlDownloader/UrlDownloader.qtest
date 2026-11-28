@@ -549,6 +549,31 @@ public class UrlDownloaderTest inherits QUnit::Test {
         assertThrows("DOWNLOAD-CANCELLED", \dl.download(), url + "/hold");
         assertFalse(thread_cancelled());
 
+        # the download's cancellation withdraws only its own request: a cancellation of the thread by another
+        # requester, made during the download, stays pending (issue #7941)
+        dl = getDownloader("1.1", {"output": out});
+        Queue res();
+        int dtid = background sub () {
+            hash<auto> r;
+            try {
+                dl.download(url + "/hold");
+                r.err = "none";
+            } catch (hash<ExceptionInfo> ex) {
+                r.err = ex.err;
+            }
+            r.pending = thread_cancelled();
+            clear_thread_cancel();
+            res.push(r);
+        }();
+        handler.hold_reached.get();
+        cancel_thread(dtid, "another requester");
+        dl.cancel();
+        hash<auto> r = res.get(60s);
+        # the server's handler of this request waits for a release of its own
+        handler.hold_release.push(True);
+        assertEq("DOWNLOAD-CANCELLED", r.err);
+        assertTrue(r.pending, "the request of the other requester is still pending");
+
         # a blocking operation in this thread is not interrupted after the cancellation
         Queue q();
         q.push(1);

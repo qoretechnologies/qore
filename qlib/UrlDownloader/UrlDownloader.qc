@@ -70,6 +70,9 @@ public class UrlDownloader {
         #! the stream of the download in progress, if any
         *HttpClientResponseStream stream;
 
+        #! the cancellation scope of the download in progress, if any; cancel() requests it
+        *CancellationScope scope;
+
         #! True once cancel() has been called
         bool cancelled = False;
     }
@@ -154,7 +157,11 @@ public class UrlDownloader {
                 throw "DOWNLOAD-ERROR", "a download is already in progress", res;
             }
             tid = gettid();
+            # the download runs in a scope of its own: cancel() requests only it, and its release withdraws only that
+            # request, so a cancellation of the thread by anyone else stays pending
+            scope = new CancellationScope(NOTHING, "download cancelled");
         }
+        CancellationScope dl_scope = scope;
 
         # the output of the download
         DownloadTarget target();
@@ -165,16 +172,15 @@ public class UrlDownloader {
         } catch (hash<ExceptionInfo> ex) {
             err = ex;
         }
-        # a cancellation is for this download only; it is cleared with cancellation deferred, as acquiring the lock
-        # is a cancellation point
+        # a cancellation is for this download only: its scope is released, with cancellation deferred, as acquiring
+        # the lock is a cancellation point
         defer_thread_cancel(sub () {
             AutoLock al(m);
             remove tid;
             remove stream;
-            if (cancelled) {
-                clear_thread_cancel();
-            }
+            remove scope;
         });
+        dl_scope.release();
         res.elapsed_us = clock_getmicros() - start;
 
         # the output is closed and moved to its final name, or its partial data is kept or removed
@@ -210,8 +216,8 @@ public class UrlDownloader {
         if (stream) {
             stream.cancel();
         }
-        if (tid && tid != gettid()) {
-            cancel_thread(tid, "download cancelled");
+        if (scope && tid != gettid()) {
+            scope.cancel("download cancelled");
         }
     }
 
