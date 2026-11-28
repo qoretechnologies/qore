@@ -5349,13 +5349,17 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
         // that an exception leaves (#5816), and the debug IR of AOT code marks the end of each statement, after which the
         // frame is in the statement that contains it.
         const uint16_t statement_depth = debug_nest_depth;
+        QoreIRDebugStatementInstruction* dbg = nullptr;
         if (builder.getFunction()->source_dpgm_addr || builder.getFunction()->emit_debug_statements) {
-            auto* dbg = static_cast<QoreIRDebugStatementInstruction*>(builder.createDebugStatement(*it));
+            dbg = static_cast<QoreIRDebugStatementInstruction*>(builder.createDebugStatement(*it));
             dbg->exception_target = getCurrentExceptionTarget();
             dbg->nest_depth = statement_depth;
             dbg->nest_flags = QORE_IR_DEBUG_NEST_VALID
                 | (dynamic_cast<const TryStatement*>(*it) ? QORE_IR_DEBUG_NEST_TRY : 0)
                 | (static_cast<int>(statement_depth) == debug_catch_child_depth ? QORE_IR_DEBUG_NEST_IN_CATCH : 0);
+            if (dynamic_cast<const ReturnStatement*>(*it)) {
+                dbg->nest_flags |= QORE_IR_DEBUG_DISMISS_RETURN;
+            }
             // a break or a continue that the debugger requests at the event is a break or a continue statement placed
             // before the statement, as with the AST interpreter, in code with the paths of the requests (#6201)
             if (builder.getFunction()->hasDebugFlowPaths()
@@ -5400,6 +5404,21 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
             }
             return false;
         }
+        // A source throw has a fallthrough only when a debugger dismisses it. Lower the statements and the
+        // enclosing block cleanup on that path, including a loop latch when this is the last body statement.
+        if (dbg && (dynamic_cast<const ThrowStatement*>(*it) || dynamic_cast<const RethrowStatement*>(*it))
+                && blockHasTerminator(builder.getBlock())) {
+            auto* raised = qore_ir_inst_cast<QoreIRThrowInstruction*>(builder.getBlock()->instructions.back().get());
+            if (raised) {
+                if (builder.getFunction()->native_throw_terminates) {
+                    builder.getFunction()->needs_separate_debug_ir = true;
+                } else {
+                    builder.getFunction()->has_throw_dismissal = true;
+                    raised->dismiss_target = createBlock("throw.dismiss");
+                    builder.setBlock(raised->dismiss_target);
+                }
+            }
+        }
         if (blockHasTerminator(builder.getBlock())) {
             // Terminator (Return/Throw/Branch) handles full cleanup including
             // any markers; skip DiscardTemps emission.
@@ -5417,8 +5436,12 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
             builder.setExceptionTempScopeId(previous_exception_temp_scope_id);
         }
         // after the release of the statement's temporaries, whose destructors raise exceptions of the statement
-        if (builder.getFunction()->emit_debug_statements) {
-            builder.createDebugStatementEnd(statement_depth, (*it)->loc);
+        if (dbg && (!builder.getFunction()->native_throw_terminates || builder.getFunction()->emit_debug_statements)) {
+            auto* end = static_cast<QoreIRDebugStatementInstruction*>(
+                builder.createDebugStatementEnd(statement_depth, (*it)->loc));
+            dbg->dismiss_id = end->dismiss_id = ++builder.getFunction()->next_dismiss_id;
+            dbg->nest_flags |= QORE_IR_DEBUG_DISMISS_CONTINUATION;
+            end->nest_flags |= QORE_IR_DEBUG_DISMISS_CONTINUATION;
         }
     }
 
@@ -7064,6 +7087,7 @@ int QoreIRLowering::compileBlockHandlerIRs(const std::vector<InlineHandler>& han
         handler_func->static_call_context = parent_func->static_call_context;
         handler_func->static_class_ctx = parent_func->static_class_ctx;
         handler_func->emit_debug_statements = parent_func->emit_debug_statements;
+        handler_func->native_throw_terminates = parent_func->native_throw_terminates;
         handler_func->lower_call_forms_for_debug_ir = parent_func->lower_call_forms_for_debug_ir;
         handler_func->handler_body = true;
 
@@ -7166,7 +7190,8 @@ int QoreIRLowering::compileBlockHandlerIRs(const std::vector<InlineHandler>& han
 
         // Attach compiled handler IR to instruction
         // the debug IR of the function holds the handler's (qore#7733)
-        parent_func->has_debug_ir_call_forms |= handler_func->has_debug_ir_call_forms;
+        parent_func->needs_separate_debug_ir |= handler_func->needs_separate_debug_ir;
+        parent_func->has_throw_dismissal |= handler_func->has_throw_dismissal;
         handler.obe_inst->handler_ir = std::move(handler_func);
         qore_ir_merge_handler_unwind_locations(*parent_func, *handler.obe_inst->handler_ir);
         compiled_count++;
@@ -7231,6 +7256,7 @@ int QoreIRLowering::compileAllHandlerIRs(std::string& error) {
         handler_func->static_call_context = parent_func->static_call_context;
         handler_func->static_class_ctx = parent_func->static_class_ctx;
         handler_func->emit_debug_statements = parent_func->emit_debug_statements;
+        handler_func->native_throw_terminates = parent_func->native_throw_terminates;
         handler_func->lower_call_forms_for_debug_ir = parent_func->lower_call_forms_for_debug_ir;
         handler_func->handler_body = true;
 
@@ -7333,7 +7359,8 @@ int QoreIRLowering::compileAllHandlerIRs(std::string& error) {
 
         // Attach compiled handler IR to instruction
         // the debug IR of the function holds the handler's (qore#7733)
-        parent_func->has_debug_ir_call_forms |= handler_func->has_debug_ir_call_forms;
+        parent_func->needs_separate_debug_ir |= handler_func->needs_separate_debug_ir;
+        parent_func->has_throw_dismissal |= handler_func->has_throw_dismissal;
         handler.obe_inst->handler_ir = std::move(handler_func);
         qore_ir_merge_handler_unwind_locations(*parent_func, *handler.obe_inst->handler_ir);
         compiled_count++;
@@ -19246,7 +19273,7 @@ QoreIRValue QoreIRLowering::lowerFunctionCall(const QoreValue& expr, std::string
                         QoreClass* qc = nullptr;
                         const QoreMethod* method = pseudo_classes_find_method(NT_STRING, func_name, qc);
                         if (method && qc) {
-                            builder.getFunction()->has_debug_ir_call_forms = true;
+                            builder.getFunction()->needs_separate_debug_ir = true;
                             QoreIRDotEvalMethodDirectInstruction* direct_inst = nullptr;
                             QoreIRInvokeDotEvalMethodDirectInstruction* invoke_inst = nullptr;
                             if (!exception_stack.empty()) {
@@ -19330,7 +19357,7 @@ QoreIRValue QoreIRLowering::lowerFunctionCall(const QoreValue& expr, std::string
                         QoreClass* qc = nullptr;
                         const QoreMethod* method = pseudo_classes_find_method(NT_STRING, string_find_method_name, qc);
                         if (method && qc) {
-                            builder.getFunction()->has_debug_ir_call_forms = true;
+                            builder.getFunction()->needs_separate_debug_ir = true;
                             QoreIRDotEvalMethodDirectInstruction* direct_inst = nullptr;
                             QoreIRInvokeDotEvalMethodDirectInstruction* invoke_inst = nullptr;
                             if (!exception_stack.empty()) {

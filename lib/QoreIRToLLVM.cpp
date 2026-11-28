@@ -42134,9 +42134,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             return true;
         }
         case QoreIROpcode::DebugStatement: {
-            // the start of the exception path of a block (QORE_IR_DEBUG_NEST_UNWIND) is no step: native code
-            // makes no exception events of enclosing statements (#5954)
-            if (static_cast<const QoreIRDebugStatementInstruction*>(inst)->nest_flags & QORE_IR_DEBUG_NEST_UNWIND) {
+            // Only statement entry is a native step. Unwind and end markers are interpreter bookkeeping.
+            if (static_cast<const QoreIRDebugStatementInstruction*>(inst)->nest_flags
+                    & (QORE_IR_DEBUG_NEST_UNWIND | QORE_IR_DEBUG_NEST_END)) {
                 return true;
             }
             // Issue #5352: the per-statement debug-step hook, so that JIT native code produces dbgStep events at

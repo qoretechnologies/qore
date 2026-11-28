@@ -8895,7 +8895,7 @@ void UserVariantBase::buildCallName() const {
 QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::string& unique_name,
         const QoreTypeInfo* specialization_receiver_type_info,
         const QoreTypeParamInstantiation* specialization_type_param_instantiation,
-        bool mark_failure, bool raise_on_failure) const {
+        bool mark_failure, bool raise_on_failure, bool native_throw_terminates) const {
     assert(pgm);
     assert(statements);
 
@@ -8905,6 +8905,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     const char* class_name = variant ? variant->className() : nullptr;
     QoreIRFunction* func = new QoreIRFunction(unique_name.c_str(),
         class_name ? std::string(class_name) + "::" + name : std::string());
+    func->native_throw_terminates = native_throw_terminates;
     func->source_qf = source_qf;
     func->source_variant = variant;
     // the parse-time type checks of the lowering and of the analysis of its IR are made in the class context of the
@@ -9167,6 +9168,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     qore_ir_fold_debug_statements(*func);
     // the interpreter makes the check of a call's target in the load of the target (issue #5784)
     qore_ir_fuse_call_target_checks(*func);
+    qore_ir_compact_source_statement_ends(*func);
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         fprintf(stderr, "IR-OPT: %s: loops=%zu hoisted=%zu scalar-loads=%zu local-value-facts=%zu dense-list-facts=%zu dense-joins=%zu native-local-loads=%zu native-local-stores=%zu scalar-cse=%zu scalar-lists=%zu scalar-hashes=%zu literal-list-queries=%zu typed-foreach=%zu branches=%zu unreachable=%zu borrowed-list=%zu bounded-list=%zu boxed-direct=%zu inplace-push=%zu inplace-string=%zu pure-calls=%zu pure-cse=%zu phi-elided=%zu return-checks-elided=%zu constant-loads=%zu\n",
             name,
@@ -9273,6 +9275,14 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         && all_params_direct_safe && !signature.argvid;
     qore_ir_compute_param_take_over(*func, signature.lv.data(), signature.numParams());
 
+    if (func->has_throw_dismissal) {
+        func->native_throw_body.reset(lowerIRFunction(name, unique_name, specialization_receiver_type_info,
+            specialization_type_param_instantiation, mark_failure, raise_on_failure, true));
+        if (!func->native_throw_body) {
+            delete func;
+            return nullptr;
+        }
+    }
     printd(3, "UserVariantBase::lowerIRFunction() '%s' lowered to IR (%d guards)\n", name, func->num_guards);
     return func;
 }
@@ -9705,6 +9715,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     continue;
                 }
 
+                callee_ir = &callee_ir->nativeBody();
                 std::vector<const LocalVar*> capture_locals;
                 if (batch_only && closure_captures && !closure_captures->empty()
                         && !qore_ir_get_readonly_scalar_closure_captures(
@@ -9752,6 +9763,9 @@ void UserVariantBase::attemptJITCompilation() const {
     // One acquire load for the whole function: the published body never changes.
     QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
     assert(ir);
+    if (ir->native_throw_body) {
+        ir = ir->native_throw_body.get();
+    }
 
     // --exec-mode=ir executes code with the IR interpreter only: its functions are never compiled to native code,
     // whatever their execution count or the hot loops the interpreter detects.  Every native promotion of a
@@ -9846,7 +9860,7 @@ void UserVariantBase::attemptJITCompilation() const {
         if (statements && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_INTERPROCEDURAL_REWRITES")) {
             compile_ir.reset(lowerIRFunction(
                 ir->getDisplayName().c_str(), ir->name,
-                nullptr, nullptr, false, false));
+                nullptr, nullptr, false, false, true));
         }
         if (QORE_ENV_IS_SET("QORE_BATCH_DEBUG")) {
             printd(5, "BATCH: '%s' enqueued with %d callees:",
@@ -10071,12 +10085,18 @@ QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
     QoreSpecializedIR* entry = new QoreSpecializedIR(ir.get());
     // the native code compiled from the specialization is its own, and is removed when it is freed (qore#5772)
     ir->jit_owner = entry;
+    if (ir->native_throw_body) {
+        ir->native_throw_body->jit_owner = entry;
+    }
     ir.release();
     QoreSpecializedIRRef rv(entry);
     // a thread that runs a background helper of the specialization takes a reference to it
     {
         std::unordered_set<const QoreIRFunction*> visited_handlers;
         qore_mark_specialization_helpers(*rv.get(), rv.getEntry(), visited_handlers);
+        if (rv.get()->native_throw_body) {
+            qore_mark_specialization_helpers(*rv.get()->native_throw_body, rv.getEntry(), visited_handlers);
+        }
     }
     SpecializedIRCache* registration;
     {

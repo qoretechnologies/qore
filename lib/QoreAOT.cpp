@@ -3068,6 +3068,7 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
     ir_func->emit_debug_statements = qore_program_private::get(*pgm)->checkAllowDebugging(nullptr);
     // the separately lowered debug IR keeps the calls that the serialized IR cannot express otherwise (qore#7733)
     ir_func->lower_call_forms_for_debug_ir = debug_ir;
+    ir_func->native_throw_terminates = !debug_ir;
     // Set source identity before QoreIRBuilder lowers statements; direct-call
     // self-recursion detection requires exact variant identity because
     // overloads share the same QoreFunction family.
@@ -23050,7 +23051,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 // (UserVariantBase::materializeLazyAOTFunctionIR()), and the lowering costs compile time only
                 std::unique_ptr<QoreIRFunction> debug_ir_func;
                 const bool rewritten = !will_outline && refine_interprocedural(*ir_func);
-                if (rewritten || ir_func->has_debug_ir_call_forms) {
+                if (rewritten || ir_func->needs_separate_debug_ir) {
                     std::string debug_error;
                     debug_ir_func = aotLowerUnrewrittenDebugIR(*ir_func, uvb, function_name.c_str(), pgm, func,
                         const_reverse_map, debug_error);
@@ -23606,7 +23607,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     // the serialized IR cannot express (#7733); also without debugging (see the functions above)
                     std::unique_ptr<QoreIRFunction> debug_ir_func;
                     const bool rewritten = !will_outline && refine_interprocedural(*ir_func);
-                    if (rewritten || ir_func->has_debug_ir_call_forms) {
+                    if (rewritten || ir_func->needs_separate_debug_ir) {
                         std::string debug_error;
                         debug_ir_func = aotLowerUnrewrittenDebugIR(*ir_func, uvb, method_name.c_str(), pgm, nullptr,
                             const_reverse_map, debug_error);
@@ -26687,31 +26688,67 @@ bool QoreAOT::compile(QoreProgram* pgm,
             }
             std::string verify_error;
             if (QoreIRVerifier::verify(*ir_func, verify_error)) {
-                // native code is generated here before computeSlotIdsAndEmbed() runs: the release checks of the values
-                // that cannot hold an object go, and the containers of the others get their handler (qore#6072)
-                qore_ir_prune_release_checks(*ir_func);
-                // the generic += of an "auto" local is paired with its load and its store, as for a function, whose
-                // IR is marked by qore_ir_optimize() or computeSlotIdsAndEmbed(): without the marks, the operation
-                // changed a copy of a list or hash that the local holds alone or that a reference that it holds
-                // designates, which a weak reference to the container showed (qore#7421); the debug IR made from this
-                // IR below is marked again by computeSlotIdsAndEmbed()
-                qore_ir_mark_auto_string_appends(*ir_func);
-                // the LLVM lowering needs the closure-bound locals marked in the instructions: without the flag, a
-                // closure-bound local of a block was not popped at the end of the block, so that the closures of all
-                // iterations of a loop shared one variable (#5869); the slot IDs are not embedded, as the local
-                // slots of the top-level code are those of buildAOTSlotMap() below, which the runtime rebuilds
-                ir_func->embedLocalClosureFlags();
-                // Classify locals as IR-only vs AST-visible for optimization
-                ir_func->computeIROnlyLocals();
+                // The top-level debug graph must still reach the statements after a dismissed throw.
+                // Generate the LLVM body from the same terminating throw as ordinary native code.
+                std::unique_ptr<QoreIRFunction> separate_native;
+                if (ir_func->has_throw_dismissal) {
+                    separate_native = std::make_unique<QoreIRFunction>("_toplevel");
+                    separate_native->emit_debug_statements = ir_func->emit_debug_statements;
+                    separate_native->lower_call_forms_for_debug_ir = ir_func->lower_call_forms_for_debug_ir;
+                    separate_native->native_throw_terminates = true;
+                    separate_native->all_body_locals = ir_func->all_body_locals;
+                    separate_native->pre_instantiated_locals = ir_func->pre_instantiated_locals;
+                    QoreIRBuilder native_builder(separate_native.get());
+                    native_builder.setBlock(separate_native->createBlock("entry"));
+                    QoreIRLowering native_lowering(native_builder, &parse_context, &const_reverse_map);
+                    if (!native_lowering.lowerStatementBlock(&sb, error)) {
+                        delete ir_func;
+                        return false;
+                    }
+                    auto* tail = native_builder.getBlock();
+                    if (tail && (tail->instructions.empty() || !isTerminator(tail->instructions.back()->opcode))) {
+                        native_builder.createReturnNothing();
+                    }
+                    if (!QoreIRVerifier::verify(*separate_native, error)) {
+                        delete ir_func;
+                        return false;
+                    }
+                }
+                QoreIRFunction* native = separate_native ? separate_native.get() : ir_func;
+                auto prepare_top_level = [](QoreIRFunction& body) {
+                    // native code is generated here before computeSlotIdsAndEmbed() runs: the release checks of the values
+                    // that cannot hold an object go, and the containers of the others get their handler (qore#6072)
+                    qore_ir_prune_release_checks(body);
+                    // the generic += of an "auto" local is paired with its load and its store, as for a function, whose
+                    // IR is marked by qore_ir_optimize() or computeSlotIdsAndEmbed(): without the marks, the operation
+                    // changed a copy of a list or hash that the local holds alone or that a reference that it holds
+                    // designates, which a weak reference to the container showed (qore#7421); the debug IR made from this
+                    // IR below is marked again by computeSlotIdsAndEmbed()
+                    qore_ir_mark_auto_string_appends(body);
+                    // the LLVM lowering needs the closure-bound locals marked in the instructions: without the flag, a
+                    // closure-bound local of a block was not popped at the end of the block, so that the closures of all
+                    // iterations of a loop shared one variable (#5869); the slot IDs are not embedded, as the local
+                    // slots of the top-level code are those of buildAOTSlotMap() below, which the runtime rebuilds
+                    body.embedLocalClosureFlags();
+                    // Classify locals as IR-only vs AST-visible for optimization
+                    body.computeIROnlyLocals();
+                };
+                prepare_top_level(*ir_func);
+                if (separate_native) {
+                    prepare_top_level(*native);
+                }
 
                 // Count toplevel IR instructions
-                for (const auto& block : ir_func->blocks) {
+                for (const auto& block : native->blocks) {
                     total_ir_insts_all += block->instructions.size();
                 }
 
                 // Build slot map for AOT pointer indirection
                 AOTSlotMap slots;
-                buildAOTSlotMap(*ir_func, slots);
+                buildAOTSlotMap(*native, slots);
+                if (separate_native) {
+                    buildAOTSlotMap(*ir_func, slots);
+                }
 
                 QoreIRToLLVM llvm_lowerer(ctx);
                 llvm_lowerer.setAOTMode(&slots, !preserve_debug_calls);
@@ -26723,7 +26760,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                 llvm_lowerer.setEmitDebugInfo(aotEmitDebugInfo());
                 llvm_lowerer.setDeferredExceptionChecking(false);
                 std::string llvm_error;
-                if (llvm_lowerer.lowerFunction(*ir_func, *module, llvm_error)) {
+                if (llvm_lowerer.lowerFunction(*native, *module, llvm_error)) {
                     AOTCompiledFunc cf;
                     cf.name = "_toplevel";
                     cf.llvm_symbol = ir_func->name;
@@ -26733,7 +26770,11 @@ bool QoreAOT::compile(QoreProgram* pgm,
                     cf.num_regex_cases = static_cast<int>(slots.regex_case_slots.size());
                     cf.num_lv_path_insts = static_cast<int>(slots.lv_path_slots.size());
                     // Extract slot identities (no uvb for toplevel)
-                    extractAOTSlotIdentities(*ir_func, slots, nullptr, cf.slot_ids,
+                    if (separate_native) {
+                        AOTSlotIdentities debug_slots;
+                        extractAOTSlotIdentities(*ir_func, slots, nullptr, debug_slots, &const_reverse_map, pgm);
+                    }
+                    extractAOTSlotIdentities(*native, slots, nullptr, cf.slot_ids,
                         &const_reverse_map, pgm);
                     // Sync counts: ExprTreeSerializer may have grown expr_slots during extraction
                     cf.num_exprs = static_cast<int>(cf.slot_ids.exprs.size());
@@ -26764,7 +26805,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                         if (lowering.compileAllHandlerIRs(handler_error) < 0) {
                             printd(1, "AOT: no debug IR for _toplevel: handler IR compilation failed: %s\n",
                                 handler_error.c_str());
-                        } else if (ir_func->has_debug_ir_call_forms) {
+                        } else if (ir_func->needs_separate_debug_ir) {
                             // code compiled without debugging made pseudo-method instructions of function calls,
                             // which the debug IR cannot express: the top-level code runs its native code under a
                             // debugger, as a function without debug IR does (qore#7761)
