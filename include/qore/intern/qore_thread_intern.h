@@ -1051,19 +1051,20 @@ DLLLOCAL int qore_check_background_direct_call(ExceptionSink* xsink);
 */
 DLLLOCAL bool qore_caller_is_untrusted();
 
-//! Returns true if the code running on the current thread is not trusted to load modules as library code (qore#7745)
-/** As qore_caller_is_untrusted(), except for code that only a trusted (governed) sandbox governs (one that allows
-    uncontrolled APIs) and that has no restricting parse options, no isolation domain and is not restricted (see
-    qore_caller_is_restricted_or_untrusted()): such code loads a module as library code is loaded, initialized behind
-    the module initialization barrier with no sandbox of its own, so that the module (also one that replaces a module
-    of the module path) brings no sandbox of the loader to its later users.  Fails closed: true if the sandboxes cannot
-    be resolved.
+//! Returns true if the code running on the current thread is not trusted to choose or replace a module for the code
+//! that uses it later (qore#7745, qore#7860)
+/** Code that qore_caller_is_untrusted() reports untrusted, any sandbox manager, also a trusted (governed) one, as for
+    the other process-wide registrations (qore#7745): it cannot replace a module of the module path, and a module
+    that it chooses is its own (a tenant-chosen module), governed by its sandbox; a module of the module path that it
+    loads by name is still library code.
 
     Also true if code with functional-domain restrictions is on the call stack
     (qore_caller_program_creation_restrictions(), without the target Program of the module load itself), also below
     the module or library code that loads the module for it, whose Program takes them: the module that it chooses is
     the restricted code's own (a tenant-chosen module), cannot replace a module of the module path, and is not loaded
-    as library code for a trusted (governed) loader on the stack above it (qore#7860).
+    as library code for a trusted loader on the stack above it (qore#7860).
+
+    Fails closed: true if the sandboxes or the restrictions cannot be resolved.
 */
 DLLLOCAL bool qore_caller_is_untrusted_module_loader();
 

@@ -385,9 +385,9 @@ auto result = p.callFunction("main");
     isProcessWideRegistrationAllowed() (they do not name the values that they store)|refused|refused
     |\c SandboxManager::callDetached()|allowed (refused under a sandbox with an isolation domain)|refused
     |a module loaded by path in place of a module of the module path, or into a %Program container under its \
-    name (it would replace the module for every later user), and the modules that the governed code chose|loaded \
-    as library code, with no sandbox of the loader (under a sandbox with an isolation domain: refused, or private \
-    to the loading code)|refused, or private to the loading code
+    name (it would replace the module for every later user), and the modules that the governed code chose|refused, \
+    or private to the loading code (a module of the module path that it loads by name is library code, with no \
+    sandbox of the loader)|refused, or private to the loading code
     |a change, copy or serialization of a @ref sandbox_shared_objects "shared object", and objects created as \
     shared|allowed, as trusted code|refused
     |a process-shared @ref sandbox_lazy_shared_values "lazy value" (its build is detached from the trusted \
