@@ -776,13 +776,15 @@ uint64_t qore_class_next_allocation_id() {
 QoreClassDataLock qore_class_data_locks[QoreClassDataLockCount];
 
 namespace {
-//! the fork handler of the class data locks, which are leaf locks never held together (see QoreForkHandlers.h)
+//! the fork handler of the class data locks, which are never held together (see QoreForkHandlers.h)
 /** Every construction of an object through a copied QoreClass handle (refClass()) takes one, so a child created with
-    fork() while another thread held one could not construct an object of the class (qore#6732)
+    fork() while another thread held one could not construct an object of the class (qore#6732).  They are taken
+    with the complex types lock held (QoreTypeDeclRefs::addMortalDecls() refers to classes under it), so they are
+    acquired after it, at their own rank (qore#7812)
 */
 class ClassDataLocksForkHandler : public QoreForkHandler {
 public:
-    ClassDataLocksForkHandler() : QoreForkHandler(QFLR_LEAF, "class_data_locks") {
+    ClassDataLocksForkHandler() : QoreForkHandler(QFLR_CLASS_DATA, "class_data_locks") {
     }
 
     void prepare() noexcept override {
@@ -1997,6 +1999,13 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         sandbox_deserial_refused(old.sandbox_deserial_refused),
         from_module(old.from_module),
         lang(old.lang) {
+    // the copy of a class that holds a dependency reference on its source Program holds one of its own (qore#7797)
+    if (old.dep_source_program && !deref_source_program) {
+        if (QoreProgram* p = spgm.load()) {
+            p->depRef();
+            dep_source_program = true;
+        }
+    }
     // the bare references option of the declaration (issue #3286)
     parse_abr = old.parse_abr;
     hierarchy_initialized = old.hierarchy_initialized;
@@ -2148,6 +2157,13 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         sandbox_deserial_refused(old.sandbox_deserial_refused),
         from_module(old.from_module),
         lang(old.lang) {
+    // the copy of a class that holds a dependency reference on its source Program holds one of its own (qore#7797)
+    if (old.dep_source_program && !deref_source_program) {
+        if (QoreProgram* p = this->spgm.load()) {
+            p->depRef();
+            dep_source_program = true;
+        }
+    }
     // the import copy of a builtin class is owned by the importing Program's namespace and freed with it: it is mortal
     // (qore#7540)
     if (old.sys) {
@@ -16628,6 +16644,12 @@ QoreBuiltinClass::QoreBuiltinClass(QoreProgram* pgm, const char* name, const cha
     priv->openBuiltinAncestry();
     priv->spgm = pgm;
     priv->deref_source_program = false;
+    // the class can be held only by its objects, which outlive the Program that it was created for if the module does
+    // not add the class to a namespace of the Program (qore#7797)
+    if (pgm) {
+        pgm->depRef();
+        priv->dep_source_program = true;
+    }
 }
 
 QoreBuiltinClass::QoreBuiltinClass(const char* name, const char* path, int64 n_domain)

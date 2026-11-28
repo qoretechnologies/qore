@@ -278,6 +278,11 @@ public:
     DLLLOCAL AbstractQoreNode* takeDel();
 
 protected:
+    //! true while the keys of a module declaration that was rejected as a duplicate are parsed: they are ignored
+    /** see QoreUserModuleDefContextHelper::setNameInit() (qore#7794)
+    */
+    bool ignore_keys = false;
+
     DLLLOCAL int initClosure(const QoreProgramLocation* loc, QoreValue& c, const char* n);
 };
 
@@ -402,6 +407,14 @@ DLLLOCAL const QoreProgram* runtime_get_module_call_program();
     nothing (qore#5578)
 */
 DLLLOCAL bool runtime_call_context_is_plain(const QoreProgram* pgm);
+//! runtime_call_context_is_plain() with the current thread's data (qore_get_thread_data())
+DLLLOCAL bool runtime_call_context_is_plain(const ThreadData* td, const QoreProgram* pgm);
+
+//! returns the Program running on the thread (getProgram()), with the current thread's data (qore_get_thread_data())
+DLLLOCAL QoreProgram* runtime_get_program(const ThreadData* td);
+
+//! runtime_get_module_call_program() with the current thread's data (qore_get_thread_data())
+DLLLOCAL const QoreProgram* runtime_get_module_call_program(const ThreadData* td);
 
 //! Returns the number of cancellations and interrupts that cancellation points have raised in the current thread
 /** A caller that runs code on behalf of the thread compares the number before and after the code to know whether the
@@ -567,6 +580,16 @@ DLLLOCAL int swap_runtime_statement_location(ExceptionSink* xsink, const Abstrac
 //! Enters a compiled body in the caller's statement, with the callee's options and the usual stack check.
 DLLLOCAL void enter_compiled_body_options(ExceptionSink* xsink, QoreParseOptions po,
         const AbstractStatement*& old_stmt, const QoreProgramLocation*& old_loc, QoreParseOptions& old_po);
+
+//! Restores the statement, location and runtime parse options that enter_compiled_body_options() saved
+/** As swap_runtime_statement_location() with them, which it is, without returning the values that it replaces (a
+    caller that restores has no use for them): a fast call does not keep them in its frame, which is on each level of
+    the IR interpreter's recursion (recursion-frame-budget.qtest)
+
+    @param xsink if not null, the stack is checked, as swap_runtime_statement_location() checks it
+*/
+DLLLOCAL void restore_compiled_body_options(ExceptionSink* xsink, const AbstractStatement* stmt,
+        const QoreProgramLocation* loc, QoreParseOptions po);
 
 //! saves the thread's current statement, location and runtime parse options and sets only its runtime parse options
 /** As swap_runtime_statement_location() with the thread's current statement and location, which it keeps, in one
@@ -1001,6 +1024,9 @@ DLLLOCAL int qore_check_thread_callable(const ResolvedCallReferenceNode* code, i
 */
 DLLLOCAL int qore_check_background_direct_entry(const QoreProgram* code_pgm, bool callee_frame_pushed,
         ExceptionSink* xsink);
+//! qore_check_background_direct_entry() with the current thread's data (qore_get_thread_data())
+DLLLOCAL int qore_check_background_direct_entry(const ThreadData* td, const QoreProgram* code_pgm,
+        bool callee_frame_pushed, ExceptionSink* xsink);
 
 //! Refuses a callable or object authored by code that may not control threads, called by the background expression
 /** As qore_check_background_direct_entry(), for a call reference or a method call on an object before its call: a
@@ -1361,6 +1387,19 @@ DLLLOCAL bool qore_thread_sandbox_governed_by(const QoreSandboxManager* sm);
 
 //! Pushes a sandbox policy barrier on the current thread; returns 0 for OK, -1 for no thread data
 DLLLOCAL int qore_push_sandbox_policy_barrier();
+
+//! Pushes a file-system confinement on the current thread (SandboxManager::callWithFilesystemRoot(), qore#7821)
+/** Every policy check on the thread (qore_find_thread_sandbox_policy_manager_ref()) is also checked against \a sm until
+    the confinement is popped, except under a policy barrier, a system-policy capability or a module initialization
+    barrier established after it was pushed; the work of other threads, including the threads and operations that the
+    code starts, is not confined.  \a sm is referenced while it is pushed.
+
+    @return 0 for OK, -1 for no thread data or no memory (nothing is pushed)
+*/
+DLLLOCAL int qore_push_fs_confinement(QoreSandboxManager* sm);
+
+//! Pops the innermost file-system confinement pushed with qore_push_fs_confinement()
+DLLLOCAL void qore_pop_fs_confinement();
 
 //! Counts a piece of work that the module cleanup has handed over and that has not ended yet (qore#6928)
 /** See QoreModuleCleanupWorkFlag and qore_module_cleanup_drain_work()
@@ -2893,6 +2932,53 @@ DLLLOCAL int qore_sandbox_manager_check_change(const QoreSandboxManager* sm, con
 */
 DLLLOCAL bool qore_caller_is_sandboxed(qore_program_id_t* pgm_id = nullptr);
 
+class QoreFunction;
+
+//! Returns qore_caller_is_restricted() for a builtin method of Serializable that serializes its receiver (qore#7146)
+/** The innermost frame of provenance is not counted if the call of that method applied it for the receiver (see
+    qore_mark_serializing_receiver_frame()): the method serializes the object for the code that called it, as
+    Serializable::serialize() with the object as its argument does, which applies no provenance, so the code that
+    called it decides.  Every other frame of provenance counts: one that a method or the destructor of the receiver
+    applied, in which the call applied none as its context was the same, the method calls of other objects, call
+    references and closures; as do the Programs of the stack, the code of sandboxed Programs that runs in other
+    Programs and the sandboxes of continued operations and of the code that started the thread
+
+    @param receiver the object whose method serializes it, or nullptr
+
+    Restricted code as the restriction rules decide it (qore_caller_is_restricted(), qore#7737); fails closed as it
+*/
+DLLLOCAL bool qore_receiver_caller_is_restricted(const QoreObject* receiver);
+
+//! As qore_receiver_caller_is_restricted(), for any sandboxed code (qore_caller_is_sandboxed()), as the owner rule of
+//! the non-public members of objects (qore#7033) decides; fails closed
+DLLLOCAL bool qore_receiver_caller_is_sandboxed(const QoreObject* receiver);
+
+//! Marks the provenance frame that \a frame applied for the receiver of the call of a builtin method of Serializable
+//! that serializes it (see qore_receiver_caller_is_restricted()); nothing if it applied none
+DLLLOCAL void qore_mark_serializing_receiver_frame(const QoreSandboxProvenanceHelper& frame);
+
+//! Clears the mark of the innermost provenance frame if it is the one that the call of a builtin method of
+//! Serializable applied for \a receiver; returns true if it was cleared (qore#7146)
+/** The exemption is decided once, at the start of the builtin call; the code that the call runs afterwards (the
+    serialization hooks of the object's classes, the methods of an output stream that the call writes to) then sees
+    the frame unmarked for the rest of the call, so that it counts for that code; the mark is not set again, as the
+    frame is removed when the call returns
+*/
+DLLLOCAL bool qore_clear_serializing_receiver_frame(const QoreObject* receiver);
+
+//! Returns true if \a func is a builtin method of Serializable that serializes its receiver (Serializable::serialize(),
+//! Serializable::serializeToData()) (qore#7146)
+DLLLOCAL bool qore_serializable_receiver_function(const QoreFunction* func);
+
+//! Marks the provenance frame that \a frame applied for the receiver of the call of \a func, if \a func is a
+//! builtin method of Serializable that serializes its receiver (qore#7146)
+static inline void qore_mark_serializing_receiver_call(const QoreSandboxProvenanceHelper& frame,
+        const QoreFunction* func) {
+    if (frame.getContext() && qore_serializable_receiver_function(func)) [[unlikely]] {
+        qore_mark_serializing_receiver_frame(frame);
+    }
+}
+
 //! Returns true if the barrier of a trusted build (SandboxManager::createTrustedBuildCall()) would hide nothing of the
 //! calling code: no sandboxed caller recorded by a parse or module load, no sandbox that governs the code or that it
 //! acts for, and no restrictions of the calling code that what the code creates would record (qore#7684)
@@ -3077,10 +3163,32 @@ struct QoreThreadProgramMarker {
     const QoreSandboxContext* sandbox_context = nullptr;
     //! the context that the thread or task inherited when the marker was taken (qore#7737)
     const QoreSandboxContext* inherited_sandbox_context = nullptr;
+    //! the number of the class frames that the thread had recorded in its open update scopes when the marker was
+    //! taken (qore#7795)
+    size_t class_frames = 0;
 };
 
 //! Returns the current point of the calling thread's Program context stack
 DLLLOCAL QoreThreadProgramMarker qore_thread_program_marker();
+
+//! Opens an update scope of a shared object on the calling thread (qore#7795)
+/** While the thread has an open update scope, the class context helpers record the classes of the frames that they
+    enter, so that qore_thread_sandboxed_entered_since() counts the code of a class that restricted code declared at
+    any depth since the scope opened, not only in the innermost frame; each call is matched by a call of
+    qore_thread_shared_update_scope_end() with the marker of the scope, taken before this call
+*/
+DLLLOCAL void qore_thread_shared_update_scope_begin();
+
+//! Ends an update scope of a shared object on the calling thread (qore#7795)
+/** @param marker the marker of the scope (see qore_thread_shared_update_scope_begin()); the class frames recorded
+    since it are removed
+*/
+DLLLOCAL void qore_thread_shared_update_scope_end(const QoreThreadProgramMarker& marker);
+
+//! Returns the number of the class frames that the calling thread has recorded in its open update scopes (qore#7795)
+/** For the unit tests
+*/
+DLLLOCAL size_t qore_thread_scope_class_frame_count();
 
 //! Returns true if the calling thread has entered the code of a restricted Program since \a marker was taken and not
 //! left it yet: the thread runs code that restricted code supplied (a callback, a method of a class of a restricted
@@ -3088,10 +3196,11 @@ DLLLOCAL QoreThreadProgramMarker qore_thread_program_marker();
 /** A Program counts if qore_program_is_restricted() reports it restricted: code that a trusted (governed) sandbox
     governs changes shared objects as trusted code (qore#7737); code compiled in a restricted Program that runs in
     another Program counts as the code of the restricted Program (qore#7202).  The code of a class that restricted
-    code declared counts wherever it runs (qore_calling_class_is_restricted()), and so does code that runs under a
-    context of a thread, task or continued operation that records restricted code and that was applied since \a marker
-    was taken (qore#7737); a provenance frame does not (the code of the scope's Program that runs with it is the
-    scope's code).  Fails closed: true if \a marker is not on the thread's Program context stack
+    code declared counts wherever it runs (qore_calling_class_is_restricted()), also in a frame that was entered since
+    \a marker was taken and is lower on the stack, while the thread has an open update scope (qore#7795), and so does
+    code that runs under a context of a thread, task or continued operation that records restricted code and that was
+    applied since \a marker was taken (qore#7737); a provenance frame does not (the code of the scope's Program that
+    runs with it is the scope's code).  Fails closed: true if \a marker is not on the thread's Program context stack
 */
 DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker);
 
@@ -3573,7 +3682,9 @@ DLLLOCAL void set_module_context(QoreModuleContext* qmc);
 DLLLOCAL QoreModuleContext* get_module_context();
 DLLLOCAL QoreModuleDefContext* set_module_def_context(QoreModuleDefContext* qmd);
 DLLLOCAL QoreModuleDefContext* get_module_def_context();
-DLLLOCAL void parse_set_module_def_context_name(const char* name);
+//! declares the name of the module being defined at \a loc, the location of its declaration (see
+//! QoreUserModuleDefContextHelper::setNameInit())
+DLLLOCAL void parse_set_module_def_context_name(const QoreProgramLocation* loc, const char* name);
 DLLLOCAL const char* set_module_context_name(const char* n);
 DLLLOCAL const char* get_module_context_name();
 DLLLOCAL const char* set_module_context_path(const char* p);
@@ -3665,6 +3776,8 @@ DLLLOCAL void remove_constant(ConstantEntry* ce);
 
 DLLLOCAL QoreAbstractModule* set_reexport(QoreAbstractModule* m, bool current_reexport, bool& old_reexport);
 DLLLOCAL void set_reexport(QoreAbstractModule* m, bool reexport);
+//! returns the module that this thread is loading, whose directives are parsed (see ModuleReExportHelper), or nullptr
+DLLLOCAL QoreAbstractModule* get_reexport_module();
 
 DLLLOCAL void parseSetCodeInfo(const char* parse_code, const QoreTypeInfo* returnTypeInfo,
         const AbstractQoreFunctionVariant* variant, const char*& old_code, const QoreTypeInfo*& old_returnTypeInfo,
@@ -4822,19 +4935,23 @@ protected:
     //! the Program that set() counted the thread in, or entered without its thread count (module_uncounted); set,
     //! and read, only if thread_count_incremented or module_uncounted
     QoreProgram* count_pgm;
-    //! the TID of the thread in \a count_pgm; set, and read, only if thread_count_incremented or module_uncounted
-    int count_tid;
     ThreadLocalProgramData* old_tlpd;
     ProgramThreadCountContextHelper* old_ctx;
     //! the innermost sandbox provenance frame of the thread when set() switched the Program; see getOldProvenance()
     const QoreSandboxProvenanceHelper* old_provenance;
-    // frame count of tlpd when context is started
-    int save_frameCount;
-    int old_frameCount;
     //! receives the exceptions of clearing a Program deleted while this context ran its code
     ExceptionSink* xsink;
     //! the thread's entry into the Program, for its thread entry and exit handlers
-    ThreadEntryHandlerFrame entry_frame;
+    /** The members after it are placed in its tail padding (no_unique_address; the frame is not trivially copyable,
+        so the ABI reuses its padding): the helper is in the frame of every call that enters a Program, including the
+        frames of the IR interpreter's recursion (see the static_assert after the class; qore#7302, AOT3 fault d)
+    */
+    [[no_unique_address]] ThreadEntryHandlerFrame entry_frame;
+    //! the TID of the thread in \a count_pgm; set, and read, only if thread_count_incremented or module_uncounted
+    int count_tid;
+    // frame count of tlpd when context is started
+    int save_frameCount;
+    int old_frameCount;
     //! the cancellation-deferral depths of the thread, saved while code of a sandboxed Program runs
     unsigned saved_defer;
     unsigned saved_dtor_defer;
@@ -4919,6 +5036,13 @@ private:
     */
     DLLLOCAL void enterSandboxBudgets(ThreadData* td, qore_program_private* pp);
 };
+
+// the helper is in the frame of every call that enters a Program, and of each level of the IR interpreter's recursion
+// (tryExecuteInterpreterInlineIRFunction(), try_dispatch_method_fast()): a member that makes it larger than 128 bytes
+// on a 64-bit target grows those frames by 16 bytes, which recursion-frame-budget.qtest fails (qore#7302 had made it
+// 136 bytes); put a new member in a hole, or make room for it
+static_assert(sizeof(void*) != 8 || sizeof(ProgramThreadCountContextHelper) <= 128,
+    "ProgramThreadCountContextHelper is larger than 128 bytes");
 
 //! The initialization of a module's Program that a runtime parse or commit runs (qore#7289)
 /** A module that is loaded at run time (Program::loadModule(), load_module()) is parsed and committed, and so
@@ -6083,5 +6207,13 @@ private:
 
 template <typename T, typename Tag>
 thread_local T* QoreThreadLocalObject<T, Tag>::ptr = nullptr;
+
+//! tells the async I/O controllers that a thread may be started again (a thread has ended and been joined, or the default
+//! thread stack size has changed): a controller whose callback worker could not be started, with work queued for it,
+//! starts one (qore#7834)
+/** Takes no lock unless such a controller is registered, and then only the leaf lock of the registry; needs no Qore
+    thread data (the reaper calls it) and never raises an exception
+*/
+DLLLOCAL void qore_async_io_worker_start_possible() noexcept;
 
 #endif

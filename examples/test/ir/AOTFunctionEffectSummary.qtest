@@ -1,9 +1,32 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
 
 %modern
 %no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+# the test's files are in a temporary directory of its own, which is removed also when a check fails, as exit()
+# runs no destructors (qore#7817)
+TmpDir tmp("qore-aot-function-effect-summary-");
+
+sub test_exit(int rc) {
+    remove_tree(tmp.path);
+    exit(rc);
+}
+
+#! runs a qcc executable and returns its output (qore#7805)
+/** @return the output on stdout followed by the output on stderr, apart from the module loader's
+    warnings and the native compilation trace, which are not output of the program (see
+    ExecModeHarness::run_command()); the executable runs in its default environment, which only
+    traces native compilation
+*/
+string sub run_executable(string cmd) {
+    return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+}
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
@@ -192,23 +215,23 @@ printf(\"%d:%d:%d:%y:%d:%d:%d:%d:%d:%d:%d:%d:%d\\n\", caller(), global_value, pu
     holder.get(), methodEffects(), contextSummary(), parameterEffects(), preciseRuntimeLocalEffects());
 ";
 
-string script_path = "/tmp/qore-aot-function-effect-summary-" + string(getpid()) + ".qr";
-string exe_path = "/tmp/qore-aot-function-effect-summary-" + string(getpid());
+string script_path = tmp.path + "/function-effect-summary.qr";
+string exe_path = tmp.path + "/function-effect-summary";
 string disabled_exe_path = exe_path + "-disabled";
 File script();
 script.open2(script_path, O_WRONLY | O_CREAT | O_TRUNC);
 script.write(code);
 script.close();
 
-string ast = backquote(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=ast %s 2>&1",
-    libqore_dir, qore_bin, script_path));
+string ast = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=ast %s",
+    libqore_dir, qore_bin, script_path), NOTHING, "QORE_JIT_TIMING=1").out;
 string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s --strip-debug-info -o %s %s 2>&1",
     libqore_dir, qcc_bin, exe_path, script_path));
 if (!is_file(exe_path)) {
     printf("AOT compile failed:\n%s", compile_out);
-    exit(2);
+    test_exit(2);
 }
-string aot = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1", libqore_dir, exe_path));
+string aot = run_executable(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe_path));
 string disabled_compile_out = backquote(sprintf(
     "QORE_DISABLE_AOT_CONTEXT_INT_IMPORT=1 QORE_DISABLE_AOT_PARAM_EFFECT_SUMMARY=1"
         + " QORE_DISABLE_AOT_PRECISE_EFFECT_DOMAINS=1"
@@ -216,12 +239,12 @@ string disabled_compile_out = backquote(sprintf(
     libqore_dir, qcc_bin, disabled_exe_path, script_path));
 if (!is_file(disabled_exe_path)) {
     printf("AOT disabled-summary compile failed:\n%s", disabled_compile_out);
-    exit(2);
+    test_exit(2);
 }
-string disabled_aot = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1",
+string disabled_aot = run_executable(sprintf("LD_LIBRARY_PATH=%s %s",
     libqore_dir, disabled_exe_path));
 if (ast != "71055:5:10:null:7:9:7:7:11:5606:7817:853:608308\n"
         || aot != ast || disabled_aot != ast) {
     printf("unexpected output\nAST:\n%sAOT:\n%s", ast, aot);
-    exit(2);
+    test_exit(2);
 }

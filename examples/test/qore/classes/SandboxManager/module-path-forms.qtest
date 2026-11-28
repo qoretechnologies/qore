@@ -349,6 +349,7 @@ a link elsewhere to a file in a module directory: library @D@/mods/InitHelper.qm
                 i.value[1]));
         }
         writeFile(dir + "/scripts/by-name.q", ByName);
+        # debug-builtin-guard: only checkDebug() runs the script, which skips without library debugging
         writeFile(dir + "/scripts/debug-checks.q", DebugChecks);
         foreach hash<auto> i in (PathPrograms.pairIterator()) {
             string code = replace(replace(ByPathRecorded, "@LOAD@", PathLoads{i.value[2]}), "@FILE@", i.value[0]);
@@ -424,15 +425,20 @@ a link elsewhere to a file in a module directory: library @D@/mods/InitHelper.qm
             if (c[1] != "by-name") {
                 continue;
             }
-            out = backquote(sprintf("cd %s && %s %s 2>&1", shellQuote(dir), env(c[2]), shellQuote(bin)));
+            # the program runs in its default environment; a warning of the module loader on stderr is not output
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("cd %s && %s %s",
+                shellQuote(dir), env(c[2]), shellQuote(bin)), NOTHING, "QORE_JIT_TIMING=1");
             expected{c[0]} = c[3];
-            actual{c[0]} = lastLine(out);
+            actual{c[0]} = lastLine(r.out);
         }
         assertEq(expected, actual);
     }
 
     #! checks the forms that the loaders normalize with the debug hook of a debug build of the library
     private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hook exists in a debug build of the library only");
+        }
         string out = backquote(sprintf("%s %s %s 2>&1", env("@D@/mods"), shellQuote(qore_bin),
             shellQuote(dir + "/scripts/debug-checks.q")));
         if (out =~ /NO-FUNCTION: function 'dbg_module_path_trust' does not exist/) {

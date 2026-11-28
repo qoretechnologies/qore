@@ -19,7 +19,10 @@ public:
     //! Returns a referenced intersection, flattening and deduplicating its borrowed arguments.
     DLLLOCAL static QoreSandboxManager* combine(const std::vector<QoreSandboxManager*>& managers);
     DLLLOCAL static bool same(const QoreSandboxManager* a, const QoreSandboxManager* b);
+    //! Returns the members of a composition, or nullptr if the manager is null or not a composition
     DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager* manager);
+    //! Returns the members of a composition, or nullptr if the manager is not a composition
+    DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager& manager);
 
     //! Gives a new manager the isolation domain of the sandbox that governs the code that creates it, if any
     //! (qore#6536)
@@ -132,6 +135,23 @@ DLLLOCAL QoreSandboxContext* qore_sandbox_transfer_owner_context(const QoreSandb
 */
 DLLLOCAL QoreSandboxContext* qore_sandbox_owned_creation_context(const QoreSandboxContext* owner,
     const QoreSandboxContext* creation);
+//! Returns the owner of an object that a sandbox owns but whose owner context could not be made (qore#7921)
+/** When qore_sandbox_owned_creation_context() fails, the object is given this owner, which names no sandbox manager:
+    no sandboxed caller at the enforcement level of tenant isolation created it (qore_sandbox_current_code_created()),
+    so the owner rules refuse it to every such caller, and the reads of the whole object are refused to trusted code
+    that serves sandboxed code, as for an object that another sandbox owns; only code that no sandbox governs (or only
+    sandboxes at the enforcement level of code safety) reads it as a whole.  An object created by trusted class code in
+    a method of such an object takes this owner as well, and such an object cannot be transferred.
+
+    A static context that is never freed, made without allocating: it is referenced and dereferenced as any owner
+    context (its reference count never drops to zero), so the code that releases owners needs no special case
+*/
+DLLLOCAL QoreSandboxContext* qore_sandbox_unrecorded_owner();
+#ifdef DEBUG
+//! Makes the next \a count calls of qore_sandbox_owned_creation_context() fail as if no memory could be allocated
+//! (debug builds, for tests; qore#7921)
+DLLLOCAL void qore_dbg_fail_next_owned_creation_contexts(int count);
+#endif
 //! Returns the functional-domain restrictions that an object or call reference created now records (qore#6844)
 /** Its code runs for the code that creates it: the restrictions of that code are recorded if the code that it runs
     is the code of a module (a library module or one loaded by its path, also when module code creates it), whose
@@ -185,6 +205,12 @@ DLLLOCAL bool qore_program_is_restricted(const QoreProgram* pgm);
 //! As qore_program_is_restricted(), but returns -1 if the sandboxes cannot be resolved for lack of memory, so that
 //! each caller fails closed in its own direction (qore#7737)
 DLLLOCAL int qore_program_restricted_state(const QoreProgram* pgm);
+//! Returns 1 if a sandbox with tenant isolation governs the given Program itself, 0 if none does (it is not sandboxed,
+//! or every sandbox that governs it has the level QSEL_CODE_SAFETY), -1 if its sandboxes cannot be resolved for lack
+//! of memory (qore#7146)
+/** A Program marked sandboxed whose sandboxes are gone or that has none is isolated (fails closed)
+*/
+DLLLOCAL int qore_program_tenant_isolated_state(const QoreProgram* pgm);
 //! Returns true and the ID of the Program of the class of the object in \a id if a sandbox governs that Program
 /** As qore_object_program_is_sandboxed(), for the code that identifies the tenant whose code declares the class of an
     object (SandboxManager::getSandboxedProgramId(); qore#7110): the Program that declares the class, or else the first

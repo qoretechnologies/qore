@@ -280,6 +280,27 @@ public:
     //! Internal async-poll helper for HTTP/2 remote stream closed checks.
     DLLLOCAL bool isHttp2StreamRemoteClosedForAsyncPoll(int32_t stream_id) const;
 
+    //! How an HTTP/2 stream stands for the drain of its stream queue (see getHttp2StreamEndForAsyncPoll())
+    enum class Http2StreamEnd {
+        //! the stream is open
+        Open,
+        //! the peer ended the stream (END_STREAM), or the stream was closed (reset, GOAWAY, or its record released)
+        Ended,
+        //! the socket has no HTTP/2 session: its connection was closed (aborted or failed); how the stream would have
+        //! ended is not known
+        ConnectionClosed,
+    };
+
+    //! Async-poll helper: how an HTTP/2 stream stands, from one look at the socket's HTTP/2 session
+    /** The session is taken once, so a connection closed meanwhile on another thread (an abort) is reported either
+        as ConnectionClosed or with the state of the stream in the session taken; a stream is never reported as
+        ended because the session was gone when it was looked at (issue #7699).
+
+        Off the async I/O thread, the state of the stream is read as with isHttp2StreamRemoteClosedForAsyncPoll() and
+        isHttp2StreamClosedForAsyncPoll(), which do not tell a closed connection from an ended stream.
+    */
+    DLLLOCAL Http2StreamEnd getHttp2StreamEndForAsyncPoll(int32_t stream_id) const;
+
     //! Internal async-poll helper: True if the request body of an HTTP/2 server stream exceeded the maximum size
     DLLLOCAL bool isHttp2StreamBodyTooLargeForAsyncPoll(int32_t stream_id) const;
 
@@ -340,6 +361,9 @@ public:
     */
     DLLLOCAL void releaseHttp2StreamBodyConsumer(int32_t stream_id);
 
+    //! Tells the HTTP/2 session that the consumer of a CONNECT tunnel has been ended (qore#7770)
+    DLLLOCAL void releaseHttp2TunnelConsumer(int32_t stream_id);
+
     //! Releases the records that a QUIC session of the socket keeps for a stream that the caller is done with
     /** See QuicSession::releaseStream(); a no-op if the socket has no such session.  Not for an I/O thread that
         holds the lock of the socket.
@@ -377,6 +401,12 @@ public:
 
     //! Returns true if a drain of the socket's HTTP/2 session was started and it has no open stream and nothing to write
     DLLLOCAL bool isHttp2DrainComplete() const;
+
+    //! Returns true if the HTTP/2 session wants to neither read nor write and has nothing left to send (qore#7770)
+    DLLLOCAL bool isHttp2SessionDone() const;
+
+    //! Returns the error code of the GOAWAY frame of a connection error that the HTTP/2 session sent, or -1
+    DLLLOCAL int64_t getHttp2GoawayErrorSent() const;
 
     //! Returns true if the server drains the socket's connection (see Socket::drainHttpConnection())
     DLLLOCAL bool isHttpDraining() const;

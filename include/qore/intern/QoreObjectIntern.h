@@ -514,8 +514,10 @@ public:
         serialize a shared object, as the data would give it all of the object's members, also the private ones.
 
         @param xsink for the exception
+        @param chain_sandboxed true if sandboxed code is in the chain of callers, as the serialization decided it
+        once (QoreSerializationCaller::chainSandboxed())
     */
-    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedSerialize(ExceptionSink* xsink) const;
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedSerialize(ExceptionSink* xsink, bool chain_sandboxed) const;
 
     //! Marks the object as shared if the calling code may share objects, or raises SHARED-OBJECT-ERROR and returns -1
     /** see qore_caller_may_share_objects() and SandboxManager::shareObject()
@@ -1121,8 +1123,9 @@ public:
 
     //! Returns true if the calling code may read the non-public members of the object as a whole (qore#7033)
     /** For the reads of the whole object that do not depend on a class context (formatting with \c %%y,
-        serialization): trusted code, and sandboxed code whose sandbox created the object; a load and a branch while
-        no code in the process is sandboxed.  Must be called without the object's lock
+        serialization): trusted code (an object that a sandbox owns only for that sandbox), and sandboxed code whose
+        sandbox created the object; a load and a branch while no code in the process is sandboxed.  Must be called
+        without the object's lock
     */
     DLLLOCAL bool callerReadsNonPublicMembers() const {
         return !qore_sandboxed_code_active() || callerReadsNonPublicMembersIntern();
@@ -1130,9 +1133,6 @@ public:
 
     //! see callerReadsNonPublicMembers()
     DLLLOCAL bool callerReadsNonPublicMembersIntern() const;
-
-    //! Returns true if a sandbox governed the creation of the object (its provenance names a sandbox manager)
-    DLLLOCAL bool hasSandboxProvenance() const;
 
     //! Returns a copy of the members of the object that the calling code may read as a whole (qore#7033)
     /** As copyData(), but with the public members only if callerReadsNonPublicMembers() is false
@@ -1595,9 +1595,46 @@ public:
 
     //! starts a call of the method @a mname of the class @a cls on the object
     /** raises "cannot call <class>::<method>() on an object that has already been deleted" if the object has been
-        deleted (issue #5824), naming @a cls, or the object's class if there is none
+        deleted (issue #5824), naming @a cls, or the object's class if there is none; also for a method call that
+        another thread makes once the object's last reference has been released and its destructor runs, or its
+        members are deleted (qore#7509; see refusesCallLocked()): the destructor's own calls are made
+
+        @return 0 if the call was started, -1 if it was refused (an exception was raised)
     */
     DLLLOCAL int startCall(const qore_class_private* cls, const char* mname, ExceptionSink* xsink);
+
+    //! the part of startCall() for an object that is being destroyed or has been deleted: \a st is its status
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD int startCallSlow(int st, const qore_class_private* cls,
+            const char* mname, ExceptionSink* xsink);
+
+    //! returns true if a method call of the current thread on the object is refused (qore#7509)
+    /** The object has been deleted, or another thread destroys it after its last reference was released (its
+        destructor runs, or its members are deleted when the destructor has returned): a call that reached it through
+        a weak reference would use the members while they are deleted.  The destructor's own calls are not refused,
+        nor are calls while an explicit \c delete runs, which every holder of a strong reference can make (the status
+        is then the deleting thread's, but no last reference was released).  Reads the status with the object's lock
+        held, as a deletion abandoned because of a reference taken before it undoes its marking with the lock held.
+    */
+    DLLLOCAL bool refusesCallLocked() const;
+
+    //! Returns 0 if a fast call path may enter the object, -1 if it has been deleted, 1 if the call must take the
+    //! path of startCall() (the object is being destroyed by another thread, qore#7509)
+    /** For the call paths that enter an object without startCall() (the IR interpreter's inline calls, the runtime's
+        fast method calls, native method entries and AOT member method paths), which hold a reference to the object
+        while the call runs: the reference was taken before (customRefIntern(), whose increment acquires the marking of
+        a deletion that decided before it: see customDeref()), or another thread keeps the object for the call.  The
+        status is read once, and no atomic operation is added for an object that is not being destroyed.
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE static int checkFastCallEntry(const QoreObject* obj) {
+        int st = obj->priv->status.load(std::memory_order_relaxed);
+        if (st == OS_OK) [[likely]] {
+            return 0;
+        }
+        return checkFastCallEntrySlow(st);
+    }
+
+    //! the part of checkFastCallEntry() for an object that is not OS_OK
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD static int checkFastCallEntrySlow(int st);
 
     //! takes a reference to the object for a call that runs without one if the object has been deleted
     /** For a call of a closure created in a method: the closure keeps its object through a weak reference, and a

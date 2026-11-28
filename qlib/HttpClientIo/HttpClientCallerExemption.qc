@@ -63,6 +63,81 @@ class HttpClientIoSocketAccess {
         }
     }
 
+    #! Returns the connection of a stream for the code of this module, which acts for the stream itself (qore#7570)
+    /** The public accessor, HttpClientStreamHandle::getConnection(), refuses code that a sandbox restricts and that
+        does not own the connection manager
+    */
+    static HttpClientConnection connectionOf(HttpClientStreamHandle stream) {
+        return stream.getConnectionFor(token);
+    }
+
+    #! Acquires a connection step of a manager for the code of this module (qore#7813)
+    /** The public acquireConnectionAsync() refuses code that a sandbox restricts and that does not own the manager:
+        this module's code acquires the connection for the request that such code makes with the manager, and keeps it
+    */
+    static *EventNotifier acquireConnectionAsync(HttpClientConnectionManager mgr, string url,
+            reference<*HttpClientConnection> conn_out) {
+        return mgr.acquireConnectionAsyncFor(token, url, \conn_out);
+    }
+
+    #! Processes the proxy challenge of a connection error for the code of this module (qore#7830)
+    /** The public processProxyConnectFailure() refuses code that a sandbox restricts and that does not own the manager:
+        this module's code acts for the request that such code makes with the manager
+    */
+    static bool processProxyConnectFailure(HttpClientConnectionManager mgr, string url, *hash<auto> err) {
+        return mgr.processProxyConnectFailureFor(token, url, err);
+    }
+
+    #! Returns the headers of the next request of a redirect chain for the code that makes the request (qore#7837)
+    static hash<auto> prepareRequestHeaders(HttpClientConnectionManager mgr, HttpRedirectFollower rf,
+            *HttpAuthenticator auth, reference<hash<auto>> auth_state, bool decoded = True) {
+        return mgr.prepareRequestHeadersFor(token, rf, auth, \auth_state, decoded);
+    }
+
+    #! Processes an authentication challenge for the code that makes the request (qore#7837)
+    static bool processAuthChallenge(HttpClientConnectionManager mgr, int status_code, *hash<auto> resp_headers,
+            *HttpAuthenticator auth, reference<hash<auto>> auth_state) {
+        return mgr.processAuthChallengeFor(token, status_code, resp_headers, auth, \auth_state);
+    }
+
+    #! Stores the cookies of a response for the code that makes the request (qore#7837)
+    static storeStateCookies(HttpClientConnectionManager mgr, hash<auto> state, HttpRedirectFollower rf,
+            *hash<auto> resp_headers) {
+        mgr.storeStateCookiesFor(token, state, rf, resp_headers);
+    }
+
+    #! Creates the status of a pooled connection for the code that waits for it (qore#7813)
+    static HttpClientConnectionStatus newStatus(HttpClientConnection conn) {
+        return new HttpClientConnectionStatus(token, conn);
+    }
+
+    #! Returns @ref True if the calling code is restricted and does not own the connection (qore#7570)
+    static bool callerIsRestrictedNonOwner(HttpClientConnection conn) {
+        return conn.callerIsRestrictedNonOwnerFor(token);
+    }
+
+    #! Returns @ref True if restricted code of the given %Program took the connection out of the pool (qore#7570)
+    static bool isTakenBy(HttpClientConnection conn, int pgm_id) {
+        return conn.isTakenByFor(token, pgm_id);
+    }
+
+    #! Returns @ref True if the request of a stream has ended: the pool may give its connection to other requests
+    /** (qore#7570) */
+    static bool streamEnded(HttpClientStreamHandle stream) {
+        return stream.isEndedFor(token);
+    }
+
+    #! Records that the request of a stream has ended (qore#7570)
+    static markStreamEnded(HttpClientStreamHandle stream) {
+        stream.markEndedFor(token);
+    }
+
+    #! Creates the view of a stream's connection (qore#7570)
+    static HttpClientConnectionView newView(HttpClientConnection conn, HttpClientStreamHandle stream,
+            bool restricted, *int caller_pgm_id) {
+        return new HttpClientConnectionView(token, conn, stream, restricted, caller_pgm_id);
+    }
+
     #! Returns @ref True if the operation is of a poll operation class of this module (or a subclass of one)
     private:internal static bool isModuleOperation(HttpClientPollOperation op) {
         return op instanceof Http1ClientPollOperation || op instanceof Http2ClientPollOperation

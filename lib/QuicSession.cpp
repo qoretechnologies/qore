@@ -3743,6 +3743,21 @@ int QuicSession::submitResponse(int64_t stream_id, int status_code,
         return -1;
     }
 
+    // a stream that closed before its response, as when the client reset it at the deadline of its request while the
+    // handler still ran: the client takes no response on it, and nghttp3, which released the stream when it closed,
+    // refuses it with NGHTTP3_ERR_STREAM_NOT_FOUND; the response is not sent, as with HTTP/2 (qore#7803)
+    if (isClosedStreamLocked(stream_id)) {
+        ASYNC_IO_TRACE("QuicSession::submitResponse CLOSED session=%lld stream_id=%lld\n",
+            (long long)getSessionId(), (long long)stream_id);
+        printd(5, "QuicSession::submitResponse() stream_id=" QLLD " closed before the response (%s); not sent\n",
+            (int64)stream_id, describeClosedStreamLocked(stream_id).c_str());
+#ifdef DEBUG
+        // counted for dbg_quic_responses_on_closed_streams(), which only a debug build has
+        qore_dbg_quic_responses_on_closed_streams.fetch_add(1, std::memory_order_release);
+#endif
+        return 0;
+    }
+
     // Guard against a second response on the stream, streamed or not, with or without a body: a second HEADERS
     // frame is a malformed message (qoretechnologies/qore#7212), and a second body would overwrite body_data_ while
     // nghttp3 may still hold pointers to the previous one
@@ -3786,6 +3801,16 @@ int QuicSession::submitResponse(int64_t stream_id, int status_code,
         return -1;
     }
     responded_streams_.insert(stream_id);
+    // a complete response to an extended CONNECT request rejects it (an accepted tunnel is answered by
+    // submitConnectResponse()): the client has nothing left to send on the stream, so if it has not ended its half,
+    // it is asked to stop sending, as for a request whose response the server gave before it read the request to its
+    // end (RFC 9114 section 4.1.2; qore#7786)
+    if (is_server_) {
+        auto sit = streams_.find(stream_id);
+        if (sit != streams_.end() && sit->second->is_connect && !sit->second->body_complete) {
+            stopReadingStreamLocked(stream_id);
+        }
+    }
     // a buffered body is charged to its client until the client has acknowledged it, as a pumped one (qore#7653)
     if (drp) {
         addBoundBody(stream_id, body_len);
@@ -3846,6 +3871,19 @@ int QuicSession::submitResponseStreaming(int64_t stream_id, int status_code,
 
     if (!h3_conn_) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "HTTP/3 layer not initialized");
+        return -1;
+    }
+
+    // a stream that closed before its response (see submitResponse()) is reported as a send on it is
+    // (sendStreamData()): nothing is staged for it, such as the body data or InputStream that would follow the
+    // headers, which a closed stream would never release (qore#7803)
+    if (isClosedStreamLocked(stream_id)) {
+        xsink->raiseException("QUIC-STREAM-CLOSED", "cannot submit the response on stream %" PRId64 ": the stream "
+            "closed before the response (%s)", stream_id, describeClosedStreamLocked(stream_id).c_str());
+#ifdef DEBUG
+        // counted for dbg_quic_responses_on_closed_streams(), which only a debug build has
+        qore_dbg_quic_responses_on_closed_streams.fetch_add(1, std::memory_order_release);
+#endif
         return -1;
     }
 
@@ -4008,6 +4046,22 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
 
     if (end_stream) {
         sbd.eof = true;
+        // the server ends its half of a WebSocket tunnel (RFC 9220) when its WebSocket connection has closed, after
+        // which the client has nothing left to send: if it has not ended its half, it is asked to stop sending
+        // (STOP_SENDING with H3_NO_ERROR, RFC 9114 section 4.1.2), as for a request whose response the server gave
+        // before it read the request to its end.  Without this, a client that closes its WebSocket without ending
+        // its half (Chromium does) left the stream open for the life of the session, where it counted against the
+        // session's limit of bidirectional streams (qore#7786).  STOP_SENDING closes only the client's half: the
+        // data staged here is sent all the same.  Other CONNECT tunnels are not stopped: each side of a tunnel ends
+        // its half independently
+        if (is_server_) {
+            auto sit = streams_.find(stream_id);
+            // (body_complete: the client has ended its half; fin_received is not set for a server's CONNECT stream)
+            if (sit != streams_.end() && sit->second->is_connect && !sit->second->body_complete
+                    && sit->second->connect_protocol == "websocket") {
+                stopReadingStreamLocked(stream_id);
+            }
+        }
     }
 
     // Resume the deferred data reader if it was waiting
@@ -4920,6 +4974,20 @@ bool QuicSession::isStreamFullyAcked(int64_t stream_id) const {
     return isClosedStreamLocked(stream_id);
 }
 
+std::string QuicSession::describeClosedStreamLocked(int64_t stream_id) const {
+    auto pit = peer_reset_streams_.find(stream_id);
+    if (pit == peer_reset_streams_.end()) {
+        return "closed";
+    }
+    // a STOP_SENDING without an error is recorded with H3_NO_ERROR (recordPeerStopSending())
+    if (pit->second == NGHTTP3_H3_NO_ERROR) {
+        return "the peer stopped reading it";
+    }
+    char buf[96];
+    snprintf(buf, sizeof(buf), "the peer reset it with HTTP/3 error code 0x%" PRIx64, pit->second);
+    return buf;
+}
+
 void QuicSession::removeClosedStream(int64_t stream_id) {
     releaseStream(stream_id);
 }
@@ -4978,6 +5046,17 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
         // be reclaimed later via streamCloseCallback or h3EndStreamCallback.
         const bool cta = it->second->connect_tunnel_active;
         const bool isc = it->second->is_connect;
+        // on the server, the record of a tunnel whose stream has closed is released now (qore#7786); one whose stream
+        // is still open is released when the stream closes (streamCloseCallback())
+        if (cta && is_server_ && it->second->tunnel_closed) {
+            ASYNC_IO_TRACE("QuicSession::cleanupStream ERASE_CLOSED_TUNNEL session=%lld stream_id=%lld\n",
+                (long long)getSessionId(), (long long)stream_id);
+            eraseClosedServerTunnelLocked(it);
+            return false;
+        }
+        if (cta && is_server_) {
+            it->second->tunnel_released = true;
+        }
         if (cta) {
             ASYNC_IO_TRACE("QuicSession::cleanupStream KEEP_CONNECT_TUNNEL session=%lld stream_id=%lld\n",
                 (long long)getSessionId(), (long long)stream_id);
@@ -5040,11 +5119,44 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
     return queued_frame;
 }
 
+void QuicSession::eraseClosedServerTunnelLocked(StreamMap::iterator it) {
+    assert(is_server_);
+    int64_t stream_id = it->first;
+    bool dispatched = it->second->dispatched;
+    streams_.erase(it);
+    {
+        std::lock_guard<std::mutex> lg(connect_data_mutex_);
+        // the data that no consumer took: the tunnel is closed and its handler has returned
+        eraseConnectStreamDataLocked(stream_id);
+    }
+    if (dispatched) {
+        dispatched_stream_count_.fetch_sub(1, std::memory_order_release);
+        notifyStreamData();
+    }
+    // the stream's record of a reset by the peer is released as for every stream that the application is done with,
+    // so that the session's records stay bounded by the streams it has open (qore#7750): a later send on the tunnel
+    // reports the stream as closed
+    releaseStream(stream_id);
+    updateKeepAliveAfterStreamStateChangeLocked();
+    // the H3 server poll operation releases its registrations of the stream (qore#7802); a failure to record it only
+    // leaves them to the close of the session, as before
+    try {
+        released_server_tunnels_.push_back(stream_id);
+    } catch (std::bad_alloc&) {
+    }
+}
+
 void QuicSession::stopReadingStreamLocked(int64_t stream_id) {
     ASYNC_IO_TRACE("QuicSession::stopReadingStreamLocked session=%lld stream_id=%lld\n",
         (long long)getSessionId(), (long long)stream_id);
     if (h3_conn_) {
         nghttp3_conn_shutdown_stream_read(h3_conn_, stream_id);
+    }
+    {
+        auto sit = streams_.find(stream_id);
+        if (sit != streams_.end()) {
+            sit->second->stop_sending_sent = true;
+        }
     }
     if (conn_) {
         int rv = ngtcp2_conn_shutdown_stream_read(conn_, 0, stream_id, NGHTTP3_H3_NO_ERROR);
@@ -5811,6 +5923,10 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         // Clean up body data
         session->body_data_.erase(stream_id);
         session->streaming_body_data_.erase(stream_id);
+        {
+            std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+            session->endSendRateWaitUnlocked(stream_id);
+        }
         session->responded_streams_.erase(stream_id);
         // a body that the I/O thread sends from an InputStream ends with its stream, so that it is released and
         // nothing more is sent to the closed stream (qore#7434; HTTP/2 does the same in onStreamCloseCallback())
@@ -5880,6 +5996,17 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
                 // For CONNECT tunnel streams, set body_complete directly without
                 // re-dispatching via markStreamComplete()
                 sit->second->body_complete = true;
+                // on the server, the record of a closed tunnel is released once its dispatch has returned
+                // (cleanupStream()); it was kept for the life of the session before, so that the session never ended
+                // after a drain or a GOAWAY (qore#7786)
+                if (session->is_server_ && sit->second->connect_tunnel_active) {
+                    if (sit->second->tunnel_released) {
+                        session->eraseClosedServerTunnelLocked(sit);
+                        sit = session->streams_.end();
+                    } else {
+                        sit->second->tunnel_closed = true;
+                    }
+                }
                 // on the client, the close of a tunnel (also when the peer reset it without END_STREAM) ends it: the
                 // stream is reported once more, so that takeCompletedStream() releases its record and the reader
                 // gets the end of the stream, or the reset recorded above as an error (issue #5862)
@@ -7026,6 +7153,10 @@ void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_co
     // top of DataStream-v1 keeps pushing rows after the server has closed
     // the stream and never observes the failure.
     auto it = streams_.find(stream_id);
+    // a reset without an error that answers the server's STOP_SENDING ends the client's half as the server asked:
+    // the stream was not abandoned, so it is not reported (its persistent session is not closed for it, qore#7786)
+    bool answers_stop_sending = it != streams_.end() && it->second->stop_sending_sent
+        && app_error_code == NGHTTP3_H3_NO_ERROR;
     if (it != streams_.end()) {
         it->second->peer_stop_sending = true;
         it->second->peer_close_error_code = app_error_code;
@@ -7035,7 +7166,7 @@ void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_co
     // arrive together for the same stream, and nghttp3 then asks us to mirror
     // them, so up to four callbacks can fire for one abandoned stream.
     // only a server's poll operation drains the reports; a STOP_SENDING without an error was not reported
-    if (is_server_) {
+    if (is_server_ && !answers_stop_sending) {
         auto pit = peer_reset_streams_.find(stream_id);
         if (pit == peer_reset_streams_.end() || pit->second == NGHTTP3_H3_NO_ERROR) {
             pending_peer_reset_reports_.push_back(stream_id);
@@ -7546,6 +7677,124 @@ void QuicSession::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, i
     }
 }
 
+void QuicSession::setSendRateUnlocked(int64_t min_rate, int64_t window_ms) {
+    // the bounds of the connection, its listener's default or its own, include the rate
+    if (pump_bound_set_ || pump_rate_set_) {
+        return;
+    }
+    pump_rate_set_ = true;
+    if (min_rate > 0 && window_ms > 0) {
+        pump_send_rate_ = SendRateWindow(min_rate, window_ms);
+        // acknowledgements come in steps of the client's flow-control window; the I/O thread and the waiting senders
+        // check at least every check interval, so a longer time between checks is their own delay
+        pump_send_rate_.enableProgressSteps();
+        pump_send_rate_.setMaxWaitCharge(2 * pump_send_rate_.getCheckIntervalMs());
+    }
+}
+
+bool QuicSession::isConnectionWaitingUnlocked(int64_t except) const {
+    for (int64_t id : send_rate_waiters_) {
+        if (id != except) {
+            return true;
+        }
+    }
+    for (auto& [stream_id, b] : bound_bodies_) {
+        if (isBoundBodyWaiting(stream_id, b)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool QuicSession::updateSendRateUnlocked(int64_t now_ms, std::vector<int64_t>& ended, int64_t leaving) {
+    if (!pump_send_rate_.enabled()) {
+        return false;
+    }
+    // a send that ends its wait with this update waited until now
+    bool was_waiting = leaving >= 0 && send_rate_waiters_.count(leaving);
+    // waiting from now on: the other sends of handler threads, and the bodies that the bounds charge
+    bool waiting = isConnectionWaitingUnlocked(was_waiting ? leaving : -1);
+    if (!pump_send_rate_.update(static_cast<int64_t>(conn_acked_total_), waiting, now_ms)) {
+        return false;
+    }
+    // a debt that no waiting body ends is not left for a later, unrelated wait
+    if (!(waiting || was_waiting)) {
+        pump_send_rate_.restart();
+        return false;
+    }
+    for (auto& [stream_id, b] : bound_bodies_) {
+        if (!isBoundBodyWaiting(stream_id, b) || std::find(ended.begin(), ended.end(), stream_id) != ended.end()) {
+            continue;
+        }
+        qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: session %lld: HTTP/3 response body on stream %lld ended: the "
+            "client took less than the minimum rate of %lld bytes/s", (long long)session_id_, (long long)stream_id,
+            (long long)pump_send_rate_.getMinRate());
+        ended.push_back(stream_id);
+    }
+    // the waiting sends of handler threads end when they check next
+    send_rate_ended_.insert(send_rate_waiters_.begin(), send_rate_waiters_.end());
+    send_rate_waiters_.clear();
+    // the next waits start a new measurement: they are not charged for the ended bodies
+    pump_send_rate_.restart();
+    return true;
+}
+
+void QuicSession::endBoundBodiesUnlocked(const std::vector<int64_t>& ended) {
+    for (int64_t stream_id : ended) {
+        // a pumped body reads nothing more
+        auto iit = stream_input_streams_.find(stream_id);
+        if (iit != stream_input_streams_.end()) {
+            iit->second.eof = true;
+        }
+        // cancelStream() removes the body from the bounds; it is removed here as well for a stream that is gone
+        eraseBoundBody(stream_id);
+        ExceptionSink cancel_xsink;
+        cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, &cancel_xsink);
+        cancel_xsink.clear();
+    }
+}
+
+bool QuicSession::checkStreamSendRate(int64_t stream_id, bool waiting, int64_t min_rate, int64_t window_ms,
+        bool& verdict) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    verdict = false;
+    setSendRateUnlocked(min_rate, window_ms);
+    if (send_rate_ended_.erase(stream_id)) {
+        return true;
+    }
+    // only an open stream waits: a wait registered for another one would never be ended by its close
+    if (waiting && open_bidi_streams_.count(stream_id)) {
+        send_rate_waiters_.insert(stream_id);
+    }
+    std::vector<int64_t> ended;
+    verdict = updateSendRateUnlocked(q_clock_getmicros_monotonic() / 1000, ended, waiting ? -1 : stream_id);
+    if (!waiting) {
+        send_rate_waiters_.erase(stream_id);
+    }
+    // a send that is done is told of a verdict that it waited for as well
+    bool rv = send_rate_ended_.erase(stream_id);
+    // on the I/O thread: the bodies that the verdict ends are cancelled now
+    endBoundBodiesUnlocked(ended);
+    return rv;
+}
+
+void QuicSession::endSendRateWaitUnlocked(int64_t stream_id) {
+    send_rate_ended_.erase(stream_id);
+    if (!send_rate_waiters_.count(stream_id)) {
+        return;
+    }
+    if (pump_send_rate_.enabled()) {
+        bool waiting = isConnectionWaitingUnlocked(stream_id);
+        // a verdict is not reached here; with other waits it is reached by their next check, and without one the
+        // debt is not left for a later, unrelated wait
+        if (pump_send_rate_.update(static_cast<int64_t>(conn_acked_total_), waiting,
+                q_clock_getmicros_monotonic() / 1000) && !waiting) {
+            pump_send_rate_.restart();
+        }
+    }
+    send_rate_waiters_.erase(stream_id);
+}
+
 void QuicSession::updateActiveInputStreams() {
     has_active_input_streams_.store(!stream_input_streams_.empty() || !bound_bodies_.empty(),
         std::memory_order_release);
@@ -7565,6 +7814,23 @@ void QuicSession::addBoundBody(int64_t stream_id, uint64_t buffered_size) {
 void QuicSession::eraseBoundBody(int64_t stream_id) {
     if (bound_bodies_.erase(stream_id)) {
         updateActiveInputStreams();
+        endSendRateWaitIfIdleUnlocked();
+    }
+}
+
+void QuicSession::endSendRateWaitIfIdleUnlocked() {
+    // the last body or send that waited for the client has left: the session leaves the I/O thread's check of its
+    // bodies, so the end of the wait is recorded now; otherwise the window stayed waiting, and the next body was
+    // charged for the idle time before it, so that a long-lived connection with many small responses ran out of credit
+    // and had a small response cancelled as soon as it waited (qorus#1335).  The measurement is kept across the waits,
+    // so that a client cannot reset it with each response; a verdict that no waiting body ends is not left for a
+    // later, unrelated wait, as when a send of a handler thread leaves
+    if (!pump_send_rate_.enabled() || isConnectionWaitingUnlocked(-1)) {
+        return;
+    }
+    if (pump_send_rate_.update(static_cast<int64_t>(conn_acked_total_), false,
+            q_clock_getmicros_monotonic() / 1000)) {
+        pump_send_rate_.restart();
     }
 }
 
@@ -7618,11 +7884,10 @@ int QuicSession::getInputStreamPollTimeoutMs() const {
 }
 
 void QuicSession::checkInputStreamSendBound() {
-    if (!pump_bound_set_) {
+    if (!pump_bound_set_ && send_rate_waiters_.empty()) {
         return;
     }
     int64_t now = q_clock_getmicros_monotonic() / 1000;
-    bool waiting = false;
     // the streams whose bodies end, which are cancelled after the iterations
     std::vector<int64_t> ended;
     // a pumped body whose client acknowledged all its data before its source ended gets no more acknowledgements:
@@ -7644,7 +7909,6 @@ void QuicSession::checkInputStreamSendBound() {
             b.bound_progress_ms = 0;
             continue;
         }
-        waiting = true;
         int64_t acked = static_cast<int64_t>(getBoundBodyAcked(stream_id, b));
         if (!b.bound_progress_ms || acked > b.bound_acked) {
             b.bound_acked = acked;
@@ -7658,33 +7922,10 @@ void QuicSession::checkInputStreamSendBound() {
             ended.push_back(stream_id);
         }
     }
-    // the minimum rate of the connection, across its streams, while a body waits for the client
-    if (pump_send_rate_.enabled()
-            && pump_send_rate_.update(static_cast<int64_t>(conn_acked_total_), waiting, now) && waiting) {
-        for (auto& [stream_id, b] : bound_bodies_) {
-            if (!isBoundBodyWaiting(stream_id, b) || std::find(ended.begin(), ended.end(), stream_id) != ended.end()) {
-                continue;
-            }
-            qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: session %lld: HTTP/3 response body on stream %lld ended: "
-                "the client took less than the minimum rate of %lld bytes/s", (long long)session_id_,
-                (long long)stream_id, (long long)pump_send_rate_.getMinRate());
-            ended.push_back(stream_id);
-        }
-        // the next waits start a new measurement: they are not charged for the ended bodies
-        pump_send_rate_.restart();
-    }
-    for (int64_t stream_id : ended) {
-        // a pumped body reads nothing more
-        auto iit = stream_input_streams_.find(stream_id);
-        if (iit != stream_input_streams_.end()) {
-            iit->second.eof = true;
-        }
-        // cancelStream() removes the body from the bounds; it is removed here as well for a stream that is gone
-        eraseBoundBody(stream_id);
-        ExceptionSink cancel_xsink;
-        cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, &cancel_xsink);
-        cancel_xsink.clear();
-    }
+    // the minimum rate of the connection, across its streams, while a body or a send of a handler thread waits for
+    // the client
+    updateSendRateUnlocked(now, ended);
+    endBoundBodiesUnlocked(ended);
 }
 
 // errors are the streams' own: none is raised to the caller (qore#7434)

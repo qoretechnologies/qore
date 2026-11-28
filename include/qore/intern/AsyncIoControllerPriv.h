@@ -199,6 +199,10 @@ struct AsyncIoDeferredRelease {
     //! Returns the program the released objects belong to, if known
     DLLLOCAL QoreProgram* getProgram() const;
 
+    //! Returns the Program of the timer's user data (a callback or an object), whose end releases it, or nullptr
+    //! (qore#7842)
+    DLLLOCAL QoreProgram* getUdataProgram() const;
+
     //! Releases all references in order and clears them
     DLLLOCAL void release(ExceptionSink* xsink);
 };
@@ -497,6 +501,23 @@ public:
     //! Destructor — does NOT stop workers; call stop() first
     DLLLOCAL ~QoreCallDispatcher();
 
+#ifdef DEBUG
+    //! Debug-only: makes the next @p count starts of callback workers fail, only those made when work is queued if
+    //! @p enqueue_only, after @p after starts that succeed (dbg_async_io_fail_callback_worker_starts(); qore#7834)
+    DLLLOCAL static void dbgFailCallbackWorkerStarts(int count, bool enqueue_only = false, int after = 0);
+#endif
+
+    //! Starts a callback worker for the queued work if none runs for it; called on the controller's I/O thread when a
+    //! worker may be started again after a start failed (IoCommand::RetryWorkerStart; qore#7834)
+    DLLLOCAL void retryWorkerStart();
+
+private:
+    //! Starts a callback worker with the lock held; on failure, \a error gets the exception's text, and the exception
+    //! is not raised (qore#7834)
+    DLLLOCAL bool startWorkerLocked(std::string& error, bool retry = false);
+
+public:
+
     //! Dispatch an abort() call asynchronously (fire-and-forget)
     /** @param spop_obj the AbstractPollOperation object (referenced — ownership transferred)
         @param owner optional owner identifier for per-owner flush tracking
@@ -621,7 +642,8 @@ public:
 
         Called on a worker of this dispatcher (a callback that flushes the callbacks, or a destructor that its
         release of an object runs, such as that of a server's async I/O controller stopped in a callback), it does
-        not wait for the callback that the worker runs, which ends only when this call has returned (qore#6508).
+        not wait for the callback that the worker runs, which ends only when this call has returned (qore#6508), nor
+        for the callbacks of the other workers that wait here, for the same reason (qore#7509).
     */
     DLLLOCAL void waitForIdle();
 
@@ -656,6 +678,17 @@ public:
         @return true if a thread waits in waitForIdle(), false if none did when \a timeout_ms elapsed
     */
     DLLLOCAL bool dbgWaitIdleWaiter(int timeout_ms);
+
+    //! Debug-only: holds the flushes in callbacks (waitForIdle() called in a callback) once they may return
+    /** A held flush still counts as a callback that waits in waitForIdle() (see callback_idle_waiters), so that a
+        test can check what another flush does then (qore#7509); \a hold False releases the flushes that are held
+    */
+    DLLLOCAL void dbgHoldCallbackFlush(bool hold);
+
+    //! Debug-only: waits until a flush in a callback is held (see dbgHoldCallbackFlush())
+    /** @return true if a flush is held, false if none was when \a timeout_ms elapsed
+    */
+    DLLLOCAL bool dbgWaitCallbackFlushHeld(int timeout_ms);
 
     //! Debug-only: waits until a thread waits in waitForOwnerIdle() (in flushCallbacksByOwner(), whose mark is then
     //! set; qore#7010)
@@ -820,11 +853,21 @@ private:
         blocked ping continuePoll wedge HttpServer::stop()->flushCallbacks()
         forever (qorus-core shutdown deadlock). */
     int active_continue_poll = 0;
+    //! Number of workers whose callback waits in waitForIdle()
+    /** Subset of @ref active_processing less @ref active_continue_poll.  waitForIdle() does not wait for them: each
+        ends only when its own wait has returned (qore#7509) */
+    int callback_idle_waiters = 0;
 #ifdef DEBUG
     //! Debug-only: the number of onComplete() calls dispatched so far (see dbgOnCompleteDispatched())
     std::atomic<int64_t> dbg_on_complete_dispatched{0};
     //! Debug-only: the number of threads blocked in waitForIdle() (see dbgWaitIdleWaiter())
     int dbg_idle_waiters = 0;
+    //! Debug-only: if true, a flush in a callback is held once it may return (see dbgHoldCallbackFlush())
+    bool dbg_hold_callback_flush = false;
+    //! Debug-only: the number of flushes in callbacks that are held (see dbgHoldCallbackFlush())
+    int dbg_callback_flushes_held = 0;
+    //! Debug-only: signaled when a flush in a callback is held, and when the hold changes
+    QoreCondition dbg_callback_flush_cond;
     //! Debug-only: signaled when a thread blocks in waitForIdle()
     QoreCondition dbg_idle_waiter_cond;
     //! Debug-only: the number of threads blocked in waitForOwnerIdle() (see dbgWaitOwnerIdleWaiter())
@@ -1165,6 +1208,12 @@ public:
 
     //! Debug-only: waits until a thread waits in a flush of the callbacks (see QoreCallDispatcher::dbgWaitIdleWaiter())
     DLLLOCAL bool dbgWaitFlushBlocked(int timeout_ms);
+
+    //! Debug-only: holds or releases the flushes in callbacks (see QoreCallDispatcher::dbgHoldCallbackFlush())
+    DLLLOCAL void dbgHoldCallbackFlush(bool hold);
+
+    //! Debug-only: waits until a flush in a callback is held (see QoreCallDispatcher::dbgWaitCallbackFlushHeld())
+    DLLLOCAL bool dbgWaitCallbackFlushHeld(int timeout_ms);
 
     //! Debug-only: waits until a thread waits in a flush of the callbacks of an owner (see
     //! QoreCallDispatcher::dbgWaitOwnerIdleWaiter())
@@ -1536,6 +1585,9 @@ private:
         //! Cancel the operation of a poll operation without a C++ poll operation (one implemented in Qore) whose Qore
         //! object was deleted (see qoreOpObjectDeleted(); qore#6531)
         CancelDeletedObj,
+        //! Starts a callback worker for the work that its dispatcher queued when none could be started, now that one
+        //! may (qore_async_io_worker_start_possible(); qore#7834)
+        RetryWorkerStart,
     };
 
     //! What a submission finds under its key on the other I/O threads (qore#7624)
@@ -3063,6 +3115,18 @@ private:
     DLLLOCAL void releaseOffIoThread(AsyncIoDeferredRelease& refs, ExceptionSink* xsink,
         AsyncIoSyncRelease* sync_release);
 
+    //! Releases the poll info that a pending operation waited with, off the async I/O thread, and clears it
+    /** Called when a step returns the operation's next poll info: the previous one can hold the last references to
+        objects (as a socket object that a step created), whose destructors must not run on the I/O thread, where an
+        exception that one raised would also keep the I/O thread from waiting for the operation's new poll info
+        (qore#7713).  The release runs with a reference to the operation, in its Program, as that of an unused step
+        result.
+
+        @param pinfo the operation; its poll info is nullptr on return
+        @param xsink exception sink for immediate releases
+    */
+    DLLLOCAL void releaseOpPollInfo(PollInfo& pinfo, ExceptionSink* xsink);
+
 #ifdef DEBUG
 public:
     //! Debug-only: holds the references that the I/O threads of every controller release off the I/O thread
@@ -3786,6 +3850,21 @@ private:
         enabled for the level counts as taking it
     */
     DLLLOCAL bool log(int level, const char* fmt, ...) const;
+
+
+public:
+    //! Asks the I/O thread to start a callback worker for the work queued when none could be started (qore#7834)
+    /** Called by qore_async_io_worker_start_possible() with the controller pinned (worker_start_retry_pins), in a thread
+        that can have no Qore thread data (the reaper): it takes the controller's lock, starts no thread and never
+        raises an exception; nothing is asked if no I/O thread reads commands (the next item queued starts a worker)
+    */
+    DLLLOCAL void requestWorkerStartRetry() noexcept;
+
+    //! The number of qore_async_io_worker_start_possible() calls that use the controller outside the lock of the
+    //! registry of the controllers that want a callback worker; their unregistration waits until it is 0 (qore#7834)
+    std::atomic<int> worker_start_retry_pins{0};
+
+private:
 
     //! Logs a message as @ref log() does; an exception that the logger raises is added to @a logger_xsink
     DLLLOCAL bool logWithSink(ExceptionSink* logger_xsink, int level, const char* fmt, ...) const;

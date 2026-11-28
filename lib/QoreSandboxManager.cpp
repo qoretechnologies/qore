@@ -2008,7 +2008,10 @@ void qore_sandbox_manager_ops::notifyThreadSlotReleasedImpl(QoreSandboxManager* 
 }
 
 void qore_sandbox_manager_ops::releaseThreadSlotQuietImpl(QoreSandboxManager* b) {
-    if (const auto* managers = QoreSandboxComposition::members(b)) {
+    // the caller counted a thread of the manager, so it exists: the null test of members(const QoreSandboxManager*)
+    // would give the compiler a path releasing the count of a null manager after inlining (#7757)
+    assert(b);
+    if (const auto* managers = QoreSandboxComposition::members(*b)) {
         for (auto* manager : *managers) {
             qore_sandbox_manager_ops(manager).releaseThreadSlotQuiet();
         }
@@ -2558,6 +2561,24 @@ int qore_program_restricted_state(const QoreProgram* pgm) {
     }
 }
 
+int qore_program_tenant_isolated_state(const QoreProgram* pgm) {
+    if (!pgm || !qore_program_is_sandboxed(pgm)) {
+        return 0;
+    }
+    try {
+        // a composition has the strictest level of its members
+        ReferenceHolder<QoreSandboxManager> sm(qore_program_private::get(*const_cast<QoreProgram*>(pgm))
+            ->getSandboxManagerRef(), nullptr);
+        if (!sm) {
+            // no sandbox that could be asked: fails closed
+            return 1;
+        }
+        return sm->getEnforcementLevel() == QSEL_CODE_SAFETY ? 0 : 1;
+    } catch (std::bad_alloc&) {
+        return -1;
+    }
+}
+
 bool qore_object_sandboxed_program_id(const QoreObject* obj, qore_program_id_t& id) {
     if (qore_class_declared_by_sandboxed_code(*qore_class_private::get(*obj->getClass()), &id)) {
         return true;
@@ -2877,8 +2898,11 @@ void qore_release_module_program_pins() {
 //------------------------------------------------------------------------------
 
 const std::vector<QoreSandboxManager*>* QoreSandboxComposition::members(const QoreSandboxManager* manager) {
-    return manager && manager->fs_mgr.priv->composition
-        ? &manager->fs_mgr.priv->composition->managers : nullptr;
+    return manager ? members(*manager) : nullptr;
+}
+
+const std::vector<QoreSandboxManager*>* QoreSandboxComposition::members(const QoreSandboxManager& manager) {
+    return manager.fs_mgr.priv->composition ? &manager.fs_mgr.priv->composition->managers : nullptr;
 }
 
 bool QoreSandboxComposition::same(const QoreSandboxManager* a, const QoreSandboxManager* b) {
