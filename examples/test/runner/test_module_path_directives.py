@@ -18,9 +18,11 @@ resolved: it uses a variable other than ${SCRIPT_DIR} (or ${SCRIPT_DIR} in the u
 does not expand it), or a relative path, which Qore looks up from the working directory of the process (the unquoted
 %append-module-path resolves only a path beginning with ".." against the file's directory).  A script that a test runs
 in its own directory is listed in RUN_IN_OWN_DIRECTORY.  A directive may name any directory that exists (a test's own
-module directory, for example), not only qlib.  The text of a directive that a test writes into a file of its own (in
-a string, with an escaped quote, newline or tab, or a @NAME@ placeholder that the test replaces) is not a directive of
-the file and is not checked; one in a comment or in a skipped %ifdef block is checked, which can only add errors.
+module directory, for example), not only qlib.  A directive in a file that another one includes (.qc, .qi and the
+other include files) is an error: its ${SCRIPT_DIR} is the directory of the including file.  A directive with an
+escaped quote, newline or tab or a @NAME@ placeholder is text that a test writes into another file, and is not
+checked; any other directive at the start of a line is checked, in a comment, a skipped %ifdef block or a multi-line
+string too, which can only add errors.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -35,8 +37,11 @@ ROOT = Path(__file__).resolve().parents[3]
 
 #: the files with Qore code: tests, scripts, modules, classes and include files
 SUFFIXES = (".qtest", ".q", ".qr", ".qm", ".qc", ".qi", ".ql", ".qclass", ".qconst", ".qfd", ".qsd", ".qsm", ".qwf")
+#: the files that are parsed as a Program's main file, whose directory ${SCRIPT_DIR} is: in another file (included, or a
+#: part of a separated module), ${SCRIPT_DIR} is the directory of the file that includes it
+MAIN_SUFFIXES = (".qtest", ".q", ".qr", ".qm")
 #: a module path directive: at the start of a line, as the scanner accepts it (lib/scanner.lpp)
-DIRECTIVE = re.compile(r"^%(?P<name>prepend-module-path|append-module-path)[ \t]+(?P<arg>[^\n\r]*)$", re.MULTILINE)
+DIRECTIVE = re.compile(r"^%(?P<name>prepend-module-path|append-module-path)[ \t]+(?P<arg>[^\n\r]*)\r?$", re.MULTILINE)
 #: a directive in a string that a test writes into another file: an escaped quote, newline or tab, or a placeholder
 TEMPLATE = re.compile(r'\\["ntr]|@[A-Za-z_][A-Za-z0-9_]*@')
 #: a variable of the legacy unquoted %append-module-path: $NAME (lib/scanner.lpp scanner_process_path())
@@ -98,7 +103,7 @@ def resolve(name, arg, script_dir, own_directory):
         if len(arg) >= 2 and arg[0] == '"' and arg[-1] == '"':
             arg = arg[1:-1]
         if not arg or '"' in arg:
-            return [(None, "a malformed path")]
+            return [(None, "a path that is empty or contains a quote")]
         path, error = expand(arg, script_dir)
         if error:
             return [(None, error)]
@@ -133,12 +138,16 @@ def check_file(path, qlib=ROOT / "qlib", own_directory=False):
     """
     checked = []
     errors = []
-    text = path.read_text(errors="replace")
+    text = path.read_text(encoding="utf-8", errors="replace")
     for match in DIRECTIVE.finditer(text):
         arg = match.group("arg").strip()
         if TEMPLATE.search(arg):
             continue
         where = "%s:%d: %%%s %s" % (path, text.count("\n", 0, match.start()) + 1, match.group("name"), arg)
+        if path.suffix not in MAIN_SUFFIXES:
+            errors.append("%s: a module path directive in a file that another one includes resolves against the "
+                          "directory of the including file; put it in the main file" % where)
+            continue
         for target, error in resolve(match.group("name"), arg, path.parent, own_directory):
             if error:
                 errors.append("%s: %s" % (where, error))
@@ -240,13 +249,29 @@ class ModulePathDirectiveTest(unittest.TestCase):
                     found, found_errors = check_file(test, base / "qlib", own_directory=True)
                     self.assertEqual(checked, len(found), found)
                     self.assertEqual(errors, len(found_errors), found_errors)
+            # a file with CRLF line ends
+            test.write_bytes(b'%prepend-module-path "${SCRIPT_DIR}/x"\r\n%prepend-module-path "${SCRIPT_DIR}/mods"\r\n')
+            found, found_errors = check_file(test, base / "qlib")
+            self.assertEqual(2, len(found), found)
+            self.assertEqual(1, len(found_errors), found_errors)
+            # a directive in a file that another one includes, whose ${SCRIPT_DIR} is the including file's directory
+            for suffix in (".qi", ".qc", ".ql"):
+                with self.subTest(suffix=suffix):
+                    include = test.with_suffix(suffix)
+                    include.write_text('%prepend-module-path "${SCRIPT_DIR}/mods"\n')
+                    found, found_errors = check_file(include, base / "qlib")
+                    self.assertEqual(([], 1), (found, len(found_errors)), found_errors)
 
     def test_own_directory_scripts_exist(self):
         # each script that runs in its own directory exists, and has a module path directive
         for name, why in RUN_IN_OWN_DIRECTORY.items():
             with self.subTest(name=name):
-                self.assertTrue(why)
                 self.assertTrue(DIRECTIVE.search((ROOT / name).read_text()), name)
+                # the reason names the test that runs it there, which does
+                test = re.match(r"(\S+\.qtest) runs it in its own directory", why)
+                self.assertIsNotNone(test, why)
+                test = (ROOT / name).parent / test.group(1)
+                self.assertIn(Path(name).name, test.read_text(), test)
 
 
 if __name__ == "__main__":
