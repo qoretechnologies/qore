@@ -1896,6 +1896,13 @@ private:
     DLLLOCAL QoreMemberInfo(const QoreMemberInfo& old, const qore_class_private* cls, ClassAccess cls_access);
 };
 
+#ifdef DEBUG
+//! the test hook that the copy of a static variable calls with the read lock of the source variable held (qore#7843)
+/** Called with the source variable; see qore_dbg_set_static_var_copy_hook()
+*/
+DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
+#endif
+
 class QoreVarInfo : public QoreMemberInfoBaseAccess {
 public:
     mutable QoreVarRWLock rwl;
@@ -1940,12 +1947,12 @@ public:
         QoreMemberInfoBaseAccess(loc, n_typeinfo, n_parseTypeInfo, e, n_access), finalized(false) {
     }
 
+    //! Copies the variable, its value read under the read lock of \a old (qore#7843)
+    /** The copy of a class imported into another Program copies its static variables while the code of the source
+        Program can assign them; the value is read and referenced with the lock held, as getReferencedValue() does.
+    */
     DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access = Public)
-            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized), eval_init(old.eval_init),
-            builtin_value(old.builtin_value),
-            // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
-            // not copied, since the module data belongs to the variable the module registered
-            get_cb(old.get_cb), set_cb(old.set_cb), cb_data(old.cb_data), cb_cls(old.cb_cls) {
+            : QoreVarInfo(old, n_access, CopyReadLock(old)) {
     }
 
     //! Makes the parse initialization of the static variable of a builtin class (parseInit()), when it is added
@@ -1999,7 +2006,36 @@ public:
     */
     DLLLOCAL int checkTrustedModuleWriter(const QoreProgram* writer, ExceptionSink* xsink) const;
 
+#ifdef DEBUG
+    //! Replaces the value of the variable with \a v if its write lock is free; for tests (qore#7843)
+    /** @return true if the value was replaced; false if the lock is held, in which case \a v is released
+    */
+    DLLLOCAL bool dbgTryReplaceValue(QoreValue v, ExceptionSink* xsink);
+#endif
+
 private:
+    //! Holds the read lock of the variable copied for the whole copy (qore#7843)
+    struct CopyReadLock {
+        QoreAutoVarRWReadLocker al;
+
+        DLLLOCAL explicit CopyReadLock(const QoreVarInfo& old) : al(old.rwl) {
+#ifdef DEBUG
+            if (void (*hook)(const void*) = qore_static_var_copy_hook.load(std::memory_order_acquire)) {
+                hook(&old);
+            }
+#endif
+        }
+    };
+
+    //! Copies the variable with the read lock of \a old held by \a lock, which lives until the copy is made
+    DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access, const CopyReadLock&)
+            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized), eval_init(old.eval_init),
+            builtin_value(old.builtin_value),
+            // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
+            // not copied, since the module data belongs to the variable the module registered
+            get_cb(old.get_cb), set_cb(old.set_cb), cb_data(old.cb_data), cb_cls(old.cb_cls) {
+    }
+
     DLLLOCAL int checkTrustedModuleWriteIntern(const TrustedModuleStatic& tm, LValueHelper& lvh) const;
     //! Returns true if the current code may not write the variable of a class of a trusted module
     DLLLOCAL bool trustedModuleWriteRestricted(const TrustedModuleStatic& tm) const;
