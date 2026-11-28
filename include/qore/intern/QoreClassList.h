@@ -150,6 +150,9 @@ public:
     //! finishes adding a class with addReserved(): releases the references of the class that the list does not hold
     //! if the Program's data has been released (see releaseAdded())
     DLLLOCAL void finishAdd(QoreClass& oc);
+
+    //! returns the entry of the class with the given name, or nullptr; for the tests of the debug builds
+    DLLLOCAL const cl_rec_t* findEntry(const char* name) const;
     DLLLOCAL QoreClass* find(const char* name);
     DLLLOCAL const QoreClass* find(const char* name) const;
     //! resolves the copies of the classes of a copied namespace (qore_class_private::resolveCopy())

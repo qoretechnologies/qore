@@ -50,6 +50,7 @@ class BuiltinAncestryTest inherits QUnit::Test {
         addTestCase("a failed import copy of a class with an object in a cycle in a static variable",
             \copyFaultCycleTest());
         addTestCase("resolving copies of classes whose ancestry is not complete", \copyResolveTest());
+        addTestCase("a failed import into a Program whose class data is released", \importReleasedFaultTest());
         set_return_value(main());
     }
 
@@ -492,6 +493,45 @@ object sub make_concrete() { return new CopyConcrete(); }", "copy-abstract-targe
         target.parse("bool sub copy_cycle_intact() { return CopyCycle::cyc.next.next == CopyCycle::cyc; }",
             "copy-cycle-target");
         assertTrue(target.callFunction("copy_cycle_intact"));
+    }
+
+    #! an import into a Program whose constants and static variable values are released releases the references of
+    #! the copy that its class list does not hold; at each fault point, the entry records each reference that is not
+    #! released (qore#7840)
+    importReleasedFaultTest() {
+        Program src = makeCopySource();
+        *hash<auto> pre = AncestryProbe::importReleasedFault(new Program(PO_NEW_STYLE), src, "CopyImpl", 0);
+        if (!pre) {
+            testSkip("the libqore fault injection is only available in debug builds");
+        }
+        assertFalse(pre.fault);
+        assertTrue(pre.published);
+        # the list released the constants and the values of the copy at once
+        assertFalse(pre.consts);
+        assertFalse(pre.vars);
+        assertFalse(pre.has_consts);
+        int step;
+        int released_points = 0;
+        for (step = 1; step < MaxCopySteps; ++step) {
+            hash<auto> h = AncestryProbe::importReleasedFault(new Program(PO_NEW_STYLE), src, "CopyImpl", step);
+            string label = sprintf("step %d", step);
+            if (!h.fault) {
+                assertEq(step - 1, h.points, label);
+                break;
+            }
+            assertEq(step, h.points, label);
+            if (h.published) {
+                # the entry holds the constants exactly when the copy still has them
+                assertEq(h.has_consts, h.consts, label + " consts");
+                if (h.has_consts) {
+                    assertTrue(h.vars, label + " vars");
+                }
+                ++released_points;
+            }
+        }
+        assertLt(MaxCopySteps, step);
+        # the point after the copy is published, and one before each release
+        assertEq(3, released_points);
     }
 
     copyResolveTest() {

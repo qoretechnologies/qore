@@ -7886,6 +7886,22 @@ struct ClassCopyState {
     }
 };
 
+//! arms the fault point \a step of the copy of a class in the current thread for its lifetime (qore#7708)
+struct ClassCopyFaultArm {
+    explicit ClassCopyFaultArm(int step) {
+        class_copy_fault_step = step;
+        class_copy_fault_count = 0;
+    }
+
+    ~ClassCopyFaultArm() {
+        class_copy_fault_step = 0;
+        class_copy_fault_count = 0;
+    }
+
+    ClassCopyFaultArm(const ClassCopyFaultArm&) = delete;
+    ClassCopyFaultArm& operator=(const ClassCopyFaultArm&) = delete;
+};
+
 //! returns a list of the reference counts of the classes of a list of ancestors
 QoreListNode* class_copy_base_refs(const std::vector<int>& refs) {
     ReferenceHolder<QoreListNode> l(new QoreListNode(bigIntTypeInfo), nullptr);
@@ -7955,20 +7971,7 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_copy_fault(QoreProgram* target
     int points;
     {
         // the fault is disarmed also if the import fails otherwise
-        struct FaultArm {
-            explicit FaultArm(int step) {
-                class_copy_fault_step = step;
-                class_copy_fault_count = 0;
-            }
-
-            ~FaultArm() {
-                class_copy_fault_step = 0;
-                class_copy_fault_count = 0;
-            }
-
-            FaultArm(const FaultArm&) = delete;
-            FaultArm& operator=(const FaultArm&) = delete;
-        } arm(step);
+        ClassCopyFaultArm arm(step);
         try {
             qore_program_private::get(*target)->importClass(xsink, *qore_program_private::get(*source), path,
                 new_name, inject, CSP_UNCHANGED, false);
@@ -8084,6 +8087,54 @@ extern "C" DLLEXPORT bool qore_dbg_static_var_write_locked(const void* var) {
 */
 extern "C" DLLEXPORT bool qore_dbg_static_var_try_replace(const void* var, QoreValue v, ExceptionSink* xsink) {
     return const_cast<QoreVarInfo*>(static_cast<const QoreVarInfo*>(var))->dbgTryReplaceValue(v.refSelf(), xsink);
+}
+
+//! imports the class \a path of \a source into \a target after the constants and the values of the static variables
+//! of the classes of the root namespace of \a target are released, with the fault point \a step of the import armed
+//! (qore#7840); debug builds only, for tests (see dlsym())
+/** The import releases the references of the copy that the class list no longer holds when it adds it
+    (QoreClassList::releaseAdded()); the entry must record each reference that is not released.
+
+    @return a hash with the keys: \c fault (true if the import failed at the fault point), \c points (the number of
+    fault points that the import reached), \c published (true if the copy is in \a target), and if it is,
+    \c consts and \c vars (the flags of its class list entry: it holds a reference to the constants, to the values of
+    the static variables) and \c has_consts (true if the copy still has its constants); nullptr if an exception was
+    raised
+*/
+extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_import_released_fault(QoreProgram* target, QoreProgram* source,
+        const char* path, int step, ExceptionSink* xsink) {
+    QoreClassList& list = qore_ns_private::get(*target->getRootNS())->classList;
+    list.clearConstants(xsink);
+    list.clear(xsink, target);
+    if (*xsink) {
+        return nullptr;
+    }
+    bool fault = false;
+    int points;
+    {
+        ClassCopyFaultArm arm(step);
+        try {
+            qore_program_private::get(*target)->importClass(xsink, *qore_program_private::get(*source), path,
+                nullptr, false, CSP_UNCHANGED, false);
+        } catch (std::bad_alloc&) {
+            fault = true;
+        }
+        points = class_copy_fault_count;
+    }
+    if (*xsink) {
+        return nullptr;
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("fault", fault, xsink);
+    rv->setKeyValue("points", points, xsink);
+    const cl_rec_t* rec = list.findEntry(path);
+    rv->setKeyValue("published", static_cast<bool>(rec), xsink);
+    if (rec) {
+        rv->setKeyValue("consts", rec->consts, xsink);
+        rv->setKeyValue("vars", rec->vars, xsink);
+        rv->setKeyValue("has_consts", !qore_class_private::get(*rec->cls)->constlist.empty(), xsink);
+    }
+    return rv.release();
 }
 
 //! makes import copies of \a count classes in a namespace of their own and resolves them as the copy of a whole
