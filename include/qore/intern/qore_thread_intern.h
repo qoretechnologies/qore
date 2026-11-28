@@ -3052,6 +3052,22 @@ DLLLOCAL int qore_caller_restricted_state(qore_program_id_t* pgm_id = nullptr);
 */
 DLLLOCAL int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock);
 
+//! returns true if the code that loads a module is not trusted for the decisions of the module loader (qore#7860)
+/** As qore_caller_is_untrusted(), and also true if code with functional-domain restrictions is on the call stack
+    (qore_caller_program_creation_restrictions()), also below the module or library code that loads the module for it,
+    whose Program takes them: the module that it chooses is the restricted code's own (a tenant-chosen module), and it
+    cannot replace a module of the module path; fails closed
+*/
+DLLLOCAL bool qore_caller_is_untrusted_module_loader();
+
+//! returns true if the innermost module initialization barrier of the thread is that of a trusted build
+//! (SandboxManager::createTrustedBuildCall()) whose capability library code created: a module that it loads must be
+//! library code (qore#7860)
+/** Library code builds from the host's configuration only; the walk of the restrictions of the calling code stops at
+    the barrier of the build, so a module that is not library code that it loaded would get none
+*/
+DLLLOCAL bool qore_runtime_in_library_trusted_build();
+
 //! Returns true if the code running on the current thread is restricted, or acts for restricted code (qore#7737)
 /** The classification of the rules that restrict what code may do (shared objects, injection, the disclosure of
     process-wide state, private access by reflection, module paths and commands, the marking of the origin of
@@ -3281,6 +3297,17 @@ public:
         return previous_restricted;
     }
 
+    //! Returns true if \a pgm is the target Program that the parse or module load switched to, which is still the
+    //! current Program in the same Program context: it is not the calling code (qore#7860)
+    DLLLOCAL bool isSwitchTarget(const QoreProgram* pgm, const ProgramThreadCountContextHelper* ctx) const {
+        return switch_target && pgm == switch_target && ctx == switch_ctx;
+    }
+
+    //! Returns the helper that switched to a target Program before this one on the thread, if any
+    DLLLOCAL const QoreCallerSandboxHelper* getPreviousSwitch() const {
+        return previous_switch;
+    }
+
     DLLLOCAL QoreCallerSandboxHelper(const QoreCallerSandboxHelper&) = delete;
     DLLLOCAL QoreCallerSandboxHelper& operator=(const QoreCallerSandboxHelper&) = delete;
 
@@ -3302,6 +3329,12 @@ private:
     const QoreCallerSandboxHelper* previous_restricted = nullptr;
     //! true if the helper is the thread's innermost one with caller restrictions
     bool restrictions_pushed = false;
+    //! the target Program that the parse or module load switches to, if it is not the current Program
+    const QoreProgram* switch_target = nullptr;
+    //! the Program context of the thread when the helper was created
+    const ProgramThreadCountContextHelper* switch_ctx = nullptr;
+    //! see getPreviousSwitch()
+    const QoreCallerSandboxHelper* previous_switch = nullptr;
 };
 
 //! The generation of the sandbox managers of all Programs: incremented after a manager is set on any Program

@@ -821,6 +821,8 @@ public:
     QoreParseOptions thread_caller_restrictions;
     //! the innermost QoreCallerSandboxHelper of the thread that recorded caller restrictions, or nullptr (qore#7860)
     const QoreCallerSandboxHelper* restricted_caller = nullptr;
+    //! the innermost QoreCallerSandboxHelper of the thread that switches to a target Program, or nullptr (qore#7860)
+    const QoreCallerSandboxHelper* switch_helper = nullptr;
     //! the Program that the next user call is made on behalf of, or nullptr; see QoreCallbackCallerHelper
     const QoreProgram* callback_caller_pgm = nullptr;
     //! the Program running on the thread when callback_caller_pgm was set
@@ -8596,6 +8598,25 @@ bool qore_caller_in_untrusted_module_init() {
     return !mib.lift && mib.loader_untrusted;
 }
 
+//! returns true if a parse or module load in another Program hid a caller with functional-domain restrictions
+//! (QoreCallerSandboxHelper), not one that called library code whose initialization runs now (qore#7860)
+/** The barrier rule of qore_caller_program_creation_restrictions() and of the walk of the sandbox of the calling code;
+    the record holds every restriction if the caller could not be resolved (fails closed)
+*/
+static bool qore_hidden_caller_is_restricted(const ThreadData* td) {
+    const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
+        || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
+    for (const QoreCallerSandboxHelper* h = td->restricted_caller; h; h = h->getPreviousRestricted()) {
+        if (mib && h->getBarrierDepth() < td->module_init_barriers.size()) {
+            return false;
+        }
+        if (h->getCallerRestrictions()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool qore_caller_is_untrusted() {
     // the in-module domain only marks the Programs of modules
     static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
@@ -8606,6 +8627,10 @@ bool qore_caller_is_untrusted() {
         return false;
     }
     if (!!(td->runtime_po_state.po & restricting)) {
+        return true;
+    }
+    // restricted code that a parse or module load in another Program hid (qore#7860)
+    if (qore_hidden_caller_is_restricted(td)) {
         return true;
     }
     // library code that code that is not trusted loaded, while it is initialized
@@ -8629,6 +8654,10 @@ bool qore_caller_is_restricted_or_untrusted() {
         return false;
     }
     if (!!(td->runtime_po_state.po & restricting)) {
+        return true;
+    }
+    // restricted code that a parse or module load in another Program hid (qore#7860)
+    if (qore_hidden_caller_is_restricted(td)) {
         return true;
     }
     // library code that restricted code loaded, while it is initialized; library code that code that a trusted
@@ -9450,6 +9479,27 @@ static const ThreadData::ModuleInitBarrier* qore_get_caller_module_init_barrier(
         ? nullptr : &td->module_init_barriers.back();
 }
 
+bool qore_caller_is_untrusted_module_loader() {
+    if (qore_caller_is_untrusted()) {
+        return true;
+    }
+    // code with functional-domain restrictions on the call stack, also below module or library code that loads a
+    // module for it: the walk of the creation of a Program, which the Program of the module takes (fails closed)
+    QoreParseOptions restrictions;
+    bool lock;
+    if (qore_caller_program_creation_restrictions(restrictions, lock)) {
+        return true;
+    }
+    // a restricting sandbox is decided by qore_caller_is_untrusted() above
+    return !!restrictions;
+}
+
+bool qore_runtime_in_library_trusted_build() {
+    ThreadData* td = thread_data.get();
+    const ThreadData::ModuleInitBarrier* mib = td ? qore_get_caller_module_init_barrier(td) : nullptr;
+    return mib && mib->build && mib->build_creator && qore_program_is_library_module(mib->build_creator);
+}
+
 bool qore_runtime_under_library_init_barrier() {
     ThreadData* td = thread_data.get();
     return td && qore_get_caller_module_init_barrier(td);
@@ -9761,8 +9811,13 @@ int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bo
                 add(entries[i], qore_program_authored_restrictions_po(entries[i]));
             }
         }
-        // every Program on the call stack, as walked for the sandbox of the calling code: not only the innermost one
-        if (!mib || mib->build || td->current_pgm_ctx != mib->ctx || td->current_pgm != mib->pgm) {
+        // every Program on the call stack, as walked for the sandbox of the calling code: not only the innermost one;
+        // not the target Program that a parse or module load switched to, whose caller is the calling code (see
+        // QoreCallerSandboxHelper): code that runs in it later enters a Program context and is walked as such
+        const bool switched_target = td->switch_helper
+            && td->switch_helper->isSwitchTarget(td->current_pgm, td->current_pgm_ctx);
+        if (!switched_target
+                && (!mib || mib->build || td->current_pgm_ctx != mib->ctx || td->current_pgm != mib->pgm)) {
             add_pgm(td->current_pgm);
         }
         for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ch; ch = ch->getOldContext()) {
@@ -11558,44 +11613,50 @@ QoreCallerSandboxHelper::QoreCallerSandboxHelper(const QoreProgram* target, Exce
         if (qore_caller_program_creation_restrictions(caller_restrictions, lock)) {
             caller_restrictions = qore_restricting_domain_options();
         }
-        if (caller_restrictions) {
-            previous_restricted = td->restricted_caller;
-            td->restricted_caller = this;
-            restrictions_pushed = true;
-        }
     }
     // A caller can restrict uncontrolled APIs through its parse options alone. Preserve its native-load
     // decision before the target Program takes its place, independently of whether it has a sandbox manager.
-    if (!qore_caller_may_load_native_code()) {
+    const bool native_load_restricted = !qore_caller_may_load_native_code();
+    if (qore_caller_is_sandboxed(&sandboxed_pgm_id)) {
+        // decided before this record is pushed: an outer record of the caller is still the thread's
+        restricted = qore_caller_has_restricted_code();
+        // the application that the caller acts for, which the host's code that runs for it in the other Program acts
+        // for (qore#7148): none for the work of a thread that module code started, for example
+        // (qore_caller_is_sandboxed() returned true above)
+        app_id = qore_aio_caller_app_id(1);
+        previous = td->sandboxed_caller;
+        td->sandboxed_caller = this;
+        pushed = true;
+        // the sandbox that governs the caller governs what runs for it in the target Program; a caller that no
+        // sandbox governs (code of a Program that sandboxed code created, called by trusted code) is recorded only
+        try {
+            QoreSandboxContext* ctx = new QoreSandboxContext(false);
+            if (ctx->manager || ctx->policy_manager || ctx->provenance_manager || ctx->provenance_policy_manager) {
+                provenance.apply(ctx);
+            } else {
+                ctx->deref();
+            }
+        } catch (std::bad_alloc&) {
+            // the caller cannot be governed: the call must fail
+            assert(xsink);
+            xsink->outOfMemory();
+        }
+    }
+    // the thread's records of this object are linked last, after everything that can throw: a constructor that
+    // throws runs no destructor, which would leave them pointing to this object
+    if (native_load_restricted) {
         previous_native_load_restriction = td->native_load_restriction;
         td->native_load_restriction = this;
     }
-    if (!qore_caller_is_sandboxed(&sandboxed_pgm_id)) {
-        return;
+    if (caller_restrictions) {
+        previous_restricted = td->restricted_caller;
+        td->restricted_caller = this;
+        restrictions_pushed = true;
     }
-    // decided before this record is pushed: an outer record of the caller is still the thread's
-    restricted = qore_caller_has_restricted_code();
-    // the application that the caller acts for, which the host's code that runs for it in the other Program acts for
-    // (qore#7148): none for the work of a thread that module code started, for example
-    // (qore_caller_is_sandboxed() returned true above)
-    app_id = qore_aio_caller_app_id(1);
-    previous = td->sandboxed_caller;
-    td->sandboxed_caller = this;
-    pushed = true;
-    // the sandbox that governs the caller governs what runs for it in the target Program; a caller that no sandbox
-    // governs (code of a Program that sandboxed code created, called by trusted code) is recorded only
-    try {
-        QoreSandboxContext* ctx = new QoreSandboxContext(false);
-        if (ctx->manager || ctx->policy_manager || ctx->provenance_manager || ctx->provenance_policy_manager) {
-            provenance.apply(ctx);
-        } else {
-            ctx->deref();
-        }
-    } catch (std::bad_alloc&) {
-        // the caller cannot be governed: the call must fail
-        assert(xsink);
-        xsink->outOfMemory();
-    }
+    switch_target = target;
+    switch_ctx = td->current_pgm_ctx;
+    previous_switch = td->switch_helper;
+    td->switch_helper = this;
 }
 
 QoreCallerSandboxHelper::~QoreCallerSandboxHelper() {
@@ -11610,6 +11671,10 @@ QoreCallerSandboxHelper::~QoreCallerSandboxHelper() {
     if (restrictions_pushed) {
         assert(td->restricted_caller == this);
         td->restricted_caller = previous_restricted;
+    }
+    if (switch_target) {
+        assert(td->switch_helper == this);
+        td->switch_helper = previous_switch;
     }
 }
 
