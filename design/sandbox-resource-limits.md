@@ -95,19 +95,26 @@ QoreSandboxContext::budgets         budgets captured for a continuation (referen
 
 ### The watchdog
 
-One process-wide thread (named `qore-sb-watchdog`, within the 15-character thread name limit), started on the first
-timed call:
+One process-wide thread (`QoreWatchdog` in `lib/QoreWatchdog.cpp`, named `qore-watchdog`), started on the first
+timed event. It handles every timed event of the library: the budgets of sandbox calls and the deadlines of
+cancellation scopes (see "Cancellation scopes" in design/cooperative-cancellation.md). Each implements
+`QoreTimedEvent`:
 
-- it waits on a condition for the earliest deadline in a `std::multimap<int64, budget*>`; a new earliest deadline
-  signals it. This is event-driven: there is no polling interval;
-- at expiry it sets `expired`, copies the attached TIDs under the watchdog lock, and then, under `thread_list.lck`,
-  sets the **limit bit** in each thread's cancellation word and wakes the thread with the existing per-thread wake
-  paths (`wakeCondWaiter()`, `signalWaitingFd()`);
+- the thread waits on a condition for the earliest event in a `std::multimap<int64, QoreTimedEvent*>`; a new earliest
+  event signals it. This is event-driven: there is no polling interval;
+- the map holds no reference: at an event's time the thread references it with `tryRefEvent()` (an event whose last
+  reference is gone waits in its destructor for the lock to remove itself, and is skipped), calls `onEvent(now)` under
+  the lock, which returns the time of the next event or 0 for none, then releases the lock and calls `fireEvent()` and
+  `derefEvent()`;
+- a budget's `onEvent()` measures the CPU time of its threads (a CPU check that finds time left returns the next
+  check), or at expiry sets `expired` and copies the attached TIDs under the watchdog lock; its `fireEvent()` then,
+  under `thread_list.lck`, sets the **limit bit** in each thread's cancellation word and wakes the thread with the
+  existing per-thread wake paths (`wakeCondWaiter()`, `signalWaitingFd()`);
 - it is stopped by `qore_cleanup()`, and in a child created with `fork()` it is started again on demand, like the
   condition waker. The Qore `fork()` function restarts it at once in the child if calls are pending, so that a call in
   progress in the forking thread stays bounded;
 - lock order: the watchdog lock is a leaf (nothing is acquired while it is held). Expiry releases it before taking
-  `thread_list.lck`. Fork handler: `QFLM_ACQUIRE` at `QFLR_LEAF`.
+  `thread_list.lck`. Fork handler (`watchdog`): `QFLM_ACQUIRE` at `QFLR_LEAF`.
 
 ### Reason codes
 
