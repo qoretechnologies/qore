@@ -1851,7 +1851,9 @@ public class Lookup {
     compiles it within the caller's call.  A module that compiles such source later (from a queue, a timer, a thread
     of its own or a cache that it recompiles), when the caller's code is no longer on the call stack, applies the
     caller's restrictions itself, in a %Program that it creates with them when it takes the source, or refuses the
-    source.
+    source.  The initialization of a library module does not run for the code that loads it, and restrictions are
+    not tracked in data: a library module must not load a module there that data that other code could set chooses
+    (an environment variable set before the module is first loaded, a path in a registry).
 
     The restrictions of a caller that is not sandboxed restrict only the caller's own code.  Parse options alone are
     not a run-time boundary for module code: a @ref Qore::Program "Program" that is restricted only by its parse options
@@ -1910,9 +1912,11 @@ public class Lookup {
     A process can let code with fewer privileges load trusted modules that use more functionality with a
     <b>module parse option mask</b>: the restrictions that a mask strips are not inherited by a module, and the
     restrictions that it adds are added to the module.  A mask strips nothing from a module that is not library code
-    (one that its loader chose by its path or as source text): its %Program takes and locks the functional-domain
-    restrictions of the code on the call stack when it is loaded (see @ref program_creator_restrictions).  For
-    example, a
+    (one that its loader chose by its path or as source text) that restricted code loads: its %Program takes and
+    locks the functional-domain restrictions of the code on the call stack when it is loaded (see
+    @ref program_creator_restrictions).  Trusted code that loads such a module into a restricted %Program still
+    applies the mask, as the restrictions of that %Program apply to the module's code at run time when the %Program's
+    code calls it.  For example, a
     process that runs sandboxed code without threads strips @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL"
     and @ref Qore::PO_NO_THREAD_CLASSES "PO_NO_THREAD_CLASSES", so that the sandboxed code can use modules that use
     threads internally:

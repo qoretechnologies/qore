@@ -250,11 +250,16 @@ stack, so a module that compiles source that its caller gives it must:
   returns, as WebUtil's `StaticTemplateManager::add()` does;
 - or, if it compiles the source later (from a queue, a timer, a thread of its own, a cache that it
   recompiles), when the caller's code is no longer on the call stack, create the Program with the
-  caller's restrictions when it takes the source, and compile it there, or refuse the source.  A way
-  to capture the caller's restrictions at the hand-over and to apply them later is being designed
-  (`QoreCallerRestrictionSnapshot`, qore#7832);
+  caller's restrictions when it takes the source, and compile it there, or refuse the source;
 - never compile the caller's source in a Program that it keeps for all of its callers: the parse is
-  refused for a restricted caller, and a parse that goes on restricts the Program for good.
+  refused for a restricted caller, and a parse that goes on locks the Program's options for good (also
+  if the parse fails): its holder can no longer give it options that give more freedom or import system
+  code into it, so restricted code that holds a Program can lock it (a denial of service of that
+  Program's later uses, not an escape);
+- never load, in the initialization of a library module, a module that data that other code could set
+  chooses (an environment variable set before the module is first loaded, a path in a registry): the
+  initialization does not run for the code that loads the module, and restrictions are not tracked in
+  data.
 
 A module that must create a Program as the host for any caller (a provider loader that loads a module
 that the host configured) creates it with a `SandboxManager::createTrustedBuildCall()` capability
