@@ -224,7 +224,7 @@ ALLOWED = {
 
 #: the number of entries of each list, which only shrinks: when a test is converted, remove its entry and lower the
 #: number
-SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 56}
+SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 42}
 
 #: the tests that still run qcc executables with 2>&1, which are to be converted: test -> the number of its flagged
 #: calls; the lists only shrink (test_pending_counts fails when the number of a test's calls changes: when one is
@@ -250,20 +250,6 @@ PENDING_AOT3 = {
 PENDING = {
     # the runs of qcc executables with 2>&1 whose commands are built by concatenation or in a variable, which the check
     # sees since qore#7818: to be converted like those of #7805 (a test cannot be added here: the lists only shrink)
-    "examples/test/ir/AOTAliasedConstantPathOwnership.qtest": 1,
-    "examples/test/ir/AOTBackgroundStaticMethodSlot.qtest": 1,
-    "examples/test/ir/AOTBareReturnNothing.qtest": 1,
-    "examples/test/ir/AOTBatchSharedPendingConstant.qtest": 1,
-    "examples/test/ir/AOTCachedMethodBinding.qtest": 1,
-    "examples/test/ir/AOTCachedMethodNames.qtest": 1,
-    "examples/test/ir/AOTClassBodyLocals.qtest": 1,
-    "examples/test/ir/AOTClassLocalRelease.qtest": 1,
-    "examples/test/ir/AOTClosureUnanchoredSlots.qtest": 1,
-    "examples/test/ir/AOTConstructorCallRelocations.qtest": 1,
-    "examples/test/ir/AOTConstructorParameterReceiverLifetime.qtest": 1,
-    "examples/test/ir/AOTContextExpressionSlots.qtest": 1,
-    "examples/test/ir/AOTCrossModuleFastCall.qtest": 1,
-    "examples/test/ir/AOTDebuggerIntStringMeasure.qtest": 1,
     "examples/test/ir/AOTDebuggerReflectionFreeSlots.qtest": 1,
     "examples/test/ir/AOTDeferredNamespaceConstantPath.qtest": 1,
     "examples/test/ir/AOTEmptyRegex.qtest": 1,
