@@ -1526,6 +1526,12 @@
     longer report it; a declared member keeps its slot with no value (see @ref remove_object_members;
     <a href="https://github.com/qoretechnologies/qore/issues/7179">issue 7179</a>).
 
+    @par The FTP Poller of an FTP Connection Polls the Connection's Target
+    The \c "ftppoller" data provider of an @ref ConnectionProvider::FtpConnection "FtpConnection" raises
+    \c DATA-PROVIDER-ERROR for a \c url, \c username or \c password constructor option that names another server,
+    directory or login than the connection's: code that polled another target with it uses a connection to that target
+    (<a href="https://github.com/qoretechnologies/qore/issues/7874">issue 7874</a>).
+
     @par The Data Provider of a Filesystem Connection Is Locked to Its Directory
     The @ref FileDataProvider::FileDataProvider "FileDataProvider" that
     @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" returns is locked to the connection's

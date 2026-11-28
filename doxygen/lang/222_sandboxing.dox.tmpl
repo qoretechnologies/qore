@@ -1369,6 +1369,12 @@ authenticate();
     as a runtime or data provider option, raises \c PERMISSION-DENIED
     (<a href="https://github.com/qoretechnologies/qore/issues/7499">issue 7499</a>).
 
+    The \c "ftppoller" data provider of an @ref ConnectionProvider::FtpConnection "FtpConnection" polls the
+    connection's server and directory with its login for any caller: a \c url, \c username or \c password
+    constructor option that names another target raises \c DATA-PROVIDER-ERROR, and code restricted from the
+    \c NETWORK domain that is lent the connection may not give these options at all (\c PERMISSION-DENIED)
+    (<a href="https://github.com/qoretechnologies/qore/issues/7874">issue 7874</a>).
+
     The @ref FileDataProvider::FileDataProvider "FileDataProvider" that
     @ref ConnectionProvider::FilesystemConnection::getDataProvider() "FilesystemConnection::getDataProvider()"
     returns has the connection's directory as its root and is locked to it, and it is read-only if the connection is
