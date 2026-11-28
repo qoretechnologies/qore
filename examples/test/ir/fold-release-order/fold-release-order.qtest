@@ -72,12 +72,6 @@ class FoldReleaseOrderTest inherits QUnit::Test {
         );
     }
 
-    public {
-        #! the cases compared with a debugger attached to the AOT executable: their fold's expression raises for the
-        #! first element that it gets
-        const DebugIRCases = ("foldl_it", "foldl_it_ctx", "foldl_first", "foldl_nested_outer");
-    }
-
     private {
         string qore_bin;
         string qcc_bin;
@@ -98,6 +92,7 @@ class FoldReleaseOrderTest inherits QUnit::Test {
         addTestCase("AOT executable -O0", \aotTest(), "-O0");
         addTestCase("AOT executable -O3", \aotTest(), "-O3");
         addTestCase("AOT debug IR", \aotTest(), ("-g -O0", True));
+        addTestCase("AOT -O3 debug IR", \aotTest(), ("-g -O3", True));
         set_return_value(main());
     }
 
@@ -127,7 +122,8 @@ class FoldReleaseOrderTest inherits QUnit::Test {
 
     #! compiles the script with qcc and checks that the executable gives the output of the AST interpreter
     /** @param debug runs the executable with a debugger attached, so that its functions run their debug IR in the IR
-        interpreter (the exit releases of the fold iterators are serialized with it)
+        interpreter (the exit releases of the fold iterators and the exception cleanup releases of the folds are
+        serialized with it)
     */
     private aotTest(string opt, bool debug = False) {
         if (!is_file(qcc_bin)) {
@@ -138,18 +134,9 @@ class FoldReleaseOrderTest inherits QUnit::Test {
         string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
         assertTrue(is_file(exe), "qcc " + opt + " compiles the script: " + out);
         string name = "AOT " + opt + (debug ? " debug IR" : "");
-        string exe_out = ExecModeHarness::run_any(sprintf("%s %s%s", env, exe, debug ? " debug" : ""));
-        if (!debug) {
-            assertEq(ast(), exe_out, name);
-            return;
-        }
-        # the debug IR keeps the first element of a fold, its first accumulator, until the next one replaces it, which
-        # gives another order than the AST interpreter's on the normal path: only the cases whose expression raises
-        # for the first element that it gets are compared (see DebugIRCases, qore#7975)
-        list<string> exp = select ast().split("\n"), inlist($1.split(":")[0], DebugIRCases);
-        list<string> got = select exe_out.split("\n"), inlist($1.split(":")[0], DebugIRCases);
-        assertEq(3 * DebugIRCases.size(), exp.size());
-        assertEq(exp, got, name);
+        # the debug IR releases the first element of a fold, its first accumulator, when the next one replaces it, as
+        # the IR that it was made from does, also on the normal path (qore#7975)
+        assertEq(ast(), ExecModeHarness::run_any(sprintf("%s %s%s", env, exe, debug ? " debug" : "")), name);
     }
 
     #! returns the output of the script with the AST interpreter

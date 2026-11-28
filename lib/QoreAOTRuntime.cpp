@@ -8159,6 +8159,21 @@ bool qore_aot_read_ir_catch_tables(const uint8_t*& ptr, const uint8_t* end, Qore
             create->exit_release_values.push_back(QoreIRValue(QoreAOTBinaryReader::readU32(ptr)));
         }
     }
+    // the releases of the exception cleanup of functional operators (see QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION,
+    // qore#7975), which the reader requires: only a ReleaseOwnedTemp
+    static_assert(QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION <= QORE_AOT_BINARY_MIN_VERSION,
+        "the reader requires the exception cleanup releases of a serialized IR function");
+    std::unordered_map<const QoreIRInstruction*, uint32_t> cleanup_releases;
+    if (!readTable(cleanup_releases, "exception cleanup release")) {
+        return false;
+    }
+    for (const auto& i : cleanup_releases) {
+        if (i.first->opcode != QoreIROpcode::ReleaseOwnedTemp || i.second != 1) {
+            error = "an entry of the exception cleanup release table is not a release of a temporary";
+            return false;
+        }
+        const_cast<QoreIRInstruction*>(i.first)->exception_cleanup_release = true;
+    }
     return true;
 }
 
