@@ -461,8 +461,15 @@ public class ConnectionSchemeCache {
         @param init the initialization code that will register the scheme
     */
     static registerPendingScheme(string scheme, code init) [dom=PROCESS_CONTROL] {
-        # only trusted code adds to the process-wide registry of schemes (qore#6747)
-        ConnectionSchemeCache::checkRegistration(scheme);
+        # only trusted code adds to the process-wide registry of schemes (qore#6747), and code that a trusted
+        # (governed) sandbox governs only an initialization with no code or provenance of a sandbox (qore#7838)
+        ConnectionSchemeCache::checkRegistration(scheme, init);
+        # such code registers detached from its sandbox: the wrapper that the registry creates for it does not record
+        # the sandbox (qore#7838)
+        if (ConnectionSchemeCache::detachRegistration()) {
+            ConnectionSchemeCache::runDetached(sub () { ConnectionSchemeCache::registerPendingScheme(scheme, init); });
+            return;
+        }
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -498,8 +505,16 @@ public class ConnectionSchemeCache {
         scheme
     */
     static bool registerScheme(string scheme, hash<ConnectionSchemeInfo> entry) [dom=PROCESS_CONTROL] {
-        # only trusted code adds to the process-wide registry of schemes (qore#6747)
-        ConnectionSchemeCache::checkRegistration(scheme);
+        # only trusted code adds to the process-wide registry of schemes (qore#6747), and code that a trusted
+        # (governed) sandbox governs only an entry with no code or provenance of a sandbox (qore#7838)
+        ConnectionSchemeCache::checkRegistration(scheme, entry);
+        # such code registers detached from its sandbox: the rollback that the registry creates for it does not
+        # record the sandbox (qore#7838)
+        if (ConnectionSchemeCache::detachRegistration()) {
+            return ConnectionSchemeCache::runDetached(bool sub () {
+                return ConnectionSchemeCache::registerScheme(scheme, entry);
+            });
+        }
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -529,18 +544,53 @@ public class ConnectionSchemeCache {
         return True;
     }
 
-    #! Refuses a change of the process-wide registry of schemes to sandboxed code
+    #! Refuses a change of the process-wide registry of schemes to restricted code, and the registration of a value
+    #! with code or provenance of a sandbox to code that a sandbox governs
     /** A scheme that one sandboxed tenant registered would be used for every caller's connections of the scheme, with
-        their URLs and options; one that it removed would be removed for everyone.  A pending scheme's initialization,
-        which only trusted code registers, may register the scheme also when a sandboxed caller's lookup runs it
-        (qore#6747).
+        their URLs and options; one that it removed would be removed for everyone.  Code that a trusted (governed)
+        sandbox governs, without an isolation domain, registers only values that record no sandbox provenance and run
+        no code of a sandboxed %Program (see DataProvider::DataProvider::checkSharedRegistrationOf(); qore#7838).  A
+        pending scheme's initialization, which only trusted code registers, may register the scheme also when a
+        sandboxed caller's lookup runs it (qore#6747).
 
-        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is sandboxed
+        @param scheme the scheme
+        @param value the value registered; @ref nothing for a removal
+        @param removal @ref True if the scheme is removed
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the change is refused
     */
-    private:internal static checkRegistration(string scheme, *bool removal) {
+    private:internal static checkRegistration(string scheme, auto value, *bool removal) {
         if (!Priv::_trusted_scheme_init) {
-            DataProvider::checkSharedRegistration("connection scheme registry", "connection scheme", scheme, removal);
+            DataProvider::checkSharedRegistrationOf("connection scheme registry", "connection scheme", scheme, value,
+                removal);
         }
+    }
+
+    #! Returns True if a registration that the value-aware check allowed runs detached (see runDetached())
+    /** For code that a trusted (governed) sandbox governs, outside a registration that already runs detached and the
+        initialization of a pending scheme; restricted code registers nothing itself
+    */
+    private:internal static bool detachRegistration() {
+        return !Priv::_detached_scheme_registration && !Priv::_trusted_scheme_init && SandboxManager::isSandboxed()
+            && !SandboxManager::isRestricted();
+    }
+
+    #! Runs a registration that the value-aware check allowed in Qore::SandboxManager::callDetached() (qore#7838)
+    /** The registry creates objects of its own for a registration (the rollback of a failed module initialization,
+        the wrapper of a module's initialization closure), which later callers run: created detached, they do not
+        record the sandbox of the caller, whose interrupts and limits would otherwise reach them; the registration still
+        runs governed by it.  No code that the caller supplied runs in it: the value-aware check refused every value
+        with the code of a sandboxed %Program
+
+        @param body the registration, called again by the method that checked it
+
+        @return the value that \a body returns
+    */
+    private:internal static auto runDetached(code body) {
+        *bool save = Priv::_detached_scheme_registration;
+        Priv::_detached_scheme_registration = True;
+        on_exit Priv::_detached_scheme_registration = save;
+        return SandboxManager::callDetached(body);
     }
 
     #! Runs the initialization of a pending scheme, which trusted code registered
@@ -561,8 +611,9 @@ public class ConnectionSchemeCache {
         @throw PERMISSION-DENIED Caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static *hash<ConnectionSchemeInfo> deregisterScheme(string scheme) {
-        # only trusted code removes from the process-wide registry of schemes (qore#6747)
-        ConnectionSchemeCache::checkRegistration(scheme, True);
+        # only trusted code removes from the process-wide registry of schemes (qore#6747); a removal stores no value
+        # (qore#7838)
+        ConnectionSchemeCache::checkRegistration(scheme, NOTHING, True);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", sprintf("Cannot remove scheme %y from a context with restricted process control",
@@ -849,7 +900,8 @@ public class ConnectionSchemeCache {
         }
         if (scheme_loader) {
             # the loader of a sandboxed caller gives the scheme to that caller only: the process-wide registry keeps
-            # the schemes of trusted code (qore#6747)
+            # the schemes of trusted code (qore#6747); any manager: the loader builds the entry on the caller's thread
+            # (qore#7838)
             if (Priv::_trusted_scheme_init || DataProvider::mayRegisterShared()) {
                 if (rv = scheme_loader(scheme)) {
                     cache{scheme} = rv;
@@ -1130,4 +1182,8 @@ public class ConnectionSchemeCache {
 namespace Priv {
 #! True while the current thread runs the initialization of a pending scheme, which trusted code registered
 thread_local *bool _trusted_scheme_init;
+
+#! True while the current thread runs a registration of code that a trusted (governed) sandbox governs detached from
+#! the sandbox (see ConnectionSchemeCache::runDetached())
+thread_local *bool _detached_scheme_registration;
 }
