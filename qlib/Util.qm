@@ -1367,6 +1367,11 @@ auto sub process_placeholder(string type, string value) {
     |a %Qore expression|the value evaluated
     |a quoted string|a @ref string "string"
 
+    Parentheses around a single value only group it: <tt>(1)</tt> is \c 1 and <tt>(1,2)</tt> and <tt>((1,2))</tt> are
+    the list <tt>(1, 2)</tt>; a comma makes a list, also with one element: <tt>(1,)</tt> is <tt>(1,)</tt>.  A list in
+    parentheses is an element of a list: <tt>((1,2),(3,4))</tt> is a list of two lists and <tt>((1,2),)</tt> a list of
+    one list; <tt>()</tt> and <tt>{}</tt> are an empty list and an empty hash.
+
     @par Examples:
     @verbatim
 prompt% qore -l Util -X 'parse_to_qore_value("(a=(b=(c=x, 2, 3)))")'
@@ -1386,6 +1391,8 @@ b : list: (3 elements)
     @throw PARSE-ERROR cannot parse the string given
 
     @see serialize_to_string() as a related serialization function
+
+    @since Util 3.0 a list in parentheses that is the first element of a list is an element of it (issue #7897)
 */
 public auto sub parse_to_qore_value(string arg) {
     # see if there is aprocessing cmd
