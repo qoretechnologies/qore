@@ -290,12 +290,15 @@ module FileDataProvider {
       gives (qore#7954): the paths of the responses are relative to the root directory (\c "." for the root
       directory itself): the \c path of \c get, \c create, \c delete and \c mkdir, the \c target of \c copy
       and \c move, and the \c filepath of \c stat, whose \c name is \c "." for the root directory; in a listing,
-      the \c link of a symbolic link whose absolute target is under the root directory (also by its real path) is
-      given relative to the link's directory, as a relative target names it, and the \c link of a relative target
-      that leads above the root directory (followed on disk from the link's directory), or of an absolute one
-      outside of it, has no value; the host paths of the root directory (as given and by its real path) in the
-      errors of the actions, including their error codes and arguments (also the strings in a hash or a list) and
-      the exceptions chained to them, are given relative to it.  An error with a chained exception that names the
+      the \c link of a symbolic link with an absolute target that the link resolves to under the root directory
+      (as the system resolves it, with a \c ".." after a symbolic link leading to the parent of its target) is the
+      real path of the target relative to the link's directory, as a relative target names it, and the \c link of a
+      relative target that leads above the root directory (followed on disk from the link's directory), or of an
+      absolute one that resolves outside of it, has no value; the host paths of the root directory (as given and by
+      its real path) in the errors of the actions, including their error codes and arguments (also the strings in a
+      hash or a list) and the exceptions chained to them, are given relative to it, by their bytes in the text's
+      encoding, so also in text that is not valid in it (a text that cannot be rewritten is given as
+      <tt>"&lt;path not shown&gt;"</tt>).  An error with a chained exception that names the
       root directory is raised again by the provider with the chained exceptions rewritten: only their error codes,
       descriptions and arguments are kept, and their call stacks start in the provider.  A provider without \c lock
       gives all code the paths as before

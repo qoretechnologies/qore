@@ -27,7 +27,8 @@ class FileDataProviderResponsePathsTest inherits QUnit::Test {
 
         #! the symbolic links in the root directory (a listing gives their targets in "link")
         const LinkNames = {"abs-in": True, "abs-in-link": True, "rel-in": True, "rel-out": True, "abs-out": True,
-            "rel-climb": True, "loop-climb": True};
+            "rel-climb": True, "loop-climb": True, "abs-dotdot": True, "abs-via-up2-climb": True,
+            "deep-leak": True};
 
         #! the code of the Programs that the host lends providers and connections to
         const Source = "%modern
@@ -138,6 +139,43 @@ hash<auto> sub chain(string root, string host_dir, bool with_root) {
     }
     return {};
 }
+# raises an error, or a chained exception, whose description names the host directory and is not valid UTF-8
+hash<auto> sub chain3(string root, string host_dir, bool chained) {
+    ChainProvider p(root);
+    try {
+        p.run(sub () {
+            string bad = binary_to_string(binary(host_dir + \"/\") + parse_hex_string(\"fffe\") + binary(\" x\"),
+                \"UTF-8\");
+            if (chained) {
+                Raiser r1((\"CHAINED-1\", bad, NOTHING));
+                throw \"TOP-ERROR\", \"top\";
+            }
+            throw \"TOP-ERROR\", bad;
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        list<auto> l = ();
+        *hash<auto> e = ex;
+        while (e) {
+            push l, (e.err, binary(e.desc));
+            e = e.next;
+        }
+        return {\"chain\": l};
+    }
+    return {};
+}
+# raises an error whose description and argument name the host directory in ISO-8859-1
+hash<auto> sub chain4(string root, string host_dir) {
+    ChainProvider p(root);
+    try {
+        p.run(sub () {
+            string text = convert_encoding(host_dir + \"/y\", \"ISO-8859-1\");
+            throw \"TOP-ERROR\", text, {\"a\": text};
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex{\"desc\", \"arg\"};
+    }
+    return {};
+}
 # as chain(), but only the argument of a chained exception names the host directory
 hash<auto> sub chain2(string root, string host_dir) {
     ChainProvider p(root);
@@ -164,6 +202,8 @@ hash<auto> sub chain2(string root, string host_dir) {
         string base;
         #! the root directory, by its real path
         string root;
+        #! the names of the host directories above the root directory
+        hash<string, bool> host_names;
     }
 
     constructor() : Test("FileDataProviderResponsePathsTest", "1.0") {
@@ -213,6 +253,24 @@ hash<auto> sub chain2(string root, string host_dir) {
         # leads above the root directory through the link back to it, but not by its name
         symlink("loop/../root/in.txt", root + "/loop-climb");
         symlink("../loop/../root/in.txt", root + "/sub/loop-climb");
+        # absolute targets with ".." after a symbolic link, which the system resolves from the link's target
+        mkdir(root + "/a");
+        mkdir(root + "/a/b");
+        writeFile(root + "/a/x", "x");
+        symlink("../..", root + "/a/b/up2");
+        # a link to a directory, which a listing of files does not give itself
+        symlink(root + "/a/b", root + "/symdir");
+        # root/a/x, not root/x
+        symlink(root + "/symdir/../x", root + "/abs-dotdot");
+        # root/in.txt, through a/b/up2 (the root directory) and its parent
+        symlink(root + "/a/b/up2/../root/in.txt", root + "/abs-via-up2-climb");
+        symlink(root + "/a/b/up2/../../" + basename(base) + "/root/in.txt", root + "/deep-leak");
+        # the names of the host directories above the root directory, none of which a restricted caller may be given
+        # (names too short or too common to be told from other text in a response are left out)
+        map host_names{$1} = True, (dirname(root).split("/") + tmp.path.split("/")),
+            $1.size() >= 3 && !($1 =~ /^[0-9]+$/) && $1 != "tmp";
+        # a root directory whose name is not ASCII
+        mkdir(base + "/röot-é");
         # a root directory given by a symbolic link, whose real path differs
         symlink(root, base + "/root-link");
     }
@@ -479,6 +537,20 @@ hash<auto> sub chain2(string root, string host_dir) {
                 assertEq("no path either", rv.chain[1].desc, label);
                 assertEq({"files": ("x.txt", 1)}, rv.chain[1].arg, label);
                 assertRegex("::runHidingRoot$", rv.function, label);
+                # a description that is not valid UTF-8 is rewritten by its bytes, and the error is kept
+                binary bad_rest = parse_hex_string("fffe") + binary(" x");
+                rv = p.callFunction("chain3", r, root, False);
+                assertEq((("TOP-ERROR", bad_rest),), rv.chain, label + " invalid UTF-8");
+                rv = p.callFunction("chain3", r, root, True);
+                assertEq((("TOP-ERROR", binary("top")), ("CHAINED-1", bad_rest)), rv.chain,
+                    label + " invalid UTF-8 chained");
+
+                # a text in another encoding, with a root directory whose name is not ASCII
+                string uroot = base + "/röot-é";
+                rv = p.callFunction("chain4", uroot, uroot);
+                assertEq("ISO-8859-1", rv.desc.encoding(), label + " ISO-8859-1");
+                assertEq("y", rv.desc, label + " ISO-8859-1");
+                assertEq({"a": "y"}, rv.arg, label + " ISO-8859-1");
 
                 # code that may read external information gets the exceptions as they were raised
                 Program p2(PO_NEW_STYLE);
@@ -492,6 +564,11 @@ hash<auto> sub chain2(string root, string host_dir) {
                 assertEq({"path": root + "/h.txt", "errno": 1}, rv.chain[1].arg, label);
                 assertEq(root + "/c2.txt: second", rv.chain[2].desc, label);
                 assertEq((root + "/l.txt", 2), rv.chain[2].arg, label);
+                rv = p2.callFunction("chain4", uroot, uroot);
+                assertEq(uroot + "/y", rv.desc, label + " ISO-8859-1");
+                rv = p2.callFunction("chain3", r, root, True);
+                assertEq((("TOP-ERROR", binary("top")), ("CHAINED-1", binary(root + "/") + bad_rest)), rv.chain,
+                    label + " invalid UTF-8 chained");
             }
         }
     }
@@ -547,10 +624,15 @@ hash<auto> sub chain2(string root, string host_dir) {
             # listed without its target, which names the root directory
             "rel-climb": NOTHING,
             "loop-climb": NOTHING,
+            # absolute targets, by their real paths, relative to the link's directory
+            "abs-dotdot": "a/x",
+            "abs-via-up2-climb": "in.txt",
+            "deep-leak": "in.txt",
         }, links, label + " list");
         assertNoHostPath(sprintf("%y", rv), label + " list");
         rv = call("list", {"path": "sub"});
-        hash<string, auto> sub_links = map {$1.name: $1.link}, rv, $1.name =~ /^(rel-up|abs-up|deep-climb|loop-climb)$/;
+        hash<string, auto> sub_links = map {$1.name: $1.link}, rv,
+            $1.name =~ /^(rel-up|abs-up|deep-climb|loop-climb)$/;
         assertEq({
             "rel-up": "../in.txt",
             # relative to the link's directory
@@ -570,8 +652,7 @@ hash<auto> sub chain2(string root, string host_dir) {
         }, sub_links, label + " list loop/loop/sub");
         assertNoHostPath(sprintf("%y", rv), label + " list loop/loop/sub");
         rv = call("list", {"path": "sub/.."});
-        assertEq(5, (map 1, rv, LinkNames{$1.name}).size(), label + " list bare root");
-        assertNoHostPath(sprintf("%y", rv), label + " list bare root");
+        assertEq(8, (map 1, rv, LinkNames{$1.name}).size(), label + " list bare root");
         assertNoHostPath(sprintf("%y", rv), label + " list bare root");
     }
 
@@ -608,9 +689,13 @@ hash<auto> sub chain2(string root, string host_dir) {
             "rel-in": "in.txt",
             "rel-climb": "../root/in.txt",
             "loop-climb": "loop/../root/in.txt",
+            "abs-dotdot": root + "/symdir/../x",
+            "abs-via-up2-climb": root + "/a/b/up2/../root/in.txt",
+            "deep-leak": root + "/a/b/up2/../../" + basename(base) + "/root/in.txt",
         }, links, label + " list");
         rv = call("list", {"path": "sub"});
-        hash<string, auto> sub_links = map {$1.name: $1.link}, rv, $1.name =~ /^(rel-up|abs-up|deep-climb|loop-climb)$/;
+        hash<string, auto> sub_links = map {$1.name: $1.link}, rv,
+            $1.name =~ /^(rel-up|abs-up|deep-climb|loop-climb)$/;
         assertEq({
             "rel-up": "../in.txt",
             "abs-up": root + "/in.txt",
@@ -624,6 +709,13 @@ hash<auto> sub chain2(string root, string host_dir) {
         assertEq(-1, rv.find(root), label + ": root");
         assertEq(-1, rv.find(base), label + ": directory of the root");
         assertEq(-1, rv.find(tmp.path), label + ": temporary directory");
+        # a name as a component of a path
+        foreach string name in (keys host_names) {
+            string pattern = "(^|[^a-zA-Z0-9._-])" + regex_subst(name, "([^a-zA-Z0-9])", "\\$1", RE_Global)
+                + "($|[^a-zA-Z0-9._-])";
+            assertFalse(regex(rv, pattern),
+                sprintf("%s: host directory name %y", label, name));
+        }
     }
 
     #! makes a request with the given child of the provider and returns the response or the error

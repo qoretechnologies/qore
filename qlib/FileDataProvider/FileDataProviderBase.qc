@@ -340,7 +340,12 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     private:internal auto hideRootValue(auto v, string real_root) {
         switch (v.typeCode()) {
             case NT_STRING:
-                return hideRoot(v, real_root);
+                # the rewriting never replaces the error: a text that cannot be rewritten is not given
+                try {
+                    return hideRoot(v, real_root);
+                } catch (hash<ExceptionInfo> ex) {
+                    return "<path not shown>";
+                }
             case NT_HASH: {
                 # the type of a typed hash is kept: only its string values change
                 foreach string k in (keys v) {
@@ -413,69 +418,65 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
 
     #! Returns the target of a symbolic link in a directory under the root directory for a listing (qore#7954)
     /** For code restricted from external information, when the provider is locked to its root directory (see
-        hidesRoot()): a relative target that does not lead above the root directory (followed on disk from the real
-        path of the link's directory) as it is, an absolute target under the root directory (also by its real path) relative to
-        the link's directory, as a relative target names it, and @ref nothing for any other target (one that leads
-        above the root directory names host directories, and the provider refuses to reach one outside of it); for
-        other code, the target as it is
+        hidesRoot()), the target is resolved on disk as the system resolves it (a \c ".." after a symbolic link leads
+        to the parent of its target): a relative target is followed component by component from the real path of the
+        link's directory and given as it is if it does not lead above the root directory on the way; an absolute
+        target is given relative to the link's directory, as a relative target names it, if the real path of the
+        link (the link followed by the system) is under the root directory; any other target, or one that cannot be
+        resolved, has no value (one that leads above the root directory names host directories, and the provider
+        refuses to reach one outside of it); for other code, the target as it is
 
         @param dir_path the normalized path of the directory that holds the link, under the root directory
+        @param name the name of the link in the directory
         @param link the target of the link
     */
-    final private *string getResponseLinkTarget(string dir_path, *string link) {
+    final private *string getResponseLinkTarget(string dir_path, string name, *string link) {
         if (!exists link || !hidesRoot()) {
             return link;
         }
         try {
-            # the components of the real path of the link's directory under the real root directory, as the targets
-            # of the link are resolved from there
             *string real_root = FileDataProviderBase::getRealPath(root);
             *string real_dir = FileDataProviderBase::getRealPath(dir_path);
             if (!real_root || !real_dir || !FileDataProviderBase::isUnder(real_dir, real_root)) {
                 return;
             }
+            if (!absolute_path(link)) {
+                # a relative target names no host directory unless it leads above the root directory
+                string current = real_dir;
+                foreach string comp in (link.split(DirSep)) {
+                    if (comp == "..") {
+                        if (current == real_root) {
+                            return;
+                        }
+                        current = dirname(current);
+                    } else if (comp.val() && comp != ".") {
+                        *string real = FileDataProviderBase::getRealPath(current == DirSep ? DirSep + comp
+                            : current + DirSep + comp);
+                        if (!real || !FileDataProviderBase::isUnder(real, real_root)) {
+                            return;
+                        }
+                        current = real;
+                    }
+                }
+                return link;
+            }
+            # the link followed by the system: its path is under the root directory, so that only files that may
+            # be reached are looked up
+            string current = realpath(real_dir == DirSep ? DirSep + name : real_dir + DirSep + name);
+            if (!FileDataProviderBase::isUnder(current, real_root)) {
+                return;
+            }
+            # the target relative to the link's directory, from their real paths
             list<string> dir_names = FileDataProviderBase::getPathNames(getRealRootRelativePath(real_dir,
                 real_root));
-            if (absolute_path(link)) {
-                string path = normalize_dir(link);
-                string target;
-                if (FileDataProviderBase::isUnder(path, root)) {
-                    target = getRootRelativePath(path);
-                } else {
-                    *string real = FileDataProviderBase::getRealPath(path);
-                    if (!real || !FileDataProviderBase::isUnder(real, real_root)) {
-                        return;
-                    }
-                    target = getRealRootRelativePath(real, real_root);
-                }
-                # the target relative to the link's directory
-                list<string> target_names = FileDataProviderBase::getPathNames(target);
-                int i = 0;
-                while (i < dir_names.size() && i < target_names.size() && dir_names[i] == target_names[i]) {
-                    ++i;
-                }
-                list<string> rel = (map "..", xrange(dir_names.size() - i)) + target_names[i..];
-                return rel ? rel.join(DirSep) : ".";
+            list<string> target_names = FileDataProviderBase::getPathNames(getRealRootRelativePath(current,
+                real_root));
+            int i = 0;
+            while (i < dir_names.size() && i < target_names.size() && dir_names[i] == target_names[i]) {
+                ++i;
             }
-            # a relative target names no host directory unless it leads above the root directory: it is followed
-            # on disk component by component, as a symbolic link in it can lead elsewhere than its name
-            string current = real_dir;
-            foreach string name in (link.split(DirSep)) {
-                if (name == "..") {
-                    if (current == real_root) {
-                        return;
-                    }
-                    current = dirname(current);
-                } else if (name.val() && name != ".") {
-                    *string real = FileDataProviderBase::getRealPath(current == DirSep ? DirSep + name
-                        : current + DirSep + name);
-                    if (!real || !FileDataProviderBase::isUnder(real, real_root)) {
-                        return;
-                    }
-                    current = real;
-                }
-            }
-            return link;
+            list<string> rel = (map "..", xrange(dir_names.size() - i)) + target_names[i..];
+            return rel ? rel.join(DirSep) : ".";
         } catch (hash<ExceptionInfo> ex) {
             # a target that cannot be resolved is not given
             return;
@@ -496,6 +497,11 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     }
 
     #! Returns the text with the paths under the root directory relative to it, and the root directory as \c "."
+    /** The text is rewritten by its bytes, with the root directory's paths in the text's encoding, so that text
+        that is not valid in its encoding is rewritten as well and the rewriting raises no error of its own; only the
+        ASCII characters of names count as part of a name after the root directory's name, so that it is replaced
+        in any other case (qore#7954)
+    */
     private:internal string hideRoot(string text, string real_root) {
         # the longer path first, so that a root directory whose name is a prefix of the other one is replaced whole
         list<string> dirs = map $1, (root, real_root), $1.val() && $1 != DirSep;
@@ -506,24 +512,36 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                 dirs = (dirs[1], dirs[0]);
             }
         }
+        if (!dirs) {
+            return text;
+        }
+        # every byte is a character in ISO-8859-1: the bytes are compared and replaced, and no byte is invalid
+        string enc = text.encoding();
+        string bytes = binary_to_string(binary(text), "ISO-8859-1");
         foreach string dir in (dirs) {
+            # the bytes of the path in the text's encoding; a path that it cannot hold is not in the text
+            try {
+                dir = binary_to_string(binary(convert_encoding(dir, enc)), "ISO-8859-1");
+            } catch (hash<ExceptionInfo> ex) {
+                continue;
+            }
             if (dir[dir.length() - 1] == DirSep) {
                 dir = dir.substr(0, -1);
             }
-            text = replace(text, dir + DirSep, "");
+            bytes = replace(bytes, dir + DirSep, "");
             # the root directory itself, but not a directory whose name starts with its name
             int i = 0;
-            while ((i = text.find(dir, i)) != -1) {
+            while ((i = bytes.find(dir, i)) != -1) {
                 int end = i + dir.length();
-                if (end == text.length() || !(text[end] =~ /^[[:alnum:]._~+-]$/)) {
-                    splice text, i, dir.length(), ".";
+                if (end == bytes.length() || !(bytes[end] =~ /^[a-zA-Z0-9._~+-]$/)) {
+                    splice bytes, i, dir.length(), ".";
                     ++i;
                 } else {
                     i = end;
                 }
             }
         }
-        return text;
+        return binary_to_string(binary(bytes), enc);
     }
 
     #! Returns the real path of the root directory

@@ -87,7 +87,7 @@ public class FileListDataProvider inherits FileDataProviderBase {
         if (hidesRoot()) {
             for (int i = 0, int e = rv.size(); i < e; ++i) {
                 if (exists rv[i].link) {
-                    rv[i].link = getResponseLinkTarget(req.path, rv[i].link);
+                    rv[i].link = getResponseLinkTarget(req.path, rv[i].name, rv[i].link);
                 }
             }
         }
