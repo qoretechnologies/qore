@@ -708,6 +708,10 @@ public hash<string, string> sub get_data_provider_map() { ... }
 public hash<string, string> sub get_type_provider_map() { ... }
     @endcode
 
+    The modules that the variable names by their module name when this module is initialized are loaded as the
+    host's, also for code with restrictions; a module that it names by its path, or that it names only later, is
+    loaded by the calling code, with the calling code's restrictions (see @ref program_creator_restrictions).
+
     Data provider registration modules declared in the \c "QORE_DATA_PROVIDERS" environment variable must
     be separated by the platform-specific @ref Qore::PathSep "PathSep" character as in the following
     examples:

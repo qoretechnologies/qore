@@ -157,6 +157,10 @@ public bool sub get_mod_caller_scoped() {
     and it can lend a connection to restricted code (see @ref ConnectionProvider::AbstractConnection
     "AbstractConnection").
 
+    The modules that the variable names by their module name when this module is initialized are loaded as the
+    host's, also for code with restrictions; a module that it names by its path, or that it names only later, is
+    loaded by the calling code, with the calling code's restrictions (see @ref program_creator_restrictions).
+
     Connection provider modules declared in the \c "QORE_CONNECTION_PROVIDERS" environment variable must
     be separated by the platform-specific @ref Qore::PathSep "PathSep" character as in the following
     examples:
@@ -1040,20 +1044,44 @@ sub priv_throw_unknown_connection(string conn, *list<string> el) {
 /* A Program that module code creates while restricted code is on the call stack takes the restrictions of that code,
    and the connections that the provider module gives in it would be refused to the restricted code as connections
    that it creates itself: the Program is created, and the provider module loaded in it, in a trusted build, as the
-   host's Program.  The build does only that: the module is one that the host configured, which it checks, and the
-   connection is created after the build returns, by the caller's code, so that it is governed by the caller's
-   sandbox, its interrupts and its limits.  Without the capability (the module was loaded first by code that may not
-   use the UNCONTROLLED_API domain), the Program is created by the caller's code, and has its restrictions.
+   host's Program.  The build does only that: the module is a module name (no path) that QORE_CONNECTION_PROVIDERS
+   named when this module was initialized, which it checks, and the connection is created after the build returns,
+   by the caller's code, so that it is governed by the caller's sandbox (the walk of the sandbox of the calling
+   code, through the caller's Programs on the call stack), its interrupts and its limits; the functional-domain
+   checks of the provider's code have the options of the provider's Program, as for any Program of the host.
+   Without the capability (the module was loaded first by code that may not use the UNCONTROLLED_API domain), the
+   Program is created by the caller's code, and has its restrictions.
 */
 class PrivProviderProgramLoader {
     private:internal {
+        #! the module names that the process configured, as when the module was initialized
+        static list<string> modules = PrivProviderProgramLoader::initModules();
         #! the trusted build capability, or nothing if it could not be created
         static *code build = PrivProviderProgramLoader::initBuild();
     }
 
-    #! returns a new Program with the provider module loaded
+    #! returns a new Program with the connection provider module loaded
     static Program load(string mod) {
-        return build ? call_function(build, mod) : PrivProviderProgramLoader::loadIntern(mod);
+        # another entry (a path, for example) is loaded by the caller's code: the Program, and a module that
+        # is not library code, have the restrictions of the caller
+        return (build && inlist(mod, modules)) ? call_function(build, mod) : PrivProviderProgramLoader::loadIntern(mod);
+    }
+
+    #! returns the module names that the process configured when the module is initialized; the entries that
+    #! are not module names (paths, for example) are left out: the capability never loads them
+    private:internal static list<string> initModules() {
+        try {
+            *string v = ENV.QORE_CONNECTION_PROVIDERS;
+            return v ? (select v.split(PathSep), PrivProviderProgramLoader::isModuleName($1)) : ();
+        } catch (hash<ExceptionInfo> ex) {
+            # no modules: the capability loads none
+        }
+        return ();
+    }
+
+    #! returns True if the entry is a module name, which the module path resolves, and not a path
+    private:internal static bool isModuleName(string mod) {
+        return mod =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
     }
 
     #! creates the capability; the method is called by name, so that the module can be loaded by any Program
@@ -1066,11 +1094,12 @@ class PrivProviderProgramLoader {
         }
     }
 
-    #! the callback of the capability: only a provider module that the host configured is loaded
+    #! the callback of the capability: only a module that the process configured when the module was
+    #! initialized
     private:internal static Program buildIntern(string mod) {
-        if (!ENV.QORE_CONNECTION_PROVIDERS || !inlist(mod, ENV.QORE_CONNECTION_PROVIDERS.split(PathSep))) {
-            throw "CONNECTION-ERROR", sprintf("%y is not a connection provider module that the process configured",
-                mod);
+        if (!inlist(mod, modules)) {
+            throw "CONNECTION-ERROR", sprintf("%y is not a connection provider module that the process "
+                "configured", mod);
         }
         return PrivProviderProgramLoader::loadIntern(mod);
     }

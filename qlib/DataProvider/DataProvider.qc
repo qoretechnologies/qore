@@ -2779,23 +2779,49 @@ class DataProviderModuleLoader {
 #! Creates the Programs of the registration modules that the host configured with QORE_DATA_PROVIDERS (qore#7860)
 /** Not public: only the module's own code uses it.  A Program that module code creates while restricted code is on the
     call stack takes the restrictions of that code: the Program is created, and the registration module loaded in it,
-    in a trusted build, as the host's Program.  The build does only that: the module is one that the host configured,
-    which it checks, and the registration maps are read and the provider modules loaded after the build returns, by the
-    caller's code.  Without the capability (the module was loaded first by code that may not use the
-    \c UNCONTROLLED_API domain), the Program is created by the caller's code, and has its restrictions.
+    in a trusted build, as the host's Program.  The build does only that: the module is a module name (no path) that
+    \c QORE_DATA_PROVIDERS named when this module was initialized, which it checks, and the registration maps are read
+    and the provider modules loaded after the build returns, by the caller's code, governed by the caller's sandbox
+    (the walk of the sandbox of the calling code, through the caller's Programs on the call stack); the
+    functional-domain checks of the registration module's code have the options of its Program, as for any Program of
+    the host.  Without the capability (the module was loaded first by code that may not use the \c UNCONTROLLED_API
+    domain), the Program is created by the caller's code, and has its restrictions.
 */
 class DataProviderEnvironmentProgramLoader {
     private:internal {
+        #! the module names that the process configured, as when the module was initialized
+        static list<string> modules = DataProviderEnvironmentProgramLoader::initModules();
         #! the trusted build capability, or nothing if it could not be created
         static *code build = DataProviderEnvironmentProgramLoader::initBuild();
     }
 
-    #! Returns a new Program with the registration module loaded
+    #! returns a new Program with the data provider registration module loaded
     static Program load(string mod) {
-        return build ? call_function(build, mod) : DataProviderEnvironmentProgramLoader::loadIntern(mod);
+        # another entry (a path, for example) is loaded by the caller's code: the Program, and a module that
+        # is not library code, have the restrictions of the caller
+        return (build && inlist(mod, modules))
+            ? call_function(build, mod)
+            : DataProviderEnvironmentProgramLoader::loadIntern(mod);
     }
 
-    #! Creates the capability; the method is called by name, so that the module can be loaded by any Program
+    #! returns the module names that the process configured when the module is initialized; the entries that
+    #! are not module names (paths, for example) are left out: the capability never loads them
+    private:internal static list<string> initModules() {
+        try {
+            *string v = getenv("QORE_DATA_PROVIDERS");
+            return v ? (select v.split(PathSep), DataProviderEnvironmentProgramLoader::isModuleName($1)) : ();
+        } catch (hash<ExceptionInfo> ex) {
+            # no modules: the capability loads none
+        }
+        return ();
+    }
+
+    #! returns True if the entry is a module name, which the module path resolves, and not a path
+    private:internal static bool isModuleName(string mod) {
+        return mod =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+    }
+
+    #! creates the capability; the method is called by name, so that the module can be loaded by any Program
     private:internal static *code initBuild() {
         try {
             return call_static_method("SandboxManager", "createTrustedBuildCall",
@@ -2805,10 +2831,10 @@ class DataProviderEnvironmentProgramLoader {
         }
     }
 
-    #! The callback of the capability: only a registration module that the host configured is loaded
+    #! the callback of the capability: only a module that the process configured when the module was
+    #! initialized
     private:internal static Program buildIntern(string mod) {
-        *string prov = getenv("QORE_DATA_PROVIDERS");
-        if (!prov || !inlist(mod, prov.split(PathSep))) {
+        if (!inlist(mod, modules)) {
             throw "DATA-PROVIDER-ERROR", sprintf("%y is not a data provider registration module that the process "
                 "configured", mod);
         }
