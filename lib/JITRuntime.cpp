@@ -5206,6 +5206,134 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_self_member_for_call(const char* memb
     return toBits(val.release());
 }
 
+//! Finds the entry of a self-member site cache for the class of the object and the class context; true if found
+/** See QoreSelfMemberSiteCache: the entry is read under its sequence lock, and \a member_class_ctx and \a key_hash
+    are set from a consistent copy of it
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_rt_find_self_member_site_entry(QoreSelfMemberSiteCache* cache,
+        uint64_t class_serial, uint64_t ctx_serial, const qore_class_private*& member_class_ctx,
+        size_t& key_hash) {
+    for (QoreSelfMemberSiteCache::Entry& e : cache->entries) {
+        uint64_t seq = __atomic_load_n(&e.seq, __ATOMIC_ACQUIRE);
+        if (seq & 1) {
+            continue;
+        }
+        uint64_t entry_class = __atomic_load_n(&e.class_serial, __ATOMIC_RELAXED);
+        uint64_t entry_ctx = __atomic_load_n(&e.ctx_serial, __ATOMIC_RELAXED);
+        const void* entry_member_ctx = __atomic_load_n(&e.member_class_ctx, __ATOMIC_RELAXED);
+        uint64_t entry_hash = __atomic_load_n(&e.key_hash, __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&e.seq, __ATOMIC_RELAXED) != seq) {
+            continue;
+        }
+        if (entry_class == class_serial && entry_ctx == ctx_serial) {
+            member_class_ctx = static_cast<const qore_class_private*>(entry_member_ctx);
+            key_hash = static_cast<size_t>(entry_hash);
+            return true;
+        }
+    }
+    return false;
+}
+
+//! Writes an entry of a self-member site cache: an empty one, or else the next one in turn; a thread that finds the
+//! entry being written by another leaves it to that one
+static QORE_INTERN_NOINLINE void qore_rt_fill_self_member_site_entry(QoreSelfMemberSiteCache* cache,
+        uint64_t class_serial, uint64_t ctx_serial, const qore_class_private* member_class_ctx, size_t key_hash) {
+    QoreSelfMemberSiteCache::Entry* target = nullptr;
+    for (QoreSelfMemberSiteCache::Entry& e : cache->entries) {
+        if (!__atomic_load_n(&e.class_serial, __ATOMIC_RELAXED)) {
+            target = &e;
+            break;
+        }
+    }
+    if (!target) {
+        uint64_t next = __atomic_fetch_add(&cache->next, 1, __ATOMIC_RELAXED);
+        target = &cache->entries[next % QoreSelfMemberSiteCache::Entries];
+    }
+    uint64_t seq = __atomic_load_n(&target->seq, __ATOMIC_RELAXED);
+    if ((seq & 1) || !__atomic_compare_exchange_n(&target->seq, &seq, seq + 1, false, __ATOMIC_ACQUIRE,
+            __ATOMIC_RELAXED)) {
+        return;
+    }
+    // a reader that sees a field written below also sees the odd sequence number
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n(&target->class_serial, class_serial, __ATOMIC_RELAXED);
+    __atomic_store_n(&target->ctx_serial, ctx_serial, __ATOMIC_RELAXED);
+    __atomic_store_n(&target->member_class_ctx, static_cast<const void*>(member_class_ctx), __ATOMIC_RELAXED);
+    __atomic_store_n(&target->key_hash, static_cast<uint64_t>(key_hash), __ATOMIC_RELAXED);
+    __atomic_store_n(&target->seq, seq + 2, __ATOMIC_RELEASE);
+}
+
+//! Reads the member of self as qore_object_private::getReferencedMemberForSelf() does, with the class-side
+//! resolution of the member cached in the site's cache (qore#7856)
+/** An entry is made only for a member that the object's class declares, with the member maps of the object's class
+    and of the class context frozen: the member gate of getReferencedMemberForSelf() reads only an undeclared member,
+    a frozen map loses no member, and the class context of a declared member's data depends only on the two classes
+    (as for the object member descriptor of an AOT getter call, qore_rt_get_aot_object_member_descriptor()).  The
+    object's data is then read as getReferencedMemberNoMethodIntern() reads it: the accessor member test, the read
+    lock, the deleted object check and the lookup of the key with its hash.
+*/
+static QORE_INTERN_ALWAYS_INLINE QoreValue qore_rt_get_self_member_cached(QoreObject* obj, const char* member_name,
+        QoreSelfMemberSiteCache* cache, ExceptionSink* xsink) {
+    qore_object_private* object_priv = qore_object_private::get(*obj);
+    const qore_class_private* cls = qore_class_private::get(*obj->getClass());
+    const qore_class_private* class_ctx = runtime_get_class();
+    uint64_t class_serial = cls->getInstanceSerial();
+    uint64_t ctx_serial = class_ctx ? class_ctx->getInstanceSerial() : 0;
+    const qore_class_private* member_class_ctx;
+    size_t key_hash;
+    if (!qore_rt_find_self_member_site_entry(cache, class_serial, ctx_serial, member_class_ctx, key_hash)) {
+        if (!cls->members.isFrozen() || (class_ctx && !class_ctx->members.isFrozen())
+                || !cls->members.find(member_name)) {
+            return object_priv->getReferencedMemberForSelf(member_name, xsink);
+        }
+        member_class_ctx = cls->runtimeGetMemberContext(member_name, class_ctx);
+        // the key map of a hash is always a hash table that uses the hash given with a key (qore#7194)
+        key_hash = qore_hash_str()(member_name);
+        qore_rt_fill_self_member_site_entry(cache, class_serial, ctx_serial, member_class_ctx, key_hash);
+    }
+    // a member of self: the sandboxed read rule allows it (qore#7033), as in getReferencedMemberForSelf()
+    return object_priv->getReferencedMemberNoMethodResolvedPrehashed(member_name, key_hash, member_class_ctx, xsink);
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_load_self_member_cached(const char* member_name,
+        QoreSelfMemberSiteCache* cache, ExceptionSink* xsink) {
+    assert(cache);
+    QoreObject* obj = runtime_get_stack_object();
+    assert(obj);
+    if (qore_rt_check_closure_self_valid(obj, xsink)) {
+        return toBits(QoreValue());
+    }
+    // issue 3523: evaluate in case the value is a reference
+    ValueHolder val(qore_rt_get_self_member_cached(obj, member_name, cache, xsink), xsink);
+    if (*xsink) {
+        return toBits(QoreValue());
+    }
+    return toBits(val->needsEval() ? val->eval(xsink) : val.release());
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_load_self_member_for_call_cached(const char* member_name,
+        QoreSelfMemberSiteCache* cache, ExceptionSink* xsink) {
+    assert(cache);
+    QoreObject* obj = runtime_get_stack_object();
+    assert(obj);
+    if (qore_rt_check_closure_self_valid(obj, xsink)) {
+        return toBits(QoreValue());
+    }
+    ValueHolder val(qore_rt_get_self_member_cached(obj, member_name, cache, xsink), xsink);
+    if (*xsink) {
+        return toBits(QoreValue());
+    }
+    // as in qore_rt_load_self_member_for_call()
+    if (qore_weak_reference_target_destroyed(*val)) {
+        return toBits(QoreValue());
+    }
+    if (qore_value_is_object_weak_reference(*val)) {
+        return toBits(val->eval(xsink));
+    }
+    return toBits(val.release());
+}
+
 // --- Static class variable access helper ---
 
 static uint64_t qore_rt_load_static_var_impl(QoreVarInfo* vi, const char* var_name, ExceptionSink* xsink,

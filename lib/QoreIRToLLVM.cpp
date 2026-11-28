@@ -11568,9 +11568,26 @@ llvm::Value* QoreIRToLLVM::emitAOTSelfGetter(const BatchCalleeInfo& info,
         return builder->CreateCall(helper, {aot_ctx_arg, member_name, getter_type_path, xsink_arg});
     }
     // the return type accepts no value
-    auto helper = module.getOrInsertFunction("qore_rt_load_self_member",
-        llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
-    return builder->CreateCall(helper, {member_name, xsink_arg});
+    return emitLoadSelfMember(member_name, false, module);
+}
+
+llvm::Value* QoreIRToLLVM::emitLoadSelfMember(llvm::Value* member_name, bool for_call, llvm::Module& module) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_SELF_MEMBER_SITE_CACHE")) {
+        auto helper = module.getOrInsertFunction(for_call
+                ? "qore_rt_load_self_member_for_call" : "qore_rt_load_self_member",
+            llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
+        return builder->CreateCall(helper, {member_name, xsink_arg});
+    }
+    // the cache of the site, in the writable data of the module: a zero-initialized QoreSelfMemberSiteCache
+    // (qore#7856); the same in JIT and AOT code, so the AOT context has no slot for it
+    llvm::ArrayType* cache_type = llvm::ArrayType::get(i64_type, QORE_SELF_MEMBER_SITE_CACHE_WORDS);
+    auto* cache = new llvm::GlobalVariable(module, cache_type, false, llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantAggregateZero::get(cache_type), "self_member_site_cache");
+    cache->setAlignment(llvm::Align(alignof(QoreSelfMemberSiteCache)));
+    auto helper = module.getOrInsertFunction(for_call
+            ? "qore_rt_load_self_member_for_call_cached" : "qore_rt_load_self_member_cached",
+        llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type}, false));
+    return builder->CreateCall(helper, {member_name, cache, xsink_arg});
 }
 
 llvm::Value* QoreIRToLLVM::emitAOTObjectGetter(const BatchCalleeInfo& info,
@@ -27022,12 +27039,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 llvm::Constant* name_const = builder->CreateGlobalString(self_ref->str,
                         "self_member_name");
                 // Use _for_call variant for dot-eval-only bases (see LoadSelfMember case)
-                const char* helper_name = dot_eval_only_bases.count(inst->result.id)
-                        ? "qore_rt_load_self_member_for_call"
-                        : "qore_rt_load_self_member";
-                auto helper = module.getOrInsertFunction(helper_name,
-                        llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
-                result = builder->CreateCall(helper, {name_const, xsink_arg});
+                result = emitLoadSelfMember(name_const, dot_eval_only_bases.count(inst->result.id), module);
                 // LoadSelfMember doesn't modify locals — no reload needed
 
             } else if (inv->invoke_opcode == QoreIROpcode::NewObject) {
@@ -37239,12 +37251,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // them; a weak reference to an object is read as its object, a temporary of the statement
             // that keeps it until the statement ends, as in the AST interpreter (qore#6594).
             // All DotEval helpers handle NT_WEAKREF correctly.
-            const char* helper_name = dot_eval_only_bases.count(inst->result.id)
-                    ? "qore_rt_load_self_member_for_call"
-                    : "qore_rt_load_self_member";
-            auto helper = module.getOrInsertFunction(helper_name,
-                    llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {name_const, xsink_arg});
+            llvm::Value* result = emitLoadSelfMember(name_const, dot_eval_only_bases.count(inst->result.id),
+                    module);
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);

@@ -1286,6 +1286,54 @@ int64_t qore_rt_load_self_getter_bool_typed_aot(QoreAOTContext* ctx, const char*
 //! Load a member for use as a method-call base; preserves raw weak-reference results.
 uint64_t qore_rt_load_self_member_for_call(const char* member_name, ExceptionSink* xsink);
 
+//! The cache of one LoadSelfMember site of JIT or AOT code: the class-side resolution of the member (qore#7856)
+/** The layout is that of the zero-initialized LLVM global that QoreIRToLLVM::getSelfMemberSiteCache() emits for the
+    site: <tt>[QORE_SELF_MEMBER_SITE_CACHE_WORDS x i64]</tt>, in the image's writable data, so it needs no slot in the
+    AOT context and no change of the AOT image format.  Each entry is published with a sequence lock: \c seq is odd
+    while a thread writes the entry, and a reader that sees it change ignores the entry.  An entry is identified by
+    the instance serial of the object's class and of the class context (qore_class_private::getInstanceSerial()),
+    which no other class ever has, so an entry never matches a class created later at the address of a destroyed
+    one, nor the class of another Program that uses the same image; an empty entry has class serial 0, which no
+    class has.  See qore_rt_load_self_member_cached().
+*/
+struct QoreSelfMemberSiteCache {
+    static constexpr unsigned Entries = 4;
+    struct Entry {
+        //! the sequence lock of the entry: odd while it is written
+        uint64_t seq;
+        //! the instance serial of the object's class; 0 for an empty entry
+        uint64_t class_serial;
+        //! the instance serial of the class context; 0 for none
+        uint64_t ctx_serial;
+        //! the class context of the member's data (qore_class_private::runtimeGetMemberContext()), or nullptr
+        const void* member_class_ctx;
+        //! the hash of the member name in the key map of the object's data
+        uint64_t key_hash;
+    };
+    Entry entries[Entries];
+    //! the entry that a fill replaces when all are taken
+    uint64_t next;
+};
+
+//! the size of a QoreSelfMemberSiteCache in 64-bit words
+constexpr unsigned QORE_SELF_MEMBER_SITE_CACHE_WORDS = sizeof(QoreSelfMemberSiteCache) / sizeof(uint64_t);
+static_assert(sizeof(QoreSelfMemberSiteCache) % sizeof(uint64_t) == 0, "the site cache is a whole number of words");
+static_assert(alignof(QoreSelfMemberSiteCache) == alignof(uint64_t), "the site cache is aligned as an i64 array");
+
+//! As qore_rt_load_self_member(), with the class-side resolution of the member cached in the site's cache
+/** The value read and the exceptions raised are those of qore_rt_load_self_member(): a hit skips the member gate test
+    (an entry is only made for a member that the object's class declares, which the gate never reads), the
+    resolution of the member's class context and the hashing of its name; the access of the object's data (the
+    accessor member test, the read lock, the deleted object check and the lookup) is made as before.  A miss, or a
+    member that cannot be cached, takes the path of qore_rt_load_self_member().
+*/
+uint64_t qore_rt_load_self_member_cached(const char* member_name, QoreSelfMemberSiteCache* cache,
+        ExceptionSink* xsink);
+
+//! As qore_rt_load_self_member_for_call(), with the site cache of qore_rt_load_self_member_cached()
+uint64_t qore_rt_load_self_member_for_call_cached(const char* member_name, QoreSelfMemberSiteCache* cache,
+        ExceptionSink* xsink);
+
 //! Load a static class variable by class path and variable name; returns NaN-boxed QoreValue
 uint64_t qore_rt_load_static_var(QoreVarInfo* vi, const char* var_name, ExceptionSink* xsink);
 uint64_t qore_rt_load_static_var_for_call(QoreVarInfo* vi, const char* var_name, ExceptionSink* xsink);
