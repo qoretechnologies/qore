@@ -10643,7 +10643,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     new QoreHashNode(hashdeclTimerEventInfo, xsink), xsink);
                 if (!*xsink) {
                     timer_hash->setKeyValue("id", te.id, xsink);
-                    if (te.udata.hasNode()) {
+                    // any user data, also a value without a node (an integer, a float, a boolean); only a timer
+                    // added without data has no udata key
+                    if (!te.udata.isNothing()) {
                         timer_hash->setKeyValue("udata", te.udata.refSelf(), xsink);
                     }
                     args = new QoreListNode(autoTypeInfo);
