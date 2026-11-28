@@ -23,6 +23,17 @@
 */
 
 public namespace GraphQLHandler {
+#! the executor of a handler found to run no restricted code and the restriction epoch at which it was (qore#7303,
+#! qore#7856)
+/** Not public: only the handlers of the module keep it, in a \c private:internal member; the epoch is never 0
+*/
+hashdecl GraphQLExecutorTrustInfo {
+    #! the executor found trusted
+    GraphQLExecutor executor;
+    #! the restriction epoch of the answer
+    int epoch;
+}
+
 #! HTTP request handler that exposes a GraphQL schema and resolvers over the @ref httpserverintro "HttpServer"
 /** This handler implements the GraphQL-over-HTTP conventions:
     - \c POST requests with a JSON body of the form
@@ -64,8 +75,9 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
 
     private:internal {
         #! the executor found to run no restricted code and the restriction epoch at which it was (qore#7303); one
-        #! hash, so that they are always read together
-        *hash<auto> executor_trust;
+        #! hash, so that they are always read together; a hashdecl, so that compiled code reads its epoch as an int
+        #! (qore#7856)
+        *hash<GraphQLExecutorTrustInfo> executor_trust;
     }
 
     public {
@@ -125,10 +137,14 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         @param cx the request context
 
         @return the context value of the resolvers
+
+        The handler checks the executor itself for every operation and every subscription event; \c private:internal,
+        so that compiled code calls it through its fast entry (qore#7856)
     */
-    private hash<auto> getExecutionContext(hash<auto> cx) {
-        # the decision kept while the restriction epoch does not change, for the same executor (qore#7303)
-        *hash<auto> trust = executor_trust;
+    private:internal hash<auto> getExecutionContext(hash<auto> cx) {
+        # the decision kept while the restriction epoch does not change, for the same executor (qore#7303); the
+        # epoch of the hashdecl is an int, never 0, which restricted callers get
+        *hash<GraphQLExecutorTrustInfo> trust = executor_trust;
         if (trust && trust.executor === executor && trust.epoch == SandboxManager::getRestrictionEpoch()) {
             return cx;
         }
@@ -153,7 +169,7 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
             restricted = True;
         }
         executor_trust = (!restricted && object_epoch && object_epoch == code_epoch)
-            ? {"executor": ex, "epoch": object_epoch}
+            ? <GraphQLExecutorTrustInfo>{"executor": ex, "epoch": object_epoch}
             : NOTHING;
         return restricted;
     }
