@@ -1866,6 +1866,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         /** @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
             logger of an object that its sandbox did not create (see
             @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+            @throw PERMISSION-DENIED code that a sandbox restricts tried to change the logger of a client whose
+            connection manager it does not own; the client's logger is not changed
         */
         setLogger(*LoggerInterface logger) {
             # checked before the logger is passed on to the connection manager (issue 6842)
