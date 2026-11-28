@@ -10463,18 +10463,79 @@ public:
     //! The number of signals that the handler of runSilentTargetInterrupted() received
     static inline std::atomic<int> silent_target_signals{0};
 
+    //! The number of the next calls of poll() by silentTargetPoll() that fail with EINTR without being made (qore#7959)
+    static inline std::atomic<int> silent_target_poll_eintr{0};
+
+    //! The number of the next connect() calls of silentTargetConnect() that are reported as interrupted (qore#7959)
+    /** The connect() is made, and its handshake, which goes on in the background when a signal interrupts the call,
+        is done when it returns (on the loopback interface): an interruption of the call is the same for the helper
+    */
+    static inline std::atomic<int> silent_target_connect_eintr{0};
+
+    //! Takes one of the interruptions that @p count holds; returns true if there was one
+    static bool silentTargetTakeEintr(std::atomic<int>& count) {
+        int n = count.load(std::memory_order_relaxed);
+        while (n > 0) {
+            if (count.compare_exchange_weak(n, n - 1, std::memory_order_relaxed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static void silentTargetSignalHandler(int) {
         silent_target_signals.fetch_add(1, std::memory_order_relaxed);
     }
 
-    //! The silent targets are made correctly when signals interrupt the calls of their helpers (qore#7732)
+    //! The silent targets are made correctly when signals interrupt the calls of their helpers (qore#7732, qore#7959)
     /** The tests run with signal handling on, so every interruptible call of a helper must be correct under EINTR: a
         poll() is restarted with the time that is left, and the connect() of a connection that a signal interrupted goes
-        on in the background (it is not repeated): the socket is polled for writability and its SO_ERROR is read.  A
-        second thread sends a signal to the test thread without pause, whose handler is installed without SA_RESTART,
-        until the helpers have restarted a number of interrupted calls; every target made must still be silent.
+        on in the background (it is not repeated): the socket is polled for writability and its SO_ERROR is read.
+
+        The helpers are first made to see a given number of interrupted poll() and connect() calls, which they must
+        each restart exactly once, whatever the load of the machine (a signal interrupts a call only if it comes while
+        the call blocks, which a loaded machine makes rare: qore#7959).  Then a second thread sends a signal to the
+        test thread without pause, whose handler is installed without SA_RESTART, while a fixed number of targets is
+        made; every target made must still be silent.
     */
     static void runSilentTargetInterrupted(UnitTestCounters& c) {
+        // the interrupted calls of the helpers, independent of the scheduling of the machine
+        {
+            const std::string when = " (interrupted calls)";
+            constexpr int polls = 6;
+            constexpr int connects = 4;
+            const int before = silent_target_restarts.load();
+            silent_target_poll_eintr.store(polls);
+            silent_target_connect_eintr.store(connects);
+            int made = 0;
+            bool all_made = true;
+            // each target pair makes several calls of each helper; the bound only guards against a helper that
+            // stopped calling them
+            for (int i = 0; i < 64 && (silent_target_poll_eintr.load() || silent_target_connect_eintr.load()); ++i) {
+                std::vector<int> fds;
+                struct sockaddr_in sa = {};
+                bool ok = makeTargetPair(c, fds, sa, true, when);
+                for (int fd : fds) {
+                    ::close(fd);
+                }
+                if (!ok) {
+                    all_made = false;
+                    break;
+                }
+                ++made;
+            }
+            int polls_left = silent_target_poll_eintr.exchange(0);
+            int connects_left = silent_target_connect_eintr.exchange(0);
+            UT_ASSERT(c, all_made, ("every silent target is made while calls of its helpers are interrupted" + when
+                + " (" + std::to_string(made) + " made)").c_str());
+            UT_ASSERT(c, !polls_left && !connects_left, ("the helpers made the calls that were interrupted" + when
+                + " (" + std::to_string(polls_left) + " polls and " + std::to_string(connects_left)
+                + " connects left)").c_str());
+            UT_ASSERT(c, silent_target_restarts.load() - before == polls + connects, ("every interrupted call of the "
+                "helpers was restarted once" + when + " (" + std::to_string(silent_target_restarts.load() - before)
+                + " restarts of " + std::to_string(polls + connects) + ")").c_str());
+        }
+
         const std::string when = " (interrupted by signals)";
         struct sigaction act = {};
         act.sa_handler = silentTargetSignalHandler;
@@ -10491,9 +10552,10 @@ public:
         sigemptyset(&set);
         sigaddset(&set, SIGUSR2);
         pthread_sigmask(SIG_UNBLOCK, &set, &old_set);
-        const int before = silent_target_restarts.load();
         const int signals_before = silent_target_signals.load();
         pthread_t target = pthread_self();
+        // a signal that a thread sends to itself while it is unblocked is delivered before pthread_kill() returns
+        pthread_kill(target, SIGUSR2);
         std::atomic<bool> stop{false};
         std::thread storm([&stop, target]() {
             while (!stop.load(std::memory_order_relaxed)) {
@@ -10503,8 +10565,9 @@ public:
         });
         int made = 0;
         bool all_made = true;
-        auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-        while (silent_target_restarts.load() - before < 10 && std::chrono::steady_clock::now() < limit) {
+        // a fixed number of targets: how many calls the signals interrupt depends on the scheduling of the machine,
+        // and is not checked (the restarts are checked above)
+        for (int i = 0; i < 10; ++i) {
             std::vector<int> fds;
             struct sockaddr_in sa = {};
             bool ok = makeTargetPair(c, fds, sa, true, when);
@@ -10525,9 +10588,6 @@ public:
             + " (" + std::to_string(made) + " made)").c_str());
         UT_ASSERT(c, silent_target_signals.load() > signals_before, ("the signals were delivered to the test thread"
             + when).c_str());
-        UT_ASSERT(c, silent_target_restarts.load() - before >= 10, ("signals interrupted calls of the helpers, which "
-            "restarted them" + when + " (" + std::to_string(silent_target_restarts.load() - before) + " restarts)")
-            .c_str());
     }
 
     //! Waits for an event of a descriptor; a signal that interrupts the wait does not end it or lengthen it (qore#7732)
@@ -10541,7 +10601,14 @@ public:
         struct pollfd pfd = {fd, events, 0};
         int left_ms = limit_ms;
         while (true) {
-            int rc = ::poll(&pfd, 1, left_ms);
+            int rc;
+            if (silentTargetTakeEintr(silent_target_poll_eintr)) {
+                // an interruption before the event came (qore#7959)
+                rc = -1;
+                errno = EINTR;
+            } else {
+                rc = ::poll(&pfd, 1, left_ms);
+            }
             if (rc >= 0 || errno != EINTR) {
                 return rc;
             }
@@ -10563,7 +10630,11 @@ public:
     */
     static int silentTargetConnect(int fd, const struct sockaddr* sa, socklen_t salen) {
         if (!::connect(fd, sa, salen)) {
-            return 0;
+            if (!silentTargetTakeEintr(silent_target_connect_eintr)) {
+                return 0;
+            }
+            // reported as interrupted: the handshake is done, as it would be in the background (qore#7959)
+            errno = EINTR;
         }
         if (errno != EINTR) {
             return -1;
