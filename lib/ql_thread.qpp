@@ -218,8 +218,8 @@ static QoreHashNode* remove_thread_data_intern(const QoreListNode* args, Excepti
     call expression in the calling code, such as <tt>g(2)</tt> in <tt>r = f(1) + g(2);</tt>, with its lines and
     columns, in every @ref exec_mode_overview "execution mode"; the location of the innermost frame is where the
     current code is.  A frame of code that is called without a call expression, such as a destructor or a
-    \c memberGate() method, is located where the code that runs it is: at its statement in the AST interpreter, and
-    at a location of its line in the other execution modes
+    \c memberGate() method, is located at the statement that runs it, with the same lines in every execution mode;
+    its columns can differ between the modes (see @ref exception_location), and AOT-compiled code gives none
     (<a href="https://github.com/qoretechnologies/qore/issues/5746">issue 5746</a>).
 
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" is given the \c file and \c source of
