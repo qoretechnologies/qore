@@ -224,7 +224,7 @@ ALLOWED = {
 
 #: the number of entries of each list, which only shrinks: when a test is converted, remove its entry and lower the
 #: number
-SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 87}
+SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 72}
 
 #: the tests that still run qcc executables with 2>&1, which are to be converted: test -> the number of its flagged
 #: calls; the lists only shrink (test_pending_counts fails when the number of a test's calls changes: when one is
@@ -306,21 +306,6 @@ PENDING = {
     "examples/test/ir/SwitchStringEncoding.qtest": 1,
     "examples/test/ir/ThrowingTempCleanup.qtest": 1,
     "examples/test/ir/qcc-test-libqore.qtest": 1,
-    "examples/test/qore/classes/Program/reparse-toplevel-run.qtest": 1,
-    "examples/test/qore/classes/abstract-mixed-variants/abstract-mixed-variants.qtest": 1,
-    "examples/test/qore/classes/abstract-second-parent/abstract-second-parent.qtest": 1,
-    "examples/test/qore/classes/call-reference-deleted-object/call-reference-deleted-object.qtest": 1,
-    "examples/test/qore/classes/call-reference-hash-value-deleted/call-reference-hash-value-deleted.qtest": 1,
-    "examples/test/qore/classes/call-target-before-args/call-target-before-args.qtest": 1,
-    "examples/test/qore/classes/child-program-private-internal-member/child-program-private-internal-member.qtest": 1,
-    "examples/test/qore/classes/class-identity-private-access/class-identity-private-access.qtest": 1,
-    "examples/test/qore/classes/declaring-class-internal-member/declaring-class-internal-member.qtest": 1,
-    "examples/test/qore/classes/deep-inheritance-chain/deep-inheritance-chain.qtest": 1,
-    "examples/test/qore/classes/deleted-by-args-call-targets/deleted-by-args-call-targets.qtest": 1,
-    "examples/test/qore/classes/deleted-by-args-variant-class/deleted-by-args-variant-class.qtest": 1,
-    "examples/test/qore/classes/deleted-object-by-name/deleted-object-by-name.qtest": 1,
-    "examples/test/qore/classes/imported-private-internal-paths/imported-private-internal-paths.qtest": 1,
-    "examples/test/qore/classes/internal-member-base-typed/internal-member-base-typed.qtest": 1,
     "examples/test/qore/classes/member-import-order/member-import-order.qtest": 1,
     "examples/test/qore/classes/method-lookup-before-args/method-lookup-before-args.qtest": 1,
     "examples/test/qore/classes/named-call-member-code/named-call-member-code.qtest": 1,
