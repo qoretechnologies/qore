@@ -1367,6 +1367,8 @@ public:
     */
     DLLLOCAL void registerConnectStreamFrameState(int64_t stream_id, Queue* msg_queue);
 
+    DLLLOCAL void setStreamWebSocketMessageLimit(int64_t stream_id, size_t size);
+
     //! Deregister the WebSocket frame state for a CONNECT stream
     DLLLOCAL void deregisterConnectStreamFrameState(int64_t stream_id);
 

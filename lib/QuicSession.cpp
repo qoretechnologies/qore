@@ -4751,6 +4751,14 @@ void QuicSession::registerConnectStreamFrameState(int64_t stream_id, Queue* msg_
     xsink.clear();
 }
 
+void QuicSession::setStreamWebSocketMessageLimit(int64_t stream_id, size_t size) {
+    std::lock_guard<std::mutex> lock(connect_data_mutex_);
+    auto it = connect_stream_frame_states_.find(stream_id);
+    if (it != connect_stream_frame_states_.end()) {
+        it->second->setMaxMessageSize(size);
+    }
+}
+
 void QuicSession::deregisterConnectStreamFrameState(int64_t stream_id) {
     std::lock_guard<std::mutex> lg(connect_data_mutex_);
     connect_stream_frame_states_.erase(stream_id);

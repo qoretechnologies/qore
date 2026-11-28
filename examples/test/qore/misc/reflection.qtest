@@ -1416,7 +1416,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http2ClientPollOperationBase", "registerStreamQueue",
             ("stream_id", "queue", "notifier"));
         assertNamedClassMethodVariantCount("Http2ClientPollOperationBase", "installFrameState",
-            ("stream_id", "message_queue", "initial_body"));
+            ("stream_id", "message_queue", "initial_body", "max_message_size"));
         assertNamedClassMethodVariantCount("Http2ClientPollOperationBase", "installSseState",
             ("stream_id", "queue", "notifier", "initial_body"));
         assertNamedConstructorVariantCount("Http3ClientPollOperationBase",
@@ -1444,7 +1444,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "registerStreamNotify",
             ("stream_id",));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "installFrameState",
-            ("stream_id", "message_queue", "initial_body"));
+            ("stream_id", "message_queue", "initial_body", "max_message_size"));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "installSseState",
             ("stream_id", "queue", "notifier", "initial_body"));
         assertNamedConstructorVariantCount("Http3ServerPollOperation",
@@ -1466,7 +1466,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http3ServerPollOperation", "registerStreamListener",
             ("session_id", "stream_id", "listener"));
         assertNamedClassMethodVariantCount("Http3ServerPollOperation", "onStreamData", ("stream_key",));
-        assertNamedConstructorVariantCount("WebSocketClientPollOperationBase", ("socket",));
+        assertNamedConstructorVariantCount("WebSocketClientPollOperationBase", ("socket", "max_message_size"));
         assertNamedClassMethodVariantCount("WebSocketClientPollOperationBase", "sendText", ("text",));
         assertNamedClassMethodVariantCount("WebSocketClientPollOperationBase", "sendBinary", ("data",));
         assertNamedClassMethodVariantCount("WebSocketClientPollOperationBase", "sendPing", ("payload",));

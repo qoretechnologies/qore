@@ -7871,6 +7871,12 @@ void QoreSocketObject::cleanupQuicStream(int64_t session_id, int64_t stream_id,
         "cleanupQuicStream", xsink);
 }
 
+void qore_socket_object_private::setQuicWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size) {
+    if (auto session = qore_socket_object_get_quic_session(so, session_id)) {
+        session->setStreamWebSocketMessageLimit(stream_id, size);
+    }
+}
+
 bool qore_socket_object_private::isQuicSessionClosedOrGone(int64_t session_id) const {
     // a stream's session is in the map from before the stream exists until it is reaped after its close
     std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);

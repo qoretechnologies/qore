@@ -2775,6 +2775,8 @@
       - last-resort errors on @ref Qore::stderr "stderr" are left out for code without terminal I/O
         (@ref sandbox_terminal_io; <a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
+      - the \c max_message_size constructor option bounds incoming messages, including decompressed messages,
+        on HTTP/1.1, HTTP/2 and HTTP/3 (@ref wsc_v2_5)
       - see @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
@@ -2783,6 +2785,8 @@
       - permessage-deflate compression
         (<a href="https://github.com/qoretechnologies/qore/issues/5065">issue 5065</a>) and AsyncAPI 3.0
         message validation
+      - the handler applies its configured \c max_message_size to incoming messages on HTTP/2 and HTTP/3
+        as well as HTTP/1.1 (@ref websockethandler_v2_8)
       - see @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
