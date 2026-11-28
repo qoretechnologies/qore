@@ -709,6 +709,9 @@ fi
 #   refused wrongly:
 #   - a configure that is not followed by a build hides a change of a CMake file (CMakeCache.txt is written), and a
 #     source of lib/ that a CMake file adds is in no depfile until a build compiles it (see read_libqore_sources());
+#   - a CMake file that CMake did not read when it configured the build is not compared (cmake_read_file()): a script
+#     that the build runs (cmake -P), a record that a tool reads, and a new file that the next configure would read (a
+#     Find module, a file that a glob or an EXISTS test finds), which is in no list of what CMake read;
 #   - a file removed from libqore, a module in qlib, a binary module or the test programs and not built since;
 #   - a header of include/ counts as built when anything that includes such headers was built after it (libqore, qcc,
 #     qore, a binary module), so an old libqore is accepted when a module that includes the header was built again;
@@ -1115,10 +1118,11 @@ $libqore_sources
 # line, between newlines), as the generator records them to run CMake again when one of them changes: the
 # CMAKE_MAKEFILE_DEPENDS list of <build>/CMakeFiles/Makefile.cmake (the Makefile generators) or the inputs of the
 # RERUN_CMAKE statement of <build>/build.ninja (Ninja), and CMAKE_INPUTS_KNOWN to 1; where neither can be read within
-# the time limit, CMAKE_INPUTS_KNOWN is 0, and every CMake file is compared (issue #7900).  A path that is not absolute
+# the time limit, or the list does not name the tree's CMakeLists.txt, CMAKE_INPUTS_KNOWN is 0, and every CMake file is
+# compared (issue #7900).  A path that is not absolute
 # is relative to the build directory; "x/../" and "./" are removed, and the source directory that CMake was configured
 # with (build_source) or the tree's physical path is removed from the start.  Ninja escapes a space, ":" and "$" with
-# "$" and continues a statement on the next line after a "$" at the end of a line.
+# "$" and continues a statement on the next line (without its leading blanks) after a "$" at the end of a line.
 CMAKE_INPUTS_READ=0
 read_cmake_inputs() {
     CMAKE_INPUTS_READ=1
@@ -1157,6 +1161,9 @@ read_cmake_inputs() {
             } else {
                 return
             }
+            if (t == "CMakeLists.txt") {
+                top = 1
+            }
             print t
         }
         BEGIN {
@@ -1185,10 +1192,17 @@ read_cmake_inputs() {
                 next
             }
             line = $0
-            more = 0
-            if (line ~ /\$$/ && line !~ /\$\$$/) {
-                more = 1
-                sub(/\$$/, "", line)
+            if (in_stmt) {
+                sub(/^[ \t]+/, "", line)
+            }
+            # an odd number of "$" at the end: the last one continues the statement
+            k = length(line)
+            while (k > 0 && substr(line, k, 1) == "$") {
+                --k
+            }
+            more = (length(line) - k) % 2
+            if (more) {
+                line = substr(line, 1, length(line) - 1)
             }
             stmt = stmt line
             in_stmt = 1
@@ -1203,21 +1217,28 @@ read_cmake_inputs() {
             i = index(stmt, "|")
             if (i) {
                 rest = substr(stmt, i + 1)
-                # the escapes: "$ " (space), "$:" and "$$" are kept as one character each
-                gsub(/\$ /, "\001", rest)
-                gsub(/\$:/, ":", rest)
-                gsub(/\$\$/, "$", rest)
-                n = split(rest, parts, /[ \t]+/)
+                # paths are separated by blanks; "$" escapes the next character ("$ ", "$:", "$$")
+                n = length(rest)
+                t = ""
                 for (j = 1; j <= n; ++j) {
-                    gsub(/\001/, " ", parts[j])
-                    add(parts[j])
+                    c = substr(rest, j, 1)
+                    if (c == "$" && j < n) {
+                        ++j
+                        t = t substr(rest, j, 1)
+                    } else if (c == " " || c == "\t") {
+                        add(t)
+                        t = ""
+                    } else {
+                        t = t c
+                    }
                 }
+                add(t)
             }
             found = 1
             exit
         }
         END {
-            if (!found) {
+            if (!found || !top) {
                 exit 1
             }
         }' "$cmake_inputs_file") || return
