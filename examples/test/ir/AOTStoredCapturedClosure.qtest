@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 
 %modern
 %no-child-restrictions
@@ -7,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class AOTStoredCapturedClosureTest
@@ -30,8 +32,18 @@ class AOTStoredCapturedClosureTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     private write(string path, string body) {
@@ -124,10 +136,10 @@ int sub main() {
         string expected = "updated:42:secret:secret-42\n";
         string env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s",
             libqore_dir, libqore_dir);
-        assertEq(expected, run(sprintf("%s %s --exec-mode=ast %s",
-            env, qore_bin, runner)), "AST baseline");
-        assertEq(expected, run(sprintf("%s %s --exec-mode=jit %s",
-            env, qore_bin, runner)), "JIT baseline");
+        assertEq(expected, runProgram(sprintf("%s %s --exec-mode=ast %s",
+            env, qore_bin, runner), "AST baseline"), "AST baseline");
+        assertEq(expected, runProgram(sprintf("%s %s --exec-mode=jit %s",
+            env, qore_bin, runner), "JIT baseline"), "JIT baseline");
 
         string provider_compile_out = run(sprintf(
             "%s %s -O3 -c --parse-option=PO_ALLOW_DEBUGGER "
@@ -148,10 +160,10 @@ int sub main() {
         string link_out = run(sprintf("%s %s -o %s %s/*.qo",
             env, qcc_bin, exe, qo_dir));
         assertTrue(is_file(exe), "captured closure .qo linked: " + link_out);
-        assertEq(expected, run(sprintf("%s %s", env, exe)),
+        assertEq(expected, runProgram(sprintf("%s %s", env, exe), "linked AOT native closure"),
             "linked AOT native closure");
-        assertEq(expected, run(sprintf(
-            "%s QORE_DISABLE_AOT_NATIVE_CLOSURES=1 %s", env, exe)),
+        assertEq(expected, runProgram(sprintf(
+            "%s QORE_DISABLE_AOT_NATIVE_CLOSURES=1 %s", env, exe), "linked AOT closure IR fallback"),
             "linked AOT closure IR fallback");
     }
 }
