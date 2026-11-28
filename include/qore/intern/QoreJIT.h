@@ -665,8 +665,8 @@ struct BatchCalleeInfo {
     std::vector<BatchCalleeParamKind> param_kinds; //!< Fast-entry parameter ABI kinds
     std::vector<uint8_t> param_rejects_nothing; //!< True for params that cannot accept NOTHING
     //! The values that each param's type takes as no value and that its argument is checked for before the fast
-    //! entry is called (QoreFastEntryDeadValueCheck flags, qore#7760): a deleted object for a type that is not a class
-    //! type and that can take an object, a list or hash freed under a weak reference for a type that can take one
+    //! entry is called (QoreFastEntryDeadValueCheck flags, qore#7760): a deleted object for a type that can take an
+    //! object, a class type too (qore#7779), a list or hash freed under a weak reference for a type that can take one
     //! (@ref auto and an untyped param keep both); computed from the signature, not stored in an AOT binary: empty if
     //! not known, when every argument that can be such a value is checked
     std::vector<uint8_t> param_dead_value_checks;

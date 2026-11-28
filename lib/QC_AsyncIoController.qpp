@@ -177,9 +177,13 @@ static AsyncIoControllerPriv* get_singleton(QoreObject*& obj, ExceptionSink* xsi
 */
 hashdecl Qore::SocketPollStateInfo {
     //! The pollable I/O object the operation was submitted for
+    /** as it was submitted: also when it was deleted (see @ref type_deleted_values)
+    */
     AbstractPollableIoObjectBase sock;
 
     //! The poll operation
+    /** as it was submitted: also when it was deleted, which cancels the operation (see @ref type_deleted_values)
+    */
     AbstractPollOperation<?> spop;
 
     //! The operation's state: the value of @ref Qore::AbstractPollOperation::getState() "getState()"
@@ -285,9 +289,13 @@ hashdecl Qore::SocketPollOperationInfo {
 */
 hashdecl Qore::SocketPollResultInfo {
     //! The pollable I/O object that completed the operation
+    /** as it was submitted: also when it was deleted (see @ref type_deleted_values)
+    */
     AbstractPollableIoObjectBase sock;
 
     //! The poll operation that completed
+    /** as it was submitted: also when it was deleted, which cancels the operation (see @ref type_deleted_values)
+    */
     AbstractPollOperation<?> spop;
 
     //! If the operation was canceled

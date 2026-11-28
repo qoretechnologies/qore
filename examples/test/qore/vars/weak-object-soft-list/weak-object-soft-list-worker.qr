@@ -5,11 +5,12 @@
 
 /** An object that has been deleted, held by a weak or a strong reference, is no value for a type: a type that accepts
     no value takes it as no value and converts it as it converts no value (softlist, softlist<T>, *softlist and
-    *softlist<T> give an empty list, another optional type gives no value), and any other type refuses it, also for a
-    parameter of a function whose variant is selected at run time, as for a closure (qore#7759, qore#7760); a class type
-    takes it as an object of its class (issue #6159; see qore#7779). A list or hash freed under a weak reference follows
-    the same rule. Each check prints "name=result", where the result is the full type (and the size of a list) of the
-    value stored, "deleted-object" for a deleted object, or the error raised.
+    *softlist<T> give an empty list, another optional type gives no value), and any other type, a class type too,
+    refuses it, also for a parameter of a function whose variant is selected at run time, as for a closure (qore#7759,
+    qore#7760).
+    A list or hash freed under a weak reference follows the same rule.  Each check prints "name=result", where the
+    result is the full type (and the size of a list) of the value stored, "deleted-object" for a deleted object, or the
+    error raised.
 */
 
 %allow-weak-references
@@ -305,8 +306,8 @@ class ClassParamMethod {
     }
 }
 
-# a deleted object in a variable of its class: the declared type is not the value's state, so every type that is not a
-# class type checks the value at run time
+# a deleted object in a variable of its class: the declared type is not the value's state, so every type checks the
+# value at run time
 {
     Obj o();
     Obj typed = o;
