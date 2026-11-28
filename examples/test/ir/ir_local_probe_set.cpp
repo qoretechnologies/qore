@@ -47,11 +47,11 @@ static std::atomic<bool> test_thread_set{false};
 static long live_blocks = 0;
 
 static bool on_test_thread() {
-    return test_thread_set.load(std::memory_order_relaxed) && pthread_equal(pthread_self(), test_thread);
+    return test_thread_set.load(std::memory_order_acquire) && pthread_equal(pthread_self(), test_thread);
 }
 
 static bool alloc_should_fail() {
-    if (!alloc_armed.load(std::memory_order_relaxed) || !pthread_equal(pthread_self(), alloc_thread)) {
+    if (!alloc_armed.load(std::memory_order_acquire) || !pthread_equal(pthread_self(), alloc_thread)) {
         return false;
     }
     if (alloc_countdown--) {
@@ -111,7 +111,7 @@ void operator delete[](void* p, std::size_t) noexcept {
 static void arm_alloc_failure(long skip) {
     alloc_thread = pthread_self();
     alloc_countdown = skip;
-    alloc_armed.store(true, std::memory_order_relaxed);
+    alloc_armed.store(true, std::memory_order_release);
 }
 
 //! disarms the allocator; returns true if the armed allocation failed
@@ -447,6 +447,9 @@ static bool case_sparse_fallback() {
     std::mt19937_64 rnd(3);
     bool ok = true;
     char non_member_obj;
+    // the keys of this seed give no perfect table in any combination (at least 2, 8 and 54 members collide in the
+    // best one); random keys of 150 would give one in about 1.7% of the draws, so a change of the draws may need
+    // another seed
     for (size_t n : {150, 300, 1000}) {
         Objects objs(n, 16);
         std::vector<uint64_t> keys;
@@ -871,7 +874,7 @@ static bool case_replace_set() {
 
 int main() {
     test_thread = pthread_self();
-    test_thread_set.store(true, std::memory_order_relaxed);
+    test_thread_set.store(true, std::memory_order_release);
     unsigned cases = 0;
     unsigned failed_cases = 0;
     for (bool (*test_case)() : {case_address_independence_dense, case_address_independence_sparse,
