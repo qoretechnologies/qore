@@ -3204,6 +3204,23 @@ assert(sm.limitsRestrict() && !sm.networkRestricts());
     @ref Qore::SandboxManager::isFromRestrictedProgram() "isFromRestrictedProgram()" for the %Program of the class of an
     object; both are evaluated at each call and fail closed.
 
+    @anchor sandbox_restriction_epoch
+    Library code that checks the same object or code for each request keeps an answer that it is trusted with the
+    restriction epoch of the process (qore#7303):
+    @ref Qore::SandboxManager::isFromRestrictedProgram() "isFromRestrictedProgram(object, reference<int>)" and
+    @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "isCodeFromRestrictedProgram(softlist<code>, reference<int>)"
+    give the epoch at which a trusted answer was made, and
+    @ref Qore::SandboxManager::getRestrictionEpoch() "getRestrictionEpoch()" tells whether it still holds.  The epoch
+    changes before and after every change of state that can make code restricted (a sandbox policy tightened, a
+    sandbox set for or removed from a %Program, the sandbox of the code that creates a %Program or commits code in it
+    attached to it, a %Program marked sandboxed or restricted by the code that it parses, the sandboxes of a %Program
+    released, and the source %Program of a class released), so a kept answer is never used once the code can be
+    restricted; an answer that code is restricted is never kept.  The caller keeps the epoch where the code that it
+    judges cannot write it, and never takes 0 as a kept answer.  As the epoch of the process tells of the changes of
+    state of every %Program, restricted code (@ref Qore::SandboxManager::isRestricted() "isRestricted()") that asks
+    for it gets 0 and no epoch from the checks; the code of a library that restricted code calls gets the epoch, and
+    a library API that gives an epoch to its caller gives it only to trusted code.
+
     %Qore applies the same rule to the relation of classes by injection
     (@ref Qore::Program::importClass() "Program::importClass()" with \c inject set): only the %Program that declares
     both classes, or code that is not restricted, may relate them.  Restricted code is code that a sandbox that refuses

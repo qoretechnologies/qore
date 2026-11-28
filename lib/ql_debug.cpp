@@ -4803,6 +4803,48 @@ static void ut_socket_closed_during_cpp_call(UnitTestCounters& c) {
 }
 #endif
 
+//! The restriction epoch changes before and after a change of state, and never is 0 (qore#7303)
+static void ut_restriction_epoch_change_protocol(UnitTestCounters& c) {
+    int64 before = qore_restriction_epoch();
+    UT_ASSERT(c, before > 0, "the restriction epoch is never 0");
+    int64 during;
+    {
+        QoreRestrictionChangeHelper rch;
+        during = qore_restriction_epoch();
+        UT_ASSERT(c, during > before, "the epoch changes before the change of state");
+    }
+    int64 after = qore_restriction_epoch();
+    UT_ASSERT(c, after > during, "the epoch changes again after the change of state");
+    // concurrent changes: every change changes the epoch twice, and a reader never sees it go back
+    std::atomic<bool> monotonic{true};
+    std::atomic<bool> done{false};
+    std::thread reader([&] () {
+        int64 last = qore_restriction_epoch();
+        while (!done.load()) {
+            int64 now = qore_restriction_epoch();
+            if (now < last) {
+                monotonic.store(false);
+            }
+            last = now;
+        }
+    });
+    std::vector<std::thread> writers;
+    for (int i = 0; i < 4; ++i) {
+        writers.emplace_back([] () {
+            for (int j = 0; j < 1000; ++j) {
+                QoreRestrictionChangeHelper rch;
+            }
+        });
+    }
+    for (auto& t : writers) {
+        t.join();
+    }
+    done.store(true);
+    reader.join();
+    UT_ASSERT(c, monotonic.load(), "the epoch never goes back");
+    UT_ASSERT(c, qore_restriction_epoch() >= after + 8000, "each change changes the epoch twice");
+}
+
 //! Tests that the network policy lookup on a native thread (no thread data, no Program) finds no policy (issue #6913)
 /** A C++ caller may run socket and policy checks on a thread that Qore does not know; the lookup's fail-closed
     fallback must not look for a Program there
@@ -32165,6 +32207,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
 #endif
 #endif
     ut_socket_close_race_releases_descriptor_once(c);
+    ut_restriction_epoch_change_protocol(c);
     ut_policy_lookup_on_native_thread(c);
 #ifndef _Q_WINDOWS
     ut_socket_closed_during_cpp_call(c);
@@ -39418,6 +39461,29 @@ static QoreValue f_dbg_sandbox_fail_next_resolutions(const QoreListNode* params,
 #endif
 
 #ifdef DEBUG
+//! Makes the next change of state that can make code restricted in the given Qore thread pause after its first change
+//! of the restriction epoch (qore#7303)
+static QoreValue f_dbg_restriction_change_arm(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_restriction_change_arm(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+//! Waits until a change of state is paused; returns False if the timeout in milliseconds passed first (qore#7303)
+static QoreValue f_dbg_restriction_change_wait_paused(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_restriction_change_wait_paused(get_param_value(params, 0).getAsBigInt());
+}
+//! Lets a paused change of state go on (qore#7303)
+static QoreValue f_dbg_restriction_change_resume(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_restriction_change_resume();
+    return QoreValue();
+}
+//! Returns the number of checks made by the checks that give a restriction epoch (qore#7303)
+static QoreValue f_dbg_restriction_check_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_restriction_check_count();
+}
+#endif
+
+#ifdef DEBUG
 //! Makes the next count system thread starts fail after the start was reserved
 /** Tests that a failed start releases its reservation and its argument (see qore_start_system_thread())
 */
@@ -40098,6 +40164,14 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_fail_next_resolutions", f_dbg_sandbox_fail_next_resolutions,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_restriction_change_arm", f_dbg_restriction_change_arm, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_restriction_change_wait_paused", f_dbg_restriction_change_wait_paused, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_restriction_change_resume", f_dbg_restriction_change_resume, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_restriction_check_count", f_dbg_restriction_check_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_system_thread_starts", f_dbg_fail_next_system_thread_starts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
