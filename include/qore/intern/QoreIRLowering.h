@@ -749,6 +749,11 @@ private:
         bool check_any_class = false);
     bool directCallVariantMayRejectRuntimeNothing(const AbstractQoreFunctionVariant* variant,
         const QoreParseListNode* parse_args, const QoreListNode* args) const;
+    //! Returns the only variant of \a func, which a call that parsing left without a variant takes when none of the
+    //! arguments in \a guarded is NOTHING, or nullptr if the call must be matched at run time (qore#5731)
+    const AbstractQoreFunctionVariant* nothingGuardedSingleVariant(const QoreFunction* func,
+        const QoreParseListNode* parse_args, const QoreListNode* args, std::vector<size_t>& guarded) const;
+
     bool overloadedDirectCallNeedsRuntimeDispatch(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, const QoreParseListNode* parse_args,
         const QoreListNode* args) const;

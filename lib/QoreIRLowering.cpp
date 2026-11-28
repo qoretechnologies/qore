@@ -18858,6 +18858,68 @@ bool QoreIRLowering::directCallVariantMayRejectRuntimeNothing(const AbstractQore
     return false;
 }
 
+//! Returns the only variant of \a func, which a call that parsing left without a variant takes when none of the
+//! arguments in \a guarded is NOTHING, or nullptr if the call must be matched at run time (qore#5731)
+/** Parsing commits no variant for an argument typed \c *T (an element of a \c list<*T>, a selected element, an implicit
+    argument) whose parameter is \c T: NOTHING matches no variant, which the run-time match reports
+    (RUNTIME-OVERLOAD-ERROR).  When the function has only one variant and each argument is accepted by its parameter,
+    or would be accepted if it is not NOTHING, the call takes that variant once the arguments that can be NOTHING are
+    tested, and the run-time match only for NOTHING.  Calls with reference parameters, named arguments or arguments
+    whose types are not known are left to the run-time match.
+*/
+const AbstractQoreFunctionVariant* QoreIRLowering::nothingGuardedSingleVariant(const QoreFunction* func,
+        const QoreParseListNode* parse_args, const QoreListNode* args, std::vector<size_t>& guarded) const {
+    guarded.clear();
+    if (!func || func->numVariants() != 1 || qore_ir_call_args_have_named_holes(args)) {
+        return nullptr;
+    }
+    const qore_list_private* args_priv = !parse_args && args ? qore_list_private::get(args) : nullptr;
+    if (args_priv && args_priv->hasCallArgEvalMap()) {
+        return nullptr;
+    }
+    const AbstractQoreFunctionVariant* variant = func->first();
+    const AbstractFunctionSignature* sig = variant ? variant->getSignature() : nullptr;
+    if (!sig || qore_ir_direct_variant_has_reference_params(variant)) {
+        return nullptr;
+    }
+    size_t nargs = qore_ir_get_call_arg_count(parse_args, args);
+    if (!nargs || nargs != sig->numParams()) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < nargs; ++i) {
+        const QoreTypeInfo* param_ti = sig->getParamTypeInfo(static_cast<unsigned>(i));
+        if (!param_ti || QoreTypeInfo::parseReturns(param_ti, NT_NOTHING) != QTI_NOT_EQUAL) {
+            // a parameter that takes NOTHING or any value: the run-time match decides as parsing did
+            return nullptr;
+        }
+        QoreValue arg = qore_ir_get_call_arg(parse_args, args, i);
+        const QoreTypeInfo* arg_ti = nullptr;
+        if (LocalVar* local = getLocalVarFromValue(arg)) {
+            arg_ti = local->parseGetTypeInfo();
+        } else {
+            QoreParseAnalysis analysis;
+            if (getAnalysis(arg, analysis) && analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo)) {
+                arg_ti = analysis.known_type;
+            }
+        }
+        if (!arg_ti) {
+            return nullptr;
+        }
+        if (QoreTypeInfo::parseAccepts(param_ti, arg_ti) == QTI_IDENT) {
+            if (callArgumentMayBeRuntimeNothing(arg)) {
+                guarded.push_back(i);
+            }
+            continue;
+        }
+        // a value of the argument's type that is not NOTHING is accepted as it is
+        if (QoreTypeInfo::parseAccepts(get_or_nothing_type_check(param_ti), arg_ti) != QTI_IDENT) {
+            return nullptr;
+        }
+        guarded.push_back(i);
+    }
+    return guarded.empty() ? nullptr : variant;
+}
+
 bool QoreIRLowering::overloadedDirectCallNeedsRuntimeDispatch(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, const QoreParseListNode* parse_args,
         const QoreListNode* args) const {
@@ -19389,11 +19451,57 @@ QoreIRValue QoreIRLowering::lowerFunctionCall(const QoreValue& expr, std::string
             builder.setBlock(normal_block);
             result = inst->result;
         } else {
-            auto* inst = builder.createCallDirect(func, call->getVariant(),
-                    call->getProgram(), expr, operands, call->loc);
-            inst->explicit_type_param_inst =
-                call->getExplicitTypeParamInstantiation();
-            result = inst->result;
+            std::vector<size_t> guarded;
+            const AbstractQoreFunctionVariant* single = !call->getVariant() && !call->hasExplicitTypeArgs()
+                ? nothingGuardedSingleVariant(func, call->getParseArgs(), call->getArgs(), guarded) : nullptr;
+            if (single) {
+                // the only variant once the arguments that can be NOTHING are not, the run-time match otherwise,
+                // which reports NOTHING as the AST interpreter does (qore#5731)
+                QoreIRBasicBlock* direct_block = createBlock("call.single.variant");
+                QoreIRBasicBlock* match_block = createBlock("call.runtime.match");
+                QoreIRBasicBlock* merge_block = createBlock("call.merge");
+                if (!direct_block || !match_block || !merge_block) {
+                    error = "IR builder failed to create blocks for a call with a single variant";
+                    return QoreIRValue();
+                }
+                QoreIRValue nothing_value = builder.createConstNothing(call->loc)->result;
+                for (size_t k = 0; k < guarded.size(); ++k) {
+                    QoreIRValue is_nothing = builder.createBinaryOp(QoreIROpcode::EqHard, operands[guarded[k]],
+                        nothing_value, call->loc)->result;
+                    QoreIRBasicBlock* next_block = direct_block;
+                    if (k + 1 < guarded.size()) {
+                        next_block = createBlock("call.single.variant.check");
+                        if (!next_block) {
+                            error = "IR builder failed to create blocks for a call with a single variant";
+                            return QoreIRValue();
+                        }
+                    }
+                    builder.createBranchIf(is_nothing, match_block, next_block);
+                    builder.setBlock(next_block);
+                }
+                auto* direct = builder.createCallDirect(func, single, call->getProgram(), expr, operands, call->loc);
+                direct->explicit_type_param_inst = call->getExplicitTypeParamInstantiation();
+                QoreIRBasicBlock* direct_end = builder.getBlock();
+                builder.createBranch(merge_block);
+                builder.setBlock(match_block);
+                auto* matched = builder.createCallDirect(func, nullptr, call->getProgram(), expr, operands,
+                    call->loc);
+                matched->explicit_type_param_inst = call->getExplicitTypeParamInstantiation();
+                QoreIRBasicBlock* match_end = builder.getBlock();
+                builder.createBranch(merge_block);
+                builder.setBlock(merge_block);
+                std::vector<QoreIRPhiIncoming> incoming = {
+                    {direct->result, direct_end},
+                    {matched->result, match_end},
+                };
+                result = builder.createPhi(incoming)->result;
+            } else {
+                auto* inst = builder.createCallDirect(func, call->getVariant(),
+                        call->getProgram(), expr, operands, call->loc);
+                inst->explicit_type_param_inst =
+                    call->getExplicitTypeParamInstantiation();
+                result = inst->result;
+            }
         }
         if (!markReferenceArgumentAssignmentsUnknown(
                 call->getParseArgs(), call->getArgs(), error)) {
