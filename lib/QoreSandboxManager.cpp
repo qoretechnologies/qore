@@ -2914,6 +2914,21 @@ QoreSandboxManagerHelper::QoreSandboxManagerHelper(QoreProgram* pgm) {
     }
 }
 
+QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram* pgm, QoreSandboxManager** policy) {
+    QoreSandboxManager* creator = nullptr;
+    QoreSandboxManager* creator_policy = nullptr;
+    if (pgm) {
+        // both managers, read together under the Program's lock (qore#7028)
+        qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getCreatorSandboxRefs(creator, creator_policy);
+    }
+    if (policy) {
+        *policy = creator_policy;
+    } else if (creator_policy) {
+        creator_policy->deref();
+    }
+    return creator;
+}
+
 QoreSandboxManagerHelper::~QoreSandboxManagerHelper() {
     if (ptr) {
         ptr->deref(nullptr);

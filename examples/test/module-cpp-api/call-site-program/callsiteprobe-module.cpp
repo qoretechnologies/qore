@@ -5,7 +5,8 @@
     with QoreBuiltinClass(QoreProgram*, ...), which keeps that Program as its source Program, as language bridge
     modules do, and returns an object of it.  The object's method \c report() and its static method \c sreport(), and
     the module function <tt>CallSiteProbe::report()</tt>, return what libqore tells a builtin about the code that
-    called it.  This module is built into the build tree and never installed.
+    called it; <tt>CallSiteProbe::creatorSandbox()</tt> returns what qore_program_get_creator_sandbox() tells of a
+    Program.  This module is built into the build tree and never installed.
 
     Qore Programming Language
 
@@ -125,6 +126,48 @@ QoreValue f_unregistered_thread(const void* ptr, const QoreListNode* args, Runti
     return rv;
 }
 
+//! returns what qore_program_get_creator_sandbox() gives for a Program (qore#7028)
+/** A hash with the keys \c creator and \c policy: for each manager, @ref nothing if there is none, otherwise a hash
+    with the keys \c restricts (QoreSandboxManager::restricts()) and \c uncontrolled
+    (QoreSandboxManager::getUncontrolledApiPolicy()); with \a no_policy, the policy manager is not asked for and the key
+    is missing
+*/
+QoreValue f_creator_sandbox(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef _QORE_HAS_PROGRAM_CREATOR_SANDBOX
+    QoreObject* obj = HARD_QORE_VALUE_OBJECT(args, 0);
+    bool no_policy = HARD_QORE_VALUE_BOOL(args, 1);
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        if (!*xsink) {
+            xsink->raiseException("CALL-SITE-PROBE-ERROR", "the Program object has been deleted");
+        }
+        return QoreValue();
+    }
+    QoreSandboxManager* policy = nullptr;
+    SimpleRefHolder<QoreSandboxManager> creator(qore_program_get_creator_sandbox(*pgm, no_policy ? nullptr : &policy));
+    SimpleRefHolder<QoreSandboxManager> creator_policy(policy);
+    auto desc = [xsink] (const QoreSandboxManager* sm) -> QoreValue {
+        if (!sm) {
+            return QoreValue();
+        }
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("restricts", sm->restricts(), xsink);
+        h->setKeyValue("uncontrolled", sm->getUncontrolledApiPolicy(), xsink);
+        return h.release();
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("creator", desc(*creator), xsink);
+    if (!no_policy) {
+        rv->setKeyValue("policy", desc(*creator_policy), xsink);
+    }
+    return rv.release();
+#else
+    xsink->raiseException("CALL-SITE-PROBE-ERROR", "the Qore library has no qore_program_get_creator_sandbox()");
+    return QoreValue();
+#endif
+}
+
 //! returns an object of a builtin class created for the calling Program
 QoreValue f_make(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     // the class keeps the calling Program as its source Program; the object holds the class
@@ -143,6 +186,8 @@ void callsiteprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     ProbeNs.addBuiltinVariant(nullptr, "report", f_report, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "unregisteredThread", f_unregistered_thread, QCF_NO_FLAGS, QDOM_DEFAULT,
         bigIntTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "creatorSandbox", f_creator_sandbox, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo,
+        2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", boolTypeInfo, QORE_PARAM_NO_ARG, "no_policy");
 }
 
 void callsiteprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

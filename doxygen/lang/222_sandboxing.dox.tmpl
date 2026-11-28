@@ -1784,6 +1784,11 @@ authenticate();
     - it is \c nullptr where the calling code cannot be identified (no %Qore thread, or the innermost frame of the call
       stack is not the builtin's own), which the module must treat as sandboxed code
 
+    The sandbox that a %Program keeps of the code that created it or added code to it, which governs the %Program's
+    code together with its own sandbox manager, is returned by <tt>qore_program_get_creator_sandbox()</tt> (feature
+    macro <tt>_QORE_HAS_PROGRAM_CREATOR_SANDBOX</tt>); a module that decides whether the code of a %Program is
+    sandboxed checks both.
+
     @subsection sandbox_static_modules Statically Linked Modules
 
     A module compiled by qcc to a <tt>.qo</tt> object and linked into a program is registered by native code (the

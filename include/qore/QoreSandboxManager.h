@@ -1368,6 +1368,56 @@ DLLEXPORT QoreProgram* qore_get_builtin_call_site_program();
 //! defined if qore_get_builtin_call_site_program() is available (qore#7028)
 #define _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM 1
 
+//! Returns the sandbox of the code that created a Program or added code to it (qore#7028)
+/** A Program that sandboxed code created, or that sandboxed code added code to, keeps the sandbox of that code, which
+    governs the Program's code together with the Program's own sandbox wherever its code runs: such a Program is
+    sandboxed even when it has no sandbox manager of its own, or one that restricts nothing.  QoreSandboxManagerHelper
+    with a Program returns only the Program's own manager (the one set with QoreProgram::setSandboxManager()); a binary
+    module that decides whether code of a Program is sandboxed (code of the Program that the module runs outside the
+    Program's calls, for example) checks both.
+
+    The sandbox has two managers, read together:
+    - the governing manager: the manager that governed the creating code (interrupts, limits, isolation domains, and
+      the restrictions of the code)
+    - the policy manager: the manager of the policy checks of the creating code (filesystem, network, process and
+      uncontrolled-API policy), resolved as a policy check resolves it: for a Program that trusted code created for a
+      sandboxed caller under a policy barrier or a system-policy capability, the caller's sandbox
+
+    Either can be nullptr; both are nullptr for a Program that code that no sandbox governed created and changed.  The
+    managers are never to be installed as the manager of another Program: they add to the sandbox of the code that
+    calls the Program, and would govern that Program's code alone.
+
+    @param pgm the Program; nullptr returns nullptr (and sets \a policy to nullptr)
+    @param policy if not nullptr, set to the policy manager, referenced, or nullptr; the caller must call deref() on
+    it if it is not nullptr
+
+    @return the governing manager of the creating code, referenced, or nullptr; the caller must call deref() on it if
+    it is not nullptr
+
+    @par Example:
+    @code{.cpp}
+QoreSandboxManager* policy = nullptr;
+SimpleRefHolder<QoreSandboxManager> creator(qore_program_get_creator_sandbox(pgm, &policy));
+SimpleRefHolder<QoreSandboxManager> creator_policy(policy);
+// the rule of the module for a Program's own manager, applied to both (here: any restriction, or no uncontrolled APIs)
+auto restricts = [] (const QoreSandboxManager* sm) -> bool {
+    return sm && (sm->restricts() || !sm->getUncontrolledApiPolicy());
+};
+bool sandboxed = restricts(*creator) || restricts(*creator_policy);
+    @endcode
+
+    @see
+    - _QORE_HAS_PROGRAM_CREATOR_SANDBOX
+    - QoreSandboxManagerHelper
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram* pgm,
+        QoreSandboxManager** policy = nullptr);
+
+//! defined if qore_program_get_creator_sandbox() is available (qore#7028)
+#define _QORE_HAS_PROGRAM_CREATOR_SANDBOX 1
+
 //! defined if the uncontrolled-API policy of sandboxes is available
 /** QoreSandboxManager::setUncontrolledApiPolicy(), QoreSandboxManager::getUncontrolledApiPolicy() and
     qore_sandbox_allows_uncontrolled_apis()

@@ -425,7 +425,13 @@ calls it.
 
 The same frame reading backs the library's own checks (`qore_builtin_caller_program()`,
 `qore_builtin_caller_is_restricted()`, `qore_caller_of_builtin_caller_is_library_code()` in `lib/thread.cpp`), which
-share `qore_innermost_builtin_frame()`.  `examples/test/module-cpp-api/call-site-program/` covers it.
+share `qore_innermost_builtin_frame()`.
+
+A Program also keeps the sandbox of the code that created it or added code to it, which governs its code together
+with its own manager; `QoreSandboxManagerHelper(QoreProgram*)` returns only its own manager, and
+`qore_program_get_creator_sandbox()` (`_QORE_HAS_PROGRAM_CREATOR_SANDBOX`) returns both managers of the creating code
+(the governing one and the policy one, each referenced or `nullptr`).  A module that decides whether a Program's code
+is sandboxed checks all three.  `examples/test/module-cpp-api/call-site-program/` covers both.
 
 #### Process-wide registries
 
