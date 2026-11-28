@@ -20,6 +20,7 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <cassert>
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>
@@ -37,7 +38,6 @@
 // the code of the header compiled into this program uses); under valgrind, which replaces operator new in the program
 // too, run it with --soname-synonyms=somalloc=nouserintercepts, or no allocation fails and the test says so
 static std::atomic<bool> alloc_armed{false};
-static pthread_t alloc_thread;
 static long alloc_countdown = 0;
 static unsigned alloc_failures = 0;
 //! the thread of the test, whose live blocks are counted
@@ -51,7 +51,7 @@ static bool on_test_thread() {
 }
 
 static bool alloc_should_fail() {
-    if (!alloc_armed.load(std::memory_order_acquire) || !pthread_equal(pthread_self(), alloc_thread)) {
+    if (!alloc_armed.load(std::memory_order_acquire) || !on_test_thread()) {
         return false;
     }
     if (alloc_countdown--) {
@@ -109,7 +109,7 @@ void operator delete[](void* p, std::size_t) noexcept {
 
 //! arms the allocator: the allocation after \a skip more of this thread fails
 static void arm_alloc_failure(long skip) {
-    alloc_thread = pthread_self();
+    assert(on_test_thread());
     alloc_countdown = skip;
     alloc_armed.store(true, std::memory_order_release);
 }
@@ -447,9 +447,9 @@ static bool case_sparse_fallback() {
     std::mt19937_64 rnd(3);
     bool ok = true;
     char non_member_obj;
-    // the keys of this seed give no perfect table in any combination (at least 2, 8 and 54 members collide in the
-    // best one); random keys of 150 would give one in about 1.7% of the draws, so a change of the draws may need
-    // another seed
+    // the keys of this seed give no perfect table in any combination (2, 8 and 54 members for n = 150, 300 and 1000
+    // find no slot of their own in the best one); random keys of 150 would give one in about 1.5% of the draws, so a
+    // change of the draws may need another seed
     for (size_t n : {150, 300, 1000}) {
         Objects objs(n, 16);
         std::vector<uint64_t> keys;
