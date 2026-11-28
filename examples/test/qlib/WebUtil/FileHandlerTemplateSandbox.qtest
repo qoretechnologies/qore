@@ -46,6 +46,26 @@ class TestFileHandler inherits FileHandler {
 
         #! called with the request context before the request is served
         *code cx_hook;
+
+        #! called with the real path of a file in restricted mode after it was resolved and before its status is read
+        *code real_path_hook;
+
+        #! called with the suffix of an ETag (the encoding of a pre-compressed variant) before it is generated
+        *code etag_hook;
+    }
+
+    private *hash<StatInfo> getRealPathStatus(string real_path) {
+        if (real_path_hook) {
+            real_path_hook(real_path);
+        }
+        return FileHandler::getRealPathStatus(real_path);
+    }
+
+    private string generateETag(hash<StatInfo> stat_hash, *string suffix) {
+        if (etag_hook) {
+            etag_hook(suffix);
+        }
+        return FileHandler::generateETag(stat_hash, suffix);
     }
 
     constructor(string root, string url_root, *hash<auto> opt) : FileHandler(root, url_root, opt) {
@@ -137,6 +157,8 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         addTestCase("a file replaced by a link after the checks", \swappedLinkTest());
         addTestCase("a file replaced by a FIFO after the checks", \swappedFifoTest());
         addTestCase("an index that leads outside of the root", \outsideIndexTest());
+        addTestCase("a file replaced by a link after its real path was resolved", \realPathSwapTest());
+        addTestCase("a pre-compressed variant replaced by a link before it is opened", \variantOpenSwapTest());
         set_return_value(main());
     }
 
@@ -1301,6 +1323,70 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
             assertContains(">file.txt<", rv.body, dir);
             assertNotContains("OUTSIDE-INDEX-7857", rv.body, dir);
         }
+    }
+
+    realPathSwapTest() {
+        string source = "<p>{{ 6 * 7 }}-REAL-PATH-SOURCE-7857</p>";
+        hash<auto> h = addHandler(NOTHING, True);
+        TestFileHandler fh = h.handler;
+        writeFile(h.root + DirSep + "tpl.qhtml", source);
+        string path = h.root + DirSep + "x.txt";
+        writeFile(path, strmul("X", source.size()));
+        # x.txt is a regular file when its real path is resolved, and a link to the template when its status is read
+        # and when it is opened
+        fh.real_path_hook = sub (string real_path) {
+            if (real_path =~ /x\.txt$/) {
+                makeLink(h.root + DirSep + "tpl.qhtml", real_path);
+            }
+        };
+        hash<auto> rv = request(h.url + "/x.txt");
+        fh.real_path_hook = NOTHING;
+        assertEq(404, rv.code, rv.body);
+        assertNotContains("<p>{{", rv.body, "template source");
+    }
+
+    variantOpenSwapTest() {
+        string content = strmul("VARIANT-OPEN-FILE-7857 ", 200);
+        hash<auto> h = addHandler(NOTHING, True);
+        TestFileHandler fh = h.handler;
+        fh.mtime_override = 2020-01-01T00:00:00Z;
+        writeFile(h.root + DirSep + "v.txt", content);
+        # the variant has content of its own, so that the response shows whether it was used; the other file has
+        # the same size, so that the response shows what was opened (a file of another size would not match the
+        # Content-Length that the variant's status gives)
+        string variant = strmul("VARIANT-OPEN-GZ-7857 ", 200);
+        string other = strmul("VARIANT-OPEN-ZZ-7857 ", 200);
+        binary variant_gz = gzip(variant);
+        binary other_gz = gzip(other);
+        assertEq(variant_gz.size(), other_gz.size(), "the compressed files have the same size");
+        File gz();
+        gz.open2(h.root + DirSep + "v.txt.gz", O_CREAT | O_WRONLY | O_TRUNC);
+        gz.write(variant_gz);
+        gz.close();
+        File ogz();
+        ogz.open2(h.root + DirSep + "other.txt.gz", O_CREAT | O_WRONLY | O_TRUNC);
+        ogz.write(other_gz);
+        ogz.close();
+        # without a change, the variant is sent
+        hash<auto> vinfo;
+        hash<auto> vrv = client.send(NOTHING, "GET", h.url + "/v.txt", {"Accept-Encoding": "gzip"}, NOTHING,
+            \vinfo);
+        assertEq(variant, vrv.body.typeCode() == NT_BINARY ? vrv.body.toString() : vrv.body, "variant used");
+        # the variant is replaced by a link to another file after its status and its real path were checked, and
+        # before it is opened (the ETag of the variant is generated in between)
+        fh.etag_hook = sub (*string suffix) {
+            if (suffix == "gzip") {
+                makeLink(h.root + DirSep + "other.txt.gz", h.root + DirSep + "v.txt.gz");
+            }
+        };
+        hash<auto> info;
+        hash<auto> rv = client.send(NOTHING, "GET", h.url + "/v.txt", {"Accept-Encoding": "gzip"}, NOTHING, \info);
+        fh.etag_hook = NOTHING;
+        string body = rv.body.typeCode() == NT_BINARY ? rv.body.toString() : rv.body;
+        assertEq(200, info."response-headers".status_code);
+        # the opened file is not the variant that was checked: the file itself is sent
+        assertEq(content, body);
+        assertNotContains("VARIANT-OPEN-ZZ-7857", body, "other file");
     }
 
     removedFileTest() {
