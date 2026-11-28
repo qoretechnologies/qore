@@ -110,6 +110,10 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads lists of lists: a list in parentheses that is the
+      first element of a list is an element of it (<tt>((1,2),(3,4))</tt> raised \c RUNTIME-TYPE-ERROR,
+      <tt>((1,2),)</tt> gave <tt>(1, 2)</tt> and <tt>(1,2),3</tt> gave <tt>(1, 2, 3)</tt>)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7897">issue 7897</a>)
     - @ref Util::substitute_env_vars() "substitute_env_vars()" and the \c $VAR references of a \c file:// URL of
       @ref Util::get_file_from_url() "get_file_from_url()" expand no environment variables of the host for code
       restricted from external information (see @ref sandbox_ambient_host_data)
@@ -1401,6 +1405,9 @@ public auto sub parse_to_qore_value(string arg) {
 
     bool do_break;
     bool in_hash;
+    # true if the value is a list in parentheses that is the first value: it is the first element of a list if a comma
+    # follows (issue #7897)
+    bool first_paren_list;
 
     # process values after an "=" sign
     code do_eq = sub (reference<int> i, string key) {
@@ -1448,6 +1455,7 @@ public auto sub parse_to_qore_value(string arg) {
         switch (v.typeCode()) {
             case NT_NOTHING: {
                 v = val;
+                first_paren_list = in_parens && val.typeCode() == NT_LIST;
                 break;
             }
             case NT_LIST: {
@@ -1492,7 +1500,8 @@ public auto sub parse_to_qore_value(string arg) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
                         EtMap{pt}, l[i-1].val);
                 }
-                if (!exists h.val) {
+                # empty brackets are an empty hash, as after "=" (issue #7897)
+                if (h.val.empty()) {
                     do_val({});
                 } else {
                     do_val(parse_to_qore_value(h.val));
@@ -1505,8 +1514,9 @@ public auto sub parse_to_qore_value(string arg) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
                         EtMap{pt}, l[i-1].val);
                 }
-                if (!exists h.val) {
-                    do_val(());
+                # empty parentheses are an empty list, as after "=" (issue #7897)
+                if (h.val.empty()) {
+                    do_val((), True);
                 } else {
                     do_val(parse_to_qore_value(h.val), True);
                 }
@@ -1534,7 +1544,13 @@ public auto sub parse_to_qore_value(string arg) {
                     list<auto> tmp;
                     tmp += v;
                     v = tmp;
+                } else if (first_paren_list) {
+                    # a list in parentheses before the first comma is the first element of the list (issue #7897)
+                    list<auto> tmp = ();
+                    push tmp, v;
+                    v = tmp;
                 }
+                first_paren_list = False;
                 break;
             }
             case ET_Eq: {
