@@ -278,7 +278,10 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as the checks are of the exit of the process that holds the Program
         # - sandbox-timezone-paths-library (#7566): its checks run in child interpreters without an execution mode,
         #   started with a module directory of library code, as a module's initialization runs once in a process
+        # - ThreadPool task-cancel-callback-process (#7784): its checks run in child processes of its own binary started
+        #   without an execution mode, whose output, standard error and exit it reads
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
+                                 "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",
                                  "examples/test/ir/AOTModuleBuiltinApiIdentity.qtest",
