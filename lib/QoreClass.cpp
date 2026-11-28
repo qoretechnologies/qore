@@ -7941,6 +7941,16 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_copy_fault(QoreProgram* target
 std::atomic<void (*)(const void*)> qore_static_var_copy_hook{nullptr};
 std::atomic<void (*)(const void*, int)> qore_static_var_init_hook{nullptr};
 
+//! the number of the next copies of a failed initializer's exceptions for a waiting access that fail as if no memory
+//! could be allocated (qore#7880)
+static std::atomic<int> static_var_init_failed_copies{0};
+
+//! makes the next \a count copies of a failed initializer's exceptions for an access that waited for it fail as if no
+//! memory could be allocated (qore#7880); debug builds only, looked up by test modules with dlsym()
+extern "C" DLLEXPORT void qore_dbg_fail_next_static_var_init_copies(int count) {
+    static_var_init_failed_copies.store(count > 0 ? count : 0);
+}
+
 //! sets the test hook that the first-run initialization of a static variable calls (qore#7876); debug builds only,
 //! looked up by test modules with dlsym()
 /** The hook is called with the variable and the phase (see qore_static_var_init_hook) by every initialization of a
@@ -17051,6 +17061,17 @@ private:
 };
 
 #ifdef DEBUG
+//! returns true if the copy of a failed initializer's exceptions must fail (debug builds, for tests)
+bool static_var_init_fail_copy() {
+    int count = static_var_init_failed_copies.load();
+    while (count > 0) {
+        if (static_var_init_failed_copies.compare_exchange_weak(count, count - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void static_var_init_hook(const QoreVarInfo* var, int phase) {
     if (void (*hook)(const void*, int) = qore_static_var_init_hook.load(std::memory_order_acquire)) {
         hook(var, phase);
@@ -17102,6 +17123,11 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     if (init_runs.load(std::memory_order_relaxed) != runs_seen && init_failure) {
         QoreException* copy = nullptr;
         try {
+#ifdef DEBUG
+            if (static_var_init_fail_copy()) {
+                throw std::bad_alloc();
+            }
+#endif
             copy = new QoreException(*init_failure);
         } catch (std::bad_alloc&) {
         }
