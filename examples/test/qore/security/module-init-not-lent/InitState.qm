@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 #! a module for module-init-not-lent.qtest, which the test loads through a module path that it prepends, so that it is
-#! not library code: the objects that its initialization creates (in its init closure and in a static member's
-#! initializer) are the module's state, which is not lent (qore#7870)
+#! not library code: the objects that its initialization creates (in its init closure and in the initializers of
+#! its constants and static members) are the module's state, which is not lent (qore#7870)
 
 %modern
 
@@ -44,9 +44,14 @@ public namespace InitState {
         }
     }
 
+    #! created by the initializer of a namespace constant
+    public const NsProbe = new Probe();
+
     #! the module's registry of objects
     public class Registry {
         public {
+            #! created by the initializer of a class constant
+            const ClassProbe = new Probe();
             #! created by the initializer of a static member
             static Probe StaticProbe = new Probe();
             #! created by the module's init closure
@@ -60,6 +65,14 @@ public namespace InitState {
         #! called by the module's init closure
         static init() {
             InitProbe = new Probe();
+        }
+
+        static Probe getNsConst() {
+            return NsProbe;
+        }
+
+        static Probe getClassConst() {
+            return ClassProbe;
         }
 
         static Probe getStatic() {

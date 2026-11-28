@@ -1253,8 +1253,8 @@ public:
     }
 
 private:
-    //! the mark of the module's load and initialization; a member, so that it is removed also if the constructor
-    //! throws (qore#7870)
+    //! the mark of the module's load and initialization (and of a trusted build, whose barrier keeps what it creates
+    //! from being lent already); a member, so that it is removed also if the constructor throws (qore#7870)
     QoreModuleStateInitMarker init_marker;
     bool pushed = false;
     bool record_failed = false;

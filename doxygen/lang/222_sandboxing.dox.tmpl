@@ -1271,12 +1271,12 @@ authenticate();
       returns; code of the restricted code that such a thread runs (a callback that it is given) is still restricted,
       and the objects that the thread creates are not lent
     - an object that module code creates in its initialization (the initializers of its constants, of the static
-      members of its classes and its \c init closure), or with no code of the host on the stack (the module's own shared state), is not lent, also
-      when the module is not library code (one loaded by its path, or found through a module path that a %Program
-      added) and the host loaded it: every %Program that requires the module reaches that state; neither is an
-      object that restricted code creates, a copy that it makes of a lent object, or an object that trusted code
-      creates for it under a host grant (a policy barrier or a system-policy capability): the grant does not outlive
-      itself
+      members of its classes and its \c init closure), or with no code of the host on the stack (the module's own
+      shared state), is not lent, also when the module is not library code (one loaded by its path, or found
+      through a module path that a %Program added) and the host loaded it: every %Program that requires the module
+      reaches that state; neither is an object that restricted code creates, a copy that it makes of a lent object,
+      or an object that trusted code creates for it under a host grant (a policy barrier or a system-policy
+      capability): the grant does not outlive itself
     - a sandbox that governs the calling code still governs the method's code (its policy, limits and interrupts);
       only the restrictions of the calling code's functional domains are lent: the file-system and network policy of
       the sandbox also applies to the paths and locations that the host configured the object with, so that a host

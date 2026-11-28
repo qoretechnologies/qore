@@ -10,6 +10,7 @@
 %requires QUnit
 %requires Util
 %requires FsUtil
+%requires ../../TestInterpreter.qm
 # the modules of the test are found through a module path that the test prepends: they are not library code
 %prepend-module-path "${SCRIPT_DIR}/module-init-not-lent"
 %requires InitState
@@ -42,6 +43,8 @@ class ModuleInitNotLentTest inherits QUnit::Test {
         #! the objects that the module's initialization created: the code that gets them from the module's API
         const InitObjects = {
             "init closure": "InitState::Registry::getInit()",
+            "namespace constant initializer": "InitState::Registry::getNsConst()",
+            "class constant initializer": "InitState::Registry::getClassConst()",
             "static member initializer": "InitState::Registry::getStatic()",
             "separated module's init closure": "InitStateSep::SepRegistry::getInit()",
         };
@@ -54,6 +57,7 @@ class ModuleInitNotLentTest inherits QUnit::Test {
             addTestCase("objects that the host creates, " + m, sub () { testHostObjects(m); });
             addTestCase("a module that a lent method loads, " + m, sub () { testLate(m); });
         }
+        addTestCase("a module compiled with qcc", \testCompiled());
         set_return_value(main());
     }
 
@@ -106,6 +110,45 @@ class ModuleInitNotLentTest inherits QUnit::Test {
         assertEq("FILESYSTEM", p.callFunction("t", lender, path, name), "the late module's object, " + mode);
         # the lent object itself is still lent
         assertEq("none", runWith(mode, PO_NO_FILESYSTEM, lender), "the lent object, " + mode);
+    }
+
+    #! the objects that the initialization of a module compiled with qcc creates are not lent
+    private testCompiled() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        string libdir = ENV.QORE_LIBDIR ?? dirname(TestInterpreter::qore_interpreter());
+        TmpDir tmp("qore-module-init-not-lent-aot-");
+        string target = tmp.path + DirSep + "InitStateAot.qmod";
+        string src = normalize_dir(get_script_dir()) + DirSep + "module-init-not-lent" + DirSep + "InitStateAot.qm";
+        int status;
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s --module "
+            "--strip-source -o %s %s 2>&1", quote(libdir), quote(libdir), quote(libdir), quote(qcc), quote(target),
+            quote(src)), \status);
+        assertEq(0, status, "qcc: " + out);
+        assertTrue(is_file(target), "the compiled module");
+        # loaded by its path: not library code
+        load_module(target);
+        foreach string mode in (keys Modes) {
+            foreach string get in (("getInit", "getStatic", "getNsConst")) {
+                Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+                p.setExecMode(Modes{mode});
+                p.parse(sprintf("%%modern\n%%requires InitStateAot\nstring sub t() { try { return "
+                    "InitStateAot::AotRegistry::%s().probe(); } catch (hash<ExceptionInfo> ex) { return ex.err + "
+                    "\": \" + ex.desc; } }", get), "aot");
+                assertEq("FILESYSTEM", p.callFunction("t"), sprintf("compiled module: %s, %s", get, mode));
+            }
+        }
+        # an object that the host creates is lent
+        object o = create_object("InitStateAot::AotProbe");
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.parse("%modern\nstring sub t(object o) { return call_object_method(o, \"probe\"); }", "aot-host");
+        assertEq("none", p.callFunction("t", o), "compiled module: created by the host");
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
     #! runs code in a Program with the given restrictions and returns its result or the code of its exception
