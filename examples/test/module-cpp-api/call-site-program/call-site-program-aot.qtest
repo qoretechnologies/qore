@@ -71,6 +71,11 @@ public namespace CallSiteTenantMod {
         return c();
     }
 
+    #! returns a closure of the module that returns its argument
+    public code sub modArgClosure() {
+        return auto sub (auto a) { return a; };
+    }
+
     #! calls the builtin function in a closure of its own
     public hash<auto> sub modOwnClosure() {
         code c = auto sub () { return CallSiteProbe::report(); };
@@ -99,6 +104,10 @@ hash<auto> sub module_via_ref(Program p) { return CallSiteTenantMod::modViaRef(p
 hash<auto> sub module_background() { return CallSiteTenantMod::modBackground(); }
 hash<auto> sub module_expr_closure(Program p) { return CallSiteTenantMod::modExprClosure(p); }
 hash<auto> sub module_own_closure() { return CallSiteTenantMod::modOwnClosure(); }
+code sub mk_arg_closure() { return auto sub (auto a) { return a; }; }
+code sub mk_arg_ref() { return \\\\ident(); }
+auto sub ident(auto a) { return a; }
+code sub module_arg_closure() { return CallSiteTenantMod::modArgClosure(); }
 hash<auto> sub expr_closure(Program p) {
     code c = p.getExpression('auto sub () { return CallSiteProbe::report(); }', 'expr').eval();
     return c();
@@ -149,6 +158,16 @@ check_site(\"tenant-via-ref\", -1, tenant.callFunction(\"via_ref\", trusted));
 check_site(\"module-expr-closure\", -1, tenant.callFunction(\"module_expr_closure\", trusted));
 check_site(\"tenant-expr-closure\", -1, tenant.callFunction(\"expr_closure\", trusted));
 check_site(\"tenant-expr-background\", -1, tenant.callFunction(\"expr_background\", trusted));
+# a builtin in an argument expression of the host's call of a tenant's or module's closure or reference is the host's
+code ac = tenant.callFunction(\"mk_arg_closure\");
+code ar = tenant.callFunction(\"mk_arg_ref\");
+code mc = tenant.callFunction(\"module_arg_closure\");
+check_site(\"host-arg-closure\", host, ac(CallSiteProbe::report()));
+check_site(\"host-arg-ref\", host, ar(CallSiteProbe::report()));
+check_site(\"host-arg-named\", host, ac(a: CallSiteProbe::report()));
+check_site(\"host-arg-module-closure\", host, mc(CallSiteProbe::report()));
+code hc = hash<auto> sub () { return ac(CallSiteProbe::report()); };
+check_site(\"host-arg-in-closure\", host, hc());
 # a closure of the module's own code is the module's code
 check_site(\"module-own-closure\", module_id, tenant.callFunction(\"module_own_closure\"));
 # a builtin that a background expression calls is the code of the Program that the expression runs in
@@ -160,7 +179,9 @@ check_site(\"host-background\", host, q.get());
 
         const Expected = "distinct ok\nhost ok\ntenant-closure ok\nmodule-function ok\nmodule-closure ok\n"
             + "module-via-ref ok\ntenant-via-ref ok\nmodule-expr-closure ok\ntenant-expr-closure ok\n"
-            + "tenant-expr-background ok\nmodule-own-closure ok\nmodule-background ok\nhost-background ok\n";
+            + "tenant-expr-background ok\nhost-arg-closure ok\nhost-arg-ref ok\nhost-arg-named ok\n"
+            + "host-arg-module-closure ok\nhost-arg-in-closure ok\nmodule-own-closure ok\nmodule-background ok\n"
+            + "host-background ok\n";
     }
 
     private {

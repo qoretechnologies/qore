@@ -86,6 +86,12 @@ hash<auto> sub expr_background(Program p) {
         \"expr\").eval();
     return c();
 }
+code sub mk_arg_closure() { return auto sub (auto a) { return a; }; }
+code sub mk_arg_ref() { return \\ident(); }
+auto sub ident(auto a) { return a; }
+code sub get_expr_arg_closure(Program p) {
+    return p.getExpression('auto sub (auto a) { return (a, CallSiteProbe::report()); }', \"expr\").eval();
+}
 code sub get_expr_closure(Program p) {
     return p.getExpression('auto sub () { return CallSiteProbe::report(); }', \"expr\").eval();
 }
@@ -151,6 +157,7 @@ code sub mk_closure_background() {
         addTestCase("call references that another Program's object gives tenant code", \programCallRefTest());
         addTestCase("call references of a Program's own code", \ownCallRefTest());
         addTestCase("builtins that a background expression calls", \backgroundTest());
+        addTestCase("the arguments of a call of a tenant's reference or closure", \argumentsTest());
         addTestCase("no Qore thread", \unregisteredTest());
         set_return_value(main());
     }
@@ -333,6 +340,39 @@ code sub mk_closure_background() {
         checkCallSite("host: builtin function", host_id, q.get(), False);
         background q.push(probe.report());
         checkCallSite("host: builtin method", host_id, q.get());
+    }
+
+    #! a builtin in an argument expression of the host's call of a tenant's reference or closure is the host's call
+    /** The arguments are the calling code's, whether they are evaluated before the call or inside it, as execution
+        modes do differently; the calls that the reference or closure makes are judged as before
+    */
+    argumentsTest() {
+        Program p = getTrusted();
+        foreach Program t in ((tenant, restricted)) {
+            string tl = (t == tenant) ? "governed tenant: " : "restricting tenant: ";
+            code ac = t.callFunction("mk_arg_closure");
+            code ar = t.callFunction("mk_arg_ref");
+            hash<auto> pre = CallSiteProbe::report();
+            checkCallSite(tl + "pre-evaluated argument", host_id, ac(pre), False);
+            checkCallSite(tl + "closure argument", host_id, ac(CallSiteProbe::report()), False);
+            checkCallSite(tl + "function reference argument", host_id, ar(CallSiteProbe::report()), False);
+            checkCallSite(tl + "named closure argument", host_id, ac(a: CallSiteProbe::report()), False);
+            checkCallSite(tl + "call_function() argument", host_id, call_function(ac, CallSiteProbe::report()),
+                False);
+            code hc = hash<auto> sub () { return ac(CallSiteProbe::report()); };
+            checkCallSite(tl + "closure argument in a host closure", host_id, hc(), False);
+            code hr = hash<auto> sub () { return ar(CallSiteProbe::report()); };
+            checkCallSite(tl + "reference argument in a host closure", host_id, hr(), False);
+            # the tenant's closure made in another Program: its argument is the host's, its own call fails closed
+            code ec = t.callFunction("get_expr_arg_closure", p);
+            list<auto> l = ec(CallSiteProbe::report());
+            checkCallSite(tl + "expression closure argument", host_id, l[0], False);
+            checkCallSite(tl + "expression closure's own call", -1, l[1], False);
+            code hec = list<auto> sub () { return ec(CallSiteProbe::report()); };
+            l = hec();
+            checkCallSite(tl + "expression closure argument in a host closure", host_id, l[0], False);
+            checkCallSite(tl + "expression closure's own call in a host closure", -1, l[1], False);
+        }
     }
 
     #! returns a new Program that the host trusts (no sandbox)
