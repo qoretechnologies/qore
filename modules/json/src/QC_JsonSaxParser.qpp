@@ -223,6 +223,9 @@ bool JsonSaxParser::cmpRestToken(ParseState& state, const char* tok) {
         ++tok;
     }
     int next = peek(state);
+    if (*state.xsink) {
+        return false;
+    }
     if (next == -1 || next == ',' || next == ']' || next == '}') {
         return true;
     }
@@ -810,8 +813,7 @@ int JsonSaxParser::parse(const QoreStringNode* json_str, ResolvedCallReferenceNo
         return -1;
     }
     if (peek(state) != -1) {
-        xsink->raiseException("JSON-SAX-PARSE-ERROR",
-            "extra text after JSON data at line %d, column %d", state.line_number, state.column);
+        raiseParseError(state, "extra text after JSON data at line %d, column %d", state.line_number, state.column);
         return -1;
     }
 
@@ -857,8 +859,7 @@ int JsonSaxParser::parseStream(QoreObject* stream, ResolvedCallReferenceNode* ca
         return -1;
     }
     if (peek(state) != -1) {
-        xsink->raiseException("JSON-SAX-PARSE-ERROR",
-            "extra text after JSON data at line %d, column %d", state.line_number, state.column);
+        raiseParseError(state, "extra text after JSON data at line %d, column %d", state.line_number, state.column);
         return -1;
     }
 
@@ -981,7 +982,6 @@ JsonSaxParser::constructor() {
     @throw INVALID-ENCODING the JSON text in another encoding than UTF-8 is not valid in its encoding (it is
     converted to UTF-8 to be parsed), or a string or key of the JSON text is not valid UTF-8: the description has the
     line and column after its closing quote and the byte offset in its value of the first invalid byte sequence
-    (since json 3.0)
     @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
 */
 nothing JsonSaxParser::parse(string json_str, code callback) {

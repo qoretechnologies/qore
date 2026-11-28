@@ -99,6 +99,9 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
             "GB18030": "中文€😀é",
             "UTF-7": "é€😀日本+-",
         };
+
+        #! a document with every kind of value, read up to each position
+        const Doc = "{\"a\": [1, -2.5e3, true, false, null, \"x\\u0041\"], \"b\": {}, \"c\": []}";
     }
 
     constructor() : Test("JsonSaxStreamEncodingTest", "1.0") {
@@ -106,6 +109,7 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
         addTestCase("large valid streams", \largeValid());
         addTestCase("invalid sequences", \invalidSequences());
         addTestCase("an error at every position", \errorAtEveryPosition());
+        addTestCase("a callback error at every event", \callbackErrorAtEveryEvent());
         addTestCase("an invalid sequence stops the reads", \invalidStopsReads());
         addTestCase("stream and encoding errors", \otherErrors());
         set_return_value(main());
@@ -214,12 +218,17 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
         };
         list<list<auto>> rv = ();
         foreach string enc in (keys bad) {
+            *string reason = skipReason(enc);
+            if (reason) {
+                printf("%s: invalid sequences skipped: %s\n", enc, reason);
+                continue;
+            }
             string chars = Chars{enc};
             string text = jsonText(chars, 6000);
             int size = encode(text, enc).size();
             # the iconv of some platforms (musl's) decodes some invalid sequences (ex: the Shift_JIS lead byte 81
             # followed by 20) without an error; a character cut off by the end is still invalid there
-            *string reason = encoding_decodes_invalid(enc, bad{enc});
+            reason = encoding_decodes_invalid(enc, bad{enc});
             if (reason) {
                 printf("%s: invalid sequences skipped: %s\n", enc, reason);
             } else {
@@ -274,14 +283,21 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
 
     #! an error reading the text at every position of a document is raised alone, wherever the parser is
     errorAtEveryPosition() {
-        string doc = "{\"a\": [1, -2.5e3, true, false, null, \"x\\u0041\"], \"b\": {}, \"c\": []}";
-        for (int i = 0; i <= doc.length(); ++i) {
-            string prefix = doc.substr(0, i);
-            # a low surrogate that does not follow a high surrogate, and a code unit cut off by the end, read one
-            # byte at a time, so that the parser sees the error wherever it reads next
+        # a low surrogate that does not follow a high surrogate, if the platform refuses it
+        *string reason = encoding_decodes_invalid("UTF-16LE", <00dc>);
+        if (reason) {
+            printf("UTF-16LE: invalid sequences skipped: %s\n", reason);
+        }
+        for (int i = 0; i <= Doc.length(); ++i) {
+            string prefix = Doc.substr(0, i);
+            # the invalid sequence, and a code unit cut off by the end, read one byte at a time, so that the parser
+            # sees the error wherever it reads next
             binary p16 = binary(convert_encoding(prefix, "UTF-16LE"));
-            checkError(new CountingInputStream(p16 + <00dc> + binary(convert_encoding(doc.substr(i), "UTF-16LE")), 1),
-                "UTF-16LE", "INVALID-ENCODING", invalidRegex("UTF-16LE", p16.size()), sprintf("invalid at %d", i));
+            if (!reason) {
+                checkError(new CountingInputStream(p16 + <00dc> + binary(convert_encoding(Doc.substr(i), "UTF-16LE")),
+                    1), "UTF-16LE", "INVALID-ENCODING", invalidRegex("UTF-16LE", p16.size()),
+                    sprintf("invalid at %d", i));
+            }
             checkError(new CountingInputStream(p16 + <41>, 1), "UTF-16LE", "INVALID-ENCODING",
                 invalidRegex("UTF-16LE", p16.size()), sprintf("cut off at %d", i));
             # an exception of the stream is the second exception of the parse error, and the only one after it
@@ -289,6 +305,33 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
                 checkError(new FailingInputStream(encode(prefix, enc)), enc, "JSON-SAX-PARSE-ERROR",
                     "^stream read error: TEST-STREAM-ERROR$", sprintf("%s stream error at %d", enc, i),
                     "TEST-STREAM-ERROR");
+            }
+        }
+    }
+
+    #! an exception of the callback at each event in turn is the only exception of the parse
+    callbackErrorAtEveryEvent() {
+        int n = events(Doc).size();
+        assertGt(10, n);
+        for (int event = 0; event < n; ++event) {
+            foreach string enc in ("UTF-8", "UTF-16LE") {
+                # the number of events before the one whose callback raises
+                int left = event;
+                code cb = sub (hash<auto> e) {
+                    if (!left--) {
+                        throw "TEST-CALLBACK-ERROR", sprintf("event %y", e.type);
+                    }
+                };
+                *hash<ExceptionInfo> ex;
+                try {
+                    JsonSaxParser p();
+                    p.parseStream(new CountingInputStream(encode(Doc, enc), 1), cb, enc);
+                } catch (hash<ExceptionInfo> e) {
+                    ex = e;
+                }
+                string label = sprintf("%s: callback error at event %d", enc, event);
+                assertEq("TEST-CALLBACK-ERROR", ex.err, label);
+                assertNothing(ex.next, label + ": no other exception");
             }
         }
     }

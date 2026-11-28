@@ -2217,10 +2217,9 @@
     \c QORE_DISABLE_DIRECT_OBJECT_CALLS; issue #7336).
 
     @par C++ API: Converting Text in Blocks
-    A binary module can convert text read in blocks from one encoding to another with the new
-    \c q_get_encoding_conversion_transform() (\c _QORE_HAS_ENCODING_CONVERSION_TRANSFORM), which keeps the state of
-    the conversion between blocks and reports the first invalid byte sequence with its offset in the input, as
-    @ref Qore::EncodingConversionInputStream "EncodingConversionInputStream" does
+    \c q_get_encoding_conversion_transform() (\c _QORE_HAS_ENCODING_CONVERSION_TRANSFORM) converts text in blocks,
+    keeping the state of the conversion between blocks, and reports the first invalid byte sequence with its offset,
+    as @ref Qore::EncodingConversionInputStream "EncodingConversionInputStream" does
     (<a href="https://github.com/qoretechnologies/qore/issues/6719">issue 6719</a>).
 
     @subsection qore_3_0_0_deprecated Deprecated Features
