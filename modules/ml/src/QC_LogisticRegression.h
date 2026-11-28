@@ -55,24 +55,31 @@ public:
     DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
 
+    //! fit() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL void fitLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
+
     //! Fit on sparse feature matrix (thread-safe)
     DLLLOCAL void fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
 
     //! SGD update with new data (thread-safe)
     DLLLOCAL void update(const MatrixXd& X, const VectorXd& y, double learning_rate, ExceptionSink* xsink);
 
-    //! update() with the model's lock held, for a call that maps a record under the same lock
+    //! update() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL void updateLocked(const StateLock& lk,
         const MatrixXd& X, const VectorXd& y, double learning_rate, ExceptionSink* xsink);
 
     //! Predict for a single row vector
     DLLLOCAL QoreHashNode* predict(const RowVectorXd& point, ExceptionSink* xsink) const;
 
-    //! predict() with the model's lock held, for a call that maps a record under the same lock
+    //! predict() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL QoreHashNode* predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
 
     //! Predict for multiple rows
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
+
+    //! predictMatrix() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* predictMatrixLocked(const StateLock& lk, const MatrixXd& X, ExceptionSink* xsink) const;
 
     DLLLOCAL std::string getAlgorithmName() const override { return "LogisticRegression"; }
 

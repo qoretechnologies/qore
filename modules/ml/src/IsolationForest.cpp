@@ -61,7 +61,13 @@ double QoreIsolationForest::averagePathLength(int n) {
 }
 
 void QoreIsolationForest::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    fitLocked(lk, data, xsink, names);
+}
+
+void QoreIsolationForest::fitLocked(const StateLock& lk,
+    const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    assert(&lk.model == this);
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "cannot fit on empty data: provide at least one sample with one feature");
@@ -293,7 +299,13 @@ QoreHashNode* QoreIsolationForest::scoreLocked(const StateLock& lk,
 }
 
 QoreListNode* QoreIsolationForest::scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return scoreMatrixLocked(lk, data, xsink);
+}
+
+QoreListNode* QoreIsolationForest::scoreMatrixLocked(const StateLock& lk,
+    const MatrixXd& data, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before scoring");

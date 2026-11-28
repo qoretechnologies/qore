@@ -65,17 +65,24 @@ public:
     //! Transform a single point
     DLLLOCAL QoreHashNode* transformInternal(const RowVectorXd& point, ExceptionSink* xsink);
 
-    //! transformInternal() with the model's lock held, for a call that maps a record under the same lock
+    //! transformInternal() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL QoreHashNode* transformInternalLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink);
 
     //! Transform multiple points
     DLLLOCAL QoreListNode* transformMatrix(const MatrixXd& data, ExceptionSink* xsink);
+
+    //! transformMatrix() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* transformMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink);
 
     //! Transform multiple points as dense column buffers
     DLLLOCAL QoreHashNode* transformMatrixColumns(const MatrixXd& data, ExceptionSink* xsink);
 
     //! Fit and transform atomically (single lock acquisition); the field names, if given, change with the model
     DLLLOCAL QoreListNode* fitTransformInternal(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
+
+    //! fitTransformInternal() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* fitTransformInternalLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names = nullptr);
 
     //! Fit and transform atomically, returning dense column buffers

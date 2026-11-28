@@ -32,6 +32,10 @@
 /** MLPipeline ensures that the same data transformations are applied consistently
     during both training and prediction.
 
+    A fit, transformation, prediction or serialization of a pipeline holds the locks of all of its steps' models for
+    the whole call, so that it uses one fitted state of each step; a direct call of a step object, or a call of another
+    pipeline that shares a step object, waits for it.
+
     @par Example:
     @code{.py}
 MLPipeline p();

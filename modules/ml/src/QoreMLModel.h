@@ -120,6 +120,12 @@ public:
         return true;
     }
 
+    //! Serializes the fitted model state to a binary blob; with the lock held
+    DLLLOCAL std::vector<uint8_t> serializeState(const StateLock& lk) const {
+        assert(&lk.model == this);
+        return serializeStateLocked();
+    }
+
     //! Returns true if the model has been fitted; with the lock held
     DLLLOCAL bool isFitted(const StateLock& lk) const {
         assert(&lk.model == this);

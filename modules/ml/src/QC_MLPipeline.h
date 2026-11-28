@@ -43,7 +43,9 @@
 #include "QC_LogisticRegression.h"
 #include "QC_KNN.h"
 
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <variant>
 
@@ -75,6 +77,57 @@ struct PipelineStep {
     PipelineStepType type;
     //! the step object; see QoreMLPipeline for which reference keeps it
     QoreObject* obj;
+};
+
+//! The models of a pipeline's steps, referenced and locked for a whole pipeline call (qore#7896)
+/** The locks are taken in the order of the models' addresses, each model once (a step object can be in a pipeline
+    more than once), and with the pipeline's own lock held; a step's lock is never held while a pipeline's lock is
+    taken, so pipelines that share step objects in any order cannot wait for each other's locks.
+*/
+class MLPipelineStepLocks {
+public:
+    //! References and locks the models of the steps; raises an exception if a step object has been deleted
+    DLLLOCAL MLPipelineStepLocks(const std::vector<PipelineStep>& steps, ExceptionSink* xsink);
+
+    //! Releases the locks, then the references
+    DLLLOCAL ~MLPipelineStepLocks();
+
+    MLPipelineStepLocks(const MLPipelineStepLocks&) = delete;
+    MLPipelineStepLocks& operator=(const MLPipelineStepLocks&) = delete;
+
+    //! Returns the model of the step at the index
+    template <typename T>
+    DLLLOCAL T* model(size_t i) const {
+        assert(i < n_models);
+        return static_cast<T*>(models[i]);
+    }
+
+    //! Returns the held lock of the model of the step at the index
+    DLLLOCAL const QoreMLModel::StateLock& lock(size_t i) const;
+
+private:
+    //! the number of steps whose storage is in the object
+    static constexpr size_t InlineSteps = 8;
+
+    ExceptionSink* xsink;
+    //! the number of referenced models, one per step
+    size_t n_models = 0;
+    //! the number of locks, one per model
+    size_t n_locks = 0;
+    //! the storage of the models, the order and the locks of up to InlineSteps steps
+    QoreMLModel* inline_models[InlineSteps];
+    QoreMLModel* inline_order[InlineSteps];
+    std::optional<QoreMLModel::StateLock> inline_locks[InlineSteps];
+    //! the storage for more steps
+    std::unique_ptr<QoreMLModel*[]> heap_models;
+    std::unique_ptr<QoreMLModel*[]> heap_order;
+    std::unique_ptr<std::optional<QoreMLModel::StateLock>[]> heap_locks;
+    //! the referenced model of each step
+    QoreMLModel** models = inline_models;
+    //! the models in the order of their locks, each once
+    QoreMLModel** order = inline_order;
+    //! the locks, in the order of \c order
+    std::optional<QoreMLModel::StateLock>* locks = inline_locks;
 };
 
 //! MLPipeline — chains preprocessors and an estimator into a single fit/predict unit
@@ -170,12 +223,12 @@ private:
     //! Check if a step type is a transformer (not an estimator)
     DLLLOCAL static bool isTransformer(PipelineStepType type);
 
-    //! Apply a single transformer step to data
-    DLLLOCAL MatrixXd applyTransformer(const PipelineStep& step, const MatrixXd& data,
+    //! Apply the transformer step at the index to data, with the steps' locks held
+    DLLLOCAL MatrixXd applyTransformer(const MLPipelineStepLocks& sl, size_t i, const MatrixXd& data,
         ExceptionSink* xsink) const;
 
-    //! Fit a single transformer step and return transformed data
-    DLLLOCAL MatrixXd fitTransformer(const PipelineStep& step, const MatrixXd& data,
+    //! Fit the transformer step at the index and return transformed data, with the steps' locks held
+    DLLLOCAL MatrixXd fitTransformer(const MLPipelineStepLocks& sl, size_t i, const MatrixXd& data,
         ExceptionSink* xsink);
 };
 

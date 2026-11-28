@@ -76,14 +76,21 @@ public:
     //! leaves the model as it was
     DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
+    //! fit() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL void fitLocked(const StateLock& lk,
+        const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
+
     //! Score a single row vector; returns anomaly score in [0, 1] (thread-safe after fitting)
     DLLLOCAL QoreHashNode* score(const RowVectorXd& point, ExceptionSink* xsink) const;
 
-    //! score() with the model's lock held, for a call that maps a record under the same lock
+    //! score() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL QoreHashNode* scoreLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
 
     //! Score multiple rows (thread-safe after fitting)
     DLLLOCAL QoreListNode* scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const;
+
+    //! scoreMatrix() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* scoreMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
 
     DLLLOCAL std::string getAlgorithmName() const override { return "IsolationForest"; }
 

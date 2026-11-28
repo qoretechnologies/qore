@@ -40,13 +40,13 @@ public:
     //! Learn vocabulary from a list of text documents
     DLLLOCAL void fit(const QoreListNode* documents, ExceptionSink* xsink);
 
-    //! fit() with the model's lock held, for a call that maps a record under the same lock
+    //! fit() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL void fitLocked(const StateLock& lk, const QoreListNode* documents, ExceptionSink* xsink);
 
     //! Transform text documents into numeric feature vectors
     DLLLOCAL QoreListNode* transform(const QoreListNode* documents, ExceptionSink* xsink) const;
 
-    //! transform() with the model's lock held, for a call that maps a record under the same lock
+    //! transform() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL QoreListNode* transformLocked(const StateLock& lk,
         const QoreListNode* documents, ExceptionSink* xsink) const;
 

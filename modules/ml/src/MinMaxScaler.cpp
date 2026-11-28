@@ -185,7 +185,13 @@ MatrixXd QoreMinMaxScaler::inverseTransformLocked(const StateLock& lk,
 
 MatrixXd QoreMinMaxScaler::fitTransform(const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return fitTransformLocked(lk, data, xsink, names);
+}
+
+MatrixXd QoreMinMaxScaler::fitTransformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names) {
+    assert(&lk.model == this);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",

@@ -321,7 +321,13 @@ double QoreGMM::computeLogLikelihood(const MatrixXd& data) const {
 }
 
 void QoreGMM::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    fitLocked(lk, data, xsink, names);
+}
+
+void QoreGMM::fitLocked(const StateLock& lk,
+    const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    assert(&lk.model == this);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-GMM-ERROR",
@@ -589,7 +595,12 @@ QoreHashNode* QoreGMM::predictLocked(const StateLock& lk, const RowVectorXd& poi
 }
 
 QoreListNode* QoreGMM::predictMatrix(const MatrixXd& data, ExceptionSink* xsink) const {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return predictMatrixLocked(lk, data, xsink);
+}
+
+QoreListNode* QoreGMM::predictMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-GMM-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
