@@ -4263,7 +4263,7 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                             }
                             work_xsink.clear();
                         } else if (rv->getType() == NT_HASH) {
-                            new_poll_info = rv.release().get<QoreHashNode>();
+                            new_poll_info = rv.releaseAs<QoreHashNode>();
                             // an operation of sandboxed code cannot have the controller poll the connection socket
                             // of a server (qore#7338); checked here, with the submitter's sandbox context applied
                             if (AsyncIoControllerPriv::checkPollInfoServerSockets(new_poll_info, &work_xsink)) {
@@ -6002,7 +6002,7 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
             result->getFullTypeName());
         return nullptr;
     }
-    return result.release().get<QoreHashNode>();
+    return result.releaseAs<QoreHashNode>();
 }
 
 bool AsyncIoControllerPriv::pollInfoMatchesSocketHash(const PollInfo& pinfo,

@@ -5646,7 +5646,7 @@ static QoreHashNode* qore_socket_exec_read_http_chunked_body(QoreSocket* s, int 
             "expected hash output from async chunked body read operation, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 static bool qore_socket_exec_process_sse_char_intern(qore_socket_private* priv, QoreString& str, int& eol_count,
@@ -5717,7 +5717,7 @@ static QoreHashNode* qore_socket_exec_read_server_sent_event(QoreSocket* s, cons
             "expected hash output from async SSE read operation, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 static int64 qore_socket_exec_recv_integer(QoreSocket* s, const char* meth, int len, void* targ, int timeout_ms,
@@ -8772,7 +8772,7 @@ QoreListNode* qore_socket_resolve_addrinfo_asyncio(ExceptionSink* xsink, const c
             "expected a list from async address resolution, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreListNode>();
+    return rv.releaseAs<QoreListNode>();
 }
 
 QoreFuture* qore_socket_resolve_addrinfo_asyncio_future(ExceptionSink* xsink, const char* node, const char* service,
@@ -9243,7 +9243,7 @@ QoreHashNode* qore_socket_resolve_hostbyaddr_asyncio(ExceptionSink* xsink, const
             rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 class QoreSocketControllerResolveNameInfoPollOperation : public SocketPollOperationBase {
@@ -17598,7 +17598,7 @@ QoreObject* SocketPollOperationBase::getReferencedSocketObject(ExceptionSink* xs
             v->getFullTypeName());
         return nullptr;
     }
-    return v.release().get<QoreObject>();
+    return v.releaseAs<QoreObject>();
 }
 
 //! returns the members of the operation of the object that it keeps with the operation, or nullptr (qore#6839)

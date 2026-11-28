@@ -4189,7 +4189,7 @@ static QoreHashNode* qore_socket_object_exec_read_http_chunked_body(QoreSocketOb
                 "expected hash output from async chunked body read operation, got '%s'", rv->getFullTypeName());
             return nullptr;
         }
-        return rv.release().get<QoreHashNode>();
+        return rv.releaseAs<QoreHashNode>();
     }
 
     my_socket_priv* priv = my_socket_priv::getPriv(*s);
@@ -4335,7 +4335,7 @@ static QoreHashNode* qore_socket_object_exec_read_server_sent_event(QoreSocketOb
             "expected hash output from async SSE read operation, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 static int qore_socket_object_exec_send_http_message(QoreSocketObject* s, QoreHashNode* info,
@@ -4453,7 +4453,7 @@ static int qore_socket_object_exec_run_http_trailer_callback(
         case NT_NOTHING:
             break;
         case NT_HASH:
-            trailer = rv.release().get<QoreHashNode>();
+            trailer = rv.releaseAs<QoreHashNode>();
             break;
         default:
             xsink->raiseException("HTTP-TRAILER-ERROR", "chunked callback returned type '%s'; expecting 'hash' "
@@ -7648,7 +7648,7 @@ QoreHashNode* QoreSocketObject::getQuicSessionGoawayState(int64_t session_id, Ex
     if (*xsink) {
         return nullptr;
     }
-    return h->getType() == NT_HASH ? h.release().get<QoreHashNode>() : nullptr;
+    return h->getType() == NT_HASH ? h.releaseAs<QoreHashNode>() : nullptr;
 }
 
 bool QoreSocketObject::isQuicGoawayReceived(int64_t session_id, ExceptionSink* xsink) {
@@ -7670,7 +7670,7 @@ QoreObject* QoreSocketObject::getQuicPeerCertificate(int64_t session_id, Excepti
     if (*xsink || cert->isNothing()) {
         return nullptr;
     }
-    return cert->getType() == NT_OBJECT ? cert.release().get<QoreObject>() : nullptr;
+    return cert->getType() == NT_OBJECT ? cert.releaseAs<QoreObject>() : nullptr;
 }
 
 QoreStringNode* QoreSocketObject::getQuicSSLCipherName(int64_t session_id, ExceptionSink* xsink) {
@@ -7861,7 +7861,7 @@ QoreHashNode* qore_socket_object_private::getQuicStreamTrailers(int64_t session_
     if (*xsink || rv->getType() != NT_HASH) {
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 void QoreSocketObject::cleanupQuicStream(int64_t session_id, int64_t stream_id,

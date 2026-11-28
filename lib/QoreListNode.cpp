@@ -532,7 +532,7 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         l = init.get<QoreListNode>();
         lti = qore_list_private::get(*l)->complexTypeInfo;
         if (lti && (QoreTypeInfo::equal(typeInfo, lti) || qore_list_keeps_typed_callables(typeInfo, lti))) {
-            return holder.release().get<QoreListNode>();
+            return holder.releaseAs<QoreListNode>();
         }
         // try to fold the type
         if (!l->is_unique()) {
@@ -611,7 +611,7 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         l->priv->valid = true;
     }
     l->priv->complexTypeInfo = typeInfo;
-    return holder.release().get<QoreListNode>();
+    return holder.releaseAs<QoreListNode>();
 }
 
 #ifdef DEBUG
