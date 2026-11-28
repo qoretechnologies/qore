@@ -749,8 +749,29 @@ authenticate();
       deserializes data that sandboxed code produced, records itself as the code that chose the connection: it must
       validate those arguments (an allowlist of destinations, for example) or not take them from the caller
 
+    Each entry also records the functional domains that the code that it acted for is restricted from, as
+    @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()" sees them when it chose
+    (qore#7910): the code of a library module has no parse options of its own, so a datasource that a library module
+    (such as DbDataProvider) creates or configures from a value that restricted code gives has the restricted code's
+    domains, and a driver whose connections reach domains that the database domain does not cover (the \c jdbc driver
+    of the \c jni module, whose drivers can reach files, the network and other processes) can limit them.  Using a
+    connection is never choosing it, and a trusted build
+    (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") stops at its caller,
+    so a datasource or pool that trusted code creates for others in one, or at startup, has none of its users' domains;
+    a datasource or pool that library code creates lazily, when restricted code first needs it, has that code's domains
+    for its lifetime.  Library code that creates a datasource for its caller from a configuration that its own creator
+    chose creates it with a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" that the creator's
+    code created with the configuration: the datasource records the calling code's restrictions, sandbox and policy,
+    but the domains of the code that created the snapshot, as using a datasource is not choosing it.  A
+    @ref DbDataProvider::DatasourceConnection "DatasourceConnection" creates its datasources so, from a snapshot of the
+    code that created (or deserialized) the connection: a connection that the host lends to restricted code is the
+    host's choice, and a connection that restricted code created is its own.  Inside a method of a lent object, the
+    domains that a host grant lends (\c FILESYSTEM and \c NETWORK) are not recorded for the code that the object was
+    lent to: a lent object whose methods create a datasource from a value that the borrower gives must validate it.
+
     A binary DBI driver reads the record with \c Datasource::getConnectChoosers() and
-    \c Datasource::addOptionChooser() in the C++ API (\c _QORE_HAS_DATASOURCE_CONNECT_CHOOSERS).
+    \c Datasource::addOptionChooser() in the C++ API (\c _QORE_HAS_DATASOURCE_CONNECT_CHOOSERS), and the domains with
+    \c QoreDatasourceConnectChoosers::getCallerDomainRestrictions() (\c _QORE_HAS_DATASOURCE_CHOOSER_CALLER_DOMAINS).
 
     @subsection sandbox_module_state Module State
 
