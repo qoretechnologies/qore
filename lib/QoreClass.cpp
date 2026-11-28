@@ -8012,6 +8012,54 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_copy_fault(QoreProgram* target
     return rv.release();
 }
 
+std::atomic<void (*)(const void*)> qore_static_var_copy_hook{nullptr};
+
+bool QoreVarInfo::dbgTryReplaceValue(QoreValue v, ExceptionSink* xsink) {
+    ValueHolder holder(v, xsink);
+    AbstractQoreNode* old;
+    {
+        QoreOptionalVarRWWriteLocker al(rwl);
+        if (!al) {
+            return false;
+        }
+        QoreValue nv = holder.release();
+        // returns the node to release: the old value's, or the new value's for a fixed-type value holder
+        old = val.assignAssume(nv);
+    }
+    // released with the lock released, as an assignment releases the old value
+    if (old) {
+        old->deref(xsink);
+    }
+    return true;
+}
+
+//! sets the test hook that the copy of a static variable calls with the read lock of the source variable held
+//! (qore#7843); debug builds only, looked up by test modules with dlsym()
+/** The hook is called with the source variable (see qore_dbg_class_static_var()) by every copy of a static
+    variable in any thread, also those of the system classes when a Program is created; it must not wait for the write
+    lock of the variable
+*/
+extern "C" DLLEXPORT void qore_dbg_set_static_var_copy_hook(void (*hook)(const void*)) {
+    qore_static_var_copy_hook.store(hook, std::memory_order_release);
+}
+
+//! returns the static variable \a name of class \a qc, for qore_dbg_set_static_var_copy_hook(), or nullptr if the
+//! class has no such variable (qore#7843); debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT const void* qore_dbg_class_static_var(const QoreClass* qc, const char* name) {
+    return qore_class_private::get(*qc)->vars.find(name);
+}
+
+//! replaces the value of the static variable \a var with \a v if no thread holds a lock of the variable
+//! (qore#7843); debug builds only, for tests (see dlsym())
+/** @param var the variable, as qore_dbg_class_static_var() returns it
+    @param v the new value; a reference is taken
+
+    @return true if the value was replaced, false if a lock of the variable is held
+*/
+extern "C" DLLEXPORT bool qore_dbg_static_var_try_replace(const void* var, QoreValue v, ExceptionSink* xsink) {
+    return const_cast<QoreVarInfo*>(static_cast<const QoreVarInfo*>(var))->dbgTryReplaceValue(v.refSelf(), xsink);
+}
+
 //! makes import copies of \a count classes in a namespace of their own and resolves them as the copy of a whole
 //! namespace does (QoreClassList::resolveCopy()) (qore#7704); debug builds only, for tests (see dlsym())
 /** @param classes the classes to copy; the base classes of each must be among them

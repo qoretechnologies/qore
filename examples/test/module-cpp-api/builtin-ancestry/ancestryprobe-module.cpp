@@ -42,6 +42,11 @@
       user data, a system constructor, methods, a member and a static variable, imported while its parent class is
       still getting base classes, after a first import without a fault (whose copies the \c new_copy pointers of
       the source class must point to again after a failed import)
+    - <tt>AncestryProbe::staticVarCopy(Program target, Program source, string path, string var, auto value,
+      int step)</tt>: as copyFault(), while the copy of the static variable \a var tries to assign \a value to the
+      source variable when its value is copied, with the libqore debug functions
+      \c qore_dbg_set_static_var_copy_hook(), \c qore_dbg_class_static_var() and
+      \c qore_dbg_static_var_try_replace() (qore#7843)
     - <tt>AncestryProbe::copyResolve()</tt>: the classes of a scenario are copied and the copies are resolved as the
       copy of a whole namespace does, with the libqore debug function \c qore_dbg_copy_and_resolve_classes(), while
       the parent class of a class is still getting base classes and once it is complete (qore#7704)
@@ -1084,6 +1089,117 @@ QoreValue f_copy_fault(const QoreListNode* args, RuntimeConfig&, ExceptionSink* 
     return copy_fault(*target, *source, path->c_str(), new_name, inject, step, xsink);
 }
 
+typedef void (*static_var_copy_hook_setter_t)(void (*)(const void*));
+typedef const void* (*class_static_var_t)(const QoreClass*, const char*);
+typedef bool (*static_var_try_replace_t)(const void*, QoreValue, ExceptionSink*);
+
+//! the state of staticVarCopy(): the source variable whose copy the hook acts on, and what it did
+struct StaticVarCopyState {
+    static_var_try_replace_t try_replace = nullptr;
+    std::atomic<const void*> var{nullptr};
+    //! the value that the hook tries to assign; set before the hook is armed and released after it is disarmed
+    QoreValue value;
+    std::atomic<int> calls{0};
+    std::atomic<int> replaced{0};
+};
+
+StaticVarCopyState static_var_copy;
+
+//! the copy hook of staticVarCopy(): called by every copy of a static variable with the read lock of the source
+//! variable held; tries to assign the source variable as another thread's code would
+void static_var_copy_hook(const void* var) {
+    if (var != static_var_copy.var.load(std::memory_order_acquire)) {
+        return;
+    }
+    ++static_var_copy.calls;
+    ExceptionSink xsink;
+    if (static_var_copy.try_replace(var, static_var_copy.value, &xsink)) {
+        ++static_var_copy.replaced;
+    }
+    // the destructor of a value replaced (only without the lock) runs here; its exceptions are not the test's
+    xsink.clear();
+}
+
+//! AncestryProbe::staticVarCopy(Program target, Program source, string path, string var, auto value, int step):
+//! imports the class \a path of \a source into \a target as copyFault() does, while the copy of its static variable
+//! \a var tries to assign \a value to the source variable with the read lock of the source variable held: an
+//! assignment by another thread made at the time the value is copied (qore#7843)
+/** Returns the hash of copyFault() with \c hook_calls (the number of copies of the variable made) and \c replaced
+    (the number of those during which the source variable could be assigned), or nothing in a release build
+*/
+QoreValue f_static_var_copy(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    copy_fault_t copy_fault = get_copy_fault();
+    auto set_hook = reinterpret_cast<static_var_copy_hook_setter_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_static_var_copy_hook"));
+    auto find_var = reinterpret_cast<class_static_var_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_static_var"));
+    auto try_replace = reinterpret_cast<static_var_try_replace_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_static_var_try_replace"));
+    if (!copy_fault || !set_hook || !find_var || !try_replace) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> target(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> source(get_program(HARD_QORE_VALUE_OBJECT(args, 1), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(path, const QoreStringNode, args, 2);
+    HARD_QORE_VALUE_PARAM(var_name, const QoreStringNode, args, 3);
+    int step = static_cast<int>(HARD_QORE_VALUE_INT(args, 5));
+    const QoreClass* qc = source->findClass(path->c_str(), xsink);
+    if (!qc) {
+        if (!*xsink) {
+            xsink->raiseException("STATIC-VAR-COPY-ERROR", "class '%s' not found", path->c_str());
+        }
+        return QoreValue();
+    }
+    const void* var = find_var(qc, var_name->c_str());
+    if (!var) {
+        xsink->raiseException("STATIC-VAR-COPY-ERROR", "class '%s' has no static variable '%s'", path->c_str(),
+            var_name->c_str());
+        return QoreValue();
+    }
+
+    // armed for the import only; the value is released after the hook is disarmed, also if the import fails
+    struct HookArm {
+        static_var_copy_hook_setter_t set_hook;
+        ExceptionSink* xsink;
+
+        HookArm(static_var_copy_hook_setter_t set_hook, static_var_try_replace_t try_replace, const void* var,
+                QoreValue value, ExceptionSink* xsink) : set_hook(set_hook), xsink(xsink) {
+            static_var_copy.try_replace = try_replace;
+            static_var_copy.value = value.refSelf();
+            static_var_copy.calls = 0;
+            static_var_copy.replaced = 0;
+            static_var_copy.var.store(var, std::memory_order_release);
+            set_hook(static_var_copy_hook);
+        }
+
+        ~HookArm() {
+            set_hook(nullptr);
+            static_var_copy.var.store(nullptr, std::memory_order_release);
+            static_var_copy.value.discard(xsink);
+            static_var_copy.value = QoreValue();
+        }
+
+        HookArm(const HookArm&) = delete;
+        HookArm& operator=(const HookArm&) = delete;
+    };
+    ReferenceHolder<QoreHashNode> rv(xsink);
+    {
+        HookArm arm(set_hook, try_replace, var, get_param_value(args, 4), xsink);
+        rv = copy_fault(*target, *source, path->c_str(), nullptr, false, step, xsink);
+    }
+    if (!rv) {
+        return QoreValue();
+    }
+    rv->setKeyValue("hook_calls", static_cast<int64>(static_var_copy.calls.load()), xsink);
+    rv->setKeyValue("replaced", static_cast<int64>(static_var_copy.replaced.load()), xsink);
+    return rv.release();
+}
+
 //! AncestryProbe::copyFaultGap(Program target, int step): a builtin class B with managed user data, a system
 //! constructor, methods, a static method, a member and a static variable, whose parent class A is still getting base
 //! classes, is created in a namespace of the calling Program and imported into \a target twice while A is open: once
@@ -1262,6 +1378,10 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("copyFaultGap", f_copy_fault_gap, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "target", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "step");
+    module_ns->addBuiltinVariant("staticVarCopy", f_static_var_copy, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo, 6, objectTypeInfo, QORE_PARAM_NO_ARG, "target", objectTypeInfo, QORE_PARAM_NO_ARG,
+        "source", stringTypeInfo, QORE_PARAM_NO_ARG, "path", stringTypeInfo, QORE_PARAM_NO_ARG, "var",
+        anyTypeInfo, QORE_PARAM_NO_ARG, "value", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step");
     module_ns->addBuiltinVariant("copyResolve", f_copy_resolve, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo);
 }
 
