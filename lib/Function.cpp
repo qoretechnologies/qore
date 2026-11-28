@@ -2040,6 +2040,11 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     if (getContext()) [[unlikely]] {
         // the receiver's provenance does not count for a builtin method that serializes it (qore#7146)
         qore_mark_serializing_receiver_call(static_cast<const QoreSandboxProvenanceHelper&>(*this), func);
+        // the receiver frame of a builtin method's call: a method of a builtin class (qore#7039)
+        const QoreClass* method_class = func ? func->getClass() : nullptr;
+        if (method_class && method_class->isSystem()) {
+            qore_mark_builtin_receiver_frame(static_cast<const QoreSandboxProvenanceHelper&>(*this));
+        }
         // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
         if (qore_sandbox_check_isolation(xsink, "calling a method")) {
             return;

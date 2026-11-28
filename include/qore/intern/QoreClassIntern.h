@@ -3656,6 +3656,9 @@ public:
     */
     qore_ns_private* ns = nullptr;
     BCList* scl = nullptr;          // base class list
+    //! whether a base class of the class, at any level, is a builtin class: -1 not known yet, 0 no, 1 yes; known once
+    //! the class is committed, when its hierarchy no longer changes (see hasBuiltinAncestor(); qore#7039)
+    mutable std::atomic<signed char> builtin_ancestor_state{-1};
     //! whether a base class has the code of another Program (see spansPrograms()): 0 if not known yet, 1 if not, 2 if
     //! so; the hierarchy does not change once objects of the class exist
     mutable std::atomic<signed char> spans_programs_cache{0};
@@ -6231,6 +6234,13 @@ public:
     /** Called once for the class, by computeMemberInitCode(), before its first object's constructors run
     */
     DLLLOCAL void markMultiPathAncestors() const;
+
+    //! returns true if the class is a builtin class or a base class of it, at any level, is one (qore#7039)
+    /** The methods that the class inherits from a builtin class run builtin code where the code that created the
+        object is not on the stack, as those of an object of a builtin class do; the answer is cached once the class
+        is committed
+    */
+    DLLLOCAL bool isOrHasBuiltinAncestor() const;
 
     //! initializes the members of an object with the source Programs of their classes entered; see initMembers()
     DLLLOCAL int initMembersEntered(QoreObject& o, bool& need_scan, const QoreClassSourceProgramInfo& spgm_info,

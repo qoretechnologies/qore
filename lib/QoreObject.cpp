@@ -165,8 +165,12 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     if (!code_pgm) {
         code_pgm = oc->getProgram();
     }
+    // an object whose methods include builtin ones (of its builtin class, or inherited from a builtin class: these run
+    // where the creating code is not on the stack, whatever Program the class is of) records the restrictions of the
+    // code that created it (qore#7039); looked up only once a Program ever had a restriction
     std::unique_ptr<QoreSandboxContext> provenance(qore_capture_sandbox_provenance(code_pgm,
-        code_pgm && qc->spansPrograms(), &capability_origin, !code_pgm && oc->isSystem()));
+        code_pgm && qc->spansPrograms(), &capability_origin,
+        qore_program_restrictions_seen.load(std::memory_order_relaxed) && qc->isOrHasBuiltinAncestor()));
     //printd(5, "qore_object_private::qore_object_private() this: %p obj: %p '%s'\n", this, obj, oc->getName());
 #ifdef QORE_DEBUG_OBJ_REFS
     printd(QORE_DEBUG_OBJ_REFS, "qore_object_private::qore_object_private() this: %p obj: %p pgm: %p class: %s "
@@ -2891,7 +2895,7 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
     // the restrictions of the code that copies an object of a builtin class, recorded when the copy was created (see
     // qore_capture_sandbox_provenance()), are kept with those of the source's creator: the copy's builtin methods run
     // where the copying code is not on the stack, as the source's do (qore#7039); its sandbox stays the source's
-    QoreParseOptions copier_origin = sandbox_provenance && theclass->isSystem()
+    QoreParseOptions copier_origin = sandbox_provenance && qore_class_private::get(*theclass)->isOrHasBuiltinAncestor()
         ? sandbox_provenance->origin_restrictions & ~(src ? src->origin_restrictions : QoreParseOptions())
         : QoreParseOptions();
     QoreSandboxContext* prov;

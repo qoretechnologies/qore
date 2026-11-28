@@ -1189,6 +1189,8 @@ public:
         const QoreObject* receiver;
         //! true if the frame was applied by the call of a builtin method of Serializable that serializes its receiver
         bool serializing = false;
+        //! true if the frame was applied by the call of a builtin method (see qore_caller_no_host_dirs(); qore#7039)
+        bool builtin_method = false;
         DLLLOCAL ReceiverProvenance(const QoreSandboxProvenanceHelper* frame, const QoreObject* receiver)
                 : frame(frame), receiver(receiver) {
         }
@@ -11038,9 +11040,12 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     // under a host grant, for example), applies them as for an object of a module's class (qore#7039)
     // (no lookup in a process in which no Program ever had a restriction: no code is restricted then, see
     // qore_program_restrictions_seen; an object of a builtin class that unrestricted code creates costs nothing more)
-    QoreParseOptions origin = code_pgm ? qore_creation_origin_for(code_pgm, spans)
-        : (builtin_class && qore_program_restrictions_seen.load(std::memory_order_relaxed)
-            ? qore_creation_origin_restrictions() : QoreParseOptions());
+    QoreParseOptions origin = code_pgm ? qore_creation_origin_for(code_pgm, spans) : QoreParseOptions();
+    // (builtin_class is set only once a Program ever had a restriction, see qore_program_restrictions_seen: an object
+    // that unrestricted code creates in a process with no restricted code costs nothing more)
+    if (builtin_class && !origin) {
+        origin = qore_creation_origin_restrictions();
+    }
     // an object of module code that code without restrictions creates is a capability: its methods can do what they
     // do for whoever it is lent to; a sandbox that governed the creating code still governs it (qore#7052)
     // (the loading of native code is never lent: a restriction of it is recorded with the object, and does not keep
@@ -11362,6 +11367,17 @@ void qore_mark_serializing_receiver_frame(const QoreSandboxProvenanceHelper& fra
     ThreadData* td = thread_data.get();
     if (td && !td->receiver_provenance.empty() && td->receiver_provenance.back().frame == &frame) {
         td->receiver_provenance.back().serializing = true;
+    }
+}
+
+void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame) {
+    // only a frame that the call applied: none if the innermost frame had the same context
+    if (!frame.getContext()) {
+        return;
+    }
+    ThreadData* td = thread_data.get();
+    if (td && !td->receiver_provenance.empty() && td->receiver_provenance.back().frame == &frame) {
+        td->receiver_provenance.back().builtin_method = true;
     }
 }
 
@@ -12413,13 +12429,13 @@ bool qore_caller_no_host_dirs() {
     }
     // a form-only predicate (qore#7039): it decides only the form of a path returned to the code that gets it, which
     // follows that code, not the code that made the object (qore#7662): the provenance frame that the call of a builtin
-    // method applied for its receiver, an object of a builtin class that records the restrictions of the code that
-    // created it, does not count; every frame of the calling code does, as does a borrower of a lent Program, and a
-    // frame that was not recorded as the receiver's counts (the restricted form: fails closed)
+    // method applied for its receiver (an object that records the restrictions of the code that created it) does not
+    // count; every frame of the calling code does, as does a borrower of a lent Program, and a frame that was not
+    // recorded as the frame of a builtin method's receiver counts (the restricted form: fails closed)
     ThreadData* td = thread_data.get();
     if (td && td->sandbox_provenance && !td->receiver_provenance.empty()) {
         const ThreadData::ReceiverProvenance& rp = td->receiver_provenance.back();
-        if (rp.frame == td->sandbox_provenance && rp.receiver && rp.receiver->getClass()->isSystem()) {
+        if (rp.frame == td->sandbox_provenance && rp.builtin_method) {
             // the frame is hidden for the check only, and restored also if it throws
             struct ReceiverFrameHider {
                 ThreadData* td;

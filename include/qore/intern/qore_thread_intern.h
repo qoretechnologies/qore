@@ -2022,12 +2022,13 @@ DLLLOCAL const char* qore_msg_detail(const char* text);
 //! Returns true if a host directory that the code running on the thread did not give itself, such as the process's
 //! current directory, is hidden from it: the messages are restricted (qore_msg_restricted()) or the code is restricted
 //! from external information (qore_caller_no_external_info(); qore#7662)
-/** The only form-only predicate (qore#7039): it decides the form of a path returned to the code that gets it, which
-    follows that code (the receiver rule of qore#7662): the provenance frame of the receiver of the running builtin
-    method (an object of a builtin class records the restrictions of the code that created it) does not count; every
-    other check of the caller applies them (the creator rule).  A new predicate follows the creator rule unless it
-    only decides the form of what it returns and is documented with the receiver rule in the sandboxing manual
-    (sandbox_fs_dir_cwd)
+/** The only predicate with the receiver rule of qore#7662 (qore#7039): it decides the form of a path returned to the
+    code that gets it, which follows that code: the provenance frame that a builtin method's call applied for its
+    receiver (an object that records the restrictions of the code that created it) does not count when it is the
+    innermost one.  Every other check of the caller applies them (the creator rule), also the ones that decide only a
+    form (the locations of a call stack or an exception, the denials of a filesystem policy), which give the restricted
+    form then (fail closed).  A new predicate follows the creator rule unless it is added to the receiver rule here and
+    in the sandboxing manual (sandbox_fs_dir_cwd)
 */
 DLLLOCAL bool qore_caller_no_host_dirs();
 
@@ -2918,6 +2919,11 @@ DLLLOCAL void qore_mark_serializing_receiver_frame(const QoreSandboxProvenanceHe
     frame is removed when the call returns
 */
 DLLLOCAL bool qore_clear_serializing_receiver_frame(const QoreObject* receiver);
+
+//! Marks the provenance frame that \a frame applied for the receiver of a call of a builtin method (qore#7039)
+/** The form-only predicate qore_caller_no_host_dirs() does not count such a frame when it is the innermost one
+*/
+DLLLOCAL void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame);
 
 //! Returns true if \a func is a builtin method of Serializable that serializes its receiver (Serializable::serialize(),
 //! Serializable::serializeToData()) (qore#7146)

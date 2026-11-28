@@ -1227,8 +1227,9 @@ static inline bool qore_isolation_domain_is_mixed(const std::string& domain) {
     a restricted %Program is restricted by that %Program, which records nothing), and with those of the %Program that
     created it, if that is not a module's %Program (an object of a class of the host that it imported, which records
     nothing).  For a method reference, the code is that of the method's class; for an object, that of its class.  An
-    object of a builtin class records the restrictions of the code that created it, also module code that created it
-    for restricted code, and a copy of one those of the code that copied it as well (issue #7039).
+    object of a builtin class (or of a class that inherits one) records the restrictions of the code that created it,
+    also module code that created it for restricted code; a copy of such an object records those of the code that
+    copied it as well (issue #7039).
 
     @param v a call reference, a closure or an object; any other value has no restrictions
 

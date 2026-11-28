@@ -26,6 +26,18 @@ class BuiltinObjectOriginTest inherits QUnit::Test {
     }
 
     const TenantSource = "%modern
+# classes of the tenant's own Program that inherit builtin classes: their inherited builtin methods run where the
+# tenant's code is not on the stack
+class MyProbe inherits Qore::CppApiTest::ProgramContextProbe {
+}
+class MyDir inherits Dir {
+}
+object sub make_sub() {
+    return new MyProbe();
+}
+Dir sub make_sub_dir() {
+    return new MyDir();
+}
 object sub make() {
     return new Qore::CppApiTest::ProgramContextProbe();
 }
@@ -47,6 +59,7 @@ string sub dir_path(Dir d) {
         addTestCase("an object that restricted code created", \restrictedCreatorTest());
         addTestCase("an object that unrestricted code created", \unrestrictedCreatorTest());
         addTestCase("copies", \copyTest());
+        addTestCase("a class of restricted code that inherits a builtin class", \subclassTest());
         addTestCase("the form of a path follows the code that gets it", \pathFormTest());
         addTestCase("the recorded restrictions", \recordedTest());
         set_return_value(main());
@@ -79,6 +92,25 @@ string sub dir_path(Dir d) {
         }), "trusted code under a host grant");
         # restricted code that calls the method of an object that the host created is restricted itself
         assertTrue(tenant.callFunction("check", o, DOM_EXTERNAL_INFO), "restricted code");
+    }
+
+    subclassTest() {
+        # the restrictions of the creator apply to the builtin methods that a class of its own inherits
+        object o = tenant.callFunction("make_sub");
+        assertEq("MyProbe", o.className());
+        assertTrue(o.callerRestrictsDomain(DOM_EXTERNAL_INFO), "trusted code");
+        assertTrue(SandboxManager::callWithSystemPolicy(bool sub () {
+            return o.callerRestrictsDomain(DOM_EXTERNAL_INFO);
+        }), "trusted code under a host grant");
+        assertFalse(o.callerRestrictsDomain(DOM_NETWORK), "a domain that the creator is not restricted from");
+        # a copy that the host makes keeps them
+        assertTrue(o.copy().callerRestrictsDomain(DOM_EXTERNAL_INFO), "a copy");
+        # the form of a path follows the code that gets it also for such an object
+        string cwd = getcwd();
+        Dir d = tenant.callFunction("make_sub_dir");
+        assertEq("MyDir", d.className());
+        assertEq(cwd, d.path(), "the host: the path of an object of a subclass that restricted code made");
+        assertEq(".", tenant.callFunction("dir_path", d), "restricted code: its own object of a subclass");
     }
 
     copyTest() {
