@@ -1789,7 +1789,9 @@ authenticate();
       if that sandbox does not govern the %Program that the call enters; so does a reference or closure that the
       %Program's own code creates while sandboxed code called it, while
       @ref Qore::Program::callFunction() "Program::callFunction()" of the same user function still gives the
-      %Program; a builtin in an argument expression of such a call is the calling code's call
+      %Program; a builtin in an argument expression of a call of such a closure or reference to user code that enters
+      another %Program is the calling code's call, and a call of a reference to a builtin method or static method
+      that such code made is judged as a whole
     - a builtin that a \c background expression calls is the code of the %Program that the expression runs in,
       unless the sandbox of the code that started the expression does not govern that %Program
     - library code is not resolved to the code that it serves: a builtin that a module's code calls reports the

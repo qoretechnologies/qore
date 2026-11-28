@@ -439,16 +439,24 @@ calls it.
   helper then holds the context off the provenance chain, with no previous helper), and its destructor pops the
   record.  The call-site API checks the recorded provenance (`qore_provenance_exceeds_program()`: every manager that
   it records must govern the Program, restrictions need a restricted Program, a library module's Program is the
-  module's code) for each builtin frame of the walk and for the frame of the calling code.  A builtin call that
-  reports the Program of the code that made a recorded call that enters another Program is that code's own call (an
-  argument expression of the call, which the calling code evaluates inside the call or before it, depending on the
-  mode and path) and is not judged by the record.  A `background` expression's builtin fails closed if the sandbox
-  that its thread inherited (`ThreadData::thread_start_sandbox_context`) does not govern the expression's Program.  A
-  reference or closure that a Program's own code creates while sandboxed code called it records that sandbox, so it
-  fails closed too, while `Program::callFunction()` of the same user function by that sandboxed code still reports
-  the Program (its builtin calls are that Program's code).  If a call cannot be recorded for lack of memory, the API
-  fails closed in that thread while that call runs (`ThreadData::call_site_lost`, cleared by its helper's
-  destructor).
+  module's code) for each builtin frame of the walk and for the frame of the calling code.  The record holds the
+  Program that the calling code runs in (`ThreadData::current_pgm`, which its builtin calls record; the frame of
+  that code records the Program of its own caller) and the Program that the call enters: the reference's or
+  closure's for user code, the calling code's for a builtin, as the own frame of a builtin method or static method
+  that a reference calls records the calling code's Program.  A builtin call that reports the calling code's
+  Program, of a call that enters another Program, is an argument expression of the call (which the calling code
+  evaluates inside the call or before it, depending on the mode and path; the called code and its default argument
+  values run in the Program that it enters) and is not judged by the record.  Every other builtin call of a recorded
+  call is judged: a call of a builtin as a whole, and a call that enters the calling code's own Program, where an
+  argument evaluated inside the call cannot be told from a default argument value of the called code (it fails
+  closed in the modes that evaluate it inside the call).  `dbg_fail_next_call_site_records()` (debug builds) makes the next records
+  fail as if no memory could be allocated, for the test of the lost state.  A `background` expression's builtin
+  fails closed if the sandbox that its thread inherited (`ThreadData::thread_start_sandbox_context`) does not govern
+  the expression's Program.  A reference or closure that a Program's own code creates while sandboxed code called it
+  records that sandbox, so it fails closed too, while `Program::callFunction()` of the same user function by that
+  sandboxed code still reports the Program (its builtin calls are that Program's code).  If a call cannot be recorded
+  for lack of memory, the API fails closed in that thread while that call runs (`ThreadData::call_site_lost`, cleared
+  by its helper's destructor).
 - `nullptr` (no Qore thread, the innermost frame is not a builtin's, the builtin was not called by Qore code as
   above, or the frame records no Program) is unknown code: refuse what a sandboxed caller would be refused.
 - The answer is meaningful only in the C++ body of the builtin variant that the library called: other module C++ code
