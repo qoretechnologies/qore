@@ -1909,6 +1909,10 @@ constexpr uint8_t QORE_IR_DEBUG_NEST_END = 0x08;
 //! statements of the block that the exception leaves (those at its depth and deeper), as the AST interpreter makes
 //! them before the block releases its locals (#5954); it makes no event of its own
 constexpr uint8_t QORE_IR_DEBUG_NEST_UNWIND = 0x10;
+//! This step or statement end carries a function-local dismissal continuation number.
+constexpr uint8_t QORE_IR_DEBUG_DISMISS_CONTINUATION = 0x20;
+//! Dismissing an exception of this return statement returns NOTHING from the frame.
+constexpr uint8_t QORE_IR_DEBUG_DISMISS_RETURN = 0x40;
 
 //! The locals of a block, for the debugger's release of the locals of a block that an exception leaves (#5921)
 struct QoreIRDebugBlockLocals {
@@ -2016,6 +2020,7 @@ public:
         from the innermost, as with the AST interpreter: the statements that a frame is in are the statements of its
         last DebugStatement instructions at each depth up to that of the current statement
     */
+    uint32_t dismiss_id = 0;
     uint16_t nest_depth = 0;
     //! QORE_IR_DEBUG_NEST_* flags; QORE_IR_DEBUG_NEST_VALID is not set if the nesting is not known (AOT debug IR
     //! before format version 26)
@@ -2494,6 +2499,8 @@ public:
     }
 
     QoreIRBasicBlock* exception_target = nullptr;
+    //! Fallthrough of a source throw/rethrow when a debugger dismisses its exception.
+    QoreIRBasicBlock* dismiss_target = nullptr;
     //! Number of active catch scopes to clean up (for Rethrow only)
     int catch_depth = 0;
     //! True for synthetic rethrows (e.g. foreach ref cleanup) that just propagate the
@@ -5114,6 +5121,15 @@ public:
         Program's statement index at runtime.
     */
     bool emit_debug_statements = false;
+    //! AOT native variant lowering leaves out edges that only a debugger can take.
+    bool native_throw_terminates = false;
+    //! The interpreter graph has a source throw with a dismissal-only fallthrough.
+    bool has_throw_dismissal = false;
+    //! Source functions with that fallthrough own a separately lowered graph for native compilation.
+    std::unique_ptr<QoreIRFunction> native_throw_body;
+    const QoreIRFunction& nativeBody() const { return native_throw_body ? *native_throw_body : *this; }
+    //! Last number assigned to a statement and its fallthrough point during lowering.
+    uint32_t next_dismiss_id = 0;
     //! True if the lowering keeps the calls of the functions that it otherwise makes pseudo-method instructions of
     //! (substr(), index(), rindex() and the one-argument string functions; qore#7733)
     /** Set for the separately lowered debug IR of AOT code (see aotLowerUnrewrittenDebugIR() in QoreAOT.cpp): such an
@@ -5121,10 +5137,10 @@ public:
         interpreter would run the pseudo-method and its exceptions would have the pseudo-method's frame.
     */
     bool lower_call_forms_for_debug_ir = false;
-    //! True if the lowering made a pseudo-method instruction of a function call (see lower_call_forms_for_debug_ir)
+    //! True if serialized IR needs different call forms or the debugger fallthrough of a source throw.
     /** The AOT compiler then lowers the function's debug IR separately (qore#7733).
     */
-    bool has_debug_ir_call_forms = false;
+    bool needs_separate_debug_ir = false;
     //! Returns true if the step events of the function get the paths of a debugger's flow requests (#6201)
     /** Only the debug IR of AOT code has them (QoreIRDebugFlowTargets): new calls of it run that IR in the IR
         interpreter while a debugger is attached (UserVariantBase::materializeAOTDebugIR()).  Code lowered from the
@@ -5782,6 +5798,14 @@ public:
     //! restores them (see qore_ir_find_open_implicit_contexts())
     mutable std::unordered_map<const QoreIRInstruction*, std::vector<const QoreIRInstruction*>>
         interpreter_open_implicit_contexts;
+    struct StatementEnd {
+        uint32_t id;
+        uint16_t depth;
+    };
+    //! In source IR, statement ends run before their host only when a debugger is attached.
+    std::unordered_map<const QoreIRInstruction*, std::vector<StatementEnd>> source_statement_ends;
+    //! Position of each statement end that can be reached by dismissing a debugger exception event.
+    mutable std::unordered_map<uint32_t, std::pair<QoreIRBasicBlock*, size_t>> interpreter_dismiss_targets;
     mutable std::vector<int32_t> interpreter_operand_use_counts;
     //! Non-zero for a value loaded from a local (LoadLocal, LoadClosure) that is the receiver of a call
     //! (qore_ir_call_receiver_id()) and is used only as the base of dot-eval calls (interpreter_dot_eval_only_bases):

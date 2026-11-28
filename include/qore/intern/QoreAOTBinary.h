@@ -777,6 +777,8 @@ constexpr uint16_t QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION = QORE_AOT_BATCH_
 //!        referenced by native code (its PopImplicitArg releases it); no other format change, but the code that a v55
 //!        compiler writes calls qore_rt_push_implicit_args2() for it instead of building the list per element
 //!        (qore#5809)
+//!      - debugger steps record their matching statement end, and source throw and rethrow records can name
+//!        the fallthrough block used when a debugger dismisses the exception (qore#5825, qore#7919)
 //! The shared format version for the changes of the AOT4 batch (see v55 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
 //! First format version whose user variant signatures record that the variant is deprecated (see v55 above,

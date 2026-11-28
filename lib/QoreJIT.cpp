@@ -2075,8 +2075,9 @@ size_t QoreJIT::dbgGetCompiledFunctionCount() const {
 }
 #endif
 
-bool QoreJIT::compileFunctionInternal(const QoreIRFunction& func, std::string& error,
+bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string& error,
         void* deopt_counter, const std::string* symbol_name) {
+    const QoreIRFunction& func = source.nativeBody();
     // Copy func.name before any LLVM operations.
     // On Linux, LLVM 21's addIRModule()/lookup() can corrupt adjacent heap memory
     // (specifically the std::string::_M_string_length field) when compiling closures
@@ -2283,10 +2284,11 @@ static std::string qore_jit_fast_entry_abi_key(const BatchCalleeInfo& info) {
     return rv;
 }
 
-bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std::string& error,
+bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, std::string& error,
         void* root_deopt_counter,
         const std::vector<BatchCallee>& callees,
         QoreIRFunction* rewrite_root) {
+    const QoreIRFunction& root_func = source_root.nativeBody();
     // Copy root_func.name before any LLVM operations (same heap-corruption workaround
     // as compileFunctionInternal — see comment there for details).
     const std::string root_func_name = root_func.name;
