@@ -1281,6 +1281,67 @@ static QoreValue f_dbg_type_wait_entered(const QoreListNode* params, RuntimeConf
 #endif
 }
 
+#ifdef DEBUG
+//! Another wrapper of a class, sharing its private data, as the jni module makes for each Program (qore#7858)
+/** The copy takes a reference to the private data (QoreClass(const QoreClass&)); its destruction releases only that
+    reference, not the class's private data, which is the contract of the jni module's wrappers too
+*/
+class DbgClassWrapper : public QoreClass {
+public:
+    DbgClassWrapper(const QoreClass& old) : QoreClass(old) {
+    }
+};
+#endif
+
+//! Applies qore_aot_select_module_class() to the class of a module's Program and a class of the consumer (qore#7858)
+/** The consumer's class is a new wrapper of the module's class that shares its private data (as the jni module gives
+    each Program a wrapper of a class that it creates once), or, with \a other_path, another class of the module's
+    Program (other private data)
+
+    @return "module" if the module's class is selected, "none" if it is refused
+*/
+static QoreValue f_dbg_aot_select_module_class(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    HARD_QORE_VALUE_PARAM(module, const QoreStringNode, params, 0);
+    HARD_QORE_VALUE_PARAM(path, const QoreStringNode, params, 1);
+    const QoreStringNode* other_path = get_param_value(params, 2).getType() == NT_STRING
+        ? get_param_value(params, 2).get<const QoreStringNode>() : nullptr;
+    QoreAbstractModule* m = QMM.findModule(module->c_str());
+    if (!m || !m->getModuleProgram()) {
+        xsink->raiseException("DEBUG-ERROR", "module '%s' is not loaded as a user module", module->c_str());
+        return QoreValue();
+    }
+    QoreProgram* mpgm = m->getModuleProgram();
+    const QoreClass* module_qc = mpgm->findClass(path->c_str(), xsink);
+    if (*xsink || !module_qc) {
+        if (!*xsink) {
+            xsink->raiseException("DEBUG-ERROR", "class '%s' not found in module '%s'", path->c_str(),
+                module->c_str());
+        }
+        return QoreValue();
+    }
+    const char* result;
+    if (other_path) {
+        const QoreClass* other = mpgm->findClass(other_path->c_str(), xsink);
+        if (*xsink || !other) {
+            if (!*xsink) {
+                xsink->raiseException("DEBUG-ERROR", "class '%s' not found in module '%s'", other_path->c_str(),
+                    module->c_str());
+            }
+            return QoreValue();
+        }
+        result = qore_aot_select_module_class(other, module_qc, module->c_str()) ? "module" : "none";
+    } else {
+        // a wrapper of the same class, as the jni module's addClassToProgram() makes for a Program
+        std::unique_ptr<DbgClassWrapper> copy(new DbgClassWrapper(*module_qc));
+        result = qore_aot_select_module_class(copy.get(), module_qc, module->c_str()) ? "module" : "none";
+    }
+    return new QoreStringNode(result);
+#else
+    return QoreValue();
+#endif
+}
+
 //! Returns qore_trusted_build_hides_nothing() for the calling code (qore#7684)
 static QoreValue f_dbg_trusted_build_hides_nothing(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -39908,6 +39969,9 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_trusted_build_hides_nothing", f_dbg_trusted_build_hides_nothing, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_aot_select_module_class", f_dbg_aot_select_module_class, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "module", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "path", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "other_path");
     qns.addBuiltinVariant("dbg_lazy_shared_wait_waiting", f_dbg_lazy_shared_wait_waiting, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "timeout_ms");

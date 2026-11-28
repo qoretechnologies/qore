@@ -1,0 +1,23 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module A7858 {
+    version = "1.0";
+    desc = "a module that contributes classes that another module sees (qore#7858)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the classes of the module
+public namespace A7858 {
+#! a class that the B7858 module sees with this module's tag
+public class C {
+}
+
+#! another class of the module
+public class D {
+}
+}
