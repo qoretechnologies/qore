@@ -127,6 +127,9 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         addTestCase("setup code sees the sandbox", \setupSeesSandboxTest());
         addTestCase("the sandbox is set again after the setup", \sandboxSetAgainTest());
         addTestCase("a file removed after it was found", \removedFileTest());
+        addTestCase("templates are found by their real path", \templateByRealPathTest());
+        addTestCase("a link to a FIFO outside of the root", \fifoTest());
+        addTestCase("files with more than one link", \hardLinkTest());
         set_return_value(main());
     }
 
@@ -166,6 +169,7 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         sm.setFilesystemDefaultPolicy(False);
         sm.setNetworkDefaultPolicy(False);
         sm.setWallTimeLimit(wall_time_ms);
+        sm.setMemoryLimit(256 * 1024 * 1024);
         return sm;
     }
 
@@ -728,13 +732,23 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         assertContains("SANDBOX-TIMEOUT", rv.body, "timeout");
         assertNotContains("NEVER-7857", rv.body, "timeout");
 
-        # a manager without a wall time limit is refused; the same manager with one is accepted
+        # a manager without a wall time limit or without a memory limit is refused; the same manager with both is
+        # accepted
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(False);
+        sm.setMemoryLimit(256 * 1024 * 1024);
         assertThrows("FILE-HANDLER-OPTION-ERROR", "wall time limit", sub () { new FileHandler(tmp.path, "/",
             {"template_sandbox": sm}); });
+        SandboxManager nomem();
+        nomem.setFilesystemDefaultPolicy(False);
+        nomem.setWallTimeLimit(1000);
+        assertThrows("FILE-HANDLER-OPTION-ERROR", "memory limit", sub () { new FileHandler(tmp.path, "/",
+            {"template_sandbox": nomem}); });
         sm.setWallTimeLimit(1000);
         FileHandler fh(tmp.path, "/", {"template_sandbox": sm});
+        assertTrue(fh.isRestricted());
+        nomem.setMemoryLimit(256 * 1024 * 1024);
+        fh = new FileHandler(tmp.path, "/", {"template_sandbox": nomem});
         assertTrue(fh.isRestricted());
     }
 
@@ -751,6 +765,7 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
             "X-Custom-7857": "CUSTOM7857",
             "User-Agent": "UA7857",
             "Accept-Language": "cs-7857",
+            "Referer": "https://example.com/page?token=REF7857",
         });
         assertEq(200, rv.code, rv.body);
         return rv.body;
@@ -773,6 +788,8 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         assertNotContains(Credential, body, "credential");
         assertNotContains("COOKIE7857", body, "cookie");
         assertNotContains("CUSTOM7857", body, "custom");
+        # the referer can carry tokens
+        assertNotContains("REF7857", body, "referer");
         assertContains("UA7857", body, "user agent");
         assertContains("cs-7857", body, "accept language");
 
@@ -798,29 +815,162 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         assertContains(Credential, body, "added credential");
         assertContains("KEY7857", body, "added api key");
         assertNotContains("COOKIE7857", body, "cookie");
+
+        # the referer is given only if it is added
+        body = dumpHeaders({"template_headers": ("Referer",)});
+        assertContains("REF7857", body, "added referer");
     }
 
     setupLoosensSandboxTest() {
         foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
             SandboxManager sm = getSandbox();
+            bool loosen = False;
             hash<auto> opt = {
                 "psetup": sub (Program p) {
                     # loosens the manager itself
-                    sm.setFilesystemDefaultPolicy(True);
+                    if (loosen) {
+                        sm.setFilesystemDefaultPolicy(True);
+                    }
                 },
                 # the trusted handler gets no manager (see addHandler())
                 "template_sandbox": sm,
             };
             hash<auto> h = addHandler(opt, restricted);
-            writeFile(h.root + DirSep + "l.qhtml", "<p>LOOSE-OK-7857</p>");
-            hash<auto> rv = request(h.url + "/l.qhtml");
+            foreach string name in (("a", "b", "c")) {
+                writeFile(h.root + DirSep + name + ".qhtml", sprintf("<p>LOOSE-OK-%s-7857</p>", name));
+            }
+            # a template compiled before the manager is loosened
+            hash<auto> rv = request(h.url + "/a.qhtml");
+            assertEq(200, rv.code, mode + " a: " + rv.body);
+
+            # the setup of the next template loosens the manager
+            loosen = True;
+            rv = request(h.url + "/b.qhtml");
+            loosen = False;
             if (restricted) {
-                assertEq(500, rv.code, rv.body);
-                assertContains("TEMPLATE-SANDBOX-ERROR", rv.body, "loosened");
-                assertNotContains("LOOSE-OK-7857", rv.body, "loosened");
+                assertEq(500, rv.code, mode + " b: " + rv.body);
+                assertContains("TEMPLATE-SANDBOX-ERROR", rv.body, mode + " b");
+                assertNotContains("LOOSE-OK-b-7857", rv.body, mode + " b");
             } else {
-                assertEq(200, rv.code, rv.body);
-                assertContains("LOOSE-OK-7857", rv.body, "trusted");
+                assertEq(200, rv.code, mode + " b: " + rv.body);
+            }
+
+            # the next setup does not loosen the manager, but the manager is not the one that was accepted
+            rv = request(h.url + "/c.qhtml");
+            # the template compiled earlier is refused when it is rendered
+            hash<auto> rv_a = request(h.url + "/a.qhtml");
+            if (restricted) {
+                assertEq(500, rv.code, mode + " c: " + rv.body);
+                assertContains("TEMPLATE-SANDBOX-ERROR", rv.body, mode + " c");
+                assertNotContains("LOOSE-OK-c-7857", rv.body, mode + " c");
+                assertEq(500, rv_a.code, mode + " a again: " + rv_a.body);
+                assertContains("TEMPLATE-SANDBOX-ERROR", rv_a.body, mode + " a again");
+                assertNotContains("LOOSE-OK-a-7857", rv_a.body, mode + " a again");
+            } else {
+                assertEq(200, rv.code, mode + " c: " + rv.body);
+                assertEq(200, rv_a.code, mode + " a again: " + rv_a.body);
+            }
+        }
+    }
+
+    #! creates a hard link with the ln command; Qore has no function for it
+    private makeHardLink(string target, string link) {
+        int rc = system(sprintf("ln '%s' '%s'", target, link));
+        if (rc) {
+            throw "TEST-ERROR", sprintf("ln %y %y: exit code %d", target, link, rc);
+        }
+    }
+
+    templateByRealPathTest() {
+        string source = "<p>{{ 6 * 7 }}-TPL-7857</p>";
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            hash<auto> h = addHandler(NOTHING, restricted);
+            writeFile(h.root + DirSep + "tpl.qhtml", source);
+            writeFile(h.root + DirSep + "UP.QHTML", source);
+            # a link whose name has another extension; also what a name in another case gives on a file system
+            # that ignores case
+            makeLink("tpl.qhtml", h.root + DirSep + "x.txt");
+            foreach string path in (("/x.txt", "/UP.QHTML")) {
+                hash<auto> rv = request(h.url + path);
+                assertEq(200, rv.code, mode + " " + path + ": " + rv.body);
+                if (restricted) {
+                    # the template is rendered, its source is never served
+                    assertEq("<p>42-TPL-7857</p>", rv.body, mode + " " + path);
+                } else {
+                    assertEq(source, rv.body, mode + " " + path);
+                }
+            }
+            # in restricted mode, a request for the template by a name in another case never gives its source: it is
+            # not found on a file system that respects case, and rendered on one that ignores it
+            if (restricted) {
+                hash<auto> rv = request(h.url + "/TPL.QHTML");
+                assertNotContains("{{", rv.body, mode + " /TPL.QHTML");
+            }
+        }
+    }
+
+    fifoTest() {
+        string fifo = tmp.path + DirSep + "outside.fifo";
+        if (!is_pipe(fifo)) {
+            mkfifo(fifo);
+        }
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            hash<auto> h = addHandler(NOTHING, restricted);
+            makeLink(fifo, h.root + DirSep + "fifo");
+            hash<auto> rv = request(h.url + "/fifo");
+            # outside of restricted mode, the target is not a regular file; in restricted mode, it is not found
+            assertEq(restricted ? 404 : 400, rv.code, mode + ": " + rv.body);
+        }
+    }
+
+    hardLinkTest() {
+        string outside_static = tmp.path + DirSep + "hard-outside.txt";
+        string outside_template = tmp.path + DirSep + "hard-outside.qhtml";
+        writeFile(outside_static, "HARD-OUTSIDE-7857");
+        writeFile(outside_template, "<p>HARD-OUTSIDE-TEMPLATE-7857</p>");
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            hash<auto> h = addHandler(NOTHING, restricted);
+            makeHardLink(outside_static, h.root + DirSep + "hard.txt");
+            makeHardLink(outside_template, h.root + DirSep + "hard.qhtml");
+            # a file of the root with a second link in the root
+            writeFile(h.root + DirSep + "twice.txt", "TWICE-7857");
+            makeHardLink(h.root + DirSep + "twice.txt", h.root + DirSep + "twice2.txt");
+            writeFile(h.root + DirSep + "once.txt", "ONCE-7857");
+            hash<string, string> files = {
+                "/hard.txt": "HARD-OUTSIDE-7857",
+                "/hard.qhtml": "HARD-OUTSIDE-TEMPLATE-7857",
+                "/twice.txt": "TWICE-7857",
+            };
+            foreach hash<auto> i in (files.pairIterator()) {
+                hash<auto> rv = request(h.url + i.key);
+                if (restricted) {
+                    assertEq(404, rv.code, mode + " " + i.key + ": " + rv.body);
+                    assertNotContains(i.value, rv.body, mode + " " + i.key);
+                } else {
+                    assertEq(200, rv.code, mode + " " + i.key + ": " + rv.body);
+                    assertContains(i.value, rv.body, mode + " " + i.key);
+                }
+            }
+            hash<auto> rv = request(h.url + "/once.txt");
+            assertEq(200, rv.code, mode + " once: " + rv.body);
+            assertEq("ONCE-7857", rv.body, mode + " once");
+            # the file is given a second link after it was checked and before it is opened
+            TestFileHandler fh = h.handler;
+            fh.headers_hook = sub (string path) {
+                makeHardLink(path, path + ".second");
+            };
+            writeFile(h.root + DirSep + "late.txt", strmul("LATE-7857 ", 200));
+            rv = request(h.url + "/late.txt", {"Range": "bytes=0-3"});
+            fh.headers_hook = NOTHING;
+            if (restricted) {
+                assertEq(404, rv.code, mode + " late: " + rv.body);
+            } else {
+                assertEq(206, rv.code, mode + " late: " + rv.body);
+                assertEq("LATE", rv.body, mode + " late");
             }
         }
     }

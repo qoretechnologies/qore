@@ -52,6 +52,11 @@ class LooseningTemplateManager inherits StaticTemplateManager {
 
 #! a template manager whose setup code loosens the sandbox manager itself
 class LooseningInPlaceTemplateManager inherits StaticTemplateManager {
+    public {
+        #! True if the next setup loosens the manager
+        bool loosen_now = False;
+    }
+
     private {
         SandboxManager loosen;
     }
@@ -61,7 +66,9 @@ class LooseningInPlaceTemplateManager inherits StaticTemplateManager {
     }
 
     setupProgram(Program p) {
-        loosen.setFilesystemDefaultPolicy(True);
+        if (loosen_now) {
+            loosen.setFilesystemDefaultPolicy(True);
+        }
     }
 }
 
@@ -72,6 +79,32 @@ class InspectingTemplateFileManager inherits TemplateFileManager {
 
     bool hasTemplateObject(string tname) {
         return exists th{tname};
+    }
+}
+
+#! a template file manager whose first template Program gets restrictions from its setup code, as the Program of a
+#! template that restricted code compiles first can have, and whose template Programs can be deleted
+class RestrictedFirstTemplateFileManager inherits TemplateFileManager {
+    constructor(code psetup) : TemplateFileManager(StaticTextTemplateBase::DefaultProgramOptions, psetup) {
+    }
+
+    deleteProgram(string tname) {
+        Program p = cast<FileTemplate>(th{tname}).getProgram();
+        delete p;
+    }
+}
+
+#! a template manager whose first template Program gets restrictions from its setup code
+class RestrictedFirstTemplateManager inherits StaticTemplateManager {
+    public {
+        bool restrict_next = True;
+    }
+
+    setupProgram(Program p) {
+        if (restrict_next) {
+            p.setParseOptions(PO_NO_EXTERNAL_PROCESS | PO_NO_FILESYSTEM);
+            restrict_next = False;
+        }
     }
 }
 
@@ -97,6 +130,13 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
         addTestCase("setup code cannot loosen the sandbox in place", \setupLoosensTest());
         addTestCase("file template context", \fileTemplateContextTest());
         addTestCase("templates that were not compiled are not kept", \purgeTest());
+        addTestCase("the options of restricted templates are locked", \lockOptionsTest());
+        addTestCase("a recompiled template keeps the restrictions of the Program it replaces",
+            \recompileRestrictionsTest());
+        addTestCase("a template added again keeps the restrictions of the template it replaces",
+            \readdRestrictionsTest());
+        addTestCase("the configuration of the sandbox includes the isolation domain and time zone limits",
+            \snapshotFieldsTest());
         set_return_value(main());
     }
 
@@ -118,6 +158,7 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
         sm.setFilesystemDefaultPolicy(False);
         sm.setNetworkDefaultPolicy(False);
         sm.setWallTimeLimit(60000);
+        sm.setMemoryLimit(256 * 1024 * 1024);
         return sm;
     }
 
@@ -135,6 +176,15 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
         assertThrows("TEMPLATE-SANDBOX-ERROR", "wall time limit", sub () { new TemplateFileManager(NOTHING, NOTHING,
             sm); });
         assertThrows("TEMPLATE-SANDBOX-ERROR", "wall time limit", sub () { new TextTemplateBase(NOTHING, sm); });
+        # a manager without a memory limit is refused as well
+        SandboxManager nomem();
+        nomem.setWallTimeLimit(1000);
+        assertThrows("TEMPLATE-SANDBOX-ERROR", "memory limit", sub () { new StaticTemplateManager(NOTHING, nomem); });
+        assertThrows("TEMPLATE-SANDBOX-ERROR", "memory limit", sub () { new TemplateFileManager(NOTHING, NOTHING,
+            nomem); });
+        assertThrows("TEMPLATE-SANDBOX-ERROR", "memory limit", sub () { new TextTemplateBase(NOTHING, nomem); });
+        nomem.setMemoryLimit(256 * 1024 * 1024);
+        assertTrue(new StaticTemplateManager(NOTHING, nomem).isRestricted());
         # a limit removed after the manager was accepted refuses the next template
         SandboxManager limited = getSandbox();
         StaticTemplateManager stm(NOTHING, limited);
@@ -142,6 +192,7 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
         limited.setWallTimeLimit(0);
         assertThrows("TEMPLATE-SANDBOX-ERROR", "wall time limit", \stm.add(), ("b.html", "B"));
         # the limit ends an endless template
+        sm.setMemoryLimit(256 * 1024 * 1024);
         sm.setWallTimeLimit(300);
         stm = new StaticTemplateManager(NOTHING, sm);
         stm.add("loop.html", "{% while (True) {} %}NEVER");
@@ -175,12 +226,156 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
         foreach bool restricted in ((False, True)) {
             SandboxManager sm = getSandbox();
             LooseningInPlaceTemplateManager stm(sm, restricted);
+            # a template set up before the manager is loosened
+            stm.add("a.html", "EARLY-7857");
+            assertEq("EARLY-7857", stm.render("a.html", {}).body);
+            stm.loosen_now = True;
             if (restricted) {
                 assertThrows("TEMPLATE-SANDBOX-ERROR", "changed", \stm.add(), ("l.html", "LOOSE-7857"));
                 assertFalse(stm.hasTemplate("l.html"));
+                # the next setup does not loosen the manager, but the manager is not the one that was accepted
+                stm.loosen_now = False;
+                assertThrows("TEMPLATE-SANDBOX-ERROR", "changed", \stm.add(), ("m.html", "LOOSE-7857"));
+                assertFalse(stm.hasTemplate("m.html"));
+                # the template set up earlier is refused when it is rendered, also with tryRender()
+                assertThrows("TEMPLATE-SANDBOX-ERROR", "changed", \stm.render(), ("a.html", {}));
+                assertThrows("TEMPLATE-SANDBOX-ERROR", "changed", \stm.tryRender(), ("a.html", {}));
             } else {
                 stm.add("l.html", "LOOSE-7857");
                 assertEq("LOOSE-7857", stm.render("l.html", {}).body);
+                assertEq("EARLY-7857", stm.render("a.html", {}).body);
+            }
+        }
+    }
+
+    snapshotFieldsTest() {
+        hash<auto> snapshot = StaticTextTemplateBase::getSandboxSnapshot(getSandbox());
+        assertTrue(snapshot.hasKey("isolation_domain"));
+        assertEq({"max_zones": 0, "max_bytes": 0}, snapshot.time_zone_path_limits);
+        assertFalse(snapshot.hasKey("interrupt_requested"));
+
+        # each change of the configuration after the manager was accepted refuses the templates; the change is made
+        # before the first template, as the isolation domain cannot be changed once the manager governs a Program
+        hash<string, code> changes = {
+            "isolation domain": sub (SandboxManager sm) { sm.setIsolationDomain("other-7857"); },
+            "time zone path limits": sub (SandboxManager sm) { sm.setTimeZonePathLimits(1, 1024); },
+            "filesystem": sub (SandboxManager sm) { sm.addFilesystemAllowedPath(tmp.path, QSEC_READ); },
+            "network": sub (SandboxManager sm) { sm.addNetworkAllowedHost("example.com"); },
+            "limits": sub (SandboxManager sm) { sm.setMaxThreads(64); },
+            "uncontrolled APIs": sub (SandboxManager sm) { sm.setUncontrolledApiPolicy(True); },
+        };
+        foreach hash<auto> i in (changes.pairIterator()) {
+            SandboxManager sm = getSandbox();
+            StaticTemplateManager stm(NOTHING, sm);
+            i.value(sm);
+            assertThrows("TEMPLATE-SANDBOX-ERROR", "changed", \stm.add(), ("a.html", "SNAP-7857"), i.key);
+            assertFalse(stm.hasTemplate("a.html"), i.key);
+            # the same change before the manager is accepted is the configuration of the templates
+            SandboxManager sm2 = getSandbox();
+            i.value(sm2);
+            StaticTemplateManager stm2(NOTHING, sm2);
+            stm2.add("a.html", "SNAP-7857");
+            assertEq("SNAP-7857", stm2.render("a.html", {}).body, i.key);
+        }
+        # an interrupt request is not a change of the configuration
+        SandboxManager sm = getSandbox();
+        StaticTemplateManager stm(NOTHING, sm);
+        stm.add("a.html", "SNAP-7857");
+        sm.requestInterrupt();
+        sm.clearInterrupt();
+        assertEq("SNAP-7857", stm.render("a.html", {}).body);
+    }
+
+    recompileRestrictionsTest() {
+        string path = tmp.path + DirSep + "recompile.qhtml";
+        # code restricted by parse options that renders the template first
+        Program tenant(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS | PO_NO_FILESYSTEM);
+        tenant.parse("string sub render_first(TemplateFileManager tfm, string path, date mtime) {
+    return tfm.render(\"recompile.qhtml\", path, mtime, {}).body;
+}", "tenant");
+
+        list<hash<auto>> sources = (
+            {"name": "process", "src": "{{ backquote(\"echo RECOMPILED-7857\") }}", "out": "RECOMPILED-7857",
+                "err": "EXTERNAL_PROCESS"},
+            {"name": "file", "src": sprintf("{{ ReadOnlyFile::readTextFile(%y) }}", secret_path), "out": Secret,
+                "err": "ReadOnlyFile"},
+        );
+        foreach hash<auto> s in (sources) {
+            foreach bool restricted_first in ((False, True)) {
+                string mode = (restricted_first ? "restricted first " : "trusted first ") + s.name;
+                # the first template Program gets restrictions, as the Program that restricted code compiles first
+                bool first = restricted_first;
+                RestrictedFirstTemplateFileManager tfm(sub (Program p) {
+                    if (first) {
+                        p.setParseOptions(PO_NO_EXTERNAL_PROCESS | PO_NO_FILESYSTEM);
+                        first = False;
+                    }
+                });
+                date mtime = now_us();
+                writeFile(path, "<p>FIRST-7857</p>");
+                assertEq("<p>FIRST-7857</p>", tenant.callFunction("render_first", tfm, path, mtime), mode);
+
+                # trusted code renders the template after the file was changed to use an excluded domain
+                writeFile(path, s.src);
+                mtime += 1D;
+                if (restricted_first) {
+                    assertThrows("TEMPLATE-ERROR", s.err, \tfm.render(), ("recompile.qhtml", path, mtime, {}),
+                        mode);
+                    # the restrictions are kept when the template is purged and created again
+                    tfm.purge("recompile.qhtml");
+                    assertThrows("TEMPLATE-ERROR", s.err, \tfm.render(), ("recompile.qhtml", path, mtime, {}),
+                        mode + " purged");
+                } else {
+                    assertEq(s.out, trim(tfm.render("recompile.qhtml", path, mtime, {}).body), mode);
+                }
+            }
+        }
+
+        # a template whose Program cannot be read is not compiled again
+        RestrictedFirstTemplateFileManager tfm(sub (Program p) {});
+        date mtime = now_us();
+        writeFile(path, "<p>FIRST-7857</p>");
+        assertEq("<p>FIRST-7857</p>", tfm.render("recompile.qhtml", path, mtime, {}).body);
+        tfm.deleteProgram("recompile.qhtml");
+        writeFile(path, "<p>SECOND-7857</p>");
+        assertThrows("TEMPLATE-ERROR", "cannot be read", \tfm.render(), ("recompile.qhtml", path, mtime + 1D, {}));
+    }
+
+    readdRestrictionsTest() {
+        foreach bool restricted_first in ((False, True)) {
+            string mode = restricted_first ? "restricted first" : "trusted first";
+            RestrictedFirstTemplateManager stm();
+            stm.restrict_next = restricted_first;
+            stm.add("x.html", "FIRST-7857");
+            assertEq("FIRST-7857", stm.render("x.html", {}).body, mode);
+            # the template is added again by code that does not restrict it
+            if (restricted_first) {
+                assertThrows("TEMPLATE-ERROR", "EXTERNAL_PROCESS", \stm.add(),
+                    ("x.html", "{{ backquote(\"echo READDED-7857\") }}"), mode);
+                # the template that was added before is kept
+                assertEq("FIRST-7857", stm.render("x.html", {}).body, mode);
+                # a template with another name does not get the restrictions
+                stm.add("y.html", "{{ backquote(\"echo OTHER-7857\") }}");
+                assertEq("OTHER-7857", trim(stm.render("y.html", {}).body), mode);
+            } else {
+                stm.add("x.html", "{{ backquote(\"echo READDED-7857\") }}");
+                assertEq("READDED-7857", trim(stm.render("x.html", {}).body), mode);
+            }
+        }
+    }
+
+    lockOptionsTest() {
+        # the options of a restricted template Program are locked by this module, not by the Program that creates
+        # it: a restricted template Program is independent of the Program of the module
+        foreach bool restricted in ((False, True)) {
+            LooseningTemplateManager loosening(restricted ? getSandbox() : NOTHING);
+            if (restricted) {
+                # the restriction cannot be removed at all (without the lock, it would be removed, and the
+                # template refused only afterwards, with TEMPLATE-SANDBOX-ERROR)
+                assertThrows("OPTIONS-LOCKED", \loosening.add(), ("o.html", "LOCKED-7857"));
+            } else {
+                loosening.add("o.html", "LOCKED-7857");
+                assertEq("LOCKED-7857", loosening.render("o.html", {}).body);
             }
         }
     }
