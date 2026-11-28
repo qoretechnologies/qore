@@ -108,6 +108,12 @@
     (see @ref type_deleted_values; <a href="https://github.com/qoretechnologies/qore/issues/7760">issue 7760</a>,
     <a href="https://github.com/qoretechnologies/qore/issues/7779">7779</a>).
 
+    @par Builtin APIs Raise RUNTIME-OVERLOAD-ERROR for a Deleted Object as a Class-Typed Argument
+    A builtin function or method with a class-typed parameter raises \c RUNTIME-OVERLOAD-ERROR for a deleted object
+    given for it, where it raised \c OBJECT-ALREADY-DELETED before, and @ref Qore::EventLoop::poll() "EventLoop::poll()"
+    leaves out an object deleted while it is polled (see @ref type_deleted_values;
+    <a href="https://github.com/qoretechnologies/qore/issues/7779">issue 7779</a>).
+
     @par Data Provider Labels Are in Sentence Case
     @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders a display name
     in sentence case in English and without a locale (ex: \c "max_tokens_per_request" -> \c "Max tokens per request"),
