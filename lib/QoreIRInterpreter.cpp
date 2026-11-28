@@ -16710,7 +16710,8 @@ load_local_done:
                         }
 
                         // an assignment past the end of a list whose element type does not take NOTHING would
-                        // leave a gap: setEntry() refuses it (qore#6435)
+                        // leave a gap: it is refused below for a value of another type, and by setEntry() for a value
+                        // of the element type (qore#6435)
                         if (!(xsink && *xsink)
                             // an element that holds a reference is assigned through it, as the AST interpreter
                             // assigns it, before the value is checked against the element type (qore#6661)
@@ -16726,7 +16727,13 @@ load_local_done:
                             // an untyped element (list, softlist, list<any>) strips the complex type of a container,
                             // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
                             if (QoreTypeInfo::hasType(vti)) {
-                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+                                // a value of another type is checked after the list can be changed and after the
+                                // gap that the assignment would leave, as the AST interpreter checks it
+                                // (qore_list_private::getLValue(), qore#6631)
+                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())
+                                        && !qore_list_private::get(*l)->checkValid(xsink)
+                                        && !qore_list_private::get(*l)->checkAssignmentGap(
+                                            static_cast<size_t>(index), xsink)) {
                                     QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
                                 }
                             } else if (entry.isPointer()) {
@@ -16803,7 +16810,11 @@ load_local_done:
                             // an untyped element (list, softlist, list<any>) strips the complex type of a container,
                             // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
                             if (QoreTypeInfo::hasType(vti)) {
-                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+                                // a value of another type is checked after the gap that the assignment would leave,
+                                // as the AST interpreter checks it (qore_list_private::getLValue(), qore#6631)
+                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())
+                                        && !qore_list_private::get(*new_l)->checkAssignmentGap(
+                                            static_cast<size_t>(index), xsink)) {
                                     QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
                                 }
                             } else if (entry.isPointer()) {
