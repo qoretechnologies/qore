@@ -57,7 +57,7 @@ string sub stack_of(hash<ExceptionInfo> ex) {
 int native_calls_before = 0;
 
 sub run_case(string name, code c) {
-    if (report) {
+    if (Option::HAVE_LIBRARY_DEBUGGING && report) {
         native_calls_before = call_function("dbg_function_reference_native_calls");
     }
     string result;
@@ -66,7 +66,7 @@ sub run_case(string name, code c) {
     } catch (hash<ExceptionInfo> ex) {
         result = sprintf("unexpected %s: %s", ex.err, ex.desc);
     }
-    if (report) {
+    if (Option::HAVE_LIBRARY_DEBUGGING && report) {
         int native = call_function("dbg_function_reference_native_calls") - native_calls_before;
         printf("%s: %s\n", name, native ? "native" : "generic");
     } else {
