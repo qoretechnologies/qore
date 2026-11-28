@@ -79,7 +79,7 @@ module HttpServerAsyncIo {
     @subsection httpserverasyncio_abstract Protocol-Agnostic Abstractions
 
     These abstract classes provide a unified interface for SSE connections regardless of the underlying HTTP protocol
-    version (HTTP/1.x or HTTP/2):
+    version (HTTP/1.x, HTTP/2 or HTTP/3):
 
     - @ref HttpServerAsyncIo::AbstractSseConnection "AbstractSseConnection" - Protocol-agnostic SSE interface
     - @ref HttpServerAsyncIo::AbstractSseEventSource "AbstractSseEventSource" - Source of the events of an SSE response
