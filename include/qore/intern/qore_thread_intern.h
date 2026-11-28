@@ -3083,13 +3083,6 @@ public:
     DLLLOCAL static __attribute__((noinline, cold)) void applyCallProvenance(QoreSandboxProvenanceHelper& helper,
         QoreSandboxContext* captured, const ResolvedCallReferenceNode* callback);
 
-    //! Applies the provenance of a call reference or closure that is called, if it has any, and records the call
-    /** QoreSandboxProvenanceHelper(const ResolvedCallReferenceNode*) calls it: the lookup of the provenance and the
-        cold recording (applyCallProvenance()) out of line, so that the constructor keeps nothing across the lookup
-    */
-    DLLLOCAL static void applyCallReferenceProvenance(QoreSandboxProvenanceHelper& helper,
-        const ResolvedCallReferenceNode* callback);
-
     //! Applies a provenance context to an inactive helper (QoreSandboxProvenanceHelper::apply()) in thread \a td
     /** @return true if the helper took the reference to \a captured, false if the same context is already in effect
         and nothing was applied: the caller keeps its reference

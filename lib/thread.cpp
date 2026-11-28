@@ -10935,16 +10935,11 @@ QoreCallerSandboxHelper::~QoreCallerSandboxHelper() {
 
 QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const ResolvedCallReferenceNode* callback) {
     if (callback) {
-        QoreCallerSandboxHelper::applyCallReferenceProvenance(*this, callback);
-    }
-}
-
-void QoreCallerSandboxHelper::applyCallReferenceProvenance(QoreSandboxProvenanceHelper& helper,
-        const ResolvedCallReferenceNode* callback) {
-    // a reference or closure without provenance records nothing; the recording is out of line (qore#7028)
-    QoreSandboxContext* captured = qore_get_call_reference_provenance(callback);
-    if (captured) {
-        applyCallProvenance(helper, captured, callback);
+        // a reference or closure without provenance records nothing; the recording is out of line (qore#7028)
+        QoreSandboxContext* captured = qore_get_call_reference_provenance(callback);
+        if (captured) {
+            QoreCallerSandboxHelper::applyCallProvenance(*this, captured, callback);
+        }
     }
 }
 
