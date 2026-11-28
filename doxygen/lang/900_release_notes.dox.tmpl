@@ -1564,6 +1564,11 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Debuggers Get the Runtime's Warnings
+    @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
+    that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
+    clients, \c qdbg shows and the VS Code adapter shows in the debug console (see @ref debugging_warnings).
+
 
     @par Direct Module Requirements in the Module Hash
     @ref Qore::get_module_hash() "get_module_hash()" reports the direct requirements of each module as
