@@ -326,7 +326,7 @@ class ExecModeHarnessTest inherits QUnit::Test {
         assertThrows("EXEC-MODE-HARNESS-ERROR", "the environment does not match the build", \ExecModeHarness::run_any(),
             (warnings_cmd,));
         hash<ExecModeHarness::ModeRunResult> wr = ExecModeHarness::run_command(warnings_cmd, True);
-        assertThrows("EXEC-MODE-HARNESS-ERROR", "2 modules", \ExecModeHarness::check_loader_warnings(), (wr,));
+        assertThrows("EXEC-MODE-HARNESS-ERROR", "(2 warnings)", \ExecModeHarness::check_loader_warnings(), (wr,));
         # without loader warnings, the check passes
         wr.loader_warnings = ();
         ExecModeHarness::check_loader_warnings(wr);

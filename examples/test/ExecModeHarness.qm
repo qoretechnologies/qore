@@ -258,9 +258,10 @@ public sub check_loader_warnings(hash<ModeRunResult> r) {
     if (!stale && !environment) {
         return;
     }
-    string msg = sprintf("the run loaded the source of %d module%s in place of its AOT or binary module, so it did "
-        "not test the build's module, and its native code compiled the module's source in the run:",
-        stale.size() + environment.size(), stale.size() + environment.size() == 1 ? "" : "s");
+    int count = stale.size() + environment.size();
+    string msg = sprintf("the run loaded the source of a module in place of its AOT or binary module (%d warning%s), "
+        "so it did not test the build's module, and its native code compiled the module's source in the run:",
+        count, count == 1 ? "" : "s");
     if (stale) {
         msg += sprintf("\n- an AOT module of the build is out of date: one of its Qore sources has changed since it "
             "was compiled; rebuild the AOT module%s (cmake --build <build> --target <Module>-qmod) and run the test "
