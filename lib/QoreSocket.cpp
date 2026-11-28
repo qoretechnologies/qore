@@ -7171,6 +7171,13 @@ QoreDbgCaresQueryOptions qore_dbg_cares_set_query_options(const QoreDbgCaresQuer
 //! qore_dbg_cares_servers_lock
 static QoreDbgCaresLocalTransport qore_dbg_cares_local_transport;
 
+//! the sends of c-ares on a TCP socket whose connection was not made yet (qore#7918)
+static std::atomic<int64> qore_dbg_cares_unconnected_sends{0};
+
+int64 qore_dbg_cares_get_unconnected_sends(bool reset) {
+    return reset ? qore_dbg_cares_unconnected_sends.exchange(0) : qore_dbg_cares_unconnected_sends.load();
+}
+
 QoreDbgCaresLocalTransport qore_dbg_cares_set_local_transport(const QoreDbgCaresLocalTransport& transport) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_servers_lock);
     QoreDbgCaresLocalTransport prev = qore_dbg_cares_local_transport;
@@ -7375,6 +7382,11 @@ static std::string qore_cares_debug_servers(struct ares_options& options, int& o
             // a new UDP socket after this many queries: a lookup's queries in sockets of their own
             options.udp_max_queries = opts.udp_max_queries;
             optmask |= ARES_OPT_UDP_MAX_QUERIES;
+        }
+        if (opts.use_vc) {
+            // the queries go over TCP; EDNS, which c-ares sets without flags, is kept
+            options.flags = ARES_FLAG_EDNS | ARES_FLAG_USEVC;
+            optmask |= ARES_OPT_FLAGS;
         }
     }
     return servers;
@@ -7723,6 +7735,19 @@ ares_ssize_t QoreCaresSockets::asendto(ares_socket_t sock, const void* buffer, s
     if (address) {
         return ::sendto(sock, buffer, length, flags, address, address_len);
     }
+#ifdef DEBUG
+    {
+        // a send on a TCP socket that is not writable: its connection is still being made
+        int type = 0;
+        socklen_t tlen = sizeof(type);
+        if (!getsockopt(sock, SOL_SOCKET, SO_TYPE, &type, &tlen) && type == SOCK_STREAM) {
+            struct pollfd p = {sock, POLLOUT, 0};
+            if (::poll(&p, 1, 0) == 0) {
+                ++qore_dbg_cares_unconnected_sends;
+            }
+        }
+    }
+#endif
     return ::send(sock, buffer, length, flags);
 }
 
@@ -7848,13 +7873,37 @@ static inline bool qore_cares_inject_query_loss() {
 */
 static void qore_cares_process_fds(ares_channel_t* channel, const std::vector<std::pair<int, int>>& fds) {
 #if ARES_VERSION >= 0x012200
-    std::vector<ares_fd_events_t> events;
-    events.reserve(fds.size());
+    // c-ares is given the events of the sockets that are ready: c-ares takes a socket that it is given to write as
+    // connected (process_write()), and a TCP connection still being made would be written to (qore#7918)
+    std::vector<struct pollfd> pfds;
+    pfds.reserve(fds.size());
     for (auto& [fd, ev] : fds) {
-        unsigned int flags = ((ev & SOCK_POLLIN) ? ARES_FD_EVENT_READ : 0)
-            | ((ev & SOCK_POLLOUT) ? ARES_FD_EVENT_WRITE : 0);
+        pfds.push_back({fd, static_cast<short>(((ev & SOCK_POLLIN) ? POLLIN : 0) | ((ev & SOCK_POLLOUT) ? POLLOUT : 0)),
+            0});
+    }
+    if (!pfds.empty()) {
+        int rc;
+        int tries = 0;
+        while ((rc = ::poll(pfds.data(), pfds.size(), 0)) < 0 && errno == EINTR && ++tries < 10) {
+        }
+        if (rc < 0) {
+            // the readiness is not known: the sockets watched for reading are read, which a socket with nothing to
+            // read or still connecting answers with EAGAIN, so that an answer that waits is not timed out; none is
+            // written
+            for (struct pollfd& p : pfds) {
+                p.revents = p.events & POLLIN;
+            }
+        }
+    }
+    std::vector<ares_fd_events_t> events;
+    events.reserve(pfds.size());
+    for (const struct pollfd& p : pfds) {
+        // an error or a hang-up is reported for the events that c-ares watches, so that it finds the error
+        bool failed = p.revents & (POLLERR | POLLHUP | POLLNVAL);
+        unsigned int flags = (((p.events & POLLIN) && (failed || (p.revents & POLLIN))) ? ARES_FD_EVENT_READ : 0)
+            | (((p.events & POLLOUT) && (failed || (p.revents & POLLOUT))) ? ARES_FD_EVENT_WRITE : 0);
         if (flags) {
-            events.push_back({static_cast<ares_socket_t>(fd), flags});
+            events.push_back({static_cast<ares_socket_t>(p.fd), flags});
         }
     }
     ares_process_fds(channel, events.empty() ? nullptr : events.data(), events.size(), ARES_PROCESS_FLAG_NONE);

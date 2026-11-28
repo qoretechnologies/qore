@@ -6596,6 +6596,8 @@ public:
         synchronousTransport(c, dns);
         lateAnswer(c, dns);
         answersInLaterSocket(c, dns);
+        tcpConnectInProgress(c);
+        tcpLookup(c);
     }
 
 private:
@@ -6703,6 +6705,15 @@ private:
             q.peer_fd = peer_fd;
             ssize_t n = recvfrom(sfd, buf, sizeof(buf), MSG_DONTWAIT, reinterpret_cast<struct sockaddr*>(&q.from),
                 &q.fromlen);
+            if (n < 17 || !parse(buf, n, q)) {
+                return false;
+            }
+            queries.push_back(q.name + "/" + std::to_string(q.type));
+            return true;
+        }
+
+        //! Parses a query message into @p q (its name, type, and header and question); false if it is not one
+        DLLLOCAL static bool parse(const char* buf, size_t n, Query& q) {
             if (n < 17) {
                 return false;
             }
@@ -6726,11 +6737,20 @@ private:
             q.type = (static_cast<unsigned char>(q.raw[off + 1]) << 8) | static_cast<unsigned char>(q.raw[off + 2]);
             // the header and the question
             q.raw.resize(off + 5);
-            queries.push_back(q.name + "/" + std::to_string(q.type));
             return true;
         }
 
         DLLLOCAL void reply(const Query& q, const Answer& a) {
+            std::string r = encode(q, a);
+            if (q.peer_fd >= 0) {
+                send(q.peer_fd, r.data(), r.size(), MSG_DONTWAIT);
+            } else {
+                sendto(fd, r.data(), r.size(), 0, reinterpret_cast<const struct sockaddr*>(&q.from), q.fromlen);
+            }
+        }
+
+        //! Returns the message of the answer @p a to the query @p q
+        DLLLOCAL static std::string encode(const Query& q, const Answer& a) {
             std::string r = q.raw;
             // QR, the opcode and RD of the query, RA, and the response code; one question
             r[2] = static_cast<char>((static_cast<unsigned char>(q.raw[2]) & 0x79) | 0x80);
@@ -6771,11 +6791,7 @@ private:
                 r += static_cast<char>(addr.size());
                 r += addr;
             }
-            if (q.peer_fd >= 0) {
-                send(q.peer_fd, r.data(), r.size(), MSG_DONTWAIT);
-            } else {
-                sendto(fd, r.data(), r.size(), 0, reinterpret_cast<const struct sockaddr*>(&q.from), q.fromlen);
-            }
+            return r;
         }
 
         //! Reads and forgets the queries that have arrived, such as those of a lookup destroyed before they were read,
@@ -7576,6 +7592,182 @@ private:
         }
         UT_ASSERT(c, found == "10.1.2.6", "c-ares late answer: the address is found");
         UT_ASSERT(c, elapsed >= 5500, "c-ares late answer: the answer was sent late");
+    }
+
+    //! A lookup over TCP writes its query once its connection is made, and gets its answer
+    static void tcpLookup(UnitTestCounters& c) {
+        static const std::string v4("\x0a\x01\x02\x08", 4);
+        int lfd = ::socket(AF_INET, SOCK_STREAM, 0);
+        UT_ASSERT(c, lfd >= 0, "c-ares TCP lookup: the listener is made");
+        if (lfd < 0) {
+            return;
+        }
+        fcntl(lfd, F_SETFD, FD_CLOEXEC);
+        int cfd = -1;
+        ON_BLOCK_EXIT([&lfd, &cfd] () {
+            if (cfd >= 0) {
+                ::close(cfd);
+            }
+            ::close(lfd);
+        });
+        struct sockaddr_in addr = {};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t alen = sizeof(addr);
+        if (::bind(lfd, reinterpret_cast<struct sockaddr*>(&addr), alen)
+                || ::getsockname(lfd, reinterpret_cast<struct sockaddr*>(&addr), &alen) || ::listen(lfd, 4)) {
+            UT_ASSERT(c, false, "c-ares TCP lookup: the listener listens");
+            return;
+        }
+        ServersHelper servers(ntohs(addr.sin_port));
+        QoreDbgCaresQueryOptions opts;
+        opts.tries = 1;
+        opts.timeout_ms = 30000;
+        opts.query_cache = false;
+        opts.use_vc = true;
+        QueryOptionsHelper query_options(opts);
+        qore_dbg_cares_get_unconnected_sends(true);
+        ExceptionSink xsink;
+        std::string found;
+        {
+            QoreCaresAddrInfoResolver r("tcp.qore-check.", nullptr, AF_INET, SOCK_STREAM, 0);
+            // the query as it arrives: a two-byte length, then the message
+            std::string in;
+            bool answered = false;
+            int rc = 1;
+            for (int i = 0; i < 100 && rc == 1; ++i) {
+                rc = r.continuePoll(&xsink);
+                if (rc != 1) {
+                    break;
+                }
+                std::vector<struct pollfd> pfds;
+                pfds.push_back({cfd >= 0 ? cfd : lfd, POLLIN, 0});
+                std::vector<std::pair<int, int>> fds;
+                r.getExtraFds(fds);
+                for (auto& [fd, events] : fds) {
+                    pfds.push_back({fd, static_cast<short>(((events & SOCK_POLLIN) ? POLLIN : 0)
+                        | ((events & SOCK_POLLOUT) ? POLLOUT : 0)), 0});
+                }
+                ::poll(pfds.data(), pfds.size(), HangGuardMs);
+                if (cfd < 0) {
+                    if (pfds[0].revents & POLLIN) {
+                        cfd = ::accept(lfd, nullptr, nullptr);
+                    }
+                    continue;
+                }
+                if (answered || !(pfds[0].revents & POLLIN)) {
+                    continue;
+                }
+                char buf[512];
+                ssize_t n = ::recv(cfd, buf, sizeof(buf), MSG_DONTWAIT);
+                if (n > 0) {
+                    in.append(buf, n);
+                }
+                if (in.size() < 2) {
+                    continue;
+                }
+                size_t len = (static_cast<unsigned char>(in[0]) << 8) | static_cast<unsigned char>(in[1]);
+                if (in.size() < len + 2) {
+                    continue;
+                }
+                Query q;
+                UT_ASSERT(c, DnsServer::parse(in.data() + 2, len, q), "c-ares TCP lookup: the query is read");
+                Answer a;
+                a.addrs.push_back(v4);
+                std::string msg = DnsServer::encode(q, a);
+                std::string out;
+                out += static_cast<char>(msg.size() >> 8);
+                out += static_cast<char>(msg.size() & 0xff);
+                out += msg;
+                UT_ASSERT_EQ(c, static_cast<int>(out.size()), static_cast<int>(::send(cfd, out.data(), out.size(),
+                    0)), "c-ares TCP lookup: the answer is sent");
+                answered = true;
+            }
+            UT_ASSERT_EQ(c, 0, rc, "c-ares TCP lookup: the lookup is done");
+            found = addressesOf(r);
+        }
+        UT_ASSERT(c, statusOf(xsink).empty(), "c-ares TCP lookup: the lookup succeeds");
+        UT_ASSERT(c, found == "10.1.2.8", "c-ares TCP lookup: the address is found");
+        UT_ASSERT_EQ(c, 0, static_cast<int>(qore_dbg_cares_get_unconnected_sends(false)),
+            "c-ares TCP lookup: the query is written once the connection is made");
+    }
+
+    //! A lookup over TCP does not write its query while its connection is still being made
+    /** The resolvers gave c-ares every socket that it watches for writing as writable, and c-ares takes such a socket
+        as connected and writes to it (process_write()): the query was written to a connection that was still being
+        made (qore#7918).  The server is a listener whose queue of connections to accept is full, so that the
+        lookup's connection stays in progress.
+    */
+    static void tcpConnectInProgress(UnitTestCounters& c) {
+        int lfd = ::socket(AF_INET, SOCK_STREAM, 0);
+        UT_ASSERT(c, lfd >= 0, "c-ares TCP: the listener is made");
+        if (lfd < 0) {
+            return;
+        }
+        fcntl(lfd, F_SETFD, FD_CLOEXEC);
+        std::vector<int> clients;
+        ON_BLOCK_EXIT([&lfd, &clients] () {
+            for (int fd : clients) {
+                ::close(fd);
+            }
+            ::close(lfd);
+        });
+        struct sockaddr_in addr = {};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t alen = sizeof(addr);
+        if (::bind(lfd, reinterpret_cast<struct sockaddr*>(&addr), alen)
+                || ::getsockname(lfd, reinterpret_cast<struct sockaddr*>(&addr), &alen) || ::listen(lfd, 0)) {
+            UT_ASSERT(c, false, "c-ares TCP: the listener listens");
+            return;
+        }
+        // connections that are never accepted fill the listener's queue, so that a later connection stays in progress
+        for (int i = 0; i < 4; ++i) {
+            int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (fd < 0) {
+                break;
+            }
+            clients.push_back(fd);
+            int fl = fcntl(fd, F_GETFL);
+            if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) || fcntl(fd, F_SETFD, FD_CLOEXEC)) {
+                UT_ASSERT(c, false, "c-ares TCP: a connection that fills the listener's queue is made non-blocking");
+                return;
+            }
+            ::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), alen);
+        }
+        ServersHelper servers(ntohs(addr.sin_port));
+        QoreDbgCaresQueryOptions opts;
+        opts.tries = 1;
+        opts.timeout_ms = 30000;
+        opts.query_cache = false;
+        opts.use_vc = true;
+        QueryOptionsHelper query_options(opts);
+        qore_dbg_cares_get_unconnected_sends(true);
+        ExceptionSink xsink;
+        {
+            QoreCaresAddrInfoResolver r("tcp.qore-check.", nullptr, AF_INET, SOCK_STREAM, 0);
+            // the lookup starts and makes its connection; the next passes find it still in progress
+            bool in_progress = false;
+            for (int i = 0; i < 3; ++i) {
+                UT_ASSERT_EQ(c, 1, r.continuePoll(&xsink), "c-ares TCP: the lookup waits for its connection");
+                std::vector<std::pair<int, int>> fds;
+                r.getExtraFds(fds);
+                for (auto& [fd, events] : fds) {
+                    struct pollfd p = {fd, POLLOUT, 0};
+                    if ((events & SOCK_POLLOUT) && ::poll(&p, 1, 0) == 0) {
+                        in_progress = true;
+                    }
+                }
+            }
+            if (!in_progress) {
+                // the system made the connection although the listener's queue is full: the case cannot check it
+                printf("  c-ares TCP: the connection was made at once; the case is not checked here\n");
+            } else {
+                UT_ASSERT_EQ(c, 0, static_cast<int>(qore_dbg_cares_get_unconnected_sends(false)),
+                    "c-ares TCP: the query is not written while the connection is being made");
+            }
+        }
+        xsink.clear();
     }
 
     //! The answers of a lookup whose queries have sockets of their own are all read when the lookup is processed
