@@ -179,6 +179,7 @@ void QoreADWIN::reset() {
 // --- Serialization ---
 
 std::vector<uint8_t> QoreADWIN::serializeState() const {
+    std::lock_guard<std::mutex> lk(mtx);
     std::vector<uint8_t> buf;
     MLSerialization::writeScalar(buf, delta);
     MLSerialization::writeBool(buf, drift);

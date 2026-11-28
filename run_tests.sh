@@ -710,6 +710,9 @@ fi
 #   refused wrongly:
 #   - a configure that is not followed by a build hides a change of a CMake file (CMakeCache.txt is written), and a
 #     source of lib/ that a CMake file adds is in no depfile until a build compiles it (see read_libqore_sources());
+#   - a CMake file that CMake did not read when it configured the build is not compared (cmake_read_file()): a script
+#     that the build runs (cmake -P), a record that a tool reads, and a new file that the next configure would read (a
+#     Find module, a file that a glob or an EXISTS test finds), which is in no list of what CMake read;
 #   - a file removed from libqore, a module in qlib, a binary module or the test programs and not built since;
 #   - a header of include/ counts as built when anything that includes such headers was built after it (libqore, qcc,
 #     qore, a binary module), so an old libqore is accepted when a module that includes the header was built again;
@@ -1112,6 +1115,179 @@ $libqore_sources
     LIBQORE_DEPFILES=1
 }
 
+# Sets CMAKE_INPUTS to the files of the tree that CMake read when it configured the build (relative to the tree, one per
+# line, between newlines), as the generator records them to run CMake again when one of them changes: the
+# CMAKE_MAKEFILE_DEPENDS list of <build>/CMakeFiles/Makefile.cmake (the Makefile generators) or the inputs of the
+# RERUN_CMAKE statement of <build>/build.ninja (Ninja), and CMAKE_INPUTS_KNOWN to 1; where neither can be read within
+# the time limit, or the list does not name the tree's CMakeLists.txt, CMAKE_INPUTS_KNOWN is 0, and every CMake file is
+# compared (issue #7900).  A path that is not absolute
+# is relative to the build directory; "x/../" and "./" are removed, and the source directory that CMake was configured
+# with (build_source) or the tree's physical path is removed from the start.  Ninja escapes a space, ":" and "$" with
+# "$" and continues a statement on the next line (without its leading blanks) after a "$" at the end of a line.
+CMAKE_INPUTS_READ=0
+read_cmake_inputs() {
+    CMAKE_INPUTS_READ=1
+    CMAKE_INPUTS_KNOWN=0
+    CMAKE_INPUTS=""
+    if [ -f "$QORE_BUILD_DIR/CMakeFiles/Makefile.cmake" ]; then
+        cmake_inputs_file=$QORE_BUILD_DIR/CMakeFiles/Makefile.cmake
+        cmake_inputs_kind=make
+    elif [ -f "$QORE_BUILD_DIR/build.ninja" ]; then
+        cmake_inputs_file=$QORE_BUILD_DIR/build.ninja
+        cmake_inputs_kind=ninja
+    else
+        return
+    fi
+    # $(...): backslashes in the program are not taken by the shell, as in `...`
+    cmake_inputs=$(run_build_check env QORE_DEP_PREFIX_A="${build_source%/}/" QORE_DEP_PREFIX_B="$QORE_SOURCE_DIR/" \
+        QORE_DEP_BUILD="${QORE_BUILD_DIR%/}/" QORE_DEP_KIND="$cmake_inputs_kind" awk '
+        # removes the escapes of Ninja: "$" and the character after it are that character
+        function unescape(s,   r, i, n, c) {
+            if (!index(s, "$")) {
+                return s
+            }
+            r = ""
+            n = length(s)
+            for (i = 1; i <= n; ++i) {
+                c = substr(s, i, 1)
+                if (c == "$" && i < n) {
+                    c = substr(s, ++i, 1)
+                }
+                r = r c
+            }
+            return r
+        }
+        function add(t,   a, b) {
+            if (t == "") {
+                return
+            }
+            if (substr(t, 1, 1) != "/") {
+                t = ENVIRON["QORE_DEP_BUILD"] t
+            }
+            # "x/../" and "./" are removed
+            while (sub(/\/\.\//, "/", t)) {
+            }
+            while (sub(/\/[^\/]+\/\.\.\//, "/", t)) {
+            }
+            a = ENVIRON["QORE_DEP_PREFIX_A"]
+            b = ENVIRON["QORE_DEP_PREFIX_B"]
+            if (a != "/" && index(t, a) == 1) {
+                t = substr(t, length(a) + 1)
+            } else if (index(t, b) == 1) {
+                t = substr(t, length(b) + 1)
+            } else {
+                return
+            }
+            if (t == "CMakeLists.txt") {
+                top = 1
+            }
+            print t
+        }
+        BEGIN {
+            kind = ENVIRON["QORE_DEP_KIND"]
+        }
+        # Makefile.cmake: one quoted path per line in the list of set(CMAKE_MAKEFILE_DEPENDS ...)
+        kind == "make" && /^set\(CMAKE_MAKEFILE_DEPENDS/ {
+            in_list = 1
+            next
+        }
+        kind == "make" && in_list {
+            if ($0 ~ /^[ \t]*\)/) {
+                found = 1
+                exit
+            }
+            line = $0
+            sub(/^[ \t]*"/, "", line)
+            sub(/"[ \t]*$/, "", line)
+            add(line)
+            next
+        }
+        # build.ninja: the statement "build build.ninja ...: RERUN_CMAKE | <inputs>", continued after a "$" at the
+        # end of a line
+        kind == "ninja" {
+            if (!in_stmt && $0 !~ /^build build\.ninja[ :]/) {
+                next
+            }
+            line = $0
+            if (in_stmt) {
+                sub(/^[ \t]+/, "", line)
+            }
+            # an odd number of "$" at the end: the last one continues the statement
+            k = length(line)
+            while (k > 0 && substr(line, k, 1) == "$") {
+                --k
+            }
+            more = (length(line) - k) % 2
+            if (more) {
+                line = substr(line, 1, length(line) - 1)
+            }
+            stmt = stmt line
+            in_stmt = 1
+            if (more) {
+                next
+            }
+            in_stmt = 0
+            if (stmt !~ /: *RERUN_CMAKE/) {
+                stmt = ""
+                next
+            }
+            i = index(stmt, "|")
+            if (i) {
+                rest = substr(stmt, i + 1)
+                # paths are separated by spaces, and "$" escapes the next character ("$ ", "$:", "$$"): the line is
+                # split at each space, and a part that ends in an odd number of "$" is joined with the next one (the
+                # space is escaped); only a path with a "$" is read character by character (a line of thousands of
+                # paths would take seconds so with some awks)
+                n = split(rest, parts, / /)
+                t = ""
+                esc = 0
+                for (j = 1; j <= n; ++j) {
+                    part = parts[j]
+                    if (esc) {
+                        t = t " " part
+                    } else {
+                        add(unescape(t))
+                        t = part
+                    }
+                    k = length(part)
+                    while (k > 0 && substr(part, k, 1) == "$") {
+                        --k
+                    }
+                    esc = (length(part) - k) % 2
+                }
+                add(unescape(t))
+            }
+            found = 1
+            exit
+        }
+        END {
+            if (!found || !top) {
+                exit 1
+            }
+        }' "$cmake_inputs_file") || return
+    CMAKE_INPUTS="
+$cmake_inputs
+"
+    CMAKE_INPUTS_KNOWN=1
+}
+
+# Returns 0 if CMake read the given file of the tree when it configured the build, or if that cannot be known (see
+# read_cmake_inputs())
+cmake_read_file() {
+    if [ $CMAKE_INPUTS_READ -eq 0 ]; then
+        read_cmake_inputs
+    fi
+    if [ $CMAKE_INPUTS_KNOWN -eq 0 ]; then
+        return 0
+    fi
+    case "$CMAKE_INPUTS" in
+        *"
+$1
+"*) return 0 ;;
+    esac
+    return 1
+}
+
 # Sets BUILD_REFS to the files that the tests use that the build makes from the given changed file (relative to the
 # tree), one per line, whose times tell whether the build has the change (see above), or to nothing if the tests use
 # nothing that the build makes from it.  BUILD_REFS_ANY is 1 if the build has the change when the file is older than
@@ -1119,8 +1295,8 @@ $libqore_sources
 # files costs little.  Only a file of a kind that a target compiles is compared, and only with what the tests use,
 # never with an object of a helper target that a normal build does not make again (such as one that compiles libqore's
 # sources once more), which would keep a file refused for good:
-# - a CMake file: CMakeCache.txt, which CMake writes when it configures the build again; under examples/, only one in
-#   a directory that CMake has processed;
+# - a CMake file: CMakeCache.txt, which CMake writes when it configures the build again, if CMake read the file when
+#   it configured the build (cmake_read_file()); under examples/, only one in a directory that CMake has processed;
 # - a source of a module in qlib (.qm, .qc; not its other files, which the .qmod does not hold): the module's .qmod
 #   (see qlib_module_qmod()), or nothing (it is loaded from its source);
 # - a source of libqore (lib/: C, C++, qpp, bison, flex, assembler and headers): libqore, but nothing for a C or C++
@@ -1147,7 +1323,11 @@ build_references() {
             fi
             ;;
         CMakeLists.txt|*/CMakeLists.txt|*.cmake|cmake/*|*.in)
-            add_build_refs "$QORE_BUILD_DIR/CMakeCache.txt"
+            # only a file that CMake read when it configured the build (see read_cmake_inputs()): not a file of cmake/
+            # that only a tool reads, such as cmake/module-api-headers.txt (issue #7900)
+            if cmake_read_file "$1"; then
+                add_build_refs "$QORE_BUILD_DIR/CMakeCache.txt"
+            fi
             ;;
         qlib/*.qm|qlib/*.qc)
             ref_module=${1#qlib/}
@@ -1303,6 +1483,7 @@ check_build_matches_tree() {
             2>/dev/null`
         same_tree=0
         LIBQORE_SOURCES_READ=0
+        CMAKE_INPUTS_READ=0
         if [ -n "$build_source" ] && [ "`physical_dir "$build_source"`" = "$QORE_SOURCE_DIR" ]; then
             same_tree=1
         fi

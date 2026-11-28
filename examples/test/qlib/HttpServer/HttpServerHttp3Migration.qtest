@@ -35,6 +35,8 @@
     - Migration during large upload (1MB POST body mid-upload)
     - Multiple successive migrations (3x)
     - Many migrations / CID replenishment (10 migrations with requests)
+    - A migration waits until the server holds a spare connection ID of the client (#7847)
+    - A migration whose path cannot be validated takes no spare connection ID of the client (#7847)
     - Migration before handshake (negative test)
     - Idle connection migration
     - Concurrent streams (10) + migration
@@ -114,6 +116,10 @@ class HttpServerHttp3MigrationTest inherits Test {
         addTestCase("migration before handshake", \testMigrationBeforeHandshake());
         addTestCase("many migrations / CID replenishment", \testCidReplenishment());
         addTestCase("back-to-back migrations wait for a spare connection ID", \testBackToBackMigrations());
+        addTestCase("a migration waits for the server to hold a spare connection ID",
+            \testMigrationWaitsForServerSpareCid());
+        addTestCase("a migration whose path cannot be validated takes no spare connection ID",
+            \testFailedMigrationKeepsSpareCid());
         addTestCase("a migration with no spare connection ID times out", \testRefusedMigration());
         addTestCase("migrateAll drains a connection that cannot be migrated", \testMigrateAllRefused());
         addTestCase("migration not started in time is withdrawn", \testMigrationTimeout());
@@ -444,6 +450,94 @@ class HttpServerHttp3MigrationTest inherits Test {
         }
         hash<auto> resp = doSyncRequest(conn, "GET", "/echo");
         assertEq(200, resp.status_code, "the connection works on its last path");
+    }
+
+    #! Test: a migration waits until the server holds a spare connection ID of the client (qore#7847)
+    /** The server holds 2 of the client's connection IDs (dbg_quic_server_active_cid_limit()): the one of its path and
+        one spare, which the first migration uses.  The client gives it no new spare ID until the server retires one,
+        so the second migration waits for the server to retire the connection ID of the client's first path, and the
+        third one for it to retire that of the second; the request after each migration validates the new path first.
+
+        A client that migrated without a spare connection ID at the server made it take the migration on the
+        connection ID of the path that the client left: ngtcp2 1.25.0 then retired that connection ID while it kept it
+        as the path to fall back to, counted it against the limit, took the next connection ID of the client as one
+        too many (CONNECTION_ID_LIMIT_ERROR) and closed the connection with CONNECTION_CLOSE; ngtcp2 1.26.0 stays on
+        the path that the client left, so the connection stalled.
+    */
+    testMigrationWaitsForServerSpareCid() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the server's connection ID limit is set only with dbg_quic_server_active_cid_limit()");
+        }
+        # only the connection of this test is created with the limit
+        call_function("dbg_quic_server_active_cid_limit", 2);
+        Http3ClientConnection conn;
+        {
+            on_exit call_function("dbg_quic_server_active_cid_limit", 0);
+            conn = createReadyConnection();
+        }
+        on_exit { try { conn.close(); } catch () {} }
+
+        hash<auto> resp = doSyncRequest(conn, "GET", "/echo");
+        assertEq(200, resp.status_code, "initial request succeeds");
+
+        int blocks = call_function("dbg_quic_client_spare_cid_blocks");
+        for (int i = 0; i < 3; ++i) {
+            migrateAndCheck(conn, sprintf("migration %d", i + 1));
+            resp = doSyncRequest(conn, "GET", "/echo");
+            assertEq(200, resp.status_code, sprintf("request after migration %d succeeds", i + 1));
+        }
+        # the second and third migrations waited for a spare connection ID at the server
+        assertGe(blocks + 2, call_function("dbg_quic_client_spare_cid_blocks"),
+            "the migrations waited for the server to hold a spare connection ID");
+        # the server receives the client's next connection ID with the requests after the last migration
+        for (int i = 0; i < 2; ++i) {
+            resp = doSyncRequest(conn, "POST", "/echo", NOTHING, "after-migrations");
+            assertEq(200, resp.status_code, sprintf("request %d on the last path succeeds", i + 1));
+            assertEq("after-migrations", binary_to_string(resp.body), sprintf("response %d is complete", i + 1));
+        }
+        assertTrue(conn.isReady(), "the connection is still open");
+    }
+
+    #! Test: a migration whose path cannot be validated takes no spare connection ID of the client (qore#7847)
+    /** The server holds 2 of the client's connection IDs (dbg_quic_server_active_cid_limit()): the one of its path and
+        one spare.  The first migration goes to a path that cannot reach the server
+        (dbg_quic_client_dead_next_migration()): the server takes no connection ID for it, and the client's path
+        validation fails.  The migration after it waits until then, and it and the ones after it use the spare
+        connection IDs that the server holds; the requests after them succeed.
+
+        A client that counted the failed migration's connection ID as taken thought the server had no spare one left,
+        and every migration after it waited until its timeout (HTTP3-MIGRATION-TIMEOUT).
+    */
+    testFailedMigrationKeepsSpareCid() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the server's connection ID limit is set only with dbg_quic_server_active_cid_limit()");
+        }
+        call_function("dbg_quic_server_active_cid_limit", 2);
+        Http3ClientConnection conn;
+        {
+            on_exit call_function("dbg_quic_server_active_cid_limit", 0);
+            conn = createReadyConnection();
+        }
+        on_exit { try { conn.close(); } catch () {} }
+
+        hash<auto> resp = doSyncRequest(conn, "GET", "/echo");
+        assertEq(200, resp.status_code, "initial request succeeds");
+
+        # the first migration goes to a path that cannot reach the server
+        call_function("dbg_quic_client_dead_next_migration", True);
+        on_exit call_function("dbg_quic_client_dead_next_migration", False);
+        int blocks = call_function("dbg_quic_client_spare_cid_blocks");
+        migrateAndCheck(conn, "migration to a path that cannot reach the server");
+
+        for (int i = 0; i < 3; ++i) {
+            migrateAndCheck(conn, sprintf("migration %d after it", i + 1));
+            resp = doSyncRequest(conn, "GET", "/echo");
+            assertEq(200, resp.status_code, sprintf("request after migration %d succeeds", i + 1));
+        }
+        # the migration after the failed one waited for its path validation to fail
+        assertGe(blocks + 1, call_function("dbg_quic_client_spare_cid_blocks"),
+            "the migration after the failed one waited");
+        assertTrue(conn.isReady(), "the connection is still open");
     }
 
     #! Helper: starts a raw QUIC server; returns the context of the test

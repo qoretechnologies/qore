@@ -120,9 +120,7 @@ nothing SVM::fit(list<hash<auto>> data, string target_field) {
             ++col;
         }
     }
-    svm->setFieldNames(feature_names);
-    svm->setTargetField(target);
-    svm->fit(X, y, xsink);
+    svm->fit(X, y, xsink, &feature_names, &target);
 }
 
 //! Trains on a numeric feature matrix and target vector
@@ -142,15 +140,14 @@ nothing SVM::fitMatrix(list<auto> matrix, list<auto> target) {
     @return SVMResult hash with predicted_class, decision_value, confidence
 */
 hash<auto> SVM::predict(hash<auto> record) {
-    const std::vector<std::string>& field_names = svm->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-SVM-ERROR",
-            "model was trained with matrix API; use predictMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*svm);
+    RowVectorXd point;
+    if (svm->getRecordRow(lk, record, point, "ML-SVM-ERROR",
+            "model was trained with matrix API; use predictMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return svm->predict(point, xsink);
+    return svm->predictLocked(lk, point, xsink);
 }
 
 //! Predicts for multiple rows

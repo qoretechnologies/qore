@@ -536,6 +536,9 @@ string getToken() {
 }
 ```
 
+Call it directly in the method that gives the secret, not in a helper that the method calls: it reads the frame of the
+method that calls it, so a helper makes it see the method as the caller, which is library code, and it allows everything.
+
 It raises `PERMISSION-DENIED` unless the caller of the method is the owner, is not restricted and not a tenant (a
 governing sandbox with an isolation domain), or is the code of a library module (a module from a trusted module
 directory; a module that restricted code loaded by its own path is not).  The caller is read from the call stack,

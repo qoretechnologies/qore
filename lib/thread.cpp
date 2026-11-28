@@ -1035,6 +1035,13 @@ public:
     std::vector<GrantSnapshot> sandbox_policy_barrier_snapshots;
     //! the last order number given to a grant (GrantSnapshot::seq)
     uint64_t grant_seq = 0;
+    //! the order number (from grant_seq) of the innermost module load or initialization in progress on the thread,
+    //! of library code or not, or 0 (see QoreModuleStateInitMarker)
+    /** What is created while it is the innermost, apart from what a method of a lent object that is called later
+        creates, belongs to the module and not to the code that loads it, so it is not lent (see
+        qore_creation_by_lending_code(); qore#7870)
+    */
+    uint64_t module_init_seq = 0;
     //! a method of an object that the host lent runs as a capability (qore#7052)
     /** Set when a call of a method of a lent object enters the Program of the method's code (see
         ProgramThreadCountContextHelper::set()), and removed when the context is left: while it is the innermost grant,
@@ -9519,6 +9526,77 @@ static QoreParseOptions qore_get_calling_code_restrictions(ThreadData* td, bool 
         | (qore_get_calling_code_restrictions_intern(td, mib, nullptr, nullptr, runtime) & ~lent);
 }
 
+bool qore_caller_restricts_process_control() {
+    ThreadData* td = thread_data.get();
+    // before the library is initialized, only the embedding application runs
+    if (!td) {
+        return false;
+    }
+    // a governing sandbox that refuses uncontrolled APIs, resolved as for a policy check: through the Programs on the
+    // stack, the provenance of the code that runs and the sandbox that the thread carries, inside the innermost
+    // policy barrier or capability of trusted code
+    if (!qore_thread_sandbox_allows_uncontrolled_apis(true)) {
+        return true;
+    }
+    // the innermost grant of trusted code: a policy barrier (SandboxManager::callWithSystemPolicy(), also pushed for a
+    // capability of SandboxManager::createSystemPolicyCall()) or a capability frame (a method of a lent object)
+    const ThreadData::CapabilityFrame* cf = qore_get_innermost_capability_frame(td);
+    if (!cf && !td->sandbox_policy_barrier) {
+        // without a grant, restricted code as the rules that restrict what code may do classify it (qore#7737): also
+        // a Program restricted without a manager, a restricted context or provenance frame that records only a
+        // trusting manager, a hidden restricted caller and the class of restricted code; fails closed
+        return qore_caller_is_restricted();
+    }
+    // under a grant, trusted code acts for its sandboxed callers: the restricted code that the grant does not hide
+    // counts, as for the policy walk above: what was entered inside the grant (Programs, code compiled in another
+    // Program), the class of the code that runs, the contexts and provenance frames that the policy walk visits under
+    // the grant, and the code that calls the builtin
+    if (qore_calling_code_is_restricted()) {
+        return true;
+    }
+    QoreThreadProgramMarker marker;
+    const ThreadData::GrantSnapshot* grant;
+    if (cf) {
+        marker.ctx = cf->ctx;
+        grant = &cf->snapshot;
+    } else {
+        assert(!td->sandbox_policy_barrier_ctx.empty());
+        marker.ctx = td->sandbox_policy_barrier_ctx.back();
+        grant = &td->sandbox_policy_barrier_snapshots.back();
+    }
+    marker.foreign_entries = grant->foreign_entries;
+    // the code compiled in another Program that runs now counts if the policy walk counts it under the grant
+    const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
+        || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
+    if (qore_foreign_code_counts(td, mib, grant) && qore_program_is_restricted(td->runtime_po_state.code_pgm)) {
+        return true;
+    }
+    marker.code_pgm = td->runtime_po_state.code_pgm;
+    // the thread's contexts count where the policy walk visits them: not under the trusted policy of a capability
+    if (td->trusted_policy_depth || cf) {
+        marker.sandbox_context = td->sandbox_context;
+        marker.inherited_sandbox_context = td->inherited_sandbox_context;
+    }
+    // a restricted caller that a parse or module load hid is below the grant
+    marker.sandboxed_caller = td->sandboxed_caller;
+    if (qore_thread_sandboxed_entered_since(marker)) {
+        return true;
+    }
+    // a provenance frame of restricted code that the policy walk visits under the grant: inside the boundary of a
+    // capability's trusted policy or of a capability frame, every frame under a plain policy barrier
+    const QoreSandboxProvenanceHelper* boundary = cf ? cf->provenance
+        : (td->trusted_policy_depth ? td->trusted_policy_boundary : nullptr);
+    for (const auto* frame = td->sandbox_provenance; frame && frame != boundary; frame = frame->getPrevious()) {
+        if (mib && frame == mib->provenance) {
+            break;
+        }
+        if (frame->getContext()->restricted) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool qore_caller_restricts_domain(int64 domain) {
     // only the restricting options are domains; the positive options (PO_ALLOW_*) and PO_IN_MODULE are not
     const QoreParseOptions dom = QoreParseOptions(domain) & qore_restricting_domain_options();
@@ -10076,6 +10154,21 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(const Qor
     }
 }
 
+QoreModuleStateInitMarker::QoreModuleStateInitMarker() : td(thread_data.get()) {
+    if (td) {
+        prev_seq = td->module_init_seq;
+        td->module_init_seq = ++td->grant_seq;
+    }
+}
+
+QoreModuleStateInitMarker::~QoreModuleStateInitMarker() {
+    if (td) {
+        assert(td == thread_data.get());
+        assert(td->module_init_seq > prev_seq);
+        td->module_init_seq = prev_seq;
+    }
+}
+
 QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool active) {
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -10611,23 +10704,34 @@ QoreParseOptions qore_creation_origin_for(const QoreProgram* code_pgm, bool span
 
 //! returns true if the code that creates an object now is the code of a Program that is not a module's (the host's,
 //! whose objects can be lent), or runs in a method of a lent object (a nested lending) (qore#7052)
-/** Objects that library code creates in its initialization, or for no Program (the shared state of the library), are
-    not lent by anybody: their methods are checked against their callers as before
+/** Objects that module code creates in its initialization (library code or not, see QoreModuleStateInitMarker), or
+    for no Program (the shared state of the library), are not lent by anybody: their methods are checked against
+    their callers as before
 */
 static bool qore_creation_by_lending_code(ThreadData* td, bool& in_lent_method, const QoreProgram*& lent_pgm) {
-    in_lent_method = false;
-    lent_pgm = nullptr;
-    const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
-    // inside a method of a lent object: what it creates is lent as it is, unless a library module is initialized
-    // inside the method (its first load): the state that the initialization creates belongs to nobody
+    // the innermost mark of a module's load and initialization, library code or not (QoreModuleStateInitMarker): it
+    // stands for the innermost module initialization barrier too, as every barrier is set by a
+    // QoreModuleInitSandboxBarrierHelper, whose mark is set just before it (qore#7870)
+    const uint64_t init_seq = td->module_init_seq;
+    assert(!qore_get_caller_module_init_barrier(td) || init_seq + 1 >= qore_get_caller_module_init_barrier(td)->seq);
+    // inside a method of a lent object: what it creates is lent as it is, unless a module (library code or not) is
+    // initialized inside the method (its first load): the state that the initialization creates belongs to nobody
     const ThreadData::CapabilityFrame* cf = qore_get_innermost_capability_frame(td);
-    if (cf && (!mib || cf->snapshot.seq > mib->seq)) {
+    if (cf && cf->snapshot.seq > init_seq) {
         in_lent_method = true;
         lent_pgm = cf->code_pgm;
         return true;
     }
-    // the initialization of library module code creates the library's state for nobody
-    if (mib) {
+    // (the outputs are set on each path, so that the lent method's path, which sets them as above, does not store them
+    // twice)
+    in_lent_method = false;
+    lent_pgm = nullptr;
+    // the load and initialization of a module creates the module's state for nobody: library code, and a module that
+    // is not library code (one loaded by its path, or found through a module path that a Program added) that code that
+    // is not restricted loaded: what it creates is the module's state, which every Program that requires the module
+    // reaches, not an object that the loading code gives to anybody (qore#7870); also under the barrier of a trusted
+    // build, whose helper sets the mark as well
+    if (init_seq) {
         return false;
     }
     if (td->current_pgm && !qore_program_is_module_inline(td->current_pgm)) {

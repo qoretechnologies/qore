@@ -5143,6 +5143,13 @@ public:
     }
 
     DLLLOCAL void doTopLevelInstantiation(ThreadLocalProgramData& tlpd) {
+        // the variables are instantiated at the base of the thread's stack of local variables in the Program, where
+        // the top-level code finds them; an entry made while a function of the Program runs in the thread (the
+        // callbacks of a debugger that a constant's initializer attaches, for example) leaves them for a later entry,
+        // as they would be instantiated in the frame of that function and dropped with it (qore#5860)
+        if (tlpd.lvstack.getFrameCount() >= 0) {
+            return;
+        }
         // instantiate top-level vars for this thread
         const LVList* lvl = sb.getLVList();
         if (lvl) {

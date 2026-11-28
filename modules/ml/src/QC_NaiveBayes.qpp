@@ -88,9 +88,8 @@ nothing NaiveBayes::fit(list<hash<auto>> data, string target_field) {
             ++col;
         }
     }
-    nb->setFieldNames(feature_names);
-    nb->setTargetField(target);
-    nb->fit(X, y, xsink);
+    // the field names and the target field change with the model, only when the fit succeeds
+    nb->fit(X, y, xsink, &feature_names, &target);
 }
 
 //! Trains on a numeric feature matrix and target vector
@@ -122,15 +121,14 @@ nothing NaiveBayes::updateMatrix(list<auto> matrix, list<auto> target) {
     @return NaiveBayesResult hash
 */
 hash<auto> NaiveBayes::predict(hash<auto> record) {
-    const std::vector<std::string>& field_names = nb->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-NAIVE-BAYES-ERROR",
-            "model was trained with matrix API; use predictMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*nb);
+    RowVectorXd point;
+    if (nb->getRecordRow(lk, record, point, "ML-NAIVE-BAYES-ERROR",
+            "model was trained with matrix API; use predictMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return nb->predict(point, xsink);
+    return nb->predictLocked(lk, point, xsink);
 }
 
 //! Predicts for multiple rows

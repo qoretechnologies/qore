@@ -14,13 +14,14 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <new>
 #include <numeric>
 
 QoreSelectKBest::QoreSelectKBest(int k, const std::string& score_func)
     : k(k), score_func(score_func) {
 }
 
-void QoreSelectKBest::computeFClassif(const MatrixXd& X, const VectorXd& y) {
+void QoreSelectKBest::computeFClassif(const MatrixXd& X, const VectorXd& y, FitState& st) {
     // ANOVA F-statistic: compare group means for each feature
     // Groups are defined by unique values in y (class labels)
     int n = (int)X.rows();
@@ -32,6 +33,8 @@ void QoreSelectKBest::computeFClassif(const MatrixXd& X, const VectorXd& y) {
     }
     int n_groups = (int)groups.size();
 
+    const int n_features = st.n_features;
+    VectorXd& scores = st.scores;
     scores.resize(n_features);
 
     for (int f = 0; f < n_features; ++f) {
@@ -76,7 +79,7 @@ void QoreSelectKBest::computeFClassif(const MatrixXd& X, const VectorXd& y) {
     }
 }
 
-void QoreSelectKBest::computeMutualInfo(const MatrixXd& X, const VectorXd& y) {
+void QoreSelectKBest::computeMutualInfo(const MatrixXd& X, const VectorXd& y, FitState& st) {
     // Discretized mutual information estimation
     // Uses adaptive binning based on feature range (Sturges' rule for bin count)
     int n = (int)X.rows();
@@ -106,6 +109,8 @@ void QoreSelectKBest::computeMutualInfo(const MatrixXd& X, const VectorXd& y) {
         p_y[c] /= n;
     }
 
+    const int n_features = st.n_features;
+    VectorXd& scores = st.scores;
     scores.resize(n_features);
 
     for (int f = 0; f < n_features; ++f) {
@@ -153,57 +158,93 @@ void QoreSelectKBest::computeMutualInfo(const MatrixXd& X, const VectorXd& y) {
     }
 }
 
-void QoreSelectKBest::selectTopK() {
+void QoreSelectKBest::selectTopK(FitState& st) const {
     // Select top-k features by score
-    std::vector<int> indices(n_features);
+    std::vector<int> indices(st.n_features);
     std::iota(indices.begin(), indices.end(), 0);
 
     // Sort by score descending
-    std::sort(indices.begin(), indices.end(), [this](int a, int b) {
+    const VectorXd& scores = st.scores;
+    std::sort(indices.begin(), indices.end(), [&scores](int a, int b) {
         return scores(a) > scores(b);
     });
 
-    int actual_k = std::min(k, n_features);
-    support.assign(n_features, false);
+    int actual_k = std::min(k, st.n_features);
+    st.support.assign(st.n_features, false);
     for (int i = 0; i < actual_k; ++i) {
-        support[indices[i]] = true;
+        st.support[indices[i]] = true;
     }
-    n_selected = actual_k;
+    st.n_selected = actual_k;
 }
 
-void QoreSelectKBest::fit(const MatrixXd& X, const VectorXd& y,
-    ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
-
+int QoreSelectKBest::computeFit(const MatrixXd& X, const VectorXd& y, FitState& st, ExceptionSink* xsink) const {
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR", "cannot fit on empty data");
-        return;
+        return -1;
     }
     if (X.rows() != y.size()) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR",
             "X has %d rows but y has %d elements", (int)X.rows(), (int)y.size());
-        return;
+        return -1;
     }
 
-    n_features = (int)X.cols();
-
-    if (score_func == "f_classif") {
-        computeFClassif(X, y);
-    } else if (score_func == "mutual_info") {
-        computeMutualInfo(X, y);
-    } else {
+    if (score_func != "f_classif" && score_func != "mutual_info") {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR",
             "unknown score function '%s'; use 'f_classif' or 'mutual_info'",
             score_func.c_str());
-        return;
+        return -1;
     }
 
-    selectTopK();
+    st.n_features = (int)X.cols();
+    try {
+        if (score_func == "f_classif") {
+            computeFClassif(X, y, st);
+        } else {
+            computeMutualInfo(X, y, st);
+        }
+        selectTopK(st);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-SELECT-K-BEST-ERROR", "not enough memory to score " QLLD " rows of %d features",
+            (int64)X.rows(), st.n_features);
+        return -1;
+    }
+    return 0;
+}
+
+MatrixXd QoreSelectKBest::selectColumns(const MatrixXd& X, const std::vector<bool>& support, int n_selected) {
+    MatrixXd result(X.rows(), n_selected);
+    int col = 0;
+    for (size_t f = 0; f < support.size(); ++f) {
+        if (support[f]) {
+            result.col(col) = X.col(f);
+            ++col;
+        }
+    }
+    return result;
+}
+
+void QoreSelectKBest::commit(FitState& st) {
+    n_features = st.n_features;
+    scores = std::move(st.scores);
+    support = std::move(st.support);
+    n_selected = st.n_selected;
     fitted = true;
 }
 
+void QoreSelectKBest::fit(const MatrixXd& X, const VectorXd& y,
+    ExceptionSink* xsink) {
+    MLStateLock lk(mtx);
+
+    // the new state is computed aside and kept only when the fit succeeds
+    FitState st;
+    if (computeFit(X, y, st, xsink)) {
+        return;
+    }
+    commit(st);
+}
+
 MatrixXd QoreSelectKBest::transform(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR",
@@ -216,28 +257,38 @@ MatrixXd QoreSelectKBest::transform(const MatrixXd& X, ExceptionSink* xsink) con
         return MatrixXd();
     }
 
-    MatrixXd result(X.rows(), n_selected);
-    int col = 0;
-    for (int f = 0; f < n_features; ++f) {
-        if (support[f]) {
-            result.col(col) = X.col(f);
-            ++col;
-        }
+    try {
+        return selectColumns(X, support, n_selected);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-SELECT-K-BEST-ERROR", "not enough memory to transform " QLLD " rows",
+            (int64)X.rows());
+        return MatrixXd();
     }
-    return result;
 }
 
 MatrixXd QoreSelectKBest::fitTransform(const MatrixXd& X, const VectorXd& y,
     ExceptionSink* xsink) {
-    fit(X, y, xsink);
-    if (*xsink) {
+    MLStateLock lk(mtx);
+
+    // the fit and the transform are made under one lock, and the new state is kept only when both succeed
+    FitState st;
+    if (computeFit(X, y, st, xsink)) {
         return MatrixXd();
     }
-    return transform(X, xsink);
+    MatrixXd result;
+    try {
+        result = selectColumns(X, st.support, st.n_selected);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-SELECT-K-BEST-ERROR", "not enough memory to transform " QLLD " rows",
+            (int64)X.rows());
+        return MatrixXd();
+    }
+    commit(st);
+    return result;
 }
 
 QoreListNode* QoreSelectKBest::getScores(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR", "not fitted");
         return nullptr;
@@ -250,7 +301,7 @@ QoreListNode* QoreSelectKBest::getScores(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreSelectKBest::getSupport(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR", "not fitted");
         return nullptr;
@@ -263,7 +314,7 @@ QoreListNode* QoreSelectKBest::getSupport(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreSelectKBest::getSelectedIndices(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR", "not fitted");
         return nullptr;
@@ -279,7 +330,7 @@ QoreListNode* QoreSelectKBest::getSelectedIndices(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreSelectKBest::serializeState() const {
+std::vector<uint8_t> QoreSelectKBest::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, k);
     MLSerialization::writeString(buf, score_func);

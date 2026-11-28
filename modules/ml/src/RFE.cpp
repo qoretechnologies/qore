@@ -12,6 +12,7 @@
 #include "ml_serialization.h"
 
 #include <algorithm>
+#include <new>
 #include <numeric>
 #include <set>
 
@@ -19,29 +20,38 @@ QoreRFE::QoreRFE(int n_features_to_select, int step)
     : n_features_to_select(n_features_to_select), step(step) {
 }
 
-void QoreRFE::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+int QoreRFE::computeFit(const MatrixXd& X, const VectorXd& y, FitState& st, ExceptionSink* xsink) const {
+    try {
+        return computeFitIntern(X, y, st, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-RFE-ERROR", "not enough memory to fit " QLLD " rows of " QLLD " features",
+            (int64)X.rows(), (int64)X.cols());
+        return -1;
+    }
+}
 
+int QoreRFE::computeFitIntern(const MatrixXd& X, const VectorXd& y, FitState& st, ExceptionSink* xsink) const {
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-RFE-ERROR", "cannot fit on empty data");
-        return;
+        return -1;
     }
     if (X.rows() != y.size()) {
         xsink->raiseException("ML-RFE-ERROR",
             "X has %d rows but y has %d elements", (int)X.rows(), (int)y.size());
-        return;
+        return -1;
     }
 
-    n_features = (int)X.cols();
-    int target_k = std::min(n_features_to_select, n_features);
+    // the new state is built aside and kept only when the fit completes
+    int nf = (int)X.cols();
+    int target_k = std::min(n_features_to_select, nf);
     if (target_k < 1) {
         target_k = 1;
     }
 
     // Initialize: all features active
-    std::vector<bool> active(n_features, true);
-    ranking.assign(n_features, 1);  // All start at rank 1
-    int n_active = n_features;
+    std::vector<bool> active(nf, true);
+    std::vector<int> new_ranking(nf, 1);  // All start at rank 1
+    int n_active = nf;
     int round = 0;
 
     // Determine task type from target values
@@ -62,7 +72,7 @@ void QoreRFE::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
         // Build reduced matrix with only active features
         std::vector<int> active_indices;
         active_indices.reserve(n_active);
-        for (int f = 0; f < n_features; ++f) {
+        for (int f = 0; f < nf; ++f) {
             if (active[f]) {
                 active_indices.push_back(f);
             }
@@ -118,27 +128,62 @@ void QoreRFE::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
             int reduced_idx = sorted_by_importance[r];
             int original_idx = active_indices[reduced_idx];
             active[original_idx] = false;
-            ranking[original_idx] = round + 1;  // Higher rank = eliminated earlier
+            new_ranking[original_idx] = round + 1;  // Higher rank = eliminated earlier
         }
         n_active -= n_to_remove;
     }
 
     // Surviving features get rank 1
-    support.assign(n_features, false);
-    n_selected = 0;
-    for (int f = 0; f < n_features; ++f) {
+    std::vector<bool> new_support(nf, false);
+    int new_selected = 0;
+    for (int f = 0; f < nf; ++f) {
         if (active[f]) {
-            support[f] = true;
-            ranking[f] = 1;
-            ++n_selected;
+            new_support[f] = true;
+            new_ranking[f] = 1;
+            ++new_selected;
         }
     }
 
+    st.n_features = nf;
+    st.ranking = std::move(new_ranking);
+    st.support = std::move(new_support);
+    st.n_selected = new_selected;
+    return 0;
+}
+
+MatrixXd QoreRFE::selectColumns(const MatrixXd& X, const std::vector<bool>& support, int n_selected) {
+    MatrixXd result(X.rows(), n_selected);
+    int col = 0;
+    for (size_t f = 0; f < support.size(); ++f) {
+        if (support[f]) {
+            result.col(col) = X.col(f);
+            ++col;
+        }
+    }
+    return result;
+}
+
+void QoreRFE::commit(FitState& st) {
+    n_features = st.n_features;
+    ranking = std::move(st.ranking);
+    support = std::move(st.support);
+    n_selected = st.n_selected;
     fitted = true;
 }
 
+void QoreRFE::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
+    MLStateLock lk(mtx);
+
+    // the new state is computed aside and kept only when the fit succeeds
+    FitState st;
+    if (computeFit(X, y, st, xsink)) {
+        return;
+    }
+    commit(st);
+}
+
 MatrixXd QoreRFE::transform(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-RFE-ERROR", "selector has not been fitted");
@@ -150,28 +195,36 @@ MatrixXd QoreRFE::transform(const MatrixXd& X, ExceptionSink* xsink) const {
         return MatrixXd();
     }
 
-    MatrixXd result(X.rows(), n_selected);
-    int col = 0;
-    for (int f = 0; f < n_features; ++f) {
-        if (support[f]) {
-            result.col(col) = X.col(f);
-            ++col;
-        }
+    try {
+        return selectColumns(X, support, n_selected);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-RFE-ERROR", "not enough memory to transform " QLLD " rows", (int64)X.rows());
+        return MatrixXd();
     }
-    return result;
 }
 
 MatrixXd QoreRFE::fitTransform(const MatrixXd& X, const VectorXd& y,
     ExceptionSink* xsink) {
-    fit(X, y, xsink);
-    if (*xsink) {
+    MLStateLock lk(mtx);
+
+    // the fit and the transform are made under one lock, and the new state is kept only when both succeed
+    FitState st;
+    if (computeFit(X, y, st, xsink)) {
         return MatrixXd();
     }
-    return transform(X, xsink);
+    MatrixXd result;
+    try {
+        result = selectColumns(X, st.support, st.n_selected);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-RFE-ERROR", "not enough memory to transform " QLLD " rows", (int64)X.rows());
+        return MatrixXd();
+    }
+    commit(st);
+    return result;
 }
 
 QoreListNode* QoreRFE::getSupport(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RFE-ERROR", "not fitted");
         return nullptr;
@@ -184,7 +237,7 @@ QoreListNode* QoreRFE::getSupport(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreRFE::getRanking(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RFE-ERROR", "not fitted");
         return nullptr;
@@ -198,7 +251,7 @@ QoreListNode* QoreRFE::getRanking(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreRFE::serializeState() const {
+std::vector<uint8_t> QoreRFE::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, n_features_to_select);
     MLSerialization::writeInt32(buf, step);
