@@ -228,7 +228,7 @@ class BuildCheckScriptStampsTest(unittest.TestCase):
             with self.subTest(generator=generator):
                 if self.build.exists():
                     shutil.rmtree(self.build)
-                git(self.tree, "checkout", "-q", "--", "cmake")
+                git(self.tree, "checkout", "-q", "--", "cmake", "CMakeLists.txt")
                 self.run_generator(generator)
 
 

@@ -1507,7 +1507,7 @@ read_cmake_inputs() {
                     continue
                 }
                 # the ":" of a rule: the first one that a blank or the end of the line follows and that is not escaped
-                i = (c == "#" || c == "") ? 0 : (match(l, /[^\\]:([ \t]|$)/) ? RSTART + 1 : 0)
+                i = (c == "#" || c == "") ? 0 : ((match(l, /[^\\]:[ \t]/) || match(l, /[^\\]:$/)) ? RSTART + 1 : 0)
                 if (!i) {
                     end_command()
                     target = ""
