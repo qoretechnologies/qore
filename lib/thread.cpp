@@ -10708,8 +10708,19 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
         // the code that loads the library module, which nested loads are checked for (see qore_caller_is_untrusted());
         // a loader that only a trusted (governed) sandbox governs loads library code as trusted code does (qore#7745)
         const bool untrusted = qore_caller_is_untrusted_module_loader();
-        // and whether it is restricted as well, for the rules that restrict what code may do (qore#7737)
-        const bool restricted = untrusted && qore_caller_is_restricted_or_untrusted();
+        // and whether it is restricted as well, for the rules that restrict what code may do (qore#7737): also when
+        // only the walk of the restrictions of the calling code finds restricted code (below module code, qore#7860),
+        // so that the loads that the initialization makes see it behind the barrier; fails closed
+        bool restricted = false;
+        if (untrusted) {
+            restricted = qore_caller_is_restricted_or_untrusted();
+            if (!restricted) {
+                QoreParseOptions restrictions;
+                bool lock;
+                restricted = qore_caller_program_creation_restrictions_intern(restrictions, lock, true)
+                    || !!restrictions;
+            }
+        }
         try {
             ReferenceHolder<QoreSandboxManager> owner(untrusted ? qore_caller_sandbox_ref() : nullptr, nullptr);
             // A nested initializer can have additional managers of its own. Keep their live composition as well
