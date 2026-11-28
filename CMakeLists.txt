@@ -3640,12 +3640,15 @@ endif()
 if (NOT _qore_builtin_api_files_old STREQUAL _qore_builtin_api_files_content)
     file(WRITE "${_qore_builtin_api_files}" "${_qore_builtin_api_files_content}")
 endif()
+# it runs in every build, and touches a stamp after the script, from which run_tests.sh tells whether the build has a
+# change of the script (qore#7902)
 add_custom_target(qore-builtin-api-identity
     COMMAND ${CMAKE_COMMAND}
         -DINPUT_LIST=${_qore_builtin_api_files}
         -DOUTPUT=${QORE_BUILTIN_API_IDENTITY_HEADER}
         -P ${CMAKE_SOURCE_DIR}/cmake/QoreWriteBuiltinApiIdentity.cmake
-    BYPRODUCTS ${QORE_BUILTIN_API_IDENTITY_HEADER}
+    COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/CMakeFiles/qore-builtin-api-identity.stamp
+    BYPRODUCTS ${QORE_BUILTIN_API_IDENTITY_HEADER} ${CMAKE_BINARY_DIR}/CMakeFiles/qore-builtin-api-identity.stamp
     COMMENT "Checking the builtin API identity"
     VERBATIM
 )
@@ -4716,12 +4719,16 @@ add_custom_target(install-qore-qlib-aot
 get_property(_qore_source_qmod_link_targets GLOBAL PROPERTY QORE_SOURCE_QMOD_LINK_TARGETS)
 if (QORE_BUILD_AOT_MODULES AND QORE_AOT_LINK_SOURCE_MODULES
         AND _qore_source_qmod_link_targets)
+    # it touches a stamp after the script, from which run_tests.sh tells whether the build has a change of the script
+    # (qore#7902)
     add_custom_target(qore-ensure-source-qmod-symlinks ALL
         COMMAND ${CMAKE_COMMAND}
             -DQORE_SOURCE_QLIB_DIR=${CMAKE_SOURCE_DIR}/qlib
             -DQORE_BUILD_QMOD_DIR=${CMAKE_BINARY_DIR}/qlib-qmod
             -DQORE_QCC_FORMAT_STAMP=${QCC_FORMAT_STAMP}
             -P ${CMAKE_SOURCE_DIR}/cmake/EnsureSourceQmodSymlinks.cmake
+        COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/CMakeFiles/qore-ensure-source-qmod-symlinks.stamp
+        BYPRODUCTS ${CMAKE_BINARY_DIR}/CMakeFiles/qore-ensure-source-qmod-symlinks.stamp
         COMMENT "Ensuring in-tree source qmod symlinks"
         VERBATIM)
     add_dependencies(qore-ensure-source-qmod-symlinks ${_qore_source_qmod_link_targets})
