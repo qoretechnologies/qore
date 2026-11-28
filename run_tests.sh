@@ -1140,6 +1140,22 @@ read_cmake_inputs() {
     # $(...): backslashes in the program are not taken by the shell, as in `...`
     cmake_inputs=$(run_build_check env QORE_DEP_PREFIX_A="${build_source%/}/" QORE_DEP_PREFIX_B="$QORE_SOURCE_DIR/" \
         QORE_DEP_BUILD="${QORE_BUILD_DIR%/}/" QORE_DEP_KIND="$cmake_inputs_kind" awk '
+        # removes the escapes of Ninja: "$" and the character after it are that character
+        function unescape(s,   r, i, n, c) {
+            if (!index(s, "$")) {
+                return s
+            }
+            r = ""
+            n = length(s)
+            for (i = 1; i <= n; ++i) {
+                c = substr(s, i, 1)
+                if (c == "$" && i < n) {
+                    c = substr(s, ++i, 1)
+                }
+                r = r c
+            }
+            return r
+        }
         function add(t,   a, b) {
             if (t == "") {
                 return
@@ -1217,22 +1233,28 @@ read_cmake_inputs() {
             i = index(stmt, "|")
             if (i) {
                 rest = substr(stmt, i + 1)
-                # paths are separated by blanks; "$" escapes the next character ("$ ", "$:", "$$")
-                n = length(rest)
+                # paths are separated by spaces, and "$" escapes the next character ("$ ", "$:", "$$"): the line is
+                # split at each space, and a part that ends in an odd number of "$" is joined with the next one (the
+                # space is escaped); only a path with a "$" is read character by character (a line of thousands of
+                # paths would take seconds so with some awks)
+                n = split(rest, parts, / /)
                 t = ""
+                esc = 0
                 for (j = 1; j <= n; ++j) {
-                    c = substr(rest, j, 1)
-                    if (c == "$" && j < n) {
-                        ++j
-                        t = t substr(rest, j, 1)
-                    } else if (c == " " || c == "\t") {
-                        add(t)
-                        t = ""
+                    part = parts[j]
+                    if (esc) {
+                        t = t " " part
                     } else {
-                        t = t c
+                        add(unescape(t))
+                        t = part
                     }
+                    k = length(part)
+                    while (k > 0 && substr(part, k, 1) == "$") {
+                        --k
+                    }
+                    esc = (length(part) - k) % 2
                 }
-                add(t)
+                add(unescape(t))
             }
             found = 1
             exit

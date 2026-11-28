@@ -456,6 +456,26 @@ class BuildMatchTest(BuildMatchFixture):
         self.ninja_inputs()
         self.assert_runs(self.run_runner())
 
+    def test_ninja_continuation_lines_are_read_as_ninja_reads_them(self):
+        # a "$" at the end of a line continues the statement on the next line without its leading blanks, so a path can
+        # go on there: "Foo$$$" is "Foo$" continued, "Bar$" is "Bar" continued, and "Baz$$" ends the statement
+        self.cmake_files()
+        for name in ("Foo$.cmake", "Bar.cmake", "Baz.cmake"):
+            (self.tree / "cmake" / name).write_text("# changed\n")
+            os.utime(self.tree / "cmake" / name, (LATER, LATER))
+            git(self.tree, "add", "cmake/" + name)
+        self.ninja_inputs()
+        text = (self.build / "build.ninja").read_text()
+        top = str(self.tree / "CMakeLists.txt")
+        text = text.replace(top + "\n", "%s %s/cmake/Foo$$$\n    .cmake %s/cmake/Bar$\n    .cmake $\n    %s/cmake/Baz$$\n"
+                            "    %s/cmake/record.txt\n" % (top, self.tree, self.tree, self.tree, self.tree))
+        (self.build / "build.ninja").write_text(text)
+        os.utime(self.build / "build.ninja", (BUILD_TIME, BUILD_TIME))
+        result = self.run_runner()
+        self.assert_refused(result, "    cmake/Foo$.cmake", "    cmake/Bar.cmake")
+        self.assertNotIn("cmake/Baz.cmake", result.output)
+        self.assertNotIn("cmake/record.txt", result.output)
+
     def test_every_cmake_file_is_compared_without_the_list(self):
         # a Makefile.cmake without the list, or a build.ninja without the statement: which files CMake read is not
         # known, and every file of the CMake kinds is compared, as before (issue #7900)
