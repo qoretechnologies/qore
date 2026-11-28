@@ -967,6 +967,12 @@ authenticate();
     "SandboxManager::isProcessWideRegistrationAllowed()") returns @ref False, and the object then uses the process's
     setting.
 
+    A removal passes no value, so code that a trusted (governed) sandbox without an isolation domain governs can also
+    remove what such a registry holds, such as the datasource credential resolver of \c SqlUtil
+    (@ref SqlUtil::sqlutil_register_ds_credential_resolver() "sqlutil_register_ds_credential_resolver()"); this affects
+    only the availability of the registration for other callers, as the isolation domain is the tenant boundary for
+    process-wide state (see @ref sandbox_isolation_domains).
+
     Restricted code, or code that acts for it (see @ref sandbox_manager_classes), does not get the loggers that the
     host configured either: @ref Qore::AsyncIoController::getLogger() "AsyncIoController::getLogger()" and
     @ref Qore::get_async_io_logger() "get_async_io_logger()" return @ref nothing "NOTHING" for it, as if no logger

@@ -486,9 +486,13 @@ datasource serializer, deserializer and credential resolver and the table resolv
 schemes and pending schemes of `ConnectionSchemeCache`, which run a registration of trusted governed code again in
 `SandboxManager::callDetached()` (a module-private thread flag ends the re-run), as the rollback closure and the
 module-init wrapper that the registry creates for it would otherwise record the sandbox; removals pass no value.
+The initialization of a pending scheme that the lookup of such a caller runs (`ConnectionSchemeCache::runPendingInit()`)
+runs detached in the same way, and what it registers is checked as that caller's registration; for restricted code
+and under an isolation domain, which cannot detach, it runs as the deferred initialization of trusted code.
 The caches that a module fills on the caller's thread keep `checkSharedRegistration()` / `mayRegisterShared()` (any
-manager), with a comment at each: the `SqlUtil` table cache, the schema files that `Hl7v2SchemaRegistry::loadFile()`
-caches and the schemes that a caller's loader gives `ConnectionSchemeCache::getSchemeImpl()`.
+manager), with a comment at each, and so cache nothing for code that any sandbox governs (its value is returned to it
+uncached): the `SqlUtil` table cache, the schema files that `Hl7v2SchemaRegistry::loadFile()` caches and the schemes
+that a caller's loader gives `ConnectionSchemeCache::getSchemeImpl()`.
 
 #### Process-wide state built on first use
 
