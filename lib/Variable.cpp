@@ -1491,7 +1491,7 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         cold_flags(o.cold_flags), before(o.before), rdt(o.rdt), weak_lock_count(o.weak_lock_count),
         assignment_only(o.assignment_only), removal_objects(std::move(o.removal_objects)),
         removed_objects(std::move(o.removed_objects)), vivified(std::move(o.vivified)),
-        member_lvalue(std::move(o.member_lvalue)), registered_write(std::move(o.registered_write)),
+        member_lvalue(std::move(o.member_lvalue)), registered_write(o.registered_write),
         read_access(o.read_access),
         track_write_protection(o.track_write_protection),
         write_protected(o.write_protected),
@@ -1508,6 +1508,9 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         buffer_lvalue_value(o.buffer_lvalue_value), val(o.val), qv(o.qv), typeInfo(o.typeInfo),
         bind_retry(nullptr) {
     o.qv = nullptr;
+    // the write of a member of a registered object belongs to the new helper (qore#7882)
+    o.registered_write = nullptr;
+    o.cold_flags &= ~ColdRegisteredWrite;
     // the retry of the store belongs to the new helper (qore#7391)
     if (o.cold_flags & BindRetrySet) {
         bind_retry = o.bind_retry;
@@ -1726,7 +1729,7 @@ LValueHelper::~LValueHelper() {
 
     // the write of a member of a registered object is committed or refused with the object's lock still held, and
     // the objects that host code added to it are marked before the lock is released (qore#7882)
-    if (registered_write) [[unlikely]] {
+    if (cold_flags & ColdRegisteredWrite) [[unlikely]] {
         finishRegisteredWrite();
     }
 
@@ -1840,7 +1843,7 @@ LValueHelper::~LValueHelper() {
 
     if (member_lvalue && member_lvalue->write_back && member_lvalue_modified && !*vl.xsink) {
         // the value that the setter of a member of a registered object gets is checked first (qore#7882)
-        if (!registered_write || !checkRegisteredGateWrite()) [[likely]] {
+        if (!(cold_flags & ColdRegisteredWrite) || !checkRegisteredGateWrite()) [[likely]] {
             const qore_class_private* cls = qore_class_private::get(*member_lvalue->object->getClass());
             if (member_lvalue->accessor_info) {
                 cls->evalMemberAccessorSet(*member_lvalue->object, member_lvalue->member.c_str(),
@@ -1850,18 +1853,10 @@ LValueHelper::~LValueHelper() {
                     QoreMemberWriteOp::Assign, vl.xsink).discard(vl.xsink);
             }
             // what host code added is marked once the setter has stored it
-            if (registered_write && !*vl.xsink) {
+            if ((cold_flags & ColdRegisteredWrite) && !*vl.xsink) {
                 registered_write->graph.mark();
             }
         }
-    }
-
-    // the copy of a member value of a registered object whose write was refused or dropped, and the objects that host
-    // code added to it, are released with no lvalue lock held (qore#7882)
-    if (registered_write) [[unlikely]] {
-        registered_write->temp.discard(vl.xsink);
-        registered_write->temp = QoreValue();
-        registered_write->graph.release(vl.xsink);
     }
 
     // Whether the write removed no value that a recursive set can count: then its scan can be handed to a member
@@ -1967,6 +1962,11 @@ LValueHelper::~LValueHelper() {
         // exception) is released after the locks (qore#7391)
         if (cold_flags & ColdBindRetryAllocated) {
             releaseAllocatedBindRetry();
+        }
+        // the copy of a member value of a registered object whose write was refused or dropped, and the objects that
+        // host code added to it, are released with no lvalue lock held (qore#7882)
+        if (cold_flags & ColdRegisteredWrite) {
+            releaseRegisteredWrite();
         }
     }
 
@@ -3192,7 +3192,7 @@ int LValueHelper::setMemberWriteGateLValue(QoreObject* object, const char* membe
     const qore_class_private* cls = qore_class_private::get(*object->getClass());
     // the write of trusted (governed) code to a member of a registered object needs the member's value before the
     // write, which the check compares the new value to (qore#7882)
-    bool registered_old = registered_write && registered_write->governed && !registered_write->slot
+    bool registered_old = (cold_flags & ColdRegisteredWrite) && registered_write->governed && !registered_write->slot
         && registered_write->obj == qore_object_private::get(*object);
     if (!assignment_only || registered_old) {
         entry->value = accessor_info
@@ -3523,10 +3523,22 @@ int LValueHelper::doHashObjLValue(const QoreHashObjectDereferenceOperatorNode* o
 
 void LValueHelper::setRegisteredWrite(qore_object_private* obj, const char* mem, bool governed) {
     // a write set up for another object on the path is dropped: the path goes on to this one
-    if (registered_write) {
+    if (cold_flags & ColdRegisteredWrite) {
         dropRegisteredWriteIntern();
     }
-    registered_write = std::make_unique<RegisteredMemberWrite>(obj, mem, governed);
+    registered_write = new RegisteredMemberWrite(obj, mem, governed);
+    cold_flags |= ColdRegisteredWrite;
+}
+
+void LValueHelper::releaseRegisteredWrite() {
+    assert(registered_write);
+    RegisteredMemberWrite* rw = registered_write;
+    registered_write = nullptr;
+    cold_flags &= ~ColdRegisteredWrite;
+    rw->temp.discard(vl.xsink);
+    rw->temp = QoreValue();
+    rw->graph.release(vl.xsink);
+    delete rw;
 }
 
 void LValueHelper::bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti) {
@@ -3551,7 +3563,9 @@ void LValueHelper::dropRegisteredWriteIntern() {
         }
     }
     registered_write->temp = QoreValue();
-    registered_write.reset();
+    delete registered_write;
+    registered_write = nullptr;
+    cold_flags &= ~ColdRegisteredWrite;
 }
 
 int LValueHelper::leaveRegisteredWriteForReference() {
@@ -3665,7 +3679,8 @@ const lvalue_ref* LValueHelper::startReferenceLValue(const ReferenceNode* ref) {
         return nullptr;
     }
     // a reference that a member of a registered object holds (qore#7882)
-    if (registered_write && registered_write->slot && leaveRegisteredWriteForReference()) [[unlikely]] {
+    if ((cold_flags & ColdRegisteredWrite) && registered_write->slot && leaveRegisteredWriteForReference())
+            [[unlikely]] {
         return nullptr;
     }
     const lvalue_ref* r = lvalue_ref::get(ref);

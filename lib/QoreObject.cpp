@@ -1391,7 +1391,7 @@ int qore_object_private::checkSharedLValueChangeIntern(const char* mem, LValueHe
 }
 
 void qore_object_private::bindMemberLValue(QoreValue& slot, const QoreTypeInfo* mti, LValueHelper& lvh) {
-    if (lvh.registered_write && lvh.registered_write->obj == this && !lvh.registered_write->slot) [[unlikely]] {
+    if (lvh.registered_write->obj == this && !lvh.registered_write->slot) {
         lvh.bindRegisteredWrite(slot, mti);
         return;
     }
@@ -3147,14 +3147,13 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::getLValueImpl(const char* key
             mti, nullptr)) {
         return -1;
     }
-    // a member of a shared object is resolved to be written, unless the value of a reference is only read (qore#6843)
-    bool shared_checked = isSharedOrRegistered();
-    if (!lvh.isReadValueOnly() && checkSharedLValueChange(key, lvh, xsink, for_remove)) {
-        return -1;
-    }
-
     // a declared member held in external storage is bound to a temporary that is written with its setter
     if (const QoreMemberInfo* ami = cls->findAccessorMember(key, len)) {
+        // a member of a shared object is resolved to be written, unless the value of a reference is only read
+        // (qore#6843)
+        if (!lvh.isReadValueOnly() && checkSharedLValueChange(key, lvh, xsink, for_remove)) {
+            return -1;
+        }
         return lvh.setMemberWriteGateLValue(obj, key, ami);
     }
 
@@ -3168,12 +3167,15 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::getLValueImpl(const char* key
 
     qolhh.stayLocked();
 
-    // shared or registered since the check before the lock: checked again with the lock held, which the
-    // registration's second walk takes too (qore#7882)
-    if (!shared_checked && !lvh.isReadValueOnly() && isSharedOrRegistered()) [[unlikely]] {
-        if (checkSharedLValueChange(key, lvh, xsink, for_remove)) {
+    // a member of a shared object is resolved to be written, unless the value of a reference is only read (qore#6843);
+    // decided with the object's lock held, which a registration's second walk takes too, so that an object that is
+    // registered meanwhile is checked (qore#7882)
+    bool registered = false;
+    if (!lvh.isReadValueOnly() && isSharedOrRegistered()) [[unlikely]] {
+        if (checkSharedLValueChangeIntern(key, lvh, xsink, for_remove)) {
             return -1;
         }
+        registered = lvh.hasRegisteredWrite();
     }
 
     QoreHashNode* odata = member_class_ctx ? getCreateInternalData(member_class_ctx) : data;
@@ -3195,7 +3197,11 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::getLValueImpl(const char* key
         m = odata->priv->createMemberKnownAbsent(lookup_key);
     }
 
-    bindMemberLValue(m->val, mti, lvh);
+    if (registered) [[unlikely]] {
+        bindMemberLValue(m->val, mti, lvh);
+    } else {
+        lvh.setValue(m->val, mti);
+    }
     lvh.setObjectContext(this);
 
     return 0;
@@ -3419,13 +3425,13 @@ int qore_object_private::getLValueResolvedPrehashed(const char* key,
         size_t hash, const QoreMemberInfo& info,
         const qore_class_private* class_ctx, LValueHelper& lvh,
         bool for_remove, ExceptionSink* xsink) {
-    // a member of a shared object is resolved to be written, unless the value of a reference is only read (qore#6843)
-    bool shared_checked = isSharedOrRegistered();
-    if (!lvh.isReadValueOnly() && checkSharedLValueChange(key, lvh, xsink, for_remove)) {
-        return -1;
-    }
     // a declared member held in external storage is bound to a temporary that is written with its setter
     if (info.getAccessors()) {
+        // a member of a shared object is resolved to be written, unless the value of a reference is only read
+        // (qore#6843)
+        if (!lvh.isReadValueOnly() && checkSharedLValueChange(key, lvh, xsink, for_remove)) {
+            return -1;
+        }
         lvh.disableMemberWriteBack();
         return lvh.setMemberWriteGateLValue(obj, key, &info);
     }
@@ -3444,11 +3450,14 @@ int qore_object_private::getLValueResolvedPrehashed(const char* key,
         return -1;
     }
     qolhh.stayLocked();
-    // shared or registered since the check before the lock (qore#7882)
-    if (!shared_checked && !lvh.isReadValueOnly() && isSharedOrRegistered()) [[unlikely]] {
-        if (checkSharedLValueChange(key, lvh, xsink, for_remove)) {
+    // a member of a shared object is resolved to be written, unless the value of a reference is only read (qore#6843);
+    // decided with the object's lock held (qore#7882)
+    bool registered = false;
+    if (!lvh.isReadValueOnly() && isSharedOrRegistered()) [[unlikely]] {
+        if (checkSharedLValueChangeIntern(key, lvh, xsink, for_remove)) {
             return -1;
         }
+        registered = lvh.hasRegisteredWrite();
     }
 
     QoreHashNode* odata = member_class_ctx
@@ -3466,7 +3475,11 @@ int qore_object_private::getLValueResolvedPrehashed(const char* key,
     if (!member) {
         return -1;
     }
-    bindMemberLValue(member->val, mti, lvh);
+    if (registered) [[unlikely]] {
+        bindMemberLValue(member->val, mti, lvh);
+    } else {
+        lvh.setValue(member->val, mti);
+    }
     lvh.setObjectContext(this);
     return 0;
 }
@@ -3477,7 +3490,7 @@ int qore_object_private::tryAssignScalarMemberResolvedPrehashed(
         qore_type_t expected_type, ExceptionSink* xsink) {
     // a member held in external storage has no value in the object to assign; the caller uses the lvalue path, as
     // for a shared object, whose change the lvalue path checks (qore#6843)
-    if (value.getType() != expected_type || info.getAccessors() || isSharedOrRegistered()) {
+    if (value.getType() != expected_type || info.getAccessors()) {
         return 0;
     }
     const QoreTypeInfo* member_type = qore_substitute_type_params_if_needed(

@@ -539,7 +539,7 @@ public:
             ExceptionSink* xsink, bool for_remove) const;
 
     //! Binds \a lvh to the member value \a slot of the object, as LValueHelper::setValue(), for the rule that
-    //! checkSharedLValueChange() set up (qore#7882)
+    //! checkSharedLValueChange() set up (qore#7882); called only if LValueHelper::hasRegisteredWrite()
     DLLLOCAL void bindMemberLValue(QoreValue& slot, const QoreTypeInfo* mti, LValueHelper& lvh);
 
     //! Returns true if the calling thread is running the destructor of the object

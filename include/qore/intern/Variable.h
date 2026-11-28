@@ -1112,8 +1112,10 @@ private:
         //! bind_retry was allocated by this helper for a store site that has a retry, when its store recorded
         //! references; it is released after the locks if the store site does not take it (qore#7391)
         ColdBindRetryAllocated = 2,
+        //! registered_write is set: the write of a member of a registered object (qore#7882)
+        ColdRegisteredWrite = 16,
         //! the work of the destructor: the bits above, tested with one instruction
-        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated,
+        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
@@ -1252,7 +1254,10 @@ public:
         }
     };
     //! the write of a member of a registered object, or nullptr; see RegisteredMemberWrite
-    std::unique_ptr<RegisteredMemberWrite> registered_write;
+    /** Owned by the helper, which deletes it in its destructor; set only with ColdRegisteredWrite, so that the normal
+        path tests no more than the byte of the cold work
+    */
+    RegisteredMemberWrite* registered_write = nullptr;
 
     //! Sets up the write of a member of the registered object \a obj; see RegisteredMemberWrite
     DLLLOCAL void setRegisteredWrite(qore_object_private* obj, const char* mem, bool governed);
@@ -1262,9 +1267,14 @@ public:
 
     //! Drops the write of a member of a registered object that is not \a obj, as the path goes on to \a obj
     DLLLOCAL void dropRegisteredWrite(const qore_object_private* obj) {
-        if (registered_write && registered_write->obj != obj) [[unlikely]] {
+        if ((cold_flags & ColdRegisteredWrite) && registered_write->obj != obj) [[unlikely]] {
             dropRegisteredWriteIntern();
         }
+    }
+
+    //! Returns true if the write of a member of a registered object is set up (see setRegisteredWrite())
+    DLLLOCAL bool hasRegisteredWrite() const {
+        return cold_flags & ColdRegisteredWrite;
     }
 
 private:
@@ -1276,6 +1286,8 @@ private:
     //! Leaves the write of a member of a registered object for a reference that the member holds: refused (an
     //! exception, -1) for trusted (governed) code, dropped for code that no sandbox governs (qore#7882)
     DLLLOCAL QORE_INTERN_NOINLINE int leaveRegisteredWriteForReference();
+    //! Releases the write of a member of a registered object after the lvalue's locks (qore#7882)
+    DLLLOCAL QORE_INTERN_NOINLINE void releaseRegisteredWrite();
     //! Checks the value that the write gate or the accessors of a member of a registered object get; returns true if
     //! it is refused (an exception is raised) (qore#7882)
     DLLLOCAL QORE_INTERN_NOINLINE bool checkRegisteredGateWrite();

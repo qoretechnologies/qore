@@ -35,6 +35,7 @@
 #include <climits>
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QoreTypeInfo.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 static const QoreTypeInfo* get_queue_value_type(const QoreTypeInfo* queue_type_info) {
     const QoreParameterizedClassTypeInfo* queue_type = QoreTypeInfo::getParameterizedClassType(queue_type_info);
@@ -173,8 +174,9 @@ Queue::copy() {
  */
 nothing Queue::push(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     // a queue that a process-wide registration accepted gets plain data or registered objects only from code that a
-    // sandbox governs (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, &value, 1, "push a value to", xsink)) {
+    // sandbox governs (qore#7882); the mark is tested inline, as push() is on the hot path
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, &value, 1, "push a value to", xsink)) {
         return QoreValue();
     }
     if (pre_check_timeout(timeout_ms, xsink)) {
@@ -203,7 +205,8 @@ nothing Queue::push(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
  */
 nothing Queue::insert(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     // as push() (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, &value, 1, "insert a value in", xsink)) {
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, &value, 1, "insert a value in", xsink)) {
         return QoreValue();
     }
     if (pre_check_timeout(timeout_ms, xsink)) {
@@ -436,7 +439,8 @@ if (exists result) {
  */
 nothing Queue::clear() {
     // a data change of a queue that a process-wide registration accepted (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "clear", xsink)) {
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "clear", xsink)) {
         return QoreValue();
     }
     q->clear(xsink, self);
@@ -542,7 +546,8 @@ int Queue::getWriteWaiting() [flags=CONSTANT] {
 */
 Queue::setError(string error, string description) [flags=NAMED_ARGS] {
     // a data change of a queue that a process-wide registration accepted (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "set the error status of", xsink)) {
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "set the error status of", xsink)) {
         return QoreValue();
     }
     q->setError(error->c_str(), description, self, xsink);
@@ -559,7 +564,8 @@ Queue::setError(string error, string description) [flags=NAMED_ARGS] {
 */
 Queue::clearError() {
     // a data change of a queue that a process-wide registration accepted (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "clear the error status of", xsink)) {
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "clear the error status of", xsink)) {
         return QoreValue();
     }
     q->clearError();
