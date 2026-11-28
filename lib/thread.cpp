@@ -9479,6 +9479,9 @@ static const ThreadData::ModuleInitBarrier* qore_get_caller_module_init_barrier(
         ? nullptr : &td->module_init_barriers.back();
 }
 
+static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& restrictions, bool& lock,
+        bool loader_decision);
+
 bool qore_caller_is_untrusted_module_loader() {
     if (qore_caller_is_untrusted()) {
         return true;
@@ -9487,7 +9490,7 @@ bool qore_caller_is_untrusted_module_loader() {
     // module for it: the walk of the creation of a Program, which the Program of the module takes (fails closed)
     QoreParseOptions restrictions;
     bool lock;
-    if (qore_caller_program_creation_restrictions(restrictions, lock)) {
+    if (qore_caller_program_creation_restrictions_intern(restrictions, lock, true)) {
         return true;
     }
     // a restricting sandbox is decided by qore_caller_is_untrusted() above
@@ -9749,7 +9752,16 @@ static bool qore_dbg_fail_program_creation_restriction() {
 }
 #endif
 
-int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock) {
+//! qore_caller_program_creation_restrictions(), and for the decisions of the module loader about the code that loads
+//! a module (qore_caller_is_untrusted_module_loader())
+/** @param loader_decision true to leave out the target Program of the innermost parse or module load in another
+    Program while it is the current Program in the same Program context: the load's own target is not the code that
+    loads the module (trusted code that loads a module into a restricted Program); never for the restrictions that a
+    Program, a module's Program or parsed code takes, as the target's own code can run there (the initializers that a
+    commit runs, and the code of the Program that they call)
+*/
+static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& restrictions, bool& lock,
+        bool loader_decision) {
     restrictions = QoreParseOptions();
     lock = false;
     ThreadData* td = thread_data.get();
@@ -9812,9 +9824,8 @@ int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bo
             }
         }
         // every Program on the call stack, as walked for the sandbox of the calling code: not only the innermost one;
-        // not the target Program that a parse or module load switched to, whose caller is the calling code (see
-        // QoreCallerSandboxHelper): code that runs in it later enters a Program context and is walked as such
-        const bool switched_target = td->switch_helper
+        // for a decision of the module loader, not the target Program of the load itself (see loader_decision)
+        const bool switched_target = loader_decision && td->switch_helper
             && td->switch_helper->isSwitchTarget(td->current_pgm, td->current_pgm_ctx);
         if (!switched_target
                 && (!mib || mib->build || td->current_pgm_ctx != mib->ctx || td->current_pgm != mib->pgm)) {
@@ -9872,6 +9883,10 @@ int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bo
     } catch (std::bad_alloc&) {
         return -1;
     }
+}
+
+int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock) {
+    return qore_caller_program_creation_restrictions_intern(restrictions, lock, false);
 }
 
 //! returns true if the calling code is sandboxed, as qore_caller_is_sandboxed() resolves it, but under a host grant
