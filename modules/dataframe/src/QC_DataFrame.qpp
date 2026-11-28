@@ -1609,8 +1609,8 @@ binary DataFrame::toArrowIpc() [flags=RET_VALUE_ONLY] {
     @ref Qore::DataFrame::DataFrame::getArrowMemoryBackends() "DataFrame::getArrowMemoryBackends()"; if omitted,
     the statistics of Arrow's default memory pool are returned; Arrow creates the global pool of a backend when it
     is first used, so asking for the statistics of the \c "jemalloc" or \c "mimalloc" pool creates that pool (and
-    initializes its allocator) if nothing has used it yet; the pool keeps the memory of its allocator for the rest of
-    the process
+    initializes its allocator) if nothing has used it yet; the pool and its allocator, with the memory it caches,
+    last for the rest of the process
 
     The module allocates every Arrow and Parquet buffer (by
     @ref Qore::DataFrame::DataFrame::readParquet() "DataFrame::readParquet()",

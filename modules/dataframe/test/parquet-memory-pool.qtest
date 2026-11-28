@@ -122,6 +122,8 @@ class ParquetMemoryPoolTest inherits QUnit::Test {
                 method == "getArrowMemoryPoolInfo" ? "hash" : "list"), out);
             assertRegex(sprintf("(?m)^restricted %s: PARSE-EXCEPTION: .*'DataFrame::%s\\(\\)'.*functional domain: "
                 "EXTERNAL_INFO \\(restricted by PO_NO_EXTERNAL_INFO\\)$", method, method), out);
+            assertRegex(sprintf("(?m)^unrestricted %s at run time: %s$", method,
+                method == "getArrowMemoryPoolInfo" ? "hash" : "list"), out);
             assertRegex(sprintf("(?m)^restricted %s at run time: INVALID-FUNCTION-ACCESS: .*DataFrame::%s\\(.*"
                 "functional domain: EXTERNAL_INFO \\(restricted by PO_NO_EXTERNAL_INFO\\)$", method, method), out);
         }

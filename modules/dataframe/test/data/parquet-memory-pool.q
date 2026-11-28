@@ -99,12 +99,15 @@ foreach string method in (("getArrowMemoryPoolInfo", "getArrowMemoryBackends")) 
     }
 }
 foreach string method in (("getArrowMemoryPoolInfo", "getArrowMemoryBackends")) {
-    Program pgm(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
-    try {
-        pgm.parse(sprintf("auto sub get() { return call_static_method(\"DataFrame::DataFrame\", %y); }", method),
-            "run time");
-        printf("restricted %s at run time: %s\n", method, pgm.callFunction("get").type());
-    } catch (hash<ExceptionInfo> ex) {
-        printf("restricted %s at run time: %s: %s\n", method, ex.err, ex.desc);
+    foreach int restriction in ((0, PO_NO_EXTERNAL_INFO)) {
+        Program pgm(PO_NEW_STYLE | restriction);
+        string label = sprintf("%s %s at run time", restriction ? "restricted" : "unrestricted", method);
+        try {
+            pgm.parse(sprintf("auto sub get() { return call_static_method(\"DataFrame::DataFrame\", %y); }", method),
+                label);
+            printf("%s: %s\n", label, pgm.callFunction("get").type());
+        } catch (hash<ExceptionInfo> ex) {
+            printf("%s: %s: %s\n", label, ex.err, ex.desc);
+        }
     }
 }
