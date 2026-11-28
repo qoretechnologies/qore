@@ -124,12 +124,17 @@ int sub destroyed() {
             # the object made for the assignment is destroyed when the probe releases it
             ++destroyed;
             assertEq(0, h.replaced, label + " replaced");
-            if (!h.fault) {
-                assertEq(step - 1, h.points, label);
-                assertEq(1, h.hook_calls, label);
+            # every step faults: the last fault point is after the copy is published (qore#7840)
+            assertTrue(h.fault, label + " fault");
+            assertEq(step, h.points, label);
+            # the last fault point is after the copy is published (qore#7840): the copy is complete then, with the
+            # value of the variable copied once, and references its source class; the sweep ends there
+            if (h.published) {
+                assertEq(1, h.hook_calls, label + " published copy");
+                assertEq(h.refs_before + 1, h.refs_after, label + " published refs");
+                assertEq("orig", src.callFunction("get_name"), label + " published value");
                 break;
             }
-            assertEq(step, h.points, label);
             assertEq(h.refs_before, h.refs_after, label + " refs");
             assertTrue(h.copies_restored, label + " new_copy");
             # the release of the failed copy leaves the object of the source variable to the source
@@ -142,6 +147,11 @@ int sub destroyed() {
         target.parse("*string sub copy_name() { return SV::v.name; }", "static-var-copy-fault-target");
         assertEq("orig", target.callFunction("copy_name"));
         assertEq(destroyed, src.callFunction("destroyed"));
+        # the static variable of the published copy references the object on its own: the source can be assigned
+        src.callFunction("set_v", "after");
+        assertEq("after", src.callFunction("get_name"));
+        assertEq("orig", target.callFunction("copy_name"), "the published copy keeps its value");
+        assertEq(destroyed, src.callFunction("destroyed"), "the copied object is not destroyed");
     }
 
     concurrentTest() {
