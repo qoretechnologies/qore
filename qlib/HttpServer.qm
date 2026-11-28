@@ -14653,7 +14653,9 @@ class HttpHandlerList {
         # find a handler for the request
         HandlerInfo rv;
 
-        foreach HandlerInfo hi in (handlers.iterator()) {
+        # the values of the hash, in its order: a list is cheaper to make than the iterator object of the hash, and
+        # this runs for each request whose path is no key of the tree map (qore#5759)
+        foreach HandlerInfo hi in (handlers.values()) {
             int scr = hi.matchRequest(hdr, score);
             #printf("findHandler() path: %s ct: %y %y score: %d (regex: %y)\n", hdr.path, hdr."content-type", hi.name,
             #    scr, hi.isregex);
