@@ -2437,6 +2437,8 @@
         @ref FtpPoller::FtpPoller::updateOptions() "FtpPoller::updateOptions()" is retried after the
         \c "error_delay" option's delay without the state of the previous connection; it was never retried (see
         @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/6456">issue 6456</a>)
+      - the \c "sort_type" and \c "sort_order" options order the files of each poll, also when the data provider
+        gives them; they were ignored (<a href="https://github.com/qoretechnologies/qore/issues/7888">issue 7888</a>)
       - see @ref ftppollerv2_2 for all changes
 
     - @ref gmaildataproviderintro "GmailDataProvider" module
