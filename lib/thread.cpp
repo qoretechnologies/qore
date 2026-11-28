@@ -1011,6 +1011,13 @@ public:
     std::vector<GrantSnapshot> sandbox_policy_barrier_snapshots;
     //! the last order number given to a grant (GrantSnapshot::seq)
     uint64_t grant_seq = 0;
+    //! the order number (from grant_seq) of the innermost module load or initialization in progress on the thread,
+    //! of library code or not, or 0 (see QoreModuleInitSandboxBarrierHelper)
+    /** What is created while it is the innermost, apart from what a method of a lent object that is called later
+        creates, belongs to the module and not to the code that loads it, so it is not lent (see
+        qore_creation_by_lending_code(); qore#7870)
+    */
+    uint64_t module_init_seq = 0;
     //! a method of an object that the host lent runs as a capability (qore#7052)
     /** Set when a call of a method of a lent object enters the Program of the method's code (see
         ProgramThreadCountContextHelper::set()), and removed when the context is left: while it is the innermost grant,
@@ -9837,6 +9844,11 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
     if (!td) {
         return;
     }
+    // the load and initialization of a module, library code or not: what is created while it runs is the module's
+    // (see qore_creation_by_lending_code(), qore#7870); restored by the destructor
+    init_td = td;
+    prev_module_init_seq = td->module_init_seq;
+    td->module_init_seq = ++td->grant_seq;
     if (active) {
         // the code that loads the library module, which nested loads are checked for (see qore_caller_is_untrusted())
         const bool untrusted = qore_caller_is_untrusted();
@@ -9905,6 +9917,11 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
 }
 
 QoreModuleInitSandboxBarrierHelper::~QoreModuleInitSandboxBarrierHelper() {
+    if (init_td) {
+        assert(init_td == thread_data.get());
+        assert(init_td->module_init_seq > prev_module_init_seq);
+        init_td->module_init_seq = prev_module_init_seq;
+    }
     if (unrecorded) {
         ThreadData* td = thread_data.get();
         assert(td && td->module_init_barrier_unrecorded);
@@ -10377,13 +10394,19 @@ static bool qore_creation_by_lending_code(ThreadData* td, bool& in_lent_method, 
     // inside a method of a lent object: what it creates is lent as it is, unless a library module is initialized
     // inside the method (its first load): the state that the initialization creates belongs to nobody
     const ThreadData::CapabilityFrame* cf = qore_get_innermost_capability_frame(td);
-    if (cf && (!mib || cf->snapshot.seq > mib->seq)) {
+    if (cf && (!mib || cf->snapshot.seq > mib->seq) && cf->snapshot.seq > td->module_init_seq) {
         in_lent_method = true;
         lent_pgm = cf->code_pgm;
         return true;
     }
     // the initialization of library module code creates the library's state for nobody
     if (mib) {
+        return false;
+    }
+    // and so does that of a module that is not library code (one loaded by its path, or found through a module path
+    // that a Program added), which code that is not restricted loaded: what it creates is the module's state, which
+    // every Program that requires the module reaches, not an object that the loading code gives to anybody (qore#7870)
+    if (td->module_init_seq) {
         return false;
     }
     if (td->current_pgm && !qore_program_is_module_inline(td->current_pgm)) {

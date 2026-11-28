@@ -1203,6 +1203,10 @@ public:
 
         A lift that cannot be recorded makes failed() return true: the load must then fail, since the module would
         be initialized as library code otherwise.
+
+        In either case, the helper marks the module's load and initialization on the thread while it exists (with no
+        allocation): what is created then is the module's own state, which is not lent to the code that the loading
+        code gives objects to, whether the module is library code or not (qore#7870)
     */
     DLLLOCAL QoreModuleInitSandboxBarrierHelper(bool active);
 
@@ -1229,6 +1233,10 @@ public:
     }
 
 private:
+    //! the thread whose innermost module initialization this helper marks (bool constructor only), or nullptr
+    ThreadData* init_td = nullptr;
+    //! the order number of the module initialization that was the innermost before, restored by the destructor
+    uint64_t prev_module_init_seq = 0;
     bool pushed = false;
     bool record_failed = false;
     //! true if the barrier of library code could not be recorded for lack of memory (counted on the thread)
