@@ -174,6 +174,13 @@ sub basic() {
         l += sprintf("tid:%y", ex.arg.tid == gettid() && s.getThreadId() == gettid());
         l += sprintf("desc:%y", ex.desc =~ /thread [0-9]+ cancelled by cancellation scope [0-9]+: own reason$/);
         l += sprintf("decl:%y", ex.arg.fullType() == "hash<ThreadCancelInfo>");
+        # an error code that is an inline short string, and an exception without an argument
+        hash<ExceptionInfo> short_ex = ex;
+        short_ex.err = "E";
+        l += sprintf("short:%y", s.isOwn(short_ex));
+        short_ex.err = "THREAD-CANCELLED";
+        remove short_ex.arg;
+        l += sprintf("no-arg:%y", s.isOwn(short_ex));
         # sticky until the release
         l += "again:" + at_cp();
         l += sprintf("tc:%y", thread_cancelled());

@@ -17233,7 +17233,9 @@ int64 qore_cancel_scope_get_id(const qore_cancel_scope* scope) {
 }
 
 bool qore_cancel_scope_exception_is_own(int64 id, const QoreValue err, const QoreValue arg) {
-    if (err.getType() != NT_STRING || strcmp(err.get<const QoreStringNode>()->c_str(), "THREAD-CANCELLED")) {
+    // the error can be an inline short string, which has no QoreStringNode
+    QoreStringDataHelper err_str(err);
+    if (!err_str || strcmp(err_str.c_str(), "THREAD-CANCELLED")) {
         return false;
     }
     if (arg.getType() != NT_HASH) {
