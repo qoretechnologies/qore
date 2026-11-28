@@ -1051,16 +1051,6 @@ DLLLOCAL int qore_check_background_direct_call(ExceptionSink* xsink);
 */
 DLLLOCAL bool qore_caller_is_untrusted();
 
-//! Returns true if the code running on the current thread is not trusted to load modules as library code (qore#7745)
-/** As qore_caller_is_untrusted(), except for code that only a trusted (governed) sandbox governs (one that allows
-    uncontrolled APIs) and that has no restricting parse options, no isolation domain and is not restricted (see
-    qore_caller_is_restricted_or_untrusted()): such code loads a module as library code is loaded, initialized behind
-    the module initialization barrier with no sandbox of its own, so that the module (also one that replaces a module
-    of the module path) brings no sandbox of the loader to its later users.  Fails closed: true if the sandboxes cannot
-    be resolved.
-*/
-DLLLOCAL bool qore_caller_is_untrusted_module_loader();
-
 //! returns true while library code that untrusted code loaded is initialized on the current thread (qore#7566)
 DLLLOCAL bool qore_caller_in_untrusted_module_init();
 

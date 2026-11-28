@@ -2702,9 +2702,6 @@ struct QoreModuleLoadFrame {
     //! the canonical directory of library code of a library module loaded into a container of code that is not
     //! trusted, beneath which the module reads its resources when it is initialized (qore#7518); empty otherwise
     std::string library_root = std::string();
-    //! true if only a trusted (governed) sandbox governs the loader (qore_caller_is_untrusted_module_loader()): the
-    //! module gets no sandbox of the loader, as library code (qore#7745)
-    bool governed_loader = false;
 };
 
 //! the innermost module load in progress in this thread
@@ -2751,11 +2748,6 @@ public:
         if (frame.owner) {
             frame.owner->deref(nullptr);
         }
-    }
-
-    //! records that only a trusted (governed) sandbox governs the loader (qore#7745)
-    void setGovernedLoader() {
-        frame.governed_loader = true;
     }
 
     //! sets the directory of library code beneath which a library module loaded into a container reads its resources
@@ -5005,11 +4997,10 @@ int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path
     tenant_chosen = false;
     owner = nullptr;
     owner_pgm_id = QORE_NO_PROGRAM_ID;
-    // a loader that only a trusted (governed) sandbox governs loads a module as library code is loaded, behind the
-    // module initialization barrier and with no sandbox of its own, so the module brings no sandbox of the loader to
-    // its later users (qore#7745); restricted code and code with restricting parse options or an isolation domain are
-    // not trusted to replace or choose library code
-    if (trusted || !qore_caller_is_untrusted_module_loader()) {
+    // any manager, also a trusted (governed) one, as for process-wide registrations (qore#7737, qore#7745): a module
+    // that replaces a module of the module path, or that a governed loader chose, carries the loader's manager (its
+    // interrupts, limits and isolation domain) to every later user of the module
+    if (trusted || !qore_caller_is_untrusted()) {
         return 0;
     }
     // a private module is registered under a name of its own, which no other code requests
@@ -5042,8 +5033,8 @@ bool QoreModuleManager::mayUseTenantModule(const QoreAbstractModule& mi, const Q
     assert(mi.isTenantChosen());
     // library code does not bind to a module that a tenant chose, whoever loaded it, when it is initialized or later
     // (a module loaded into a library module's Program at run time is used by every caller)
-    // the same classification as checkShadowingLoad(), which decides whether a module is tenant-chosen (qore#7745)
-    if (!qore_caller_is_untrusted_module_loader() || qore_module_init_library()
+    // the same classification as checkShadowingLoad(), which decides whether a module is tenant-chosen
+    if (!qore_caller_is_untrusted() || qore_module_init_library()
         || (pgm && qore_program_private::get(*const_cast<QoreProgram*>(pgm))->library_module)) {
         return false;
     }
@@ -5128,10 +5119,8 @@ void QoreModuleManager::inheritAOTModuleSandbox(QoreProgram& module_pgm, QorePro
     // records it on the module; a module initialized outside a load by the module manager (an init function called
     // directly) is judged by the path it was initialized with
     const QoreModuleLoadFrame* f = module_load_frame;
-    const bool own_frame = f && feature && !strcmp(f->feature, feature);
-    const bool trusted = own_frame ? f->trusted : isTrustedModulePath(path);
-    // a loader that only a trusted (governed) sandbox governs gives the module no sandbox (qore#7745)
-    inherit_module_sandbox_manager(module_pgm, loader_pgm, trusted || (own_frame && f->governed_loader));
+    const bool trusted = (f && feature && !strcmp(f->feature, feature)) ? f->trusted : isTrustedModulePath(path);
+    inherit_module_sandbox_manager(module_pgm, loader_pgm, trusted);
 }
 
 //! Returns the parse options of the Program loading a user module that the module inherits
@@ -5357,13 +5346,10 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
 
     // a library module that code that is not trusted loads into a Program container of its own is parsed and
     // initialized with the container's code and parse defines: it is not library code
-    // a loader that only a trusted (governed) sandbox governs loads as trusted code does (qore#7745): see
-    // checkShadowingLoad()
-    const bool untrusted_container = mpgm && qore_caller_is_untrusted_module_loader();
-    // such a loader: the module is initialized behind the module initialization barrier and gets no sandbox of the
-    // loader, as library code, so that it brings none to its later users, also when it replaces a module of the
-    // module path (qore#7745)
-    const bool governed_loader = qore_caller_is_untrusted() && !qore_caller_is_untrusted_module_loader();
+    // any manager, also a trusted (governed) one, as for process-wide registrations (qore#7737, qore#7745): a module
+    // that replaces a module of the module path, or that a governed loader chose, carries the loader's manager (its
+    // interrupts, limits and isolation domain) to every later user of the module
+    const bool untrusted_container = mpgm && qore_caller_is_untrusted();
     // a module from the process-wide module path is library code: it is initialized with no sandbox provenance
     std::string trusted_path;
     // a module in a directory of library code is read as library code, also into a container (qore#7518)
@@ -5387,18 +5373,15 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     }
     // recorded on the module when it is registered
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner, owner_pgm_id);
-    if (governed_loader) {
-        load_frame.setGovernedLoader();
-    }
     // a library module loaded into a container reads its resources beneath its directory
     if (sep_library_file && !trusted) {
         load_frame.setLibraryRoot(trusted_path.c_str());
     }
     // library code loaded by code that is not trusted does not take what that code chose (see below); checked before
     // the barrier is set
-    // as checkShadowingLoad() (qore#7737, qore#7745)
-    const bool untrusted_loader = trusted && qore_caller_is_untrusted_module_loader();
-    QoreModuleInitSandboxBarrierHelper init_barrier(trusted || governed_loader);
+    // as checkShadowingLoad() (qore#7737)
+    const bool untrusted_loader = trusted && qore_caller_is_untrusted();
+    QoreModuleInitSandboxBarrierHelper init_barrier(trusted);
     if (init_barrier.failed()) {
         xsink.outOfMemory();
         return nullptr;
@@ -5473,8 +5456,7 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     // constant initialization subject to the caller's sandbox even though it does not execute through a normal
     // caller Program frame.  A narrowly-scoped exception in QoreSandboxManager permits read-only access to the
     // module's own resources while its module context is active.
-    // a loader that only a trusted (governed) sandbox governs gives the module no sandbox (qore#7745)
-    inherit_module_sandbox_manager(*mpgm, p, trusted || governed_loader);
+    inherit_module_sandbox_manager(*mpgm, p, trusted);
     // inherit execution mode from parent program
     // an explicitly requested mode applies to the module's Program as to a child Program (issue #5687); a module
     // loaded without a requesting Program takes the mode requested for the process
@@ -6716,13 +6698,10 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
 
     // a library module that code that is not trusted loads into a Program container of its own is parsed and
     // initialized with the container's code and parse defines: it is not library code
-    // a loader that only a trusted (governed) sandbox governs loads as trusted code does (qore#7745): see
-    // checkShadowingLoad()
-    const bool untrusted_container = mpgm && qore_caller_is_untrusted_module_loader();
-    // such a loader: the module is initialized behind the module initialization barrier and gets no sandbox of the
-    // loader, as library code, so that it brings none to its later users, also when it replaces a module of the
-    // module path (qore#7745)
-    const bool governed_loader = qore_caller_is_untrusted() && !qore_caller_is_untrusted_module_loader();
+    // any manager, also a trusted (governed) one, as for process-wide registrations (qore#7737, qore#7745): a module
+    // that replaces a module of the module path, or that a governed loader chose, carries the loader's manager (its
+    // interrupts, limits and isolation domain) to every later user of the module
+    const bool untrusted_container = mpgm && qore_caller_is_untrusted();
     // a module from the process-wide module path is library code: it is initialized with no sandbox provenance
     std::string trusted_path;
     // a module in a directory of library code is read as library code, also when it is loaded into a container of
@@ -6747,9 +6726,6 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     }
     // recorded on the module when it is registered
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner, owner_pgm_id);
-    if (governed_loader) {
-        load_frame.setGovernedLoader();
-    }
     // a library module loaded into a container reads its resources beneath its directory of library code
     if (library_file && !trusted) {
         std::string dir(trusted_path);
@@ -6761,9 +6737,9 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     }
     // library code loaded by code that is not trusted does not take what that code chose (see below); checked before
     // the barrier is set
-    // as checkShadowingLoad() (qore#7737, qore#7745)
-    const bool untrusted_loader = trusted && qore_caller_is_untrusted_module_loader();
-    QoreModuleInitSandboxBarrierHelper init_barrier(trusted || governed_loader);
+    // as checkShadowingLoad() (qore#7737)
+    const bool untrusted_loader = trusted && qore_caller_is_untrusted();
+    QoreModuleInitSandboxBarrierHelper init_barrier(trusted);
     if (init_barrier.failed()) {
         xsink.outOfMemory();
         return nullptr;
@@ -6830,8 +6806,7 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
         }
     }
     // See loadSeparatedModule(): source-module constant initialization must inherit the caller's sandbox.
-    // a loader that only a trusted (governed) sandbox governs gives the module no sandbox (qore#7745)
-    inherit_module_sandbox_manager(*mpgm, p, trusted || governed_loader);
+    inherit_module_sandbox_manager(*mpgm, p, trusted);
     // inherit execution mode from parent program
     // an explicitly requested mode applies to the module's Program as to a child Program (issue #5687); a module
     // loaded without a requesting Program takes the mode requested for the process

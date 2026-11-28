@@ -8638,24 +8638,6 @@ bool qore_caller_is_untrusted() {
     return static_cast<bool>(governing);
 }
 
-bool qore_caller_is_untrusted_module_loader() {
-    if (!qore_caller_is_untrusted()) {
-        return false;
-    }
-    // restricting parse options, a restricted loader of the library code being initialized, a restricting sandbox or
-    // restricted code: untrusted
-    if (qore_caller_is_restricted_or_untrusted()) {
-        return true;
-    }
-    // a trusted (governed) sandbox with an isolation domain (or a mixed one): its domain would be lost with its sandbox
-    // in a module that every later caller uses; fails closed
-    try {
-        return !qore_caller_isolation_domain().empty();
-    } catch (std::bad_alloc&) {
-        return true;
-    }
-}
-
 bool qore_caller_is_restricted_or_untrusted() {
     // the in-module domain only marks the Programs of modules
     static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
@@ -10511,9 +10493,8 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
         return;
     }
     if (active) {
-        // the code that loads the library module, which nested loads are checked for (see qore_caller_is_untrusted());
-        // a loader that only a trusted (governed) sandbox governs loads library code as trusted code does (qore#7745)
-        const bool untrusted = qore_caller_is_untrusted_module_loader();
+        // the code that loads the library module, which nested loads are checked for (see qore_caller_is_untrusted())
+        const bool untrusted = qore_caller_is_untrusted();
         // and whether it is restricted as well, for the rules that restrict what code may do (qore#7737)
         const bool restricted = untrusted && qore_caller_is_restricted_or_untrusted();
         try {
