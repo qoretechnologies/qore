@@ -3384,12 +3384,19 @@ private:
                 return false;
             }
         }
-        // and the object whose method a method reference calls
+        // and the object whose method a method reference calls, in each kind of method reference, or the value whose
+        // pseudo-method a reference calls (qore#7838)
         const QoreObject* obj = nullptr;
         if (const RunTimeObjectMethodReferenceNode* mr = dynamic_cast<const RunTimeObjectMethodReferenceNode*>(ref)) {
             obj = mr->getObject();
+        } else if (const RunTimeResolvedMethodReferenceNode* rmr
+                = dynamic_cast<const RunTimeResolvedMethodReferenceNode*>(ref)) {
+            obj = rmr->getObject();
         } else if (const MethodCallReferenceNode* mcr = dynamic_cast<const MethodCallReferenceNode*>(ref)) {
             obj = mcr->getObject();
+        } else if (const RunTimePseudoMethodReferenceNode* pmr
+                = dynamic_cast<const RunTimePseudoMethodReferenceNode*>(ref)) {
+            return check(pmr->getValue(), depth + 1);
         }
         return !obj || checkObject(obj, depth + 1);
     }

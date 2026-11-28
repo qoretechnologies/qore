@@ -172,6 +172,16 @@ HostHolder sub host_holder() {
     return new HostHolder();
 }
 
+#! the host creates a call reference to the method of a holder object
+code sub host_holder_ref(HostHolder h) {
+    return \h.setPrivate();
+}
+
+#! the host creates a call reference to a pseudo-method of a hash
+code sub host_pseudo_ref(hash<auto> h) {
+    return \h.size();
+}
+
 #! the host creates a factory object for its caller
 HostFactory sub host_factory() {
     return new HostFactory();
@@ -498,6 +508,43 @@ string sub private_member_closure() {
     });
 }
 
+string sub method_ref_member_closure() {
+    return run(sub () {
+        code c = sub () {};
+        object o = SandboxManager::callDetached(sub () { return host_holder(); });
+        o.setPrivate(c);
+        set_app_registry('q7838-method-ref', SandboxManager::callDetached(sub () { return host_holder_ref(o); }));
+        return 'registered';
+    });
+}
+
+string sub method_ref_member_data() {
+    return run(sub () {
+        object o = SandboxManager::callDetached(sub () { return host_holder(); });
+        o.setPrivate({'a': 1});
+        set_app_registry('q7838-method-ref-data', SandboxManager::callDetached(sub () {
+            return host_holder_ref(o);
+        }));
+        return 'registered';
+    });
+}
+
+string sub pseudo_ref_closure() {
+    return run(sub () {
+        hash<auto> h = {'c': sub () {}};
+        set_app_registry('q7838-pseudo-ref', SandboxManager::callDetached(sub () { return host_pseudo_ref(h); }));
+        return 'registered';
+    });
+}
+
+string sub pseudo_ref_data() {
+    return run(sub () {
+        hash<auto> h = {'a': (1, 'two')};
+        set_app_registry('q7838-pseudo-ref-data', SandboxManager::callDetached(sub () { return host_pseudo_ref(h); }));
+        return 'registered';
+    });
+}
+
 string sub nested_member_closure() {
     return run(sub () {
         code c = sub () {};
@@ -744,7 +791,7 @@ string sub check_no_value() {
         foreach string f in (("keep", "host_new", "host_factory", "host_closure", "interrupt_me",
                 "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_wrap", "host_queue", "host_lazy", "host_lazy_data", "host_treemap",
                 "host_mutex_holder", "host_logger_holder", "host_lazy_holder", "host_lazy_queue", "host_lazy_capture_set",
-                "host_lazy_capture_get", "host_deregister_exit_hook", "fail_resolutions",
+                "host_lazy_capture_get", "host_deregister_exit_hook", "fail_resolutions", "host_holder_ref", "host_pseudo_ref",
                 "kept_box")) {
             p.importFunction(f);
         }
@@ -972,6 +1019,14 @@ string sub check_no_value() {
         assertNothing(get_app_registry("q7745-captured-nested"));
         check("captured_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
         assertEq({"l": (1, "two")}, get_app_registry("q7745-captured-data")());
+        # the object of a method reference and the value of a pseudo-method reference (qore#7838)
+        check("method_ref_member_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("pseudo_ref_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7838-method-ref"));
+        assertNothing(get_app_registry("q7838-pseudo-ref"));
+        check("method_ref_member_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("pseudo_ref_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq(1, get_app_registry("q7838-pseudo-ref-data")());
         # a cycle of objects without code passes
         check("member_cycle", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
         # a value too deep to be checked is refused (fails closed)
