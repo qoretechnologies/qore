@@ -1598,8 +1598,9 @@ private:
     // unregistered before the locks are destroyed
     //! the JIT caches are only accessed under cache_mutex, which is a leaf lock
     QoreForkStdMutex cache_fork_handler{cache_mutex, QFLR_LEAF, "jit_cache"};
-    //! the queue of the background compiler; its conditions are created again in the child
-    QoreForkStdMutex bg_queue_fork_handler{bg_queue_mutex, QFLR_LEAF, "jit_bg_queue", QFLM_ACQUIRE,
+    //! the queue of the background compiler, taken with the program registry's lock held, so at its own rank
+    //! (qore#7814); its conditions are created again in the child
+    QoreForkStdMutex bg_queue_fork_handler{bg_queue_mutex, QFLR_JIT_BG_QUEUE, "jit_bg_queue", QFLM_ACQUIRE,
         {&bg_queue_cv, &bg_queue_empty_cv}};
     CompileForkHandler compile_fork_handler{*this};
 
