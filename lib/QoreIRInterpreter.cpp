@@ -2745,12 +2745,13 @@ static bool hasCleanupEntry(const IRCleanupSlots& cleanup, uint32_t id) {
     The AST interpreter's fold releases its argument list, the accumulator and then the element, before its functional
     iterator: the values of a fold's loop that the iterator gives (IRActiveIterator::exit_release_values) are released
     before it, as ReleaseOwnedTemp releases a temporary, so that the temporaries' release finds no entry for them
-    (qore#7930)
+    (qore#7930); a value that a weak-reference load holds (weak_load_temp_slots) is left to the release of the
+    temporaries, which ends its weak-load entry too, as ReleaseOwnedTemp leaves it (a frame goes on running after a
+    dismissal)
 */
-static __attribute__((noinline, cold)) void releaseStatementIterators(
-        std::unordered_map<FunctionalOperatorInterface*, IRActiveIterator>& iters, bool foreach, uint64_t first,
-        IRValueSlots& values, IRCleanupSlots& cleanup, std::vector<IRCallFrame::TempCleanupMark>& marks,
-        const std::vector<int32_t>& borrowed_temp_remaining, ExceptionSink* xsink) {
+static __attribute__((noinline, cold)) void releaseStatementIterators(IRCallFrame& f, bool foreach, uint64_t first,
+        IRValueSlots& values, ExceptionSink* xsink) {
+    std::unordered_map<FunctionalOperatorInterface*, IRActiveIterator>& iters = f.active_iterators;
     std::vector<std::tuple<uint64_t, FunctionalOperatorInterface*, const std::vector<QoreIRValue>*>> released;
     for (const auto& entry : iters) {
         if (entry.second.foreach == foreach && entry.second.seq >= first) {
@@ -2764,13 +2765,13 @@ static __attribute__((noinline, cold)) void releaseStatementIterators(
         if (exit_values) {
             for (const QoreIRValue& v : *exit_values) {
                 uint32_t id = v.id;
-                // as ReleaseOwnedTemp releases it; a value that a weak-reference load gave (a weak local read as the
-                // fold's value) is released here as the temps of the frame's unwinding release it, with discard()
-                if (id >= values.size() || !values[id].needsRef() || !hasCleanupEntry(cleanup, id)
-                        || (id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0)) {
+                // as ReleaseOwnedTemp releases it
+                if (id >= values.size() || !values[id].needsRef() || !hasCleanupEntry(f.cleanup, id)
+                        || f.weak_load_temp_slots.count(id)
+                        || (id < f.borrowed_temp_remaining.size() && f.borrowed_temp_remaining[id] > 0)) {
                     continue;
                 }
-                qore_ir_remove_released_temp(cleanup, marks, id);
+                qore_ir_remove_released_temp(f.cleanup, f.temp_cleanup_marks, id);
                 QoreValue rv = values[id];
                 values[id] = QoreValue();
                 // a destructor's exception is added to the one that is raised
@@ -10842,10 +10843,8 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_dismiss_call(Qore
             restoreOpenImplicitContexts(dc.func, dc.inst, values, QoreIRExceptionExitRestore::AfterHandlers,
                 dc.xsink, entry);
             if (!f.active_iterators.empty()) {
-                releaseStatementIterators(f.active_iterators, false, e->first_iterator, values, f.cleanup,
-                    f.temp_cleanup_marks, f.borrowed_temp_remaining, dc.xsink);
-                releaseStatementIterators(f.active_iterators, true, e->first_iterator, values, f.cleanup,
-                    f.temp_cleanup_marks, f.borrowed_temp_remaining, dc.xsink);
+                releaseStatementIterators(f, false, e->first_iterator, values, dc.xsink);
+                releaseStatementIterators(f, true, e->first_iterator, values, dc.xsink);
             }
             if (f.temp_cleanup_marks.size() > e->mark_depth) {
                 qore_ir_dismiss_release_temps(dc, e->mark_depth);
@@ -13930,8 +13929,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             restoreOpenImplicitContexts(func, exit_inst, values, QoreIRExceptionExitRestore::BeforeHandlers, xsink);
         }
         if (!frame.active_iterators.empty()) {
-            releaseStatementIterators(frame.active_iterators, false, 0, values, frame.cleanup, frame.temp_cleanup_marks,
-                frame.borrowed_temp_remaining, xsink);
+            releaseStatementIterators(frame, false, 0, values, xsink);
         }
         dbgReportEnclosing(allow_resume, true);
         while (!scope_stack.empty()) {
