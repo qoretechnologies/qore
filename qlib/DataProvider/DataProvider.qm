@@ -1820,6 +1820,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_13 DataProvider v3.13
+    - added @ref DataProvider::WatchCheckpointCommit "WatchCheckpointCommit", the capability that the watch base classes
+      pass only to the provider's own step, with which a watch data provider that sandboxed code declares stores its
+      checkpoint through the host's saver (see @ref watch_checkpoint_commit)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7032">issue 7032</a>)
     - @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders display
       names in sentence case in English and without a locale, and keeps the case of a word written with a capital
       after its first letter in sentence case
