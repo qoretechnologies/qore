@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class SingleVariantNothingGuardTest
+
+int sub g(int x) {
+    return x + 1;
+}
+
+string sub two(int a, string s) {
+    return sprintf("%d%s", a, s);
+}
+
+#! Tests calls with arguments typed *T to a function whose only variant takes T (qore#5731)
+/** Parsing commits no variant for such a call, as NOTHING matches none; the compiled modes call the variant once the
+    arguments are not NOTHING, and match NOTHING at run time, which raises RUNTIME-OVERLOAD-ERROR as the AST interpreter
+    does.  The results and the errors are the same in every execution mode.
+*/
+class SingleVariantNothingGuardTest inherits QUnit::Test {
+    constructor() : QUnit::Test("single variant NOTHING guard", "1.0") {
+        addTestCase("values", \valuesTest());
+        addTestCase("NOTHING", \nothingTest());
+        set_return_value(main());
+    }
+
+    valuesTest() {
+        list<*int> pln = (1, 2, 3);
+        assertEq((2, 3, 4), (map g($1), pln));
+        *int v = 5;
+        assertEq(6, g(v));
+        list<int> l = (10, 20, 30);
+        assertEq((11, 21, 31), (map g($1), l[0, 1..2]));
+        *string os = "x";
+        assertEq("5x", two(v, os));
+        int t = 0;
+        foreach *int e in (pln) {
+            t += g(e);
+        }
+        assertEq(9, t);
+    }
+
+    nothingTest() {
+        *int n;
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "no variant matching.*g\\(nothing\\)", \g(),
+            (n,));
+        try {
+            g(n);
+            assertTrue(False, "g(NOTHING) raises an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+        }
+        *string os;
+        try {
+            two(1, os);
+            assertTrue(False, "two(1, NOTHING) raises an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+        }
+        list<*int> withn = (1, NOTHING, 3);
+        try {
+            map g($1), withn;
+            assertTrue(False, "the map raises an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+        }
+        code f = sub () {
+            *int m;
+            g(m);
+        };
+        assertThrows("RUNTIME-OVERLOAD-ERROR", f);
+    }
+}
