@@ -224,7 +224,7 @@ ALLOWED = {
 
 #: the number of entries of each list, which only shrinks: when a test is converted, remove its entry and lower the
 #: number
-SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 72}
+SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 56}
 
 #: the tests that still run qcc executables with 2>&1, which are to be converted: test -> the number of its flagged
 #: calls; the lists only shrink (test_pending_counts fails when the number of a test's calls changes: when one is
@@ -306,22 +306,6 @@ PENDING = {
     "examples/test/ir/SwitchStringEncoding.qtest": 1,
     "examples/test/ir/ThrowingTempCleanup.qtest": 1,
     "examples/test/ir/qcc-test-libqore.qtest": 1,
-    "examples/test/qore/classes/member-import-order/member-import-order.qtest": 1,
-    "examples/test/qore/classes/method-lookup-before-args/method-lookup-before-args.qtest": 1,
-    "examples/test/qore/classes/named-call-member-code/named-call-member-code.qtest": 1,
-    "examples/test/qore/classes/nested-call-targets/nested-call-locals.qtest": 1,
-    "examples/test/qore/classes/nested-call-targets/nested-call-targets.qtest": 1,
-    "examples/test/qore/classes/object-member-enumeration/object-member-enumeration.qtest": 1,
-    "examples/test/qore/classes/object-val-visibility/object-val-visibility.qtest": 1,
-    "examples/test/qore/classes/private-internal-dynamic-calls/private-internal-dynamic-calls.qtest": 1,
-    "examples/test/qore/classes/private-internal-member-init/private-internal-member-init.qtest": 1,
-    "examples/test/qore/classes/private-internal-member-type/private-internal-member-type.qtest": 1,
-    "examples/test/qore/classes/private-internal-self-member/private-internal-self-member.qtest": 1,
-    "examples/test/qore/classes/pseudo-method-receiver-type/pseudo-method-receiver-type.qtest": 1,
-    "examples/test/qore/classes/reflection-private-internal/reflection-private-internal.qtest": 1,
-    "examples/test/qore/classes/self-call-dispatch/self-call-dispatch.qtest": 1,
-    "examples/test/qore/classes/sibling-private-member/sibling-private-member.qtest": 1,
-    "examples/test/qore/classes/static-method-ref-deleted-program/static-method-ref-deleted-program.qtest": 1,
 }
 
 
