@@ -9,9 +9,7 @@
 # readers) and prints the results, then the backend of Arrow's default memory pool and the allocations made from the
 # pool of each backend that the Arrow library supports while it ran
 
-%new-style
-%strict-args
-%require-types
+%modern
 %enable-all-warnings
 
 %requires dataframe
@@ -53,6 +51,16 @@ df.writeParquet(schema_path, <DataFrame::ParquetWriteOptions>{"store_schema": Tr
 DataFrame::DataFrame with_schema = DataFrame::DataFrame::readParquet(schema_path);
 printf("schema: %d rows, dtypes %y\n", with_schema.numRows(), with_schema.dtypes());
 
+# only the stored Arrow schema keeps a duration column a duration: Parquet has no duration type, and stores one as an
+# int64 column
+DataFrame::DataFrame durations({"d": (1h, 2m, 3s)});
+string duration_path = ARGV[0] + "/pool-duration.parquet";
+durations.writeParquet(duration_path, <DataFrame::ParquetWriteOptions>{"store_schema": True});
+string no_schema_path = ARGV[0] + "/pool-duration-no-schema.parquet";
+durations.writeParquet(no_schema_path);
+printf("stored schema: durations %y, without it %y\n", DataFrame::DataFrame::readParquet(duration_path).getColumn("d"),
+    DataFrame::DataFrame::readParquet(no_schema_path).getColumn("d"));
+
 DataFrame::DataFrame ipc = DataFrame::DataFrame::fromArrowIpc(whole.toArrowIpc());
 printf("ipc: %d rows, last name %s\n", ipc.numRows(), ipc.getColumn("name")[ipc.numRows() - 1]);
 
@@ -74,4 +82,19 @@ try {
     printf("unsupported backend: no exception, backend %y\n", unsupported.backend);
 } catch (hash<ExceptionInfo> ex) {
     printf("unsupported backend: %s: %s\n", ex.err, ex.desc);
+}
+
+# the pool statistics and the backends are external information: a Program restricted with PO_NO_EXTERNAL_INFO cannot
+# use them, and one without the restriction can
+foreach string method in (("getArrowMemoryPoolInfo", "getArrowMemoryBackends")) {
+    foreach int restriction in ((0, PO_NO_EXTERNAL_INFO)) {
+        Program pgm(PO_NEW_STYLE | restriction);
+        string label = sprintf("%s %s", restriction ? "restricted" : "unrestricted", method);
+        try {
+            pgm.parse(sprintf("auto sub get() { return DataFrame::DataFrame::%s(); }", method), label);
+            printf("%s: %s\n", label, pgm.callFunction("get").type());
+        } catch (hash<ExceptionInfo> ex) {
+            printf("%s: %s: %s\n", label, ex.err, ex.desc);
+        }
+    }
 }

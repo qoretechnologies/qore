@@ -22,7 +22,13 @@
     and round-trips data through every path that allocates from a pool, and prints the allocations from the pool of
     each backend that the Arrow library supports; the test checks, with each backend made the default by
     \c ARROW_DEFAULT_MEMORY_POOL and with the default of the Arrow build, that the script allocates from the default
-    pool and from no other.
+    pool and from no other.  Where the Arrow library supports one backend only (the system allocator, as in the
+    Fedora packages of Arrow), the default pool is the only pool, and the test cannot tell the pools apart.
+
+    The child script also checks that the stored Arrow schema is written (a duration column is read back as
+    durations with it and as integers without it), and that a Program restricted with PO_NO_EXTERNAL_INFO cannot
+    use the pool statistics or the list of backends, which are external information, while one without the
+    restriction can.
 
     valgrind cannot follow the memory of mimalloc, the default of the Debian and Ubuntu Arrow packages (it intercepts
     free() in libmimalloc, where mi_free() is the same function, but not mi_malloc_aligned(), and so reports an
@@ -34,6 +40,8 @@ class ParquetMemoryPoolTest inherits QUnit::Test {
         const Expected = "whole: 200 rows, score sum 29850.0\n"
             "part: 100 rows, first id 150, columns [\"name\", \"id\"]\n"
             "schema: 200 rows, dtypes [\"int64\", \"string\", \"float64\", \"bool\"]\n"
+            "stored schema: durations [<time: 1 hour>, <time: 2 minutes>, <time: 3 seconds>], without it "
+                "[3600000000, 120000000, 3000000]\n"
             "ipc: 200 rows, last name name-3\n";
     }
 
@@ -108,6 +116,13 @@ class ParquetMemoryPoolTest inherits QUnit::Test {
         assertRegex("(?m)^system pool: system, 0 <= bytes in use <= bytes in total: True$", out);
         assertRegex("(?m)^unsupported backend: DATAFRAME-ERROR: Arrow memory pool backend 'no-such-allocator' is "
             "not supported by this Arrow build", out);
+        # the pool statistics and the backends are external information
+        foreach string method in (("getArrowMemoryPoolInfo", "getArrowMemoryBackends")) {
+            assertRegex(sprintf("(?m)^unrestricted %s: %s$", method,
+                method == "getArrowMemoryPoolInfo" ? "hash" : "list"), out);
+            assertRegex(sprintf("(?m)^restricted %s: PARSE-EXCEPTION: .*'DataFrame::%s\\(\\)'.*functional domain: "
+                "EXTERNAL_INFO \\(restricted by PO_NO_EXTERNAL_INFO\\)$", method, method), out);
+        }
 
         hash<string, list<int>> pools;
         list<auto> fields = (out =~ x/^pool (\w+): (-?\d+) allocations, (-?\d+) bytes$/mg) ?? ();

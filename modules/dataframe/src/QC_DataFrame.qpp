@@ -1607,7 +1607,9 @@ binary DataFrame::toArrowIpc() [flags=RET_VALUE_ONLY] {
 //! Returns the statistics of Arrow's default memory pool, or of the memory pool of the backend given
 /** @param backend the name of an Arrow memory pool backend, as returned by
     @ref Qore::DataFrame::DataFrame::getArrowMemoryBackends() "DataFrame::getArrowMemoryBackends()"; if omitted,
-    the statistics of Arrow's default memory pool are returned
+    the statistics of Arrow's default memory pool are returned; Arrow creates the global pool of a backend when it
+    is first used, so asking for the statistics of the \c "jemalloc" or \c "mimalloc" pool creates that pool (and
+    initializes its allocator) if nothing has used it yet
 
     The module allocates every Arrow and Parquet buffer (by
     @ref Qore::DataFrame::DataFrame::readParquet() "DataFrame::readParquet()",
@@ -1627,9 +1629,12 @@ binary DataFrame::toArrowIpc() [flags=RET_VALUE_ONLY] {
 
     @throw DATAFRAME-ERROR if the Arrow library does not support the backend given
 
-    @since dataframe 3.0
+    @note The process-wide pools count the allocations of every Program in the process, so this method is external
+    information (@ref Qore::PO_NO_EXTERNAL_INFO)
+
+    @since dataframe 1.0
 */
-static hash<ArrowMemoryPoolInfo> DataFrame::getArrowMemoryPoolInfo(*string backend) [flags=RET_VALUE_ONLY] {
+static hash<ArrowMemoryPoolInfo> DataFrame::getArrowMemoryPoolInfo(*string backend) [flags=RET_VALUE_ONLY;dom=EXTERNAL_INFO] {
     return QoreDataFrame::getArrowMemoryPoolInfo(backend, xsink);
 }
 
@@ -1642,9 +1647,12 @@ static hash<ArrowMemoryPoolInfo> DataFrame::getArrowMemoryPoolInfo(*string backe
     printf("Arrow memory pool backends: %y\n", DataFrame::getArrowMemoryBackends());
     @endcode
 
-    @since dataframe 3.0
+    @note This is information about the build of the Arrow library, so this method is external information
+    (@ref Qore::PO_NO_EXTERNAL_INFO)
+
+    @since dataframe 1.0
 */
-static list<string> DataFrame::getArrowMemoryBackends() [flags=CONSTANT] {
+static list<string> DataFrame::getArrowMemoryBackends() [flags=CONSTANT;dom=EXTERNAL_INFO] {
     return QoreDataFrame::getArrowMemoryBackends();
 }
 
