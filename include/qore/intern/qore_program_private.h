@@ -1059,6 +1059,11 @@ public:
     //! true if the parse options cannot be changed; set by QoreProgram::lockOptions() from any thread
     std::atomic<bool> po_locked{false};
 
+    //! true if the lock of the parse options (po_locked) is only the lock of the restrictions of the code that loads
+    //! the Program's module (qore#7860), which allows the module's own code the positive options that change only
+    //! the syntax of code (moduleLockMaySet()); cleared by QoreProgram::lockOptions(); protected by po_mutex
+    std::atomic<bool> po_module_caller_lock{false};
+
     //! the restrictions that a locked Program keeps: those it inherited from its parent or from the code that created
     //! it (lockCreatorRestrictions()), those it was created with, or that it had when it was locked; disabling one is
     //! refused (checkDisableParseOptions()); protected by po_mutex
@@ -2079,8 +2084,32 @@ public:
     DLLLOCAL bool checkSetParseOptions(const QoreParseOptions& po) {
         // only return an error if parse options are locked and the option is not a "free option"
         // also check if options may be made more restrictive and the option also does so
-        return (((po & QoreParseOptions::FREE_OPTIONS) != po) && po_locked
-            && (!po_allow_restrict || (po & QoreParseOptions::POSITIVE_OPTIONS)));
+        if (((po & QoreParseOptions::FREE_OPTIONS) == po) || !po_locked) {
+            return false;
+        }
+        if (!po_allow_restrict) {
+            return true;
+        }
+        QoreParseOptions positive = po & QoreParseOptions::POSITIVE_OPTIONS;
+        // a module whose Program has only the lock of its loader's restrictions keeps its own syntax options
+        // (qore#7860)
+        if (po_module_caller_lock) {
+            positive &= ~moduleLockMaySet();
+        }
+        return !!positive;
+    }
+
+    //! the positive options that the code of a module may set when the lock of its Program is only that of the
+    //! restrictions of the code that loads it (po_module_caller_lock)
+    /** Only \c PO_ALLOW_WEAK_REFERENCES, which allows the weak reference assignment operator and changes nothing
+        that code can do; the other positive options give capabilities (\c PO_NO_CHILD_PO_RESTRICTIONS,
+        \c PO_ALLOW_INJECTION, \c PO_ALLOW_DEBUGGER, \c PO_ENABLE_DEBUG, \c PO_ALLOW_REPARSE) or allow references
+        that the garbage collector does not follow (\c ALLOW_OPAQUE_REFERENCES), which the code that loads the
+        module may not have
+    */
+    DLLLOCAL static const QoreParseOptions& moduleLockMaySet() {
+        static const QoreParseOptions may_set = QoreParseOptions(PO_ALLOW_WEAK_REFERENCES);
+        return may_set;
     }
 
     //! returns true if disabling \a po is refused: the parse options are locked and \a po holds a restriction that
@@ -2142,6 +2171,19 @@ public:
     //! locks the options of \a pgm, created with options from restrictForCreator() that were restricted, so that
     //! \a restrictions, which restrictForCreator() returned, cannot be disabled
     DLLLOCAL static void lockCreatorRestrictions(QoreProgram& pgm, const QoreParseOptions& restrictions);
+
+    //! locks \a restrictions, the restrictions of the code that loads a module that is not library code, in the
+    //! module's Program \a pgm, which has them already (qore#7860)
+    /** The module's own code keeps the positive options that change only its syntax (moduleLockMaySet()) unless the
+        Program was locked before (\a was_locked: a container Program locked by its creator or with
+        QoreProgram::lockOptions()); the lock that the constructor of a new module Program takes for the same code is
+        such a lock as well, so \a was_locked is false for a Program that the module loader created
+    */
+    DLLLOCAL static void lockModuleCallerRestrictions(QoreProgram& pgm, const QoreParseOptions& restrictions,
+            bool was_locked);
+
+    //! returns true if the parse options of \a pgm are locked
+    DLLLOCAL static bool optionsLocked(const QoreProgram& pgm);
 
     //! sets \a po in the Program's own options, without the compatibility options \a reset that %modern resets
     DLLLOCAL void setParseOptionsIntern(const QoreParseOptions& po,

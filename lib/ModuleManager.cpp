@@ -5341,10 +5341,12 @@ static int q_module_caller_restrictions(bool trusted, QoreParseOptions& restrict
 }
 
 //! gives the Program of a module that is not library code the restrictions of the code on the call stack, locked
-static void q_module_lock_caller_restrictions(QoreProgram& mpgm, const QoreParseOptions& restrictions) {
-    if (restrictions) {
-        qore_program_private::lockCreatorRestrictions(mpgm, restrictions);
-    }
+/** Only the restrictions are locked: the module's own code keeps the positive options that change only its syntax,
+    unless the Program was locked before it was given to the loader (\a was_locked)
+*/
+static void q_module_lock_caller_restrictions(QoreProgram& mpgm, const QoreParseOptions& restrictions,
+        bool was_locked) {
+    qore_program_private::lockModuleCallerRestrictions(mpgm, restrictions, was_locked);
 }
 
 class QoreModuleMaskAddedClearHelper {
@@ -5482,15 +5484,18 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     parseOptions |= caller_restrictions;
 
     if (mpgm) {
+        // a container Program that was locked before keeps its lock of all options
+        const bool was_locked = qore_program_private::optionsLocked(*mpgm);
         qore_program_private::forceReplaceParseOptions(*mpgm, parseOptions);
-        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, was_locked);
         // the restrictions that the mask added, named in the error of a directive that conflicts with them
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
         pholder = mpgm = new QoreProgram(parseOptions);
-        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
+        // the only lock that the new Program can have is that of the same restrictions (qore#7860)
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, false);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
@@ -6858,15 +6863,18 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     po |= caller_restrictions;
 
     if (mpgm) {
+        // a container Program that was locked before keeps its lock of all options
+        const bool was_locked = qore_program_private::optionsLocked(*mpgm);
         qore_program_private::forceReplaceParseOptions(*mpgm, po);
-        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, was_locked);
         // the restrictions that the mask added, named in the error of a directive that conflicts with them
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
         pholder = mpgm = new QoreProgram(po);
-        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
+        // the only lock that the new Program can have is that of the same restrictions (qore#7860)
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, false);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
@@ -7033,15 +7041,18 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
     po |= caller_restrictions;
 
     if (mpgm) {
+        // a container Program that was locked before keeps its lock of all options
+        const bool was_locked = qore_program_private::optionsLocked(*mpgm);
         qore_program_private::forceReplaceParseOptions(*mpgm, po);
-        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, was_locked);
         // the restrictions that the mask added, named in the error of a directive that conflicts with them
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
     } else {
         pholder = mpgm = new QoreProgram(po);
-        q_module_lock_caller_restrictions(*mpgm, caller_restrictions);
+        // the only lock that the new Program can have is that of the same restrictions (qore#7860)
+        q_module_lock_caller_restrictions(*mpgm, caller_restrictions, false);
         qore_program_private::setModuleMaskAddedParseOptions(*mpgm, mask_added);
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
