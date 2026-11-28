@@ -3104,9 +3104,8 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - @ref Qore::Program::getParseOptionStringList() "Program::getParseOptionStringList()" names every parse option,
-      and the @ref Qore::ParseOptionCodeMap "ParseOptionCodeMap" and @ref Qore::ParseOptionStringMap
-      "ParseOptionStringMap" constants and the parse defines of a Program include all of them; a Program with
+    - @ref Qore::Program::getParseOptionStringList() "Program::getParseOptionStringList()" and
+      @ref Qore::ParseOptionCodeMap "ParseOptionCodeMap" cover every parse option; a Program with
       \c PO_STRONG_ENCAPSULATION (every @ref modern "%modern" one) raised \c PARSE-OPTION-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/7878">issue 7878</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"

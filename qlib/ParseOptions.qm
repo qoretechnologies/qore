@@ -193,7 +193,7 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
     },
     "PO_BROKEN_INT_ASSIGNMENTS": <ParseOptionSourceText>{
         "display_name": "Legacy Int Assignments",
-        "desc": "Restores the pre-0.8.12 runtime handling of \"int\" assignments, where runtime type errors were ignored.",
+        "desc": "Restores the pre-0.8.12 runtime handling of \"int\" and \"softint\" assignments, where runtime type errors were ignored.",
     },
     "PO_BROKEN_LIST_PARSING": <ParseOptionSourceText>{
         "display_name": "Legacy List Parsing",
@@ -217,7 +217,7 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
     },
     "PO_BROKEN_NARROWED_TYPES": <ParseOptionSourceText>{
         "display_name": "Legacy Unnarrowed Types",
-        "desc": "Disables parse-time type narrowing: the narrowed type information of declarations is not used.",
+        "desc": "Disables parse-time type narrowing: the narrowed type information of \"auto\", \"hash<auto>\" and \"list<auto>\" declarations is not used.",
     },
     "PO_BROKEN_OPERATORS": <ParseOptionSourceText>{
         "display_name": "Legacy Operator Parsing",
@@ -401,7 +401,7 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
     },
     "PO_NO_TYPEDEF": <ParseOptionSourceText>{
         "display_name": "No Typedef Definitions",
-        "desc": "Disables the typedef keyword, for backwards compatibility.",
+        "desc": "Disables the \"typedef\" keyword, so that it can be used as an identifier, for backwards compatibility.",
     },
     "PO_NO_UNCONTROLLED_APIS": <ParseOptionSourceText>{
         "display_name": "No Uncontrolled APIs",
@@ -429,7 +429,7 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
     },
     "PO_STRONG_ENCAPSULATION": <ParseOptionSourceText>{
         "display_name": "Strong Encapsulation",
-        "desc": "Denies out-of-line class and namespace declarations: classes and namespaces are declared in one place. Part of %modern.",
+        "desc": "Denies out-of-line class, namespace and method declarations: a class or namespace is declared in one place, with its methods. Part of %modern.",
     },
 };
 
