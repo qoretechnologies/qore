@@ -3104,6 +3104,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a @ref csvutilintro "CsvUtil" numeric field with no value raises \c FIELD-VALUE-ERROR, which names the field and
+      the line, instead of \c RUNTIME-OVERLOAD-ERROR (see @ref csvutil_v1_13)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
