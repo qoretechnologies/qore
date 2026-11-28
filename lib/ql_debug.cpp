@@ -27141,6 +27141,34 @@ static QoreValue f_dbg_h2_client_hold_stream_registrations(const QoreListNode* p
     return QoreValue();
 }
 
+//! Debug-only: arms or disarms the hold of an HTTP/2 client's stream queue drain at its read of a stream's data
+/** When armed, the next read pass of an HTTP/2 client connection whose step returns a poll info has its stream queue
+    drain held before its first read of a stream's data, until an abort() of the connection has closed it, so that the
+    read fails as when the abort() closes the connection at that moment (issue #7846).  A test must disarm it (also
+    when it fails).
+ */
+static QoreValue f_dbg_h2_client_hold_drain_read(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_h2_client_hold_drain_read(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! Debug-only: waits until a stream queue drain is held by dbg_h2_client_hold_drain_read(); False on timeout
+static QoreValue f_dbg_h2_client_wait_drain_read_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_h2_client_wait_drain_read_held(get_param_value(params, 0).getAsBigInt());
+}
+
+//! Debug-only: waits until the read pass held by dbg_h2_client_hold_drain_read() has ended
+/** Returns what the pass did with the poll info of its step: \c "released", \c "returned" or \c "leaked"; NOTHING
+    if the wait timed out (issue #7846)
+ */
+static QoreValue f_dbg_h2_client_wait_drain_read_pass(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const char* result = qore_dbg_h2_client_wait_drain_read_pass(get_param_value(params, 0).getAsBigInt());
+    return result ? new QoreStringNode(result) : QoreValue();
+}
+
 //! Debug-only: holds the reads of the per-Program cache that find a value, after the lookup, or lets them go on
 /** Tests use this to release the values of an owner (SandboxManager::releaseProgramCacheValues()) while a reader holds
     a value that it found and has not used yet, deterministically.  A test must stop holding them (also when it
@@ -40268,6 +40296,15 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_h2_client_hold_stream_registrations", f_dbg_h2_client_hold_stream_registrations,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
+    qns.addBuiltinVariant("dbg_h2_client_hold_drain_read", f_dbg_h2_client_hold_drain_read,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
+    qns.addBuiltinVariant("dbg_h2_client_wait_drain_read_held", f_dbg_h2_client_wait_drain_read_held,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_h2_client_wait_drain_read_pass", f_dbg_h2_client_wait_drain_read_pass,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_program_cache_hold_reads", f_dbg_program_cache_hold_reads,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
