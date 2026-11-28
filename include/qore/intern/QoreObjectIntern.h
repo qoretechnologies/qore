@@ -77,16 +77,25 @@ class LValueHelper;
 //! (restricted code or code that acts for it, code under an isolation domain; fails closed)
 DLLLOCAL int qore_registered_caller_decision();
 //! Returns true if trusted (governed) code may store \a v in a registered object: plain data, or registered objects
-//! (\a attach: \a v must be a registered object); else sets \a desc to a description of what does not pass
+//! that pass the registration check's tests of the object itself (\a attach: \a v must be such an object); else
+//! sets \a desc to a description of what does not pass
 DLLLOCAL bool qore_registered_value_passes(const QoreValue v, bool attach, std::string* desc);
-//! Adds the objects that \a v holds (also in its lists and hashes) and that are not registered to \a objects,
-//! referenced; takes no lock
-DLLLOCAL void qore_sandbox_collect_unregistered_objects(const QoreValue v, std::vector<QoreObject*>& objects);
-//! Marks the objects of \a objects, and the graphs that the registration check walks from them, as registered, and
-//! releases them (\a objects is empty afterwards); for objects that host code adds to a registered graph
-DLLLOCAL void qore_sandbox_mark_registered_objects(std::vector<QoreObject*>& objects, ExceptionSink* xsink);
-//! Marks the objects that \a v holds, and the graphs that the registration check walks from them, as registered
-DLLLOCAL void qore_sandbox_mark_registered_value(const QoreValue v, ExceptionSink* xsink);
+//! Returns true if trusted (governed) code may replace \a old_value of a member of a registered object with
+//! \a new_value: qore_registered_value_passes() for \a new_value, and no object or code that \a old_value held is
+//! dropped, unless \a new_value is itself a registered object (an attach-class change); else sets \a desc
+DLLLOCAL bool qore_registered_change_passes(const QoreValue old_value, const QoreValue new_value, std::string* desc);
+//! Adds the objects of the graph of \a v that are not registered yet, as the registration check walks it, to
+//! \a objects, referenced; returns -1 if the graph cannot be read in full now (fails closed), 0 if it was
+/** @param try_locks true to take no lock that is not free now, for a walk made while the thread holds the lock of an
+    object (the lock order cannot deadlock)
+*/
+DLLLOCAL int qore_sandbox_collect_registered_graph(const QoreValue v, std::vector<QoreObject*>& objects,
+        bool try_locks);
+
+#ifdef DEBUG
+//! Sets the code that the next registration check of the calling thread runs between its walk and its mark (tests)
+DLLLOCAL void qore_dbg_set_registration_mark_hook(ResolvedCallReferenceNode* hook);
+#endif
 
 //! the private:internal members of an object, per class, keyed by the class ID of the class that declares them
 /** The class ID is the identity of the class: the copies of a class imported into other Programs share it, and a class
@@ -392,29 +401,35 @@ public:
     //! set when the object's destruction has started; read without the object's locks as status is
     std::atomic<bool> in_destructor;
     bool recursive_ref_found;
-    //! Set when trusted code marks the object as shared by every Program of the process; never cleared (qore#6843)
+    //! The bits of the object's state as an object for every Program of the process; see ShareShared and
+    //! ShareRegistered; never cleared
+    /** Set before the object is published to other Programs, and read with relaxed ordering on every member write:
+        the member-write paths test the whole byte once, and decide only for an object with a bit set.  Declared with
+        the other flags, in the padding before the next pointer, so that it does not make the object larger: every
+        Qore object has one, and 8 more bytes take it to the next size class of the allocator (16 more bytes for each
+        object; sizeof(qore_object_private) is 520 in an x86_64 Linux release build, with or without this flag).  The
+        flags around it are plain members, not bit-fields, so it is a memory location of its own.
+    */
+    std::atomic<uint8_t> share_state{0};
+    //! Set when trusted code marks the object as shared by every Program of the process (qore#6843)
     /** Code that a sandbox governs cannot then change the object's members or delete it, except for the code of a
         class of the object that runs in an update scope for it (see SandboxManager::updateSharedObject()); see
-        checkSharedChange().  Set before the object is published to other Programs, and read with relaxed ordering on
-        every member write.  Declared with the other flags, in the padding before the next pointer, so that it does
-        not make the object larger: every Qore object has one, and 8 more bytes take it to the next size class of the
-        allocator (16 more bytes for each object; sizeof(qore_object_private) is 520 in an x86_64 Linux release
-        build, with or without this flag).  The flags around it are plain members, not bit-fields, so it is a memory
-        location of its own.
+        checkSharedChange().
     */
-    std::atomic<bool> shared_object{false};
-    //! Set when a process-wide registration has accepted the object; never cleared, and implies shared_object
-    //! (qore#7882)
-    /** A registration sets it on every object of the graph that its value check walked, after the check has passed and
-        before the registry publishes the value (see qore_sandbox_mark_registered()), and host code that adds an object
-        to a registered graph marks it when it adds it.  Code that a sandbox governs, also trusted (governed) code, then
-        changes the object only with plain data or with objects that are registered too, and adds or replaces no
-        object, code or callback otherwise (see checkRegisteredChange()); a refusal raises SANDBOX-REGISTRATION-ERROR.
-        Code that no sandbox governs is not affected.  It is a memory location of its own next to shared_object, in
-        the same padding (it does not make the object larger); as shared_object is always set first and with it, the
-        member-write paths test shared_object alone and read this flag only for a shared object.
+    static constexpr uint8_t ShareShared = 1;
+    //! Set when a process-wide registration has accepted the object (qore#7882)
+    /** Every registration sets it on every object of its value's graph before the registry publishes the value (see
+        qore_check_process_wide_registration_of(): for governed code, the objects are marked after the first walk and
+        the value is checked again; a registration of host code marks the graph with no check), and host code that
+        adds an object to a registered graph marks it once the change has stored it.  Code that a sandbox governs, also
+        trusted (governed) code, then changes the object only with plain data or with objects that are registered too,
+        and adds, replaces or drops no object, code or callback otherwise (see checkRegisteredChange()); a refusal
+        raises SANDBOX-REGISTRATION-ERROR.  Code that no sandbox governs is not affected.  It does not mark the object as
+        shared (ShareShared): the shared mark stays the mark that trusted code sets for an object of its own, which
+        library code takes as the state of an object that it froze (a data provider type or field), and a graph that
+        the host registers can hold an object that governed code created
     */
-    std::atomic<bool> registered_object{false};
+    static constexpr uint8_t ShareRegistered = 2;
 
     QoreObject* obj;
 
@@ -446,36 +461,35 @@ public:
     mutable std::atomic<QoreStringNode*> unique_hash{nullptr};
 
 
-    //! Marks the object as shared by every Program of the process; see shared_object
+    //! Marks the object as shared by every Program of the process; see ShareShared
     DLLLOCAL void setShared() {
-        shared_object.store(true, std::memory_order_release);
+        share_state.fetch_or(ShareShared, std::memory_order_release);
     }
 
-    //! Returns true if the object is marked as shared by every Program of the process; see shared_object
-    /** Also true for an object that a process-wide registration accepted (see isRegistered()): the fast paths that
-        test it, such as the scalar member store of compiled code, leave such an object to the checked lvalue path.
-    */
+    //! Returns true if the object is marked as shared by every Program of the process; see ShareShared
     DLLLOCAL bool isShared() const {
-        return shared_object.load(std::memory_order_relaxed);
+        return share_state.load(std::memory_order_relaxed) & ShareShared;
     }
 
-    //! Marks the object as registered process-wide, and so as shared; see registered_object
-    /** The shared mark is set first, so that a thread that sees the registered mark also sees the shared mark that the
-        member-write paths test first
-    */
+    //! Returns true if the object is shared or registered: the fast paths that test it, such as the scalar member
+    //! store of compiled code, leave such an object to the checked paths (qore#7882)
+    DLLLOCAL bool isSharedOrRegistered() const {
+        return share_state.load(std::memory_order_relaxed);
+    }
+
+    //! Marks the object as registered process-wide; see ShareRegistered
     DLLLOCAL void setRegistered() {
-        shared_object.store(true, std::memory_order_release);
-        registered_object.store(true, std::memory_order_release);
+        share_state.fetch_or(ShareRegistered, std::memory_order_release);
     }
 
-    //! Returns true if a process-wide registration accepted the object; see registered_object
+    //! Returns true if a process-wide registration accepted the object; see ShareRegistered
     DLLLOCAL bool isRegistered() const {
-        return registered_object.load(std::memory_order_acquire);
+        return share_state.load(std::memory_order_acquire) & ShareRegistered;
     }
 
     //! Returns 0 if the calling code may make a change of the kind \a kind to the object, which is registered, or
     //! raises SANDBOX-REGISTRATION-ERROR and returns -1 (qore#7882)
-    /** See qore_check_registered_object_change(); also marks what host code attaches (see qore_sandbox_mark_registered())
+    /** See qore_check_registered_object_change(); what host code attaches is marked by the member write that stores it
 
         @param kind the kind of the change: data (the values must be plain data or registered objects) or attach (the
         values must be registered objects)
@@ -494,6 +508,10 @@ public:
     */
     DLLLOCAL int registeredCallerDecision() const;
 
+    //! Raises the SANDBOX-REGISTRATION-ERROR of a change by code that no sandbox governs that is refused because the
+    //! objects that it adds cannot all be read now to be marked as registered (fails closed)
+    DLLLOCAL void raiseRegisteredMarkError(const char* what, ExceptionSink* xsink) const;
+
     //! Raises the SANDBOX-REGISTRATION-ERROR of a refused change of the object, which is registered
     DLLLOCAL void raiseRegisteredChangeError(const char* what, const char* reason, ExceptionSink* xsink) const;
 
@@ -504,7 +522,7 @@ public:
     */
     DLLLOCAL int checkSharedLValueChange(const char* mem, LValueHelper& lvh, ExceptionSink* xsink,
             bool for_remove = false) const {
-        if (!shared_object.load(std::memory_order_relaxed)) [[likely]] {
+        if (!share_state.load(std::memory_order_relaxed)) [[likely]] {
             return 0;
         }
         return checkSharedLValueChangeIntern(mem, lvh, xsink, for_remove);
@@ -512,7 +530,8 @@ public:
 
     //! Returns 0 if the calling code can merge \a h into the members of the object, which is shared, or raises an
     //! exception and returns -1 (qore#6843, qore#7882)
-    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink) const;
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, QoreRegisteredObjectList& graph,
+            ExceptionSink* xsink) const;
 
     //! checkSharedLValueChange() for an object marked as shared; a removal (\a for_remove) from a registered object
     //! is refused to code that a sandbox governs
@@ -548,7 +567,7 @@ public:
         @param del true if the object is deleted
     */
     DLLLOCAL int checkSharedChange(const char* mem, ExceptionSink* xsink, bool del = false) const {
-        if (!shared_object.load(std::memory_order_relaxed)) [[likely]] {
+        if (!share_state.load(std::memory_order_relaxed)) [[likely]] {
             return 0;
         }
         return checkSharedChangeIntern(mem, xsink, del);
@@ -682,14 +701,22 @@ public:
 
     template <bool Lexical>
     DLLLOCAL void mergeImpl(qore_object_private& o, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
-            LexicalSemanticPolicy policy);
+            LexicalSemanticPolicy policy, bool shared_checked);
 
     DLLLOCAL void merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
             LexicalSemanticPolicy policy);
 
     template <bool Lexical>
     DLLLOCAL void mergeImpl(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
-            LexicalSemanticPolicy policy);
+            LexicalSemanticPolicy policy, bool shared_checked);
+
+    //! Returns 0 if a change that was decided for an object that was not shared then can be made now that the
+    //! object's lock is held, or raises an exception and returns -1 (qore#7882)
+    /** The object can have been shared or registered after the check made before its lock was taken: the change of
+        code that a sandbox governs is then refused (fails closed); the registration's second walk, which takes the
+        lock, sees the change of other code
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedSinceUnlocked(const char* what, ExceptionSink* xsink) const;
 
     DLLLOCAL int mergeAccessorMembers(const QoreHashNode* ext, const qore_class_private* class_ctx,
         AutoVLock& vl, ExceptionSink* xsink,
@@ -1293,11 +1320,15 @@ public:
         @param private_data if not nullptr, also gives references to the private data of the object's builtin
         classes, with their class IDs (the caller releases them)
 
-        @return 0 for OK, -1 if the members cannot be read now: the current thread holds the object's write lock, or
-        an allocation failed (the values given so far are in \a values)
+        @param try_lock true to take the object's read lock only if it is free now (for a walk made while the
+        calling thread holds the lock of another object, so that the order of the locks cannot deadlock; qore#7882)
+
+        @return 0 for OK, -1 if the members cannot be read now: the current thread holds the object's write lock, the
+        lock is not free (\a try_lock), or an allocation failed (the values given so far are in \a values)
     */
     DLLLOCAL int getMemberValuesForCheck(std::vector<QoreValue>& values,
-            std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>* private_data = nullptr) const;
+            std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>* private_data = nullptr,
+            bool try_lock = false) const;
 
     DLLLOCAL QoreSandboxContext* getSandboxOwner() const {
         return sandbox_owner.load(std::memory_order_acquire);

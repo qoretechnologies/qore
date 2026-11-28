@@ -1724,11 +1724,10 @@ LValueHelper::~LValueHelper() {
         val = nullptr;
     }
 
-    // the write of a member of a registered object is committed or refused with the object's lock still held; the
-    // objects that host code added to it are marked once the locks are released (qore#7882)
-    std::vector<QoreObject*> registered_mark;
+    // the write of a member of a registered object is committed or refused with the object's lock still held, and
+    // the objects that host code added to it are marked before the lock is released (qore#7882)
     if (registered_write) [[unlikely]] {
-        finishRegisteredWrite(registered_mark);
+        finishRegisteredWrite();
     }
 
     bool obj_chg = before;
@@ -1839,26 +1838,30 @@ LValueHelper::~LValueHelper() {
     // write replaced, which run code of other Programs and of modules (a jni or python callback taking its lock)
     ref_pgms.release(vl.xsink);
 
-    // the objects that host code added to a registered object (qore#7882), and the copy of a member value whose write
-    // was refused or dropped, which are released or marked with no lvalue lock held
+    if (member_lvalue && member_lvalue->write_back && member_lvalue_modified && !*vl.xsink) {
+        // the value that the setter of a member of a registered object gets is checked first (qore#7882)
+        if (!registered_write || !checkRegisteredGateWrite()) [[likely]] {
+            const qore_class_private* cls = qore_class_private::get(*member_lvalue->object->getClass());
+            if (member_lvalue->accessor_info) {
+                cls->evalMemberAccessorSet(*member_lvalue->object, member_lvalue->member.c_str(),
+                    *member_lvalue->accessor_info, *member_lvalue->value, vl.xsink);
+            } else {
+                cls->evalMemberWriteGate(*member_lvalue->object, member_lvalue->member.c_str(), *member_lvalue->value,
+                    QoreMemberWriteOp::Assign, vl.xsink).discard(vl.xsink);
+            }
+            // what host code added is marked once the setter has stored it
+            if (registered_write && !*vl.xsink) {
+                registered_write->graph.mark();
+            }
+        }
+    }
+
+    // the copy of a member value of a registered object whose write was refused or dropped, and the objects that host
+    // code added to it, are released with no lvalue lock held (qore#7882)
     if (registered_write) [[unlikely]] {
         registered_write->temp.discard(vl.xsink);
         registered_write->temp = QoreValue();
-    }
-    if (!registered_mark.empty()) [[unlikely]] {
-        qore_sandbox_mark_registered_objects(registered_mark, vl.xsink);
-    }
-
-    if (member_lvalue && member_lvalue->write_back && member_lvalue_modified && !*vl.xsink
-            && !checkRegisteredGateWrite()) {
-        const qore_class_private* cls = qore_class_private::get(*member_lvalue->object->getClass());
-        if (member_lvalue->accessor_info) {
-            cls->evalMemberAccessorSet(*member_lvalue->object, member_lvalue->member.c_str(),
-                *member_lvalue->accessor_info, *member_lvalue->value, vl.xsink);
-        } else {
-            cls->evalMemberWriteGate(*member_lvalue->object, member_lvalue->member.c_str(), *member_lvalue->value,
-                QoreMemberWriteOp::Assign, vl.xsink).discard(vl.xsink);
-        }
+        registered_write->graph.release(vl.xsink);
     }
 
     // Whether the write removed no value that a recursive set can count: then its scan can be handed to a member
@@ -3187,12 +3190,19 @@ int LValueHelper::setMemberWriteGateLValue(QoreObject* object, const char* membe
         return -1;
     }
     const qore_class_private* cls = qore_class_private::get(*object->getClass());
-    if (!assignment_only) {
+    // the write of trusted (governed) code to a member of a registered object needs the member's value before the
+    // write, which the check compares the new value to (qore#7882)
+    bool registered_old = registered_write && registered_write->governed && !registered_write->slot
+        && registered_write->obj == qore_object_private::get(*object);
+    if (!assignment_only || registered_old) {
         entry->value = accessor_info
             ? cls->evalMemberAccessorGet(object, member, *accessor_info, vl.xsink)
             : cls->evalMemberGate(object, member, vl.xsink);
         if (*vl.xsink) {
             return -1;
+        }
+        if (registered_old) {
+            registered_write->temp = entry->value->refSelf();
         }
     }
     // a declared member keeps its type: a value that it does not accept is rejected before the setter is called
@@ -3523,12 +3533,10 @@ void LValueHelper::bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti) 
     assert(registered_write);
     assert(!registered_write->slot);
     registered_write->slot = &slot;
-    if (!registered_write->governed) {
-        setValue(slot, ti);
-        return;
-    }
-    // trusted (governed) code changes a copy; the reference that the copy holds makes every container of the value
-    // that the change reaches be copied before it is changed, so the member's value is not changed until the commit
+    // the lvalue changes a copy; the reference that the copy holds makes every container of the value that the change
+    // reaches be copied before it is changed, so the member's value is not changed until the copy is committed, with
+    // the object's lock held, once the change has been checked (governed code) or its objects collected to be marked
+    // (code that no sandbox governs)
     registered_write->temp = slot.refSelf();
     setValue(registered_write->temp, ti);
 }
@@ -3546,24 +3554,36 @@ void LValueHelper::dropRegisteredWriteIntern() {
     registered_write.reset();
 }
 
-void LValueHelper::finishRegisteredWrite(std::vector<QoreObject*>& mark) {
+int LValueHelper::leaveRegisteredWriteForReference() {
+    assert(registered_write);
+    // a reference that a member of a registered object holds leads out of the object: what is written through it is
+    // not the member, and the object's lock is released to follow it (qore#7882)
+    if (registered_write->governed) {
+        std::string what = "write through a reference in member '" + registered_write->member + "' of";
+        registered_write->obj->raiseRegisteredChangeError(what.c_str(), "a reference", vl.xsink);
+        return -1;
+    }
+    dropRegisteredWriteIntern();
+    return 0;
+}
+
+void LValueHelper::finishRegisteredWrite() {
     RegisteredMemberWrite& rw = *registered_write;
     // not bound to the member: nothing was written to it (a write through the member's write gate or accessors is
     // checked when it is written back, see checkRegisteredGateWrite())
     if (!rw.slot) {
         return;
     }
-    if (!rw.governed) {
-        // code that no sandbox governs: the objects that the new value holds are marked as registered (they are
-        // referenced here and marked with no lock held)
-        qore_sandbox_collect_unregistered_objects(*rw.slot, mark);
-        return;
-    }
-    // trusted (governed) code: the new value is committed only if it is plain data, or holds objects that are
-    // registered too; a change that the operation itself refused (an exception) keeps what it changed before, as an
-    // lvalue does, if that passes the check
+    // trusted (governed) code: the new value is committed only if it is plain data or registered objects and drops
+    // no object or code that the member held; a change that the operation itself refused (an exception) keeps what it
+    // changed before, as an lvalue does, if that passes the check.  Code that no sandbox governs: the new value's
+    // objects are collected, with no lock taken that is not free now, as the lock of the object is held, and marked
+    // before it is released; the write is refused if they cannot all be collected now (fails closed)
     std::string desc;
-    if (qore_registered_value_passes(rw.temp, false, &desc)) {
+    bool ok = rw.governed
+        ? qore_registered_change_passes(*rw.slot, rw.temp, &desc)
+        : !qore_sandbox_collect_registered_graph(rw.temp, rw.graph.objects, true);
+    if (ok) {
         QoreValue old = *rw.slot;
         *rw.slot = rw.temp;
         rw.temp = QoreValue();
@@ -3571,6 +3591,7 @@ void LValueHelper::finishRegisteredWrite(std::vector<QoreObject*>& mark) {
         if (qv == &rw.temp) {
             qv = rw.slot;
         }
+        rw.graph.mark();
         // the value replaced is released after the scan, as any value that a write replaced
         if (old.hasNode()) {
             if (AbstractQoreNode* n = old.takeNode()) {
@@ -3582,7 +3603,11 @@ void LValueHelper::finishRegisteredWrite(std::vector<QoreObject*>& mark) {
     // refused: the member keeps its value, and the copy, with what the operation changed in it, is released after
     // the lvalue's locks; the object counts and the scan of the object are those of the unchanged member
     std::string what = "change member '" + rw.member + "' of";
-    rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);
+    if (rw.governed) {
+        rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);
+    } else {
+        rw.obj->raiseRegisteredMarkError(what.c_str(), vl.xsink);
+    }
     qv = nullptr;
     val = nullptr;
     ocvec.clear();
@@ -3597,25 +3622,24 @@ void LValueHelper::finishRegisteredWrite(std::vector<QoreObject*>& mark) {
 }
 
 bool LValueHelper::checkRegisteredGateWrite() {
-    if (!registered_write || registered_write->slot) [[likely]] {
-        return false;
-    }
     RegisteredMemberWrite& rw = *registered_write;
-    if (rw.obj != qore_object_private::get(**member_lvalue->object)) {
-        return false;
-    }
-    // the value that the member's setter would get
-    if (!rw.governed) {
-        std::vector<QoreObject*> mark;
-        qore_sandbox_collect_unregistered_objects(*member_lvalue->value, mark);
-        qore_sandbox_mark_registered_objects(mark, vl.xsink);
-        return false;
-    }
-    std::string desc;
-    if (qore_registered_value_passes(*member_lvalue->value, false, &desc)) {
+    if (rw.slot || rw.obj != qore_object_private::get(**member_lvalue->object)) {
         return false;
     }
     std::string what = "change member '" + rw.member + "' of";
+    // the value that the member's setter would get; no lvalue lock is held here
+    if (!rw.governed) {
+        if (qore_sandbox_collect_registered_graph(*member_lvalue->value, rw.graph.objects, false)) {
+            rw.obj->raiseRegisteredMarkError(what.c_str(), vl.xsink);
+            return true;
+        }
+        return false;
+    }
+    std::string desc;
+    // rw.temp holds the value that the getter gave when the lvalue was bound (see setMemberWriteGateLValue())
+    if (qore_registered_change_passes(rw.temp, *member_lvalue->value, &desc)) {
+        return false;
+    }
     rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);
     return true;
 }
@@ -3638,6 +3662,10 @@ const lvalue_ref* LValueHelper::startReferenceLValue(const ReferenceNode* ref) {
     // a recursion that passes on a reference makes the chain as long as the recursion is deep, and resolving it at
     // the deepest call overflowed the stack instead of raising STACK-LIMIT-EXCEEDED where the frames are large
     if (check_stack(vl.xsink)) {
+        return nullptr;
+    }
+    // a reference that a member of a registered object holds (qore#7882)
+    if (registered_write && registered_write->slot && leaveRegisteredWriteForReference()) [[unlikely]] {
         return nullptr;
     }
     const lvalue_ref* r = lvalue_ref::get(ref);

@@ -72,6 +72,24 @@ DLLLOCAL inline int check_system_object_change(const QoreObject* self, const cha
     return qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "change the state of", xsink);
 }
 
+//! Refuses a call that changes the state of a process-wide standard I/O object for code that a sandbox governs, and
+//! the call of trusted (governed) code that opens a file that a process-wide registration accepted (qore#7882)
+/** Opening a registered file changes what it writes to for every user of the registry: an attach-class change,
+    which code that a sandbox governs cannot make (see qore_check_registered_object_change())
+*/
+DLLLOCAL inline int check_system_object_attach(const QoreObject* self, const char* m, ExceptionSink* xsink) {
+    if (self->isSystemObject()) {
+        return qore_check_system_object_change(m, xsink);
+    }
+    return qore_check_registered_object_change(self, QRCK_ATTACH, nullptr, 0, "open", xsink);
+}
+
+//! Refuses a call that changes the state of a process-wide standard I/O object for code that a sandbox governs; for
+//! a change that the filesystem sandbox decides for every file (an owner, a lock), not the rule of registered objects
+DLLLOCAL inline int check_system_object_only(const QoreObject* self, const char* m, ExceptionSink* xsink) {
+    return self->isSystemObject() ? qore_check_system_object_change(m, xsink) : 0;
+}
+
 //! Refuses a call that attaches \a v (a queue, a target file) to a file that a process-wide registration accepted
 //! for code that a sandbox governs, unless \a v is registered too (qore#7882)
 DLLLOCAL inline int check_registered_file_attach(const QoreObject* self, const QoreObject* v, const char* what,

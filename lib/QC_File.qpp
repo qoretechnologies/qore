@@ -349,7 +349,7 @@ int File::open(string path, softint flags = O_RDONLY, softint mode = 0666, *stri
    if (check_terminal_io(self, "File::open", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::open", xsink))
+   if (check_system_object_attach(self, "File::open", xsink))
       return QoreValue();
 
    // a path with a NUL character names no file; the open fails with EINVAL before the sandbox check
@@ -399,7 +399,7 @@ nothing File::open2(string path, softint flags = O_RDONLY, softint mode = 0666, 
    if (check_terminal_io(self, "File::open2", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::open2", xsink))
+   if (check_system_object_attach(self, "File::open2", xsink))
       return QoreValue();
 
    if (q_check_path(*path, "FILE-OPEN2-ERROR", xsink)) {
@@ -911,7 +911,7 @@ int File::lock(softint[doc] lock_type = F_RDLCK, softint[doc] start = 0, softint
    if (check_terminal_io(self, "lock", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "lock", xsink))
+   if (check_system_object_only(self, "lock", xsink))
       return QoreValue();
 
    struct flock fl;
@@ -959,7 +959,7 @@ nothing File::lockBlocking(softint[doc] lock_type = F_RDLCK, softint[doc] start 
    if (check_terminal_io(self, "File::lockBlocking", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::lockBlocking", xsink))
+   if (check_system_object_only(self, "File::lockBlocking", xsink))
       return QoreValue();
 
    struct flock fl;
@@ -1040,7 +1040,7 @@ nothing File::chown(softint owner, softint group = -1) [flags=NAMED_ARGS] {
    if (check_terminal_io(self, "File::chown", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::chown", xsink))
+   if (check_system_object_only(self, "File::chown", xsink))
       return QoreValue();
 
    f->chown((uid_t)owner, (gid_t)group, xsink);

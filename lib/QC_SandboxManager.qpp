@@ -3115,11 +3115,12 @@ static bool SandboxManager::isSharedObject(object obj) [flags=RET_VALUE_ONLY] {
 }
 
 //! Returns @ref True if a process-wide registration accepted the object (qore#7882)
-/** A value-aware registration check (checkProcessWideRegistrationOf()) marks every object of the graph that it walked
-    once it has passed, for a registration of code that a trusted (governed) sandbox governs, and code that no sandbox
-    governs marks an object that it adds to a registered object.  The mark is never cleared and implies the
-    shared-object mark (isSharedObject()).  Code that a sandbox governs then changes a registered object only with
-    plain data or with objects that are registered too (see @ref sandbox_registered_objects).
+/** A registration check (checkProcessWideRegistrationOf()) marks every object of the graph of the value registered:
+    for code that a trusted (governed) sandbox governs once the value check has passed, for code that no sandbox
+    governs with no check; and code that no sandbox governs marks an object that it adds to a registered object.  The
+    mark is never cleared; it is not the shared-object mark (isSharedObject()).  Code that a sandbox governs then
+    changes a registered object only with plain data or with objects that are registered too (see
+    @ref sandbox_registered_objects).
 
     @param obj the object to check
 
@@ -3324,7 +3325,11 @@ static nothing SandboxManager::releaseProgramCacheValues(object owner) {
 
     @return the value that \a update returns
 
-    @throw SHARED-OBJECT-ERROR \a obj is not shared; the calling code is sandboxed; \a update is not a closure that a
+    @note An object that a process-wide registration accepted (isRegisteredObject()) can be updated in a scope too, by
+    the code of its own class: a registered object is changed in it only if no code that a sandbox governs was entered
+    since the scope opened (see @ref sandbox_registered_objects)
+
+    @throw SHARED-OBJECT-ERROR \a obj is neither shared nor registered; the calling code is sandboxed; \a update is not a closure that a
     method of a class of \a obj created in the code of the calling %Program, or it has already run in an update
     scope
 

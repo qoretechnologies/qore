@@ -865,6 +865,25 @@ private:
     std::vector<Step> steps;
 };
 
+//! Referenced objects to mark as registered, released when it is destroyed (qore#7882)
+struct QoreRegisteredObjectList {
+    std::vector<QoreObject*> objects;
+
+    DLLLOCAL QoreRegisteredObjectList() = default;
+    DLLLOCAL QoreRegisteredObjectList(const QoreRegisteredObjectList&) = delete;
+    DLLLOCAL QoreRegisteredObjectList& operator=(const QoreRegisteredObjectList&) = delete;
+
+    DLLLOCAL ~QoreRegisteredObjectList() {
+        release(nullptr);
+    }
+
+    //! Marks the objects as registered; takes no lock
+    DLLLOCAL void mark() const;
+
+    //! Releases the objects; the exceptions of their destructors go to \a xsink, or are discarded if it is nullptr
+    DLLLOCAL void release(ExceptionSink* xsink);
+};
+
 class LValueHelper final {
     friend struct qore_type_safe_ref_helper_priv_t;
     friend class LValueRemoveHelper;
@@ -1201,15 +1220,17 @@ public:
     //! The write of a member of an object that a process-wide registration accepted (qore#7882)
     /** Set up by qore_object_private::checkSharedLValueChange() for the object whose member the lvalue writes, and
         bound to the member by qore_object_private::bindMemberLValue():
-        - for trusted (governed) code, the lvalue works on \a temp, a copy of the member's value (a container of it is
-          copied when it is changed, as \a temp holds a reference to it), which ~LValueHelper() commits to \a slot,
-          with the object's lock still held, only if the value check of the new value passes; otherwise the member
-          keeps its value and SANDBOX-REGISTRATION-ERROR is raised
-        - for code that no sandbox governs, the lvalue writes the member, and the objects that its new value holds are
-          marked as registered when the lvalue ends (see qore_sandbox_mark_registered())
+        the lvalue works on \a temp, a copy of the member's value (a container of it is copied when it is changed, as
+        \a temp holds a reference to it), which ~LValueHelper() commits to \a slot, with the object's lock still held:
+        - for trusted (governed) code, only if the new value is plain data or registered objects and drops no object
+          or code that the member held (qore_registered_change_passes())
+        - for code that no sandbox governs, once the objects of the new value that are not registered yet have been
+          collected with no lock taken that is not free now; they are marked before the lock is released
 
-        A path that goes on to another object leaves the member unchanged (the object is changed, not the reference to
-        it): the write is then dropped, and the other object's own rule applies.
+        Otherwise the member keeps its value and SANDBOX-REGISTRATION-ERROR is raised (fails closed).  A path that goes
+        on to another object leaves the member unchanged (the object is changed, not the reference to it): the write
+        is then dropped, and the other object's own rule applies; a path that follows a reference that the member holds
+        is refused to trusted (governed) code, and leaves the write for code that no sandbox governs.
     */
     struct RegisteredMemberWrite {
         //! the registered object
@@ -1218,8 +1239,11 @@ public:
         std::string member;
         //! the member's value in the object, or nullptr while the lvalue is not bound to it yet
         QoreValue* slot = nullptr;
-        //! the copy that trusted (governed) code changes
+        //! the copy that the lvalue changes, committed to the member if the change passes; for a member held in
+        //! external storage, the value before the write (trusted, governed, code)
         QoreValue temp;
+        //! the objects that code that no sandbox governs adds to the object, marked as registered with the write
+        QoreRegisteredObjectList graph;
         //! true for trusted (governed) code, false for code that no sandbox governs
         bool governed;
 
@@ -1248,7 +1272,10 @@ private:
 
     //! Commits or refuses the write of a member of a registered object, with the lvalue's locks still held; the
     //! objects to mark as registered once the locks are released are added to \a mark (qore#7882)
-    DLLLOCAL QORE_INTERN_NOINLINE void finishRegisteredWrite(std::vector<QoreObject*>& mark);
+    DLLLOCAL QORE_INTERN_NOINLINE void finishRegisteredWrite();
+    //! Leaves the write of a member of a registered object for a reference that the member holds: refused (an
+    //! exception, -1) for trusted (governed) code, dropped for code that no sandbox governs (qore#7882)
+    DLLLOCAL QORE_INTERN_NOINLINE int leaveRegisteredWriteForReference();
     //! Checks the value that the write gate or the accessors of a member of a registered object get; returns true if
     //! it is refused (an exception is raised) (qore#7882)
     DLLLOCAL QORE_INTERN_NOINLINE bool checkRegisteredGateWrite();

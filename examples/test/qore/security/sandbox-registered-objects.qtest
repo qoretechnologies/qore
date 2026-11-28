@@ -555,7 +555,8 @@ string sub register_unwalked(string key, string func) {
     private registerIn(Program p, string k, string func) {
         assertEq("\"registered\"", p.callFunction("register", k, func), k);
         assertTrue(SandboxManager::isRegisteredObject(get_app_registry(k)), k + ": marked");
-        assertTrue(SandboxManager::isSharedObject(get_app_registry(k)), k + ": marked as shared too");
+        # the registered mark is not the shared mark of an object that trusted code shares
+        assertFalse(SandboxManager::isSharedObject(get_app_registry(k)), k + ": not marked as shared");
     }
 
     memberTest() {

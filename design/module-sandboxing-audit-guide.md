@@ -498,11 +498,15 @@ that a caller's loader gives `ConnectionSchemeCache::getSchemeImpl()`.
 #### Objects that a registration accepted
 
 A value-aware registration check (`qore_check_process_wide_registration_of()`, and so
-`SandboxManager::checkProcessWideRegistrationOf()` and the `DataProvider` catalog's `checkRegistrationOf()`) that passes
-for code that a trusted (governed) sandbox governs marks every object that its walk visited as **registered**
-(`qore_object_private::registered_object`, next to `shared_object`; set with release ordering before the registry
-publishes the value, never cleared, and it sets the shared mark too, so the fast paths that test `isShared()`, such
-as the scalar member store of compiled code, leave such an object to the checked paths).  The mark is collected by the
+`SandboxManager::checkProcessWideRegistrationOf()` and the `DataProvider` catalog's `checkRegistrationOf()`) marks
+every object that its walk visited as **registered**, for code that a trusted (governed) sandbox governs once its
+check has passed, and for code that no sandbox governs with no check
+(`qore_object_private::ShareRegistered`, a bit of `share_state` next to the shared mark `ShareShared`; set with
+release ordering before the registry publishes the value, never cleared; the member-write paths, also the scalar
+member store of compiled code, test the whole byte once, so a shared or registered object goes to the checked paths).
+It is not the shared mark: library code takes the shared mark as the state of an object that trusted code froze for
+every Program (`AbstractDataField::freeze()` returns at once for a shared field), and a graph that the host registers
+can hold an object that governed code created.  The mark is collected by the
 same walker as the check (`QoreDetachedValueCheck` in its collecting mode), so the check and the mark cannot diverge;
 the contents of a `Queue` are channel data, not part of the graph: they are checked, never marked.  A mark set by a
 check whose registration then fails for another reason stays set (fails closed).
@@ -512,7 +516,7 @@ restricted one of shared objects (qore#7879):
 
 - code that no sandbox governs: unchanged; what it adds to a registered object (a member value, an appender, filter,
   layout, parent or queue) is marked, with the graph that the walk reaches from it
-  (`qore_sandbox_mark_registered_objects()`)
+  (`qore_sandbox_collect_registered_graph()`), once the change has stored it
 - code that a trusted (governed) sandbox without an isolation domain governs: a **data** change passes only plain data
   (scalars, lists and hashes of them) and objects that are registered too, or constants of the whole process; an
   **attach** change (adding or replacing an object, code or a callback that the object uses) passes only an object
@@ -554,8 +558,48 @@ The builtin classes whose objects can be registered and their mutators:
 | `LoggerAppenderQueue` | the event data of `push()` | the appender of `push()` |
 | `LoggerPattern`, `LoggerLayoutPattern` | `setPattern()` | - |
 | `Queue` | `push()`, `insert()`, `clear()`, `setError()`, `clearError()` | - |
-| `File`, `ReadOnlyFile` | the methods that call `check_system_object_change()` (`open()`, `close()`, `setEncoding()`, `setPos()`, `lock()`, `chown()`, ...), the argument of `setEventQueue()` | `setEventQueue()`, `redirect()` |
+| `File`, `ReadOnlyFile` | `close()`, `setEncoding()`, `setEncodingErrors()`, `setPos()`, `setCharset()`, `setTerminalAttributes()` (`check_system_object_change()`), the argument of `setEventQueue()` | `open()`, `open2()` (`check_system_object_attach()`), `setEventQueue()`, `redirect()` |
 | `LazySharedValue`, `LazySharedMap` | - | - (no mutators; a value built later is marked when `get()` hands it out) |
+
+Use is not a change: the methods that write to or read from a registered object, or consume what it holds, check
+nothing, as for any object: `File::write*()`, `printf()`, `vprintf()`, `sync()` and the read methods,
+`StringOutputStream`/`BinaryOutputStream` `write()`/`close()`, `Digest` `update()`/`reset()`, `Queue` `get()`/`pop()`,
+logging through a `Logger`.  `File::chown()`, `lock()` and `lockBlocking()` are left to the filesystem sandbox,
+which decides them for every file (`check_system_object_only()`).
+
+The order of a change: the check first (`qore_check_registered_object_change()`), then the member write that holds
+the reference to what is attached, then the C++ state that uses it, so that a refused write leaves nothing behind;
+what host code attaches is marked by that member write, once it has succeeded, so a change that fails
+(`Appender already exists`, `Appender is opened`) marks nothing, and the appender of a `LoggerAppenderQueue` event,
+which is not graph state, is never marked.  A method that keeps an attached object only in its private data
+(`ReadOnlyFile::setEventQueue()`) marks it with `qore_registered_object_hand_out()` after the change.
+
+Further rules of the generic path:
+
+- a change that drops an object or code that the member held (overwriting it with plain data or NOTHING, `-=`,
+  `extract`, `splice`, a container element) is an attach-class change: refused to governed code unless the new value
+  is itself a registered object; plain data to plain data is a data change
+- a registered object is accepted as a value only if it also passes the registration check's tests of the object
+  itself (no sandbox provenance, no code of a sandboxed Program): the graph of a host registration can hold an object
+  that governed code created
+- every registration marks its graph, also a registration of code that no sandbox governs (with no check); for
+  governed code the walked objects are marked first and the value is checked again, so that a change made between
+  the walk and the mark is seen (a registration refused then leaves its objects marked); a registration, and a change
+  of host code, whose graph cannot be read in full now (a lock that the thread holds or that is not free, a value
+  nested too deeply, an allocation failure) is refused (fails closed); an object whose builtin private data has no
+  rule is marked, and what the private data holds is not reached
+- the shared and registered state is decided again once the object's lock is held, as the registration's second
+  walk takes it too; host code's additions are collected under the lock with no lock taken that is not free now, and
+  marked before it is released
+- an update scope exempts a change only if no code that any sandbox governs, also trusted (governed) code, was
+  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`); a registered object can open
+  one as a shared object can.  Library code that fills a cache of its own object, or freezes it, for its caller (who
+  can be restricted) does so in an update scope when the object is shared or registered, as every host registration
+  marks its graph: `AbstractDataProviderType::freeze()`, `AbstractDataField::freeze()`, the caches of
+  `DataProviderSandboxCheck`, `HashDataType`, `OpenApi3`, `Swagger` and `RestSchemaValidator`; a cache write outside a
+  scope is refused to restricted code once a registration has marked the object
+- a path that follows a reference that a member of a registered object holds is refused to governed code, and leaves
+  the registered write for host code
 
 The global `AsyncIoController` setters (`setLogger()`, `setTimerCallback()`) are registrations themselves, which mark
 what they register.  A builtin class whose private data holds objects or code and has no visitor (`ThreadPool`,

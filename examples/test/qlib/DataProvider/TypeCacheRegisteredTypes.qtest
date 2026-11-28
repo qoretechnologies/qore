@@ -90,8 +90,9 @@ string sub add_field() {
         DataProvider::registerType(path, t);
         assertEq(t, DataProvider::getTypeEx(path));
         assertTrue(SandboxManager::isSharedObject(t), "shared");
-        # the host's own registration is not one of governed code: it is not marked as registered
-        assertFalse(SandboxManager::isRegisteredObject(t), "registered");
+        # a registration of the host marks the type too: code that a sandbox governs that gets it from the cache
+        # changes it only with plain data
+        assertTrue(SandboxManager::isRegisteredObject(t), "registered");
         # restricted code cannot add a field to it
         Program rp = tenant(False);
         assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {

@@ -730,11 +730,9 @@ string sub member_cycle() {
         l[1].setPrivate(l[0]);
         l[1].v = (1, 'two', {'three': 3});
         set_app_registry('q7745-cycle', l[0]);
-        # the cycle is broken so that the objects are released: the objects are registered, so their members are
-        # changed with plain data only, and not removed (qore#7882)
+        # the objects are registered, so the tenant cannot break the cycle (qore#7882): it is released with the
+        # registry entry by the collector of recursive references
         set_app_registry('q7745-cycle');
-        l[1].v = NOTHING;
-        l[1].setPrivate();
         return 'registered';
     });
 }

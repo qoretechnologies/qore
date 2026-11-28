@@ -226,10 +226,11 @@ enum QoreRegisteredChangeKind : int {
 };
 
 //! Returns true if a process-wide registration accepted the object (qore#7882)
-/** The value-aware registration checks (qore_check_process_wide_registration_of()) mark every object of the graph
-    that they walked once they have passed, for a registration of code that a trusted (governed) sandbox governs; the
-    mark is never cleared, and it implies the shared-object mark (qore_object_is_shared()).  An object that code that
-    no sandbox governs adds to a registered object is marked too.
+/** The registration checks (qore_check_process_wide_registration_of()) mark every object of the graph of the values
+    registered: for code that a trusted (governed) sandbox governs once the value check has passed, for code that no
+    sandbox governs with no check.  The mark is never cleared; it is not the shared-object mark
+    (qore_object_is_shared()), which trusted code sets for an object of its own.  An object that code that no sandbox
+    governs adds to a registered object is marked too.
 
     @param obj the object, or nullptr (false)
 
@@ -242,12 +243,16 @@ DLLEXPORT bool qore_object_is_registered(const QoreObject* obj);
 /** For the methods of a builtin class whose objects can be registered that change the object's data or what it uses
     (its children, code or callbacks): called first, before the method changes anything.  For an object that is not
     registered it returns 0 at the cost of one atomic load.  For a registered object:
-    - code that no sandbox governs: allowed; for \c QRCK_ATTACH, the objects attached are marked as registered as well
-      (with the graphs that the registration check walks from them)
+    - code that no sandbox governs: allowed; what it attaches is marked as registered when the method stores it in a
+      member of the object (QoreObject::setMemberValue() and its relatives), once the change has succeeded; a method
+      that keeps an attached object only in its private data marks it with qore_registered_object_hand_out() after
+      the change
     - code that a trusted (governed) sandbox without an isolation domain governs: for \c QRCK_DATA, the values must be
       plain data (also in lists and hashes) or objects that are registered too; for \c QRCK_ATTACH, each value must
       be an object that is registered too, and a change with no value is refused: such code registers a new value
-      instead, which the registration checks in full
+      instead, which the registration checks in full.  A registered object passes only if it also passes the tests
+      that the registration check makes of an object itself (no sandbox provenance, no code of a sandboxed Program):
+      a graph that the host registered can hold an object that governed code created
     - code that is restricted or acts for restricted code, and code under an isolation domain: refused
 
     It fails closed: a change is refused if the governing sandbox cannot be resolved.  A change that the object's own
@@ -269,8 +274,10 @@ DLLEXPORT int qore_check_registered_object_change(const QoreObject* obj, QoreReg
 
 //! Marks what a getter of a registered object hands out, if the registration walk does not reach it (qore#7882)
 /** For a builtin getter that hands out a child of \a parent that the private-data visitor of the class does not
-    give: if \a parent is registered, the objects of \a child (and the graphs that the registration check walks from
-    them) are marked as registered.  Nothing is done otherwise.
+    give, or a method that keeps an object that host code attached only in its private data: if \a parent is
+    registered, the objects of \a child (and the graphs that the registration check walks from them) are marked as
+    registered; if they cannot all be read now, \c SANDBOX-REGISTRATION-ERROR is raised (fails closed).  Nothing is
+    done otherwise.
 
     @param parent the object whose getter hands out \a child
     @param child the value handed out

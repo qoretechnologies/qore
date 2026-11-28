@@ -9079,9 +9079,58 @@ void qore_thread_pop_foreign_code_entry(const QoreProgram* code_pgm) {
     assert(false);
 }
 
-bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker) {
+bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, bool governed) {
     ThreadData* td = thread_data.get();
     if (!td) {
+        return false;
+    }
+    // any code that a sandbox governs, also trusted (governed) code, counts for the rule of registered objects
+    // (qore#7882); the same walk as below, with the governed classification
+    if (governed) {
+        auto sandboxed = [] (const QoreProgram* pgm) -> bool {
+            return pgm && qore_program_is_sandboxed(pgm);
+        };
+        if (td->sandboxed_caller && td->sandboxed_caller != marker.sandboxed_caller) {
+            return true;
+        }
+        if (sandboxed(td->current_pgm)) {
+            return true;
+        }
+        if (td->scope_class_frames_lost || td->scope_class_frames.size() < marker.class_frames) {
+            return true;
+        }
+        for (size_t i = marker.class_frames, e = td->scope_class_frames.size(); i < e; ++i) {
+            const qore_class_private* cls = td->scope_class_frames[i].cls;
+            if (cls->sandbox_ctx || cls->isSandboxedCode()) {
+                return true;
+            }
+        }
+        if ((td->sandbox_context != marker.sandbox_context && td->sandbox_context)
+                || (td->inherited_sandbox_context != marker.inherited_sandbox_context
+                    && td->inherited_sandbox_context)) {
+            return true;
+        }
+        const std::vector<const QoreProgram*>& entries = td->foreign_code_entries;
+        if (entries.size() < marker.foreign_entries) {
+            return true;
+        }
+        for (size_t i = marker.foreign_entries, e = entries.size(); i < e; ++i) {
+            if (sandboxed(entries[i])) {
+                return true;
+            }
+        }
+        if (td->runtime_po_state.code_pgm != marker.code_pgm && sandboxed(td->runtime_po_state.code_pgm)) {
+            return true;
+        }
+        for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ch != marker.ctx;
+                ch = ch->getOldContext()) {
+            if (!ch) {
+                return true;
+            }
+            if (ch->getOldContext() != marker.ctx && sandboxed(ch->getOldProgram())) {
+                return true;
+            }
+        }
         return false;
     }
     // only restricted code counts (qore#7737): code that a trusted (governed) sandbox governs changes shared objects

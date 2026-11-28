@@ -336,7 +336,7 @@ nothing ReadOnlyFile::open(string path, *string encoding) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
-    if (check_system_object_change(self, "ReadOnlyFile::open", xsink))
+    if (check_system_object_attach(self, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
     if (q_check_path(*path, "READONLYFILE-OPEN-ERROR", xsink)) {
@@ -1112,6 +1112,11 @@ nothing ReadOnlyFile::setEventQueue(Queue[Queue] queue, auto argument, *bool wit
 
     // pass reference from QoreObject::getReferencedPrivateData() to function
     qore_file_ops(f).setEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
+    // the event queue that host code sets on a file that a process-wide registration accepted is part of its graph,
+    // which its private data holds (qore#7882)
+    if (!*xsink) {
+        qore_registered_object_hand_out(self, QoreValue(const_cast<QoreObject*>(obj_queue)), xsink);
+    }
 }
 
 //! Removes any @ref Qore::Thread::Queue "Queue" object from the %ReadOnlyFile object so that @ref file_events "file events" are no longer added to the @ref Qore::Thread::Queue "Queue"
