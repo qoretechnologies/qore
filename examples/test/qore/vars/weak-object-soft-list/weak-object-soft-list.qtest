@@ -250,7 +250,9 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             + out);
         assertEq(0, (select guards, $1 =~ /'new_obj_call'/).size(), "a new object is not checked");
         assertEq(0, (select guards, $1 =~ /'int_call'/).size(), "an int is not checked");
-        assertEq("2 2 1 1 1", trim(backquote(sprintf("%s %s 2>&1", getEnv(), exe))));
+        # a warning of the module loader on stderr is not output
+        assertEq("2 2 1 1 1", trim(ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
+            "QORE_JIT_TIMING=1").out));
     }
 
     #! returns the path of valgrind, if it is in the PATH
@@ -284,7 +286,9 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             string compile_out = backquote(sprintf("%s %s -O%d --strip-source -o %s %s 2>&1", getEnv(), qcc_bin, opt,
                 exe, getWorker()));
             assertTrue(is_file(exe), label + ": " + compile_out);
-            checkWorkerOutput(label, backquote(sprintf("%s %s 2>&1", getEnv(), exe)));
+            # the executable runs in its default environment; a warning of the module loader on stderr is not output
+            checkWorkerOutput(label, ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
+                "QORE_JIT_TIMING=1").out);
         }
     }
 
