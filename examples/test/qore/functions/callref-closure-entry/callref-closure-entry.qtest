@@ -111,7 +111,7 @@ class CallRefClosureEntryTest inherits QUnit::Test {
     }
 
     #! returns the qcc compiler, or skips the test
-    private string qcc() {
+    private string qccBin() {
         if (!qcc_bin) {
             testSkip("qcc not found");
         }
@@ -122,15 +122,22 @@ class CallRefClosureEntryTest inherits QUnit::Test {
     private string compile(string tmp, string script, int opt, *string env, *string opts) {
         string program = tmp + "/" + basename(script) + ".O" + opt;
         string output = backquote(sprintf("cd %s && %s%s -O%d %s-o %s %s 2>&1", shellQuote(dir), env ? env + " " : "",
-            shellQuote(qcc()), opt, opts ? opts + " " : "", shellQuote(program), shellQuote(script)));
+            shellQuote(qccBin()), opt, opts ? opts + " " : "", shellQuote(program), shellQuote(script)));
         assertTrue(is_file(program), "the fixture compiled: " + output);
         return program;
     }
 
     #! runs a compiled program in the fixtures' directory and returns its output
+    /** The program must end normally and write nothing on stderr; the module loader's warnings are not output of the
+        program (qore#7805)
+    */
     private string runProgram(string program, *string args, *string env) {
-        return backquote(sprintf("cd %s && %s%s%s 2>&1", shellQuote(dir), env ? env + " " : "", shellQuote(program),
-            args ? " " + args : ""));
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("cd %s && %s%s%s",
+            shellQuote(dir), env ? env + " " : "", shellQuote(program), args ? " " + args : ""), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", program, r.out));
+        assertEq("", r.stderr, program + ": stderr");
+        return r.stdout;
     }
 
     #! the report with every call taking the generic path
@@ -174,7 +181,7 @@ class CallRefClosureEntryTest inherits QUnit::Test {
         string tmp = make_tmp_dir();
         on_exit remove_tree(tmp);
         string ir = backquote(sprintf("cd %s && QORE_DUMP_LLVM_IR=1 %s -O0 -o %s %s 2>&1", shellQuote(dir),
-            shellQuote(qcc()), shellQuote(tmp + "/program"), shellQuote(fixture)));
+            shellQuote(qccBin()), shellQuote(tmp + "/program"), shellQuote(fixture)));
         # the closures of these functions have entries
         foreach string maker in (("make_plain", "make_captured", "make_fcaptured", "make_bcaptured", "make_multi",
                 "make_zero", "make_wide", "make_tagged", "make_calling", "make_divider", "make_twice",
@@ -194,7 +201,7 @@ class CallRefClosureEntryTest inherits QUnit::Test {
         assertTrue(ir =~ /@llvm.global_ctors = [^\n]*qore_aot_callref_register/, "registration");
 
         ir = backquote(sprintf("cd %s && QORE_DUMP_LLVM_IR=1 QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRY_EMISSION=1 %s -O0 "
-            "-o %s %s 2>&1", shellQuote(dir), shellQuote(qcc()), shellQuote(tmp + "/program"), shellQuote(fixture)));
+            "-o %s %s 2>&1", shellQuote(dir), shellQuote(qccBin()), shellQuote(tmp + "/program"), shellQuote(fixture)));
         assertFalse(regex(ir, "@__aot_closure__[^ ]*_direct_fast_cref\\(ptr"), "no closure entries");
     }
 
@@ -205,8 +212,9 @@ class CallRefClosureEntryTest inherits QUnit::Test {
         assertEq(host_expected, backquote(sprintf("QORE_MODULE_DIR=%s %s --exec-mode=ast %s 2>&1", shellQuote(dir),
             shellQuote(qore_bin), shellQuote(host_fixture))), "source module");
         foreach int opt in ((0, 3)) {
-            string output = backquote(sprintf("cd %s && %s -O%d -m -o %s %s 2>&1", shellQuote(tmp), shellQuote(qcc()),
-                opt, shellQuote(tmp + "/CallRefClosureEntryModule.qmod"), shellQuote(module_source)));
+            string output = backquote(sprintf("cd %s && %s -O%d -m -o %s %s 2>&1", shellQuote(tmp),
+                shellQuote(qccBin()), opt, shellQuote(tmp + "/CallRefClosureEntryModule.qmod"),
+                shellQuote(module_source)));
             assertTrue(is_file(tmp + "/CallRefClosureEntryModule.qmod"), "the module compiled: " + output);
             foreach string mode in (ExecModeHarness::ExecModes) {
                 assertEq(host_expected, backquote(sprintf("QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1",
@@ -234,8 +242,9 @@ class CallRefClosureEntryTest inherits QUnit::Test {
         assertEq(SplitExpected, backquote(sprintf("QORE_MODULE_DIR=%s %s --exec-mode=ast %s 2>&1",
             shellQuote(dir + "/split"), shellQuote(qore_bin), shellQuote(split_fixture))), "source module");
         foreach int opt in ((0, 3)) {
-            string output = backquote(sprintf("cd %s && %s -O%d -m %s -o %s 2>&1", shellQuote(tmp), shellQuote(qcc()),
-                opt, shellQuote(split_module_dir), shellQuote(tmp + "/CallRefClosureEntrySplit.qmod")));
+            string output = backquote(sprintf("cd %s && %s -O%d -m %s -o %s 2>&1", shellQuote(tmp),
+                shellQuote(qccBin()), opt, shellQuote(split_module_dir),
+                shellQuote(tmp + "/CallRefClosureEntrySplit.qmod")));
             assertTrue(is_file(tmp + "/CallRefClosureEntrySplit.qmod"), "the module compiled: " + output);
             assertRegex("split module compilation", output, "compiled in parts -O" + opt);
             string env = "QORE_MODULE_DIR=" + shellQuote(tmp);
