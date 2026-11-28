@@ -6139,6 +6139,46 @@ void thread_set_implicit_args(QoreListNode* argv) {
     thread_data.get()->current_implicit_arg = argv;
 }
 
+//! Returns an empty list for the implicit arguments of the thread: one of its spare lists, or a new one
+static QoreListNode* thread_take_implicit_argv(ThreadData* td) {
+    if (td->spare_implicit_argv_count) {
+        QoreListNode* argv = td->spare_implicit_argv[--td->spare_implicit_argv_count];
+        qore_list_private::prepareReuse(*argv);
+        return argv;
+    }
+    QoreListNode* argv = new QoreListNode(autoTypeInfo);
+    qore_list_private::get(*argv)->implicit_argv = true;
+    return argv;
+}
+
+// documented in qore_thread_intern.h
+const QoreListNode* thread_push_two_implicit_args(QoreValue val0, QoreValue val1, bool canonical,
+        ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    QoreListNode* old_argv = td->current_implicit_arg;
+    // the current arguments are never a list whose free has started (see thread_pop_implicit_args()): native code
+    // saves them with a reference of its own (qore_rt_push_implicit_args2())
+    assert(!old_argv || old_argv->reference_count());
+    QoreListNode* argv = thread_take_implicit_argv(td);
+    qore_list_private* p = qore_list_private::get(*argv);
+    for (QoreValue val : {val0, val1}) {
+        // as ListAppend: the type of the value is folded into the list's type, matching the AST interpreter's
+        // tracking of the type of the values of a list
+        p->setListTypeFromNewElementType(val.getFullTypeInfo());
+        if (canonical) {
+            // the list owns the value whatever the outcome
+            qore_list_private::pushCanonicalRaising(*argv, val, xsink);
+        } else {
+            // the holder keeps the value until the list stores it: memory that cannot be allocated raises the
+            // exception and releases it (qore#7466)
+            ValueHolder holder(val, xsink);
+            p->pushHeld(holder, xsink);
+        }
+    }
+    td->current_implicit_arg = argv;
+    return old_argv;
+}
+
 // documented in qore_thread_intern.h
 const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool canonical, ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
@@ -6152,14 +6192,7 @@ const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool canonica
         td->current_implicit_arg = nullptr;
         return old_argv;
     }
-    QoreListNode* argv;
-    if (td->spare_implicit_argv_count) {
-        argv = td->spare_implicit_argv[--td->spare_implicit_argv_count];
-        qore_list_private::prepareReuse(*argv);
-    } else {
-        argv = new QoreListNode(autoTypeInfo);
-        qore_list_private::get(*argv)->implicit_argv = true;
-    }
+    QoreListNode* argv = thread_take_implicit_argv(td);
     if (canonical) {
         qore_list_private::pushCanonical(*argv, val, xsink);
     } else {

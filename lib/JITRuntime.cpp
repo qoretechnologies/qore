@@ -6850,6 +6850,21 @@ extern "C" DLLEXPORT uint64_t qore_rt_push_implicit_arg(uint64_t value_bits, Exc
     return toBits(old_context);
 }
 
+//! Sets (accumulator, element) as the implicit arguments of a foldl or foldr expression (SetImplicitArgv with two
+//! operands, qore#5809) in a spare list of the thread (see thread_push_two_implicit_args())
+/** @return the old implicit arguments with a reference of their own, which qore_rt_pop_implicit_arg() releases, as for
+    qore_rt_push_implicit_arg()
+*/
+extern "C" DLLEXPORT uint64_t qore_rt_push_implicit_args2(uint64_t value0_bits, uint64_t value1_bits,
+        ExceptionSink* xsink) {
+    // the list takes references of its own, as qore_rt_list_append() took them
+    const QoreListNode* old_argv = thread_push_two_implicit_args(fromBits(value0_bits).refSelf(),
+        fromBits(value1_bits).refSelf(), false, xsink);
+    assert(!old_argv || old_argv->reference_count());
+    QoreValue old_context = old_argv ? const_cast<QoreListNode*>(old_argv)->refSelf() : QoreValue();
+    return toBits(old_context);
+}
+
 extern "C" DLLEXPORT uint64_t qore_rt_set_implicit_argv(uint64_t argv_bits, ExceptionSink* xsink) {
     QoreValue argv_val = fromBits(argv_bits);
     // Get current implicit args (if any), save for restoration; they are never a list whose free has started, which

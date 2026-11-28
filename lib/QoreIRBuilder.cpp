@@ -1145,6 +1145,16 @@ QoreIRInstruction* QoreIRBuilder::createSetImplicitArgv(QoreIRValue argv_list, c
     return inst;
 }
 
+QoreIRInstruction* QoreIRBuilder::createSetImplicitArgs(QoreIRValue value0, QoreIRValue value1,
+        const QoreProgramLocation* loc) {
+    auto inst = append<QoreIRInstruction>(QoreIROpcode::SetImplicitArgv);
+    inst->loc = loc;
+    inst->operands.push_back(value0);
+    inst->operands.push_back(value1);
+    inst->result = func->createValue();  // Result is old context for later restoration
+    return inst;
+}
+
 QoreIRInstruction* QoreIRBuilder::createPopImplicitArg(QoreIRValue old_context, const QoreProgramLocation* loc) {
     auto inst = append<QoreIRInstruction>(QoreIROpcode::PopImplicitArg);
     inst->loc = loc;

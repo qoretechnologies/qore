@@ -34327,6 +34327,21 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             return true;
         }
         case QoreIROpcode::SetImplicitArgv: {
+            if (inst->operands.size() == 2) {
+                // (accumulator, element) of a foldl or foldr expression in a spare list of the thread (qore#5809)
+                auto* val0 = getVal(inst->operands[0].id, error);
+                if (!val0) { return false; }
+                auto* val1 = getVal(inst->operands[1].id, error);
+                if (!val1) { return false; }
+                llvm::Value* val0_boxed = boxValue(val0, inst->operands[0].id);
+                llvm::Value* val1_boxed = boxValue(val1, inst->operands[1].id);
+                auto helper = module.getOrInsertFunction("qore_rt_push_implicit_args2",
+                        llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
+                llvm::Value* result = builder->CreateCall(helper, {val0_boxed, val1_boxed, xsink_arg});
+                values[inst->result.id] = result;
+                nanboxed_values.insert(inst->result.id);  // Old context is a nanboxed QoreListNode*
+                return true;
+            }
             auto* argv_val = getVal(inst->operands[0].id, error);
             if (!argv_val) { return false; }
             llvm::Value* argv_boxed = boxValue(argv_val, inst->operands[0].id);

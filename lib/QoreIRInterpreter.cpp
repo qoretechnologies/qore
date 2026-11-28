@@ -2729,6 +2729,38 @@ static inline void setValueSlotDirect(IRValueSlots& values, uint32_t id, QoreVal
     values[id] = new_val;
 }
 
+//! SetImplicitArgv with two operands: sets (accumulator, element) of a foldl or foldr expression as the implicit
+//! arguments in a spare list of the thread (qore#5809)
+/** Each value is pushed as ListAppend pushed it to the list that the fold built before, which takes over the reference
+    of a value at its last use; the old arguments are borrowed, as by PushImplicitArg, as the thread's context does not
+    change hands until the PopImplicitArg that restores them runs.  Kept out of the interpreter's loop, whose code
+    the compiler generated worse for every instruction with it inline.
+*/
+static QORE_INTERN_NOINLINE void qore_ir_set_implicit_args2(const QoreIRInstruction* inst, IRValueSlots& values,
+        IRCleanupSlots& cleanup, const std::vector<uint32_t>& value_use_counts, ExceptionSink* xsink) {
+    assert(inst->operands.size() == 2);
+    QoreValue push_vals[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        QoreIRValue operand = inst->operands[i];
+        bool transfer_owned_operand = operand.isValid()
+            && (!i || operand.id != inst->operands[0].id)
+            && operand.id < values.size()
+            && operand.id < value_use_counts.size()
+            && value_use_counts[operand.id] == 1
+            && values[operand.id].hasNode()
+            && removeCleanupEntry(cleanup, operand.id);
+        if (transfer_owned_operand) {
+            push_vals[i] = values[operand.id];
+            values[operand.id] = QoreValue();
+        } else {
+            QoreValue value = getIRValue(values, operand);
+            push_vals[i] = value.needsRef() ? value.refSelf() : value;
+        }
+    }
+    const QoreListNode* old_argv = thread_push_two_implicit_args(push_vals[0], push_vals[1], true, xsink);
+    setValueSlotDirect(values, inst->result.id, QoreValue(const_cast<QoreListNode*>(old_argv)));
+}
+
 // Sets a value slot, discarding any previous value to prevent leaks in loops.
 // Each slot holds a +1 reference (from new, refSelf, or call result), so
 // discarding on overwrite is safe — SSA guarantees the old value is from a
@@ -19375,6 +19407,11 @@ load_local_done:
                 break;
             }
             case QoreIROpcode::SetImplicitArgv: {
+                if (inst->operands.size() == 2) {
+                    qore_ir_set_implicit_args2(inst, values, cleanup, value_use_counts, xsink);
+                    ++ip;
+                    break;
+                }
                 QoreValue argv_val = getIRValue(values, inst->operands[0]);
                 // Save old context
                 const QoreListNode* old_argv = thread_get_implicit_args();

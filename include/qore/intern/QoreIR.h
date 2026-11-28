@@ -507,7 +507,8 @@ enum class QoreIROpcode : uint16_t {
     LoadImplicitElement = 273,  // Load $# (current element index in map/select)
     // Context setup/teardown for functional operators (map, select, foldl, etc.)
     PushImplicitArg     = 274,  // Push value as $1, result = old context for restoration
-    SetImplicitArgv     = 275,  // Set list directly as implicit args (for foldl $1/$2)
+    SetImplicitArgv     = 275,  // Set list directly as implicit args; with two operands, the values of a fold's
+                                // (accumulator, element) list, set in a spare list of the thread (qore#5809)
     PopImplicitArg      = 276,  // Restore previous $1 context (operand = old context)
     PushImplicitElement = 277,  // Push index as $#, result = old element for restoration
     // Restore previous $# context (operand = old element); with a second operand, the result of the

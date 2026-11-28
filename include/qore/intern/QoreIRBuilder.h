@@ -307,6 +307,11 @@ public:
     // Context setup/teardown for functional operators
     QoreIRInstruction* createPushImplicitArg(QoreIRValue value, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createSetImplicitArgv(QoreIRValue argv_list, const QoreProgramLocation* loc = nullptr);
+    //! A SetImplicitArgv with two operands: sets (\a value0, \a value1) as the implicit argument list of a foldl or
+    //! foldr expression in one of the thread's spare lists (thread_push_two_implicit_args()); its result, the old
+    //! arguments, is borrowed, as that of PushImplicitArg (qore#5809)
+    QoreIRInstruction* createSetImplicitArgs(QoreIRValue value0, QoreIRValue value1,
+        const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPopImplicitArg(QoreIRValue old_context, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPushImplicitElement(QoreIRValue index, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPopImplicitElement(QoreIRValue old_element, const QoreProgramLocation* loc = nullptr);
