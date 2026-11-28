@@ -156,6 +156,45 @@ class DataProviderSandboxState {
         return SandboxManager::callDetached(body);
     }
 
+    #! Returns True if the calling code may change a type or field that is shared by every Program of the process
+    /** The rule of AbstractDataProviderType::checkChange() and AbstractDataField::checkChange(), in order (all fail
+        closed; qore#7879, qore#7745):
+        - the registry's own changes while a registration that the value-aware checks allowed runs detached
+          (inCheckedRegistration()): allowed
+        - restricted code and code that acts for it (Qore::SandboxManager::createsSharedObjects() is @ref False):
+          refused
+        - code that a sandbox with an isolation domain governs, or a mixed or unresolvable one (the admission of
+          Qore::SandboxManager::callDetached()): the isolation domain is the tenant boundary for process-wide state,
+          so it changes only the objects that its sandbox created (Qore::SandboxManager::isObjectOwnedByCaller())
+        - other code, also code that a trusted (governed) sandbox without an isolation domain governs: allowed
+
+        @param obj the shared type or field
+    */
+    static bool mayChangeShared(object obj) {
+        if (DataProviderSandboxState::inCheckedRegistration()) {
+            return True;
+        }
+        if (!SandboxManager::createsSharedObjects()) {
+            return False;
+        }
+        return SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)
+            || SandboxManager::isObjectOwnedByCaller(obj);
+    }
+
+    #! Raises the error of a change of a shared type or field that mayChangeShared() refused
+    /** @param what what the caller tried to do, for the error
+
+        @throw SANDBOX-REGISTRATION-ERROR always
+    */
+    static refuseSharedChange(string what) {
+        if (!SandboxManager::createsSharedObjects()) {
+            throw "SANDBOX-REGISTRATION-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
+                "%s, which is shared by every Program of the process", what);
+        }
+        throw "SANDBOX-REGISTRATION-ERROR", sprintf("code that a sandbox with an isolation domain governs cannot %s, "
+            "which is shared by every Program of the process and which its sandbox did not create", what);
+    }
+
     #! Refuses a change of a process-wide registry or cache of a standard module to restricted code, and to code that a
     #! sandbox governs if the value records the provenance of a sandbox (qore#7745)
     /** The value-aware form of checkSharedRegistration(), see checkRegistrationOf()
