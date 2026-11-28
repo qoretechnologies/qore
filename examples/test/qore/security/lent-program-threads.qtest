@@ -94,9 +94,11 @@ class LentProgramThreadsTest inherits QUnit::Test {
             }
             # -b must be the first argument of a compiled program
             TmpDir scratch("lentpgmthr");
-            string result = backquote(sprintf("%s%s -b%s jit 2>&1", env(), quote(exe), args(scratch)), \rc);
-            assertEq(0, rc, sprintf("-O%s: exit status (output: %y)", opt, result));
-            assertEq(expected(), result, sprintf("-O%s", opt));
+            # its output apart from the warnings of the module loader, which are about the environment (qore#7805)
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b%s jit", env(),
+                quote(exe), args(scratch)));
+            assertEq(0, r.rc, sprintf("-O%s: exit status (output: %y)", opt, r.out));
+            assertEq(expected(), r.out, sprintf("-O%s", opt));
         }
     }
 }
