@@ -366,6 +366,19 @@ automatically:
   of the positive and free options, with which the loader compares them), which
   are therefore in `_qcc_format_sources`: a change of a value, of a mask or of
   the restriction that a domain maps to changes the identity (qore#7526).
+- **Layout of the values tested inline.** The private data of lists, hashes and
+  objects (`qore_list_private.h`, `QoreHashNodeIntern.h`, `QoreObjectIntern.h`)
+  is not fingerprinted, so AOT code must not compile its offsets in. The
+  live-value check of a guarded call (qore#7850) reads them from
+  `qore_rt_value_layout` (`QoreValueLayout`,
+  `include/qore/intern/JITRuntime.h`), which `qore_init()` fills from the
+  running libqore (`qore_init_value_layout()`), with invariant loads that LLVM
+  hoists out of loops; when that libqore does not know the layout (`known` is 0)
+  the code calls the runtime helper of the test (`qore_rt_value_is_live()`). A
+  change of that private data therefore needs no new identity. JIT code takes
+  the offsets of the running libqore as constants. A debug build of the library
+  leaves the layout unknown with `QORE_DEBUG_VALUE_LAYOUT_UNKNOWN`, for the
+  tests of that path (`examples/test/ir/AOTValueLayout.qtest`).
 - **Builtin functional domains.** An AOT module records the functional domains
   that its code used when it was compiled (`FUNCTIONAL_DOMAIN`), and loading it
   into a restricted Program checks that record; the builtins that it calls are

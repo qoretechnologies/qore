@@ -2229,6 +2229,54 @@ const QoreJITObjectLayout* qore_jit_object_layout() {
     return layout.get();
 }
 
+static_assert(std::is_same<decltype(qore_list_private::weak_holders), std::atomic<unsigned>>::value
+    && sizeof(std::atomic<unsigned>) == sizeof(uint32_t),
+    "the inline weak share test reads qore_list_private::weak_holders as a 32-bit int");
+static_assert(std::is_same<decltype(qore_list_private::valid), bool>::value
+    && std::is_same<decltype(qore_hash_private::valid), bool>::value && sizeof(bool) == 1,
+    "the inline live-value check reads valid as a byte");
+static_assert(std::is_standard_layout<QoreValueLayout>::value && sizeof(QoreValueLayout) == 12 * sizeof(uint32_t),
+    "AOT code reads QoreValueLayout's fields by their offsets");
+
+// documented in JITRuntime.h
+QoreValueLayout qore_rt_value_layout = {};
+
+// documented in JITRuntime.h
+void qore_init_value_layout() {
+#ifndef NDEBUG
+    // a test hook: the code generated for an unknown layout takes the runtime helpers (qore#7850)
+    if (getenv("QORE_DEBUG_VALUE_LAYOUT_UNKNOWN")) {
+        return;
+    }
+#endif
+    const QoreJITObjectLayout* obj = qore_jit_object_layout();
+    if (!obj) {
+        return;
+    }
+    QoreValueLayout l = {};
+    size_t list_priv, list_holders, hash_priv, hash_holders;
+    qore_list_private::weakSharedOffsets(list_priv, list_holders);
+    qore_hash_private::weakSharedOffsets(hash_priv, hash_holders);
+    l.type_byte_offset = obj->type_byte_offset;
+    l.type_shift = obj->type_shift;
+    l.list_priv_offset = static_cast<uint32_t>(list_priv);
+    l.list_holders_offset = static_cast<uint32_t>(list_holders);
+    l.list_valid_offset = static_cast<uint32_t>(qore_list_private::validOffset());
+    l.hash_priv_offset = static_cast<uint32_t>(hash_priv);
+    l.hash_holders_offset = static_cast<uint32_t>(hash_holders);
+    l.hash_valid_offset = static_cast<uint32_t>(qore_hash_private::validOffset());
+    l.object_priv_offset = obj->priv_offset;
+    l.object_status_offset = obj->status_offset;
+    l.deleted_status = obj->deleted_status;
+    l.known = 1;
+    qore_rt_value_layout = l;
+}
+
+// documented in JITRuntime.h
+const QoreValueLayout* qore_jit_value_layout() {
+    return qore_rt_value_layout.known ? &qore_rt_value_layout : nullptr;
+}
+
 extern "C" DLLEXPORT bool qore_rt_call_target_is_valid_object(uint64_t target_bits, const QoreClass* qc,
         const QoreClass* method_qc, bool any_class) {
     QoreValue target = fromBits(target_bits);

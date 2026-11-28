@@ -463,6 +463,47 @@ struct QoreJITObjectLayout {
 */
 const QoreJITObjectLayout* qore_jit_object_layout();
 
+//! The layout of the fields of nodes that the inline tests of JIT and AOT code read (qore#7850)
+/** The private data of lists, hashes and objects is not covered by the AOT runtime identity (the digest of the
+    fingerprinted sources), so AOT code never compiles these offsets in: it reads them from
+    \c qore_rt_value_layout, which the libqore that runs it fills when it is initialized, and takes the runtime helper
+    of the test when \c known is 0.  JIT code is generated in the process that runs it and takes the offsets of
+    qore_jit_value_layout() as constants.  The fields are 32-bit, in this order, as AOT code reads them by their
+    offsets in the struct.
+*/
+struct QoreValueLayout {
+    //! 1 if the layout was found; 0 otherwise, and then no other field is set
+    uint32_t known;
+    //! the byte offset of a 32-bit little-endian word of an AbstractQoreNode holding its 11-bit type
+    uint32_t type_byte_offset;
+    //! the position of the type in that word
+    uint32_t type_shift;
+    //! the byte offset of the private data pointer of a QoreListNode
+    uint32_t list_priv_offset;
+    //! the byte offset of qore_list_private::weak_holders (a 32-bit atomic)
+    uint32_t list_holders_offset;
+    //! the byte offset of qore_list_private::valid (a bool)
+    uint32_t list_valid_offset;
+    //! the byte offset of the private data pointer of a QoreHashNode
+    uint32_t hash_priv_offset;
+    //! the byte offset of qore_hash_private::weak_holders (a 32-bit atomic)
+    uint32_t hash_holders_offset;
+    //! the byte offset of qore_hash_private::valid (a bool)
+    uint32_t hash_valid_offset;
+    //! the byte offset of the private data pointer of a QoreObject
+    uint32_t object_priv_offset;
+    //! the byte offset of the status (a 32-bit atomic int) in an object's private data
+    uint32_t object_status_offset;
+    //! the status of a deleted object
+    int32_t deleted_status;
+};
+
+//! The layout read by AOT code (see QoreValueLayout); filled by qore_init_value_layout()
+extern "C" DLLEXPORT QoreValueLayout qore_rt_value_layout;
+
+//! Returns the layout for JIT code, or nullptr if it is not known (see QoreValueLayout)
+DLLLOCAL const QoreValueLayout* qore_jit_value_layout();
+
 
 //! The AOT fast test of QoreIROpcode::CheckCallTarget, with the call identified by its expression slot: true if the
 //! call is a method call resolved at parse time, and its target an object that has not been deleted of the call's class

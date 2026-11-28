@@ -1853,6 +1853,14 @@ public:
 
     //! the offsets of the private data in the node and of weak_holders in it, for the inline test of the JIT
     //! (qore#7342)
+    //! Returns the byte offset of \c valid in the private data (QoreValueLayout, qore#7850)
+    DLLLOCAL static size_t validOffset() {
+        QoreHashNode* c = new QoreHashNode;
+        size_t off = reinterpret_cast<const char*>(&c->priv->valid) - reinterpret_cast<const char*>(c->priv);
+        c->deref(nullptr);
+        return off;
+    }
+
     DLLLOCAL static void weakSharedOffsets(size_t& priv_off, size_t& holders_off) {
         QoreHashNode* c = new QoreHashNode;
         priv_off = reinterpret_cast<const char*>(&c->priv) - reinterpret_cast<const char*>(c);
