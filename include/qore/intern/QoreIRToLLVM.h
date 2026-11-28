@@ -1826,6 +1826,10 @@ private:
         @a exception_target, the exception target of an Invoke, or else with emitExceptionCheck().
 
         @param fast_nothrow [out] true if the call made without the runtime cannot raise an exception
+        @param fast_guard if not nullptr, an i1 that must also be true for the call to be made without the runtime,
+        such as the live-value checks of its arguments (emitFastEntryLiveGuards(), qore#7850): otherwise the call is
+        made through the runtime, which binds the arguments as a generic call does, also when the Program cannot be
+        debugged
 
         @return the result in the return kind of the fast entry, or nullptr with @a error set
     */
@@ -1835,7 +1839,7 @@ private:
             const std::vector<llvm::Value*>& boxed_args, llvm::Value* arg_cleanups, int nargs,
             bool has_arg_cleanups, const char* fallback_name, const char* fallback_consume_name,
             llvm::BasicBlock* exception_target, const std::function<llvm::Value*(bool&)>& emit_fast,
-            bool& fast_nothrow, std::string& error);
+            bool& fast_nothrow, std::string& error, llvm::Value* fast_guard = nullptr);
 
     //! Emits the entry into the Program of another module's function before its native call (qore#6035)
     /** qore_rt_enter_cross_module_call() enters the Program with the state that the runtime call path sets up

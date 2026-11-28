@@ -15094,11 +15094,12 @@ llvm::Value* QoreIRToLLVM::emitAotDebuggerGuardedFastCall(llvm::Module& module, 
         const std::vector<llvm::Value*>& boxed_args, llvm::Value* arg_cleanups, int nargs,
         bool has_arg_cleanups, const char* fallback_name, const char* fallback_consume_name,
         llvm::BasicBlock* exception_target, const std::function<llvm::Value*(bool&)>& emit_fast,
-        bool& fast_nothrow, std::string& error) {
+        bool& fast_nothrow, std::string& error, llvm::Value* fast_guard) {
     assert(raw_args.size() == static_cast<size_t>(nargs) && boxed_args.size() == static_cast<size_t>(nargs));
     // no debugger can be attached to a Program that cannot be debugged, and code compiled without debugging does not
-    // check: the call is made without the runtime
-    if (aot_debugger_checks != AOTDebuggerChecks::All) {
+    // check: without a guard of its own, the call is made without the runtime
+    const bool debugger_checks = aot_debugger_checks == AOTDebuggerChecks::All;
+    if (!debugger_checks && !fast_guard) {
         fast_nothrow = false;
         llvm::Value* fast_result = emit_fast(fast_nothrow);
         assert(fast_result || !error.empty());
@@ -15109,9 +15110,13 @@ llvm::Value* QoreIRToLLVM::emitAotDebuggerGuardedFastCall(llvm::Module& module, 
     llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "aot_debugger_call_merge", llvm_func);
     std::vector<llvm::StoreInst*> trailing_stores = qore_llvm_location_stores(builder->GetInsertBlock(),
         loc_cache_ptr, call_site_cache_ptr);
-    llvm::Value* no_debugger = qore_llvm_emit_no_debugger_attached(*builder, module);
+    llvm::Value* fast_cond = debugger_checks ? qore_llvm_emit_no_debugger_attached(*builder, module) : nullptr;
+    if (fast_guard) {
+        // the guard's checks pass for the arguments of almost every call (qore#7850)
+        fast_cond = fast_cond ? builder->CreateAnd(fast_cond, fast_guard) : fast_guard;
+    }
     qore_llvm_sink_stores(trailing_stores, fast_bb, debugger_bb);
-    builder->CreateCondBr(no_debugger, fast_bb, debugger_bb, llvm::MDBuilder(ctx).createBranchWeights(999, 1));
+    builder->CreateCondBr(fast_cond, fast_bb, debugger_bb, llvm::MDBuilder(ctx).createBranchWeights(999, 1));
 
     builder->SetInsertPoint(fast_bb);
     fast_nothrow = false;
@@ -15146,8 +15151,8 @@ llvm::Value* QoreIRToLLVM::emitAotDebuggerGuardedFastCall(llvm::Module& module, 
         debugger_result = builder->CreateCall(helper, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
             args_array, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
     }
-    // the path is taken only while a debugger is attached: cold, so that the registers of the code are given to the
-    // call made without the runtime
+    // the path is taken only while a debugger is attached, or for an argument that fails the guard (a deleted object
+    // or a freed container): cold, so that the registers of the code are given to the call made without the runtime
     llvm::cast<llvm::CallInst>(debugger_result)->addFnAttr(llvm::Attribute::Cold);
     debugger_result = emitFallbackResultToFastReturnKind(module, callee_info, debugger_result);
     if (fast_nothrow) {
@@ -15339,9 +15344,11 @@ llvm::Value* QoreIRToLLVM::emitFastEntryLiveGuards(llvm::Module& module, llvm::V
         llvm::Value* ok = builder->CreateCall(live, {boxed});
         can_use_fast_entry = builder->CreateAnd(can_use_fast_entry,
             builder->CreateICmpNE(ok, llvm::ConstantInt::get(i32_type, 0)));
-        if (current_ir_func && QORE_ENV_IS_SET("QORE_JIT_DEBUG_LIVE_GUARDS")) {
-            fprintf(stderr, "JIT: fast-entry argument %u has a live-value guard for SSA value %u in '%s'\n", i,
-                raw_arg_ids[i], current_ir_func->getDisplayName().c_str());
+        if (current_ir_func
+                && (aot_mode ? QORE_ENV_IS_SET("QORE_AOT_DEBUG") : QORE_ENV_IS_SET("QORE_JIT_DEBUG_LIVE_GUARDS"))) {
+            // AOT: a context-independent call guarded by the checks (qore#7850)
+            fprintf(stderr, "%s: fast-entry argument %u has a live-value guard for SSA value %u in '%s'\n",
+                aot_mode ? "AOT" : "JIT", i, raw_arg_ids[i], current_ir_func->getDisplayName().c_str());
         }
     }
     return can_use_fast_entry;
@@ -28998,6 +29005,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             bool aot_context_independent_fast_entry_call = aot_approach_b_callee
                     && aot_approach_b_callee->context_independent_fast_entry && !aot_take_over;
+            // AOT: a context-independent call whose arguments need only live-value checks (qore#7760) is made
+            // without the runtime, or inlined, if they pass, else through the runtime (qore#7850)
+            bool aot_live_guarded_call = false;
             bool aot_fixed_hash_remap_call = aot_approach_b_callee
                     && static_cast<bool>(aot_approach_b_callee->fixed_hash_remap)
                     && nargs == 1 && call_date_kind_guards.empty() && !aot_take_over;
@@ -29039,8 +29049,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && (fastEntryNativeArgsNeedNothingGuard(
                                 *aot_approach_b_callee, raw_arg_ids)
                             || !call_date_kind_guards.empty())) {
-                    // the guarded call with a generic fallback checks the arguments
-                    aot_context_independent_fast_entry_call = false;
+                    if (call_date_kind_guards.empty()
+                            && fastEntryArgsNeedOnlyLiveGuards(*aot_approach_b_callee, raw_arg_ids)
+                            && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_LIVE_GUARDED_FAST_ENTRY")) {
+                        aot_live_guarded_call = true;
+                    } else {
+                        // the guarded call with a generic fallback checks the arguments
+                        aot_context_independent_fast_entry_call = false;
+                    }
                 }
                 if (is_approach_b) {
                     const auto& callee_info = *direct_batch_callee;
@@ -30326,10 +30342,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     return fast_result;
                 };
                 bool fast_nothrow = false;
+                llvm::Value* live_guard = aot_live_guarded_call
+                    ? emitFastEntryLiveGuards(module, llvm::ConstantInt::getTrue(ctx), *aot_approach_b_callee,
+                        raw_args, raw_arg_ids, boxed_args)
+                    : nullptr;
                 call_result = emitAotDebuggerGuardedFastCall(module, llvm_func, inst, call_slot,
                     *aot_approach_b_callee, raw_args, raw_arg_ids, boxed_args, arg_cleanups, nargs,
                     has_arg_cleanups, "qore_rt_call_direct_aot", "qore_rt_call_direct_aot_consume_args", nullptr,
-                    emit_fast, fast_nothrow, error);
+                    emit_fast, fast_nothrow, error, live_guard);
                 if (!call_result) {
                     return false;
                 }
