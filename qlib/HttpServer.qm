@@ -9189,8 +9189,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     /** False for a server that has been deleted, or that is being destroyed in another thread, which cannot be called
         then (qore#7509): the listener's stop logs after it released the server's destructor, as the other log methods
         do
+
+        private:internal, so that a call of it, which every log check of a request makes, is a direct call in AOT code
+        (qore#7798)
     */
-    private bool serverLogInfoEnabled() {
+    private:internal bool serverLogInfoEnabled() {
         if (!serv) {
             return False;
         }
