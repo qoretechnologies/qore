@@ -9286,6 +9286,15 @@ bool qore_caller_restricts_domain(int64 domain) {
     return qore_get_calling_code_restrictions(td).hasAny(dom);
 }
 
+QoreParseOptions qore_get_caller_restricted_domains() {
+    ThreadData* td = thread_data.get();
+    // before the library is initialized, or on a thread that Qore does not know, only the embedding application runs
+    if (!td) {
+        return QoreParseOptions();
+    }
+    return qore_get_calling_code_restrictions(td) & qore_restricting_domain_options();
+}
+
 //! returns the restrictions of the calling code as qore_get_calling_code_restrictions() does, except that a capability
 //! frame (a method of a lent object, qore#7052) lends nothing: the code that the object was lent to counts
 /** Fails closed: without the capability frame's boundary, the walk counts every Program and provenance frame down to

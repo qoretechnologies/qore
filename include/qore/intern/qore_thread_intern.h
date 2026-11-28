@@ -1778,6 +1778,15 @@ DLLLOCAL QoreParseOptions runtime_get_parse_options();
 DLLLOCAL QoreProgram* runtime_get_program_with_current_options(const RuntimeConfig& rc);
 DLLLOCAL QoreParseOptions runtime_get_parse_options_stack(ExceptionSink* xsink, size_t n);
 
+//! Returns the functional domains that the code that calls into library code on the current thread is restricted from
+/** As qore_caller_restricts_domain() answers for each domain: the restricting parse options (\c PO_NO_*) of the calling
+    code as seen through library code, with the domains that a host grant lends (a system-policy barrier or a method of
+    a lent object) not counted; a trusted build (\c SandboxManager::createTrustedBuildCall()) stops the walk, so the
+    code that calls it does not count.  Empty before the library is initialized and on a thread without Qore thread
+    data (qore#7910)
+*/
+DLLLOCAL QoreParseOptions qore_get_caller_restricted_domains();
+
 //! Returns true if the code running on the current thread is restricted from external information
 /** The runtime parse options of the thread have @ref PO_NO_EXTERNAL_INFO (the code of a Program with the restriction,
     or module code that runs with the restrictions of such a caller), or the code runs for code with the restriction,

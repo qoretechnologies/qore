@@ -2032,6 +2032,13 @@
     whoever configures a datasource decides what its options may do; see @ref sandbox_datasource_options
     (<a href="https://github.com/qoretechnologies/qore/issues/5741">issue 5741</a>).
 
+    @par Library Code Restricts the Connections That It Chooses for Restricted Callers
+    A datasource also records the functional domains of the code that library code acts for when it chooses a
+    connection (the new \c QoreDatasourceConnectChoosers::getCallerDomainRestrictions()), and the new
+    @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" creates datasources for code that only uses
+    them; see @ref sandbox_datasource_connect_choosers
+    (<a href="https://github.com/qoretechnologies/qore/issues/7910">issue 7910</a>).
+
     @par C++ API: DBI Drivers Judge a Connection by the Code That Chose It
     A driver reads the code that created a datasource and set its connection values with the new
     \c Datasource::getConnectChoosers() and judges a connection by it, not by the code that opens it (a behaviour
