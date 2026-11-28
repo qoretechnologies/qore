@@ -56,7 +56,9 @@ code sub restricted_factory(string name) {
     provenance is never left out).  The creator restrictions that an object of a builtin class records (issue #7039)
     are such restrictions: an object that restricted code creates in a detached call keeps them and the manager, and
     one that unrestricted library code creates records neither, while its owner is still the sandbox that governed the
-    creation.  (An object that the governed code itself creates records the manager also in a detached call.)
+    creation.  (An object that the governed code itself creates in a detached call records no provenance either,
+    but its class's code is its sandboxed Program's, which keeps governing it: its manager's interrupt reaches it, and
+    its registration is refused.)
 */
 class BuiltinObjectOriginDetachedTest inherits QUnit::Test {
     private {
@@ -236,7 +238,7 @@ string sub delete_kept() {
         object probe = t.callFunction("host_made", "probe", True);
         assertEq(0, cpp_api_callable_origin_restrictions(probe), "no restrictions in a detached call");
         assertFalse(probe.callerRestrictsDomain(DOM_EXTERNAL_INFO), "trusted code");
-        # the governed code's own creation in a detached call is owned by its sandbox, which is not registered
+        # the governed code's own creation in a detached call: refused, as an object of a sandboxed Program (D1)
         assertFalse(t.callFunction("registration_allowed", t.callFunction("mutex", True)),
             "the governed code's own creation in a detached call");
     }
@@ -280,7 +282,7 @@ string sub delete_kept() {
     #! an object of a class of the restricted Program that inherits a builtin class records the creator's
     #! restrictions for its inherited builtin methods only (its builtin origin), and may record no provenance: the
     #! process-wide registration checks still refuse it, and a closure that captures it, in and outside of a detached
-    #! call (issue #7745)
+    #! call (issue #7745); its builtin origin does not depend on the detached capture, which leaves it as it is
     subclassRegistrationTest() {
         SandboxManager sm = manager();
         Program t = tenant(sm);
