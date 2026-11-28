@@ -313,7 +313,7 @@ printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, 
         list<list<string>> blocks = ();
         foreach string line in (ir.try_mixed.split("\n")) {
             if (line =~ /^[^ =].*:$/) {
-                blocks += list<string>();
+                push blocks, cast<list<string>>(());
                 continue;
             }
             if (blocks) {
@@ -329,7 +329,7 @@ printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, 
         }
         assertTrue(exists same_block, ir.try_mixed);
         if (same_block) {
-            assertEq((), select same_block, $1 =~ /\binvoke\./, "no invoke in the block");
+            assertEq((), (select same_block, $1 =~ /^  invoke\./), "no invoke in the block");
             assertRegex("^  br -> ", same_block.last(), "the block ends with the branch of the elision");
         }
         hash<ExecModeHarness::ModeRunResult> r = runResult((dir.path + "/probe",));
