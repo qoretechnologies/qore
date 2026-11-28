@@ -81,6 +81,32 @@
 // Static session ID counter
 std::atomic<int64_t> QuicSession::next_session_id_{1};
 
+#ifdef DEBUG
+// see qore_quic_test_client_dead_next_migration()
+static std::atomic<bool> quic_test_client_dead_next_migration{false};
+// see qore_quic_test_client_spare_cid_blocks()
+static std::atomic<int64_t> quic_test_client_spare_cid_blocks{0};
+
+void qore_quic_test_client_dead_next_migration(bool on) {
+    quic_test_client_dead_next_migration.store(on, std::memory_order_release);
+}
+
+bool qore_quic_test_client_drops_sends(const QuicSession& session) {
+    return session.testDeadPath();
+}
+
+int64_t qore_quic_test_client_spare_cid_blocks() {
+    return quic_test_client_spare_cid_blocks.load(std::memory_order_acquire);
+}
+
+// see qore_quic_test_server_active_cid_limit(); 0: the default
+static std::atomic<int64_t> quic_test_server_active_cid_limit{0};
+
+int64_t qore_quic_test_server_active_cid_limit(int64_t limit) {
+    return quic_test_server_active_cid_limit.exchange(limit, std::memory_order_acq_rel);
+}
+#endif
+
 extern qore_classid_t CID_ASYNCIOCONTROLLER;
 
 // ngtcp2 verbose frame log, gated by QORE_QUIC_NGTCP2_LOG=1.  Wired into
@@ -1895,6 +1921,15 @@ int QuicSession::initClient(qore_socket_private* sock, ExceptionSink* xsink,
         xsink->raiseException("QUIC-ERROR", "failed to generate random SCID");
         return -1;
     }
+    // the server uses the first connection ID of the client for its path (see serverSpareClientCidsLocked())
+    client_cids_.clear();
+    try {
+        client_cids_.push_back({std::string(reinterpret_cast<const char*>(scid.data), scid.datalen), true, false});
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("QUIC-ERROR", "cannot allocate the connection ID records of the connection");
+        return -1;
+    }
+    client_migrations_pending_ = 0;
 
     // Set up callbacks
     ngtcp2_callbacks callbacks{};
@@ -2162,6 +2197,12 @@ int QuicSession::initServer(qore_socket_private* sock, ExceptionSink* xsink,
     // to hold server sessions open indefinitely.
     params.max_idle_timeout = local_idle_timeout_ns_;
     params.active_connection_id_limit = QUIC_ACTIVE_CONNECTION_ID_LIMIT;
+#ifdef DEBUG
+    // a test runs the connection out of the client's spare connection IDs after fewer migrations (qore#7847)
+    if (int64_t test_limit = quic_test_server_active_cid_limit.load(std::memory_order_acquire)) {
+        params.active_connection_id_limit = static_cast<uint64_t>(test_limit);
+    }
+#endif
     // RFC 9221: Advertise willingness to receive QUIC DATAGRAM frames
     params.max_datagram_frame_size = QUIC_MAX_DATAGRAM_FRAME_SIZE;
     if (retry_odcid) {
@@ -2441,6 +2482,60 @@ int QuicSession::setupHttp3(ExceptionSink* xsink) {
 
 // ===== Packet I/O =====
 
+bool QuicSession::serverHoldsSpareClientCid() {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (serverSpareClientCidsLocked() > 0) {
+        return true;
+    }
+#ifdef DEBUG
+    quic_test_client_spare_cid_blocks.fetch_add(1, std::memory_order_acq_rel);
+#endif
+    return false;
+}
+
+int64_t QuicSession::serverSpareClientCidsLocked() const {
+    int64_t spare = -static_cast<int64_t>(client_migrations_pending_);
+    for (const ClientCid& c : client_cids_) {
+        if (!c.used && !c.taken) {
+            ++spare;
+        }
+    }
+    return spare;
+}
+
+void QuicSession::noteReceivedDcidLocked(const uint8_t* data, size_t len) {
+    // a 1-RTT packet (short header): its destination connection ID, of the client's length, follows the first byte;
+    // a datagram that coalesces packets starts with the first one
+    if (len <= QUIC_CLIENT_SCID_LEN || (data[0] & 0x80)) {
+        return;
+    }
+    for (size_t i = 0, n = client_cids_.size(); i < n; ++i) {
+        ClientCid& c = client_cids_[i];
+        if (c.cid.size() != QUIC_CLIENT_SCID_LEN || memcmp(c.cid.data(), data + 1, QUIC_CLIENT_SCID_LEN)) {
+            continue;
+        }
+        if (c.used) {
+            // a connection ID that the server used before tells nothing about a migration
+            return;
+        }
+        c.used = true;
+        c.taken = false;
+        // the server took the unused connection IDs received before this one for the paths of the migrations before
+        // the last one, at most one for each (none for a path that it received nothing on)
+        if (client_migrations_pending_) {
+            uint64_t before = client_migrations_pending_ - 1;
+            for (size_t j = 0; j < i && before; ++j) {
+                if (!client_cids_[j].used && !client_cids_[j].taken) {
+                    client_cids_[j].taken = true;
+                    --before;
+                }
+            }
+            client_migrations_pending_ = 0;
+        }
+        return;
+    }
+}
+
 int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
                                   const ngtcp2_path& path, ExceptionSink* xsink) {
     if (!conn_) {
@@ -2494,6 +2589,10 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
         }
         raiseReadErrorLocked(rv, xsink);
         return -1;
+    }
+
+    if (!is_server_) {
+        noteReceivedDcidLocked(data, len);
     }
 
     // Signal that we have pending ACKs/crypto data to flush.
@@ -5697,6 +5796,15 @@ int QuicSession::getNewConnectionIdCallback(ngtcp2_conn* /* conn */,
             return NGTCP2_ERR_CALLBACK_FAILURE;
         }
     }
+    if (!session->is_server_) {
+        // a spare connection ID of the client for the server (see serverSpareClientCidsLocked())
+        try {
+            session->client_cids_.push_back({std::string(reinterpret_cast<const char*>(cid->data), cid->datalen),
+                false, false});
+        } catch (...) {
+            return NGTCP2_ERR_CALLBACK_FAILURE;
+        }
+    }
 
     return 0;
 }
@@ -6326,7 +6434,7 @@ int QuicSession::earlyDataRejectedCallback(ngtcp2_conn* /* conn */, void* user_d
 // its body in try/catch(...) to guarantee this invariant.
 
 int QuicSession::pathValidationCallback(ngtcp2_conn* /* conn */,
-                                         uint32_t /* flags */,
+                                         uint32_t flags,
                                          const ngtcp2_path* path,
                                          const ngtcp2_path* /* old_path */,
                                          ngtcp2_path_validation_result res,
@@ -6348,12 +6456,26 @@ int QuicSession::pathValidationCallback(ngtcp2_conn* /* conn */,
                     path->local.addrlen);
                 break;
             case NGTCP2_PATH_VALIDATION_RESULT_FAILURE:
-                printd(2, "QuicSession::pathValidationCallback(): path validation FAILURE "
-                    "(session %lld)\n", (long long)session->session_id_);
-                break;
             case NGTCP2_PATH_VALIDATION_RESULT_ABORTED:
-                printd(2, "QuicSession::pathValidationCallback(): path validation ABORTED "
-                    "(session %lld)\n", (long long)session->session_id_);
+                printd(2, "QuicSession::pathValidationCallback(): path validation %s (session %lld)\n",
+                    res == NGTCP2_PATH_VALIDATION_RESULT_FAILURE ? "FAILURE" : "ABORTED",
+                    (long long)session->session_id_);
+                // the path of a client's last migration failed (a validation that a migration aborts is that of a
+                // path that it leaves, which the server may have taken a connection ID for): if the client received
+                // nothing on it, the server has not answered on it, and the connection ID that the migration counted
+                // as taken is not counted any more; if the server took one, it retires it, which removes it (see
+                // serverSpareClientCidsLocked(), qore#7847).  A client's path validations are those of its
+                // migrations, whose new path ngtcp2 reports here, and that of a migration to the server's preferred
+                // address, which no migration of initiateMigration() counted; the validations of ngtcp2 that report
+                // nothing (NGTCP2_PV_FLAG_DONT_CARE) do not call this
+                if (!session->is_server_ && !session->in_initiate_migration_
+                        && !(flags & NGTCP2_PATH_VALIDATION_FLAG_PREFERRED_ADDR)
+                        && session->client_migrations_pending_
+                        && path->local.addrlen == session->last_migration_local_len_
+                        && !memcmp(path->local.addr, &session->last_migration_local_,
+                            session->last_migration_local_len_)) {
+                    --session->client_migrations_pending_;
+                }
                 break;
         }
     } catch (const std::exception& e) {
@@ -6392,6 +6514,15 @@ int QuicSession::removeConnectionIdCallback(ngtcp2_conn* /* conn */,
     // lifetime.  The null check is defensive — the try/catch guards against
     // unregisterConnectionId() throwing if the CID was already removed.
     try {
+        if (!session->is_server_) {
+            // the server retired it, and ngtcp2 removes it (see serverSpareClientCidsLocked())
+            for (auto i = session->client_cids_.begin(), e = session->client_cids_.end(); i != e; ++i) {
+                if (i->cid.size() == cid->datalen && !memcmp(i->cid.data(), cid->data, cid->datalen)) {
+                    session->client_cids_.erase(i);
+                    break;
+                }
+            }
+        }
         if (session->dispatcher_) {
             std::string cid_str(reinterpret_cast<const char*>(cid->data), cid->datalen);
             session->dispatcher_->unregisterConnectionId(cid_str);
@@ -6532,7 +6663,26 @@ int QuicSession::initiateMigration(
     path.remote.addr = reinterpret_cast<ngtcp2_sockaddr*>(&remote_storage);
     path.remote.addrlen = new_remote_len;
 
+    // the server must hold a spare connection ID of the client to answer on the new path (RFC 9000 section 5.1.1,
+    // qore#7847)
+    if (serverSpareClientCidsLocked() <= 0) {
+#ifdef DEBUG
+        quic_test_client_spare_cid_blocks.fetch_add(1, std::memory_order_acq_rel);
+#endif
+        if (conn_id_blocked) {
+            *conn_id_blocked = true;
+            return 1;
+        }
+        xsink->raiseException("QUIC-MIGRATION-ERROR", "the server holds no spare connection ID of the client to "
+            "answer on a new path; the connection was not migrated");
+        return -1;
+    }
+
+    // a path validation that ngtcp2 aborts in the call is that of the path that the migration leaves (see
+    // pathValidationCallback())
+    in_initiate_migration_ = true;
     int rv = ngtcp2_conn_initiate_immediate_migration(conn_, &path, nowLocked());
+    in_initiate_migration_ = false;
     if (rv == NGTCP2_ERR_CONN_ID_BLOCKED && conn_id_blocked) {
         // the caller waits for the peer to provide a spare connection ID
         *conn_id_blocked = true;
@@ -6576,6 +6726,15 @@ int QuicSession::initiateMigration(
     // Set migration flag and increment generation
     path_migrated_.store(true, std::memory_order_release);
     migration_gen_.fetch_add(1, std::memory_order_release);
+
+    // the server takes a connection ID of the client for the new path (see serverSpareClientCidsLocked())
+    ++client_migrations_pending_;
+    memcpy(&last_migration_local_, new_local, new_local_len);
+    last_migration_local_len_ = new_local_len;
+#ifdef DEBUG
+    test_dead_path_.store(quic_test_client_dead_next_migration.exchange(false, std::memory_order_acq_rel),
+        std::memory_order_release);
+#endif
 
     // Flush PATH_CHALLENGE packets
     pending_write_.store(true, std::memory_order_release);

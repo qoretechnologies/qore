@@ -605,6 +605,15 @@ static int quic_client_send_packets(QuicSession& session, int fd, QuicPacketBatc
     }
 
 #ifdef DEBUG
+    // test hook: the path of the client's last migration cannot reach the server (see
+    // qore_quic_test_client_dead_next_migration(), qore#7847)
+    if (qore_quic_test_client_drops_sends(session)) {
+        for (int i = 0; i < batch.size(); ++i) {
+            qore_dbg_quic_note_dropped_client_datagram();
+        }
+        batch.clear();
+        return 0;
+    }
     // Test hook: QORE_QUIC_TEST_DROP_CLIENT_DATAGRAMS=i[,j...] silently drops the listed datagrams of each
     // connection attempt (0-based), modelling datagrams lost on the path, and "*" drops all of them, modelling a peer
     // that receives nothing more (qore#7452); each datagram dropped is counted for
@@ -2068,6 +2077,18 @@ int SocketQuicClientPollOperation::migrateConnection(ExceptionSink* xsink, bool*
 
     if (!quic_session) {
         xsink->raiseException("QUIC-MIGRATION-ERROR", "QUIC session not initialized");
+        return -1;
+    }
+
+    // a migration that must wait for the server to hold a spare connection ID of the client creates no socket;
+    // QuicSession::initiateMigration() checks it again (qore#7847)
+    if (!quic_session->serverHoldsSpareClientCid()) {
+        if (conn_id_blocked) {
+            *conn_id_blocked = true;
+            return 1;
+        }
+        xsink->raiseException("QUIC-MIGRATION-ERROR", "the server holds no spare connection ID of the client to "
+            "answer on a new path; the connection was not migrated");
         return -1;
     }
 
