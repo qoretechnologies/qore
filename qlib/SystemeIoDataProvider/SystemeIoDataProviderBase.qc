@@ -87,7 +87,13 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Returns the connection, if any
+    /** @throw PERMISSION-DENIED the calling code is restricted: a data provider does not give restricted code the
+        connection that it was created from (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
+    */
     *SystemeIoRestClient::SystemeIoRestConnection getConnection() {
+        ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection("the connection of the SystemeIo data "
+            "provider");
         return conn;
     }
 

@@ -3104,6 +3104,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the descriptions, connection information and debug log messages of the data providers of the
+      \c WebSocketClient, \c ServerSentEventClient, \c DiscordDataProvider, \c SalesforceRestDataProvider and
+      \c SwaggerDataProvider modules show the URL of their client without its password
+      (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)

@@ -337,7 +337,13 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
     }
 
     #! Returns the underlying datasource — useful for cleanup or schema operations
+    /** @throw PERMISSION-DENIED the calling code is restricted: the provider does not give restricted code the
+        datasource, and so its credentials, that it was created with (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
+    */
     Qore::SQL::AbstractDatasource getDatasource() {
+        ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection("the datasource of a "
+            "PgVectorRagProvider");
         return ds;
     }
 

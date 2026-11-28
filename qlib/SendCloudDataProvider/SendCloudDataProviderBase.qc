@@ -147,7 +147,13 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Returns the cached SendCloud credentials (or NOTHING if unknown)
+    /** @throw PERMISSION-DENIED the calling code is restricted: a data provider does not give restricted code the
+        credentials of the connection or client that it was created from (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
+    */
     *hash<auto> getSendCloudCredentials() {
+        ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection("the credentials of a SendCloud "
+            "data provider");
         return sc_creds;
     }
 

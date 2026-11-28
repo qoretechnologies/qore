@@ -64,6 +64,19 @@ public const string CCS_CUSTOMIZED = "customized";
 #! Abstract base class for connections
 /** this class can be specialized to provide for user-defined connection types
 
+    @par Lending a Connection
+    A connection object that trusted code lends to restricted or sandboxed code (see
+    @ref sandbox_lent_connections) lends its configuration with it: the code that holds the object can read its URL,
+    options and credentials, as it can use its clients.  Code that may not receive the host's secrets (sandboxed code,
+    and code restricted from external information) gets connection objects from lookup functions such as
+    @ref ConnectionProvider::get_connection() "get_connection()" only from modules that resolve names for it (see
+    @ref connectionprovider_caller_scoped), and other connection objects only when trusted code lends or grants them.
+    A host that wants restricted code to use a connection without its credentials lends it a data provider or a client
+    created from the connection instead: a data provider does not give restricted code the connection object that it
+    was created from, nor credentials that it keeps itself (see checkCallerMayReceiveConnection()), while a client,
+    also the client that a data provider uses and returns, keeps its credentials from restricted code only where its
+    class documents it.
+
     @deprecated use AbstractConnectionWithInfo instead
 */
 public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapper, OptionHelper {
@@ -623,6 +636,46 @@ conn.checkSandboxAccess(True);
             return;
         }
         return ConnectionPostProcessing::callback ?? post_processing;
+    }
+
+    #! Raises an exception if the calling code may not receive a connection or its credentials from an object holding it
+    /** A client or data provider that holds a connection, or credentials taken from one, calls this method in each
+        public method that returns them: a host that lends restricted code such an object grants it the use of the
+        connection, but not the connection object itself, which would lend it the connection's configuration and
+        credentials as well (see @ref sandbox_lent_connections).
+
+        The calling code is restricted here if it may not receive the host's secrets
+        (@ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()":
+        code that a sandbox governs, or code restricted from external information), or if it is restricted from a
+        functional domain of connections (\c NETWORK, \c FILESYSTEM or \c DATABASE), as
+        @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it: in a method
+        of an object that the host lent, the code that the object was lent to counts.  It fails closed: restricted
+        code is refused also for an object that it created itself; it uses the connection that it created the object
+        from instead.  The host's own code that restricted code calls answers for itself, as for
+        @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "callerMayReceiveHostSecrets()": a host that hands
+        restricted code such a function or method of its own grants what it returns; sandboxed callers are refused
+        regardless.
+
+        @param what a description of what is returned, for the exception's message
+
+        @throw PERMISSION-DENIED the calling code is restricted
+
+        @par Example:
+        @code{.py}
+*MyRestConnection getConnection() {
+    AbstractConnection::checkCallerMayReceiveConnection("the connection of a MyDataProvider");
+    return conn;
+}
+        @endcode
+
+        @since ConnectionProvider 3.1
+    */
+    static checkCallerMayReceiveConnection(string what) {
+        if (!SandboxManager::callerMayReceiveHostSecrets()
+            || SandboxManager::isLentToRestricted(DOM_NETWORK | DOM_FILESYSTEM | DOM_DATABASE)) {
+            throw "PERMISSION-DENIED", sprintf("%s is not given to restricted code: a client or data provider "
+                "grants the use of its connection, but not the connection object or its credentials", what);
+        }
     }
 
     #! Resolves a file location path against a connection base path, rejecting any result outside the base

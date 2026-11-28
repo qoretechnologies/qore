@@ -164,7 +164,13 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     #! Returns the connection, if any
+    /** @throw PERMISSION-DENIED the calling code is restricted: a data provider does not give restricted code the
+        connection that it was created from (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
+    */
     *CustomerIoRestClient::CustomerIoRestConnection getConnection() {
+        ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection("the connection of the CustomerIo data "
+            "provider");
         return conn;
     }
 

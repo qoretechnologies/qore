@@ -155,7 +155,13 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     }
 
     #! Returns the connection, if any
+    /** @throw PERMISSION-DENIED the calling code is restricted: a data provider does not give restricted code the
+        connection that it was created from (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
+    */
     *MailgunRestClient::MailgunRestConnection getConnection() {
+        ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection("the connection of the Mailgun data "
+            "provider");
         return conn;
     }
 
@@ -166,8 +172,14 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
 
     #! Returns the webhook signing key
     /** Used for verifying Mailgun webhook signatures. Defaults to the API key.
+
+        @throw PERMISSION-DENIED the calling code is restricted: a data provider does not give restricted code the
+        credentials of the connection that it was created from (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
     */
     *string getWebhookSigningKey() {
+        ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection("the webhook signing key of a "
+            "Mailgun data provider");
         return webhook_signing_key;
     }
 

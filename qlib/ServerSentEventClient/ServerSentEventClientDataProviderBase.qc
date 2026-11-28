@@ -392,7 +392,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
             "connected": client.isOpen(),
             "reconnecting": client.isReconnecting(),
             "auto_reconnect": client.getReconnect(),
-            "url": client.getUrl(),
+            "url": client.getSafeUrl(),
             "info": client.getConnectionInfo(),
         };
     }

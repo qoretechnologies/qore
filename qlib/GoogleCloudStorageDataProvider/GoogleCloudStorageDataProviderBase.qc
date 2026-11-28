@@ -223,9 +223,13 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
     }
 
     #! Returns the GCP credential context
-    /** @note public rather than private because the main provider reads it to construct its children
+    /** @throw PERMISSION-DENIED the calling code is restricted: a data provider does not give restricted code the
+        credentials of the connection that it was created from (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
     */
     hash<GcsAuthContext> getAuthContext() {
+        ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection("the credential context of a "
+            "Google Cloud Storage data provider");
         return auth;
     }
 

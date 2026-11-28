@@ -1292,6 +1292,23 @@ authenticate();
     copy it for another URL, for example) reach what the restricted code chooses; hand over the connection object
     instead.
 
+    A lent object lends what its methods and members give, and a connection object gives its configuration: the code
+    that the host lends a connection to can read its URL, options and credentials, as it can use its clients (see
+    @ref sandbox_lent_connections).  Code that may not receive the host's secrets (sandboxed code, and code restricted
+    from external information) gets connection objects from the lookup functions of the \c ConnectionProvider
+    module only from modules that resolve names for the calling code (see
+    @ref connectionprovider_caller_scoped "Connection Provider Modules and Restricted Callers"), and other connection
+    objects only when trusted code lends or grants them; other restricted code can look up the host's registered
+    connections itself.  A host that wants restricted code to use a connection without its credentials lends it a data
+    provider or a client created from the connection instead: a data provider does not give restricted code the
+    connection object that it was created from, nor credentials that it keeps itself
+    (@ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
+    "AbstractConnection::checkCallerMayReceiveConnection()"), while a client, also the client that a data provider
+    uses and returns, keeps its credentials from restricted code only where its class documents it: a client whose
+    class returns them to the code that holds the object (as the URL methods of @ref Qore::HTTPClient "HTTPClient"
+    do) lends them with it
+    (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>).
+
     The \c SqlUtil and \c DbDataProvider modules refuse a connection string or datasource configuration this way: the
     variants of @ref SqlUtil::AbstractTable::getTable() "AbstractTable::getTable()",
     @ref SqlUtil::AbstractDatabase::getDatabase() "AbstractDatabase::getDatabase()" and the constructors of
@@ -1357,7 +1374,8 @@ authenticate();
     change the target (any other than the options for logging, threads and timeouts), and creates the client from a
     private copy of the connection with its creator's members, so that a change that the code makes while the
     client is created (from another thread) does not reach it.  Such code can still read the connection's options,
-    including any credentials in them.
+    including any credentials in them: lending a connection object lends its configuration (see
+    @ref sandbox_lent_objects).
 
     Code restricted from the \c FILESYSTEM domain that is lent a connection whose options or URL can name files that
     the connection's module code reads (TLS certificate, key and CA files, Kerberos keytabs and credential caches,

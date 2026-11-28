@@ -93,7 +93,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
     *string getDesc() {
         return sprintf("Swagger/OpenAPI data provider for URL `%s`, URI path `%s`, and HTTP method `%s`.\n\n"
             "## Summary\n\n%s\n\n## Description\n\n%s",
-            rest.getUrl(), uri_path, op.method.upr(), op.summary, op.desc);
+            rest.getSafeUrl(), uri_path, op.method.upr(), op.summary, op.desc);
     }
 
     #! Returns data provider info

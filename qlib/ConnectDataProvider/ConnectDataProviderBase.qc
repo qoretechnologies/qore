@@ -177,8 +177,11 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
     }
 
     #! Returns the provider name
+    /** @return the URL of the server, with any password masked, as in the description: the name is shown with the
+        provider's information to any code that reads it
+    */
     string getName() {
-        return m_opts.url;
+        return get_masked_url(m_opts.url);
     }
 
     #! Returns provider description
@@ -187,7 +190,15 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
     }
 
     #! Returns the options
+    /** @throw PERMISSION-DENIED the URL of the options has a password and the calling code is restricted: a data
+        provider does not give restricted code the credentials of the connection that it was created from (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
+    */
     hash<ConnectDataProviderOptions> getOptions() {
+        if (get_masked_url(m_opts.url) != m_opts.url) {
+            ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection("the options of a Connect "
+                "data provider whose URL has a password");
+        }
         return m_opts;
     }
 

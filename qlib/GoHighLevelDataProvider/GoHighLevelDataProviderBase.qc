@@ -95,7 +95,13 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Returns the connection, if any
+    /** @throw PERMISSION-DENIED the calling code is restricted: a data provider does not give restricted code the
+        connection that it was created from (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
+    */
     *GoHighLevelRestClient::GoHighLevelRestConnection getConnection() {
+        ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection("the connection of the GoHighLevel "
+            "data provider");
         return conn;
     }
 
