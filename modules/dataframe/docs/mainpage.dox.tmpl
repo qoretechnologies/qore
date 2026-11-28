@@ -86,6 +86,15 @@
     @ref Qore::DataFrame::DataFrame::getArrowMemoryBackends() "DataFrame::getArrowMemoryBackends()" the allocators
     that the Arrow library supports.
 
+    jemalloc and mimalloc keep the memory that Arrow frees for reuse instead of returning it to the operating system,
+    so the resident memory of a process stays higher after large reads and writes: with mimalloc and Arrow 23, the
+    resident memory of a process that reads, writes or exports (to Arrow IPC) a DataFrame of 2 million rows of
+    integers, floats and strings stays about 100 to 180 MB higher than with the system allocator.  The extra memory
+    is reused: it reaches its level within the first calls and does not grow with more of them (measured over 60
+    calls each).  Where memory is limited (in a container with a memory limit, for example), set
+    \c ARROW_DEFAULT_MEMORY_POOL=system to make Arrow use the system allocator, which returns large blocks to the
+    operating system when they are freed.
+
     valgrind cannot follow the memory of jemalloc or mimalloc (with mimalloc, it reports an \c Invalid \c free()
     for each block that Arrow frees), so run code that reads or writes Parquet or Arrow IPC data under valgrind with
     \c ARROW_DEFAULT_MEMORY_POOL=system, for example:

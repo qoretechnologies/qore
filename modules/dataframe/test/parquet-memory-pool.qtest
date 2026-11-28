@@ -27,8 +27,8 @@
 
     The child script also checks that the stored Arrow schema is written (a duration column is read back as
     durations with it and as integers without it), and that a Program restricted with PO_NO_EXTERNAL_INFO cannot
-    use the pool statistics or the list of backends, which are external information, while one without the
-    restriction can.
+    use the pool statistics or the list of backends, which are external information, in its code or by name at run
+    time, while one without the restriction can.
 
     valgrind cannot follow the memory of mimalloc, the default of the Debian and Ubuntu Arrow packages (it intercepts
     free() in libmimalloc, where mi_free() is the same function, but not mi_malloc_aligned(), and so reports an
@@ -122,6 +122,8 @@ class ParquetMemoryPoolTest inherits QUnit::Test {
                 method == "getArrowMemoryPoolInfo" ? "hash" : "list"), out);
             assertRegex(sprintf("(?m)^restricted %s: PARSE-EXCEPTION: .*'DataFrame::%s\\(\\)'.*functional domain: "
                 "EXTERNAL_INFO \\(restricted by PO_NO_EXTERNAL_INFO\\)$", method, method), out);
+            assertRegex(sprintf("(?m)^restricted %s at run time: INVALID-FUNCTION-ACCESS: .*DataFrame::%s\\(.*"
+                "functional domain: EXTERNAL_INFO \\(restricted by PO_NO_EXTERNAL_INFO\\)$", method, method), out);
         }
 
         hash<string, list<int>> pools;

@@ -85,7 +85,7 @@ try {
 }
 
 # the pool statistics and the backends are external information: a Program restricted with PO_NO_EXTERNAL_INFO cannot
-# use them, and one without the restriction can
+# use them, neither in its code nor by name at run time, and one without the restriction can
 foreach string method in (("getArrowMemoryPoolInfo", "getArrowMemoryBackends")) {
     foreach int restriction in ((0, PO_NO_EXTERNAL_INFO)) {
         Program pgm(PO_NEW_STYLE | restriction);
@@ -96,5 +96,15 @@ foreach string method in (("getArrowMemoryPoolInfo", "getArrowMemoryBackends")) 
         } catch (hash<ExceptionInfo> ex) {
             printf("%s: %s: %s\n", label, ex.err, ex.desc);
         }
+    }
+}
+foreach string method in (("getArrowMemoryPoolInfo", "getArrowMemoryBackends")) {
+    Program pgm(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+    try {
+        pgm.parse(sprintf("auto sub get() { return call_static_method(\"DataFrame::DataFrame\", %y); }", method),
+            "run time");
+        printf("restricted %s at run time: %s\n", method, pgm.callFunction("get").type());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("restricted %s at run time: %s: %s\n", method, ex.err, ex.desc);
     }
 }
