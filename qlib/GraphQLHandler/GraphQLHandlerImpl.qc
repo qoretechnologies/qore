@@ -139,7 +139,9 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         @return the context value of the resolvers
 
         The handler checks the executor itself for every operation and every subscription event; \c private:internal,
-        so that compiled code calls it through its fast entry (qore#7856)
+        so that compiled code calls it through its fast entry (qore#7856), and so that a subclass can neither override
+        nor call it, which is intended: the decision is the handler's alone (it was \c private, so a subclass could
+        override it, before qore#7856)
     */
     private:internal hash<auto> getExecutionContext(hash<auto> cx) {
         # the decision kept while the restriction epoch does not change, for the same executor (qore#7303); the

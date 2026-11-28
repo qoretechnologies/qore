@@ -1293,7 +1293,7 @@ uint64_t qore_rt_load_self_member_for_call(const char* member_name, ExceptionSin
 int64_t qore_rt_restriction_epoch();
 
 //! The cache of one LoadSelfMember site of JIT or AOT code: the class-side resolution of the member (qore#7856)
-/** The layout is that of the zero-initialized LLVM global that QoreIRToLLVM::getSelfMemberSiteCache() emits for the
+/** The layout is that of the zero-initialized LLVM global that QoreIRToLLVM::emitLoadSelfMember() emits for the
     site: <tt>[QORE_SELF_MEMBER_SITE_CACHE_WORDS x i64]</tt>, in the image's writable data, so it needs no slot in the
     AOT context and no change of the AOT image format.  Each entry is published with a sequence lock: \c seq is odd
     while a thread writes the entry, and a reader that sees it change ignores the entry.  An entry is identified by
