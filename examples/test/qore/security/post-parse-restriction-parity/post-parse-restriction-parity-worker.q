@@ -119,7 +119,8 @@ foreach bool imported in (True, False) {
         }
         # an object of a subclass: the method is resolved by name and checked when the call is made
         push results, sprintf("%s-subclass=%s", label, call(p, "script_file", new SubScriptFile(ProbePath)));
-        # a call on a deleted object of a copy of the class raises the error of the dispatch by name
+        # a deleted object of a copy of the class is no value for the class type of the function's parameter, which
+        # refuses it in every mode (qore#7779): the first line of the error is given, without the variants tested
         {
             object o = make("ScriptFile");
             {
@@ -130,7 +131,7 @@ foreach bool imported in (True, False) {
                 p.callFunction("file_name", o);
                 push results, label + "-deleted=called";
             } catch (hash<ExceptionInfo> ex) {
-                push results, sprintf("%s-deleted=%s: %s", label, ex.err, ex.desc);
+                push results, sprintf("%s-deleted=%s: %s", label, ex.err, (ex.desc.split("\n"))[0]);
             }
         }
     }

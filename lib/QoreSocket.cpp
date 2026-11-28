@@ -710,12 +710,12 @@ static bool qore_socket_poll_is_deleted_object_error(ExceptionSink& xsink) {
     if (!xsink.isException()) {
         return false;
     }
-    QoreValue err = xsink.getExceptionErr();
-    if (err.getType() != NT_STRING) {
+    // the error can be an inline short string
+    QoreStringDataHelper err(xsink.getExceptionErr());
+    if (!err) {
         return false;
     }
-    const char* e = err.get<const QoreStringNode>()->c_str();
-    return !strcmp(e, "OBJECT-ALREADY-DELETED") || !strcmp(e, "OBJECT-INCOMPATIBLE");
+    return !strcmp(err.c_str(), "OBJECT-ALREADY-DELETED") || !strcmp(err.c_str(), "OBJECT-INCOMPATIBLE");
 }
 
 static void qore_socket_raise_poll_result_exception(const QoreHashNode* ex, ExceptionSink* xsink) {
