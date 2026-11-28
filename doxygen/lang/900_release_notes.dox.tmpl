@@ -3126,6 +3126,10 @@
     - an appender whose @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" object was deleted no longer
       uses its freed queue: the appender processes its events synchronously, and the queue's consumers return
       (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)
+    - @ref Qore::Program::getParseOptionStringList() "Program::getParseOptionStringList()" and
+      @ref Qore::ParseOptionCodeMap "ParseOptionCodeMap" cover every parse option; a Program with
+      \c PO_STRONG_ENCAPSULATION (every @ref modern "%modern" one) raised \c PARSE-OPTION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/7878">issue 7878</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
