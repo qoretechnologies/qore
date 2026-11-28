@@ -749,6 +749,10 @@ constexpr uint16_t QORE_AOT_BATCH_AOT_IDENTITY2_VERSION = 53;
 //!        (UserClosureVariant::getAOTBlockLocation()); the signature had the location of the block, and the errors
 //!        located at the signature, such as the error of a missing return value, had another line than in AST
 //!        (qore#7787)
+//!      - the signature flags of a user variant (a function, method or static method variant) have the bit
+//!        QORE_AOT_SIG_FLAG_DEPRECATED (0x0020) when the variant is declared deprecated: the variant read gets
+//!        QCF_DEPRECATED, and a call to it gives the DEPRECATED warning that a call to the variant parsed from source
+//!        gives; no record grows, and an image without the bit gives no warning, as before (qore#7899)
 //! The shared format version for the changes of the AOT3 batch (see v54 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT3_VERSION = 54;
 //! First format version whose debug IR can have HandlerAbandonReturn (see v54 above, qore#7625).
@@ -811,6 +815,9 @@ constexpr uint16_t QORE_AOT_VARIANT_PUBLIC_VERSION = 25;
 constexpr uint8_t QORE_AOT_VARIANT_FLAG_SYNCHRONIZED = 0x01;
 //! Variant-flags bit of FUNCTIONS records (QORE_AOT_VARIANT_PUBLIC_VERSION): the variant is module-public
 constexpr uint8_t QORE_AOT_VARIANT_FLAG_PUBLIC = 0x02;
+//! Signature-flags bit of a user variant's signature (writeVariantSignature(), see v54 above): the variant is declared
+//! deprecated (QCF_DEPRECATED), and a call to it gives a DEPRECATED warning as with its source (qore#7899)
+constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
 //! First format version with source locations of calls, members and default arguments (see v26 above).
 constexpr uint16_t QORE_AOT_SOURCE_LOCATIONS_VERSION = 26;
 //! First format version whose ListIndexSlice steps record which selectors are ranges (see v27 above).

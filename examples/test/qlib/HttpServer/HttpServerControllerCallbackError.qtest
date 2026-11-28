@@ -27,6 +27,9 @@ class HttpServerControllerCallbackErrorTest inherits QUnit::Test {
     private {
         #! The child script; its argument selects how the server and the controller's logger are created
         const ChildScript = "%%modern
+# the deprecated constructor is called on purpose, and the checks read stderr, where its warning would be; it is
+# given for the module loaded from its AOT image too (qore#7899)
+%%disable-warning deprecated
 %%prepend-module-path \"%s\"
 %%requires Logger
 %%requires HttpServerUtil
