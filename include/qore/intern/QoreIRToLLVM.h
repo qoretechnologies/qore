@@ -2090,6 +2090,12 @@ private:
     //! handler's frame (qore#6831)
     void emitHandlerRunLocation();
     llvm::FunctionType* aotBodyFunctionType(bool takes_body_entry_location) const;
+    //! Returns the type of the native function of an outlined function-body helper in the mode of the lowering
+    /** AOT: aotBodyFunctionType(); JIT, for the helpers of a function split before its compilation (qore#6379):
+        <tt>i64 (ptr xsink[, ptr loc, ptr stmt])</tt>, the function type of JIT code with the body's entry location
+        when \a takes_body_entry_location
+    */
+    llvm::FunctionType* outlinedBodyFunctionType(bool takes_body_entry_location) const;
 
     //! Cached ptr-to-ptr for the thread's call site, the location of the call being made (QoreRcCallSiteHelper)
     llvm::Value* call_site_cache_ptr = nullptr;

@@ -128,6 +128,16 @@ DLLLOCAL bool qore_ir_collect_handler_written_locals(const QoreIRFunction& ir_fu
 */
 DLLLOCAL bool qore_ir_function_may_deopt(const QoreIRFunction& ir_func);
 
+//! Splits the large function \a fn into a coordinator and bounded helpers before its JIT compilation (qore#6379)
+/** Outlines regions of \a fn, a private copy of a function's IR, with the outliner of qcc (lib/QoreAOT.cpp,
+    design/aot-function-outlining.md): \a fn becomes the coordinator, which calls its helpers
+    (QoreIRFunction::jit_split_helpers), and its QoreIRFunction::ast_visible_body_locals gives the body locals that the
+    wrapper of its native code instantiates, which include the IR-only locals that a helper shares with it.
+
+    @return true if the function was split; false with the reason in \a why if not, when \a fn is unchanged
+*/
+DLLLOCAL bool qore_jit_split_function(QoreIRFunction& fn, std::string& why);
+
 //! Sets QoreIRFunction::param_take_over of \a ir_func for the \a num_params parameters \a params of its signature
 /** The AST interpreter's parameter takes the caller's temporary argument over (UserVariantBase::setupCall()), so a
     write to the parameter releases the argument, and the destructor of an object that the caller no longer holds runs
@@ -4937,6 +4947,15 @@ public:
         return cost == 1 ? 0 : cost;
     }
 
+    //! Forgets the sizes that getInstructionCount() and getHandlerCostEstimate() memoized
+    /** For a function whose blocks a transform changed, which no other thread reads: the private copy of a function's
+        IR that the JIT splits (qore_jit_split_function())
+    */
+    void resetSizeCaches() {
+        cached_instruction_count.store(0, std::memory_order_relaxed);
+        cached_handler_cost.store(0, std::memory_order_relaxed);
+    }
+
     QoreIRBasicBlock* createBlock(const std::string& block_name) {
         auto block = std::make_unique<QoreIRBasicBlock>(block_name);
         QoreIRBasicBlock* ptr = block.get();
@@ -5038,6 +5057,11 @@ public:
     std::string aot_symbol_owner;
     //! Transient native helper signature, set only when the helper releases one of its owner's root locals.
     bool takes_body_entry_location = false;
+    //! the helpers of a function split before its JIT compilation (qore_jit_split_function(), qore#6379)
+    /** Owned by the coordinator, the private copy of the function's IR, as long as the native code compiled from them
+        exists (see UserVariantBase::jit_owned_ir)
+    */
+    std::vector<std::unique_ptr<QoreIRFunction>> jit_split_helpers;
     //! the count of the on_block_exit handlers lowered for this function; numbers their names deterministically
     uint32_t handler_name_seq = 0;
     //! Source QoreFunction this IR was lowered from.

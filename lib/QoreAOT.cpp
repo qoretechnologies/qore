@@ -3835,6 +3835,26 @@ static const AOTFnOutlineTunables& aotFnOutlineTunables() {
     return tunables;
 }
 
+//! The thresholds of the split of a large function into bounded LLVM functions before its JIT compilation (qore#6379)
+/** The JIT outlines a function the size of its IR at least QORE_JIT_SPLIT_MIN_INSTS (QoreJIT::getSplitMinIRInstructions(),
+    0 disables the split) into regions of about QORE_JIT_SPLIT_TARGET_INSTS IR instructions; only the size of the IR
+    counts, not the number of its blocks
+*/
+static const AOTFnOutlineTunables& jitSplitTunables() {
+    static constinit QoreLazyValue<AOTFnOutlineTunables> tunables_setting([]() -> AOTFnOutlineTunables {
+        AOTFnOutlineTunables t;
+        const size_t min_insts = static_cast<size_t>(QoreJIT::getSplitMinIRInstructions());
+        t.enabled = min_insts > 0;
+        t.transform = true;
+        t.min_fn_insts = min_insts ? min_insts : SIZE_MAX;
+        t.min_fn_blocks = SIZE_MAX;
+        t.target_region_insts = static_cast<size_t>(QoreJIT::getSplitTargetIRInstructions());
+        return t;
+    });
+    const AOTFnOutlineTunables& tunables = tunables_setting.get();
+    return tunables;
+}
+
 static bool aotFunctionBodyMayBeOutlined(const QoreIRFunction& func) {
     const AOTFnOutlineTunables& tun = aotFnOutlineTunables();
     if (!tun.enabled) {
@@ -4204,8 +4224,7 @@ public:
     //! Analyze the function and select outline regions.  Returns false when
     //! the function does not qualify or no safe regions were found.
     bool analyze(const QoreIRFunction& fn, std::vector<AOTFnOutlineRegion>& regions,
-            bool emit_debug = true) {
-        const AOTFnOutlineTunables& tun = aotFnOutlineTunables();
+            bool emit_debug = true, const AOTFnOutlineTunables& tun = aotFnOutlineTunables()) {
         const bool dbg = emit_debug && QORE_ENV_IS_SET("QORE_AOT_DEBUG");
         size_t n = fn.blocks.size();
         if (n < 3) {
@@ -5175,9 +5194,9 @@ public:
     }
 
     //! Analyze and transform; returns true when the function was outlined.
-    bool run(QoreIRFunction* func, bool emit_debug = true) {
+    bool run(QoreIRFunction* func, bool emit_debug = true,
+            const AOTFnOutlineTunables& tun = aotFnOutlineTunables()) {
         const bool dbg = emit_debug && QORE_ENV_IS_SET("QORE_AOT_DEBUG");
-        const AOTFnOutlineTunables& tun = aotFnOutlineTunables();
         if (!tun.enabled || !tun.transform) {
             return false;
         }
@@ -5228,7 +5247,7 @@ public:
         std::vector<AOTFnOutlineRegion> regions;
         {
             AOTFnOutlineAnalysis analysis;
-            if (!analysis.analyze(*func, regions, emit_debug)) {
+            if (!analysis.analyze(*func, regions, emit_debug, tun)) {
                 undo();
                 return false;
             }
@@ -5390,6 +5409,22 @@ public:
         }
         // the debug IR serialized after this is that of the function as it was (#6201)
         assert(shapeOf(*fn) == original_shape);
+        fn = nullptr;
+    }
+
+    //! Keeps the transform after run() returned true: the function stays outlined, and the caller takes the helpers
+    /** For the JIT, which outlines a private copy of a function's IR that is never serialized nor run by the IR
+        interpreter (qore#6379); the function had no paths of the debugger's flow requests, which run() sets aside and
+        only undo() puts back
+    */
+    void commit() {
+        assert(fn);
+        assert(detached_debug_flow.blocks.empty() && detached_debug_flow.targets.empty()
+            && detached_debug_flow.incomings.empty());
+        undo_records.clear();
+        split_records.clear();
+        saved_all_body_locals.clear();
+        all_body_locals_saved = false;
         fn = nullptr;
     }
 
@@ -6199,6 +6234,114 @@ static bool aotLowerOutlinedFnHelpers(std::vector<AOTOutlinedHelper>& helpers, b
             f->addFnAttr(llvm::Attribute::NoInline);
         }
     }
+    return true;
+}
+
+// documented in QoreIR.h
+bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
+    assert(fn.jit_split_helpers.empty());
+    const AOTFnOutlineTunables& tun = jitSplitTunables();
+    if (!tun.enabled) {
+        why = "the split is disabled";
+        return false;
+    }
+    // a deopt in a helper would leave the coordinator running (v1: never split; no lowering makes a guard with a
+    // deopt target now)
+    if (qore_ir_function_may_deopt(fn)) {
+        why = "the function can deoptimize";
+        return false;
+    }
+    for (const auto& block : fn.blocks) {
+        // JIT IR has no paths of the debugger's flow requests (design/debug-flow-edges.md, decision L1), which
+        // commit() could not keep
+        if (block->debug_flow) {
+            why = "the function has paths of the debugger's flow requests";
+            return false;
+        }
+    }
+    // the body locals of the function and those that have IR storage (QoreIRFunction::hasIRStorage(): IR-only locals,
+    // reference slots and object locals with a real reference) before the split
+    const std::vector<LocalVar*> body_locals = fn.all_body_locals;
+    std::unordered_set<const void*> ir_storage_before;
+    ir_storage_before.reserve(body_locals.size());
+    for (LocalVar* lv : body_locals) {
+        const void* key = reinterpret_cast<const void*>(lv);
+        if (fn.hasIRStorage(key)) {
+            ir_storage_before.insert(key);
+        }
+    }
+    AOTFunctionOutliner outliner;
+    if (!outliner.run(&fn, true, tun)) {
+        why = "no region of the function can be outlined";
+        return false;
+    }
+    outliner.commit();
+    // the coordinator's size is that of what the helpers left of it
+    fn.resetSizeCaches();
+
+    // the locals that a helper shares with its coordinator are on the runtime stack in both (transformRegion() takes
+    // them out of the sets of the locals with IR storage), and the shared locals that had IR storage are instantiated
+    // by the wrapper of the native code, as the other locals on the runtime stack are, as a function of a program
+    // with a debugger has all its locals there (see UserVariantBase::setCachedIR()): the native code of the
+    // coordinator and of its helpers reads them as pre-instantiated locals
+    std::unordered_set<const LocalVar*> runtime;
+    runtime.reserve(fn.ast_visible_body_locals.size());
+    for (LocalVar* lv : fn.ast_visible_body_locals) {
+        runtime.insert(lv);
+    }
+    std::vector<LocalVar*> runtime_body_locals;
+    runtime_body_locals.reserve(body_locals.size());
+    for (LocalVar* lv : body_locals) {
+        const void* key = reinterpret_cast<const void*>(lv);
+        if (runtime.count(lv)) {
+            runtime_body_locals.push_back(lv);
+            continue;
+        }
+        if (lv->closureUse() || !ir_storage_before.count(key) || fn.hasIRStorage(key)) {
+            continue;
+        }
+        // demoted by a region that shares it
+        runtime_body_locals.push_back(lv);
+        fn.pre_instantiated_locals.insert(key);
+        fn.pre_instantiated_cache.insert(lv);
+    }
+    fn.ast_visible_body_locals = std::move(runtime_body_locals);
+
+    // the helpers run in the coordinator's frame and Program: the JIT lowering reads the function's Program, owner,
+    // variant, statement block and debugger program, as its native code embeds them
+    fn.jit_split_helpers.reserve(outliner.helpers.size());
+    for (AOTOutlinedHelper& h : outliner.helpers) {
+        QoreIRFunction& helper = *h.ir_func;
+        helper.display_name = fn.getDisplayName();
+        helper.source_qf = fn.source_qf;
+        helper.source_variant = fn.source_variant;
+        helper.source_statement_block = fn.source_statement_block;
+        helper.source_dpgm_addr = fn.source_dpgm_addr;
+        helper.pgm = fn.pgm;
+        helper.pgm_id = fn.pgm_id;
+        helper.jit_owner = fn.jit_owner;
+        helper.static_call_context = fn.static_call_context;
+        helper.static_class_ctx = fn.static_class_ctx;
+        helper.needs_call_frame = fn.needs_call_frame;
+        helper.reflective_frame = fn.reflective_frame;
+        helper.param_local_vars = fn.param_local_vars;
+        helper.self_local = fn.self_local;
+        // the JIT code of a function instantiates its body locals that have IR storage itself (they are not
+        // pre-instantiated, see UserVariantBase::setCachedIR()), also those that its lowering keeps on the runtime
+        // stack (the locals of handlers in a function whose handlers run with tables, QoreIRToLLVM); a local that
+        // only the helper references is the helper's, as in the function: transformRegion() made it pre-instantiated,
+        // as the AOT code wants, and the JIT code of the helper used it on the runtime stack without instantiating it
+        for (LocalVar* lv : helper.all_body_locals) {
+            const void* key = reinterpret_cast<const void*>(lv);
+            if (helper.hasIRStorage(key)) {
+                helper.pre_instantiated_locals.erase(key);
+                helper.pre_instantiated_cache.erase(lv);
+            }
+        }
+        // the demoted locals are pre-instantiated in the helpers too (transformRegion() makes every shared local one)
+        fn.jit_split_helpers.push_back(std::move(h.ir_func));
+    }
+    outliner.helpers.clear();
     return true;
 }
 

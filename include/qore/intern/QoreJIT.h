@@ -1022,6 +1022,26 @@ public:
     */
     static uint64_t getMaxJITLLVMInstructions();
 
+    //! Returns the IR instruction count from which a function is split into bounded LLVM functions before its native
+    //! compilation, 0 if no function is split (qore#6379)
+    /** LLVM's code generation, the register allocator in particular, costs more than linearly in the size of one
+        LLVM function: a function of this size or larger is compiled as a coordinator that calls helpers of about
+        getSplitTargetIRInstructions() IR instructions each (qore_jit_split_function()), so that its compile cost is
+        linear in its size; the budgets above then apply to each of the functions, and getMaxSplitIRInstructions() to
+        the whole function.  Override the default with QORE_JIT_SPLIT_MIN_INSTS; an invalid or empty value is ignored.
+    */
+    static uint64_t getSplitMinIRInstructions();
+
+    //! Returns the IR instruction count that the split of a function aims at for each helper (see
+    //! getSplitMinIRInstructions()); QORE_JIT_SPLIT_TARGET_INSTS overrides the default of 1500
+    static uint64_t getSplitTargetIRInstructions();
+
+    //! Returns the largest IR instruction count of a function that is split and compiled natively, 0 for no limit
+    /** A larger function stays on the IR tier (see getSplitMinIRInstructions()).  The default is 200000; override it
+        with QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS, where 0 means "no limit"
+    */
+    static uint64_t getMaxSplitIRInstructions();
+
     //! Returns the process-wide LLVM optimization level used for JIT compilation.
     /** 0 (no optimization) to 3 (most aggressive); the default is 3, matching the default of the
         qcc AOT compiler.  Overridable with the
@@ -1198,11 +1218,13 @@ public:
     /** @param queued called once the work is queued, before a synchronous compile is waited for
         (QORE_JIT_SYNC_COMPILE), and not called if the work is refused; the teardown of the work's Programs drains or
         detaches queued work
+        @param split true if the function, compiled alone from \a owned_ir_func, is split into bounded functions before
+        it is compiled (qore_jit_split_function(), qore#6379)
     */
     void enqueueBgCompile(const AbstractQoreFunctionVariant* variant, const QoreIRFunction* ir_func,
             void* deopt_counter, const std::vector<BatchCallee>* callees = nullptr,
             std::shared_ptr<QoreIRFunction> owned_ir_func = nullptr,
-            const std::function<void()>& queued = std::function<void()>());
+            const std::function<void()>& queued = std::function<void()>(), bool split = false);
 
     //! Wait for all pending background compilations to complete.
     //! Used during shutdown, and after every enqueue when syncBgCompile() is set.
@@ -1378,6 +1400,8 @@ private:
         std::vector<BatchCallee> callees;                   //!< direct callees (if any)
         std::vector<AbstractQoreFunctionVariant*> variant_refs; //!< refs keeping queued variants alive
         bool has_callees = false;                           //!< true if callees should be compiled
+        //! true if the function, compiled alone from owned_ir_func, is split before it is compiled (qore#6379)
+        bool split = false;
         //! the Programs whose code the work lowers, each one once; set when the work is accepted
         std::vector<const QoreProgram*> pgms;
         //! holds back the free of the declarations that the IR of a specialization names, which the enqueuing thread

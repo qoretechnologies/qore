@@ -8322,6 +8322,12 @@ bool UserVariantBase::areAllBodyLocalsIROnly() const {
     if (QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire)) {
         return ctx->all_body_locals_ir_only;
     }
+    // the native code of a split function also has the IR-only locals that its helpers share on the runtime stack
+    if (const std::vector<LocalVar*>* locals = jit_runtime_body_locals.load(std::memory_order_acquire)) {
+        if (!locals->empty()) {
+            return false;
+        }
+    }
     return all_body_locals_ir_only.load(std::memory_order_acquire);
 }
 
@@ -8351,6 +8357,10 @@ void UserVariantBase::publishIRContextFlags(const IRContextFlags& flags) const {
 const std::vector<LocalVar*>& UserVariantBase::getASTVisibleBodyLocals() const {
     if (QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire)) {
         return ctx->runtime_body_locals;
+    }
+    // the native code of a split function (qore#6379)
+    if (const std::vector<LocalVar*>* locals = jit_runtime_body_locals.load(std::memory_order_acquire)) {
+        return *locals;
     }
     const QoreIRFunction* ir = getCachedIR();
     assert(ir);
@@ -9699,6 +9709,13 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     continue;
                 }
 
+                // a function large enough to be split is compiled alone, split, and its native code is never replaced
+                // by that of a batch (see UserVariantBase::jit_runtime_body_locals, qore#6379)
+                if (QoreJIT::getSplitMinIRInstructions()
+                        && callee_ir->getInstructionCount() >= QoreJIT::getSplitMinIRInstructions()) {
+                    continue;
+                }
+
                 // Include callees even if already JIT-compiled — the batch module
                 // can emit direct LLVM calls to the callee's in-module function,
                 // bypassing the qore_rt_call_fast() runtime dispatch overhead.
@@ -9753,6 +9770,34 @@ void UserVariantBase::attemptJITCompilation() const {
     // compilation work that costs far more than it returns; see QoreJIT::getMaxJITIRInstructions().
     const size_t jit_ir_budget = static_cast<size_t>(QoreJIT::getMaxJITIRInstructions());
     const size_t instruction_count = ir->getInstructionCount();
+
+    // a large function is compiled alone, split into bounded functions (qore#6379): its private copy of the IR, which
+    // the split transforms, is lowered here, as the private IR of a batch is; the budgets apply to the functions of
+    // the split when it is compiled (QoreJIT::compileFunctionInternal())
+    std::shared_ptr<QoreIRFunction> split_ir;
+    {
+        const size_t split_min = static_cast<size_t>(QoreJIT::getSplitMinIRInstructions());
+        const size_t split_max = static_cast<size_t>(QoreJIT::getMaxSplitIRInstructions());
+        if (split_min && instruction_count >= split_min && (!split_max || instruction_count <= split_max)
+                && statements) {
+            split_ir.reset(lowerIRFunction(ir->getDisplayName().c_str(), ir->name, nullptr, nullptr, false, false));
+        }
+    }
+    if (split_ir) {
+        const AbstractQoreFunctionVariant* split_variant = dynamic_cast<const AbstractQoreFunctionVariant*>(this);
+        if (!split_variant) {
+            jit_compile_state.store(2, std::memory_order_release);
+            jit_compile_failed.store(true, std::memory_order_release);
+            return;
+        }
+        if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+            fprintf(stderr, "[BG-JIT] splitting '%s' (%zu IR instructions)\n", ir->name.c_str(), instruction_count);
+        }
+        QoreJIT::instance().enqueueBgCompile(split_variant, ir, getDeoptCounterPtr(), nullptr, std::move(split_ir),
+            std::function<void()>(), true);
+        return;
+    }
+
     if (jit_ir_budget && instruction_count > jit_ir_budget) {
         // Mark the decision complete so OSR and invocation thresholds cannot repeatedly resubmit
         // the same oversized function.
@@ -9893,6 +9938,14 @@ void UserVariantBase::attemptJITRecompilation() const {
     // One acquire load for the whole function: the published body never changes.
     QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
     assert(ir);
+
+    // the native code of a split function is never replaced: a call reads the body locals of its wrapper with the
+    // code (jit_runtime_body_locals), and a split function makes no deopt that would ask for a recompilation
+    // (qore_jit_split_function(), qore#6379)
+    if (jit_runtime_body_locals.load(std::memory_order_acquire)) {
+        jit_recompile_state.store(2, std::memory_order_release);
+        return;
+    }
 
     // Try to acquire the compile lock non-blocking
     if (!QoreJIT::instance().tryAcquireCompileLock()) {
@@ -10434,9 +10487,12 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
 
             if (!gate || (gate->enter(xsink) >= 0)) {
                 // Instantiate the locals that the compiled body accesses through the runtime stack.
+                // (those of the native code of a split function, which the call loaded the code of, qore#6379)
+                const std::vector<LocalVar*>* split_body_locals = aot_ctx ? nullptr
+                    : jit_runtime_body_locals.load(std::memory_order_acquire);
                 const std::vector<LocalVar*>& body_locals = aot_ctx
                     ? aot_ctx->runtime_body_locals
-                    : ir->ast_visible_body_locals;
+                    : (split_body_locals ? *split_body_locals : ir->ast_visible_body_locals);
 
                 // Instantiate AST-visible body locals so that AST Invoke callbacks
                 // can find them on the thread-local stack.  Closure-use vars must
