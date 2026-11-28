@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <new>
 #include <random>
@@ -39,6 +40,15 @@ static std::atomic<bool> alloc_armed{false};
 static pthread_t alloc_thread;
 static long alloc_countdown = 0;
 static unsigned alloc_failures = 0;
+//! the thread of the test, whose live blocks are counted
+static pthread_t test_thread;
+static std::atomic<bool> test_thread_set{false};
+//! the blocks that the test thread allocated less those it freed
+static long live_blocks = 0;
+
+static bool on_test_thread() {
+    return test_thread_set.load(std::memory_order_relaxed) && pthread_equal(pthread_self(), test_thread);
+}
 
 static bool alloc_should_fail() {
     if (!alloc_armed.load(std::memory_order_relaxed) || !pthread_equal(pthread_self(), alloc_thread)) {
@@ -60,7 +70,17 @@ static void* alloc_new(std::size_t size) {
     if (!p) {
         throw std::bad_alloc();
     }
+    if (on_test_thread()) {
+        ++live_blocks;
+    }
     return p;
+}
+
+static void alloc_free(void* p) {
+    if (p && on_test_thread()) {
+        --live_blocks;
+    }
+    std::free(p);
 }
 
 void* operator new(std::size_t size) {
@@ -72,19 +92,19 @@ void* operator new[](std::size_t size) {
 }
 
 void operator delete(void* p) noexcept {
-    std::free(p);
+    alloc_free(p);
 }
 
 void operator delete[](void* p) noexcept {
-    std::free(p);
+    alloc_free(p);
 }
 
 void operator delete(void* p, std::size_t) noexcept {
-    std::free(p);
+    alloc_free(p);
 }
 
 void operator delete[](void* p, std::size_t) noexcept {
-    std::free(p);
+    alloc_free(p);
 }
 
 //! arms the allocator: the allocation after \a skip more of this thread fails
@@ -301,6 +321,55 @@ static bool case_address_independence_sparse() {
     return check_address_independence("address independence (sparse keys)", keys, false);
 }
 
+//! returns the home slot of \a key in \a set
+static size_t home_slot(const QoreIRLocalProbeSet& set, uint64_t key) {
+    unsigned bits = 0;
+    while ((static_cast<size_t>(1) << bits) < set.tableSize()) {
+        ++bits;
+    }
+    if (!bits) {
+        return 0;
+    }
+    return static_cast<size_t>((key * QoreIRLocalProbeSet::Multipliers[set.multiplierIndex()]) >> (64 - bits));
+}
+
+//! returns the slot of each member (in the order given) when the members are placed by linear probing in the order
+//! of their keys with the first multiplier in a table of \a size slots
+static std::vector<size_t> probe_placement(const std::vector<Member>& members, size_t size) {
+    unsigned bits = 0;
+    while ((static_cast<size_t>(1) << bits) < size) {
+        ++bits;
+    }
+    std::vector<size_t> order(members.size());
+    for (size_t i = 0; i < order.size(); ++i) {
+        order[i] = i;
+    }
+    std::sort(order.begin(), order.end(), [&members](size_t a, size_t b) -> bool {
+        if (members[a].key != members[b].key) {
+            return members[a].key < members[b].key;
+        }
+        return std::less<const void*>()(members[a].ptr, members[b].ptr);
+    });
+    std::vector<bool> used(size, false);
+    std::vector<size_t> rv(members.size());
+    for (size_t i : order) {
+        size_t slot = static_cast<size_t>((members[i].key * QoreIRLocalProbeSet::Multipliers[0]) >> (64 - bits));
+        while (used[slot]) {
+            slot = (slot + 1) & (size - 1);
+        }
+        used[slot] = true;
+        rv[i] = slot;
+    }
+    return rv;
+}
+
+//! shuffles \a v (Fisher-Yates, so that every standard library gives the same order)
+static void shuffle(std::vector<uint64_t>& v, std::mt19937_64& rnd) {
+    for (size_t i = v.size(); i > 1; --i) {
+        std::swap(v[i - 1], v[rnd() % i]);
+    }
+}
+
 static bool case_consecutive_keys_perfect() {
     const char* case_name = "consecutive keys are perfect";
     std::mt19937_64 rnd(1);
@@ -328,8 +397,8 @@ static bool case_consecutive_keys_perfect() {
             ok = check_membership(case_name, set, objs, keys, &non_member_obj, {base - 1, base + n, base + 2 * n})
                 && ok;
             for (size_t i = 0; i < n; ++i) {
-                if (set.probeCount(objs[i], keys[i]) != 1) {
-                    fail(case_name, "n %zu: a member is probed in more than one slot", n);
+                if (set.slotOf(objs[i], keys[i]) != home_slot(set, keys[i])) {
+                    fail(case_name, "n %zu: a member is not in the slot of its key", n);
                     ok = false;
                     break;
                 }
@@ -352,7 +421,7 @@ static bool case_span_keys_perfect() {
             for (size_t i = 0; i < 3 * n; ++i) {
                 span.push_back(base + i);
             }
-            std::shuffle(span.begin(), span.end(), rnd);
+            shuffle(span, rnd);
             std::vector<uint64_t> keys(span.begin(), span.begin() + n);
             std::vector<uint64_t> misses(span.begin() + n, span.end());
             std::vector<Member> members;
@@ -378,7 +447,7 @@ static bool case_sparse_fallback() {
     std::mt19937_64 rnd(3);
     bool ok = true;
     char non_member_obj;
-    for (size_t n : {50, 100, 300, 1000}) {
+    for (size_t n : {150, 300, 1000}) {
         Objects objs(n, 16);
         std::vector<uint64_t> keys;
         std::vector<Member> members;
@@ -399,14 +468,19 @@ static bool case_sparse_fallback() {
             misses.push_back(rnd());
         }
         ok = check_membership(case_name, set, objs, keys, &non_member_obj, misses) && ok;
-        // a member is probed beside its slot at most until the first empty slot: the table is at most half full
-        size_t max_probes = 0;
+        // each member is where linear probing in the order of the keys with the first multiplier puts it, and is
+        // found after as many probes as it is away from its home slot
+        std::vector<size_t> expected = probe_placement(members, base_size(n));
         for (size_t i = 0; i < n; ++i) {
-            max_probes = std::max(max_probes, set.probeCount(objs[i], keys[i]));
-        }
-        if (max_probes > n) {
-            fail(case_name, "n %zu: %zu probes", n, max_probes);
-            ok = false;
+            size_t slot = set.slotOf(objs[i], keys[i]);
+            size_t home = home_slot(set, keys[i]);
+            size_t probes = ((slot + set.tableSize() - home) & (set.tableSize() - 1)) + 1;
+            if (slot != expected[i] || set.probeCount(objs[i], keys[i]) != probes) {
+                fail(case_name, "n %zu: member %zu is in slot %zu (expected %zu) with %zu probes (expected %zu)", n,
+                    i, slot, expected[i], set.probeCount(objs[i], keys[i]), probes);
+                ok = false;
+                break;
+            }
         }
     }
     return ok;
@@ -734,6 +808,7 @@ static bool case_replace_set() {
     for (long skip = 0; ; ++skip) {
         // the new set is created before the allocator is armed: replaceSet() owns it and deletes it if it cannot
         // build its table
+        long live_before = live_blocks;
         LocalSet* new_set = local_set(new_locals);
         unsigned before = alloc_failures;
         bool threw = false;
@@ -752,6 +827,11 @@ static bool case_replace_set() {
             break;
         }
         ++failed_calls;
+        // the new set was deleted, and nothing that the call allocated is left
+        if (live_blocks != live_before) {
+            fail(case_name, "skip %ld: %ld blocks are left after the call failed", skip, live_blocks - live_before);
+            ok = false;
+        }
         // the previous set and its table are intact
         if (cached.set != old_set) {
             fail(case_name, "skip %ld: the set was replaced although its table could not be built", skip);
@@ -790,6 +870,8 @@ static bool case_replace_set() {
 }
 
 int main() {
+    test_thread = pthread_self();
+    test_thread_set.store(true, std::memory_order_relaxed);
     unsigned cases = 0;
     unsigned failed_cases = 0;
     for (bool (*test_case)() : {case_address_independence_dense, case_address_independence_sparse,

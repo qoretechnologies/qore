@@ -4970,6 +4970,8 @@ public:
     template <typename T, typename KeyOf>
     DLLLOCAL static void replaceSet(const std::unordered_set<const T*>*& owned_set, QoreIRLocalProbeSet& probe,
             std::unordered_set<const T*>* set, KeyOf key_of) {
+        // a set cannot replace itself: it would be deleted
+        assert(!set || set != owned_set);
         // owned from now on: deleted if the table cannot be built
         std::unique_ptr<std::unordered_set<const T*>> new_set(set);
         QoreIRLocalProbeSet new_probe;

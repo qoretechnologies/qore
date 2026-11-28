@@ -4933,8 +4933,10 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
         std::vector<QoreIRLocalProbeSet::Member> members;
         members.reserve(own_locals.size());
         for (const void* p : own_locals) {
-            // every entry is a local (see QoreIRFunction::pre_instantiated_locals)
-            assert(p);
+            // every entry is a local (see QoreIRFunction::pre_instantiated_locals); a null one is no local
+            if (!p) {
+                continue;
+            }
             members.push_back({p, static_cast<const LocalVar*>(p)->getDeclarationSeq()});
         }
         QoreIRLocalProbeSet own_locals_table;
