@@ -38,6 +38,7 @@ class StaticVarCopyTest inherits QUnit::Test {
         addTestCase("a failed copy while the source variable is assigned", \faultCopyTest());
         addTestCase("imports while another thread assigns the source variable", \concurrentTest());
         addTestCase("an import while the deferred initializer of the variable runs", \initImportTest());
+        addTestCase("an initializer that assigns its own variable", \initSelfAssignTest());
         addTestCase("imports while other threads make the first reads of the source variable",
             \initConcurrentTest());
         set_return_value(main());
@@ -240,6 +241,48 @@ int sub calls() {
         assertEq(3, src.callFunction("calls"));
         # the source keeps its value
         assertEq("init-2", src.callFunction("read_v"));
+    }
+
+    initSelfAssignTest() {
+        # the initializers assign their own variables through a method, which the parse does not refuse, at parse
+        # commit and, deferred, at the first read; the value of the initializer replaces the assignment
+        Program src(PO_NEW_STYLE);
+        src.parse("class SA {
+    public {
+        static int calls = 0;
+        static string s = SA::setS();
+        static int i = SA::setI();
+        static string d = SA::setD();
+    }
+    static string setS() {
+        SA::s = \"assigned\";
+        return \"init-\" + SA::s;
+    }
+    static int setI() {
+        SA::i = 1;
+        return SA::i + 1;
+    }
+    static string setD() {
+        SA::d = \"assigned\";
+        if (!SA::calls++) {
+            throw \"AOT-PENDING-CLASS\", \"pending at parse commit\";
+        }
+        return \"init-\" + SA::d;
+    }
+}
+list<auto> sub read() {
+    return (SA::s, SA::i, SA::d, SA::calls);
+}", "static-var-self-assign");
+        # the deferred initializer of d ran at parse commit and again at the first read
+        assertEq(("init-assigned", 2, "init-assigned", 2), src.callFunction("read"));
+        # an import of the class copies the initialized variables
+        Program target(PO_NEW_STYLE);
+        *hash<auto> h = AncestryProbe::copyFault(target, src, "SA", NOTHING, False, 0);
+        if (h) {
+            assertFalse(h.fault);
+            target.parse("list<auto> sub read() { return (SA::s, SA::i, SA::d); }", "static-var-self-assign-target");
+            assertEq(("init-assigned", 2, "init-assigned"), target.callFunction("read"));
+        }
     }
 
     initConcurrentTest() {

@@ -17079,6 +17079,12 @@ int QoreVarInfo::assignInitFiltered(const char* name, QoreValue v, ExceptionSink
             // initialized by another thread's initializer in the meantime, or its value released: this value is not
             // the initial value
             left = nullptr;
+        } else if (from_initializer && val.assigned) {
+            // the initializer assigned its own variable (its reads and writes of it do not run it again): its value
+            // replaces that assignment, as an assignment does
+            QoreValue nv = holder.release();
+            left = val.assignAssume(nv);
+            eval_init.store(true, std::memory_order_release);
         } else {
             // a slot with an optimized value type returns any value it cannot store
             left = assignInit(holder.release());
