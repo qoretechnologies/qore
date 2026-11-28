@@ -110,7 +110,8 @@ module WebUtil {
       freedom (see @ref WebUtil::StaticTextTemplateBase::RestrictedTemplateRemovedParseOptions
       "StaticTextTemplateBase::RestrictedTemplateRemovedParseOptions") are removed, so the parse options that the
       caller gives can only add restrictions, and template code cannot load modules; the Program is independent of
-      the Program that creates it
+      the Program that creates it; a template whose setup code or source (with a parse directive such as
+      \c %%allow-returns) gives it one of these options is refused with \c TEMPLATE-SANDBOX-ERROR
     - the manager must have a wall time limit (see @ref Qore::SandboxManager::setWallTimeLimit()
       "SandboxManager::setWallTimeLimit()"), so that a template cannot run forever, and a memory limit (see
       @ref Qore::SandboxManager::setMemoryLimit() "SandboxManager::setMemoryLimit()"); a manager without them is
@@ -144,10 +145,15 @@ module WebUtil {
       \c current link switched to a new release directory) gives status 404 until a new handler is created
     - a file with more than one link (the \c nlink value of its status) is answered in the same way, as it can be a
       hard link to a file outside of the root; the status is read again for this check (not from the stat cache),
-      and the file that is opened, also for streaming, is checked again
+      and the file that is opened, also for streaming, is checked again: it is opened without blocking (so that a
+      FIFO that replaces it cannot block the request), and it must be a regular file with one link and the file that
+      was checked (the same device and inode), otherwise the request is answered as for a file that does not exist
+    - an index file (see @ref WebUtil::FileHandler::indexes "FileHandler::indexes") whose real path is not under the
+      file root is taken not to exist
     - whether a file is a template is decided by the extension of its real path, compared in lower case, so that the
       source of a template is not served as a static file through a link or a name in another case; a pre-compressed
-      variant is used only if its real path is the real path of the file with the extension of the variant
+      variant is used only if it is a regular file (not a link) whose real path is the real path of the file with the
+      extension of the variant, and if the file that is opened is that file
     - a template whose setup or compilation fails is not kept, and @ref WebUtil::FileHandler "FileHandler" answers
       the request with status 500; the description of a \c TEMPLATE-ERROR does not contain the source of the
       template, which is in the \c source key of the exception's \c arg, so the client gets it only with an
@@ -562,8 +568,25 @@ public class StaticTextTemplateBase {
             throw "TEMPLATE-ERROR", sprintf("the restrictions of the template Program to replace cannot be read: "
                 "%s: %s", ex.err, ex.desc);
         }
-        return po & ~(PO_POSITIVE_OPTIONS | PO_FREE_OPTIONS | PO_IN_MODULE | PO_NO_TOP_LEVEL_STATEMENTS
-            | PO_REQUIRE_PROTOTYPES | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        return po & ~(PO_POSITIVE_OPTIONS | RestrictedTemplateRemovedParseOptions | PO_FREE_OPTIONS | PO_IN_MODULE
+            | PO_NO_TOP_LEVEL_STATEMENTS | PO_REQUIRE_PROTOTYPES | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+    }
+
+    #! verifies that a restricted template Program has none of the options that give more freedom
+    /** @param p the template Program
+        @param what what has run in the Program, for the exception
+
+        @throw TEMPLATE-SANDBOX-ERROR \a p has an option of
+        @ref RestrictedTemplateRemovedParseOptions or the extended option \c allow-opaque-references
+
+        @since WebUtil 1.9
+    */
+    private static checkNoRemovedOptions(Program p, string what) {
+        if ((p.getParseOptions() & RestrictedTemplateRemovedParseOptions)
+            || p.getFullParseOptions().hasAny("allow-opaque-references")) {
+            throw "TEMPLATE-SANDBOX-ERROR", sprintf("%s gave a restricted template Program parse options that give "
+                "more freedom", what);
+        }
     }
 
     #! verifies that a template Program has the restrictions of the Programs that it replaces after its setup
@@ -668,9 +691,7 @@ public class StaticTextTemplateBase {
             throw "TEMPLATE-SANDBOX-ERROR", "the setup code of a restricted template Program removed restricted parse "
                 "options";
         }
-        if (p.getParseOptions() & RestrictedTemplateRemovedParseOptions) {
-            throw "TEMPLATE-SANDBOX-ERROR", "a restricted template Program has parse options that give more freedom";
-        }
+        StaticTextTemplateBase::checkNoRemovedOptions(p, "the setup code");
         p.setSandboxManager(template_sandbox);
     }
 
@@ -829,6 +850,12 @@ StaticTextTemplateBase::add(p, "/html/index.qhtml", qhtml, "t0");
                 throw "TEMPLATE-ERROR", sprintf("%s: %s", ex.err, ex.desc), {"source": tpl};
             }
             throw "TEMPLATE-ERROR", sprintf("%s: %s: template source: %y", ex.err, ex.desc, tpl);
+        }
+        if (restricted) {
+            # a parse directive in the template can set an option that the lock of the Program does not refuse; the
+            # template is refused then, and the Program is not used: the callers keep a Program only once this
+            # method has returned
+            StaticTextTemplateBase::checkNoRemovedOptions(p, "the template source");
         }
 
         # return the final source string produced
@@ -2006,15 +2033,12 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         source_reader = string sub (string path) {
             try {
                 return p.callFunction("webutil_fs_call", string sub (string fp) {
-                    ReadOnlyFile f(fp);
-                    # the file that was opened has one link only: it is not a hard link to a file outside of the root
-                    if (f.hstat().nlink > 1) {
-                        throw "FILESYSTEM-ACCESS-DENIED", "the file has more than one link";
-                    }
+                    ReadOnlyFile f = FileHandler::openRegularFile(fp);
                     return f.read(-1) ?? "";
                 }, path);
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "FILESYSTEM-ACCESS-DENIED" || ex.err == "READONLYFILE-OPEN-ERROR") {
+                if (ex.err == "FILESYSTEM-ACCESS-DENIED" || ex.err == "READONLYFILE-OPEN-ERROR"
+                    || ex.err == "FILE-OPEN2-ERROR") {
                     throw "TEMPLATE-FILE-ERROR", "the template file cannot be read";
                 }
                 rethrow;
@@ -2043,43 +2067,70 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         }
     }
 
-    #! opens a file to serve it
-    /** @throw READONLYFILE-OPEN-ERROR the file cannot be opened (in restricted mode also if the file root confinement
-        refuses it)
+    #! opens a regular file with one link for reading without blocking in the open
+    /** The file is opened non-blocking, so that a FIFO or a device does not block the open, and its status is read
+        from the open file: it must be a regular file with one link
+
+        @throw FILESYSTEM-ACCESS-DENIED the file is not a regular file or has more than one link
     */
-    private:internal ReadOnlyFile openServedFile(string path) {
+    private static File openRegularFile(string path) {
+        File f();
+        f.open2(path, O_RDONLY | O_NONBLOCK);
+        hash<StatInfo> st = f.hstat();
+        if (st.type != "REGULAR" || st.nlink > 1) {
+            throw "FILESYSTEM-ACCESS-DENIED", "the file is not a regular file with one link";
+        }
+        return f;
+    }
+
+    #! opens a file to serve it
+    /** @param path the path of the file
+        @param expected in restricted mode, the status that the decision to serve the file was made with: the file
+        that is opened must be that file (the same device and inode)
+
+        @throw READONLYFILE-OPEN-ERROR the file cannot be opened (in restricted mode also if the file root confinement
+        refuses it, or if it is not a regular file with one link or not the file that was checked)
+    */
+    private:internal ReadOnlyFile openServedFile(string path, *hash<StatInfo> expected) {
         if (!fs_pgm) {
             return new ReadOnlyFile(path);
         }
         ReadOnlyFile f;
         try {
-            f = fsCall(ReadOnlyFile sub (string fp) { return new ReadOnlyFile(fp); }, path);
+            f = fsCall(ReadOnlyFile sub (string fp) { return FileHandler::openRegularFile(fp); }, path);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "FILESYSTEM-ACCESS-DENIED") {
+            if (ex.err == "FILESYSTEM-ACCESS-DENIED" || ex.err == "FILE-OPEN2-ERROR") {
                 throw "READONLYFILE-OPEN-ERROR", "the file cannot be opened";
             }
             rethrow;
         }
-        # the file that was opened has one link only: it is not a hard link to a file outside of the root
-        if (f.hstat().nlink > 1) {
-            throw "READONLYFILE-OPEN-ERROR", "the file cannot be opened";
+        # the file that was opened is the file that was checked: a file replaced after the check (by a link to
+        # another file, for example) is not served
+        if (expected) {
+            hash<StatInfo> st = f.hstat();
+            if (st.dev != expected.dev || st.inode != expected.inode) {
+                throw "READONLYFILE-OPEN-ERROR", "the file cannot be opened";
+            }
         }
         return f;
     }
 
     #! opens a stream to serve a file
     /** In restricted mode, the stream reads a file that is opened in the file root confinement and whose status,
-        read from the open file, shows one link only
+        read from the open file, shows a regular file with one link only, that is the file that was checked
+
+        @param path the path of the file
+        @param expected in restricted mode, the status that the decision to serve the file was made with
 
         @throw FILE-OPEN2-ERROR the file cannot be opened
     */
-    private:internal InputStream openServedStream(string path) {
+    private:internal InputStream openServedStream(string path, *hash<StatInfo> expected) {
         if (!fs_pgm) {
             return new FileInputStream(path, DefaultFileReadTimeout);
         }
         ReadOnlyFile f;
         try {
-            f = openServedFile(path);
+            f = openServedFile(path, expected);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "READONLYFILE-OPEN-ERROR") {
                 throw "FILE-OPEN2-ERROR", "the file cannot be opened";
@@ -2090,12 +2141,17 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
     }
 
     #! returns the status of a file to serve
-    private:internal *hash<StatInfo> statServedFile(string path) {
+    /** @param path the path of the file
+        @param nofollow in restricted mode, if @ref True, the status of a symbolic link itself is returned
+    */
+    private:internal *hash<StatInfo> statServedFile(string path, *bool nofollow) {
         if (!fs_pgm) {
             return hstat(path);
         }
         try {
-            return fsCall(*hash<StatInfo> sub (string fp) { return hstat(fp); }, path);
+            return nofollow
+                ? fsCall(*hash<StatInfo> sub (string fp) { return hlstat(fp); }, path)
+                : fsCall(*hash<StatInfo> sub (string fp) { return hstat(fp); }, path);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "FILESYSTEM-ACCESS-DENIED") {
                 return;
@@ -2344,7 +2400,15 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             bool found = False;
             foreach string idx in (indexes) {
                 string p = path + DirSep + idx;
-                *hash<StatInfo> idx_stat = hstat(p);
+                *hash<StatInfo> idx_stat;
+                if (real_root) {
+                    # in restricted mode, an index that leads outside of the root is an index that does not exist;
+                    # its status is read by its real path in the file root confinement
+                    *string real_p = getRealPathUnderRoot(p);
+                    idx_stat = real_p ? statServedFile(real_p) : NOTHING;
+                } else {
+                    idx_stat = hstat(p);
+                }
                 if (idx_stat.type == "REGULAR") {
                     # set resource path
                     cx.resource_path += "/" + idx;
@@ -2382,6 +2446,10 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
                 return;
             }
             path = tname = real_path;
+            # the file that is opened must be the file that was checked: its device and inode are kept in the status
+            # that the file is served with
+            stat_hash.dev = real_stat.dev;
+            stat_hash.inode = real_stat.inode;
             # the file is a template if the extension of its real path is a template extension, in any case, so that
             # the source of a template is not served through a link or a name in another case
             ext = (real_path =~ x/\.([a-z0-9]+)$/i)[0];
@@ -2548,7 +2616,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         if (encoding && stat_hash.size > CompressionThreshold && stat_hash.size <= max_compress_size) {
             binary file_data;
             try {
-                ReadOnlyFile f = openServedFile(path);
+                ReadOnlyFile f = openServedFile(path, stat_hash);
                 file_data = f.readBinary(stat_hash.size);
             } catch (hash<ExceptionInfo> ex) {
                 # the file was removed after it was found
@@ -2569,7 +2637,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         # default: stream via FileInputStream
         InputStream stream;
         try {
-            stream = openServedStream(path);
+            stream = openServedStream(path, stat_hash);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "FILE-OPEN2-ERROR") {
                 return;
@@ -2782,7 +2850,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         }
         foreach string encoding in (encodings) {
             string comp_path = path + PrecompressedExtensions{encoding};
-            *hash<StatInfo> comp_stat = statServedFile(comp_path);
+            *hash<StatInfo> comp_stat = statServedFile(comp_path, True);
             # in restricted mode, a variant with more than one link can be a hard link to a file outside of the root
             if (!comp_stat || comp_stat.type != "REGULAR" || comp_stat.mtime < orig_stat.mtime
                 || (real_root && comp_stat.nlink > 1)) {
@@ -2808,7 +2876,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             # serve the pre-compressed file
             InputStream stream;
             try {
-                stream = openServedStream(comp_path);
+                stream = openServedStream(comp_path, comp_stat);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "FILE-OPEN2-ERROR") {
                     continue;
@@ -2919,7 +2987,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
 
         ReadOnlyFile f;
         try {
-            f = openServedFile(path);
+            f = openServedFile(path, stat_hash);
         } catch (hash<ExceptionInfo> ex) {
             # the file was removed after it was found
             if (ex.err == "READONLYFILE-OPEN-ERROR") {
