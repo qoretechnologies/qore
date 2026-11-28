@@ -87,23 +87,33 @@ bool resolvePipelineStep(const std::string& algorithm, PipelineStepType& type_ou
 
 } // namespace
 
-std::vector<uint8_t> QoreMLPipeline::serializeStateLocked() const {
+std::vector<uint8_t> QoreMLPipeline::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeBool(buf, fitted);
     MLSerialization::writeUint32(buf, static_cast<uint32_t>(steps.size()));
-    ExceptionSink xs;
     for (const PipelineStep& step : steps) {
         MLSerialization::writeString(buf, step.name);
         const char* algo = algorithmForType(step.type);
         MLSerialization::writeString(buf, std::string(algo));
 
-        // Reach the priv via the QoreMLModel base CID; vparent guarantees each step's
-        // qclass derives from AbstractMLModel, so this is an internal invariant.
-        QoreMLModel* m = static_cast<QoreMLModel*>(
-            step.obj->getReferencedPrivateData(CID_ABSTRACTMLMODEL, &xs));
-        assert(m && !xs);
-        std::vector<uint8_t> state = m->serializeState();
-        m->deref(&xs);
+        // Reach the priv via the QoreMLModel base CID; vparent guarantees each step's qclass derives from
+        // AbstractMLModel, so only a step object that was deleted explicitly has no private data (qore#7898)
+        QoreMLModel* m;
+        {
+            ExceptionSink xs;
+            m = static_cast<QoreMLModel*>(step.obj->getReferencedPrivateData(CID_ABSTRACTMLMODEL, &xs));
+            if (xs || !m) {
+                xs.clear();
+                xsink->raiseException("ML-PIPELINE-ERROR",
+                    "cannot serialize the pipeline: the object of step '%s' has been deleted", step.name.c_str());
+                return std::vector<uint8_t>();
+            }
+        }
+        std::vector<uint8_t> state = m->serializeState(xsink);
+        m->deref(xsink);
+        if (*xsink) {
+            return std::vector<uint8_t>();
+        }
 
         MLSerialization::writeUint32(buf, static_cast<uint32_t>(state.size()));
         buf.insert(buf.end(), state.begin(), state.end());

@@ -300,7 +300,7 @@ QoreListNode* QoreDecisionTree::getClasses(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreDecisionTree::serializeStateLocked() const {
+std::vector<uint8_t> QoreDecisionTree::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, max_depth);
     MLSerialization::writeInt32(buf, min_samples_split);

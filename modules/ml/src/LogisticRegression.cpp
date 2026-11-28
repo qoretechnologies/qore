@@ -579,7 +579,7 @@ QoreListNode* QoreLogisticRegression::getClasses(ExceptionSink* xsink) const {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreLogisticRegression::serializeStateLocked() const {
+std::vector<uint8_t> QoreLogisticRegression::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeScalar(buf, learning_rate);

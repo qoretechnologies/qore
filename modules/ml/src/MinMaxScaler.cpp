@@ -277,7 +277,7 @@ QoreListNode* QoreMinMaxScaler::getDataMaxList(ExceptionSink* xsink) const {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreMinMaxScaler::serializeStateLocked() const {
+std::vector<uint8_t> QoreMinMaxScaler::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeScalar(buf, feature_min);

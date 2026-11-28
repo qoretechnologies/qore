@@ -81,9 +81,12 @@ public:
     virtual std::string getAlgorithmName() const = 0;
 
     //! Serializes the fitted model state to a binary blob
-    DLLLOCAL std::vector<uint8_t> serializeState() const {
+    /** @return the state; empty if an exception was raised (the state of a pipeline whose step object was deleted,
+        qore#7898)
+    */
+    DLLLOCAL std::vector<uint8_t> serializeState(ExceptionSink* xsink) const {
         MLStateLock lk(mtx);
-        return serializeStateLocked();
+        return serializeStateLocked(xsink);
     }
 
     //! Returns the field names used as columns for hash-record input; empty if none
@@ -106,14 +109,22 @@ public:
     }
 
     //! Returns the serialized state and the field names of the same fit, for serializing the model
-    /** @return false if the model has not been fitted, in which case \a state and \a names are not changed
+    /** @return false if the model has not been fitted or an exception was raised, in which case \a state and
+        \a names are not changed
     */
-    DLLLOCAL bool getFittedState(std::vector<uint8_t>& state, std::vector<std::string>& names) const {
+    DLLLOCAL bool getFittedState(std::vector<uint8_t>& state, std::vector<std::string>& names,
+            ExceptionSink* xsink) const {
         MLStateLock lk(mtx);
         if (!isFittedLocked()) {
             return false;
         }
-        std::vector<uint8_t> new_state = serializeStateLocked();
+        // the serialization's own exception sink tells its failure from an exception already in the caller's
+        ExceptionSink xs;
+        std::vector<uint8_t> new_state = serializeStateLocked(&xs);
+        if (xs) {
+            xsink->assimilate(xs);
+            return false;
+        }
         std::vector<std::string> new_names = getFieldNamesLocked();
         state.swap(new_state);
         names.swap(new_names);
@@ -165,7 +176,9 @@ protected:
     virtual bool isFittedLocked() const = 0;
 
     //! Serializes the fitted model state to a binary blob; called with the lock held
-    virtual std::vector<uint8_t> serializeStateLocked() const = 0;
+    /** @return the state; empty if an exception was raised
+    */
+    virtual std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const = 0;
 
     //! Returns the field names used as columns for hash-record input; called with the lock held
     virtual std::vector<std::string> getFieldNamesLocked() const {

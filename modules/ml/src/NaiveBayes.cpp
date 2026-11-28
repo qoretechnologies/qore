@@ -288,7 +288,7 @@ QoreListNode* QoreNaiveBayes::predictMatrix(const MatrixXd& X,
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreNaiveBayes::serializeStateLocked() const {
+std::vector<uint8_t> QoreNaiveBayes::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeScalar(buf, var_smoothing);
     MLSerialization::writeInt32(buf, n_features);

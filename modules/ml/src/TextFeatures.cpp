@@ -289,7 +289,7 @@ QoreListNode* QoreTextFeatures::getVocabulary(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreTextFeatures::serializeStateLocked() const {
+std::vector<uint8_t> QoreTextFeatures::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeString(buf, mode);
     MLSerialization::writeString(buf, tokenizer_mode);

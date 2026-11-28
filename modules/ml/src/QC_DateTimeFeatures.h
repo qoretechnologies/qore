@@ -61,7 +61,7 @@ protected:
         return true;
     }
 
-    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
 
 private:
     //! Extract a single feature value from a DateTimeNode

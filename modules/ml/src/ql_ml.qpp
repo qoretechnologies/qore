@@ -1293,12 +1293,17 @@ binary blob = ml_serialize(km);
     @endcode
 
     @throw ML-SERIALIZE-ERROR if the model is not fitted
+    @throw ML-PIPELINE-ERROR if the model is an @ref Qore::ML::MLPipeline "MLPipeline" with a step object that has
+    been deleted
 */
 binary ml_serialize(AbstractMLModel[QoreMLModel] model) [dom=DEFAULT] {
     // the state and the field names of the same fit
     std::vector<uint8_t> state;
     std::vector<std::string> names;
-    if (!model->getFittedState(state, names)) {
+    if (!model->getFittedState(state, names, xsink)) {
+        if (*xsink) {
+            return QoreValue();
+        }
         xsink->raiseException("ML-SERIALIZE-ERROR",
             "model has not been fitted: call fit() before serializing");
         return QoreValue();
@@ -1365,6 +1370,8 @@ ml_save_model(km, "/tmp/model.qml");
     @endcode
 
     @throw ML-SERIALIZE-ERROR if the model is not fitted
+    @throw ML-PIPELINE-ERROR if the model is an @ref Qore::ML::MLPipeline "MLPipeline" with a step object that has
+    been deleted
     @throw FILE-OPEN2-ERROR if the file cannot be opened or the path has a NUL character
     @throw FILE-WRITE-ERROR if the file cannot be written
 */
@@ -1374,7 +1381,10 @@ nothing ml_save_model(AbstractMLModel[QoreMLModel] model, string path, *hash<aut
     // the state and the field names of the same fit
     std::vector<uint8_t> state;
     std::vector<std::string> names;
-    if (!model->getFittedState(state, names)) {
+    if (!model->getFittedState(state, names, xsink)) {
+        if (*xsink) {
+            return QoreValue();
+        }
         xsink->raiseException("ML-SERIALIZE-ERROR",
             "model has not been fitted: call fit() before saving");
         return QoreValue();

@@ -461,7 +461,7 @@ void QoreLinearRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& y,
     fitted = true;
 }
 
-std::vector<uint8_t> QoreLinearRegression::serializeStateLocked() const {
+std::vector<uint8_t> QoreLinearRegression::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeBool(buf, fit_intercept);

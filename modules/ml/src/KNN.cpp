@@ -387,7 +387,7 @@ QoreListNode* QoreKNN::predictRegressionMatrix(const MatrixXd& X,
     return rv.release();
 }
 
-std::vector<uint8_t> QoreKNN::serializeStateLocked() const {
+std::vector<uint8_t> QoreKNN::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, k);

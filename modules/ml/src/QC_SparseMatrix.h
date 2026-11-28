@@ -90,7 +90,7 @@ protected:
         return true;
     }
 
-    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
 
 private:
     SparseMatrixXd matrix;
