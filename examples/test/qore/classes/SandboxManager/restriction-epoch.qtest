@@ -343,16 +343,16 @@ string sub parse_into(Program p) {
         int epoch;
         SandboxManager::isFromRestrictedProgram(o, \epoch);
         int checks = call_function("dbg_restriction_check_count");
-        int epoch_before = SandboxManager::getRestrictionEpoch();
-        # what a caller that keeps the answer does
+        # what a caller that keeps the answer does: the answer is kept while the epoch that the check gave is the
+        # current one; another change of state (a release by another thread) can change it, which makes the check
+        # again, as it must, so the count is compared only when the kept answer was used
         bool restricted = False;
-        if (!epoch || epoch != SandboxManager::getRestrictionEpoch()) {
+        bool kept = epoch && epoch == SandboxManager::getRestrictionEpoch();
+        if (!kept) {
             restricted = SandboxManager::isFromRestrictedProgram(o, \epoch);
         }
         assertFalse(restricted);
-        # another change of state (a release by another thread) may have changed the epoch, which makes the check
-        # again, as it must: the count is compared only when the epoch did not change
-        if (epoch_before == SandboxManager::getRestrictionEpoch()) {
+        if (kept) {
             assertEq(checks, call_function("dbg_restriction_check_count"), "no check for a kept answer");
         }
         # a change of state: checked again
