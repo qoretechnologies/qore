@@ -110,6 +110,9 @@ string sub load_source(string name, string src) {
             \otherDirectives());
         addTestCase("library code that loads the module that restricted code chooses", \libraryLoads());
         addTestCase("a container Program that trusted code locked keeps its lock for the module", \lockedContainer());
+%ifdef QoreDebug
+        addTestCase("the module's code changes the options of its own Program at run time", \runTimeOptions());
+%endif
         set_return_value(main());
     }
 
@@ -299,4 +302,89 @@ public string sub use() { %s return 'ran'; }
         host.parse(sprintf("string sub u() { return %s::use(); }", m[0]), "use");
         assertEq("ran", host.callFunction("u"));
     }
+
+%ifdef QoreDebug
+    #! the module's code changes the options of its own Program at run time with the entry points of
+    #! Program::setParseOptions() and Program::disableParseOptions() (no code has an object for the Program of a module
+    #! that it runs in, so a debug builtin calls them for the calling Program): the lock of the restrictions of its
+    #! loader allows the option that changes only syntax, and refuses the capabilities and the removal of a restriction
+    runTimeOptions() {
+        # the functions of the module: one changes the options of its Program, the other tells if they are set
+        string functions = "public string sub change(bool set, ParseOptions po) {
+    try {
+        call_function('dbg_change_own_parse_options', set, po);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ((ex.desc =~ x/^([^;]*)/)[0] ?? ex.desc);
+    }
+}
+public bool sub has(ParseOptions po) {
+    return call_function('dbg_own_parse_options').hasAll(po);
+}
+";
+        string locked = "OPTIONS-LOCKED: parse options have been locked on this program object";
+        # the module's own options and the results of its calls, for a module that restricted code loads and the same
+        # module that trusted code loads
+        hash<string, auto> expected = {};
+        hash<string, auto> actual = {};
+        ParseOptions weak(PO_ALLOW_WEAK_REFERENCES);
+        ParseOptions fs(PO_NO_FILESYSTEM);
+        hash<string, ParseOptions> capabilities = {
+            "no-child-restrictions": new ParseOptions(PO_NO_CHILD_PO_RESTRICTIONS),
+            "allow-injection": new ParseOptions(PO_ALLOW_INJECTION),
+            "allow-debugger": new ParseOptions(PO_ALLOW_DEBUGGER),
+            "enable-debug": new ParseOptions(PO_ENABLE_DEBUG),
+            "allow-reparse": new ParseOptions(PO_ALLOW_REPARSE),
+            "allow-opaque-references": new ParseOptions("allow-opaque-references"),
+        };
+        foreach bool restricted in ((True, False)) {
+            string how = restricted ? "restricted" : "trusted";
+            string name = sprintf("PcrOptMod%d", ++n);
+            string path = tmp.path + DirSep + name + ".qm";
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(replace(moduleText(name, "", ""), "public string sub use()", functions + "public string sub use()"));
+            f.close();
+            list<string> m = (name, path);
+            Program host(PO_NEW_STYLE);
+            if (restricted) {
+                Program loader = tenant(PO_NO_FILESYSTEM);
+                assertEq("loaded", loader.callFunction("load_in", host, m[1]), how);
+            } else {
+                host.loadModule(m[1]);
+            }
+            host.parse(sprintf("string sub change(bool set, ParseOptions po) { return %s::change(set, po); }
+bool sub has(ParseOptions po) { return %s::has(po); }", m[0], m[0]), "use");
+            # the restriction of the loader
+            expected{how + ": restriction"} = restricted;
+            actual{how + ": restriction"} = host.callFunction("has", fs);
+            # the option that changes only syntax is set and disabled again
+            expected{how + ": weak references before"} = False;
+            actual{how + ": weak references before"} = host.callFunction("has", weak);
+            expected{how + ": set weak references"} = "ok";
+            actual{how + ": set weak references"} = host.callFunction("change", True, weak);
+            expected{how + ": weak references set"} = True;
+            actual{how + ": weak references set"} = host.callFunction("has", weak);
+            expected{how + ": disable weak references"} = "ok";
+            actual{how + ": disable weak references"} = host.callFunction("change", False, weak);
+            expected{how + ": weak references disabled"} = False;
+            actual{how + ": weak references disabled"} = host.callFunction("has", weak);
+            # each capability is refused to the module that restricted code loads, and not set
+            foreach hash<auto> c in (capabilities.pairIterator()) {
+                expected{how + ": set " + c.key} = restricted ? locked : "ok";
+                actual{how + ": set " + c.key} = host.callFunction("change", True, c.value);
+                expected{how + ": " + c.key + " set"} = !restricted;
+                actual{how + ": " + c.key + " set"} = host.callFunction("has", c.value);
+            }
+            if (restricted) {
+                # the restriction of the loader cannot be removed
+                expected{how + ": disable the restriction"} = locked;
+                actual{how + ": disable the restriction"} = host.callFunction("change", False, fs);
+                expected{how + ": restriction kept"} = True;
+                actual{how + ": restriction kept"} = host.callFunction("has", fs);
+            }
+        }
+        assertEq(expected, actual);
+    }
+%endif
 }

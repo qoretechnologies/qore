@@ -34953,6 +34953,48 @@ static QoreValue f_dbg_register_user_module_from_source(const QoreListNode* para
     return QoreValue();
 }
 
+//! sets or disables parse options of the calling Program at run time, as Program::setParseOptions() and
+//! Program::disableParseOptions() do (qore#7860)
+/** No code has an object for the Program of a module that it runs in; tests use this to check the lock of the parse
+    options of such a Program at run time with the entry points of those methods.
+
+    @param set true to set the options, false to disable them
+    @param po the options
+*/
+static QoreValue f_dbg_change_own_parse_options(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    bool set = get_param_value(params, 0).getAsBool();
+    const QoreObject* obj = get_param_value(params, 1).get<const QoreObject>();
+    assert(obj);
+    PrivateDataRefHolder<QoreParseOptionsData> pod(obj, CID_PARSEOPTIONS, xsink);
+    if (!pod) {
+        if (!*xsink) {
+            xsink->raiseException("OBJECT-ALREADY-DELETED", "the ParseOptions object has already been deleted");
+        }
+        return QoreValue();
+    }
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    if (set) {
+        pgm->setParseOptions(pod->get(), xsink);
+    } else {
+        pgm->disableParseOptions(pod->get(), xsink);
+    }
+    return QoreValue();
+}
+
+//! returns the parse options of the calling Program, which dbg_change_own_parse_options() changes (qore#7860)
+/** Program::getFullParseOptions() returns the options that the running code was given, which a change of the
+    Program's options at run time does not change
+*/
+static QoreValue f_dbg_own_parse_options(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    ReferenceHolder<QoreObject> obj(new QoreObject(QC_PARSEOPTIONS, pgm), xsink);
+    obj->setPrivate(CID_PARSEOPTIONS, new QoreParseOptionsData(qore_program_private::readParseOptions(*pgm)));
+    return obj.release();
+}
+
 //! returns a hash of module name -> sorted list of names for a dependency record map
 static QoreHashNode* dbg_dependency_record_hash(const md_map_t& m) {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
@@ -41421,6 +41463,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_register_user_module_from_source", f_dbg_register_user_module_from_source,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         stringTypeInfo, QORE_PARAM_NO_ARG, "src");
+    qns.addBuiltinVariant("dbg_change_own_parse_options", f_dbg_change_own_parse_options, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, boolTypeInfo, QORE_PARAM_NO_ARG, "set", QC_PARSEOPTIONS->getTypeInfo(),
+        QORE_PARAM_NO_ARG, "po");
+    qns.addBuiltinVariant("dbg_own_parse_options", f_dbg_own_parse_options, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        QC_PARSEOPTIONS->getTypeInfo(), 0);
     qns.addBuiltinVariant("dbg_get_module_dependency_records", f_dbg_get_module_dependency_records, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_aot_compile_module", f_dbg_aot_compile_module, QCF_NO_FLAGS,
