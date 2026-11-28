@@ -82,14 +82,18 @@ void QoreClassList::deleteAll() {
 }
 
 void QoreClassList::releaseAdded(cl_rec_t& rec) {
+    // each sink is made before the flag of the entry is cleared: if it cannot be made (std::bad_alloc), the entry still
+    // holds the reference and the list releases it (qore#7840)
     if (ns_const && rec.consts) {
-        rec.consts = false;
+        QORE_CLASS_COPY_FAULT_POINT();
         ExceptionSink xsink;
+        rec.consts = false;
         qore_class_private::get(*rec.cls)->clearConstants(&xsink);
     }
     if (ns_vars && rec.vars) {
-        rec.vars = false;
+        QORE_CLASS_COPY_FAULT_POINT();
         ExceptionSink xsink;
+        rec.vars = false;
         qore_class_private::get(*rec.cls)->clear(&xsink);
     }
 }
@@ -149,6 +153,11 @@ void QoreClassList::addReserved(reserved_t&& entry, QoreClass* oc) {
     hm_qc_t::insert_return_type r = hm.insert(std::move(entry));
     assert(r.inserted);
     r.position->second.vars = qore_class_private::get(*oc)->takeWrapperVarRef(*oc);
+}
+
+const cl_rec_t* QoreClassList::findEntry(const char* name) const {
+    hm_qc_t::const_iterator i = hm.find(name);
+    return i != hm.end() ? &i->second : nullptr;
 }
 
 void QoreClassList::finishAdd(QoreClass& oc) {

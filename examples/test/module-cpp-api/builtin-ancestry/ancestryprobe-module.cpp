@@ -42,6 +42,9 @@
       user data, a system constructor, methods, a member and a static variable, imported while its parent class is
       still getting base classes, after a first import without a fault (whose copies the \c new_copy pointers of
       the source class must point to again after a failed import)
+    - <tt>AncestryProbe::importReleasedFault(Program target, Program source, string path, int step)</tt>: imports a
+      class into a Program whose constants and static variable values are released, with a fault at the numbered
+      point \a step, with the libqore debug function \c qore_dbg_class_import_released_fault() (qore#7840)
     - <tt>AncestryProbe::copyResolve()</tt>: the classes of a scenario are copied and the copies are resolved as the
       copy of a whole namespace does, with the libqore debug function \c qore_dbg_copy_and_resolve_classes(), while
       the parent class of a class is still getting base classes and once it is complete (qore#7704)
@@ -1084,6 +1087,29 @@ QoreValue f_copy_fault(const QoreListNode* args, RuntimeConfig&, ExceptionSink* 
     return copy_fault(*target, *source, path->c_str(), new_name, inject, step, xsink);
 }
 
+typedef QoreHashNode* (*import_released_fault_t)(QoreProgram*, QoreProgram*, const char*, int, ExceptionSink*);
+
+//! AncestryProbe::importReleasedFault(Program target, Program source, string path, int step): returns the hash of
+//! qore_dbg_class_import_released_fault(), or nothing in a release build (qore#7840)
+QoreValue f_import_released_fault(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    import_released_fault_t import_released_fault = reinterpret_cast<import_released_fault_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_class_import_released_fault"));
+    if (!import_released_fault) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> target(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> source(get_program(HARD_QORE_VALUE_OBJECT(args, 1), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(path, const QoreStringNode, args, 2);
+    int step = static_cast<int>(HARD_QORE_VALUE_INT(args, 3));
+    return import_released_fault(*target, *source, path->c_str(), step, xsink);
+}
+
 //! AncestryProbe::copyFaultGap(Program target, int step): a builtin class B with managed user data, a system
 //! constructor, methods, a static method, a member and a static variable, whose parent class A is still getting base
 //! classes, is created in a namespace of the calling Program and imported into \a target twice while A is open: once
@@ -1262,6 +1288,9 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("copyFaultGap", f_copy_fault_gap, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "target", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "step");
+    module_ns->addBuiltinVariant("importReleasedFault", f_import_released_fault, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "target", objectTypeInfo, QORE_PARAM_NO_ARG,
+        "source", stringTypeInfo, QORE_PARAM_NO_ARG, "path", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step");
     module_ns->addBuiltinVariant("copyResolve", f_copy_resolve, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo);
 }
 
