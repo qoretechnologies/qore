@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - thread cancellation of ThreadPool worker threads and the teardown of their tasks
+# test-platform: macos - thread cancellation of ThreadPool and async I/O callback worker threads and their task teardown
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
 # Copyright 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
@@ -14,10 +14,12 @@
 
 %exec-class ThreadPoolTaskCancelTest
 
-#! A cancellation request addresses the task that runs on a ThreadPool worker when it is made (issue #7948)
+#! A cancellation request addresses the task that runs on a ThreadPool or async I/O callback worker when it is made
+#! (issue #7948)
 /** A request made during a task cancels that task and ends with it; a request made while the worker runs no task (here
     while it releases the thread-local data of its last task) applies to no task: the next task runs uncancelled, also
     when the request is scoped to the sandboxed Program whose code the next task runs, and the pool stops normally.
+    The same holds for the callbacks that the async I/O dispatcher runs on its worker threads.
 */
 class ThreadPoolTaskCancelTest inherits QUnit::Test {
     public {
@@ -29,6 +31,9 @@ class ThreadPoolTaskCancelTest inherits QUnit::Test {
             "between, then stop": "stopped",
             "during host": "task:T:during,next:F:none",
             "during sandboxed": "task:T:during,next:F:none",
+            "dispatcher between host": "next:F:none",
+            "dispatcher between sandboxed": "next:F:none",
+            "dispatcher during": "task:T:during,next:F:none",
         };
     }
 
