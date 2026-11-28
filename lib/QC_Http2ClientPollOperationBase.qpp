@@ -343,7 +343,8 @@ QoreHashNode* Http2ClientPollOperationPriv::handleConnecting(ExceptionSink* xsin
     }
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = op->continuePoll(&poll_xsink);
+    // the step's poll info is released on every path that does not return it
+    ReferenceHolder<QoreHashNode> poll_info(op->continuePoll(&poll_xsink), xsink);
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
@@ -354,13 +355,14 @@ QoreHashNode* Http2ClientPollOperationPriv::handleConnecting(ExceptionSink* xsin
         setError(*err_str ? err_str->c_str() : "HTTP2-CONNECT-ERROR",
             *desc_str ? desc_str->c_str() : "TCP connection failed", xsink, poll_xsink.getExceptionArg());
         poll_xsink.clear();
+        poll_info = nullptr;
         op->deref(xsink);
         return nullptr;
     }
 
     if (poll_info) {
         op->deref(xsink);
-        return poll_info;
+        return poll_info.release();
     }
 
     bool goal_reached = op->goalReached();
@@ -431,20 +433,22 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxyConnectSend(ExceptionSink
     }
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = op->continuePoll(&poll_xsink);
+    // the step's poll info is released on every path that does not return it
+    ReferenceHolder<QoreHashNode> poll_info(op->continuePoll(&poll_xsink), xsink);
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
         setError(*err_str ? err_str->c_str() : "HTTP2-CONNECT-ERROR",
             *desc_str ? desc_str->c_str() : "proxy CONNECT send failed", xsink);
         poll_xsink.clear();
+        poll_info = nullptr;
         op->deref(xsink);
         return nullptr;
     }
 
     if (poll_info) {
         op->deref(xsink);
-        return poll_info;
+        return poll_info.release();
     }
 
     bool goal_reached = op->goalReached();
@@ -480,20 +484,22 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxyConnectRecv(ExceptionSink
     }
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = op->continuePoll(&poll_xsink);
+    // the step's poll info is released on every path that does not return it
+    ReferenceHolder<QoreHashNode> poll_info(op->continuePoll(&poll_xsink), xsink);
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
         setError(*err_str ? err_str->c_str() : "HTTP2-CONNECT-ERROR",
             *desc_str ? desc_str->c_str() : "proxy CONNECT response read failed", xsink);
         poll_xsink.clear();
+        poll_info = nullptr;
         op->deref(xsink);
         return nullptr;
     }
 
     if (poll_info) {
         op->deref(xsink);
-        return poll_info;
+        return poll_info.release();
     }
 
     bool goal_reached = op->goalReached();
@@ -621,7 +627,8 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxySslUpgrade(ExceptionSink*
     }
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = op->continuePoll(&poll_xsink);
+    // the step's poll info is released on every path that does not return it
+    ReferenceHolder<QoreHashNode> poll_info(op->continuePoll(&poll_xsink), xsink);
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
@@ -630,13 +637,14 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxySslUpgrade(ExceptionSink*
         setError(*err_str ? err_str->c_str() : "HTTP2-SSL-ERROR", desc->c_str(), xsink,
             poll_xsink.getExceptionArg());
         poll_xsink.clear();
+        poll_info = nullptr;
         op->deref(xsink);
         return nullptr;
     }
 
     if (poll_info) {
         op->deref(xsink);
-        return poll_info;
+        return poll_info.release();
     }
 
     bool goal_reached = op->goalReached();
@@ -666,20 +674,22 @@ QoreHashNode* Http2ClientPollOperationPriv::handleSslUpgrade(ExceptionSink* xsin
     }
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = op->continuePoll(&poll_xsink);
+    // the step's poll info is released on every path that does not return it
+    ReferenceHolder<QoreHashNode> poll_info(op->continuePoll(&poll_xsink), xsink);
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
         setError(*err_str ? err_str->c_str() : "HTTP2-SSL-ERROR",
             *desc_str ? desc_str->c_str() : "SSL upgrade failed", xsink, poll_xsink.getExceptionArg());
         poll_xsink.clear();
+        poll_info = nullptr;
         op->deref(xsink);
         return nullptr;
     }
 
     if (poll_info) {
         op->deref(xsink);
-        return poll_info;
+        return poll_info.release();
     }
 
     bool goal_reached = op->goalReached();
