@@ -129,8 +129,8 @@ nothing KMeans::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    kmeans->setFieldNames(field_names);
-    kmeans->fit(matrix, xsink);
+    // the field names change with the model, only when the fit succeeds
+    kmeans->fit(matrix, xsink, &field_names);
 }
 
 //! Fits the model on a numeric matrix
@@ -189,17 +189,14 @@ printf("Cluster: %d, Distance: %.2f\n", result.cluster, result.distance);
     @throw ML-KMEANS-ERROR model not fitted or dimension mismatch
 */
 hash<KMeansResult> KMeans::predict(hash<auto> record) {
-    const std::vector<std::string>& field_names = kmeans->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-KMEANS-ERROR",
-            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*kmeans);
+    RowVectorXd point;
+    if (kmeans->getRecordRow(lk, record, point, "ML-KMEANS-ERROR",
+            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return kmeans->predict(point, xsink);
+    return kmeans->predictLocked(lk, point, xsink);
 }
 
 //! Predicts cluster assignments for multiple rows in matrix form
@@ -285,10 +282,12 @@ list<auto> KMeans::getCentroids() {
     @throw ML-KMEANS-ERROR model not fitted
 */
 float KMeans::getInertia() {
-    if (!kmeans->isFitted()) {
+    // the check and the value under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*kmeans);
+    if (!kmeans->isFitted(lk)) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
         return QoreValue();
     }
-    return kmeans->getInertia();
+    return kmeans->getInertia(lk);
 }

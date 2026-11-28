@@ -62,6 +62,12 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         Qore::Thread::Mutex cache_lock();
     }
 
+    private:internal {
+        #! the executor found to run no restricted code and the restriction epoch at which it was (qore#7303); one
+        #! hash, so that they are always read together
+        *hash<auto> executor_trust;
+    }
+
     public {
         #! the maximum number of parsed documents to cache (bounds memory growth from distinct queries)
         const MaxCacheSize = 1024;
@@ -109,6 +115,47 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
     #! returns the execution engine used by this handler
     GraphQLExecutor getExecutor() {
         return executor;
+    }
+
+    #! Returns the request context that the executor gets as the context value of its resolvers (qore#7303)
+    /** The request context without its credentials when the executor runs the code of a restricted %Program
+        (@ref GraphQLHandler::GraphQLExecutor::runsRestrictedCode() "GraphQLExecutor::runsRestrictedCode()", and the
+        class of the executor checked by the handler itself; see @ref graphqlhandler_credentials), else \a cx as given
+
+        @param cx the request context
+
+        @return the context value of the resolvers
+    */
+    private hash<auto> getExecutionContext(hash<auto> cx) {
+        # the decision kept while the restriction epoch does not change, for the same executor (qore#7303)
+        *hash<auto> trust = executor_trust;
+        if (trust && trust.executor === executor && trust.epoch == SandboxManager::getRestrictionEpoch()) {
+            return cx;
+        }
+        return executorIsRestricted() ? filterRequestForCode(cx, cx.hdr ?? {}).cx : cx;
+    }
+
+    #! Returns @ref True if the executor runs the code of a restricted %Program, and keeps a decision that it does
+    #! not with the restriction epoch (qore#7303)
+    /** The class of the executor is checked here as well as by the executor, so that the decision never depends on
+        the object that is judged alone; fails closed
+    */
+    private:internal bool executorIsRestricted() {
+        GraphQLExecutor ex = executor;
+        int object_epoch;
+        int code_epoch;
+        bool restricted;
+        try {
+            restricted = SandboxManager::isFromRestrictedProgram(ex, \object_epoch)
+                || ex.runsRestrictedCode(\code_epoch);
+        } catch (hash<ExceptionInfo> e) {
+            # fails closed
+            restricted = True;
+        }
+        executor_trust = (!restricted && object_epoch && object_epoch == code_epoch)
+            ? {"executor": ex, "epoch": object_epoch}
+            : NOTHING;
+        return restricted;
     }
 
     #! handles an HTTP request carrying a GraphQL operation
@@ -265,11 +312,14 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
 
         *string opType = executor.getOperationType(query, req.operationName);
         if (opType == "subscription") {
-            hash<auto> subr = executor.executeSubscription(query, req.variables, req.operationName, cx);
+            hash<auto> subr = executor.executeSubscription(query, req.variables, req.operationName,
+                getExecutionContext(cx));
             if (exists subr.errors) {
                 return new GraphQLSseStream(executor, NOTHING, {"errors": subr.errors});
             }
-            return new GraphQLSseStream(executor, subr.subscription, NOTHING);
+            # the context of the resolvers is decided again for each event (qore#7303)
+            return new GraphQLSseStream(executor, subr.subscription, NOTHING,
+                hash<auto> sub () { return getExecutionContext(cx); });
         }
 
         # query or mutation: execute once. GET remains query-only (CSRF defense), even over SSE
@@ -279,7 +329,7 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         }
         hash<auto> env;
         try {
-            env = executor.executeDocument(doc, req.variables, req.operationName, cx);
+            env = executor.executeDocument(doc, req.variables, req.operationName, getExecutionContext(cx));
         } catch (hash<ExceptionInfo> ex) {
             env = {"errors": ({"message": ex.desc},)};
         }
@@ -336,7 +386,8 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         *string require_op = hdr.method == "GET" ? "query" : NOTHING;
         # any unexpected exception becomes an error envelope rather than leaking as an HTTP 500
         try {
-            return executor.executeDocument(doc, req.variables, req.operationName, cx, require_op);
+            return executor.executeDocument(doc, req.variables, req.operationName, getExecutionContext(cx),
+                require_op);
         } catch (hash<ExceptionInfo> ex) {
             return {"errors": ({"message": ex.desc},)};
         }

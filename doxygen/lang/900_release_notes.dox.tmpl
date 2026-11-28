@@ -1526,6 +1526,12 @@
     longer report it; a declared member keeps its slot with no value (see @ref remove_object_members;
     <a href="https://github.com/qoretechnologies/qore/issues/7179">issue 7179</a>).
 
+    @par The FTP Poller of an FTP Connection Polls the Connection's Target
+    The \c "ftppoller" data provider of an @ref ConnectionProvider::FtpConnection "FtpConnection" raises
+    \c DATA-PROVIDER-ERROR for a \c url, \c username or \c password constructor option that names another server,
+    directory or login than the connection's: code that polled another target with it uses a connection to that target
+    (<a href="https://github.com/qoretechnologies/qore/issues/7874">issue 7874</a>).
+
     @par The Data Provider of a Filesystem Connection Is Locked to Its Directory
     The @ref FileDataProvider::FileDataProvider "FileDataProvider" that
     @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" returns is locked to the connection's
@@ -1558,7 +1564,9 @@
     @ref Qore::SandboxManager::isRestricted() "isRestricted()" does for the calling code (see
     @ref sandbox_restricts).
     @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "SandboxManager::isCodeFromRestrictedProgram()" does
-    the same for the %Program of a call reference or a closure
+    the same for the %Program of a call reference or a closure; with
+    @ref Qore::SandboxManager::getRestrictionEpoch() "SandboxManager::getRestrictionEpoch()" library code keeps an
+    answer that code is trusted until a change of state could restrict it
     (<a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>).
 
     @par Trusted (Governed) and Restricting Sandbox Managers
@@ -2734,6 +2742,11 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - @ref Util::serialize_to_string() "serialize_to_string()" preserves one-element lists on a round trip
+        through @ref Util::parse_to_qore_value() "parse_to_qore_value()"
+        (<a href="https://github.com/qoretechnologies/qore/issues/7901">issue 7901</a>)
+      - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads lists of lists, such as <tt>((1,2),(3,4))</tt>
+        (<a href="https://github.com/qoretechnologies/qore/issues/7897">issue 7897</a>)
       - @ref Util::get_file_from_http() "get_file_from_http()" and @ref Util::get_file_from_url() "get_file_from_url()"
         use @ref httpclientiointro "HttpClientIo"
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
@@ -2777,7 +2790,10 @@
     - @ref webutilintro "WebUtil" module
       - @ref WebUtil::FileHandler "FileHandler" sends caching headers, answers conditional and range requests, and
         serves pre-compressed files
-      - see @ref webutil_v1_8_1 for all changes
+      - restricted templates for template authors who are not fully trusted: templates are compiled under a
+        sandbox manager and get only plain request data (see @ref webutil_restricted_templates and
+        @ref webutil_template_trust; <a href="https://github.com/qoretechnologies/qore/issues/7857">issue 7857</a>)
+      - see @ref webutil_v1_9 and @ref webutil_v1_8_1 for all changes
 
     - @ref xdbcfirebirdsqlutilbaseintro "XdbcFirebirdSqlUtilBase" module
       - a create-as-select, which Firebird does not support, raises \c OPTION-ERROR instead of giving SQL that the
@@ -3118,12 +3134,30 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - an appender whose @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" object was deleted no longer
+      uses its freed queue: the appender processes its events synchronously, and the queue's consumers return
+      (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)
+    - @ref Qore::Program::getParseOptionStringList() "Program::getParseOptionStringList()" and
+      @ref Qore::ParseOptionCodeMap "ParseOptionCodeMap" cover every parse option; a Program with
+      \c PO_STRONG_ENCAPSULATION (every @ref modern "%modern" one) raised \c PARSE-OPTION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/7878">issue 7878</a>)
+    - the \c "pop3" data provider of a @ref GoogleRestClient::GmailRestConnection "GmailRestConnection", which
+      previously could not be created, can be created and its target is fixed to Gmail's POP3 server with the
+      connection's credentials: a \c url, \c token, \c password or \c username option that would replace them
+      raises \c DATA-PROVIDER-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/7886">issue 7886</a>)
+    - the top-level local variables of a %Program are instantiated for its top-level code also when a debugger attaches
+      to it while its constants are initialized; they raised \c LVALUE-ERROR when used
+      (<a href="https://github.com/qoretechnologies/qore/issues/5860">issue 5860</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
     - <tt>cmake --install --prefix</tt> installs every file below the given prefix, and the installed
       \c QoreConfig.cmake and \c aot-link.conf name the paths of that prefix; most files went to the prefix given at
       configure time (<a href="https://github.com/qoretechnologies/qore/issues/7849">issue 7849</a>)
+    - the \c "discordws" data provider of a @ref DiscordRestClient::DiscordRestConnection "DiscordRestConnection",
+      which previously could not be created, can be created and its target is fixed to the connection's gateway and
+      token: a \c token, \c wsclient or \c wsclient_options option that would replace them raises
+      \c DATA-PROVIDER-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>)
     - a child process that a thread other than the main thread created with @ref fork() "fork()" ends when its last
       thread that %Qore started ends; the signal handling thread and the library's other helper threads kept it
       running (<a href="https://github.com/qoretechnologies/qore/issues/7613">issue 7613</a>)
@@ -3172,9 +3206,9 @@
       setups of restricted code get the request without its credentials and without the objects of the server, such
       as its logger (@ref httpserverutil_request_credentials;
       <a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>)
-    - the code of a restricted %Program that a trusted HTTP request handler calls with the request (MCP resource
-      readers, prompt handlers and tools, ONE Record authorizers, DPQL and REPL WebSocket authentication callbacks and
-      WebUtil templates) gets the request without its credentials (@ref httpserverutil_request_credentials;
+    - the code of a restricted %Program that a trusted HTTP request handler calls with the request (its authenticator,
+      MCP readers, prompts and tools, GraphQL resolvers, ONE Record authorizers, DPQL and REPL WebSocket authentication
+      callbacks and WebUtil templates) gets it without its credentials (@ref httpserverutil_request_credentials;
       <a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>)
     - the @ref push "push" and @ref unshift "unshift" operators whose operand is the lvalue's own list (\c push l, l)
       add the value that the list had, as \c += does; they added the changed list to itself, and \c unshift failed an
@@ -3742,6 +3776,10 @@
       handler leaves on a server thread (its persistence, its close notification and its user thread context) is
       kept for that handler only, so that a handler of another tenant that runs on the same thread later neither sees
       nor uses it (see @ref httputil1_6 and @ref http1_7; issue #6847)
+    - @ref httpserverutilintro "HttpServerUtil" module: a request to a handler whose authenticator was deleted fails
+      closed with an error response instead of being served without authentication, in every handler family (see
+      @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "AbstractHttpRequestHandler::authenticateRequest()";
+      issue #7903)
     - \c UNREFERENCED-VARIABLE warnings ignored the code's own warning directives when the code was committed, and
       qcc and qore could disagree; a @ref disable-warning "%disable-warning" or @ref enable-warning "%enable-warning"
       directive now applies to the variables declared after it (issue #6589)
@@ -5011,9 +5049,15 @@
       others omitted with \c omit_update), which gave an invalid update statement, or with an update-only upsert
       inserted the row (SQL Server) or raised an error (Oracle)
       (<a href="https://github.com/qoretechnologies/qore/issues/6692">issue 6692</a>); see @ref sqlutilv3_11_0
+    - MySQL upserts and \c delete_others match a floating-point key of 2^63 or greater in a \c BIGINT \c UNSIGNED
+      column as the server stores it (see @ref mysql_type_mapping and
+      <a href="https://github.com/qoretechnologies/qore/issues/6696">issue 6696</a>)
     - fixed the upserts and the \c delete_others upsert option of @ref sqlutilintro "SqlUtil" on MySQL without a strict
       SQL mode, which did not find the row of an integer key out of the range of its column
       (<a href="https://github.com/qoretechnologies/qore/issues/6689">issue 6689</a>); see @ref sqlutilv3_11_0
+    - PostgreSQL inserts, updates and upserts preserve @ref pgsql_array_column_values "array column values"
+      of different lengths, including empty arrays
+      (<a href="https://github.com/qoretechnologies/qore/issues/6706">issue 6706</a>)
     - fixed the upserts of @ref sqlutilintro "SqlUtil" on PostgreSQL with an array column in the upsert key, which
       failed with a missing operator for the array types
       (<a href="https://github.com/qoretechnologies/qore/issues/6695">issue 6695</a>); see @ref sqlutilv3_11_0

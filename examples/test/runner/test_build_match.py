@@ -168,6 +168,51 @@ class BuildMatchFixture(unittest.TestCase):
         (path.parent / (path.name + ".d")).write_text("CMakeFiles/libqore.dir/%s: \\\n %s \\\n /usr/include/stdio.h\n"
                                                     % (obj, " \\\n ".join(names)))
 
+    def cmake_files(self):
+        """Adds cmake/Foo.cmake, which CMake reads, and cmake/record.txt, which only a tool reads (as
+        cmake/module-api-headers.txt), both changed after the build (issue #7900)"""
+        (self.tree / "cmake").mkdir(exist_ok=True)
+        for name in ("Foo.cmake", "record.txt"):
+            (self.tree / "cmake" / name).write_text("# changed\n")
+            os.utime(self.tree / "cmake" / name, (LATER, LATER))
+            git(self.tree, "add", "cmake/" + name)
+
+    def makefile_inputs(self, *paths, top=True, build=None):
+        """Writes CMakeFiles/Makefile.cmake as CMake's Makefile generators write it, with the tree's CMakeLists.txt
+        (unless top is False) and the given files in its CMAKE_MAKEFILE_DEPENDS list: a path that is not absolute is
+        relative to the build directory"""
+        build = build or self.build
+        lines = ["# CMAKE generated file: DO NOT EDIT!", "", "set(CMAKE_DEPENDS_GENERATOR \"Unix Makefiles\")", "",
+                 "set(CMAKE_MAKEFILE_DEPENDS", '  "CMakeCache.txt"']
+        if top:
+            lines.append('  "%s"' % (self.tree / "CMakeLists.txt"))
+        lines += ['  "%s"' % path for path in paths]
+        lines += ["  )", "", "set(CMAKE_MAKEFILE_OUTPUTS", '  "Makefile"', "  )", ""]
+        path = build / "CMakeFiles/Makefile.cmake"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines))
+        os.utime(path, (BUILD_TIME, BUILD_TIME))
+
+    def ninja_inputs(self, *paths, top=True, wrap=False):
+        """Configures the build with Ninja and writes build.ninja with the tree's CMakeLists.txt (unless top is False)
+        and the given files as the inputs of its RERUN_CMAKE statement, escaped as Ninja escapes them: on one line, as
+        CMake writes it, or with wrap, one per line, each continued after a "$" at the end of the line before"""
+        if top:
+            paths = (self.tree / "CMakeLists.txt",) + paths
+        (self.build / "CMakeCache.txt").write_text("CMAKE_HOME_DIRECTORY:INTERNAL=%s\nCMAKE_GENERATOR:INTERNAL=Ninja\n"
+                                                  % self.tree)
+        os.utime(self.build / "CMakeCache.txt", (BUILD_TIME, BUILD_TIME))
+        escaped = [str(p).replace("$", "$$").replace(" ", "$ ").replace(":", "$:") for p in paths]
+        build = str(self.build).replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
+        text = ("# CMAKE generated file: DO NOT EDIT!\n\n"
+                "build cmake_object_order_depends_target_x: phony || CMakeFiles/x.dir\n\n"
+                "build build.ninja %s/build.ninja: RERUN_CMAKE | %s\n"
+                "  pool = console\n\n"
+                "build cmake.verify_globs: VERIFY_GLOBS | CMakeFiles/VerifyGlobs.cmake\n"
+                % (build, (" $\n    " if wrap else " ").join(escaped)))
+        (self.build / "build.ninja").write_text(text)
+        os.utime(self.build / "build.ninja", (BUILD_TIME, BUILD_TIME))
+
     def loader_follows_links(self):
         """Makes the CMakeCache.txt next to the build's libqore name another source tree: the module loader then
         follows every link of this tree's qlib (qore#7030), and the check checks every one"""
@@ -357,6 +402,113 @@ class BuildMatchTest(BuildMatchFixture):
         self.assert_refused(self.run_runner(), "    cmake/Foo.cmake")
         os.utime(self.build / "CMakeCache.txt", (LATER + 10, LATER + 10))
         self.assert_runs(self.run_runner())
+
+    def test_a_cmake_file_that_cmake_did_not_read_is_not_compared(self):
+        # the Makefile generators' list of the files that CMake read (CMakeFiles/Makefile.cmake): a file of cmake/ in
+        # it is compared with the configuration, one that is not in it (that only a tool reads, as
+        # cmake/module-api-headers.txt) is not; the list has paths relative to the build and with "x/../" (issue #7900)
+        self.cmake_files()
+        self.makefile_inputs("CMakeFiles/3.31.6/CMakeSystem.cmake", "%s/lib/../cmake/Foo.cmake" % self.tree,
+                             "/usr/share/cmake/Modules/FindPkgConfig.cmake")
+        result = self.run_runner()
+        self.assert_refused(result, "    cmake/Foo.cmake")
+        self.assertNotIn("cmake/record.txt", result.output)
+        self.makefile_inputs("CMakeFiles/3.31.6/CMakeSystem.cmake")
+        self.assert_runs(self.run_runner())
+
+    def test_a_relative_input_is_found_in_the_tree(self):
+        # a build directory outside the tree: a relative path of the list names the tree's file through ".."
+        build = self.base / "outside-build"
+        stand_in_build(build, self.tree, self.commit)
+        (self.tree / "cmake").mkdir()
+        (self.tree / "cmake/Foo.cmake").write_text("# changed\n")
+        os.utime(self.tree / "cmake/Foo.cmake", (LATER, LATER))
+        git(self.tree, "add", "cmake/Foo.cmake")
+        path = build / "CMakeFiles/Makefile.cmake"
+        path.parent.mkdir(parents=True)
+        path.write_text('set(CMAKE_MAKEFILE_DEPENDS\n  "CMakeCache.txt"\n  "../tree/CMakeLists.txt"\n'
+                        '  "../tree/cmake/Foo.cmake"\n  )\n')
+        os.utime(path, (BUILD_TIME, BUILD_TIME))
+        (self.tree / "cmake/record.txt").write_text("# changed\n")
+        os.utime(self.tree / "cmake/record.txt", (LATER, LATER))
+        git(self.tree, "add", "cmake/record.txt")
+        result = self.run_runner(build=build, QORE_BUILD_DIR=str(build))
+        self.assert_refused(result, "    cmake/Foo.cmake")
+        self.assertNotIn("cmake/record.txt", result.output)
+
+    def test_an_in_source_build_lists_relative_paths(self):
+        # a build in the tree itself: CMake lists the tree's files relative to it (issue #7900)
+        stand_in_build(self.tree, self.tree, self.commit)
+        self.cmake_files()
+        self.makefile_inputs("CMakeLists.txt", "cmake/Foo.cmake", top=False, build=self.tree)
+        result = self.run_runner(build=self.tree, QORE_BUILD_DIR=str(self.tree))
+        self.assert_refused(result, "    cmake/Foo.cmake")
+        self.assertNotIn("cmake/record.txt", result.output)
+
+    def test_a_cmake_file_that_ninja_does_not_list_is_not_compared(self):
+        # Ninja: the inputs of the RERUN_CMAKE statement of build.ninja, on continued lines (issue #7900)
+        self.cmake_files()
+        # a path that ends in "$" ("$$" and then the blank that ends it) before the file
+        self.ninja_inputs("/opt/odd$", self.tree / "cmake/Foo.cmake", "/usr/share/cmake/Modules/FindPkgConfig.cmake")
+        result = self.run_runner()
+        self.assert_refused(result, "    cmake/Foo.cmake")
+        self.assertNotIn("cmake/record.txt", result.output)
+        self.ninja_inputs()
+        self.assert_runs(self.run_runner())
+
+    def test_ninja_continuation_lines_are_read_as_ninja_reads_them(self):
+        # a "$" at the end of a line continues the statement on the next line without its leading blanks, so a path can
+        # go on there: "Foo$$$" is "Foo$" continued, "Bar$" is "Bar" continued, and "Baz$$" ends the statement
+        self.cmake_files()
+        for name in ("Foo$.cmake", "Bar.cmake", "Baz.cmake"):
+            (self.tree / "cmake" / name).write_text("# changed\n")
+            os.utime(self.tree / "cmake" / name, (LATER, LATER))
+            git(self.tree, "add", "cmake/" + name)
+        self.ninja_inputs()
+        text = (self.build / "build.ninja").read_text()
+        top = str(self.tree / "CMakeLists.txt")
+        text = text.replace(top + "\n", "%s %s/cmake/Foo$$$\n    .cmake %s/cmake/Bar$\n    .cmake $\n    %s/cmake/Baz$$\n"
+                            "    %s/cmake/record.txt\n" % (top, self.tree, self.tree, self.tree, self.tree))
+        (self.build / "build.ninja").write_text(text)
+        os.utime(self.build / "build.ninja", (BUILD_TIME, BUILD_TIME))
+        result = self.run_runner()
+        self.assert_refused(result, "    cmake/Foo$.cmake", "    cmake/Bar.cmake")
+        self.assertNotIn("cmake/Baz.cmake", result.output)
+        self.assertNotIn("cmake/record.txt", result.output)
+
+    def test_every_cmake_file_is_compared_without_the_list(self):
+        # a Makefile.cmake without the list, or a build.ninja without the statement: which files CMake read is not
+        # known, and every file of the CMake kinds is compared, as before (issue #7900)
+        self.cmake_files()
+        path = self.build / "CMakeFiles/Makefile.cmake"
+        path.parent.mkdir(parents=True)
+        path.write_text("# CMAKE generated file: DO NOT EDIT!\n")
+        self.assert_refused(self.run_runner(), "    cmake/record.txt")
+        path.unlink()
+        self.ninja_inputs()
+        (self.build / "build.ninja").write_text("build all: phony\n")
+        self.assert_refused(self.run_runner(), "    cmake/record.txt")
+        # a list that does not name the tree's CMakeLists.txt is not a list of this tree's configuration
+        (self.build / "build.ninja").unlink()
+        self.makefile_inputs(self.tree / "cmake/Foo.cmake", "/usr/share/cmake/Modules/FindPkgConfig.cmake", top=False)
+        self.assert_refused(self.run_runner(), "    cmake/record.txt")
+
+    def test_a_stalled_read_of_the_cmake_inputs_compares_every_cmake_file(self):
+        # the read of the list waits for a latch that nothing writes (a file system that stalls): the time limit ends
+        # it, nothing of it is left (run_runner() checks), and every file of the CMake kinds is compared
+        self.cmake_files()
+        self.makefile_inputs(self.tree / "cmake/Foo.cmake")
+        latch = self.base / "awk-latch"
+        os.mkfifo(latch)
+        real_awk = shutil.which("awk")
+        write_script(self.bin / "awk", f"""\
+            #!/bin/sh
+            if [ -n "$QORE_DEP_KIND" ]; then
+                read -r line < '{latch}'
+            fi
+            exec '{real_awk}' "$@"
+            """)
+        self.assert_refused(self.run_runner(QORE_TEST_BUILD_CHECK_WAIT="1"), "    cmake/record.txt")
 
     def test_a_source_is_compared_with_what_the_tests_use(self):
         # a binary module's source is compared with the module's file, a test program's source with its object file
@@ -964,6 +1116,19 @@ class BuildMatchSpaceTest(BuildMatchFixture):
         self.assert_refused(result, "    lib/a.cpp")
         self.assertNotIn("lib/dead.cpp", result.output)
 
+
+    def test_cmake_inputs_are_read_in_a_tree_whose_path_has_a_space(self):
+        # Makefile.cmake quotes the path, build.ninja escapes " ", ":" and "$" (issue #7900)
+        self.cmake_files()
+        self.makefile_inputs(self.tree / "cmake/Foo.cmake")
+        result = self.run_runner()
+        self.assert_refused(result, "    cmake/Foo.cmake")
+        self.assertNotIn("cmake/record.txt", result.output)
+        (self.build / "CMakeFiles/Makefile.cmake").unlink()
+        self.ninja_inputs(self.tree / "cmake/Foo.cmake", wrap=True)
+        result = self.run_runner()
+        self.assert_refused(result, "    cmake/Foo.cmake")
+        self.assertNotIn("cmake/record.txt", result.output)
 
 class BuildCheckRetryTest(unittest.TestCase):
     """qore#7615: a run that ends because the comparison of the tree with the build did not finish in time says nothing

@@ -37,13 +37,19 @@ public:
     DLLLOCAL bool add(double value);
 
     //! Check if drift was detected on the last add()
-    DLLLOCAL bool driftDetected() const { return drift; }
+    DLLLOCAL bool driftDetected() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return drift;
+    }
 
     //! Current running mean
     DLLLOCAL double getMean() const;
 
     //! Total number of observations added
-    DLLLOCAL int64_t getTotal() const { return n_observations; }
+    DLLLOCAL int64_t getTotal() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return n_observations;
+    }
 
     //! Reset to initial state
     DLLLOCAL void reset();

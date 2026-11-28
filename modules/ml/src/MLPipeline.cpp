@@ -87,24 +87,33 @@ bool resolvePipelineStep(const std::string& algorithm, PipelineStepType& type_ou
 
 } // namespace
 
-std::vector<uint8_t> QoreMLPipeline::serializeState() const {
-    std::lock_guard<std::mutex> lk(mtx);
+std::vector<uint8_t> QoreMLPipeline::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeBool(buf, fitted);
     MLSerialization::writeUint32(buf, static_cast<uint32_t>(steps.size()));
-    ExceptionSink xs;
     for (const PipelineStep& step : steps) {
         MLSerialization::writeString(buf, step.name);
         const char* algo = algorithmForType(step.type);
         MLSerialization::writeString(buf, std::string(algo));
 
-        // Reach the priv via the QoreMLModel base CID; vparent guarantees each step's
-        // qclass derives from AbstractMLModel, so this is an internal invariant.
-        QoreMLModel* m = static_cast<QoreMLModel*>(
-            step.obj->getReferencedPrivateData(CID_ABSTRACTMLMODEL, &xs));
-        assert(m && !xs);
-        std::vector<uint8_t> state = m->serializeState();
-        m->deref(&xs);
+        // Reach the priv via the QoreMLModel base CID; vparent guarantees each step's qclass derives from
+        // AbstractMLModel, so only a step object that was deleted explicitly has no private data (qore#7898)
+        QoreMLModel* m;
+        {
+            ExceptionSink xs;
+            m = static_cast<QoreMLModel*>(step.obj->getReferencedPrivateData(CID_ABSTRACTMLMODEL, &xs));
+            if (xs || !m) {
+                xs.clear();
+                xsink->raiseException("ML-PIPELINE-ERROR",
+                    "cannot serialize the pipeline: the object of step '%s' has been deleted", step.name.c_str());
+                return std::vector<uint8_t>();
+            }
+        }
+        std::vector<uint8_t> state = m->serializeState(xsink);
+        m->deref(xsink);
+        if (*xsink) {
+            return std::vector<uint8_t>();
+        }
 
         MLSerialization::writeUint32(buf, static_cast<uint32_t>(state.size()));
         buf.insert(buf.end(), state.begin(), state.end());
@@ -211,7 +220,7 @@ QoreMLPipeline* QoreMLPipeline::deserializeState(const uint8_t* data, size_t len
 
 int QoreMLPipeline::addStep(const std::string& name, PipelineStepType type, QoreObject* obj, QoreObject* self,
         ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!self) {
         assert(owns_steps);
         obj->ref();
@@ -237,7 +246,7 @@ int QoreMLPipeline::setStepsMember(QoreObject* self, ExceptionSink* xsink) {
 }
 
 int QoreMLPipeline::attach(QoreObject* self, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     assert(owns_steps);
     if (setStepsMember(self, xsink)) {
         return -1;
@@ -252,7 +261,7 @@ int QoreMLPipeline::attach(QoreObject* self, ExceptionSink* xsink) {
 }
 
 void QoreMLPipeline::destructor(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!owns_steps) {
         for (const PipelineStep& step : steps) {
             step.obj->ref();
@@ -417,16 +426,15 @@ MatrixXd QoreMLPipeline::applyTransformer(const PipelineStep& step, const Matrix
 }
 
 void QoreMLPipeline::fitMatrix(const MatrixXd& X, const VectorXd* y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (steps.empty()) {
         xsink->raiseException("ML-PIPELINE-ERROR", "pipeline has no steps");
         return;
     }
 
-    MatrixXd current = X;
-
-    // Process all steps except the last
+    // the order of the steps and the target are checked before any step is fit, so that a refused fit leaves the
+    // pipeline as it was
     for (size_t i = 0; i < steps.size() - 1; ++i) {
         if (!isTransformer(steps[i].type)) {
             xsink->raiseException("ML-PIPELINE-ERROR",
@@ -435,6 +443,30 @@ void QoreMLPipeline::fitMatrix(const MatrixXd& X, const VectorXd* y, ExceptionSi
                 steps[i].name.c_str(), static_cast<int>(i));
             return;
         }
+    }
+    if (!y) {
+        const char* supervised = nullptr;
+        switch (steps.back().type) {
+            case PipelineStepType::LINEAR_REGRESSION: supervised = "LinearRegression"; break;
+            case PipelineStepType::LOGISTIC_REGRESSION: supervised = "LogisticRegression"; break;
+            case PipelineStepType::KNN_CLASSIFICATION: supervised = "KNN"; break;
+            default: break;
+        }
+        if (supervised) {
+            xsink->raiseException("ML-PIPELINE-ERROR", "%s estimator requires target vector y; use fitMatrix(X, y)",
+                supervised);
+            return;
+        }
+    }
+
+    // the steps are fit one after the other, each on the output of the steps before it, so once a step is fit, the
+    // pipeline is fitted only when all of its steps are: a failure of a later step leaves the pipeline unfitted
+    fitted = false;
+
+    MatrixXd current = X;
+
+    // Process all steps except the last
+    for (size_t i = 0; i < steps.size() - 1; ++i) {
         current = fitTransformer(steps[i], current, xsink);
         if (*xsink) {
             return;
@@ -543,11 +575,14 @@ void QoreMLPipeline::fitMatrix(const MatrixXd& X, const VectorXd* y, ExceptionSi
         }
     }
 
+    if (*xsink) {
+        return;
+    }
     fitted = true;
 }
 
 MatrixXd QoreMLPipeline::transformMatrix(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-PIPELINE-ERROR",
@@ -573,7 +608,7 @@ MatrixXd QoreMLPipeline::transformMatrix(const MatrixXd& X, ExceptionSink* xsink
 }
 
 QoreHashNode* QoreMLPipeline::predict(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-PIPELINE-ERROR",
@@ -681,7 +716,7 @@ QoreHashNode* QoreMLPipeline::predict(const RowVectorXd& point, ExceptionSink* x
 }
 
 QoreListNode* QoreMLPipeline::predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-PIPELINE-ERROR",
@@ -786,7 +821,7 @@ QoreListNode* QoreMLPipeline::predictMatrix(const MatrixXd& X, ExceptionSink* xs
 }
 
 QoreListNode* QoreMLPipeline::getStepNames(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
     for (const auto& step : steps) {
         rv->push(new QoreStringNode(step.name), xsink);

@@ -4752,6 +4752,48 @@ static void ut_socket_closed_during_cpp_call(UnitTestCounters& c) {
 }
 #endif
 
+//! The restriction epoch changes before and after a change of state, and never is 0 (qore#7303)
+static void ut_restriction_epoch_change_protocol(UnitTestCounters& c) {
+    int64 before = qore_restriction_epoch();
+    UT_ASSERT(c, before > 0, "the restriction epoch is never 0");
+    int64 during;
+    {
+        QoreRestrictionChangeHelper rch;
+        during = qore_restriction_epoch();
+        UT_ASSERT(c, during > before, "the epoch changes before the change of state");
+    }
+    int64 after = qore_restriction_epoch();
+    UT_ASSERT(c, after > during, "the epoch changes again after the change of state");
+    // concurrent changes: every change changes the epoch twice, and a reader never sees it go back
+    std::atomic<bool> monotonic{true};
+    std::atomic<bool> done{false};
+    std::thread reader([&] () {
+        int64 last = qore_restriction_epoch();
+        while (!done.load()) {
+            int64 now = qore_restriction_epoch();
+            if (now < last) {
+                monotonic.store(false);
+            }
+            last = now;
+        }
+    });
+    std::vector<std::thread> writers;
+    for (int i = 0; i < 4; ++i) {
+        writers.emplace_back([] () {
+            for (int j = 0; j < 1000; ++j) {
+                QoreRestrictionChangeHelper rch;
+            }
+        });
+    }
+    for (auto& t : writers) {
+        t.join();
+    }
+    done.store(true);
+    reader.join();
+    UT_ASSERT(c, monotonic.load(), "the epoch never goes back");
+    UT_ASSERT(c, qore_restriction_epoch() >= after + 8000, "each change changes the epoch twice");
+}
+
 //! Tests that the network policy lookup on a native thread (no thread data, no Program) finds no policy (issue #6913)
 /** A C++ caller may run socket and policy checks on a thread that Qore does not know; the lookup's fail-closed
     fallback must not look for a Program there
@@ -17933,9 +17975,13 @@ static void ut_foreign_code_counts_for_scopes(UnitTestCounters& c, QoreProgram* 
                 UT_ASSERT(c, tenant_policy(), "foreign code: the tenant's sandbox governs the code that it calls");
                 UT_ASSERT(c, qore_caller_cache_program() == tenant,
                     "foreign code: code that the tenant's code calls uses the tenant's cache");
+                UT_ASSERT(c, qore_caller_restricts_process_control(),
+                    "foreign code: code that the tenant's code calls is refused process control (qore#7871)");
                 // a host grant established by that code lends to the code inside it, as the walk of the Program
                 // contexts stops at the grant
                 UT_ASSERT(c, !qore_push_sandbox_policy_barrier(), "foreign code: the policy barrier is pushed");
+                UT_ASSERT(c, !qore_caller_restricts_process_control(),
+                    "foreign code: inside the grant, trusted code keeps process control for the tenant (qore#7871)");
                 UT_ASSERT(c, qore_caller_may_receive_host_secrets(),
                     "foreign code: inside the grant, the tenant's code entered before it does not count");
                 UT_ASSERT(c, !tenant_policy(), "foreign code: inside the grant, the tenant's sandbox does not govern");
@@ -17951,6 +17997,9 @@ static void ut_foreign_code_counts_for_scopes(UnitTestCounters& c, QoreProgram* 
                         "foreign code: inside the grant, the tenant's code entered there counts");
                     UT_ASSERT(c, tenant_policy(), "foreign code: inside the grant, the tenant's code entered there is "
                         "governed by its sandbox");
+                    UT_ASSERT(c, qore_caller_restricts_process_control(),
+                        "foreign code: inside the grant, the tenant's code entered there is refused process control "
+                        "(qore#7871)");
                 }
                 qore_pop_sandbox_policy_barrier();
             }
@@ -26677,6 +26726,42 @@ static QoreValue f_dbg_quic_silent_server_close(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+//! Debug-only: the path of the next migration of a QUIC client cannot be validated (qore#7847)
+/** See qore_quic_test_client_dead_next_migration()
+*/
+static QoreValue f_dbg_quic_client_dead_next_migration(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_quic_test_client_dead_next_migration(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! Debug-only: the number of QUIC client migrations that waited for the server to hold a spare connection ID
+/** See qore_quic_test_client_spare_cid_blocks()
+*/
+static QoreValue f_dbg_quic_client_spare_cid_blocks(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_quic_test_client_spare_cid_blocks();
+}
+
+//! Debug-only: sets the active_connection_id_limit of the server QUIC connections created from now on (qore#7847)
+/** See qore_quic_test_server_active_cid_limit()
+
+    @param limit the limit (2 or more), or 0 for the default
+
+    @return the previous value (0 for the default)
+*/
+static QoreValue f_dbg_quic_server_active_cid_limit(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64_t limit = get_param_value(params, 0).getAsBigInt();
+    // RFC 9000 section 18.2: the value must be at least 2
+    if (limit && (limit < 2 || limit > 64)) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_server_active_cid_limit(): invalid limit %lld; expecting "
+            "0 for the default or 2 - 64", (long long)limit);
+        return QoreValue();
+    }
+    return qore_quic_test_server_active_cid_limit(limit);
+}
+
 //! Debug-only: holds back the server's HTTP/3 SETTINGS from the client sessions, or releases them
 /** See qore_quic_test_hold_client_settings()
 */
@@ -27186,6 +27271,55 @@ static QoreValue f_dbg_h2_client_hold_drain_stream_end(const QoreListNode* param
 static QoreValue f_dbg_h2_client_wait_drain_stream_end_held(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return qore_dbg_h2_client_wait_drain_stream_end_held(get_param_value(params, 0).getAsBigInt());
+}
+
+//! Debug-only: arms or disarms the hold of an HTTP/2 client's stream queue drain at its read of a stream's data
+/** When armed, the next read pass of an HTTP/2 client connection whose step returns a poll info has its stream queue
+    drain held before its first read of a stream's data, until an abort() of the connection has closed it, so that the
+    read fails as when the abort() closes the connection at that moment (issue #7846).  A test must disarm it (also
+    when it fails).
+ */
+static QoreValue f_dbg_h2_client_hold_drain_read(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_h2_client_hold_drain_read(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! Debug-only: waits until a stream queue drain is held by dbg_h2_client_hold_drain_read(); False on timeout
+static QoreValue f_dbg_h2_client_wait_drain_read_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_h2_client_wait_drain_read_held(get_param_value(params, 0).getAsBigInt());
+}
+
+//! Debug-only: waits until the read pass held by dbg_h2_client_hold_drain_read() has ended
+/** Returns what the pass did with the poll info of its step: \c "released", \c "returned" or \c "leaked"; NOTHING
+    if the wait timed out (issue #7846)
+ */
+static QoreValue f_dbg_h2_client_wait_drain_read_pass(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const char* result = qore_dbg_h2_client_wait_drain_read_pass(get_param_value(params, 0).getAsBigInt());
+    return result ? new QoreStringNode(result) : QoreValue();
+}
+
+//! Debug-only: arms or disarms the failure of an HTTP/2 server connection's stream queue drain at its read of a stream
+/** When armed, the stream queue drain of the next read pass of an HTTP/2 server connection whose step returned a poll
+    info fails its first read of a stream's data, as when the connection's HTTP/2 session is gone (issue #7846).  A
+    test must disarm it (also when it fails).
+ */
+static QoreValue f_dbg_h2_server_fail_drain_read(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_h2_server_fail_drain_read(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! Debug-only: waits until the read pass whose drain read dbg_h2_server_fail_drain_read() failed has ended
+/** Returns what the pass did with the poll info of its step: \c "released", \c "returned" or \c "leaked"; NOTHING
+    if the wait timed out (issue #7846)
+ */
+static QoreValue f_dbg_h2_server_wait_drain_read_pass(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const char* result = qore_dbg_h2_server_wait_drain_read_pass(get_param_value(params, 0).getAsBigInt());
+    return result ? new QoreStringNode(result) : QoreValue();
 }
 
 //! Debug-only: holds the reads of the per-Program cache that find a value, after the lookup, or lets them go on
@@ -32608,6 +32742,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
 #endif
 #endif
     ut_socket_close_race_releases_descriptor_once(c);
+    ut_restriction_epoch_change_protocol(c);
     ut_policy_lookup_on_native_thread(c);
 #ifndef _Q_WINDOWS
     ut_socket_closed_during_cpp_call(c);
@@ -39851,6 +39986,29 @@ static QoreValue f_dbg_sandbox_fail_next_resolutions(const QoreListNode* params,
 #endif
 
 #ifdef DEBUG
+//! Makes the next change of state that can make code restricted in the given Qore thread pause after its first change
+//! of the restriction epoch (qore#7303)
+static QoreValue f_dbg_restriction_change_arm(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_restriction_change_arm(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+//! Waits until a change of state is paused; returns False if the timeout in milliseconds passed first (qore#7303)
+static QoreValue f_dbg_restriction_change_wait_paused(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_restriction_change_wait_paused(get_param_value(params, 0).getAsBigInt());
+}
+//! Lets a paused change of state go on (qore#7303)
+static QoreValue f_dbg_restriction_change_resume(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_restriction_change_resume();
+    return QoreValue();
+}
+//! Returns the number of checks made by the checks that give a restriction epoch (qore#7303)
+static QoreValue f_dbg_restriction_check_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_restriction_check_count();
+}
+#endif
+
+#ifdef DEBUG
 //! Makes the next count system thread starts fail after the start was reserved
 /** Tests that a failed start releases its reservation and its argument (see qore_start_system_thread())
 */
@@ -40523,6 +40681,14 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_fail_next_resolutions", f_dbg_sandbox_fail_next_resolutions,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_restriction_change_arm", f_dbg_restriction_change_arm, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_restriction_change_wait_paused", f_dbg_restriction_change_wait_paused, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_restriction_change_resume", f_dbg_restriction_change_resume, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_restriction_check_count", f_dbg_restriction_check_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_system_thread_starts", f_dbg_fail_next_system_thread_starts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
@@ -40554,6 +40720,21 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
     qns.addBuiltinVariant("dbg_h2_client_wait_drain_stream_end_held", f_dbg_h2_client_wait_drain_stream_end_held,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_h2_client_hold_drain_read", f_dbg_h2_client_hold_drain_read,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
+    qns.addBuiltinVariant("dbg_h2_client_wait_drain_read_held", f_dbg_h2_client_wait_drain_read_held,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_h2_client_wait_drain_read_pass", f_dbg_h2_client_wait_drain_read_pass,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_h2_server_fail_drain_read", f_dbg_h2_server_fail_drain_read,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
+    qns.addBuiltinVariant("dbg_h2_server_wait_drain_read_pass", f_dbg_h2_server_wait_drain_read_pass,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_program_cache_hold_reads", f_dbg_program_cache_hold_reads,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
@@ -40709,6 +40890,14 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_silent_server_close", f_dbg_quic_silent_server_close,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "silent");
+    qns.addBuiltinVariant("dbg_quic_client_dead_next_migration", f_dbg_quic_client_dead_next_migration,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_quic_client_spare_cid_blocks", f_dbg_quic_client_spare_cid_blocks,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_server_active_cid_limit", f_dbg_quic_server_active_cid_limit,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntOrNothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit");
     qns.addBuiltinVariant("dbg_quic_hold_client_settings", f_dbg_quic_hold_client_settings,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");

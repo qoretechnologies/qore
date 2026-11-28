@@ -28,13 +28,18 @@
 #include "QC_MinMaxScaler.h"
 #include "ml_serialization.h"
 
+#include <new>
+
 extern const TypedHashDecl* hashdeclMinMaxScalerInfo;
 
-void QoreMinMaxScaler::computeScaleFactors() {
+//! computes the scale factors and offsets of each feature from its minimum and maximum
+static void mmComputeScaleFactors(double feature_min, double feature_max, const VectorXd& data_min,
+        const VectorXd& data_max, VectorXd& scale, VectorXd& min_adj) {
     double range = feature_max - feature_min;
+    Eigen::Index n_features = data_min.size();
     scale.resize(n_features);
     min_adj.resize(n_features);
-    for (int j = 0; j < n_features; ++j) {
+    for (Eigen::Index j = 0; j < n_features; ++j) {
         double data_range = data_max(j) - data_min(j);
         if (data_range > 1e-10) {
             scale(j) = range / data_range;
@@ -46,8 +51,18 @@ void QoreMinMaxScaler::computeScaleFactors() {
     }
 }
 
-void QoreMinMaxScaler::fit(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+void QoreMinMaxScaler::computeScaleFactors() {
+    mmComputeScaleFactors(feature_min, feature_max, data_min, data_max, scale, min_adj);
+}
+
+//! sets the minimum and maximum of each column of @p data
+static void mmComputeDataRange(const MatrixXd& data, VectorXd& data_min, VectorXd& data_max) {
+    data_min = data.colwise().minCoeff();
+    data_max = data.colwise().maxCoeff();
+}
+
+void QoreMinMaxScaler::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    MLStateLock lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
@@ -55,10 +70,29 @@ void QoreMinMaxScaler::fit(const MatrixXd& data, ExceptionSink* xsink) {
         return;
     }
 
+    // the new fit is built aside and replaces the previous one only when it is complete
+    VectorXd new_min, new_max, new_scale, new_adj;
+    std::vector<std::string> new_names;
+    try {
+        mmComputeDataRange(data, new_min, new_max);
+        mmComputeScaleFactors(feature_min, feature_max, new_min, new_max, new_scale, new_adj);
+        if (names) {
+            new_names = *names;
+        }
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-MIN-MAX-SCALER-ERROR", "not enough memory to fit " QLLD " features",
+            (int64)data.cols());
+        return;
+    }
+
     n_features = static_cast<int>(data.cols());
-    data_min = data.colwise().minCoeff();
-    data_max = data.colwise().maxCoeff();
-    computeScaleFactors();
+    data_min.swap(new_min);
+    data_max.swap(new_max);
+    scale.swap(new_scale);
+    min_adj.swap(new_adj);
+    if (names) {
+        field_names.swap(new_names);
+    }
     fitted = true;
 }
 
@@ -93,7 +127,12 @@ RowVectorXd QoreMinMaxScaler::inverseTransformRow(const RowVectorXd& row, Except
 }
 
 MatrixXd QoreMinMaxScaler::transform(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return transformLocked(lk, data, xsink);
+}
+
+MatrixXd QoreMinMaxScaler::transformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
@@ -111,7 +150,13 @@ MatrixXd QoreMinMaxScaler::transform(const MatrixXd& data, ExceptionSink* xsink)
 }
 
 MatrixXd QoreMinMaxScaler::inverseTransform(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return inverseTransformLocked(lk, data, xsink);
+}
+
+MatrixXd QoreMinMaxScaler::inverseTransformLocked(const StateLock& lk,
+    const MatrixXd& data, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
@@ -138,8 +183,9 @@ MatrixXd QoreMinMaxScaler::inverseTransform(const MatrixXd& data, ExceptionSink*
     return result;
 }
 
-MatrixXd QoreMinMaxScaler::fitTransform(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+MatrixXd QoreMinMaxScaler::fitTransform(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names) {
+    MLStateLock lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
@@ -147,17 +193,38 @@ MatrixXd QoreMinMaxScaler::fitTransform(const MatrixXd& data, ExceptionSink* xsi
         return MatrixXd();
     }
 
-    n_features = static_cast<int>(data.cols());
-    data_min = data.colwise().minCoeff();
-    data_max = data.colwise().maxCoeff();
-    computeScaleFactors();
-    fitted = true;
+    // the fit and the transform succeed together, or the previous fit is kept
+    VectorXd new_min, new_max, new_scale, new_adj;
+    std::vector<std::string> new_names;
+    MatrixXd result;
+    try {
+        mmComputeDataRange(data, new_min, new_max);
+        mmComputeScaleFactors(feature_min, feature_max, new_min, new_max, new_scale, new_adj);
+        if (names) {
+            new_names = *names;
+        }
+        result = (data.array().rowwise() * new_scale.transpose().array()).rowwise()
+            + new_adj.transpose().array();
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-MIN-MAX-SCALER-ERROR", "not enough memory to fit and transform " QLLD
+            " rows of " QLLD " features", (int64)data.rows(), (int64)data.cols());
+        return MatrixXd();
+    }
 
-    return (data.array().rowwise() * scale.transpose().array()).rowwise() + min_adj.transpose().array();
+    n_features = static_cast<int>(data.cols());
+    data_min.swap(new_min);
+    data_max.swap(new_max);
+    scale.swap(new_scale);
+    min_adj.swap(new_adj);
+    if (names) {
+        field_names.swap(new_names);
+    }
+    fitted = true;
+    return result;
 }
 
 QoreHashNode* QoreMinMaxScaler::getInfo(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
@@ -183,7 +250,7 @@ QoreHashNode* QoreMinMaxScaler::getInfo(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreMinMaxScaler::getDataMinList(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
             "scaler has not been fitted: call fit() or fitMatrix() first");
@@ -197,7 +264,7 @@ QoreListNode* QoreMinMaxScaler::getDataMinList(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreMinMaxScaler::getDataMaxList(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
             "scaler has not been fitted: call fit() or fitMatrix() first");
@@ -210,7 +277,7 @@ QoreListNode* QoreMinMaxScaler::getDataMaxList(ExceptionSink* xsink) const {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreMinMaxScaler::serializeState() const {
+std::vector<uint8_t> QoreMinMaxScaler::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeScalar(buf, feature_min);

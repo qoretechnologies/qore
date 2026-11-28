@@ -77,8 +77,8 @@ double QoreLOF::computeLRD(const RowVectorXd& point, const VectorXd& distances,
     return static_cast<double>(knn.size()) / sum_reach_dist;
 }
 
-void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    MLStateLock lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-LOF-ERROR",
@@ -94,12 +94,13 @@ void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink) {
         return;
     }
 
-    n_features = static_cast<int>(data.cols());
-    ref_data = data;
+    // the new state is built aside and replaces the model's only when the fit is complete: a cancelled fit leaves the
+    // model as it was (qore#7854)
+    std::vector<std::vector<int>> knn_idx(n);
+    std::vector<double> kd(n);
+    std::vector<double> lrds;
 
     // Compute pairwise distances and k-NN for all reference points
-    ref_knn_indices.resize(n);
-    ref_k_distances.resize(n);
 
     for (int i = 0; i < n; ++i) {
         if (i % 100 == 0 && qore_check_cancel(xsink, "LOF fit")) {
@@ -122,25 +123,38 @@ void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink) {
         std::partial_sort(indices.begin(), indices.begin() + k, indices.end(),
             [&distances](int a, int b) { return distances(a) < distances(b); });
 
-        ref_knn_indices[i].assign(indices.begin(), indices.begin() + k);
-        ref_k_distances[i] = distances(ref_knn_indices[i].back());
+        knn_idx[i].assign(indices.begin(), indices.begin() + k);
+        kd[i] = distances(knn_idx[i].back());
     }
 
     // Compute LRD for all reference points
-    ref_lrds.resize(n);
+    lrds.resize(n);
     for (int i = 0; i < n; ++i) {
         double sum_reach_dist = 0.0;
-        for (int j_idx : ref_knn_indices[i]) {
+        for (int j_idx : knn_idx[i]) {
             double actual_dist = (data.row(i) - data.row(j_idx)).norm();
-            sum_reach_dist += std::max(actual_dist, ref_k_distances[j_idx]);
+            sum_reach_dist += std::max(actual_dist, kd[j_idx]);
         }
         if (sum_reach_dist < 1e-10) {
-            ref_lrds[i] = std::numeric_limits<double>::max();
+            lrds[i] = std::numeric_limits<double>::max();
         } else {
-            ref_lrds[i] = static_cast<double>(k) / sum_reach_dist;
+            lrds[i] = static_cast<double>(k) / sum_reach_dist;
         }
     }
 
+    MatrixXd ref = data;
+    std::vector<std::string> new_names;
+    if (names) {
+        new_names = *names;
+    }
+    n_features = static_cast<int>(data.cols());
+    ref_data.swap(ref);
+    ref_knn_indices.swap(knn_idx);
+    ref_k_distances.swap(kd);
+    ref_lrds.swap(lrds);
+    if (names) {
+        field_names.swap(new_names);
+    }
     fitted = true;
 }
 
@@ -188,7 +202,12 @@ QoreHashNode* QoreLOF::scoreInternal(const RowVectorXd& point, ExceptionSink* xs
 }
 
 QoreHashNode* QoreLOF::score(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return scoreLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreLOF::scoreLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LOF-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before scoring");
@@ -198,7 +217,7 @@ QoreHashNode* QoreLOF::score(const RowVectorXd& point, ExceptionSink* xsink) con
 }
 
 QoreListNode* QoreLOF::scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LOF-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before scoring");
@@ -227,7 +246,7 @@ QoreListNode* QoreLOF::scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) c
     return rv.release();
 }
 
-std::vector<uint8_t> QoreLOF::serializeState() const {
+std::vector<uint8_t> QoreLOF::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, k);

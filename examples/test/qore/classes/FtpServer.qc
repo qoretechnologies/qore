@@ -117,6 +117,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         bool no_rest;
         #! refuse every login (530 to PASS)
         bool reject_login;
+        #! if set, the only login that is accepted, as a hash with "user" and "pass" keys
+        *hash<auto> login;
 
         const PollInterval = 250ms;
     }
@@ -167,6 +169,11 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
     #! Refuse every login, so that a client cannot connect until it is cleared
     setRejectLogin(bool v = True) {
         reject_login = v;
+    }
+
+    #! Accept only the given login, so that a test can check the credentials that a client logs in with
+    setLogin(string user, string pass) {
+        login = {"user": user, "pass": pass};
     }
 
     *string getLocalDir() {
@@ -244,6 +251,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         # output banner
         ftpSend(ns, 220, "Qore FtpClient Test Fake FTP Server");
 
+        *string user;
+        *string pass;
+
         # wait for user; an FTPS client secures the control channel with AUTH TLS and negotiates data
         # channel protection with PBSZ/PROT first, all before it logs in.  A plaintext client simply
         # never sends any of them, which is why they need no server-side switch.
@@ -297,6 +307,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 ftpSend(ns, 530, "Please login with USER and PASS.");
                 continue;
             }
+            user = (cmd =~ x/^USER (.*)$/i)[0];
             break;
         }
         ftpSend(ns, 331, "Please specify the password.");
@@ -309,9 +320,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 ftpSend(ns, 530, "Please login with USER and PASS.");
                 continue;
             }
+            pass = (cmd =~ x/^PASS (.*)$/i)[0];
             break;
         }
-        if (reject_login) {
+        if (reject_login || (login && (user != login.user || pass != login.pass))) {
             ftpSend(ns, 530, "Login incorrect.");
             return;
         }

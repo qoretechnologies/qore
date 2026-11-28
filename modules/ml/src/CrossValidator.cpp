@@ -44,7 +44,35 @@ QoreListNode* QoreCrossValidator::split(int n_samples, ExceptionSink* xsink) {
     std::iota(indices.begin(), indices.end(), 0);
 
     if (do_shuffle) {
+        // the generator's numbers are drawn by one split at a time
+        MLStateLock lk(mtx);
+#ifdef DEBUG
+        // debug builds: the shuffle can be held after its first number for the tests (qore#7893); the numbers are
+        // those of the validator's generator, so the shuffle is the same
+        struct HoldingGenerator {
+            using result_type = std::mt19937::result_type;
+            std::mt19937& gen;
+            bool first = true;
+
+            static constexpr result_type min() {
+                return std::mt19937::min();
+            }
+            static constexpr result_type max() {
+                return std::mt19937::max();
+            }
+            result_type operator()() {
+                result_type rv = gen();
+                if (first) {
+                    first = false;
+                    ML_DBG_HOLD_POINT("cv-split-rng");
+                }
+                return rv;
+            }
+        } gen{rng};
+        std::shuffle(indices.begin(), indices.end(), gen);
+#else
         std::shuffle(indices.begin(), indices.end(), rng);
+#endif
     }
 
     // Compute fold boundaries

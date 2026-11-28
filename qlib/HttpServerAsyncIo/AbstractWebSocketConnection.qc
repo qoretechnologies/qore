@@ -26,17 +26,15 @@
 public namespace HttpServerAsyncIo {
 
 #! Abstract interface for WebSocket connections
-/** This abstract class provides a protocol-agnostic interface for WebSocket connections,
-    supporting both HTTP/1.x (RFC 6455) and HTTP/2 (RFC 8441) transports transparently.
+/** This abstract class provides a protocol-agnostic interface for WebSocket connections.
 
     Implementations:
-    - @ref HttpWebSocketPollOperation for HTTP/1.x
-    - @ref Http2WebSocketStream for HTTP/2
+    - @ref Http1WebSocketConnection for HTTP/1.x (RFC 6455), wrapping @ref HttpWebSocketPollOperation
 
 */
 public class AbstractWebSocketConnection {
     #! Returns the underlying transport protocol
-    /** @return "http1" for HTTP/1.x upgraded connection, "http2" for HTTP/2 stream (RFC 8441)
+    /** @return the transport protocol, ex: "http1" for an HTTP/1.x upgraded connection
     */
     abstract string getProtocol();
 

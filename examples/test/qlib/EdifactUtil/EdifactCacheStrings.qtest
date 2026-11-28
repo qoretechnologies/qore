@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires EdifactUtil
+
+%exec-class EdifactCacheStringsTest
+
+#! Tests that the strings of a schema survive the EDIFACT schema cache whatever their characters (issue #6705)
+public class EdifactCacheStringsTest inherits QUnit::Test {
+    public {
+        #! texts with the characters that the cache escapes, and others
+        const Texts = {
+            "quote": "a\"b",
+            "single quote": "a'b",
+            "both quotes": "\"a'b\"",
+            "backslash": "a\\b",
+            "trailing backslash": "a\\",
+            "backslash and quote": "a\\\"b",
+            "escape-like text": "a\\nb\\x22c\\\\d\\x",
+            "newline": "a\nb",
+            "carriage return": "a\rb",
+            "tab": "a\tb",
+            "control characters": "a\x01b\x1bc\x7fd\x1f",
+            "non-ASCII": "Grüße – é€😀",
+            "mixed": "\"Zürich\"\r\n\t\\😀 '€' (a=b, {c})",
+            "separators": "(a,b)={c=d},$<x>",
+            "leading and trailing space": "  a  ",
+        };
+    }
+
+    constructor() : Test("EdifactCacheStringsTest", "1.0") {
+        addTestCase("cache round trip", \cacheRoundTripTest());
+        addTestCase("schema registry", \registryTest());
+        addTestCase("caches without escapes", \compatibilityTest());
+        set_return_value(main());
+    }
+
+    #! a schema with the given text in its names, descriptions and keys
+    private EdifactSchema makeSchema(string release, string text) {
+        EdifactSchema schema(release);
+        schema.meta.source = text;
+        schema.meta.source_dir = "/dir/" + text;
+        schema.element_defs."1001" = <EdifactElementDef>{
+            "id": "1001",
+            "name": text,
+            "type": "an",
+            "min_length": 0,
+            "max_length": 3,
+            "desc": "element " + text,
+        };
+        schema.composite_defs.C002 = <EdifactCompositeDef>{
+            "id": "C002",
+            "name": "composite " + text,
+            "components": (
+                <EdifactComponentDef>{"id": "1001", "status": "C", "min": 0, "max": 1, "desc": text},
+                <EdifactComponentDef>{"id": "1131", "status": "M", "min": 1, "max": 1, "desc": text + " 2"},
+            ),
+            "desc": text,
+        };
+        schema.segment_defs.BGM = <EdifactSegmentDef>{
+            "tag": "BGM",
+            "name": text,
+            "segment_elements": (
+                <EdifactSegmentElementDef>{"id": "C002", "status": "C", "min": 0, "max": 1, "composite": True,
+                    "desc": "segment element " + text},
+                <EdifactSegmentElementDef>{"id": "1004", "status": "C", "min": 0, "max": 1, "composite": False,
+                    "desc": text},
+            ),
+            "desc": "segment " + text,
+        };
+        schema.message_defs.ORDRSP = <EdifactMessageDef>{
+            "type": "ORDRSP",
+            "name": text,
+            "version": "D",
+            "release": "99Z",
+            "structure": (
+                <EdifactMessageNode>{"kind": "segment", "id": "BGM", "pos": "0010", "name": text, "status": "M",
+                    "min": 1, "max": 1, "children": ()},
+                <EdifactMessageNode>{"kind": "segment", "id": "DTM", "pos": "0020", "name": "DTM " + text,
+                    "status": "C", "min": 0, "max": 5, "children": ()},
+            ),
+            "segment_index": ({"tag": "BGM", "name": text}, {"tag": "DTM", "name": "DTM"}),
+            "function": text,
+            "notes": (text, "note " + text),
+        };
+        # text in hash keys
+        schema.codelists.uncl = {
+            "1001": {
+                "name": text,
+                "codes": {text: "code " + text, "29": text},
+            },
+        };
+        return schema;
+    }
+
+    private cacheRoundTripTest() {
+        TmpDir tmp();
+        EdifactDirectoryCache cache(tmp.path);
+        foreach hash<auto> i in (Texts.pairIterator()) {
+            string release = sprintf("D%02dA", $#);
+            EdifactSchema schema = makeSchema(release, i.value);
+            cache.writeSchema(schema);
+            *EdifactSchema loaded = cache.loadSchema(release, {"cache_error": "error"});
+            assertEq(Type::Object, loaded.type(), i.key);
+            assertEq(i.value, loaded.meta.source, i.key);
+            assertEq(i.value, loaded.element_defs."1001".name, i.key);
+            assertEq("element " + i.value, loaded.element_defs."1001".desc, i.key);
+            assertEq(i.value, loaded.composite_defs.C002.components[0].desc, i.key);
+            assertEq(i.value, loaded.segment_defs.BGM.name, i.key);
+            assertEq(i.value, loaded.message_defs.ORDRSP.function, i.key);
+            assertEq((i.value, "note " + i.value), loaded.message_defs.ORDRSP.notes, i.key);
+            assertEq({i.value: "code " + i.value, "29": i.value}, loaded.codelists.uncl."1001".codes, i.key);
+            assertEq(schema.toHash(), loaded.toHash(), i.key);
+        }
+        # a NUL character in a value (a hash key cannot have one)
+        EdifactSchema schema("D99N");
+        schema.meta.source = "a\x00b";
+        cache.writeSchema(schema);
+        assertEq("a\x00b", cache.loadSchema("D99N", {"cache_error": "error"}).meta.source);
+    }
+
+    #! the registry loads such a schema from the cache, without a warning and without the directory files
+    private registryTest() {
+        TmpDir tmp();
+        EdifactDirectoryCache cache(tmp.path);
+        foreach hash<auto> i in (Texts.pairIterator()) {
+            string release = sprintf("D%02dB", $#);
+            cache.writeSchema(makeSchema(release, i.value));
+            list<string> warnings = ();
+            EdifactSchema loaded = EdifactSchemaRegistry::loadRelease(release, {
+                "cache_dir": tmp.path,
+                "cache_only": True,
+                "reload": True,
+                "cache_warnings": \warnings,
+            });
+            assertEq((), warnings, i.key);
+            assertEq(i.value, loaded.segment_defs.BGM.name, i.key);
+        }
+    }
+
+    #! caches that have no special characters are written and read as before
+    private compatibilityTest() {
+        TmpDir tmp();
+        EdifactDirectoryCache cache(tmp.path);
+        EdifactSchema schema = makeSchema("D99C", "plain text é€😀");
+        cache.writeSchema(schema);
+        string contents = ReadOnlyFile::readTextFile(cache.getSchemaPath("D99C"));
+        assertEq(-1, contents.find("\\"));
+        assertRegex("\"name\"=\"plain text é€😀\"", contents);
+        assertEq(schema.toHash(), new EdifactSchema(cast<hash>(Util::parse_to_qore_value(contents))).toHash());
+
+        # a cache file with escapes written before the double quote was written as \x22
+        string path = cache.getSchemaPath("D99C");
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("{\"release\"=\"D99C\",\"meta\"={\"source\"=\"a\\\\b\\nc\\td\\x01e\",\"parsed\"=false}}");
+        }
+        *EdifactSchema loaded = cache.loadSchema("D99C", {"cache_error": "error"});
+        assertEq("a\\b\nc\td\x01e", loaded.meta.source);
+    }
+}

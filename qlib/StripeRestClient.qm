@@ -298,6 +298,9 @@ public class StripeRestClientIo inherits RestClientIo::RestClientIo, StripeRestC
     #! Returns the default headers sent with every request
     # the type of RestClientIo::getDefaultHeaders(), which this overrides (issue #5838)
     hash<auto> getDefaultHeaders() {
+        # the headers hold the API key: the caller of this override is the one that is checked, as the base class's
+        # getter would see this override, which is library code, as its caller (qore#7863)
+        SandboxManager::checkSecretAccess(getSecretOwner(), "default headers");
         return headers;
     }
 }

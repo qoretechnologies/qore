@@ -27,8 +27,28 @@ public class SerializeToStringTest inherits QUnit::Test {
 
     constructor() : Test("SerializeToStringTest", "1.0") {
         addTestCase("main", \mainTest());
+        addTestCase("list round trips (issue 7901)", \listRoundTrips());
 
         set_return_value(main());
+    }
+
+    listRoundTrips() {
+        foreach auto test in (
+            ((), "()"),
+            ((1,), "(1,)"),
+            (("word",), "(word,)"),
+            ((1, 2), "(1,2)"),
+            (((),), "((),)"),
+            (({},), "({},)"),
+            (({"a": 1},), "({a=1},)"),
+            (((1, 2),), "((1,2),)"),
+            ((((1,),),), "(((1,),),)"),
+            ({"a": (1,)}, "{a=(1,)}")
+        ) {
+            string serialized = serialize_to_string(test[0]);
+            assertEq(test[1], serialized);
+            assertEq(test[0], parse_to_qore_value(serialized), serialized);
+        }
     }
 
     mainTest() {

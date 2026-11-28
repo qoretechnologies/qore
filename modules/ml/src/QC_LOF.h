@@ -48,32 +48,40 @@ public:
     DLLLOCAL QoreLOF(int k, double threshold);
 
     //! Fit on an Eigen matrix (stores reference data, precomputes k-NN and LRD)
-    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink);
+    /** The new state replaces the model's only when the fit succeeds, together with the field names if given; a
+        refused or cancelled fit leaves the model as it was (qore#7854).
+    */
+    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
 
     //! Score a single row vector
     DLLLOCAL QoreHashNode* score(const RowVectorXd& point, ExceptionSink* xsink) const;
 
+    //! score() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL QoreHashNode* scoreLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
+
     //! Score multiple rows
     DLLLOCAL QoreListNode* scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const;
-
-    //! Whether the model has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
 
     DLLLOCAL std::string getAlgorithmName() const override { return "LOF"; }
 
     //! Get k parameter
     DLLLOCAL int getK() const { return k; }
 
-    //! Store field names for hash-based input
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
-
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QoreLOF* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     int k;
@@ -95,9 +103,6 @@ private:
 
     //! Field names for hash-based API
     std::vector<std::string> field_names;
-
-    //! Mutex protecting fit/score
-    mutable std::mutex mtx;
 
     //! Compute distances from a point to all reference points
     DLLLOCAL VectorXd computeDistances(const RowVectorXd& point) const;

@@ -107,6 +107,28 @@ extern char **environ;
 #endif
 #endif
 
+// Refuses an external-process or process-control builtin to restricted code (qore#7871)
+// The code that calls the builtin is restricted (qore_caller_restricts_process_control()) when a sandbox that refuses
+// uncontrolled APIs governs it (see SandboxManager::setUncontrolledApiPolicy() and qore_caller_is_restricted()), also
+// when its Program was parsed with parse options that allow the functional domain, for host code run with
+// SandboxManager::callGoverned() for such a Program and for the objects and callbacks created under such a sandbox; a
+// policy barrier or system-policy capability of trusted code is honoured.  A trusting sandbox governs trusted code:
+// it bounds its limits, interrupts and I/O policies, and leaves it process control.
+//
+// @param what the name of the builtin, for the message
+// @param xsink for the exception
+//
+// @return 0 if the call may proceed, -1 if it is refused (PROCESS-ACCESS-DENIED raised)
+static int qore_check_process_control(const char* what, ExceptionSink* xsink) {
+    if (!qore_caller_restricts_process_control()) {
+        return 0;
+    }
+    xsink->raiseException("PROCESS-ACCESS-DENIED", "%s() cannot be called by code that a restricting sandbox "
+        "governs, or by code acting for it: the sandbox controls the process that the code may affect only through "
+        "its policies (see SandboxManager::setUncontrolledApiPolicy())", what);
+    return -1;
+}
+
 // a module name with a NUL character would be cut at the NUL character and blacklist another module
 static int check_blacklist_name(const QoreString& name, ExceptionSink* xsink) {
     return q_check_no_nul(name.c_str(), name.size(), "module name", "module names", "BLACKLIST-ERROR", xsink);
@@ -593,8 +615,13 @@ exit(0);
     @endcode
 
     @see abort()
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 nothing exit(softint status = 0) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("exit", xsink)) {
+        return QoreValue();
+    }
    qore_exit_process(status);
 }
 
@@ -607,8 +634,13 @@ abort();
     @endcode
 
     @see exit()
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 nothing abort() [dom=PROCESS] {
+    if (qore_check_process_control("abort", xsink)) {
+        return QoreValue();
+    }
    threads_initialized = false;
    abort();
 }
@@ -998,8 +1030,13 @@ setgroups(l);
     @param group_ids a list of supplementary group IDs for the current process
 
     @since %Qore 0.8.11.1
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
 */
 nothing setgroups(softlist<softint> group_ids) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("setgroups", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETGROUPS
     if (group_ids->empty())
         return QoreValue();
@@ -1188,8 +1225,13 @@ if (pid = fork()) {
       standard output and error are written.  A thread of an embedding application or of a module's library that
       runs %Qore code goes on with its own code: if such a thread still runs %Qore code then, the child does not end
       by itself.  The code of the threads can end the child with @ref exit() "exit()", also with another status
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int fork() [dom=PROCESS] {
+    if (qore_check_process_control("fork", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_FORK
 #ifdef HAVE_SIGNAL_HANDLING
    // we may not fork from within a signal handler
@@ -1239,8 +1281,13 @@ int fork() [dom=PROCESS] {
 if (kill(pid, SIGTERM))
     printf("error sending signal to pid %d: %s\n", pid, strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int kill(softint pid, softint signal = SIGHUP) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
+    if (qore_check_process_control("kill", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_KILL
    return kill(pid, signal);
 #else
@@ -1453,8 +1500,13 @@ nothing dirname() [flags=RUNTIME_NOOP] {
 if (setuid(uid))
     printf("setuid %d: %s\n", uid, strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int setuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("setuid", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETUID
    return setuid((int)uid);
 #else
@@ -1475,8 +1527,13 @@ int setuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
 if (seteuid(uid))
     printf("seteuid %d: %s\n", uid, strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int seteuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("seteuid", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETEUID
    return seteuid((int)uid);
 #else
@@ -1497,8 +1554,13 @@ int seteuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
 if (setgid(gid))
     printf("setgid %d: %s\n", gid, strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int setgid(softint gid) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("setgid", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETGID
    return setgid((int)gid);
 #else
@@ -1519,8 +1581,13 @@ int setgid(softint gid) [flags=NAMED_ARGS;dom=PROCESS] {
 if (setegid(gid))
     printf("setegid %d: %s\n", gid, strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int setegid(softint gid) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("setegid", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETEGID
    return setegid((int)gid);
 #else
@@ -1538,8 +1605,13 @@ int setegid(softint gid) [flags=NAMED_ARGS;dom=PROCESS] {
 if (setsid() == -1)
     printf("setsid(): %s\n", strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int setsid() [dom=PROCESS] {
+    if (qore_check_process_control("setsid", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETSID
    return setsid();
 #else
@@ -1839,8 +1911,13 @@ close_all_fd();
     @note if there are file descriptors open by Qore when this function is called, this function will also close those
     file descriptors; normally this function should only be used when starting a new process after a fork() and exec()
     to close any inherited descriptors, for example
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 nothing close_all_fd(*softbool standard_fds) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("close_all_fd", xsink)) {
+        return QoreValue();
+    }
 #if defined(HAVE_UNISTD_H) && defined(_SC_OPEN_MAX)
     int start = standard_fds ? 0 : 3;
     // get max file descriptor
