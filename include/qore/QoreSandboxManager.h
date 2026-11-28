@@ -1362,7 +1362,13 @@ DLLEXPORT QoreProgram* qore_get_caller_program();
       QoreSandboxProvenanceHelper) does not govern the Program that the frame records: a call reference or closure
       records the Program that its call enters, which is not the creating code's when it was obtained from another
       Program (Program::getCallReference(), a closure that an expression of another Program creates), and such a
-      Program is not the code that made the call; a library module's Program is not judged by the code that it serves
+      Program is not the code that made the call; a library module's Program is not judged by the code that it serves.
+      This also holds for a call reference or closure that the Program's own code creates while sandboxed code called
+      it, which records that sandbox; Program::callFunction() of the same user function by the sandboxed code still
+      reports the Program, as the builtin calls of that function are the Program's code.  A builtin call in an argument
+      expression of such a call is the calling code's own call, whenever the arguments are evaluated
+    - while a call of a call reference or closure with sandbox provenance runs that the library could not record for
+      lack of memory
     - when the frame records no Program
 
     A builtin call with no frame of Qore code below it (the first call of a thread, such as the builtin call of a

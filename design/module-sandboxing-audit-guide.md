@@ -433,16 +433,22 @@ calls it.
   Program creates (`Program::getExpression()`): a frame entered through a call reference or closure whose sandbox
   provenance does not govern the frame's Program gives `nullptr`.  `QoreSandboxProvenanceHelper`'s constructor for a
   call reference, which every call of a reference or closure applies, records the call with the frame of the code
-  that makes it when the reference or closure has provenance (`ThreadData::call_site_records`, by
-  `QoreCallerSandboxHelper::applyCallProvenance()`, out of line and cold, so that a call without provenance costs
-  nothing more; also when the same provenance is already in effect), and its destructor pops the record.  The
-  call-site API checks the recorded provenance (`qore_provenance_exceeds_program()`: every manager that it records
-  must govern the Program, restrictions need a restricted Program, a library module's Program is the module's code)
-  for each builtin frame of the walk and for the frame of the calling code.  A `background` expression's builtin
-  fails closed if the sandbox that its thread inherited (`ThreadData::thread_start_sandbox_context`) does not govern
-  the expression's Program.  A reference or closure that a Program's own code creates while sandboxed code called it
-  records that sandbox, so it fails closed too.  If a call cannot be recorded for lack of memory, the API fails closed
-  in that thread from then on.
+  that makes it, that code's Program and the Program that the call enters, when the reference or closure has
+  provenance (`ThreadData::call_site_records`, by `QoreCallerSandboxHelper::applyCallProvenance()`, out of line and
+  cold, so that a call without provenance costs nothing more; also when the same provenance is already in effect: the
+  helper then holds the context off the provenance chain, with no previous helper), and its destructor pops the
+  record.  The call-site API checks the recorded provenance (`qore_provenance_exceeds_program()`: every manager that
+  it records must govern the Program, restrictions need a restricted Program, a library module's Program is the
+  module's code) for each builtin frame of the walk and for the frame of the calling code.  A builtin call that
+  reports the Program of the code that made a recorded call that enters another Program is that code's own call (an
+  argument expression of the call, which the calling code evaluates inside the call or before it, depending on the
+  mode and path) and is not judged by the record.  A `background` expression's builtin fails closed if the sandbox
+  that its thread inherited (`ThreadData::thread_start_sandbox_context`) does not govern the expression's Program.  A
+  reference or closure that a Program's own code creates while sandboxed code called it records that sandbox, so it
+  fails closed too, while `Program::callFunction()` of the same user function by that sandboxed code still reports
+  the Program (its builtin calls are that Program's code).  If a call cannot be recorded for lack of memory, the API
+  fails closed in that thread while that call runs (`ThreadData::call_site_lost`, cleared by its helper's
+  destructor).
 - `nullptr` (no Qore thread, the innermost frame is not a builtin's, the builtin was not called by Qore code as
   above, or the frame records no Program) is unknown code: refuse what a sandboxed caller would be refused.
 - The answer is meaningful only in the C++ body of the builtin variant that the library called: other module C++ code
