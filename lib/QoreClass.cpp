@@ -17097,10 +17097,18 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     if (eval_init.load(std::memory_order_acquire)) {
         return 0;
     }
-    // the initializer that this access waited for failed: its exceptions are this access's too
+    // the initializer that this access waited for failed: its exceptions are this access's too; a copy that cannot
+    // be made leaves this access to run the initializer itself, as when the failed run kept no copy
     if (init_runs.load(std::memory_order_relaxed) != runs_seen && init_failure) {
-        qore_es_private::get(*xsink)->insert(new QoreException(*init_failure));
-        return -1;
+        QoreException* copy = nullptr;
+        try {
+            copy = new QoreException(*init_failure);
+        } catch (std::bad_alloc&) {
+        }
+        if (copy) {
+            qore_es_private::get(*xsink)->insert(copy);
+            return -1;
+        }
     }
 
     // a variable whose value has been released (see clear()) is not initialized again: its value stays NOTHING, like

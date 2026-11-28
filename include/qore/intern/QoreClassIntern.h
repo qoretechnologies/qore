@@ -1943,6 +1943,9 @@ public:
     std::atomic<uint64_t> init_runs{0};
     //! the exceptions of the last run of the initializer that failed, which a first access that waited for it gets;
     //! guarded by init_gate (qore#7880)
+    /** Kept, with the values of the exceptions (their descriptions and arguments), until a later run succeeds or the
+        variable is destroyed
+    */
     QoreException* init_failure = nullptr;
     // flag telling if the initial value was provided by a builtin class rather than a Qore initializer
     bool builtin_value = false;
