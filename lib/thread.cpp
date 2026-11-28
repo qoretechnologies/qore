@@ -960,6 +960,11 @@ public:
         const QoreStackLocation* caller_frame;
         //! the provenance of the reference or closure, which the helper holds a reference to
         const QoreSandboxContext* ctx;
+        //! the Program that the call enters (the reference's or closure's), or nullptr if it gives none
+        const QoreProgram* entered;
+        //! the Program of the code that made the call: the Program of \c caller_frame, or the thread's current
+        //! Program without it
+        const QoreProgram* caller_pgm;
     };
     //! the calls of call references and closures with sandbox provenance that run in this thread, innermost last
     /** Recorded by QoreCallerSandboxHelper::applyCallProvenance() for qore_get_builtin_call_site_program(): the frame
@@ -967,9 +972,9 @@ public:
         Program that the provenance does not govern
     */
     std::vector<CallSiteRecord> call_site_records;
-    //! true once a call could not be recorded for lack of memory: qore_get_builtin_call_site_program() fails closed
-    //! in this thread from then on
-    bool call_site_records_lost = false;
+    //! the helper of the outermost call that could not be recorded for lack of memory, or nullptr: while it runs,
+    //! qore_get_builtin_call_site_program() fails closed in this thread (the helper's destructor clears it)
+    const QoreSandboxProvenanceHelper* call_site_lost = nullptr;
 
     // issue #4285: sandbox policy barrier depth; when non-zero, POLICY resolution
     // (filesystem/network) does not walk out to enclosing caller Programs, so trusted
@@ -8451,10 +8456,23 @@ static bool qore_provenance_exceeds_program(const QoreSandboxContext& ctx, QoreP
     Program): it also records the sandbox of the code that made it, and a Program that that sandbox does not govern is
     not the code that made the call
 */
+/** A record does not judge a builtin call that reports the Program of the code that made the recorded call when that
+    call enters another Program: the builtin is not called by the call's code, whose builtin calls record the Program
+    that the call enters, but by an argument expression of the call, which the calling code evaluates (inside the call
+    in some execution modes and paths, before it in others) and which is that code's call.  (The frame of a closure or
+    user function that the call runs records the calling code's Program as well; the builtin calls made in it record
+    the Program that it runs in.)  So a record never lets a builtin call report a Program other than the Program of the
+    code that made the recorded call.
+
+    @param pgm the Program that the builtin call reports
+*/
 static bool qore_called_provenance_exceeds_program(const ThreadData* td, const QoreStackLocation* caller_frame,
         QoreProgram* pgm) {
     for (auto i = td->call_site_records.rbegin(), e = td->call_site_records.rend(); i != e; ++i) {
-        if (i->caller_frame == caller_frame && qore_provenance_exceeds_program(*i->ctx, pgm)) {
+        if (i->caller_frame != caller_frame || (pgm == i->caller_pgm && i->entered != i->caller_pgm)) {
+            continue;
+        }
+        if (qore_provenance_exceeds_program(*i->ctx, pgm)) {
             return true;
         }
     }
@@ -8487,7 +8505,7 @@ QoreProgram* qore_get_builtin_call_site_program() {
     // a frame entered by the call of a call reference or closure whose sandbox provenance does not govern the Program
     // that the frame records fails closed as well, for each builtin frame and the frame of the calling code: the
     // Program of the reference or closure is not the code that made it (qore#7028)
-    if (td->call_site_records_lost) {
+    if (td->call_site_lost) {
         return nullptr;
     }
     bool records = !td->call_site_records.empty();
@@ -10703,10 +10721,18 @@ void QoreSandboxProvenanceHelper::apply(QoreSandboxContext* captured) {
         return;
     }
     ThreadData* td = thread_data.get();
-    if (!td) {
+    if (!td || !QoreCallerSandboxHelper::applyProvenance(*this, td, captured)) {
         captured->deref();
-        return;
     }
+}
+
+bool QoreCallerSandboxHelper::applyProvenance(QoreSandboxProvenanceHelper& helper, ThreadData* td,
+        QoreSandboxContext* captured) {
+    assert(!helper.context);
+    assert(td && captured);
+    QoreSandboxContext*& context = helper.context;
+    const QoreSandboxProvenanceHelper*& previous = helper.previous;
+    QoreSandboxProvenanceHelper* const self = &helper;
     context = captured;
     previous = td->sandbox_provenance;
     // the same context as the innermost frame is not applied again, unless that frame is hidden: by a trusted policy
@@ -10718,19 +10744,20 @@ void QoreSandboxProvenanceHelper::apply(QoreSandboxContext* captured) {
     if (previous && previous->getContext() == captured
             && !(td->trusted_policy_depth && previous == td->trusted_policy_boundary)
             && !(mib && previous == mib->provenance)) {
+        // not taken: the caller keeps its reference
         context = nullptr;
-        captured->deref();
-        return;
+        return false;
     }
-    td->sandbox_provenance = this;
+    td->sandbox_provenance = self;
     // code created under a sandbox with a time limit runs as a new call of that sandbox unless the thread is
     // already running one
     if (captured->manager) {
-        td->sandbox_budgets.enter(td->tid, captured->manager, this);
+        td->sandbox_budgets.enter(td->tid, captured->manager, self);
     }
     if (captured->provenance_manager) {
-        td->sandbox_budgets.enter(td->tid, captured->provenance_manager, this);
+        td->sandbox_budgets.enter(td->tid, captured->provenance_manager, self);
     }
+    return true;
 }
 
 QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const QoreObject* object) {
@@ -10803,13 +10830,13 @@ QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const ResolvedCallRefer
         // a reference or closure without provenance records nothing; the recording is out of line (qore#7028)
         QoreSandboxContext* captured = qore_get_call_reference_provenance(callback);
         if (captured) {
-            QoreCallerSandboxHelper::applyCallProvenance(*this, captured);
+            QoreCallerSandboxHelper::applyCallProvenance(*this, captured, callback);
         }
     }
 }
 
 void QoreCallerSandboxHelper::applyCallProvenance(QoreSandboxProvenanceHelper& helper,
-        QoreSandboxContext* captured) {
+        QoreSandboxContext* captured, const ResolvedCallReferenceNode* callback) {
     assert(captured);
     assert(!helper.context);
     ThreadData* td = thread_data.get();
@@ -10817,46 +10844,53 @@ void QoreCallerSandboxHelper::applyCallProvenance(QoreSandboxProvenanceHelper& h
         captured->deref();
         return;
     }
-    // the call is recorded with the frame of the code that makes it before the provenance is applied, so that the
-    // record is popped after anything that the call applies (see ~QoreSandboxProvenanceHelper())
+    // the call is recorded with the frame of the code that makes it, that code's Program and the Program that the
+    // call enters, before the provenance is applied, so that the record is popped after anything that the call
+    // applies (see ~QoreSandboxProvenanceHelper())
+    const QoreStackLocation* caller = td->current_stack_location.load(std::memory_order_relaxed);
     bool recorded = false;
     try {
-        td->call_site_records.push_back({&helper, td->current_stack_location.load(std::memory_order_relaxed),
-            captured});
+        td->call_site_records.push_back({&helper, caller, captured, callback->getProgram(),
+            caller ? caller->getProgram() : td->current_pgm});
         recorded = true;
     } catch (std::bad_alloc&) {
-        td->call_site_records_lost = true;
+        // fails closed while this call runs (the outermost lost call clears it)
+        if (!td->call_site_lost) {
+            td->call_site_lost = &helper;
+        }
     }
-    // apply() takes the reference passed; one more is kept if the context is already in effect, as apply() then
-    // applies nothing
-    captured->ref();
-    helper.apply(captured);
-    if (helper.context || !recorded) {
-        captured->deref();
+    if (applyProvenance(helper, td, captured)) {
         return;
     }
-    // recorded only: the helper holds the context for the record, and marks it so with itself as the previous
-    // helper, as it is not on the thread's provenance chain
-    helper.context = captured;
-    helper.previous = &helper;
+    // the context is already in effect: the helper keeps it off the provenance chain, without a previous helper, if
+    // its destructor has to pop the record or end the lost state
+    if (recorded || td->call_site_lost == &helper) {
+        helper.context = captured;
+        helper.previous = nullptr;
+        return;
+    }
+    captured->deref();
 }
 
 QoreSandboxProvenanceHelper::~QoreSandboxProvenanceHelper() {
     if (context) {
         ThreadData* td = thread_data.get();
         assert(td);
-        // a call whose provenance was already in effect, which was only recorded (see applyCallProvenance())
-        if (previous == this) {
-            assert(!td->call_site_records.empty() && td->call_site_records.back().helper == this);
-            td->call_site_records.pop_back();
-            context->deref();
-            return;
+        if (td->sandbox_provenance == this) {
+            td->sandbox_budgets.leave(td->tid, this);
+            td->sandbox_provenance = previous;
+        } else {
+            // a call whose provenance was already in effect, which is off the provenance chain (see
+            // QoreCallerSandboxHelper::applyCallProvenance())
+            assert(!previous);
+            assert(td->call_site_lost == this
+                || (!td->call_site_records.empty() && td->call_site_records.back().helper == this));
         }
-        assert(td->sandbox_provenance == this);
-        td->sandbox_budgets.leave(td->tid, this);
-        td->sandbox_provenance = previous;
         if (!td->call_site_records.empty() && td->call_site_records.back().helper == this) {
             td->call_site_records.pop_back();
+        }
+        if (td->call_site_lost == this) {
+            td->call_site_lost = nullptr;
         }
         context->deref();
     }

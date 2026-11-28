@@ -2978,15 +2978,23 @@ public:
 
     //! Applies the provenance of a call reference or closure that is called and records the call on the thread
     /** For qore_get_builtin_call_site_program() (qore#7028): the record has the frame of the code that makes the
-        call; QoreSandboxProvenanceHelper::~QoreSandboxProvenanceHelper() pops it.  Out of line and cold, so that the
-        call of a reference or closure without provenance does no more than before.  A friend of
-        QoreSandboxProvenanceHelper, which it gives a context also when the context is already in effect (recorded
-        only)
+        call, that code's Program and the Program that the call enters; QoreSandboxProvenanceHelper's destructor pops
+        it.  Out of line and cold, so that the call of a reference or closure without provenance does no more than
+        before.  A friend of QoreSandboxProvenanceHelper: if the context is already in effect, the helper keeps it off
+        the provenance chain (with no previous helper), so that its destructor pops the record
 
         @param helper the inactive helper of the call
         @param captured the provenance of the reference or closure (referenced; the reference is taken)
+        @param callback the reference or closure that is called
     */
     DLLLOCAL static __attribute__((noinline, cold)) void applyCallProvenance(QoreSandboxProvenanceHelper& helper,
+        QoreSandboxContext* captured, const ResolvedCallReferenceNode* callback);
+
+    //! Applies a provenance context to an inactive helper (QoreSandboxProvenanceHelper::apply()) in thread \a td
+    /** @return true if the helper took the reference to \a captured, false if the same context is already in effect
+        and nothing was applied: the caller keeps its reference
+    */
+    DLLLOCAL static bool applyProvenance(QoreSandboxProvenanceHelper& helper, ThreadData* td,
         QoreSandboxContext* captured);
 
 private:
