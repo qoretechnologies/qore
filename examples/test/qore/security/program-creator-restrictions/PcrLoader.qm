@@ -27,11 +27,16 @@ public string sub load_path(string path) {
 #! loads a module from source text in the module's Program (debug builds); returns \c "loaded" or the error of the
 #! load
 public string sub load_source(string name, string src) {
+%ifdef QoreDebug
     try {
         call_function("dbg_register_user_module_from_source", name, src);
         return "loaded";
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
     }
+%else
+    # the builtin is in debug builds only; the callers skip the cases that need it
+    return "NO-DEBUG-BUILD";
+%endif
 }
 }
