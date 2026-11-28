@@ -68,6 +68,7 @@
 #include <map>
 #include <memory>
 #include "qore/intern/QC_Counter.h"
+#include "qore/intern/QC_CancellationScope.h"
 #include "qore/intern/QC_LazySharedValue.h"
 #include "qore/intern/QC_Datasource.h"
 #include "qore/intern/QC_DatasourcePool.h"
@@ -34382,6 +34383,63 @@ static QoreValue f_dbg_get_cancel_check_count(const QoreListNode* params, Runtim
 /** A check looks up the manager only while an interrupt is requested of a sandbox manager, so a test uses this to
     verify that a check with no request pending makes no lookup.
 */
+//! returns the cancellation scope of a CancellationScope object (referenced private data), or nullptr with an
+//! exception raised
+static QoreCancellationScope* dbg_get_cancel_scope(const QoreListNode* params, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    QoreObject* obj = v.getType() == NT_OBJECT ? const_cast<QoreObject*>(v.get<const QoreObject>()) : nullptr;
+    QoreCancellationScope* cs = obj
+        ? static_cast<QoreCancellationScope*>(obj->getReferencedPrivateData(CID_CANCELLATIONSCOPE, xsink))
+        : nullptr;
+    if (!cs && !*xsink) {
+        xsink->raiseException("DBG-CANCEL-SCOPE-ERROR", "the argument is not a CancellationScope object");
+    }
+    return cs;
+}
+
+//! expires the deadline of a cancellation scope as the watchdog thread does at its deadline (issue #7941)
+/** Returns False if the scope has no scheduled deadline (it has none, it has been requested or released)
+*/
+static QoreValue f_dbg_cancel_scope_fire(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreCancellationScope* cs = dbg_get_cancel_scope(params, xsink);
+    if (!cs) {
+        return QoreValue();
+    }
+    bool rv = cs->get()->dbgFire();
+    cs->deref(xsink);
+    return rv;
+}
+
+//! returns the number of walks of the current thread's cancellation scopes made by its cancellation checks
+/** A check walks the scopes only when the scope bit of the thread is set, so a test uses this to verify that a check
+    with no request pending makes no walk
+*/
+static QoreValue f_dbg_get_cancel_scope_walk_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_cancel_scope_dbg_walk_count();
+}
+
+//! makes the next check of the current thread that finds no requested scope request the given scope between its
+//! walk and the clear of the thread's scope bit, as another thread could
+static QoreValue f_dbg_cancel_scope_clear_window(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreCancellationScope* cs = dbg_get_cancel_scope(params, xsink);
+    if (!cs) {
+        return QoreValue();
+    }
+    qore_cancel_scope* scope = cs->get();
+    scope->ref();
+    qore_cancel_scope_dbg_set_clear_window(scope);
+    cs->deref(xsink);
+    return QoreValue();
+}
+
+//! returns the number of times the current thread reached the window of dbg_cancel_scope_clear_window()
+static QoreValue f_dbg_get_cancel_scope_clear_window_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_cancel_scope_dbg_clear_window_count();
+}
+
 static QoreValue f_dbg_get_cancel_sandbox_lookup_count(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return q_get_cancel_sandbox_lookup_count();
@@ -40799,6 +40857,14 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_cancel_check_count", f_dbg_get_cancel_check_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_cancel_scope_fire", f_dbg_cancel_scope_fire, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "scope");
+    qns.addBuiltinVariant("dbg_get_cancel_scope_walk_count", f_dbg_get_cancel_scope_walk_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_cancel_scope_clear_window", f_dbg_cancel_scope_clear_window, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "scope");
+    qns.addBuiltinVariant("dbg_get_cancel_scope_clear_window_count", f_dbg_get_cancel_scope_clear_window_count,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_cancel_sandbox_lookup_count", f_dbg_get_cancel_sandbox_lookup_count,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_interrupt_request_window", f_dbg_sandbox_interrupt_request_window,

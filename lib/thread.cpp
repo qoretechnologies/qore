@@ -86,6 +86,7 @@
 #include "qore/intern/QC_WaitGroup.h"
 #include "qore/intern/QC_Semaphore.h"
 #include "qore/intern/QC_AutoSemaphore.h"
+#include "qore/intern/QC_CancellationScope.h"
 #include "qore/intern/QC_AutoLock.h"
 #include "qore/intern/QC_ThreadCapabilityScope.h"
 #include "qore/intern/QC_AutoGate.h"
@@ -14724,6 +14725,7 @@ QoreNamespace* get_thread_ns(QoreNamespace &qorens) {
     Thread->addSystemClass(initWaitGroupClass(*Thread));
     Thread->addSystemClass(initSemaphoreClass(*Thread));
     Thread->addSystemClass(initAutoSemaphoreClass(*Thread));
+    Thread->addSystemClass(initCancellationScopeClass(*Thread));
     // NOTE: ChannelIterator + Channel are registered later in QoreNamespace.cpp
     // after AbstractIterator is available (ChannelIterator depends on vparent=AbstractIterator)
 
