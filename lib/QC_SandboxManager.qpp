@@ -2748,7 +2748,13 @@ static registerCallback(string name, code callback) {
 }
     @endcode
 
+    It does not know the values that the registry stores, so it refuses code that any sandbox governs, also a
+    trusted (governed) one: what such code creates records its sandbox (see @ref sandbox_provenance).  A registry that
+    names the values that it registers uses checkProcessWideRegistrationOf() instead, which allows such code values
+    that it created in callDetached().
+
     @see
+    - checkProcessWideRegistrationOf()
     - isProcessWideRegistrationAllowed()
     - isSandboxed()
 
@@ -2772,13 +2778,149 @@ static nothing SandboxManager::checkProcessWideRegistration(string what) {
     @return @ref True if the code may change a process-wide registry, @ref False if it is sandboxed or acts for
     sandboxed code
 
-    @see checkProcessWideRegistration()
+    @see
+    - checkProcessWideRegistration()
+    - isProcessWideRegistrationAllowedFor(), the value-aware form
 
     @since %Qore 3.0
 */
 static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_ONLY] {
-    // any manager, also a trusted (governed) one: what such code registers carries its sandbox (qore#7737)
+    // any manager, also a trusted (governed) one: what such code registers carries its sandbox (qore#7737); the
+    // value-aware isProcessWideRegistrationAllowedFor() allows trusted (governed) code (qore#7745)
     return !qore_caller_is_sandboxed();
+}
+
+//! Refuses a change to a process-wide registry by restricted code, or the registration of values that would bring a sandbox to every later user
+/** The value-aware form of checkProcessWideRegistration() (see @ref sandbox_process_wide_registries), for a registry
+    that a module keeps for the whole process, which names the values that it stores (the callbacks, objects or
+    handlers that it registers):
+    - code that is restricted or acts for restricted code (see isRestricted() and @ref sandbox_manager_classes) is
+      refused, whatever it registers
+    - code that a trusted (governed) sandbox governs (one that allows uncontrolled APIs) is allowed only if no value
+      that it registers (also in lists and hashes, and in the members of objects at every access level, also of nested
+      objects) records the provenance of a sandbox
+      or the restrictions of the code that created it, or runs the code of a sandboxed %Program (an object of a class
+      of such a %Program, its closure, function or method): such a value would bring the interrupts, limits and
+      accounting of the sandbox to every later user of the registry, and code of a sandboxed %Program is governed by
+      that %Program's sandbox whoever calls it.  Such code creates the objects and callbacks of library code that it
+      registers in callDetached()
+    - code that no sandbox governs is not affected, as with checkProcessWideRegistration()
+
+    Code that a sandbox with an isolation domain governs (or a mixed one) is refused, also for a setting with no value,
+    and so is a value that is nested too deeply or holds too many values to be checked, or one with an object whose
+    members cannot be read at the time of the call (fails closed).  A registry or setting that stores no code and no
+    object (a flag, a number, a string) passes no value: then restricted code and code under an isolation domain are
+    refused.
+
+    The check fails closed: a change is refused if the governing sandbox cannot be resolved.  It reveals only whether
+    the calling code is restricted or governed and whether the values carry a sandbox, so it is not restricted itself.
+    C++ code uses \c qore_check_process_wide_registration_of().
+
+    @param what what the caller tried to do, for the exception (ex: \c "register a codec")
+    @param value the value that is registered; a list or hash for several values; @ref nothing for a registry or
+    setting that stores no code or object
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code tried to change a process-wide
+    registry, or code that a sandbox governs tried to register a value that records the provenance of a sandbox or runs
+    the code of a sandboxed %Program
+
+    @par Example:
+    @code{.py}
+static registerCallback(string name, code callback) {
+    SandboxManager::checkProcessWideRegistrationOf("register a callback", callback);
+    AutoLock al(lck);
+    callbacks{name} = callback;
+}
+    @endcode
+
+    @see
+    - callDetached()
+    - isProcessWideRegistrationAllowedFor()
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::checkProcessWideRegistrationOf(string what, auto value) {
+    TempEncodingHelper str(what, QCS_DEFAULT, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    qore_check_process_wide_registration_of(str->c_str(), &value, 1, xsink);
+}
+
+//! Returns @ref True if the current thread's code may register the given value in a process-wide registry
+/** Decides as checkProcessWideRegistrationOf() does, without raising an exception: trusted infrastructure uses it to
+    leave out a process-wide registration that is a side effect of an operation that it performs for its caller, such
+    as a server setting its logger on a process-wide controller, instead of refusing the operation.
+
+    It reveals only whether the calling code is restricted or governed and whether the value carries a sandbox, so it
+    is not restricted itself.
+
+    @param value the value that would be registered; a list or hash for several values; @ref nothing for a registry or
+    setting that stores no code or object
+
+    @return @ref True if the code may register the value, @ref False if it is restricted or acts for restricted code,
+    or a sandbox governs it and the value records the provenance of a sandbox or runs the code of a sandboxed %Program,
+    or the governing sandbox cannot be resolved
+
+    @see
+    - callDetached()
+    - checkProcessWideRegistrationOf()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [flags=RET_VALUE_ONLY] {
+    return qore_process_wide_registration_of_allowed(&value, 1);
+}
+
+//! Calls code whose objects and call references do not record the trusted (governed) sandbox that governs the caller
+/** Code that a trusted (governed) sandbox governs (one that allows uncontrolled APIs, see
+    @ref sandbox_manager_classes) uses this method to create the objects and callbacks of library code that it
+    registers in a process-wide registry (see checkProcessWideRegistrationOf()): what such code creates records the
+    sandbox that governs it as its provenance (see @ref sandbox_provenance), so that the sandbox's interrupts, limits
+    and accounting reach every later user of the value.  The objects and call references that @p call creates while it
+    runs do not record the managers that govern the caller when it is called:
+    - @p call itself runs governed as its caller is: the sandbox's interrupts and force terminations reach it, and its
+      time, stack and memory limits and its accounting apply to it
+    - a value created by restricted code, or by code that acts for restricted code (a method of an object that
+      restricted code created, for example), and by code with restrictions of its own records its provenance as
+      outside of this method: restricted provenance is never left out
+    - the code of a sandboxed %Program is governed by that %Program's sandbox whoever calls it, which no provenance
+      changes: a closure of the governed %Program, or an object of one of its classes, created here still runs governed;
+      the value-aware registration checks refuse such values
+    - a sandbox that governs code that @p call calls later (another %Program with its own manager) is still recorded
+    - the owner of an object created here at the enforcement level of tenant isolation (@ref QSEL_TENANT_ISOLATION) is
+      still the sandbox that governs the caller: the code of that sandbox keeps access to it, other tenants do not get
+      it
+    - a thread that @p call starts inherits the sandbox as from any other code
+
+    Refused to code that is restricted or acts for restricted code, and to code that a sandbox with an isolation domain
+    governs (see setIsolationDomain()), whose domain would be lost with the provenance; it fails closed: it is refused
+    if the governing sandbox cannot be resolved.  For code that no sandbox governs it calls @p call.
+
+    @param call the code to call
+    @param call_args the arguments for @p call
+
+    @return the value that @p call returns
+
+    @throw SANDBOX-CAPABILITY-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
+    isolation domain governs it
+
+    @par Example:
+    @code{.py}
+# a Logger of library code for a process-wide registry, which later users use without this sandbox's interrupts and
+# limits
+Logger logger = SandboxManager::callDetached(Logger sub () { return new Logger("io"); });
+set_async_io_logger(logger);
+    @endcode
+
+    @see
+    - checkProcessWideRegistrationOf()
+    - isProcessWideRegistrationAllowedFor()
+
+    @since %Qore 3.0
+*/
+static auto SandboxManager::callDetached(code call, *softlist<auto> call_args) {
+    return qore_sandbox_call_detached(call, call_args, xsink);
 }
 
 //! Returns @ref True if the current thread's code may change the given object as its owner

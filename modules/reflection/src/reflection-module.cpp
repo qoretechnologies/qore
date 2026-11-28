@@ -65,6 +65,20 @@
 #include "QC_EnumMember.h"
 
 static void reflection_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
+
+#ifdef QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR
+//! returns the class that a class object describes, for the value-aware registration checks (qore#7745)
+static const QoreClass* reflection_described_class(const QoreObject* obj) {
+    AbstractPrivateData* pd = obj->getReferencedPrivateDataIfExists(CID_ABSTRACTCLASS);
+    if (!pd) {
+        return nullptr;
+    }
+    const QoreClass* cls = static_cast<QoreReflectionClass*>(pd)->cls;
+    // the class is kept by the object, which the caller holds
+    pd->deref();
+    return cls;
+}
+#endif
 static void reflection_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink);
 static void reflection_module_delete();
 
@@ -172,6 +186,12 @@ static void reflection_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     ReflectionNS.addSystemClass(initTypedHashMemberClass(ReflectionNS));
     ReflectionNS.addSystemClass(initEnumClass(ReflectionNS));
     ReflectionNS.addSystemClass(initEnumMemberClass(ReflectionNS));
+
+#ifdef QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR
+    // a class object describes a class whose code a registry that creates objects of it runs for every later user:
+    // the value-aware registration checks look at that class (qore#7745)
+    qore_register_sandbox_class_descriptor(CID_ABSTRACTCLASS, reflection_described_class);
+#endif
 }
 
 static void reflection_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

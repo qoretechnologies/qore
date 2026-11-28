@@ -931,7 +931,7 @@ const SignalToName = (
     @param signal The signal number to process, see @ref signal_constants for possible values
     @param handler The code to execute when the signal is caught; this should accept an integer argument giving the signal number
 
-    @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot set a signal handler,
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot set a signal handler,
     which is process-wide (see @ref sandbox_process_wide_registries)
 
     @note Called by the code of a @ref Qore::Program "Program" whose data is being destroyed (a destructor run when
@@ -945,8 +945,10 @@ set_signal_handler(SIGINT, \signal_handler());
     @see @ref signal_handling for more information
 */
 nothing set_signal_handler(softint signal, code handler) [dom=PROCESS;flags=NAMED_ARGS] {
-    // signal handlers are process-wide: refused to sandboxed code (issue #6743)
-    if (qore_check_process_wide_registration("set a signal handler", xsink)) {
+    // signal handlers are process-wide: refused to restricted code (issue #6743, qore#7745)
+    // the handler runs for every later signal: it must not record the provenance of a sandbox (qore#7745)
+    QoreValue registered(const_cast<ResolvedCallReferenceNode*>(handler));
+    if (qore_check_process_wide_registration_of("set a signal handler", &registered, 1, xsink)) {
         return QoreValue();
     }
 #ifdef HAVE_SIGNAL_HANDLING
@@ -972,7 +974,7 @@ nothing set_signal_handler(softint signal, code handler) [dom=PROCESS;flags=NAME
 
     @param signal The signal number to process, see @ref signal_constants for possible values
 
-    @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot remove a signal
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot remove a signal
     handler, which is process-wide (see @ref sandbox_process_wide_registries)
 
     @par Example:
@@ -983,8 +985,8 @@ remove_signal_handler(SIGINT);
     @see @ref signal_handling for more information
 */
 nothing remove_signal_handler(softint signal) [dom=PROCESS;flags=NAMED_ARGS] {
-    // signal handlers are process-wide: refused to sandboxed code (issue #6743)
-    if (qore_check_process_wide_registration("remove a signal handler", xsink)) {
+    // signal handlers are process-wide: refused to restricted code (issue #6743, qore#7745)
+    if (qore_check_process_wide_registration_of("remove a signal handler", nullptr, 0, xsink)) {
         return QoreValue();
     }
 #ifdef HAVE_SIGNAL_HANDLING
@@ -1023,14 +1025,18 @@ set_async_io_logger(logger);
 
     @param logger a @ref Qore::LoggerInterfaceBase "LoggerInterfaceBase" object, or @ref nothing "NOTHING" to clear
 
-    @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot set or clear the logger,
-    which is process-wide (see @ref sandbox_process_wide_registries)
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot set or clear the
+    logger, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs cannot set a
+    logger that records the provenance of a sandbox (create it in @ref Qore::SandboxManager::callDetached()
+    "SandboxManager::callDetached()")
 
     @since %Qore 3.0
 */
 nothing set_async_io_logger(*LoggerInterfaceBase logger) [dom=PROCESS;flags=NAMED_ARGS] {
-    // the logger is process-wide: refused to sandboxed code (issue #6743)
-    if (qore_check_process_wide_registration("set the async I/O logger", xsink)) {
+    // the logger is process-wide: refused to restricted code (issue #6743, qore#7745)
+    // the logger is used for every later caller: it must not record the provenance of a sandbox (qore#7745)
+    QoreValue registered(const_cast<QoreObject*>(logger));
+    if (qore_check_process_wide_registration_of("set the async I/O logger", &registered, 1, xsink)) {
         return QoreValue();
     }
     qore_set_async_io_logger(const_cast<QoreObject*>(logger), xsink);
@@ -4598,7 +4604,7 @@ auto get_module_option(string module, string option) [flags=RET_VALUE_ONLY,NAMED
 
 //! set the given module option
 /** @par Example:
-    @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the registry,
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the registry,
         which is process-wide (see @ref sandbox_process_wide_registries)
     @code
 set_module_option(mod, opt, val);
@@ -4613,8 +4619,8 @@ set_module_option(mod, opt, val);
     @since %Qore 0.9
  */
 nothing set_module_option(string module, string option, auto value) [dom=PROCESS;flags=NAMED_ARGS] {
-    // module options are process-wide: code that a sandbox governs cannot change them (qore#6744)
-    if (qore_check_process_wide_registration("change the module options", xsink)) {
+    // module options are process-wide: restricted code cannot change them (qore#6744, qore#7745)
+    if (qore_check_process_wide_registration_of("change the module options", &value, 1, xsink)) {
         return QoreValue();
     }
     TempEncodingHelper mod_str(module, QCS_DEFAULT, xsink);
@@ -4643,7 +4649,7 @@ set_app_registry("custom-expressions", expression_map);
     @param key the registry key
     @param value the value to store; @ref nothing removes the key
 
-    @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the registry,
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the registry,
     which is process-wide (see @ref sandbox_process_wide_registries)
 
     @see get_app_registry()
@@ -4653,7 +4659,7 @@ set_app_registry("custom-expressions", expression_map);
 nothing set_app_registry(string key, auto value) [dom=PROCESS;flags=NAMED_ARGS] {
     // the registry is process-wide, and the callbacks that it can hold run for every Program: refused to sandboxed
     // code (issue #6743)
-    if (qore_check_process_wide_registration("change the application registry", xsink)) {
+    if (qore_check_process_wide_registration_of("change the application registry", &value, 1, xsink)) {
         return QoreValue();
     }
     TempEncodingHelper key_str(key, QCS_DEFAULT, xsink);

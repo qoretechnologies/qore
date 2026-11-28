@@ -1,0 +1,130 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+
+%exec-class ReplaceTypeSandboxTest
+
+#! The replacement of a data type of a REST schema that is shared by every Program, by code that a sandbox governs
+/** Trusted (governed) code without an isolation domain replaces the type with a type that records no sandbox
+    provenance and runs no code of a sandboxed Program; a type that its own code created is refused, as is every
+    replacement by restricted code and by code under an isolation domain in a schema that its sandbox did not create
+    (qore#7879, qore#7745)
+*/
+class ReplaceTypeSandboxTest inherits QUnit::Test {
+    public {
+        #! the code of the tenant
+        const TenantSource = "%requires DataProvider
+%requires RestSchemaValidator
+
+class TType inherits HashDataType {
+}
+
+string sub tenant_replace(object schema, string kind) {
+    try {
+        AbstractDataProviderType t;
+        switch (kind) {
+            # a type of the module, created in its initialization
+            case 'module': t = AbstractDataProviderTypeMap.string; break;
+            # a type of library code that the tenant created detached from its sandbox
+            case 'detached':
+                t = SandboxManager::callDetached(sub () { return AbstractDataProviderType::get('string'); });
+                break;
+            # a type of library code that the tenant created: it records the sandbox
+            case 'plain': t = AbstractDataProviderType::get('string'); break;
+            # a type of a class of the tenant's own Program, created detached
+            case 'own': t = SandboxManager::callDetached(sub () { return new TType(); }); break;
+            default: throw 'UNKNOWN-KIND', kind;
+        }
+        schema.replaceTypeForReference('Child', t);
+        return 'replaced';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("ReplaceTypeSandboxTest", "1.0") {
+        addTestCase("a trusted governed caller replaces a type with a type without sandbox provenance",
+            \trustedTest());
+        addTestCase("a type that records the sandbox or that the governed code created is refused",
+            \ownTypeTest());
+        addTestCase("a restricted caller is refused", \restrictedTest());
+        addTestCase("a caller with an isolation domain is refused in a schema that it did not create",
+            \domainTest());
+        set_return_value(main());
+    }
+
+    #! returns a new schema that the host created, with its Child type built
+    private static OpenApi3::OpenApi3Schema schema() {
+        OpenApi3::OpenApi3Schema s("", {
+            "openapi": "3.0.3",
+            "info": {"title": "Replace", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {
+                "Child": {"type": "object", "properties": {"a": {"type": "string"}}},
+            }},
+        });
+        s.getTypeForReference("Child");
+        return s;
+    }
+
+    #! returns a new manager: trusted (governed) or restricting, with an optional isolation domain
+    private static SandboxManager manager(bool trusted, *string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(trusted);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        return sm;
+    }
+
+    #! returns a new tenant Program with \a sm
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    trustedTest() {
+        foreach string kind in (("module", "detached")) {
+            OpenApi3::OpenApi3Schema s = schema();
+            assertEq("replaced", tenant(manager(True)).callFunction("tenant_replace", s, kind), kind);
+            assertEq("string", s.getTypeForReference("Child").getBaseTypeName(), kind);
+        }
+    }
+
+    ownTypeTest() {
+        foreach string kind in (("plain", "own")) {
+            OpenApi3::OpenApi3Schema s = schema();
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", tenant(manager(True)).callFunction("tenant_replace", s,
+                kind), kind);
+            assertEq(NT_HASH, s.getTypeForReference("Child").getBaseTypeCode(), kind);
+        }
+    }
+
+    restrictedTest() {
+        OpenApi3::OpenApi3Schema s = schema();
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", tenant(manager(False)).callFunction("tenant_replace", s, "module"));
+        assertEq(NT_HASH, s.getTypeForReference("Child").getBaseTypeCode());
+    }
+
+    domainTest() {
+        OpenApi3::OpenApi3Schema s = schema();
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", tenant(manager(True, "q7838-schema-domain"))
+            .callFunction("tenant_replace", s, "module"));
+        assertEq(NT_HASH, s.getTypeForReference("Child").getBaseTypeCode());
+    }
+}

@@ -7892,15 +7892,28 @@ void qore_run_exit_hook(QoreExitHook& hook) {
 
 int64 qore_register_exit_hook(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
     // a hook runs, at the end of the process, with its Program's access and without a sandbox: the exit hooks are
-    // process-wide, so code that is sandboxed or acts for sandboxed code cannot register one, also through a policy
-    // barrier (as qore_check_process_wide_registration() decides, with the exception documented for this API)
-    if (qore_caller_is_sandboxed()) {
-        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered by code that is sandboxed or acts "
-            "for sandboxed code: the exit hooks are process-wide");
+    // process-wide, so code that is restricted or acts for restricted code cannot register one, also through a policy
+    // barrier (fails closed: restricted if the governing sandbox cannot be resolved) (qore#7745)
+    if (qore_caller_is_restricted()) {
+        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered by code that is restricted or "
+            "acts for restricted code: the exit hooks are process-wide");
         return -1;
     }
     QoreProgram* pgm = getProgram();
     assert(pgm);
+    // code that a trusted (governed) sandbox governs registers only a hook that runs without it: a hook that records
+    // the provenance of a sandbox or runs the code of a sandboxed Program, or a hook of a sandboxed Program (which runs
+    // in that Program, governed by its sandbox), would run with the sandbox's interrupts and limits at the end of the
+    // process (as qore_check_process_wide_registration_of() decides, with the exception documented for this API);
+    // fails closed
+    QoreValue hook_value(const_cast<ResolvedCallReferenceNode*>(code));
+    if (qore_caller_is_sandboxed() && (qore_program_is_sandboxed(pgm)
+            || !qore_process_wide_registration_of_allowed(&hook_value, 1))) {
+        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered by code that a sandbox governs, "
+            "unless library code registers it and it records no sandbox provenance and runs no code of a sandboxed "
+            "Program (see SandboxManager::callDetached()): the exit hooks are process-wide");
+        return -1;
+    }
     std::lock_guard<std::mutex> l(exit_hook_lock);
     if (exit_hooks_closed) {
         xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered after the exit hooks have run");

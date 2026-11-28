@@ -429,7 +429,8 @@ public namespace Hl7v2Util {
         #! Loads a schema from a Qore value file
         public static Hl7v2Schema loadFile(string path, bool reload = False) {
             # the cache is process-wide: sandboxed code reads the file itself, with its own policy, and neither gets a
-            # schema that other code cached nor caches one for other code (qore#6747)
+            # schema that other code cached nor caches one for other code (qore#6747); any manager: a cache built on
+            # the caller's thread (qore#7838)
             if (!DataProvider::mayRegisterShared()) {
                 return new Hl7v2Schema(cast<hash>(Util::parse_to_qore_value(
                     FileLocationHandler::getTextFileFromLocation(path))));
@@ -473,8 +474,9 @@ public namespace Hl7v2Util {
             change it
         */
         public static registerSchema(Hl7v2Schema schema) {
-            # a schema that sandboxed code registered would be used by other callers (qore#6747)
-            DataProvider::checkSharedRegistration("HL7 v2 schema registry", "schema", schema.version);
+            # a schema that sandboxed code registered would be used by other callers (qore#6747); code that a trusted
+            # (governed) sandbox governs registers only a schema with no code or provenance of a sandbox (qore#7838)
+            DataProvider::checkSharedRegistrationOf("HL7 v2 schema registry", "schema", schema.version, schema);
             # a registered schema is returned to every caller: sandboxed code cannot change it (issue #7683)
             if (SandboxManager::createsSharedObjects()) {
                 SandboxManager::shareObject(schema);

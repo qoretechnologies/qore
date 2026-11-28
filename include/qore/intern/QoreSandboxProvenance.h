@@ -6,6 +6,7 @@
 
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreParseOptions.h>
+#include <string>
 #include <vector>
 
 class AbstractQoreNode;
@@ -89,9 +90,82 @@ class QoreObject;
     builtin class: the functional-domain restrictions of the creating code are recorded too if the code runs where the
     creating code is not on the stack (see qore_creation_origin_for()) (qore#6520, qore#6844)
     @param spans true if a base class of the object's class has the code of another Program
+    @param capability set to true if the object is a capability (see qore_creation_by_lending_code())
+    @param undetached if not nullptr and the creation is detached from trusting sandboxes (see
+    qore_sandbox_call_detached()), set to the referenced context that the creation would have recorded without it
+    (for the owner of an object, see qore_object_private::setCreatorOwnership(); qore#7745), else left unchanged
+
+    In a detached call (qore_sandbox_call_detached()), the trusting managers that governed its caller are left out of
+    the context that is returned (nullptr if nothing else is recorded); the context of restricted code, and of code
+    with restrictions of its own, is captured as outside of it (qore#7745)
 */
 DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr,
-    bool spans = false, bool* capability = nullptr);
+    bool spans = false, bool* capability = nullptr, QoreSandboxContext** undetached = nullptr);
+
+//! Calls code whose creations do not record the trusting sandboxes that govern its caller (qore#7745)
+/** See SandboxManager::callDetached(): refused (\c SANDBOX-CAPABILITY-ERROR) to restricted code and when a sandbox
+    that governs the caller has an isolation domain (or is mixed), and fails closed if the sandboxes cannot be resolved.
+    The code runs governed as its caller is (interrupts, limits, accounting); only the provenance that objects and call
+    references created while it runs record leaves out the managers that governed the caller when it was entered.
+
+    @param code the code to call
+    @param args the arguments, or nullptr
+    @param xsink for exceptions
+
+    @return the value that \a code returns
+*/
+DLLLOCAL QoreValue qore_sandbox_call_detached(const ResolvedCallReferenceNode* code, const QoreListNode* args,
+    ExceptionSink* xsink);
+
+//! Runs code while the creations of the current thread leave out the given managers (qore#7745)
+/** For library code that runs a call detached from sandboxes that it decided are trusting (the build of a
+    process-shared lazy value, see QoreLazySharedBase): nothing is checked here
+*/
+class QoreSandboxDetachHelper {
+public:
+    //! Leaves out the managers that \a ctx records (referenced while the helper exists); \a ctx may be nullptr
+    DLLLOCAL QoreSandboxDetachHelper(const QoreSandboxContext* ctx);
+    DLLLOCAL ~QoreSandboxDetachHelper();
+
+    //! Returns true if \a sm, or every member of it if it is a composition, is left out by this or an outer helper
+    DLLLOCAL bool omits(const QoreSandboxManager* sm) const;
+
+    DLLLOCAL QoreSandboxDetachHelper(const QoreSandboxDetachHelper&) = delete;
+    DLLLOCAL QoreSandboxDetachHelper& operator=(const QoreSandboxDetachHelper&) = delete;
+
+private:
+    //! the context that holds the managers, referenced, or nullptr
+    const QoreSandboxContext* ctx = nullptr;
+    //! the managers left out (the members of compositions)
+    std::vector<const QoreSandboxManager*> managers;
+    //! the outer helper on the thread, or nullptr
+    const QoreSandboxDetachHelper* previous = nullptr;
+    //! true if the helper is on the thread's stack
+    bool pushed = false;
+
+    DLLLOCAL bool omitsOne(const QoreSandboxManager* sm) const;
+};
+
+//! Returns true if a value carries no sandbox provenance and no code of a sandboxed Program (qore#7745)
+/** The rule of the process-wide registrations of trusted (governed) code (see
+    qore_check_process_wide_registration_of()) and of the values that the build of a process-shared lazy value
+    publishes: an object or a call reference (also in lists and hashes, in the members of objects at every access
+    level and in the objects of method references; each visited once; fails closed for a value nested too deeply or
+    too large, or whose members cannot be read now) passes if it
+    records no sandbox provenance and no restrictions of the code that created it, and its code (an object's class, a
+    closure's, function's or method's code) is not the code of a sandboxed Program (D1: such code is governed by that
+    Program's sandbox whoever calls it)
+
+    @param v the value
+    @param desc if not nullptr and the value does not pass, set to a description of the value that does not
+
+    @return true if the value passes
+*/
+DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true);
+
+//! Returns true if qore_check_process_wide_registration_of() would allow the registration, without an exception
+//! (SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); fails closed
+DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values, size_t count);
 //! Returns true if the sandboxes that govern the current code governed the creation of an object (qore#6842)
 /** For sandboxed code: true if every sandbox manager that governs the current code (the members of a composition) is
     one of those that governed the creation of the object, as recorded in its provenance \a creation (the

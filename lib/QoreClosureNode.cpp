@@ -31,6 +31,9 @@
 #include <qore/Qore.h>
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreTypeInfo.h"
+#include "qore/intern/LocalVar.h"
+#include "qore/intern/WeakReferenceNode.h"
+#include "qore/intern/qore_var_rwlock_priv.h"
 
 static thread_local const QoreObject* closure_self_context = nullptr;
 
@@ -273,4 +276,71 @@ QoreObject* QoreObjectClosureNode::refSelfForBackground(ExceptionSink* xsink) co
     }
 
     return obj;
+}
+
+//! Gives the value of a captured variable referenced in \a rv for the value-aware registration checks (qore#7745)
+/** The target of a weak reference to an object, or the list or hash of a weak reference to one, is given.
+
+    @return 0 for OK, -1 if the value cannot be read safely now (the current thread holds the variable's write lock)
+    or the variable holds a reference, whose target is not resolved here (fails closed)
+*/
+static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv) {
+    bool lock = !cvv->frameExclusive();
+    if (lock && cvv->rml.hasWriteLock()) {
+        return -1;
+    }
+    QoreSafeVarRWReadLocker sl(cvv->rml, lock);
+    switch (cvv->val.getType()) {
+        case NT_REFERENCE:
+            return -1;
+        case NT_WEAKREF: {
+            QoreObject* obj = cvv->val.get<WeakReferenceNode>()->get();
+            if (obj) {
+                rv = obj->refSelf();
+            }
+            return 0;
+        }
+        case NT_WEAKREF_HASH:
+            rv = cvv->val.get<WeakHashReferenceNode>()->lock();
+            return 0;
+        case NT_WEAKREF_LIST:
+            rv = cvv->val.get<WeakListReferenceNode>()->lock();
+            return 0;
+        default:
+            rv = cvv->val.getReferencedValue();
+            return 0;
+    }
+}
+
+int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values) const {
+    if (!cvec) {
+        return 0;
+    }
+    try {
+        for (const ClosureVarValue* cvv : *cvec) {
+            // referenced: given to the caller, which releases it
+            values.push_back(QoreValue());
+            if (closure_var_value_for_check(cvv, values.back())) {
+                return -1;
+            }
+        }
+    } catch (std::bad_alloc&) {
+        return -1;
+    }
+    return 0;
+}
+
+int QoreObjectClosureNode::getCapturedValuesForCheck(std::vector<QoreValue>& values) const {
+    if (QoreClosureBase::getCapturedValuesForCheck(values)) {
+        return -1;
+    }
+    if (obj) {
+        try {
+            values.push_back(QoreValue());
+        } catch (std::bad_alloc&) {
+            return -1;
+        }
+        values.back() = obj->refSelf();
+    }
+    return 0;
 }
