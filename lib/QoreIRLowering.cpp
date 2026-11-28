@@ -8878,6 +8878,19 @@ static const std::string& getIRExprRegistryValidationError() {
     return registry_error;
 }
 
+QoreIRValue QoreIRLowering::createImplicitArgList(QoreIRValue first, QoreIRValue second,
+        const QoreProgramLocation* loc) {
+    QoreIRValue list = builder.createEmptyList(loc)->result;
+    // ListAppend infers a result list's element type. The implicit argument list keeps its declared
+    // element type (auto), so append as the AST interpreter does and discard the common-type result.
+    QoreIRValue initial_state = builder.createConstInt(0, loc)->result;
+    withExceptionTarget(builder.createListAppendElement(list, first, initial_state, loc));
+    if (second.isValid()) {
+        withExceptionTarget(builder.createListAppendElement(list, second, initial_state, loc));
+    }
+    return list;
+}
+
 QoreIRValue QoreIRLowering::lowerExpression(const QoreValue& expr, std::string& error) {
     QoreIRValue rv = lowerExpressionImpl(expr, error);
     // the value of the source of the functional operator being lowered, which the operator releases when it has run
@@ -9122,12 +9135,12 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
                 // $$ - the list of the context's values, built from the virtual values on the fly; a context
                 // with no values (the body of a foreach loop, which has only an element) has no list of its own, and
                 // $$ is the list of the function's arguments, loaded below (qore#5807)
+                if (virtual_implicit.runtime) {
+                    return builder.createLoadImplicitArgv(impl_arg->loc)->result;
+                }
                 if (virtual_implicit.arg1.isValid()) {
                     // foldl and foldr: the list of the two values, whatever they are
-                    QoreIRValue argv_list = builder.createEmptyList(impl_arg->loc)->result;
-                    builder.createListAppend(argv_list, virtual_implicit.arg0, impl_arg->loc);
-                    builder.createListAppend(argv_list, virtual_implicit.arg1, impl_arg->loc);
-                    return argv_list;
+                    return createImplicitArgList(virtual_implicit.arg0, virtual_implicit.arg1, impl_arg->loc);
                 }
                 // the context of a single element (map, select): an element with no value gives no list, so that $$
                 // is NOTHING, as the AST interpreter's SingleArgvContextHelper does (qore#5804); NULL is a value
@@ -9137,9 +9150,7 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
                 if (never_nothing_values.count(virtual_implicit.arg0.id)
                         || (element_facts && element_facts->assigned_state == QoreIRAssignedState::Assigned
                             && element_facts->never_nothing)) {
-                    QoreIRValue argv_list = builder.createEmptyList(impl_arg->loc)->result;
-                    builder.createListAppend(argv_list, virtual_implicit.arg0, impl_arg->loc);
-                    return argv_list;
+                    return createImplicitArgList(virtual_implicit.arg0, QoreIRValue(), impl_arg->loc);
                 }
                 QoreIRValue nothing_value = builder.createConstNothing(impl_arg->loc)->result;
                 QoreIRValue is_nothing = builder.createBinaryOp(QoreIROpcode::EqHard, virtual_implicit.arg0,
@@ -9153,8 +9164,7 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
                 }
                 builder.createBranchIf(is_nothing, nothing_block, list_block);
                 builder.setBlock(list_block);
-                QoreIRValue argv_list = builder.createEmptyList(impl_arg->loc)->result;
-                builder.createListAppend(argv_list, virtual_implicit.arg0, impl_arg->loc);
+                QoreIRValue argv_list = createImplicitArgList(virtual_implicit.arg0, QoreIRValue(), impl_arg->loc);
                 builder.createBranch(merge_block);
                 builder.setBlock(nothing_block);
                 QoreIRValue no_list = builder.createConstNothing(impl_arg->loc)->result;
@@ -21070,9 +21080,7 @@ QoreIRValue QoreIRLowering::lowerWithImplicitArgs(QoreIRValue element, QoreIRVal
     QoreIRInstruction* push_argv;
     if (arg1.isValid()) {
         // the set takes a reference of its own to the list, which the restoration releases
-        QoreIRValue argv = builder.createEmptyList(loc)->result;
-        builder.createListAppend(argv, element, loc);
-        builder.createListAppend(argv, arg1, loc);
+        QoreIRValue argv = createImplicitArgList(element, arg1, loc);
         push_argv = builder.createSetImplicitArgv(argv, loc);
         push_argv->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
         // the implicit arguments own the argument list alone, as the AST interpreter's ArgvContextHelper owns it, so
