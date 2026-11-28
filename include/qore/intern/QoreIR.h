@@ -5003,7 +5003,9 @@ public:
     //! @param value SSA value to query
     //! @return facts for @p value, or nullptr when no fact slot exists
     const QoreIRValueFacts* getValueFacts(QoreIRValue value) const {
-        return value.isValid() && value.id < value_facts.size() ? &value_facts[value.id] : nullptr;
+        // an outlined helper's instructions keep the values of its coordinator, and their facts
+        const std::vector<QoreIRValueFacts>& facts = value_facts_owner ? value_facts_owner->value_facts : value_facts;
+        return value.isValid() && value.id < facts.size() ? &facts[value.id] : nullptr;
     }
 
     const std::string& getDisplayName() const {
@@ -5126,6 +5128,14 @@ public:
     /** AOT persists the optimized instruction stream; deserialized functions
         can conservatively operate without these facts. */
     std::vector<QoreIRValueFacts> value_facts{1};
+    //! the function whose value facts are those of this one: the coordinator of an outlined helper
+    /** The facts carry the semantics of the values, not only optimizations: a value with a native representation has
+        no owner in the statement that reads it, and the IR forwards it to later statements (qore#7372); without the
+        facts, the helper's native code read such a value from a local as a value borrowed from it, which a later write
+        to the local released before its use.  The coordinator outlives the lowering of its helpers (AOT and JIT,
+        qore#6379)
+    */
+    const QoreIRFunction* value_facts_owner = nullptr;
 
     //! LoadLocal values positively proven assigned and exact boxed by CFG analysis.
     /** This is intentionally separate from value_facts: parse-derived facts can

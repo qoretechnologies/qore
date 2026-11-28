@@ -5314,7 +5314,7 @@ public:
         for (size_t k = undo_records.size(); k-- > 0;) {
             UndoRecord& rec = undo_records[k];
             QoreIRFunction* helper = helpers[rec.helper_idx].ir_func.get();
-            QoreIRBasicBlock* first_block = helper->blocks.front().get();
+            QoreIRBasicBlock* first_block = rec.first_block;
             // Restore coordinator predecessor edges: call block -> first block.
             for (auto& b : fn->blocks) {
                 for (auto& inst_ptr : b->instructions) {
@@ -5344,6 +5344,12 @@ public:
             // Drop the synthesized return block (always last in the helper).
             assert(helper->blocks.back().get() == rec.ret_block);
             helper->blocks.pop_back();
+            // and the synthesized entry block (always first)
+            if (rec.entry_block) {
+                assert(helper->blocks.front().get() == rec.entry_block);
+                helper->blocks.erase(helper->blocks.begin());
+            }
+            assert(helper->blocks.front().get() == first_block);
             // Clear the outline return-token marks on in-region returns and
             // drop the synthesized coordinator return block.
             for (QoreIRReturnInstruction* r : rec.signaled_returns) {
@@ -5406,6 +5412,10 @@ private:
         QoreIRBasicBlock* exit_block = nullptr;  //!< original region exit target
         //! synthesized coordinator return block (in-region `return` token)
         QoreIRBasicBlock* return_block = nullptr;
+        //! synthesized helper entry block, when the region's first block is the target of a branch in it
+        QoreIRBasicBlock* entry_block = nullptr;
+        //! the region's first block
+        QoreIRBasicBlock* first_block = nullptr;
         //! region returns marked outline_signal (cleared on undo)
         std::vector<QoreIRReturnInstruction*> signaled_returns;
     };
@@ -5762,6 +5772,39 @@ private:
             }
         }
 
+        // The lowering emits the prologue of a function in its first block (the instantiation of its locals, the slots
+        // of the thread's runtime location, the state of its catch blocks), which must be its entry: a region that
+        // starts an iteration of a loop has branches back to its first block, which would run the prologue again at
+        // each iteration and use values that its first run defined; the helper then gets an entry block of its own,
+        // whose branch into the first block polls for cancellation once more, as the call block's edge into the
+        // helper did (qore#6379)
+        QoreIRBasicBlock* entry_block = nullptr;
+        {
+            bool first_is_target = false;
+            for (auto& b : helper->blocks) {
+                for (auto& inst_ptr : b->instructions) {
+                    if (inst_ptr) {
+                        aotOutlineForEachBlockTarget(inst_ptr.get(), [&](QoreIRBasicBlock*& target) {
+                            if (target == rb.first) {
+                                first_is_target = true;
+                            }
+                        });
+                    }
+                }
+                if (first_is_target) {
+                    break;
+                }
+            }
+            if (first_is_target) {
+                auto entry = std::make_unique<QoreIRBasicBlock>("outline.entry." + std::to_string(region_no));
+                auto br = std::make_unique<QoreIRBranchInstruction>();
+                br->target = rb.first;
+                entry->instructions.push_back(std::move(br));
+                entry_block = entry.get();
+                helper->blocks.insert(helper->blocks.begin(), std::move(entry));
+            }
+        }
+
         // The helper unwinds locals it owns. A function-root local must use the coordinator's caller
         // statement even when the region is entered from a different statement in the coordinator.
         for (const LocalVar* lv : region.contained_locals) {
@@ -5839,7 +5882,7 @@ private:
             // Attribute the call to the region's first source location so
             // stack traces through the coordinator stay useful.
             if (!helper->blocks.empty()) {
-                for (const auto& inst_ptr : helper->blocks.front()->instructions) {
+                for (const auto& inst_ptr : rb.first->instructions) {
                     if (inst_ptr && inst_ptr->loc) {
                         call->loc = inst_ptr->loc;
                         call->stmt_loc = inst_ptr->stmt_loc;
@@ -5887,6 +5930,10 @@ private:
         helper->local_var_slots = fn->local_var_slots;
         helper->max_local_slot_id = fn->max_local_slot_id;
         helper->max_value_id = fn->max_value_id;
+        // the helper's values are those of the coordinator, with their facts: a native value read from a local is
+        // unboxed where it is read, as the IR forwards it (qore#7372); the helper had none, and its native code
+        // borrowed such a value from a boxed local that a later write released before its use (qore#6379)
+        helper->value_facts_owner = fn;
         helper->return_type_info = nullptr;  // helpers return NOTHING
         helper->specialization_receiver_type_info = fn->specialization_receiver_type_info;
         helper->specialization_type_param_instantiation =
@@ -5904,8 +5951,28 @@ private:
                 }
             }
         }
+        // the facts of the coordinator about the uses of a local hold for each of the locals that the helper
+        // references; the helper had none of them: a handler of the helper that runs out of line (on an exception)
+        // read a local of the helper that keeps its value in IR storage from the runtime stack, where the helper had
+        // not published it (handler_ir_locals, #5951), and an on_error handler read a stale value or none (qore#6379)
+        auto copy_local_facts = [&](const void* key) {
+            for (auto member : {&QoreIRFunction::cow_container_locals, &QoreIRFunction::lvalue_path_locals,
+                    &QoreIRFunction::weak_store_locals, &QoreIRFunction::element_store_locals,
+                    &QoreIRFunction::stored_locals, &QoreIRFunction::ast_referenced_locals,
+                    &QoreIRFunction::non_structured_ast_referenced_locals,
+                    &QoreIRFunction::reference_element_locals}) {
+                if ((fn->*member).count(key)) {
+                    (helper->*member).insert(key);
+                }
+            }
+        };
         for (const LocalVar* lv : region.contained_locals) {
             const void* key = reinterpret_cast<const void*>(lv);
+            copy_local_facts(key);
+            // a contained local keeps its storage in the helper
+            if (fn->handler_ir_locals.count(key)) {
+                helper->handler_ir_locals.insert(key);
+            }
             helper->all_body_locals.push_back(const_cast<LocalVar*>(lv));
             helper->pre_instantiated_locals.insert(key);
             if (fn->ir_only_locals.count(key)) {
@@ -5928,6 +5995,9 @@ private:
         }
         for (const LocalVar* lv : region.shared_locals) {
             const void* key = reinterpret_cast<const void*>(lv);
+            copy_local_facts(key);
+            // a shared local is on the runtime stack in both functions, where the handlers find it
+            fn->handler_ir_locals.erase(key);
             helper->pre_instantiated_locals.insert(key);
             // Demote shared locals from the coordinator's IR-only alloca
             // optimization: stores must publish to the TLS stack and loads
@@ -5980,6 +6050,8 @@ private:
         rec.ret_block = ret_block;
         rec.exit_block = rb.exit;
         rec.return_block = return_block;
+        rec.entry_block = entry_block;
+        rec.first_block = rb.first;
         rec.signaled_returns = std::move(signaled_returns);
         undo_records.push_back(rec);
         helpers.push_back(std::move(h));
