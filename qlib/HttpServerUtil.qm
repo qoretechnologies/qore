@@ -5443,6 +5443,16 @@ class PersistentThreadHandlers {
     }
 }
 
+#! the authenticator of a handler found trusted and the restriction epoch at which it was (qore#7303, qore#7856)
+/** Not public: only AbstractHttpRequestHandler keeps it, in a \c private:internal member; the epoch is never 0
+*/
+hashdecl HttpAuthenticatorTrustInfo {
+    #! the authenticator found trusted
+    AbstractAuthenticator authenticator;
+    #! the restriction epoch of the answer (see @ref sandbox_restriction_epoch)
+    int epoch;
+}
+
 #! abstract class that all HTTP request handler objects must inherit from
 /** Reimplement handleRequest() in subclasses
 
@@ -5527,9 +5537,10 @@ public class AbstractHttpRequestHandler {
         #! the authenticator found trusted and the restriction epoch at which it was (qore#7303); see
         #! authenticateRequest()
         /** One hash, so that the authenticator and its epoch are always read together; an epoch is kept only for a
-            trusted authenticator (see @ref sandbox_restriction_epoch)
+            trusted authenticator (see @ref sandbox_restriction_epoch); a hashdecl, so that compiled code reads its
+            epoch as an int (qore#7856)
         */
-        *hash<auto> auth_trust;
+        *hash<HttpAuthenticatorTrustInfo> auth_trust;
     }
 
     #! create the object optionally with the given AbstractAuthenticator
@@ -6011,6 +6022,37 @@ public class AbstractHttpRequestHandler {
     */
     *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
             reference<hash<auto>> cx) {
+        # an authenticator of restricted code gets the request without its credentials, also when it is the
+        # authenticator of a trusted handler (qore#7303)
+        # the decision is kept while the restriction epoch does not change (see @ref sandbox_restriction_epoch); the
+        # epoch of the hashdecl is an int, never 0, which restricted callers get
+        # a request with a decision kept for the handler's authenticator at the current epoch, which the server did
+        # not authenticate itself (see below), does only the check here, and is given to the authenticator of the
+        # decision, which is the handler's authenticator: the decision and the call are for the same object; any other
+        # request, also one of a handler without an authenticator (!auth: also one whose authenticator was deleted,
+        # whether or not a decision is kept), is authenticated by authenticateUncheckedRequest() (qore#7856)
+        *hash<HttpAuthenticatorTrustInfo> trust = auth_trust;
+        if (!auth || !exists trust || trust.authenticator !== auth
+                || trust.epoch != SandboxManager::getRestrictionEpoch() || HttpPlatformAuthentication::active(self, cx)) {
+            return authenticateUncheckedRequest(listener, hdr, \cx);
+        }
+        if (*hash<HttpResponseInfo> ah = trust.authenticator.authenticateRequest(listener, hdr, \cx)) {
+            return ah;
+        }
+        if (exists cx.user) {
+            listener.log("Handler %y: authenticated request with user %y", cx.handler_name, cx.user);
+        } else {
+            listener.log("Handler %y: authenticated request without a user context", cx.handler_name);
+        }
+    }
+
+    #! Authenticates the request when no decision is kept for the handler's authenticator at the current restriction
+    #! epoch (qore#7303, qore#7856)
+    /** Decides whether the authenticator is of a restricted %Program (authenticatorIsRestricted(), which keeps a
+        decision that it is trusted) and authenticates the request as authenticateRequest() does
+    */
+    private:internal *hash<HttpResponseInfo> authenticateUncheckedRequest(HttpListenerInterface listener,
+            hash<auto> hdr, reference<hash<auto>> cx) {
         # the authenticator is read once: the decision and the call are for the same object
         *AbstractAuthenticator authenticator = auth;
         if (!authenticator) {
@@ -6022,16 +6064,7 @@ public class AbstractHttpRequestHandler {
         if (HttpPlatformAuthentication::active(self, cx) && handlerClassIsRestricted()) {
             return;
         }
-        # an authenticator of restricted code gets the request without its credentials, also when it is the
-        # authenticator of a trusted handler (qore#7303)
-        # the decision is kept while the restriction epoch does not change (see @ref sandbox_restriction_epoch)
-        *hash<auto> trust = auth_trust;
-        bool restricted;
-        if (!trust || trust.authenticator !== authenticator
-                || trust.epoch != SandboxManager::getRestrictionEpoch()) {
-            restricted = authenticatorIsRestricted(authenticator);
-        }
-        if (*hash<HttpResponseInfo> ah = restricted
+        if (*hash<HttpResponseInfo> ah = authenticatorIsRestricted(authenticator)
                 ? authenticateWithRestrictedAuthenticator(authenticator, listener, hdr, \cx)
                 : authenticator.authenticateRequest(listener, hdr, \cx)) {
             return ah;
@@ -6058,7 +6091,7 @@ public class AbstractHttpRequestHandler {
             restricted = True;
             epoch = 0;
         }
-        auth_trust = epoch ? {"authenticator": authenticator, "epoch": epoch} : NOTHING;
+        auth_trust = epoch ? <HttpAuthenticatorTrustInfo>{"authenticator": authenticator, "epoch": epoch} : NOTHING;
         return restricted;
     }
 

@@ -176,6 +176,38 @@ void QoreIRBuilder::setCallResultOwnership(QoreIRValue value,
     func->setValueFacts(value, facts);
 }
 
+bool qore_ir_store_type_is_exact(const QoreTypeInfo* ti) {
+    // a type that NOTHING passes unchanged, as a member can have no value whatever its type
+    if (!QoreTypeInfo::hasType(ti) || !QoreTypeInfo::parseAcceptsReturns(ti, NT_NOTHING)
+            || QoreTypeInfo::mayRequireFilter(ti, QoreValue()) || QoreTypeInfo::isReference(ti)
+            || QoreTypeInfo::isSoftListType(ti) || qore_type_contains_type_parameter(ti)) {
+        return false;
+    }
+    const QoreTypeInfo* value_type = qore_get_value_type(ti);
+    if (value_type == objectTypeInfo) {
+        return true;
+    }
+    // a class type is not one: an assignment checks the access of the class of the object from the class context
+    // of the assignment (private inheritance), which can differ from that of the member's assignment
+    return QoreTypeInfo::getUniqueReturnHashDecl(value_type)
+        || QoreTypeInfo::getUniqueReturnComplexHash(value_type)
+        || QoreTypeInfo::getUniqueReturnComplexList(value_type);
+}
+
+void QoreIRBuilder::setSelfMemberFacts(QoreIRValue value, const QoreTypeInfo* member_type) {
+    if (!value.isValid() || QORE_ENV_IS_SET("QORE_DISABLE_IR_EXACT_SELF_MEMBER_STORE")
+            || !qore_ir_store_type_is_exact(member_type)) {
+        return;
+    }
+    QoreIRValueFacts facts;
+    if (const QoreIRValueFacts* old = func->getValueFacts(value)) {
+        facts = *old;
+    }
+    facts.representation = QoreIRValueRepresentation::Boxed;
+    facts.exact_lvalue_type = member_type;
+    func->setValueFacts(value, facts);
+}
+
 static void qore_ir_set_opcode_value_facts(QoreIRFunction* func, QoreIRValue value, QoreIROpcode opcode) {
     switch (opcode) {
         case QoreIROpcode::AddInt:

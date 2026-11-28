@@ -9350,10 +9350,13 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
             QoreIRBasicBlock* handler = exception_stack.back();
             auto* inst = builder.createInvoke(expr, {}, normal_block, handler, self_ref->loc);
             inst->invoke_opcode = QoreIROpcode::LoadSelfMember;
+            builder.setSelfMemberFacts(inst->result, self_ref->getMemberTypeInfo());
             builder.setBlock(normal_block);
             return inst->result;
         }
-        return builder.createLoadSelfMember(self_ref->str, self_ref->loc)->result;
+        QoreIRValue result = builder.createLoadSelfMember(self_ref->str, self_ref->loc)->result;
+        builder.setSelfMemberFacts(result, self_ref->getMemberTypeInfo());
+        return result;
     }
     // Static class variable references (e.g., AbstractDataProviderType::anyDataType)
     if (auto* static_var = dynamic_cast<const StaticClassVarRefNode*>(node)) {

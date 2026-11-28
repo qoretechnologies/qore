@@ -11531,9 +11531,26 @@ llvm::Value* QoreIRToLLVM::emitAOTSelfGetter(const BatchCalleeInfo& info,
         return builder->CreateCall(helper, {aot_ctx_arg, member_name, getter_type_path, xsink_arg});
     }
     // the return type accepts no value
-    auto helper = module.getOrInsertFunction("qore_rt_load_self_member",
-        llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
-    return builder->CreateCall(helper, {member_name, xsink_arg});
+    return emitLoadSelfMember(member_name, false, module);
+}
+
+llvm::Value* QoreIRToLLVM::emitLoadSelfMember(llvm::Value* member_name, bool for_call, llvm::Module& module) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_SELF_MEMBER_SITE_CACHE")) {
+        auto helper = module.getOrInsertFunction(for_call
+                ? "qore_rt_load_self_member_for_call" : "qore_rt_load_self_member",
+            llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
+        return builder->CreateCall(helper, {member_name, xsink_arg});
+    }
+    // the cache of the site, in the writable data of the module: a zero-initialized QoreSelfMemberSiteCache
+    // (qore#7856); the same in JIT and AOT code, so the AOT context has no slot for it
+    llvm::ArrayType* cache_type = llvm::ArrayType::get(i64_type, QORE_SELF_MEMBER_SITE_CACHE_WORDS);
+    auto* cache = new llvm::GlobalVariable(module, cache_type, false, llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantAggregateZero::get(cache_type), "self_member_site_cache");
+    cache->setAlignment(llvm::Align(alignof(QoreSelfMemberSiteCache)));
+    auto helper = module.getOrInsertFunction(for_call
+            ? "qore_rt_load_self_member_for_call_cached" : "qore_rt_load_self_member_cached",
+        llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type}, false));
+    return builder->CreateCall(helper, {member_name, cache, xsink_arg});
 }
 
 llvm::Value* QoreIRToLLVM::emitAOTObjectGetter(const BatchCalleeInfo& info,
@@ -16577,11 +16594,53 @@ static bool qore_ir_is_aot_string_trim_call(const QoreValue& expr, const Abstrac
     return !QORE_ENV_IS_SET("QORE_DISABLE_AOT_STRING_TRIM");
 }
 
+//! true if a static method call is a call of the builtin SandboxManager::getRestrictionEpoch(), which JIT and AOT
+//! code makes with qore_rt_restriction_epoch() (qore#7856)
+/** The method is identified by its class (CID_SANDBOXMANAGER), by the method and variant that its class holds, and by
+    the variant's signature, flags and functional domain, never by its name alone: no arguments, an int return,
+    QCF_RET_VALUE_ONLY and QDOM_DEFAULT.  The runtime function returns what the method returns
+    (qore_restriction_epoch_for_caller()) and raises nothing, so the call needs neither a frame nor an exception
+    check; the method is a builtin that no debugger stops in.  QORE_DISABLE_AOT_RESTRICTION_EPOCH=1 keeps the static
+    method call.
+*/
+static bool qore_ir_is_restriction_epoch_call(const QoreMethod* method, const AbstractQoreFunctionVariant* variant,
+        int nargs) {
+    // a call without arguments passes no reference (has_ref_args is set for an invoke of a builtin variant whatever
+    // its parameters)
+    if (!method || !variant || nargs || variant->isUser() || !method->isStatic()) {
+        return false;
+    }
+    const QoreClass* qc = variant->getClass();
+    if (!qc || qc->getID() != CID_SANDBOXMANAGER || method->getClass() != qc
+            || qc->findLocalStaticMethod("getRestrictionEpoch") != method
+            || qore_method_private::get(*method)->getFunction()->first() != variant) {
+        return false;
+    }
+    if (variant->numParams() || variant->getReturnTypeInfo() != bigIntTypeInfo
+            || variant->getFunctionality() != QDOM_DEFAULT || variant->getFlags() != QCF_RET_VALUE_ONLY) {
+        return false;
+    }
+    return !QORE_ENV_IS_SET("QORE_DISABLE_AOT_RESTRICTION_EPOCH");
+}
+
+//! Emits the call of qore_rt_restriction_epoch(): a native int (qore#7856)
+llvm::Value* QoreIRToLLVM::emitRestrictionEpoch(llvm::Module& module) {
+    return builder->CreateCall(module.getOrInsertFunction("qore_rt_restriction_epoch",
+        llvm::FunctionType::get(i64_type, {}, false)), {}, "restriction_epoch");
+}
+
 //! Returns the method of a static method call expression, or nullptr if it is not one or its method is not resolved
 static const QoreMethod* qore_ir_static_call_node_method(const QoreValue& expr) {
     const auto* static_call = expr.hasNode()
         ? qore_get_static_method_call_node(expr.getInternalNode()) : nullptr;
     return static_call ? static_call->getMethod() : nullptr;
+}
+
+//! Returns the variant of a static method call expression, or nullptr if it is not one or its variant is not resolved
+static const AbstractQoreFunctionVariant* qore_ir_static_call_node_variant(const QoreValue& expr) {
+    const auto* static_call = expr.hasNode()
+        ? qore_get_static_method_call_node(expr.getInternalNode()) : nullptr;
+    return static_call ? static_call->getVariant() : nullptr;
 }
 
 static bool canEmitAotInvokeExprFallback(const QoreIRInstruction* inst) {
@@ -23797,6 +23856,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             bool exact_fresh_container =
                 exact_fresh_container_values.count(
                     inst->operands[0].id);
+            // the value of a member of self of the identical declared type, which the local's type leaves unchanged
+            // (QoreIRValueFacts::exact_lvalue_type, qore#7856): a plain store, which neither converts the value nor
+            // makes a weak or opaque reference, and not the store of the variable of a foreach loop
+            bool exact_lvalue_value = false;
+            if (linst->local && local_ti && linst->mode == AssignmentMode::Normal && !linst->foreach_assignment
+                    && current_ir_func) {
+                const QoreIRValueFacts* store_facts = current_ir_func->getValueFacts(inst->operands[0]);
+                exact_lvalue_value = store_facts && store_facts->exact_lvalue_type == local_ti
+                    && specializeType(local_ti) == local_ti;
+            }
 
             // Case 1: Complex hash/list and hashdecl types need type coercion
             // via acceptAssignment() to set complexTypeInfo for runtime variant
@@ -23806,7 +23875,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             bool is_complex_typed = linst->local
                 && QoreTypeInfo::isComplex(local_ti)
                 && !QoreTypeInfo::isReference(local_ti)
-                && !exact_fresh_container;
+                && !exact_fresh_container
+                && !exact_lvalue_value;
 
             // Case 2: Plain hash/list types need type STRIPPING.
             // When a hash literal like (key: 1) is created by qore_rt_make_hash,
@@ -23837,6 +23907,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && QoreTypeInfo::hasType(local_ti)
                 && !QoreTypeInfo::isReference(local_ti)
                 && !exact_fresh_container
+                && !exact_lvalue_value
                 && !is_complex_typed
                 && !needs_type_strip
                 && !QoreTypeInfo::getTypedHash(local_ti)
@@ -24354,7 +24425,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // Type-stripped: qore_rt_coerce_value already produced the
                 // plain hash/list value.
                 bool use_no_coerce = needs_value_coerce || needs_type_strip
-                    || exact_fresh_container || linst->mode != AssignmentMode::Normal;
+                    || exact_fresh_container || exact_lvalue_value || linst->mode != AssignmentMode::Normal;
                 const char* aot_helper_name = element_store ? "qore_rt_assign_local_aot"
                     : (linst->mode != AssignmentMode::Normal ? "qore_rt_assign_local_no_coerce_aot"
                         : (use_no_coerce ? "qore_rt_assign_local_no_coerce_eval_weak_aot"
@@ -26208,6 +26279,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
                 // Regex ops don't modify locals — no reload needed
 
+            } else if (inv->invoke_opcode == QoreIROpcode::CallStaticDirect
+                    && qore_ir_is_restriction_epoch_call(qore_ir_static_call_node_method(inv->expr),
+                        qore_ir_static_call_node_variant(inv->expr), static_cast<int>(inv->operands.size()))) {
+                // the call raises nothing: the invoke continues on its normal edge (see below)
+                result = emitRestrictionEpoch(module);
+                invoke_return_kind = BatchCalleeReturnKind::NativeInt;
+                result_proven_nothrow = true;
             } else if (isCallInvokeOpcode(inv->invoke_opcode)
                     && (!inv->operands.empty()
                         || inv->invoke_opcode == QoreIROpcode::Call
@@ -27139,12 +27217,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 llvm::Constant* name_const = builder->CreateGlobalString(self_ref->str,
                         "self_member_name");
                 // Use _for_call variant for dot-eval-only bases (see LoadSelfMember case)
-                const char* helper_name = dot_eval_only_bases.count(inst->result.id)
-                        ? "qore_rt_load_self_member_for_call"
-                        : "qore_rt_load_self_member";
-                auto helper = module.getOrInsertFunction(helper_name,
-                        llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
-                result = builder->CreateCall(helper, {name_const, xsink_arg});
+                result = emitLoadSelfMember(name_const, dot_eval_only_bases.count(inst->result.id), module);
                 // LoadSelfMember doesn't modify locals — no reload needed
 
             } else if (inv->invoke_opcode == QoreIROpcode::NewObject) {
@@ -31330,6 +31403,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         // === CallStaticDirect (resolved static method call, skips AST round-trip) ===
         case QoreIROpcode::CallStaticDirect: {
             const auto* direct_inst = static_cast<const QoreIRCallStaticDirectInstruction*>(inst);
+            if (direct_inst->aot_string_consumer == QoreIRCallDirectInstruction::AOTStringConsumerKind::None
+                    && qore_ir_is_restriction_epoch_call(direct_inst->method, direct_inst->variant,
+                        static_cast<int>(inst->operands.size()))) {
+                // a native int, which needs no cleanup; the call changes no local and raises nothing
+                values[inst->result.id] = emitRestrictionEpoch(module);
+                native_call_result_kinds.emplace(inst->result.id, BatchCalleeReturnKind::NativeInt);
+                return true;
+            }
             const auto* static_call = qore_get_static_method_call_node(
                 direct_inst->expr.getInternalNode());
             const QoreTypeInfo* receiver_type_info =
@@ -37384,12 +37465,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // them; a weak reference to an object is read as its object, a temporary of the statement
             // that keeps it until the statement ends, as in the AST interpreter (qore#6594).
             // All DotEval helpers handle NT_WEAKREF correctly.
-            const char* helper_name = dot_eval_only_bases.count(inst->result.id)
-                    ? "qore_rt_load_self_member_for_call"
-                    : "qore_rt_load_self_member";
-            auto helper = module.getOrInsertFunction(helper_name,
-                    llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {name_const, xsink_arg});
+            llvm::Value* result = emitLoadSelfMember(name_const, dot_eval_only_bases.count(inst->result.id),
+                    module);
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);

@@ -2805,6 +2805,11 @@ DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
     acquire ordering, so that a reader that sees a value also sees the state changes made before it.
 */
 DLLLOCAL int64 qore_restriction_epoch();
+//! Returns the restriction epoch that the calling code gets: 0 for restricted code (qore#7303)
+/** What SandboxManager::getRestrictionEpoch() returns, and qore_rt_restriction_epoch(), which JIT and AOT code calls
+    in its place (qore#7856); defined in lib/QC_SandboxManager.qpp
+*/
+DLLLOCAL int64 qore_restriction_epoch_for_caller();
 
 //! Changes the restriction epoch (qore#7303); see QoreRestrictionChangeHelper
 DLLLOCAL void qore_restriction_epoch_bump();
