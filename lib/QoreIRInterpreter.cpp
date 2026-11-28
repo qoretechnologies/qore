@@ -10556,7 +10556,7 @@ static QORE_INTERN_NOINLINE ptrdiff_t qore_ir_dbg_statement_mark_depth(const Qor
     instructions before it are skipped.  Out of line, as only a debugger's dismissal runs it.
 */
 static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_find_dismiss_target(QoreIRBasicBlock* start,
-        uint32_t stmt_scope_id, bool find_return, QoreIRBasicBlock*& target_block, size_t& target_ip,
+        size_t start_ip, uint32_t stmt_scope_id, bool find_return, QoreIRBasicBlock*& target_block, size_t& target_ip,
         std::vector<QoreIRBasicBlock*>& path) {
     if (!start) {
         return false;
@@ -10570,7 +10570,9 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_find_dismiss_targ
         if (!b || !parent.emplace(b, from).second) {
             continue;
         }
-        for (size_t i = 0; i < b->instructions.size(); ++i) {
+        // the start block from the start position: the code after the instruction whose event was dismissed; the
+        // start block is visited once (see parent)
+        for (size_t i = b == start ? start_ip : 0; i < b->instructions.size(); ++i) {
             QoreIRInstruction* candidate = b->instructions[i].get();
             if (find_return ? (candidate->opcode == QoreIROpcode::Return
                         || candidate->opcode == QoreIROpcode::ReturnNothing
@@ -10613,12 +10615,17 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_find_dismiss_targ
     the release of a temp scope, which the DiscardTemps that releases it releases
 */
 static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_skip_code(
-        const std::vector<QoreIRBasicBlock*>& path, const QoreIRBasicBlock* target_block, size_t target_ip,
-        IRValueSlots& values, const IRCleanupSlots& cleanup, ExceptionSink* xsink, std::vector<uint32_t>& to_clear) {
+        const std::vector<QoreIRBasicBlock*>& path, size_t start_ip, const QoreIRBasicBlock* target_block,
+        size_t target_ip, IRValueSlots& values, const IRCleanupSlots& cleanup, ExceptionSink* xsink,
+        std::vector<uint32_t>& to_clear) {
     std::unordered_set<uint32_t> pushed;
+    // the path starts at the start position of its first block (see qore_ir_find_dismiss_target())
+    auto path_begin = [&](const QoreIRBasicBlock* pb) -> size_t {
+        return !path.empty() && pb == path.front() ? start_ip : 0;
+    };
     for (QoreIRBasicBlock* pb : path) {
         size_t end = pb == target_block ? target_ip : pb->instructions.size();
-        for (size_t k = 0; k < end; ++k) {
+        for (size_t k = path_begin(pb); k < end; ++k) {
             const QoreIRInstruction* si = pb->instructions[k].get();
             switch (si->opcode) {
                 case QoreIROpcode::PushImplicitArg:
@@ -10653,7 +10660,7 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_skip_code
     }
     for (QoreIRBasicBlock* pb : path) {
         size_t end = pb == target_block ? target_ip : pb->instructions.size();
-        for (size_t k = 0; k < end; ++k) {
+        for (size_t k = path_begin(pb); k < end; ++k) {
             QoreIRValue r = pb->instructions[k]->result;
             if (r.isValid() && r.id < values.size() && !pushed.count(r.id) && !hasCleanupEntry(cleanup, r.id)) {
                 to_clear.push_back(r.id);
@@ -10675,8 +10682,13 @@ struct QoreIRDismissCall {
     std::vector<std::string>* cleanup_log;
     //! the debugger's state of the frame
     QoreIRDebugFrameState* dbg_state;
-    //! the call whose exception event the debugger dismissed
-    const QoreIRInvokeInstruction* inv;
+    //! the instruction whose exception event the debugger dismissed: a call (an invoke), or an operation with an
+    //! exception target that raised (qore#7904)
+    const QoreIRInstruction* inst;
+    //! where the code of the instruction continues when it does not raise: the normal target of an invoke, or the
+    //! instruction after an operation in its block; the code after the statement is looked for from there
+    QoreIRBasicBlock* cont_block;
+    size_t cont_ip;
     //! the statement of the exception event
     const AbstractStatement* stmt;
     ExceptionSink* xsink;
@@ -10778,10 +10790,10 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_dismiss_call(Qore
     // the scope of the statement's own temp scope, if it has one and the scopes are paired
     uint32_t stmt_scope_id = stmt_marks >= 0 && cur_marks > static_cast<size_t>(stmt_marks)
         ? f.temp_cleanup_marks[static_cast<size_t>(stmt_marks)].scope_id : 0;
-    bool found = qore_ir_find_dismiss_target(dc.inv->normal_target, stmt_scope_id, false, dismiss_block, dismiss_ip,
-        dismiss_path);
+    bool found = qore_ir_find_dismiss_target(dc.cont_block, dc.cont_ip, stmt_scope_id, false, dismiss_block,
+        dismiss_ip, dismiss_path);
     bool exit_function = !found && stmt_scope_id;
-    bool exit_path = exit_function && qore_ir_find_dismiss_target(dc.inv->normal_target, 0, true, dismiss_block,
+    bool exit_path = exit_function && qore_ir_find_dismiss_target(dc.cont_block, dc.cont_ip, 0, true, dismiss_block,
         dismiss_ip, dismiss_path);
     if (stmt_scope_id && (found || exit_function)) {
         // the statement's mark stays for its DiscardTemps if the code continues there, and goes if the function ends
@@ -10793,13 +10805,14 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_dismiss_call(Qore
     if (found || exit_path) {
         std::vector<uint32_t> to_clear;
         IRValueSlots values{f.values};
-        qore_ir_dismiss_skip_code(dismiss_path, dismiss_block, dismiss_ip, values, f.cleanup, dc.xsink, to_clear);
+        qore_ir_dismiss_skip_code(dismiss_path, dc.cont_ip, dismiss_block, dismiss_ip, values, f.cleanup, dc.xsink,
+            to_clear);
         for (uint32_t id : to_clear) {
             qore_ir_dismiss_clear_slot(dc, id);
         }
     }
-    if (dc.inv->result.isValid() && !hasCleanupEntry(f.cleanup, dc.inv->result.id)) {
-        qore_ir_dismiss_clear_slot(dc, dc.inv->result.id);
+    if (dc.inst->result.isValid() && !hasCleanupEntry(f.cleanup, dc.inst->result.id)) {
+        qore_ir_dismiss_clear_slot(dc, dc.inst->result.id);
     }
     if (exit_function) {
         if (exit_path) {
@@ -10813,8 +10826,8 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_dismiss_call(Qore
         dc.block = dismiss_block;
         dc.ip = dismiss_ip;
     } else {
-        dc.block = dc.inv->normal_target;
-        dc.ip = 0;
+        dc.block = dc.cont_block;
+        dc.ip = dc.cont_ip;
     }
     return false;
 }
@@ -13695,6 +13708,50 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         return true;
     };
 
+    // The exception event of an operation with an exception target in this frame that raised, made where it is
+    // raised as for a call (see the Invoke case), so that a debugger that dismisses it continues the code after the
+    // statement as the AST interpreter does (qore#6626, qore#7904): a comparison or a member read in a try block is
+    // such an operation and not an invoke.  Returns 0 if the exception is still pending, 1 if the debugger dismissed it
+    // and the code continues at block / ip, 2 if it dismissed it and the function ends at block / ip (the caller goes
+    // to dbg_dismissed_exit)
+    auto dbgDismissOperation = [&](const QoreIRInstruction* raising) QORE_IR_LAMBDA_NOINLINE -> int {
+        const AbstractStatement* exc_stmt = get_exception_statement(raising);
+        tlpd->dbgException(exc_stmt, xsink);
+        dbg_state.exc_reported = *xsink ? qore_exception_sink_ops(xsink).getException() : nullptr;
+        if (*xsink) {
+            qore_ir_dbg_start_chain(dbg_state, exc_stmt);
+        }
+        // the debugger can set the local variables of the frame at the stop of the exception
+        invalidateExternalCaches();
+        if (*xsink) {
+            return 0;
+        }
+        // the operation gives no value, and the code continues after the statement from the instruction after it
+        QoreIRDismissCall dc{&frame, &weak_load_temp_slots, release_groups, cleanup_log, &dbg_state, raising, block,
+            ip + 1, exc_stmt, xsink, block, ip};
+        prev_block = block;
+        bool exit_function = qore_ir_dismiss_call(dc);
+        block = dc.block;
+        ip = dc.ip;
+        return exit_function ? 2 : 1;
+    };
+
+    // Routes an exception that an operation raised to its handler in this frame, after its exception event if a
+    // debugger is attached (see dbgDismissOperation()): 0 if the operation has no handler in this frame (the caller
+    // leaves the frame with the exception), 1 if the code continues at block / ip, 2 if the function ends after a
+    // dismissal (the caller goes to dbg_dismissed_exit)
+    auto raiseInFrame = [&](const QoreIRInstruction* raising) -> int {
+        if (!raising->exception_target) {
+            return 0;
+        }
+        if (debug_active) [[unlikely]] {
+            if (int rc = dbgDismissOperation(raising)) {
+                return rc;
+            }
+        }
+        return branchToExceptionTarget(raising) ? 1 : 0;
+    };
+
     // Releases the temps of the statements of the given scope (the temp scopes opened after the scope was entered)
     // when an exception leaves the scope, before its handlers run: the AST interpreter unwinds the statements of a
     // block, which release their temporaries, before the block runs its handlers (StatementBlock::execIntern())
@@ -15266,7 +15323,7 @@ dispatch_folded_step_host:
                             // release_groups, not the address in func again: the interpreter computes the address
                             // once for every call, and a second expression costs it a second copy
                             QoreIRDismissCall dc{&frame, &weak_load_temp_slots, release_groups, cleanup_log,
-                                &dbg_state, inv, exc_stmt, xsink, block, ip};
+                                &dbg_state, inv, inv->normal_target, 0, exc_stmt, xsink, block, ip};
                             prev_block = block;
                             bool exit_function = qore_ir_dismiss_call(dc);
                             block = dc.block;
@@ -16153,7 +16210,10 @@ load_local_done:
                 QoreValue raw_base = getIRValue(values, hka_inst->operands[0]);
                 QoreIROperandHolder base_holder(raw_base, xsink);
                 if (xsink && *xsink) {
-                    if (branchToExceptionTarget(inst)) {
+                    if (int rc = raiseInFrame(inst)) {
+                        if (rc == 2) {
+                            goto dbg_dismissed_exit;
+                        }
                         break;
                     }
                     unwindForException();
@@ -16170,7 +16230,10 @@ load_local_done:
                         out = qore_object_private::evalMember(o, hka_inst->key_name, xsink);
                     }
                     if (xsink && *xsink) {
-                        if (branchToExceptionTarget(inst)) {
+                        if (int rc = raiseInFrame(inst)) {
+                            if (rc == 2) {
+                                goto dbg_dismissed_exit;
+                            }
                             break;
                         }
                         unwindForException();
@@ -16183,7 +16246,10 @@ load_local_done:
                     if (h) {
                         out = h->getKeyValue(hka_inst->key_name.c_str(), xsink);
                         if (xsink && *xsink) {
-                            if (branchToExceptionTarget(inst)) {
+                            if (int rc = raiseInFrame(inst)) {
+                                if (rc == 2) {
+                                    goto dbg_dismissed_exit;
+                                }
                                 break;
                             }
                             unwindForException();
@@ -16197,7 +16263,10 @@ load_local_done:
                     const QoreHashNode* h = base.get<const QoreHashNode>();
                     out = h->getKeyValue(hka_inst->key_name.c_str(), xsink);
                     if (xsink && *xsink) {
-                        if (branchToExceptionTarget(inst)) {
+                        if (int rc = raiseInFrame(inst)) {
+                            if (rc == 2) {
+                                goto dbg_dismissed_exit;
+                            }
                             break;
                         }
                         unwindForException();
@@ -16210,7 +16279,10 @@ load_local_done:
                     QoreObject* o = const_cast<QoreObject*>(base.get<const QoreObject>());
                     out = qore_object_private::evalMember(o, hka_inst->key_name, xsink);
                     if (xsink && *xsink) {
-                        if (branchToExceptionTarget(inst)) {
+                        if (int rc = raiseInFrame(inst)) {
+                            if (rc == 2) {
+                                goto dbg_dismissed_exit;
+                            }
                             break;
                         }
                         unwindForException();
@@ -16223,7 +16295,10 @@ load_local_done:
                     out = qore_ir_hash_key_access_through_reference(base, hka_inst->key_name.c_str(),
                         preserve_weak_result, xsink);
                     if (xsink && *xsink) {
-                        if (branchToExceptionTarget(inst)) {
+                        if (int rc = raiseInFrame(inst)) {
+                            if (rc == 2) {
+                                goto dbg_dismissed_exit;
+                            }
                             break;
                         }
                         unwindForException();
@@ -16237,7 +16312,10 @@ load_local_done:
                 if (!preserve_weak_result || qore_value_is_object_weak_reference(out)) {
                     evaluateOwnedWeakReferenceResult(out, xsink);
                     if (xsink && *xsink) {
-                        if (branchToExceptionTarget(inst)) {
+                        if (int rc = raiseInFrame(inst)) {
+                            if (rc == 2) {
+                                goto dbg_dismissed_exit;
+                            }
                             break;
                         }
                         unwindForException();
@@ -21267,8 +21345,12 @@ load_local_done:
                 if (xsink && *xsink) {
                     res.discard(xsink);
                     // an operation with a handler in this frame - such as a compound assignment to an element of a
-                    // fixed aggregate that qore_ir_scalar_replace_fixed_aggregates() replaced - raises there
-                    if (branchToExceptionTarget(inst)) {
+                    // fixed aggregate that qore_ir_scalar_replace_fixed_aggregates() replaced, or a comparison in a
+                    // try block - raises there
+                    if (int rc = raiseInFrame(inst)) {
+                        if (rc == 2) {
+                            goto dbg_dismissed_exit;
+                        }
                         break;
                     }
                     unwindForException();
