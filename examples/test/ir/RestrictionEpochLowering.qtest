@@ -57,17 +57,19 @@ class RestrictionEpochLoweringTest inherits QUnit::Test {
             + quote(libdir) + " ";
     }
 
-    #! runs a command that is not a qcc executable and returns its output
-    private string run(string cmd, string prefix = "") {
+    #! returns the undefined symbols of an object file
+    private string undefinedSymbols(string object) {
         int status;
-        string out = backquote(prefix + env() + cmd + " 2>&1", \status);
+        string out = backquote("nm -u " + quote(object), \status);
         assertEq(0, status, out);
         return out;
     }
 
     #! runs a qcc compile and returns its output
     private string compile(string args, string prefix = "") {
-        string out = run(quote(qcc) + " " + args, prefix);
+        int status;
+        string out = backquote(prefix + env() + quote(qcc) + " " + args + " 2>&1", \status);
+        assertEq(0, status, out);
         # negative: the compile does not refuse any function
         assertNRegex("cannot serialize function|slot map walk did not assign", out);
         return out;
@@ -145,7 +147,7 @@ class RestrictionEpochLoweringTest inherits QUnit::Test {
             compile("-O3 -c --output-dir=" + quote(out_dir) + " " + quote(fixture), control.env);
             string object = out_dir + "/RestrictionEpochLowering.qo";
             assertTrue(is_file(object), control.name);
-            string undefined = run("nm -u " + quote(object));
+            string undefined = undefinedSymbols(object);
             assertEq(control.enabled, undefined =~ /\bqore_rt_restriction_epoch\b/, control.name + ": " + undefined);
         }
     }
