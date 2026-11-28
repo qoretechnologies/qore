@@ -48,7 +48,7 @@ int QoreRandomForest::computeMaxFeatures() const {
 }
 
 void QoreRandomForest::fit(const MatrixXd& X, const VectorXd& y,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, const std::vector<std::string>* names, const std::string* target) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
@@ -63,27 +63,42 @@ void QoreRandomForest::fit(const MatrixXd& X, const VectorXd& y,
         return;
     }
 
-    n_features = (int)X.cols();
+    // the trees are fitted aside and replace the model's trees only when all of them are complete; a cancelled fit
+    // leaves the model as it was
+    std::vector<std::string> new_names;
+    std::string new_target;
+    if (names) {
+        new_names = *names;
+    }
+    if (target) {
+        new_target = *target;
+    }
+    int new_n_features = (int)X.cols();
     int n_samples = (int)X.rows();
-    int max_feat = computeMaxFeatures();
+    int max_feat;
+    {
+        int old_n_features = n_features;
+        n_features = new_n_features;
+        max_feat = computeMaxFeatures();
+        n_features = old_n_features;
+    }
 
     // Determine classes for classification
+    std::vector<double> new_classes;
     if (task == "classification") {
         std::set<double> unique_classes;
         for (int64_t i = 0; i < y.size(); ++i) {
             unique_classes.insert(y(i));
         }
-        classes.assign(unique_classes.begin(), unique_classes.end());
-        n_classes = (int)classes.size();
+        new_classes.assign(unique_classes.begin(), unique_classes.end());
     }
 
-    trees.clear();
-    trees.resize(n_trees);
+    std::vector<FlatTree> new_trees(n_trees);
 
     for (int t = 0; t < n_trees; ++t) {
         if ((t % 10) == 0 && t > 0) {
             if (qore_check_cancel(xsink, "training random forest")) {
-                trees.clear();
+                // the trees fitted so far are discarded; the model is as it was
                 return;
             }
         }
@@ -99,19 +114,31 @@ void QoreRandomForest::fit(const MatrixXd& X, const VectorXd& y,
         }
 
         // Random feature subset
-        std::vector<int> all_features(n_features);
+        std::vector<int> all_features(new_n_features);
         std::iota(all_features.begin(), all_features.end(), 0);
         std::shuffle(all_features.begin(), all_features.end(), rng);
         std::vector<int> feature_subset(all_features.begin(),
             all_features.begin() + max_feat);
 
         // Fit tree
-        trees[t].fit(X, y, max_depth, min_samples_split, min_samples_leaf,
+        new_trees[t].fit(X, y, max_depth, min_samples_split, min_samples_leaf,
             criterion, task, rng,
             &feature_subset,
             bootstrap ? &sample_indices : nullptr);
     }
 
+    n_features = new_n_features;
+    if (task == "classification") {
+        n_classes = (int)new_classes.size();
+        classes = std::move(new_classes);
+    }
+    trees = std::move(new_trees);
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
 }
 

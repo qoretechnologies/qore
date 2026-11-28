@@ -24,7 +24,7 @@ QoreDecisionTree::QoreDecisionTree(int max_depth, int min_samples_split,
 }
 
 void QoreDecisionTree::fit(const MatrixXd& X, const VectorXd& y,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, const std::vector<std::string>* names, const std::string* target) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
@@ -39,9 +39,27 @@ void QoreDecisionTree::fit(const MatrixXd& X, const VectorXd& y,
         return;
     }
 
-    n_features = (int)X.cols();
-    tree.fit(X, y, max_depth, min_samples_split, min_samples_leaf,
+    // the tree is fitted aside and replaces the model's tree only when it is complete, and the field names are
+    // committed with it
+    std::vector<std::string> new_names;
+    std::string new_target;
+    if (names) {
+        new_names = *names;
+    }
+    if (target) {
+        new_target = *target;
+    }
+    FlatTree new_tree;
+    new_tree.fit(X, y, max_depth, min_samples_split, min_samples_leaf,
         criterion, task, rng);
+    tree = std::move(new_tree);
+    n_features = (int)X.cols();
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
 }
 

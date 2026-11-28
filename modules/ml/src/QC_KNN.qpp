@@ -226,9 +226,8 @@ nothing KNN::fit(list<hash<auto>> data, string target_field) {
         y(i) = target_v.getAsFloat();
     }
 
-    knn->setFieldNames(feat_names);
-    knn->setTargetField(target);
-    knn->fit(X, y, xsink);
+    // the field names and the target field are the model's only when the fit succeeds (qore#7854)
+    knn->fit(X, y, xsink, &feat_names, &target);
 }
 
 //! Trains the model on a numeric feature matrix and target vector

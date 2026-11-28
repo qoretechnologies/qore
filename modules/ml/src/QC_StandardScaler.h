@@ -48,7 +48,10 @@ public:
     }
 
     //! Compute mean and std from training data
-    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink);
+    /** a successful fit also sets the field names to @p names when it is not null; a failed fit leaves the
+        previous fit
+    */
+    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
     //! Transform data using fitted parameters
     DLLLOCAL MatrixXd transform(const MatrixXd& data, ExceptionSink* xsink) const;
@@ -57,7 +60,11 @@ public:
     DLLLOCAL MatrixXd inverseTransform(const MatrixXd& data, ExceptionSink* xsink) const;
 
     //! Fit and transform in one step
-    DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink);
+    /** a successful call also sets the field names to @p names when it is not null; a failed call leaves the
+        previous fit
+    */
+    DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
 
     //! Whether the scaler has been fitted
     DLLLOCAL bool isFitted() const override { return fitted; }

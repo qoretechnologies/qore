@@ -77,7 +77,7 @@ double QoreLOF::computeLRD(const RowVectorXd& point, const VectorXd& distances,
     return static_cast<double>(knn.size()) / sum_reach_dist;
 }
 
-void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink) {
+void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
@@ -94,12 +94,13 @@ void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink) {
         return;
     }
 
-    n_features = static_cast<int>(data.cols());
-    ref_data = data;
+    // the new state is built aside and replaces the model's only when the fit is complete: a cancelled fit leaves the
+    // model as it was (qore#7854)
+    std::vector<std::vector<int>> knn_idx(n);
+    std::vector<double> kd(n);
+    std::vector<double> lrds;
 
     // Compute pairwise distances and k-NN for all reference points
-    ref_knn_indices.resize(n);
-    ref_k_distances.resize(n);
 
     for (int i = 0; i < n; ++i) {
         if (i % 100 == 0 && qore_check_cancel(xsink, "LOF fit")) {
@@ -122,25 +123,38 @@ void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink) {
         std::partial_sort(indices.begin(), indices.begin() + k, indices.end(),
             [&distances](int a, int b) { return distances(a) < distances(b); });
 
-        ref_knn_indices[i].assign(indices.begin(), indices.begin() + k);
-        ref_k_distances[i] = distances(ref_knn_indices[i].back());
+        knn_idx[i].assign(indices.begin(), indices.begin() + k);
+        kd[i] = distances(knn_idx[i].back());
     }
 
     // Compute LRD for all reference points
-    ref_lrds.resize(n);
+    lrds.resize(n);
     for (int i = 0; i < n; ++i) {
         double sum_reach_dist = 0.0;
-        for (int j_idx : ref_knn_indices[i]) {
+        for (int j_idx : knn_idx[i]) {
             double actual_dist = (data.row(i) - data.row(j_idx)).norm();
-            sum_reach_dist += std::max(actual_dist, ref_k_distances[j_idx]);
+            sum_reach_dist += std::max(actual_dist, kd[j_idx]);
         }
         if (sum_reach_dist < 1e-10) {
-            ref_lrds[i] = std::numeric_limits<double>::max();
+            lrds[i] = std::numeric_limits<double>::max();
         } else {
-            ref_lrds[i] = static_cast<double>(k) / sum_reach_dist;
+            lrds[i] = static_cast<double>(k) / sum_reach_dist;
         }
     }
 
+    MatrixXd ref = data;
+    std::vector<std::string> new_names;
+    if (names) {
+        new_names = *names;
+    }
+    n_features = static_cast<int>(data.cols());
+    ref_data.swap(ref);
+    ref_knn_indices.swap(knn_idx);
+    ref_k_distances.swap(kd);
+    ref_lrds.swap(lrds);
+    if (names) {
+        field_names.swap(new_names);
+    }
     fitted = true;
 }
 

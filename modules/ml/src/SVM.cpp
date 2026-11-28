@@ -204,7 +204,8 @@ double QoreSVM::predictBinary(const BinarySVM& model,
     return decision;
 }
 
-void QoreSVM::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
+void QoreSVM::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
@@ -218,6 +219,24 @@ void QoreSVM::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
         return;
     }
 
+    // the new state is built aside and replaces the current one only when the fit succeeds; training reads the
+    // feature count, gamma and the random generator of the model, which are restored when the fit fails
+    struct FitGuard {
+        QoreSVM* svm;
+        int n_features;
+        double gamma;
+        std::mt19937 rng;
+        bool committed = false;
+
+        ~FitGuard() {
+            if (!committed) {
+                svm->n_features = n_features;
+                svm->gamma = gamma;
+                svm->rng = rng;
+            }
+        }
+    } guard{this, n_features, gamma, rng};
+
     n_features = (int)X.cols();
 
     // Auto-compute gamma if 0
@@ -230,27 +249,26 @@ void QoreSVM::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
     for (int64_t i = 0; i < y.size(); ++i) {
         unique_classes.insert(y(i));
     }
-    classes.assign(unique_classes.begin(), unique_classes.end());
-    n_classes = (int)classes.size();
+    std::vector<double> new_classes(unique_classes.begin(), unique_classes.end());
+    int new_n_classes = (int)new_classes.size();
 
-    models.clear();
+    std::vector<BinarySVM> new_models;
 
-    if (n_classes == 2) {
+    if (new_n_classes == 2) {
         // Binary: single model
-        models.push_back(trainBinary(X, y, classes[1], classes[0], xsink));
+        new_models.push_back(trainBinary(X, y, new_classes[1], new_classes[0], xsink));
         if (*xsink) { return; }
     } else {
         // Multiclass: one-vs-one
-        for (int i = 0; i < n_classes; ++i) {
-            for (int j = i + 1; j < n_classes; ++j) {
+        for (int i = 0; i < new_n_classes; ++i) {
+            for (int j = i + 1; j < new_n_classes; ++j) {
                 if (qore_check_cancel(xsink, "training SVM multiclass")) {
-                    models.clear();
                     return;
                 }
                 // Extract samples for these two classes
                 std::vector<int> indices;
                 for (int64_t k = 0; k < y.size(); ++k) {
-                    if (y(k) == classes[i] || y(k) == classes[j]) {
+                    if (y(k) == new_classes[i] || y(k) == new_classes[j]) {
                         indices.push_back(k);
                     }
                 }
@@ -260,13 +278,32 @@ void QoreSVM::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
                     X_sub.row(k) = X.row(indices[k]);
                     y_sub(k) = y(indices[k]);
                 }
-                models.push_back(trainBinary(X_sub, y_sub, classes[j], classes[i], xsink));
+                new_models.push_back(trainBinary(X_sub, y_sub, new_classes[j], new_classes[i], xsink));
                 if (*xsink) { return; }
             }
         }
     }
 
+    std::vector<std::string> new_names;
+    std::string new_target;
+    if (names) {
+        new_names = *names;
+    }
+    if (target) {
+        new_target = *target;
+    }
+
+    classes = std::move(new_classes);
+    n_classes = new_n_classes;
+    models = std::move(new_models);
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
+    guard.committed = true;
 }
 
 QoreHashNode* QoreSVM::predictInternal(const RowVectorXd& point,

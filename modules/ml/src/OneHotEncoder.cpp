@@ -22,49 +22,37 @@ QoreOneHotEncoder::QoreOneHotEncoder(bool drop_first)
     : drop_first(drop_first) {
 }
 
-void QoreOneHotEncoder::fit(const MatrixXd& X, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
-
+//! learns the sorted categories of each column of @p X
+static int ohFit(const MatrixXd& X, bool drop_first, std::vector<std::vector<int>>& cats, int& n_output_cols,
+        ExceptionSink* xsink) {
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-ONE-HOT-ENCODER-ERROR", "cannot fit on empty data");
-        return;
+        return -1;
     }
 
-    n_features = (int)X.cols();
-    categories.resize(n_features);
+    int nf = (int)X.cols();
+    cats.resize(nf);
     n_output_cols = 0;
-
-    for (int f = 0; f < n_features; ++f) {
+    for (int f = 0; f < nf; ++f) {
         std::set<int> unique;
         for (int64_t i = 0; i < X.rows(); ++i) {
             unique.insert((int)X(i, f));
         }
-        categories[f].assign(unique.begin(), unique.end());
-        int n_cats = (int)categories[f].size();
+        cats[f].assign(unique.begin(), unique.end());
+        int n_cats = (int)cats[f].size();
         n_output_cols += drop_first ? (n_cats - 1) : n_cats;
     }
-
-    fitted = true;
+    return 0;
 }
 
-MatrixXd QoreOneHotEncoder::transform(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
-
-    if (!fitted) {
-        xsink->raiseException("ML-ONE-HOT-ENCODER-ERROR", "encoder has not been fitted");
-        return MatrixXd();
-    }
-    if ((int)X.cols() != n_features) {
-        xsink->raiseException("ML-ONE-HOT-ENCODER-ERROR",
-            "input has %d features, expected %d", (int)X.cols(), n_features);
-        return MatrixXd();
-    }
-
+//! encodes @p X, which has one column per feature of @p categories
+static MatrixXd ohEncode(const MatrixXd& X, bool drop_first, const std::vector<std::vector<int>>& categories,
+        int n_output_cols) {
     int64_t n = X.rows();
     MatrixXd result = MatrixXd::Zero(n, n_output_cols);
 
     int col_offset = 0;
-    for (int f = 0; f < n_features; ++f) {
+    for (int f = 0; f < (int)categories.size(); ++f) {
         const auto& cats = categories[f];
         int start = drop_first ? 1 : 0;
         // Build lookup map for O(1) category->column mapping
@@ -86,12 +74,51 @@ MatrixXd QoreOneHotEncoder::transform(const MatrixXd& X, ExceptionSink* xsink) c
     return result;
 }
 
-MatrixXd QoreOneHotEncoder::fitTransform(const MatrixXd& X, ExceptionSink* xsink) {
-    fit(X, xsink);
-    if (*xsink) {
+void QoreOneHotEncoder::fit(const MatrixXd& X, ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> lk(mtx);
+
+    // the new categories are built aside and replace the previous ones only when complete
+    std::vector<std::vector<int>> cats;
+    int noc;
+    if (ohFit(X, drop_first, cats, noc, xsink)) {
+        return;
+    }
+    n_features = (int)X.cols();
+    categories.swap(cats);
+    n_output_cols = noc;
+    fitted = true;
+}
+
+MatrixXd QoreOneHotEncoder::transform(const MatrixXd& X, ExceptionSink* xsink) const {
+    std::lock_guard<std::mutex> lk(mtx);
+
+    if (!fitted) {
+        xsink->raiseException("ML-ONE-HOT-ENCODER-ERROR", "encoder has not been fitted");
         return MatrixXd();
     }
-    return transform(X, xsink);
+    if ((int)X.cols() != n_features) {
+        xsink->raiseException("ML-ONE-HOT-ENCODER-ERROR",
+            "input has %d features, expected %d", (int)X.cols(), n_features);
+        return MatrixXd();
+    }
+    return ohEncode(X, drop_first, categories, n_output_cols);
+}
+
+MatrixXd QoreOneHotEncoder::fitTransform(const MatrixXd& X, ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> lk(mtx);
+
+    // the fit and the transform are made with the new categories before they replace the previous ones
+    std::vector<std::vector<int>> cats;
+    int noc;
+    if (ohFit(X, drop_first, cats, noc, xsink)) {
+        return MatrixXd();
+    }
+    MatrixXd result = ohEncode(X, drop_first, cats, noc);
+    n_features = (int)X.cols();
+    categories.swap(cats);
+    n_output_cols = noc;
+    fitted = true;
+    return result;
 }
 
 QoreListNode* QoreOneHotEncoder::getOutputFeatureNames(ExceptionSink* xsink) const {

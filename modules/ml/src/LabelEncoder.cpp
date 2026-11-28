@@ -38,12 +38,16 @@ void QoreLabelEncoder::fit(const QoreListNode* values, ExceptionSink* xsink) {
         unique.insert(mlStdString(**str));
     }
 
-    classes.assign(unique.begin(), unique.end());
-    class_to_label.clear();
-    for (int i = 0; i < (int)classes.size(); ++i) {
-        class_to_label[classes[i]] = i;
+    // the new classes and their labels are built aside and replace the previous ones only when complete
+    std::vector<std::string> new_classes(unique.begin(), unique.end());
+    qore_keyed_string_map<int> new_labels;
+    QORE_KEYED_HASH_SITE("ml-4", new_labels);
+    for (int i = 0; i < (int)new_classes.size(); ++i) {
+        new_labels[new_classes[i]] = i;
     }
 
+    classes.swap(new_classes);
+    class_to_label.swap(new_labels);
     fitted = true;
 }
 

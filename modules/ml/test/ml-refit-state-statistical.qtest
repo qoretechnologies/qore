@@ -1,0 +1,154 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlRefitStateStatisticalTest
+
+#! A failed or cancelled refit of a GMM, KMeans, PCA or HoltWinters model leaves the model as it was (qore#7854)
+/** The model keeps its fitted state and its field names, and predicts as before.
+*/
+class MlRefitStateStatisticalTest inherits QUnit::Test {
+    public {
+        #! records of two fields
+        const Records = ({"a": 0.0, "b": 0.0}, {"a": 0.5, "b": 1.0}, {"a": 5.0, "b": 5.0}, {"a": 5.5, "b": 4.0});
+        #! the same values as rows
+        const Rows = ((0.0, 0.0), (0.5, 1.0), (5.0, 5.0), (5.5, 4.0));
+        #! rows of three columns for a refit
+        const WideRows = ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0), (7.0, 8.0, 10.0), (2.0, 9.0, 1.0));
+    }
+
+    constructor() : QUnit::Test("ml refit state: statistical models", "1.0", \ARGV) {
+        addTestCase("GMM keeps its model when a refit fails", \gmmRefusedTest());
+        addTestCase("GMM keeps its model when a refit is cancelled", \gmmCancelTest());
+        addTestCase("KMeans keeps its model when a refit fails", \kmeansRefusedTest());
+        addTestCase("KMeans keeps its model when a refit is cancelled", \kmeansCancelTest());
+        addTestCase("PCA keeps its model when a refit fails", \pcaRefusedTest());
+        addTestCase("PCA keeps its model when a fit and transform is cancelled", \pcaCancelTest());
+        addTestCase("HoltWinters keeps its model when a refit is cancelled", \holtWintersCancelTest());
+        set_return_value(main());
+    }
+
+    #! runs @p c in a thread whose cancellation has been requested, and returns the error that @p c raised
+    string runCancelled(code c) {
+        Counter never(1);
+        Queue result();
+        int tid = background sub () {
+            # a cancellation point: the cancellation request stays pending after it is raised here
+            try {
+                never.waitForZero(60s);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            bool pending = thread_cancelled();
+            string err = "no error";
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            clear_thread_cancel();
+            result.push((pending, err));
+        }();
+        assertTrue(cancel_thread(tid, "cancelled by the test"));
+        list<auto> r = result.get(60000);
+        thread_join(tid, 60000);
+        assertTrue(r[0], "the cancellation is pending when the refit starts");
+        return r[1];
+    }
+
+    gmmRefusedTest() {
+        ML::GMM gmm({"n_components": 2, "seed": 1});
+        gmm.fit(Records);
+        list<auto> before = gmm.predictMatrix(Rows);
+        hash<auto> one = gmm.predict({"a": 5.0, "b": 5.0});
+        # fewer rows than components
+        assertThrows("ML-GMM-ERROR", \gmm.fit(), (({"c": 1.0, "d": 2.0, "e": 3.0},),));
+        assertTrue(gmm.isFitted());
+        assertEq(("a", "b"), gmm.getFieldNames());
+        assertEq(before, gmm.predictMatrix(Rows));
+        assertEq(one, gmm.predict({"a": 5.0, "b": 5.0}));
+    }
+
+    gmmCancelTest() {
+        ML::GMM gmm({"n_components": 2, "seed": 1});
+        gmm.fitMatrix(Rows);
+        list<auto> before = gmm.predictMatrix(Rows);
+        assertEq("THREAD-CANCELLED", runCancelled(sub () { gmm.fitMatrix(WideRows); }));
+        assertTrue(gmm.isFitted());
+        assertEq(before, gmm.predictMatrix(Rows));
+        # the model was not fitted before its first fit, and stays unfitted when that fit is cancelled
+        ML::GMM unfitted({"n_components": 2, "seed": 1});
+        assertEq("THREAD-CANCELLED", runCancelled(sub () { unfitted.fitMatrix(WideRows); }));
+        assertFalse(unfitted.isFitted());
+    }
+
+    kmeansRefusedTest() {
+        ML::KMeans km({"k": 2, "seed": 1});
+        km.fit(Records);
+        list<auto> before = km.predictMatrix(Rows);
+        hash<auto> one = km.predict({"a": 5.0, "b": 5.0});
+        # fewer rows than clusters
+        assertThrows("ML-KMEANS-ERROR", \km.fit(), (({"c": 1.0, "d": 2.0, "e": 3.0},),));
+        assertTrue(km.isFitted());
+        assertEq(("a", "b"), km.getFieldNames());
+        assertEq(before, km.predictMatrix(Rows));
+        assertEq(one, km.predict({"a": 5.0, "b": 5.0}));
+    }
+
+    kmeansCancelTest() {
+        ML::KMeans km({"k": 2, "seed": 1});
+        km.fitMatrix(Rows);
+        list<auto> before = km.predictMatrix(Rows);
+        list<auto> centroids = km.getCentroids();
+        assertEq("THREAD-CANCELLED", runCancelled(sub () { km.fitMatrix(WideRows); }));
+        assertTrue(km.isFitted());
+        assertEq(centroids, km.getCentroids());
+        assertEq(before, km.predictMatrix(Rows));
+    }
+
+    pcaRefusedTest() {
+        ML::PCA pca({"n_components": 1});
+        pca.fit(Records);
+        list<auto> before = pca.transformMatrix(Rows);
+        hash<auto> one = pca.transform({"a": 5.0, "b": 5.0});
+        # the covariance matrix of values that are not numbers has no eigendecomposition
+        assertThrows("ML-PCA-ERROR", \pca.fit(), (({"c": 1.0, "d": @nan@, "e": 3.0},
+            {"c": 2.0, "d": 1.0, "e": 0.0}, {"c": 4.0, "d": 2.0, "e": 1.0}),));
+        assertTrue(pca.isFitted());
+        assertEq(("a", "b"), pca.getFieldNames());
+        assertEq(before, pca.transformMatrix(Rows));
+        assertEq(one, pca.transform({"a": 5.0, "b": 5.0}));
+    }
+
+    pcaCancelTest() {
+        ML::PCA pca({"n_components": 1});
+        pca.fitMatrix(Rows);
+        list<auto> before = pca.transformMatrix(Rows);
+        list<auto> components = pca.getComponents();
+        assertEq("THREAD-CANCELLED", runCancelled(sub () { pca.fitTransformMatrix(WideRows); }));
+        assertTrue(pca.isFitted());
+        assertEq(components, pca.getComponents());
+        assertEq(before, pca.transformMatrix(Rows));
+    }
+
+    holtWintersCancelTest() {
+        ML::HoltWinters hw({"period": 2});
+        hw.fit((1.0, 2.0, 3.0, 4.0, 5.0, 6.0));
+        list<float> before = hw.forecast(4);
+        list<float> seasonal = hw.getSeasonal();
+        float level = hw.getLevel();
+        float trend = hw.getTrend();
+        assertEq("THREAD-CANCELLED", runCancelled(sub () { hw.fit((10.0, 30.0, 20.0, 50.0, 40.0, 70.0)); }));
+        assertTrue(hw.isFitted());
+        assertEq(seasonal, hw.getSeasonal());
+        assertEq(level, hw.getLevel());
+        assertEq(trend, hw.getTrend());
+        assertEq(before, hw.forecast(4));
+    }
+}

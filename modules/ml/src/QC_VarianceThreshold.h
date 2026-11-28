@@ -56,6 +56,10 @@ public:
         size_t len, ExceptionSink* xsink);
 
 private:
+    //! computes a new fit of @p X without changing the selector; returns -1 after raising an exception
+    DLLLOCAL int fitAside(const MatrixXd& X, VectorXd& new_variances, std::vector<bool>& new_support,
+        int& new_selected, ExceptionSink* xsink) const;
+
     double threshold;
     bool fitted = false;
     int n_features = 0;

@@ -4547,7 +4547,12 @@ void QoreOnnxIoBinding::bindInputUnlocked(const char* name, QoreValue value, Exc
 
 void QoreOnnxIoBinding::bindInputs(const QoreHashNode* inputs, ExceptionSink* xsink) {
     std::lock_guard<std::mutex> lock(mutex);
-    clearInputsUnlocked();
+    // the new inputs replace the bound inputs only when each of them can be bound: they are prepared first, and the
+    // bound inputs are kept when an input is refused
+    std::vector<std::unique_ptr<OnnxBoundOrtValue>> n_inputs;
+    std::vector<std::string> n_names;
+    n_inputs.reserve(model->input_meta.size());
+    n_names.reserve(model->input_meta.size());
     for (const auto& meta : model->input_meta) {
         QoreValue val = inputs->getKeyValue(meta.name.c_str());
         if (val.isNullOrNothing()) {
@@ -4555,11 +4560,45 @@ void QoreOnnxIoBinding::bindInputs(const QoreHashNode* inputs, ExceptionSink* xs
                 "missing required input tensor '%s'", meta.name.c_str());
             return;
         }
-        bindInputUnlocked(meta.name.c_str(), val, xsink);
+        std::unique_ptr<OnnxBoundOrtValue> bound = model->prepareInputValue(meta, val, xsink);
         if (*xsink) {
             return;
         }
+        n_inputs.push_back(std::move(bound));
+        n_names.push_back(meta.name);
     }
+
+    // on any failure, the bound inputs are bound again, in the order in which they were bound, before the new values
+    // are released; if that fails too, no input is left bound
+    auto restore = [this]() {
+        try {
+            binding->ClearBoundInputs();
+            for (size_t j = 0; j < bound_inputs.size(); ++j) {
+                binding->BindInput(bound_input_names[j].c_str(), bound_inputs[j]->value);
+            }
+        } catch (...) {
+            clearInputsUnlocked();
+        }
+    };
+    size_t i = 0;
+    try {
+        binding->ClearBoundInputs();
+        for (; i < n_inputs.size(); ++i) {
+            binding->BindInput(n_names[i].c_str(), n_inputs[i]->value);
+        }
+    } catch (const Ort::Exception& e) {
+        restore();
+        xsink->raiseException("ML-ONNX-BINDING-ERROR",
+            "failed to bind ONNX input tensor '%s': %s", i < n_names.size() ? n_names[i].c_str() : "",
+            e.what());
+        return;
+    } catch (...) {
+        restore();
+        throw;
+    }
+    // moving the vectors cannot fail
+    bound_inputs = std::move(n_inputs);
+    bound_input_names = std::move(n_names);
 }
 
 void QoreOnnxIoBinding::bindOutput(const char* name, ExceptionSink* xsink) {
@@ -4591,6 +4630,8 @@ void QoreOnnxIoBinding::bindOutputs(ExceptionSink* xsink) {
     for (const auto& meta : model->output_meta) {
         bindOutputUnlocked(meta.name.c_str(), xsink);
         if (*xsink) {
+            // no output is left bound: a binding never runs with part of a set of outputs
+            clearOutputsUnlocked();
             return;
         }
     }
@@ -4639,10 +4680,24 @@ void QoreOnnxIoBinding::bindOutputDeviceUnlocked(const char* name, const QoreHas
 
 void QoreOnnxIoBinding::bindOutputsDevice(const QoreHashNode* device, ExceptionSink* xsink) {
     std::lock_guard<std::mutex> lock(mutex);
+    // the device is checked before the bound outputs are replaced, so that a device that is refused leaves them
+    QoreBufferDeviceInfo dev;
+    bool use_device = model->resolveOutputDeviceInfo(device, dev, xsink);
+    if (*xsink) {
+        return;
+    }
+    if (use_device) {
+        Ort::MemoryInfo mem_info = makeOrtMemoryInfo(&dev, xsink);
+        if (*xsink) {
+            return;
+        }
+    }
     clearOutputsUnlocked();
     for (const auto& meta : model->output_meta) {
         bindOutputDeviceUnlocked(meta.name.c_str(), device, xsink);
         if (*xsink) {
+            // no output is left bound: a binding never runs with part of a set of outputs
+            clearOutputsUnlocked();
             return;
         }
     }

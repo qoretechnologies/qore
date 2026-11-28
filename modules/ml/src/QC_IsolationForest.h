@@ -72,7 +72,9 @@ public:
         double threshold, int64_t seed);
 
     //! Fit on an Eigen matrix (thread-safe; blocks concurrent fit/score)
-    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink);
+    //! fits the model; the field names, if given, replace the model's only when the fit succeeds: a fit that fails
+    //! leaves the model as it was
+    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
     //! Score a single row vector; returns anomaly score in [0, 1] (thread-safe after fitting)
     DLLLOCAL QoreHashNode* score(const RowVectorXd& point, ExceptionSink* xsink) const;

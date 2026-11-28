@@ -33,7 +33,11 @@ public:
     DLLLOCAL QoreSVM(double C, const std::string& kernel, double gamma,
         int degree, double tol, int max_iter, int64_t seed);
 
-    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
+    /** sets the field names and target field if given; a failed fit leaves the model as it was
+        (qore#7854)
+    */
+    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
     DLLLOCAL QoreHashNode* predict(const RowVectorXd& point, ExceptionSink* xsink) const;
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
 

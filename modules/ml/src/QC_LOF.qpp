@@ -139,8 +139,8 @@ nothing LOF::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    lof->setFieldNames(field_names);
-    lof->fit(matrix, xsink);
+    // the field names are the model's only when the fit succeeds (qore#7854)
+    lof->fit(matrix, xsink, &field_names);
 }
 
 //! Trains the model on a numeric matrix

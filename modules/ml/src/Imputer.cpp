@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <map>
+#include <new>
 
 extern const TypedHashDecl* hashdeclImputerInfo;
 
@@ -75,7 +76,7 @@ double QoreImputer::computeMostFrequent(const MatrixXd& data, Eigen::Index col) 
     return most_freq;
 }
 
-void QoreImputer::fit(const MatrixXd& data, ExceptionSink* xsink) {
+void QoreImputer::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
@@ -84,31 +85,51 @@ void QoreImputer::fit(const MatrixXd& data, ExceptionSink* xsink) {
         return;
     }
 
-    n_features = static_cast<int>(data.cols());
-    fill_values.resize(n_features);
+    // the new fit is built aside and replaces the previous one only when it is complete
+    VectorXd new_values;
+    std::vector<std::string> new_names;
+    try {
+        computeFillValues(data, new_values);
+        if (names) {
+            new_names = *names;
+        }
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-IMPUTER-ERROR", "not enough memory to fit " QLLD " rows of " QLLD " features",
+            (int64)data.rows(), (int64)data.cols());
+        return;
+    }
 
-    for (int j = 0; j < n_features; ++j) {
+    n_features = static_cast<int>(data.cols());
+    fill_values.swap(new_values);
+    if (names) {
+        field_names.swap(new_names);
+    }
+    fitted = true;
+}
+
+void QoreImputer::computeFillValues(const MatrixXd& data, VectorXd& values) const {
+    Eigen::Index n_features = data.cols();
+    values.resize(n_features);
+    for (Eigen::Index j = 0; j < n_features; ++j) {
         if (strategy == "mean") {
             // Compute mean of non-NaN values
             double sum = 0.0;
-            int count = 0;
+            int64_t count = 0;
             for (Eigen::Index i = 0; i < data.rows(); ++i) {
                 if (!std::isnan(data(i, j))) {
                     sum += data(i, j);
                     ++count;
                 }
             }
-            fill_values(j) = (count > 0) ? sum / count : 0.0;
+            values(j) = (count > 0) ? sum / count : 0.0;
         } else if (strategy == "median") {
-            fill_values(j) = computeMedian(data, j);
+            values(j) = computeMedian(data, j);
         } else if (strategy == "most_frequent") {
-            fill_values(j) = computeMostFrequent(data, j);
+            values(j) = computeMostFrequent(data, j);
         } else if (strategy == "constant") {
-            fill_values(j) = constant_value;
+            values(j) = constant_value;
         }
     }
-
-    fitted = true;
 }
 
 RowVectorXd QoreImputer::transformRow(const RowVectorXd& row, ExceptionSink* xsink) const {
@@ -154,7 +175,8 @@ MatrixXd QoreImputer::transform(const MatrixXd& data, ExceptionSink* xsink) cons
     return result;
 }
 
-MatrixXd QoreImputer::fitTransform(const MatrixXd& data, ExceptionSink* xsink) {
+MatrixXd QoreImputer::fitTransform(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
@@ -163,40 +185,35 @@ MatrixXd QoreImputer::fitTransform(const MatrixXd& data, ExceptionSink* xsink) {
         return MatrixXd();
     }
 
-    n_features = static_cast<int>(data.cols());
-    fill_values.resize(n_features);
-
-    for (int j = 0; j < n_features; ++j) {
-        if (strategy == "mean") {
-            double sum = 0.0;
-            int count = 0;
-            for (Eigen::Index i = 0; i < data.rows(); ++i) {
-                if (!std::isnan(data(i, j))) {
-                    sum += data(i, j);
-                    ++count;
-                }
-            }
-            fill_values(j) = (count > 0) ? sum / count : 0.0;
-        } else if (strategy == "median") {
-            fill_values(j) = computeMedian(data, j);
-        } else if (strategy == "most_frequent") {
-            fill_values(j) = computeMostFrequent(data, j);
-        } else if (strategy == "constant") {
-            fill_values(j) = constant_value;
+    // the fit and the transform succeed together, or the previous fit is kept
+    VectorXd new_values;
+    std::vector<std::string> new_names;
+    MatrixXd result;
+    try {
+        computeFillValues(data, new_values);
+        if (names) {
+            new_names = *names;
         }
+        result = data;
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-IMPUTER-ERROR", "not enough memory to fit and transform " QLLD " rows of " QLLD
+            " features", (int64)data.rows(), (int64)data.cols());
+        return MatrixXd();
     }
-
-    fitted = true;
-
-    // Transform in place
-    MatrixXd result = data;
     for (Eigen::Index i = 0; i < result.rows(); ++i) {
-        for (int j = 0; j < n_features; ++j) {
+        for (Eigen::Index j = 0; j < result.cols(); ++j) {
             if (std::isnan(result(i, j))) {
-                result(i, j) = fill_values(j);
+                result(i, j) = new_values(j);
             }
         }
     }
+
+    n_features = static_cast<int>(data.cols());
+    fill_values.swap(new_values);
+    if (names) {
+        field_names.swap(new_names);
+    }
+    fitted = true;
     return result;
 }
 

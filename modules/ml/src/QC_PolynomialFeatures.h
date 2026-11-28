@@ -59,6 +59,14 @@ private:
 
     DLLLOCAL void generateTerms();
     DLLLOCAL double evaluateTerm(const MatrixXd& X, int64_t row, const Term& term) const;
+
+    //! fits with the lock held; the previous terms are moved to @p prev_terms; on failure the previous fit is kept
+    DLLLOCAL int fitLocked(const MatrixXd& X, std::vector<Term>& prev_terms, ExceptionSink* xsink);
+    //! restores a previous fit with the lock held
+    DLLLOCAL void restoreLocked(std::vector<Term>& prev_terms, int prev_features, int prev_output_cols,
+        bool prev_fitted);
+    //! transforms with the lock held
+    DLLLOCAL MatrixXd transformLocked(const MatrixXd& X, ExceptionSink* xsink) const;
     DLLLOCAL std::string termName(const Term& term) const;
 
     int degree;

@@ -140,25 +140,34 @@ void QoreTextFeatures::fit(const QoreListNode* documents, ExceptionSink* xsink) 
     }
     std::sort(terms.begin(), terms.end());
 
-    vocabulary.clear();
-    field_names.clear();
+    // the new state is built aside and swapped in at the end
+    std::map<std::string, int> new_vocabulary;
+    std::vector<std::string> new_field_names;
+    new_field_names.reserve(terms.size());
     for (int i = 0; i < (int)terms.size(); ++i) {
-        vocabulary[terms[i]] = i;
-        field_names.push_back(terms[i]);
+        new_vocabulary.emplace_hint(new_vocabulary.end(), terms[i], i);
+        new_field_names.push_back(std::move(terms[i]));
     }
 
-    n_docs = (int)num_docs;
-    n_features = (int)vocabulary.size();
+    int new_n_docs = (int)num_docs;
+    int new_n_features = (int)new_vocabulary.size();
 
     // Compute IDF values if in tfidf mode
+    std::vector<double> new_idf_values;
     if (mode == "tfidf") {
-        idf_values.resize(n_features);
-        for (const auto& entry : vocabulary) {
+        new_idf_values.resize(new_n_features);
+        for (const auto& entry : new_vocabulary) {
             // sklearn convention: idf = log((1 + n_docs) / (1 + df)) + 1
             int df = df_counts[entry.first].count;
-            idf_values[entry.second] = std::log((1.0 + n_docs) / (1.0 + df)) + 1.0;
+            new_idf_values[entry.second] = std::log((1.0 + new_n_docs) / (1.0 + df)) + 1.0;
         }
     }
+
+    vocabulary.swap(new_vocabulary);
+    field_names.swap(new_field_names);
+    idf_values.swap(new_idf_values);
+    n_docs = new_n_docs;
+    n_features = new_n_features;
 
     fitted = true;
 }

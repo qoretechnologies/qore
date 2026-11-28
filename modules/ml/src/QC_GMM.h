@@ -50,7 +50,10 @@ public:
         int64_t seed, const std::string& covariance_type);
 
     //! Fit on an Eigen matrix
-    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink);
+    /** The new state replaces the model's only when the fit succeeds, together with the field names if given; a
+        failed or cancelled fit leaves the model as it was (qore#7854).
+    */
+    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
     //! Online EM update with new data (thread-safe)
     DLLLOCAL void update(const MatrixXd& data, ExceptionSink* xsink);

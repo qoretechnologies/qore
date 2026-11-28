@@ -168,9 +168,8 @@ nothing RandomForest::fit(list<hash<auto>> data, string target_field) {
         }
     }
 
-    rf->setFieldNames(feature_names);
-    rf->setTargetField(target);
-    rf->fit(X, y, xsink);
+    // the field names and the target field are set only when the fit succeeds
+    rf->fit(X, y, xsink, &feature_names, &target);
 }
 
 //! Trains on a numeric feature matrix and target vector

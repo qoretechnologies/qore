@@ -120,9 +120,7 @@ nothing SVM::fit(list<hash<auto>> data, string target_field) {
             ++col;
         }
     }
-    svm->setFieldNames(feature_names);
-    svm->setTargetField(target);
-    svm->fit(X, y, xsink);
+    svm->fit(X, y, xsink, &feature_names, &target);
 }
 
 //! Trains on a numeric feature matrix and target vector

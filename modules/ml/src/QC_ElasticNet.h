@@ -57,7 +57,11 @@ public:
         int max_iter, double tol, bool warm_start = false);
 
     //! Fit on feature matrix X and target vector y (thread-safe)
-    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
+    /** sets the field names and target field if given; a failed fit leaves the model as it was
+        (qore#7854)
+    */
+    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
 
     //! Fit on sparse feature matrix (thread-safe)
     DLLLOCAL void fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionSink* xsink);

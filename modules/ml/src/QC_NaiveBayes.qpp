@@ -88,9 +88,8 @@ nothing NaiveBayes::fit(list<hash<auto>> data, string target_field) {
             ++col;
         }
     }
-    nb->setFieldNames(feature_names);
-    nb->setTargetField(target);
-    nb->fit(X, y, xsink);
+    // the field names and the target field change with the model, only when the fit succeeds
+    nb->fit(X, y, xsink, &feature_names, &target);
 }
 
 //! Trains on a numeric feature matrix and target vector

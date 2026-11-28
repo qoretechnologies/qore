@@ -62,6 +62,26 @@ public:
         size_t len, ExceptionSink* xsink);
 
 private:
+    //! The state that a fit computes
+    struct FitState {
+        int n_features = 0;
+        int n_selected = 0;
+        std::vector<bool> support;
+        std::vector<int> ranking;
+    };
+
+    //! Computes the state of a fit aside; must be called with the lock held
+    /** @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int computeFit(const MatrixXd& X, const VectorXd& y, FitState& st, ExceptionSink* xsink) const;
+    DLLLOCAL int computeFitIntern(const MatrixXd& X, const VectorXd& y, FitState& st, ExceptionSink* xsink) const;
+
+    //! Returns the selected columns of X for the given support mask
+    DLLLOCAL static MatrixXd selectColumns(const MatrixXd& X, const std::vector<bool>& support, int n_selected);
+
+    //! Makes a computed state the state of the selector; must be called with the lock held
+    DLLLOCAL void commit(FitState& st);
+
     int n_features_to_select;
     int step;
     bool fitted = false;
