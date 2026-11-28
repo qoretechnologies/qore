@@ -248,7 +248,7 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
             push rv, (enc, encode(text, enc) + last.substr(0, 1), size);
         }
         # the generic UTF-16 encoding in the byte order of its byte order mark: the offset counts the mark
-        *string reason = skipReason("UTF-16") ?? encoding_decodes_invalid("UTF-16LE", <00dc>);
+        *string reason = skipReason("UTF-16") ?? encoding_decodes_invalid("UTF-16", <fffe00dc>);
         if (reason) {
             printf("UTF-16: invalid sequences skipped: %s\n", reason);
         } else {
@@ -293,22 +293,26 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
     }
 
     #! returns the events of the document up to the given position that precede an error reading the text there
-    /** The events of the text up to the position followed by a character that cannot follow it (\c "#"): the parser
-        emits the event of a number or a literal (\c true, \c false, \c null) only after it reads the character after
-        it, so a number or a literal that ends at the position has no event, as with an error reading the next
-        character; the event of a string, a key or a bracket is emitted when its last character is read
+    /** The events of the text up to the position followed by a character that cannot follow it (\c "#"): the event
+        of a string, a key or a bracket needs no look-ahead (it is emitted when its last character is read), while a
+        number or a literal (\c true, \c false, \c null) needs one more character, so one that ends at the position
+        has no event, as with an error reading the next character
     */
-    private static list<hash<auto>> prefixEvents(string prefix) {
+    private list<hash<auto>> prefixEvents(string prefix) {
         list<hash<auto>> rv = ();
         # the parser reads the first three bytes of the text before its first event, for a UTF-8 byte order mark
         if (binary(prefix).size() < 3) {
             return rv;
         }
+        *hash<ExceptionInfo> ex;
         try {
             JsonSaxParser p();
             p.parse(prefix + "#", sub (hash<auto> e) { push rv, e; });
-        } catch (hash<ExceptionInfo> ex) {
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
         }
+        # the character after the text is not valid there, or the text ends in a string
+        assertEq("JSON-SAX-PARSE-ERROR", ex.err, sprintf("the parse of %y", prefix + "#"));
         return rv;
     }
 
@@ -319,6 +323,8 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
         if (reason) {
             printf("UTF-16LE: invalid sequences skipped: %s\n", reason);
         }
+        list<hash<auto>> all = events(Doc);
+        int last_size = 0;
         for (int i = 0; i <= Doc.length(); ++i) {
             string prefix = Doc.substr(0, i);
             # the invalid sequence, and a code unit cut off by the end, read one byte at a time, so that the parser
@@ -326,6 +332,14 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
             binary p16 = binary(convert_encoding(prefix, "UTF-16LE"));
             # the events of the text before the error, and no other
             list<hash<auto>> pe = prefixEvents(prefix);
+            # the events of a prefix are the first events of the document, more of them for a longer prefix, and all
+            # of them for the whole document
+            assertEq((map all[$1], xrange(pe.size())), pe, sprintf("the events up to %d", i));
+            assertGe(last_size, pe.size(), sprintf("the number of events up to %d", i));
+            last_size = pe.size();
+            if (i == Doc.length()) {
+                assertEq(all, pe, "the events of the whole document");
+            }
             if (!reason) {
                 checkError(new CountingInputStream(p16 + <00dc> + binary(convert_encoding(Doc.substr(i), "UTF-16LE")),
                     1), "UTF-16LE", "INVALID-ENCODING", invalidRegex("UTF-16LE", p16.size()),
