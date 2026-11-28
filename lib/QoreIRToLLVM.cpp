@@ -34518,7 +34518,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!lhs || !rhs) { return false; }
             llvm::Value* lhs_boxed = boxValue(lhs, inst->operands[0].id);
             llvm::Value* rhs_boxed = boxValue(rhs, inst->operands[1].id);
-            llvm::Value* result = emitHardEqualityFastPath(true, lhs_boxed, rhs_boxed,
+            llvm::Value* result = emitHardEqualityFastPath(true, inst, lhs_boxed, rhs_boxed,
                     llvm_func, module);
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
@@ -34530,7 +34530,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!lhs || !rhs) { return false; }
             llvm::Value* lhs_boxed = boxValue(lhs, inst->operands[0].id);
             llvm::Value* rhs_boxed = boxValue(rhs, inst->operands[1].id);
-            llvm::Value* result = emitHardEqualityFastPath(false, lhs_boxed, rhs_boxed,
+            llvm::Value* result = emitHardEqualityFastPath(false, inst, lhs_boxed, rhs_boxed,
                     llvm_func, module);
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
@@ -45159,8 +45159,8 @@ llvm::Value* QoreIRToLLVM::emitAnyCmpSpaceshipFastPath(const QoreIRInstruction* 
 // - If bits are equal and NOT a float → true
 // - If bits are equal and IS a float → check NaN (NaN !== NaN)
 // - Otherwise → runtime helper
-llvm::Value* QoreIRToLLVM::emitHardEqualityFastPath(bool is_eq, llvm::Value* lhs, llvm::Value* rhs,
-        llvm::Function* llvm_func, llvm::Module& module) {
+llvm::Value* QoreIRToLLVM::emitHardEqualityFastPath(bool is_eq, const QoreIRInstruction* inst, llvm::Value* lhs,
+        llvm::Value* rhs, llvm::Function* llvm_func, llvm::Module& module) {
     // Create basic blocks
     llvm::BasicBlock* bits_equal_bb = llvm::BasicBlock::Create(ctx, "he_bits_equal", llvm_func);
     llvm::BasicBlock* float_nan_check_bb = llvm::BasicBlock::Create(ctx, "he_float_nan", llvm_func);
@@ -45197,6 +45197,8 @@ llvm::Value* QoreIRToLLVM::emitHardEqualityFastPath(bool is_eq, llvm::Value* lhs
                 {llvm::Type::getInt32Ty(ctx), i64_type, i64_type, ptr_type}, false));
     llvm::Value* slow_result = builder->CreateCall(helper,
             {opcode_val, lhs, rhs, xsink_arg});
+    // an exception leaves the code where it is raised, as in the IR interpreter (see emitExceptionCheckIfNothing())
+    emitExceptionCheckIfNothing(module, llvm_func, inst, slow_result);
     builder->CreateBr(merge_bb);
     llvm::BasicBlock* slow_end = builder->GetInsertBlock();
 

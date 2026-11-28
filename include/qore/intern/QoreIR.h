@@ -1245,6 +1245,49 @@ inline bool qore_ir_is_plugin_comparison_opcode(QoreIROpcode op) {
     return qore_ir_plugin_comparison_base_opcode(op) != op;
 }
 
+//! Returns true for a comparison that a try block lowers as its plain instruction with an exception target
+/** Instead of an invoke: every execution mode branches to the exception target when the instruction raises (the IR
+    interpreter's binary operations, and the exception check of the native code of each comparison), so that the
+    comparison keeps its inline paths and its native boolean result in a try block (qore#7904)
+*/
+inline bool qore_ir_comparison_takes_exception_target(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::EqInt:
+        case QoreIROpcode::EqFloat:
+        case QoreIROpcode::EqString:
+        case QoreIROpcode::EqAny:
+        case QoreIROpcode::NeInt:
+        case QoreIROpcode::NeFloat:
+        case QoreIROpcode::NeString:
+        case QoreIROpcode::NeAny:
+        case QoreIROpcode::EqHard:
+        case QoreIROpcode::NeHard:
+        case QoreIROpcode::LtInt:
+        case QoreIROpcode::LtFloat:
+        case QoreIROpcode::LtString:
+        case QoreIROpcode::LtAny:
+        case QoreIROpcode::LeInt:
+        case QoreIROpcode::LeFloat:
+        case QoreIROpcode::LeString:
+        case QoreIROpcode::LeAny:
+        case QoreIROpcode::GtInt:
+        case QoreIROpcode::GtFloat:
+        case QoreIROpcode::GtString:
+        case QoreIROpcode::GtAny:
+        case QoreIROpcode::GeInt:
+        case QoreIROpcode::GeFloat:
+        case QoreIROpcode::GeString:
+        case QoreIROpcode::GeAny:
+        case QoreIROpcode::CmpInt:
+        case QoreIROpcode::CmpFloat:
+        case QoreIROpcode::CmpString:
+        case QoreIROpcode::CmpAny:
+            return true;
+        default:
+            return qore_ir_is_plugin_comparison_opcode(op);
+    }
+}
+
 //! The flags of QoreIROpcode::ListSelectorStep (operands[2])
 enum class QoreIRListSelectorFlag : int64_t {
     //! the selector given to SelectorIteratorFeed is a range: operands[2] is its start and operands[3] its end;

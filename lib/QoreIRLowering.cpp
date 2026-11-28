@@ -15128,66 +15128,59 @@ QoreIRValue QoreIRLowering::lowerHashObjectDereference(const QoreValue& expr, st
         bool known_int_hash = hash_val_type
             && (qore_ir_returns_plain(builder.getFunction(), hash_val_type, NT_INT)
                 || (int_operand && qore_ir_returns_int_enum(builder.getFunction(), hash_val_type)));
-        bool should_invoke = !known_int_hash
+        bool raises_in_try = !known_int_hash
             && !exception_stack.empty() && expressionCanThrow(expr);
         // Plain hash<auto> (no hashdecl, not object) never throws on key access
-        if (should_invoke) {
+        if (raises_in_try) {
             if (QoreTypeInfo::parseReturns(base_type, NT_HASH) == QTI_IDENT
                     && !QoreTypeInfo::getUniqueReturnHashDecl(base_type)
                     && !QoreTypeInfo::getUniqueReturnClass(base_type)) {
-                should_invoke = false;
+                raises_in_try = false;
             }
         }
-        if (should_invoke) {
-            QoreIRBasicBlock* normal_block = createBlock("invoke.cont");
-            if (!normal_block) {
-                error = "IR builder failed to create invoke continuation block";
-                return QoreIRValue();
-            }
-            QoreIRBasicBlock* handler = exception_stack.back();
-            auto* inst = builder.createInvokeHashKeyAccess(key_str, expr, operands,
-                normal_block, handler, op->loc);
-            builder.setBlock(normal_block);
-            result = inst->result;
+        // Check if value type is known int for HashKeyAccessInt optimization
+        if (known_int_hash) {
+            // Native int return - no refcounting needed
+            auto* hka_inst = builder.createHashKeyAccessInt(key_str, op->loc);
+            hka_inst->operands = operands;
+            result = hka_inst->result;
         } else {
-            // Check if value type is known int for HashKeyAccessInt optimization
-            if (known_int_hash) {
-                // Native int return - no refcounting needed
-                auto* hka_inst = builder.createHashKeyAccessInt(key_str, op->loc);
-                hka_inst->operands = operands;
-                result = hka_inst->result;
-            } else {
-                const VarRefNode* base_var = dynamic_cast<const VarRefNode*>(
-                    op->getLeft().getInternalNode());
-                const QoreIRValueFacts* facts = builder.getFunction()->getValueFacts(base_val);
-                bool assigned_hash = false;
-                if (facts && facts->assigned_state == QoreIRAssignedState::Assigned
-                        && facts->never_nothing
-                        && base_var && base_var->getType() == VT_LOCAL && base_var->ref.id
-                        && !QoreTypeInfo::getReferenceTarget(base_type)
-                        && QoreTypeInfo::parseReturns(base_type, NT_NOTHING) == QTI_NOT_EQUAL) {
-                    size_t check_count = 0;
-                    for (const auto& [index, parameter] : builder.getFunction()->param_local_vars) {
-                        (void)index;
-                        if (++check_count % 100 == 0
-                                && qore_check_cancel(nullptr, "IR typed hash parameter analysis")) {
-                            error = "cancelled during IR typed hash parameter analysis";
-                            return QoreIRValue();
-                        }
-                        if (parameter == base_var->ref.id) {
-                            assigned_hash = true;
-                            break;
-                        }
+            const VarRefNode* base_var = dynamic_cast<const VarRefNode*>(
+                op->getLeft().getInternalNode());
+            const QoreIRValueFacts* facts = builder.getFunction()->getValueFacts(base_val);
+            bool assigned_hash = false;
+            if (facts && facts->assigned_state == QoreIRAssignedState::Assigned
+                    && facts->never_nothing
+                    && base_var && base_var->getType() == VT_LOCAL && base_var->ref.id
+                    && !QoreTypeInfo::getReferenceTarget(base_type)
+                    && QoreTypeInfo::parseReturns(base_type, NT_NOTHING) == QTI_NOT_EQUAL) {
+                size_t check_count = 0;
+                for (const auto& [index, parameter] : builder.getFunction()->param_local_vars) {
+                    (void)index;
+                    if (++check_count % 100 == 0
+                            && qore_check_cancel(nullptr, "IR typed hash parameter analysis")) {
+                        error = "cancelled during IR typed hash parameter analysis";
+                        return QoreIRValue();
+                    }
+                    if (parameter == base_var->ref.id) {
+                        assigned_hash = true;
+                        break;
                     }
                 }
-                bool typed_hash = assigned_hash || qore_ir_is_explicit_hash_value_type(base_type, base_reads_through);
-                auto* hka_inst = typed_hash
-                    && !QORE_ENV_IS_SET("QORE_DISABLE_IR_TYPED_HASH_KEY_ACCESS")
-                    ? builder.createHashKeyAccessHash(key_str, !assigned_hash, op->loc)
-                    : builder.createHashKeyAccess(key_str, op->loc);
-                hka_inst->operands = operands;
-                result = hka_inst->result;
             }
+            bool typed_hash = assigned_hash || qore_ir_is_explicit_hash_value_type(base_type, base_reads_through);
+            auto* hka_inst = typed_hash
+                && !QORE_ENV_IS_SET("QORE_DISABLE_IR_TYPED_HASH_KEY_ACCESS")
+                ? builder.createHashKeyAccessHash(key_str, !assigned_hash, op->loc)
+                : builder.createHashKeyAccess(key_str, op->loc);
+            hka_inst->operands = operands;
+            // an access that can raise in a try block is the plain instruction with the block's handler as its
+            // exception target, which every execution mode branches to when it raises, so that it keeps its
+            // typed access in native code: the slot of the member of a hashdecl (qore#7904)
+            if (raises_in_try) {
+                withExceptionTarget(hka_inst);
+            }
+            result = hka_inst->result;
         }
         return result;
     }
@@ -18189,7 +18182,12 @@ QoreIRValue QoreIRLowering::lowerBinaryOpOrInvoke(QoreIROpcode op, const QoreVal
     // proofs. Keep dynamic and zero-checking arithmetic on exception edges.
     bool should_invoke = !exception_stack.empty()
         && getOpcodeMayThrowException(static_cast<int>(op)) && expressionCanThrow(expr);
-    if (should_invoke) {
+    if (should_invoke && qore_ir_comparison_takes_exception_target(op)) {
+        // a comparison is the plain instruction with the try block's handler as its exception target, which every
+        // execution mode branches to when it raises, so that it keeps its inline paths and its native boolean result
+        // in native code (qore#7904)
+        result = withExceptionTarget(builder.createBinaryOp(op, left, right, loc))->result;
+    } else if (should_invoke) {
         QoreIRBasicBlock* normal_block = createBlock("invoke.cont");
         if (!normal_block) {
             error = "IR builder failed to create invoke continuation block";
