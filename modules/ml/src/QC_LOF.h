@@ -54,14 +54,21 @@ public:
     DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names = nullptr);
 
+    //! fit() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL void fitLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
+
     //! Score a single row vector
     DLLLOCAL QoreHashNode* score(const RowVectorXd& point, ExceptionSink* xsink) const;
 
-    //! score() with the model's lock held, for a call that maps a record under the same lock
+    //! score() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL QoreHashNode* scoreLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
 
     //! Score multiple rows
     DLLLOCAL QoreListNode* scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const;
+
+    //! scoreMatrix() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* scoreMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
 
     DLLLOCAL std::string getAlgorithmName() const override { return "LOF"; }
 
@@ -108,7 +115,7 @@ private:
     DLLLOCAL VectorXd computeDistances(const RowVectorXd& point) const;
 
     //! Find k nearest neighbors (returns indices sorted by distance)
-    DLLLOCAL std::vector<int> findKNN(const VectorXd& distances) const;
+    DLLLOCAL std::vector<int> findKNN(VectorXd& distances) const;
 
     //! Compute reachability distance between a point and a reference point
     DLLLOCAL double reachabilityDistance(double actual_dist, int ref_idx) const;

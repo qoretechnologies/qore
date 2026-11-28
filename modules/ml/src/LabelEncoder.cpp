@@ -100,8 +100,9 @@ QoreListNode* QoreLabelEncoder::inverseTransform(const QoreListNode* labels,
 
     ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
     for (size_t i = 0; i < labels->size(); ++i) {
-        int label = (int)labels->retrieveEntry(i).getAsBigInt();
-        if (label >= 0 && label < (int)classes.size()) {
+        // a label is compared in 64 bits, so that one out of the range of the classes is invalid
+        int64 label = labels->retrieveEntry(i).getAsBigInt();
+        if (label >= 0 && label < (int64)classes.size()) {
             result->push(new QoreStringNode(classes[label]), xsink);
         } else {
             result->push(QoreValue(), xsink);  // NOTHING for invalid labels

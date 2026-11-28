@@ -54,6 +54,10 @@ using RowVectorXd = Eigen::RowVectorXd;
     - \c "record-mapped": in a prediction, transformation or update on records, after the records are mapped with
       the field names of the fit and before the model is used (qore#7895)
     - \c "fit-transform": in LabelEncoder's and TextFeatures' fitTransform(), between the fit and the transform
+    - \c "pipeline-step": in an MLPipeline fit, transformation, prediction or serialization, after a transformer
+      step is fit or applied, or a step is serialized (qore#7896)
+    - \c "pipeline-first-step-lock": in an MLPipeline call, after the first of its steps' locks is taken, in the
+      order of the models' addresses
 
     The locks of the models' state and of CrossValidator's generator are MLStateLock locks, so any call that waits
     for the held thread's lock releases it.

@@ -29,6 +29,24 @@
 #include "QoreMLModel.h"
 
 #include <limits>
+#include <new>
+
+//! Sizes a matrix for the given number of rows and columns of input data
+/** The rows of the data can be the same list or hash, so the size of the matrix is not bounded by the memory that
+    the data holds.
+
+    @return 0 if OK, -1 if an \c ML-DATA-ERROR exception was raised
+*/
+static int mlAllocMatrix(MatrixXd& matrix, size_t n_rows, size_t n_cols, ExceptionSink* xsink) {
+    try {
+        matrix.resize(static_cast<Eigen::Index>(n_rows), static_cast<Eigen::Index>(n_cols));
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-DATA-ERROR", "not enough memory for a matrix of %zu rows of %zu columns", n_rows,
+            n_cols);
+        return -1;
+    }
+    return 0;
+}
 
 #ifdef DEBUG
 #include <atomic>
@@ -81,7 +99,10 @@ MatrixXd qoreListOfHashesToMatrix(const QoreListNode* data,
 
     size_t n_rows = data->size();
     size_t n_cols = field_names.size();
-    MatrixXd matrix(n_rows, n_cols);
+    MatrixXd matrix;
+    if (mlAllocMatrix(matrix, n_rows, n_cols, xsink)) {
+        return MatrixXd();
+    }
 
     for (size_t i = 0; i < n_rows; ++i) {
         QoreValue row_val = data->retrieveEntry(i);
@@ -121,7 +142,10 @@ MatrixXd qoreListOfListsToMatrix(const QoreListNode* data, ExceptionSink* xsink)
     }
 
     size_t n_rows = data->size();
-    MatrixXd matrix(n_rows, n_cols);
+    MatrixXd matrix;
+    if (mlAllocMatrix(matrix, n_rows, n_cols, xsink)) {
+        return MatrixXd();
+    }
 
     for (size_t i = 0; i < n_rows; ++i) {
         QoreValue row_val = data->retrieveEntry(i);

@@ -218,6 +218,18 @@ void QoreSVM::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
             (int64)((int64_t)X.rows()), (int64)((int64_t)y.size()));
         return;
     }
+    // class labels are predicted as integers
+    for (Eigen::Index i = 0; i < y.size(); ++i) {
+        if (std::isnan(y(i))) {
+            xsink->raiseException("ML-SVM-ERROR", "the class label of row " QLLD " is not a number", (int64)i);
+            return;
+        }
+        if (!(y(i) >= -9.0e18 && y(i) <= 9.0e18)) {
+            xsink->raiseException("ML-SVM-ERROR",
+                "the class label %g of row " QLLD " is outside the integer range", y(i), (int64)i);
+            return;
+        }
+    }
 
     // the new state is built aside and replaces the current one only when the fit succeeds; training reads the
     // feature count, gamma and the random generator of the model, which are restored when the fit fails
@@ -379,9 +391,9 @@ QoreListNode* QoreSVM::predictMatrix(const MatrixXd& X,
         xsink->raiseException("ML-SVM-ERROR", "model has not been fitted");
         return nullptr;
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-SVM-ERROR",
-            "input has %d features, expected %d", (int)X.cols(), n_features);
+            "input has " QLLD " features, expected %d", (int64)X.cols(), n_features);
         return nullptr;
     }
 

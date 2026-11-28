@@ -28,6 +28,8 @@
 #include "QC_HoltWinters.h"
 #include "ml_serialization.h"
 
+#include <new>
+
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclHoltWintersResult;
 
@@ -279,35 +281,42 @@ QoreListNode* QoreHoltWinters::forecast(int steps, ExceptionSink* xsink) {
 
     bool additive = (seasonal_type == "additive");
 
-    ReferenceHolder<QoreListNode> rv(new QoreListNode(floatTypeInfo), xsink);
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(floatTypeInfo), xsink);
 
-    for (int h = 1; h <= steps; ++h) {
-        int season_idx = static_cast<int>((static_cast<int64_t>(t) + h - 1) % period);
-        double damped_trend;
-        if (damped) {
-            // Sum of phi^1 + phi^2 + ... + phi^h
-            double phi_sum = 0.0;
-            double phi_power = phi;
-            for (int j = 0; j < h; ++j) {
+        // the damped trend factor phi^1 + phi^2 + ... + phi^h is accumulated across the steps
+        double phi_sum = 0.0;
+        double phi_power = phi;
+        for (int64_t h = 1; h <= steps; ++h) {
+            if (!(h % 100000) && qore_check_cancel(xsink, "HoltWinters forecast")) {
+                return nullptr;
+            }
+            int season_idx = static_cast<int>((static_cast<int64_t>(t) + h - 1) % period);
+            double damped_trend;
+            if (damped) {
                 phi_sum += phi_power;
                 phi_power *= phi;
+                damped_trend = phi_sum * trend;
+            } else {
+                damped_trend = h * trend;
             }
-            damped_trend = phi_sum * trend;
-        } else {
-            damped_trend = h * trend;
+
+            double fc;
+            if (additive) {
+                fc = level + damped_trend + seasonal[season_idx];
+            } else {
+                fc = (level + damped_trend) * seasonal[season_idx];
+            }
+
+            rv->push(fc, xsink);
         }
 
-        double fc;
-        if (additive) {
-            fc = level + damped_trend + seasonal[season_idx];
-        } else {
-            fc = (level + damped_trend) * seasonal[season_idx];
-        }
-
-        rv->push(fc, xsink);
+        return rv.release();
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-HOLTWINTERS-ERROR", "a forecast of %d steps does not fit in the available memory",
+            steps);
+        return nullptr;
     }
-
-    return rv.release();
 }
 
 QoreValue QoreHoltWinters::getLevel(ExceptionSink* xsink) {

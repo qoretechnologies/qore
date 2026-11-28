@@ -41,6 +41,20 @@ void QoreNaiveBayes::fit(const MatrixXd& X, const VectorXd& y,
         return;
     }
 
+    if (X.rows() > INT32_MAX || X.cols() > INT32_MAX) {
+        xsink->raiseException("ML-NAIVE-BAYES-ERROR", "the number of rows and columns must each be at most %d",
+            INT32_MAX);
+        return;
+    }
+    // class labels are returned as integers, so each must be a number in the range of an integer
+    for (int64_t i = 0; i < y.size(); ++i) {
+        if (!(y(i) >= -9.0e18 && y(i) <= 9.0e18)) {
+            xsink->raiseException("ML-NAIVE-BAYES-ERROR", "the class label of row " QLLD " is %g; a class label "
+                "must be a number in the range of an integer", (int64)i, y(i));
+            return;
+        }
+    }
+
     // the new state is built aside and replaces the model's state only when the fit succeeds, so that a failed fit
     // leaves the model as it was; the field names and the target field change with it
     std::vector<std::string> new_names;
@@ -124,6 +138,23 @@ void QoreNaiveBayes::update(const MatrixXd& X, const VectorXd& y,
             "model has not been fitted; call fit() first");
         return;
     }
+    if (X.cols() != n_features) {
+        xsink->raiseException("ML-NAIVE-BAYES-ERROR",
+            "the update has " QLLD " columns but the model has %d features", (int64)X.cols(), n_features);
+        return;
+    }
+    if (X.rows() != y.size()) {
+        xsink->raiseException("ML-NAIVE-BAYES-ERROR",
+            "X has " QLLD " rows but y has " QLLD " elements", (int64)X.rows(), (int64)y.size());
+        return;
+    }
+    // the sample counts are ints
+    if (static_cast<int64_t>(total_samples) + X.rows() > INT32_MAX) {
+        xsink->raiseException("ML-NAIVE-BAYES-ERROR",
+            "the update of " QLLD " rows would make the number of training samples exceed %d", (int64)X.rows(),
+            INT32_MAX);
+        return;
+    }
 
     // the statistics are updated in a copy that replaces the model's statistics only when the whole batch has been
     // processed, so that a failed update leaves the model as it was
@@ -165,7 +196,7 @@ void QoreNaiveBayes::update(const MatrixXd& X, const VectorXd& y,
         // Combined variance (parallel algorithm)
         VectorXd mean_diff = new_mean - cs.mean;
         VectorXd combined_var = (cs.count * cs.var.array() + new_count * new_var.array()
-            + cs.count * new_count * mean_diff.array().square() / combined).matrix()
+            + static_cast<double>(cs.count) * new_count * mean_diff.array().square() / combined).matrix()
             / combined;
 
         // Combined mean
