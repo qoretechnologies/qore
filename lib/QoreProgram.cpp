@@ -370,6 +370,8 @@ ParseOptionMaps::ParseOptionMaps() {
     doMap(PO_NO_THREAD_CLASSES, "PO_NO_THREAD_CLASSES", "THREAD_CLASS");
     doMap(PO_NO_TOP_LEVEL_STATEMENTS, "PO_NO_TOP_LEVEL_STATEMENTS");
     doMap(PO_ALLOW_REPARSE, "PO_ALLOW_REPARSE");
+    doMap(PO_BROKEN_NARROWED_TYPES, "PO_BROKEN_NARROWED_TYPES");
+    doMap(PO_NO_TYPEDEF, "PO_NO_TYPEDEF");
     doMap(PO_NO_INHERIT_SYSTEM_CLASSES, "PO_NO_INHERIT_SYSTEM_CLASSES");
     doMap(PO_NO_INHERIT_USER_CLASSES, "PO_NO_INHERIT_USER_CLASSES");
     doMap(PO_NO_CHILD_PO_RESTRICTIONS, "PO_NO_CHILD_PO_RESTRICTIONS");
@@ -408,7 +410,10 @@ ParseOptionMaps::ParseOptionMaps() {
     doMap(PO_NO_INHERIT_USER_CONSTANTS, "PO_NO_INHERIT_USER_CONSTANTS");
     doMap(PO_BROKEN_LIST_PARSING, "PO_BROKEN_LIST_PARSING");
     doMap(PO_BROKEN_LOGIC_PRECEDENCE, "PO_BROKEN_LOGIC_PRECEDENCE");
+    doMap(PO_BROKEN_INT_ASSIGNMENTS, "PO_BROKEN_INT_ASSIGNMENTS");
+    doMap(PO_BROKEN_OPERATORS, "PO_BROKEN_OPERATORS");
     doMap(PO_BROKEN_LOOP_STATEMENT, "PO_BROKEN_LOOP_STATEMENT");
+    doMap(PO_STRONG_ENCAPSULATION, "PO_STRONG_ENCAPSULATION");
     doMap(PO_BROKEN_REFERENCES, "PO_BROKEN_REFERENCES");
     doMap(PO_NO_UNCONTROLLED_APIS, "PO_NO_UNCONTROLLED_APIS", "UNCONTROLLED_API");
     // 46
@@ -443,8 +448,18 @@ ParseOptionMaps::ParseOptionMaps() {
     doMap(PO_BROKEN_VARARGS, "PO_BROKEN_ELLIPSES");
     // 62
     doMap(PO_BROKEN_LIST_RANGE, "PO_BROKEN_LIST_RANGE");
-    // 63
+    // 8
     doMap(PO_NO_ENUM, "PO_NO_ENUM", "ENUM");
+    // 63
+    doMap(PO_ENABLE_DEBUG, "PO_ENABLE_DEBUG");
+
+#ifdef DEBUG
+    // every bit of the 64-bit parse options has a name, so that a list of the names of the options of a Program
+    // (Program::getParseOptionStringList()) and its parse defines cover all of them (qore#7878)
+    for (unsigned bit = 0; bit < 64; ++bit) {
+        assert(pomap.find(static_cast<int64>(uint64_t(1) << bit)) != pomap.end());
+    }
+#endif
 }
 
 // program serialization magic

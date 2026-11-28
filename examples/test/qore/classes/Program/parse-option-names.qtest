@@ -1,0 +1,98 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ParseOptionNamesTest
+
+#! Tests that every parse option bit has a name (qore#7878)
+/** Before qore#7878 was fixed, the bits of PO_BROKEN_NARROWED_TYPES, PO_NO_TYPEDEF, PO_BROKEN_INT_ASSIGNMENTS,
+    PO_BROKEN_OPERATORS, PO_STRONG_ENCAPSULATION and PO_ENABLE_DEBUG had no name:
+    Program::getParseOptionStringList() raised PARSE-OPTION-ERROR for a Program with one of them (every %modern
+    Program and every module Program has PO_STRONG_ENCAPSULATION), the parse option maps did not have them, and the
+    Program had no parse define for them.
+*/
+class ParseOptionNamesTest inherits QUnit::Test {
+    #! the options whose names were missing, with their names
+    const Missing = {
+        "PO_BROKEN_NARROWED_TYPES": PO_BROKEN_NARROWED_TYPES,
+        "PO_NO_TYPEDEF": PO_NO_TYPEDEF,
+        "PO_BROKEN_INT_ASSIGNMENTS": PO_BROKEN_INT_ASSIGNMENTS,
+        "PO_BROKEN_OPERATORS": PO_BROKEN_OPERATORS,
+        "PO_STRONG_ENCAPSULATION": PO_STRONG_ENCAPSULATION,
+        "PO_ENABLE_DEBUG": PO_ENABLE_DEBUG,
+    };
+
+    constructor() : QUnit::Test("parse option names", "1.0", \ARGV) {
+        addTestCase("every parse option bit has a name in the parse option maps", \mapsTest());
+        addTestCase("the names of the options of a Program", \stringListTest());
+        addTestCase("a modern Program", \modernTest());
+        addTestCase("parse defines for the options", \defineTest());
+        set_return_value(main());
+    }
+
+    mapsTest() {
+        for (int bit = 0; bit < 64; ++bit) {
+            int code = 1 << bit;
+            *string name = ParseOptionCodeMap{code.toString()};
+            assertEq(Type::String, name.type(), sprintf("bit %d has a name", bit));
+            # the name maps back to the bit
+            assertEq(code, ParseOptionStringMap{name}, sprintf("bit %d: %y", bit, name));
+        }
+        foreach hash<auto> i in (Missing.pairIterator()) {
+            assertEq(i.key, ParseOptionCodeMap{i.value.toString()}, i.key);
+            assertEq(i.value, ParseOptionStringMap{i.key}, i.key);
+        }
+    }
+
+    stringListTest() {
+        foreach hash<auto> i in (Missing.pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value);
+            assertEq(sort(("PO_ALLOW_BARE_REFS", "PO_ASSUME_LOCAL", i.key)), sort(p.getParseOptionStringList()),
+                i.key);
+        }
+        # all of them together, in the order of their bits
+        int all = foldl $1 | $2, Missing.values();
+        Program p(all);
+        list<string> expected = ("PO_BROKEN_NARROWED_TYPES", "PO_NO_TYPEDEF", "PO_BROKEN_INT_ASSIGNMENTS",
+            "PO_BROKEN_OPERATORS", "PO_STRONG_ENCAPSULATION", "PO_ENABLE_DEBUG");
+        assertEq(expected, p.getParseOptionStringList());
+    }
+
+    modernTest() {
+        Program p(PO_MODERN);
+        list<string> names = p.getParseOptionStringList();
+        assertTrue(inlist("PO_STRONG_ENCAPSULATION", names));
+        # the names are the options of the Program
+        int code = foldl $1 | $2, (map ParseOptionStringMap{$1}, names);
+        assertEq(p.getParseOptions(), code);
+    }
+
+    defineTest() {
+        foreach hash<auto> i in (Missing.pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value);
+            p.parse(sprintf("bool sub has_define() {
+%%ifdef %s
+    return True;
+%%else
+    return False;
+%%endif
+}", i.key), "parse-option-define");
+            assertTrue(p.callFunction("has_define"), i.key);
+        }
+        Program p(PO_NEW_STYLE);
+        p.parse("bool sub has_define() {
+%ifdef PO_STRONG_ENCAPSULATION
+    return True;
+%else
+    return False;
+%endif
+}", "parse-option-no-define");
+        assertFalse(p.callFunction("has_define"));
+    }
+}

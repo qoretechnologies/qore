@@ -191,6 +191,10 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
         "display_name": "Legacy Varargs Handling",
         "desc": "Restores the pre-1.17 behavior of assuming varargs for every abstract method.",
     },
+    "PO_BROKEN_INT_ASSIGNMENTS": <ParseOptionSourceText>{
+        "display_name": "Legacy Int Assignments",
+        "desc": "Restores the pre-0.8.12 runtime handling of \"int\" assignments, where runtime type errors were ignored.",
+    },
     "PO_BROKEN_LIST_PARSING": <ParseOptionSourceText>{
         "display_name": "Legacy List Parsing",
         "desc": "Restores the pre-0.8.12 list parsing, where certain lists without parentheses were rewritten to make top-level statements such as \"list l = 1, 2, 3;\" valid.",
@@ -211,6 +215,14 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
         "display_name": "Legacy Namespace Resolution",
         "desc": "Restores the legacy namespace resolution behavior.",
     },
+    "PO_BROKEN_NARROWED_TYPES": <ParseOptionSourceText>{
+        "display_name": "Legacy Unnarrowed Types",
+        "desc": "Disables parse-time type narrowing: the narrowed type information of declarations is not used.",
+    },
+    "PO_BROKEN_OPERATORS": <ParseOptionSourceText>{
+        "display_name": "Legacy Operator Parsing",
+        "desc": "Restores the pre-0.8.12 parsing of multi-character operators written with spaces between their characters.",
+    },
     "PO_BROKEN_RANGE": <ParseOptionSourceText>{
         "display_name": "Legacy Range Handling",
         "desc": "Includes the upper limit in range() and xrange(), as before 0.9.5.",
@@ -226,6 +238,10 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
     "PO_DEFAULT": <ParseOptionSourceText>{
         "display_name": "Default",
         "desc": "No parse options; the value a Program container starts with when none are given.",
+    },
+    "PO_ENABLE_DEBUG": <ParseOptionSourceText>{
+        "display_name": "Enable Debug Statements",
+        "desc": "Enables the @assert and @debug statements, which are otherwise ignored at parse time.",
     },
     "PO_IN_MODULE": <ParseOptionSourceText>{
         "display_name": "In Module",
@@ -383,6 +399,10 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
         "display_name": "No Transient Members",
         "desc": "Denies the \"transient\" keyword in class member declarations.",
     },
+    "PO_NO_TYPEDEF": <ParseOptionSourceText>{
+        "display_name": "No Typedef Definitions",
+        "desc": "Disables the typedef keyword, for backwards compatibility.",
+    },
     "PO_NO_UNCONTROLLED_APIS": <ParseOptionSourceText>{
         "display_name": "No Uncontrolled APIs",
         "desc": "Denies APIs that the sandboxing options cannot control, such as loading external C code.",
@@ -406,6 +426,10 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
     "PO_STRICT_BOOLEAN_EVAL": <ParseOptionSourceText>{
         "display_name": "Strict Boolean Evaluation",
         "desc": "Uses strict (pre-0.8.6) boolean evaluation, where only a true boolean value is true.",
+    },
+    "PO_STRONG_ENCAPSULATION": <ParseOptionSourceText>{
+        "display_name": "Strong Encapsulation",
+        "desc": "Denies out-of-line class and namespace declarations: classes and namespaces are declared in one place. Part of %modern.",
     },
 };
 
