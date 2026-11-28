@@ -521,6 +521,17 @@ authenticate();
       that serializes a value that a sandboxed caller gave it gets a \c SERIALIZATION-ERROR exception for a non-public
       member or static variable with a value, and trusted code that formats such a value, for example in the
       description of an exception, leaves those members out; trusted code that no sandboxed code calls gets all state
+    - the state of an object that the host lends (see @ref sandbox_lent_objects), of an object of module code that
+      such an object's methods or the host's code create (also under a host grant), and of a copy of such an object, is
+      withheld in the same way from code that is restricted from a functional domain that the object is lent for
+      (the file system, the network or external information), also when its parse options alone restrict it (such as
+      @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" or @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), and from the
+      code of another class that formats, serializes or deserializes it for such code, so that a borrower that may
+      use a lent client or data provider does not get the credentials that it holds, also with
+      @ref Qore::Program::serialize() "Program::serialize()" and the trusted forms of
+      @ref Qore::Serializable "Serializable", which code that is not sandboxed can call; such code cannot deserialize
+      an object that a method of a lent object creates with non-public state either; the objects that the restricted
+      code creates itself are not lent and keep their state
     - the methods of @ref Qore::Serializable "Serializable" that serialize their object decide for the code that called
       them, as the static forms do, not for the sandbox that created the object; a call of the method of an object of
       a class of a sandboxed %Program (one that its code declared, or its copy of an imported class) enters that
@@ -1457,6 +1468,9 @@ authenticate();
       library's own shared state), is not lent, and neither is an object that restricted code creates, a copy that it
       makes of a lent object, or an object that trusted code creates for it under a host grant (a policy barrier or a
       system-policy capability): the grant does not outlive itself
+    - the non-public state of a lent object of a class that trusted code declared is not formatted, serialized or set
+      by deserialization for the code that the object is lent to, unless that code is the object's own class's (see
+      @ref sandbox_serialization)
     - a sandbox that governs the calling code still governs the method's code (its policy, limits and interrupts);
       only the restrictions of the calling code's functional domains are lent: the file-system and network policy of
       the sandbox also applies to the paths and locations that the host configured the object with, so that a host

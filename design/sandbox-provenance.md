@@ -304,6 +304,32 @@ Program is not counted, the provenance frames from the one innermost at entry do
 of native code are decided as without it. The user-facing text is `sandbox_lent_objects` in
 doxygen/lang/222_sandboxing.dox.tmpl. Tests: examples/test/qore/security/caller-restriction-capability.qtest.
 
+The state of a lent object is withheld as for sandboxed code (qore#7983): `QoreSerializationCaller::restricts()`, the
+one rule of formatting (`QoreObject::getAsString()`) and of serialization and deserialization (qore#7146), also takes
+the object, and withholds the non-public declarations of a protected class (declared by trusted code, without
+`SandboxSerializable`) of an object with lent state from code that `qore_caller_restricts_lent_domain()` finds
+restricted from a lent domain: `qore_caller_lent_to_restricts_domain(QORE_GRANT_LENT_DOMAINS)`, in which a capability
+frame lends nothing, so parse options alone count, and so does the borrower below library code that acts for it.
+
+`qore_object_private::lent_state` is set by `qore_capture_sandbox_provenance()` from the first condition of a
+capability: the object's class's code is a module's (or spans Programs) and the creating code is restricted from no
+lent domain. So it covers more than `capability_origin`: also an object of another module's class that a lent method
+creates, one created under a host grant, in a thread that a lent method started or in a module's initialization,
+none of which is a capability. A copy takes it from its original (`qore_object_private::copyData()`), as the
+copy that a borrower makes holds the original's state; the copy is not a capability. The objects that restricted code
+creates itself (also with library code that it calls) record its restrictions and have no lent state.
+
+The class context exemption is unchanged (the object's own class and the classes with private access to it keep its
+state); host code that the borrower calls answers for itself. The trusted APIs (`Program::serialize()`,
+`Serializable::serializeTrusted()`; `QoreSerializationCaller(true)`) apply the lent-state rule as well, decided in the
+API's frame when the caller is created, as code restricted by parse options only is not sandboxed and can call them. Deserialization checks the class again after the object
+is created, as only then is it known whether its state is lent (a lent method creates objects of module classes with
+lent state). Decided once per serialization or formatted object, after `chainSandboxed()`; costs a load of
+`qore_program_restrictions_seen` where no Program ever restricted a domain. Static class variables are class state and
+keep the rule of #7146. Reflection needs nothing: its private member access already applies to any code whose parse
+options restrict a domain (`QoreReflectionCaller::member_access`). Tests:
+examples/test/qore/security/lent-object-format.qtest.
+
 ## The immediate caller of library code (qore#7302)
 
 The caller walk (`qore_get_caller_domain_restrictions()`, `qore_find_caller_program()`) answers for the nearest
