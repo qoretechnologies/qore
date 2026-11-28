@@ -155,7 +155,8 @@ bool JsonStreamReadHandler::read(std::string& out, size_t size) {
         return true;
     }
 
-    // text in another encoding is converted as it is read
+    // text in another encoding is converted as it is read; the conversion is opened by init()
+    assert(encoding == QCS_UTF8 || conv);
     if (conv) {
         return readConverted(out, size);
     }

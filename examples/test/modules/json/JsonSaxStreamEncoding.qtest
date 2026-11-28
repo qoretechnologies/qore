@@ -52,7 +52,7 @@ class CountingInputStream inherits InputStream {
     }
 }
 
-#! an input stream whose read() raises after the given bytes
+#! an input stream whose read() raises after the given bytes (at once, without bytes)
 class FailingInputStream inherits InputStream {
     private {
         binary data;
@@ -68,7 +68,7 @@ class FailingInputStream inherits InputStream {
     }
 
     *binary read(int limit) {
-        if (!done) {
+        if (!done && data) {
             done = True;
             return data;
         }
@@ -105,6 +105,7 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
         addTestCase("characters split across reads", \splitCharacters());
         addTestCase("large valid streams", \largeValid());
         addTestCase("invalid sequences", \invalidSequences());
+        addTestCase("an error at every position", \errorAtEveryPosition());
         addTestCase("an invalid sequence stops the reads", \invalidStopsReads());
         addTestCase("stream and encoding errors", \otherErrors());
         set_return_value(main());
@@ -188,7 +189,7 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
             assertGt(256 * 1024, b.size(), enc);
             CountingInputStream is(b);
             assertEq(events(text), streamEvents(is, enc), enc);
-            # each byte is read once: the reads are linear in the size of the stream
+            # each byte of the stream is read once, in reads of the parser's full size
             assertEq(b.size(), is.bytes, enc);
             assertLe(b.size() / ReadSize + 1, is.reads, enc);
             # reads of an odd size, which cut every kind of character
@@ -214,14 +215,20 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
         list<list<auto>> rv = ();
         foreach string enc in (keys bad) {
             string chars = Chars{enc};
-            # the text before the invalid bytes ends in a string
             string text = jsonText(chars, 6000);
             int size = encode(text, enc).size();
-            # early, in the middle, near the end (in the last string), and a character cut off by the end; the text
-            # is converted before it is parsed, so the invalid bytes need not be in a string
-            foreach int pos in (10, text.length() / 2, text.rfind(chars) + 1) {
-                binary prefix = encode(text.substr(0, pos), enc);
-                push rv, (enc, prefix + bad{enc} + encode(text.substr(pos), enc), prefix.size());
+            # the iconv of some platforms (musl's) decodes some invalid sequences (ex: the Shift_JIS lead byte 81
+            # followed by 20) without an error; a character cut off by the end is still invalid there
+            *string reason = encoding_decodes_invalid(enc, bad{enc});
+            if (reason) {
+                printf("%s: invalid sequences skipped: %s\n", enc, reason);
+            } else {
+                # early, in the middle and near the end (in the last string); the text is converted before it is
+                # parsed, so the invalid bytes need not be in a string
+                foreach int pos in (10, text.length() / 2, text.rfind(chars) + 1) {
+                    binary prefix = encode(text.substr(0, pos), enc);
+                    push rv, (enc, prefix + bad{enc} + encode(text.substr(pos), enc), prefix.size());
+                }
             }
             # the first byte of a character at the end
             binary last = encode(Chars{enc}[0], enc);
@@ -239,16 +246,50 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
         return rv;
     }
 
+    #! checks that the parse of the stream raises the given exception alone
+    private checkError(InputStream is, string enc, string err, string desc_regex, string label,
+            *string next_err) {
+        *hash<ExceptionInfo> ex;
+        try {
+            streamEvents(is, enc);
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertEq(err, ex.err, label);
+        assertRegex(desc_regex, ex.desc ?? "", label);
+        # an error reading the text ends the parse: it is not followed by a parse error of the end of the input
+        assertEq(next_err, ex.next.err, label + ": the next exception");
+        assertNothing(next_err ? ex.next.next : ex.next, label + ": no other exception");
+    }
+
     invalidSequences() {
         foreach list<auto> c in (invalidCases()) {
             string enc = c[3] ?? c[0];
-            CountingInputStream is(c[1]);
-            assertThrows("INVALID-ENCODING", invalidRegex(c[0], c[2]), \streamEvents(), (is, enc),
-                sprintf("%s at %d of %d", enc, c[2], c[1].size()));
-            # and in reads of 3 bytes
-            is = new CountingInputStream(c[1], 3);
-            assertThrows("INVALID-ENCODING", invalidRegex(c[0], c[2]), \streamEvents(), (is, enc),
-                sprintf("%s at %d of %d in reads of 3 bytes", enc, c[2], c[1].size()));
+            foreach int chunk in (0, 3) {
+                checkError(new CountingInputStream(c[1], chunk), enc, "INVALID-ENCODING", invalidRegex(c[0], c[2]),
+                    sprintf("%s at %d of %d in reads of %d bytes", enc, c[2], c[1].size(), chunk));
+            }
+        }
+    }
+
+    #! an error reading the text at every position of a document is raised alone, wherever the parser is
+    errorAtEveryPosition() {
+        string doc = "{\"a\": [1, -2.5e3, true, false, null, \"x\\u0041\"], \"b\": {}, \"c\": []}";
+        for (int i = 0; i <= doc.length(); ++i) {
+            string prefix = doc.substr(0, i);
+            # a low surrogate that does not follow a high surrogate, and a code unit cut off by the end, read one
+            # byte at a time, so that the parser sees the error wherever it reads next
+            binary p16 = binary(convert_encoding(prefix, "UTF-16LE"));
+            checkError(new CountingInputStream(p16 + <00dc> + binary(convert_encoding(doc.substr(i), "UTF-16LE")), 1),
+                "UTF-16LE", "INVALID-ENCODING", invalidRegex("UTF-16LE", p16.size()), sprintf("invalid at %d", i));
+            checkError(new CountingInputStream(p16 + <41>, 1), "UTF-16LE", "INVALID-ENCODING",
+                invalidRegex("UTF-16LE", p16.size()), sprintf("cut off at %d", i));
+            # an exception of the stream is the second exception of the parse error, and the only one after it
+            foreach string enc in ("UTF-8", "UTF-16LE") {
+                checkError(new FailingInputStream(encode(prefix, enc)), enc, "JSON-SAX-PARSE-ERROR",
+                    "^stream read error: TEST-STREAM-ERROR$", sprintf("%s stream error at %d", enc, i),
+                    "TEST-STREAM-ERROR");
+            }
         }
     }
 
@@ -272,24 +313,23 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
     otherErrors() {
         # an exception of the stream is the second exception of a parse error, also when the text is converted
         foreach string enc in ("UTF-8", "UTF-16LE", "Shift_JIS", "ISO-2022-JP") {
-            FailingInputStream is(encode("[\"a\", ", enc));
-            try {
-                streamEvents(is, enc);
-                fail(enc);
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq("JSON-SAX-PARSE-ERROR", ex.err, enc);
-                assertEq("stream read error: TEST-STREAM-ERROR", ex.desc, enc);
-                assertEq("TEST-STREAM-ERROR", ex.next.err, enc);
-            }
+            checkError(new FailingInputStream(encode("[\"a\", ", enc)), enc, "JSON-SAX-PARSE-ERROR",
+                "^stream read error: TEST-STREAM-ERROR$", enc, "TEST-STREAM-ERROR");
         }
         # an encoding that cannot be converted is reported before the stream is read
         CountingInputStream is(binary("[1]"));
         assertThrows("ENCODING-CONVERSION-ERROR", "X-NO-SUCH-ENCODING-6719", \streamEvents(),
             (is, "X-NO-SUCH-ENCODING-6719"));
         assertEq(0, is.reads);
-        # a byte that has the form of a character but is not defined in the encoding
-        assertThrows("ENCODING-CONVERSION-ERROR", "at byte offset 4 ", \streamEvents(),
-            (new CountingInputStream(binary("[\"ab") + <81> + binary("\"]")), "Windows-1252"));
+        # a byte that has the form of a character but is not defined in the encoding, if the platform's iconv refuses
+        # it
+        *string reason = encoding_decodes_invalid("Windows-1252", <81>);
+        if (reason) {
+            printf("Windows-1252: undefined byte skipped: %s\n", reason);
+        } else {
+            checkError(new CountingInputStream(binary("[\"ab") + <81> + binary("\"]")), "Windows-1252",
+                "ENCODING-CONVERSION-ERROR", "at byte offset 4 ", "Windows-1252 0x81");
+        }
         # a valid stream in a single-byte encoding
         string text = jsonText("éàü", 10);
         is = new CountingInputStream(binary(convert_encoding(text, "ISO-8859-1")), 5);

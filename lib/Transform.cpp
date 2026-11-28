@@ -47,6 +47,7 @@ size_t Transform::inputBufferSize() {
 Transform* q_get_encoding_conversion_transform(const QoreEncoding* src, const QoreEncoding* dst, const char* cls,
       const char* meth, const char* what, ExceptionSink* xsink) {
    assert(xsink);
+   assert(meth && what);
    SimpleRefHolder<EncodingConvertor> t(new EncodingConvertor(src, dst, xsink, qore_encoding_errors_t::RAISE, cls,
       what));
    if (*xsink) {

@@ -6,12 +6,6 @@
 
     @section json_v3_0_0 json Module Version 3.0.0
 
-    - @ref Qore::Json::JsonSaxParser::parseStream() "JsonSaxParser::parseStream()" converts text in another encoding
-      than UTF-8 as it is read, once and in bounded memory, and raises \c INVALID-ENCODING at the first invalid byte
-      sequence with its byte offset in the stream; it converted the input again for each read after an invalid
-      sequence, raised the error only at the end of the stream without the offset, and decoded the text of a stateful
-      encoding (ex: \c ISO-2022-JP) after its first read in the initial shift state
-      (<a href="https://github.com/qoretechnologies/qore/issues/6719">issue 6719</a>)
     - @ref Qore::Json::parse_json() "parse_json()" raises \c JSON-PARSE-ERROR for text after a NUL byte that follows
       the JSON value, or follows whitespace only (which it took as empty text), where it ignored the rest of the
       text: a NUL byte is not JSON whitespace

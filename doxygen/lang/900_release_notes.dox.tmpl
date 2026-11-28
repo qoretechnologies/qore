@@ -2216,6 +2216,13 @@
     (about 10-15% fewer instructions for a subclass of @ref Qore::Socket "Socket"; see @ref environment_variables for
     \c QORE_DISABLE_DIRECT_OBJECT_CALLS; issue #7336).
 
+    @par C++ API: Converting Text in Blocks
+    A binary module can convert text read in blocks from one encoding to another with the new
+    \c q_get_encoding_conversion_transform() (\c _QORE_HAS_ENCODING_CONVERSION_TRANSFORM), which keeps the state of
+    the conversion between blocks and reports the first invalid byte sequence with its offset in the input, as
+    @ref Qore::EncodingConversionInputStream "EncodingConversionInputStream" does
+    (<a href="https://github.com/qoretechnologies/qore/issues/6719">issue 6719</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0

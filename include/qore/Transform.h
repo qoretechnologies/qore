@@ -72,6 +72,9 @@ private:
 
 class QoreEncoding;
 
+//! defined when q_get_encoding_conversion_transform() is available
+#define _QORE_HAS_ENCODING_CONVERSION_TRANSFORM 1
+
 //! Returns a new transform that converts text from one encoding to another as it is given, in blocks
 /** The text is converted as by the \c EncodingConversionInputStream class of %Qore: the state of the conversion is
     kept between the blocks of input (a character cut off by the end of a block, which is converted with the next
@@ -100,6 +103,8 @@ class QoreEncoding;
 
     @return the transform, which the caller owns (it is released with AbstractPrivateData::deref()), or nullptr if an
     exception was raised
+
+    @see the feature macro \c _QORE_HAS_ENCODING_CONVERSION_TRANSFORM
 
     @since %Qore 3.0
 */
