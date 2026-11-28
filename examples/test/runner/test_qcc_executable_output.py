@@ -224,7 +224,7 @@ ALLOWED = {
 
 #: the number of entries of each list, which only shrinks: when a test is converted, remove its entry and lower the
 #: number
-SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 87}
+SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 42}
 
 #: the tests that still run qcc executables with 2>&1, which are to be converted: test -> the number of its flagged
 #: calls; the lists only shrink (test_pending_counts fails when the number of a test's calls changes: when one is
@@ -250,20 +250,6 @@ PENDING_AOT3 = {
 PENDING = {
     # the runs of qcc executables with 2>&1 whose commands are built by concatenation or in a variable, which the check
     # sees since qore#7818: to be converted like those of #7805 (a test cannot be added here: the lists only shrink)
-    "examples/test/ir/AOTAliasedConstantPathOwnership.qtest": 1,
-    "examples/test/ir/AOTBackgroundStaticMethodSlot.qtest": 1,
-    "examples/test/ir/AOTBareReturnNothing.qtest": 1,
-    "examples/test/ir/AOTBatchSharedPendingConstant.qtest": 1,
-    "examples/test/ir/AOTCachedMethodBinding.qtest": 1,
-    "examples/test/ir/AOTCachedMethodNames.qtest": 1,
-    "examples/test/ir/AOTClassBodyLocals.qtest": 1,
-    "examples/test/ir/AOTClassLocalRelease.qtest": 1,
-    "examples/test/ir/AOTClosureUnanchoredSlots.qtest": 1,
-    "examples/test/ir/AOTConstructorCallRelocations.qtest": 1,
-    "examples/test/ir/AOTConstructorParameterReceiverLifetime.qtest": 1,
-    "examples/test/ir/AOTContextExpressionSlots.qtest": 1,
-    "examples/test/ir/AOTCrossModuleFastCall.qtest": 1,
-    "examples/test/ir/AOTDebuggerIntStringMeasure.qtest": 1,
     "examples/test/ir/AOTDebuggerReflectionFreeSlots.qtest": 1,
     "examples/test/ir/AOTDeferredNamespaceConstantPath.qtest": 1,
     "examples/test/ir/AOTEmptyRegex.qtest": 1,
@@ -306,37 +292,6 @@ PENDING = {
     "examples/test/ir/SwitchStringEncoding.qtest": 1,
     "examples/test/ir/ThrowingTempCleanup.qtest": 1,
     "examples/test/ir/qcc-test-libqore.qtest": 1,
-    "examples/test/qore/classes/Program/reparse-toplevel-run.qtest": 1,
-    "examples/test/qore/classes/abstract-mixed-variants/abstract-mixed-variants.qtest": 1,
-    "examples/test/qore/classes/abstract-second-parent/abstract-second-parent.qtest": 1,
-    "examples/test/qore/classes/call-reference-deleted-object/call-reference-deleted-object.qtest": 1,
-    "examples/test/qore/classes/call-reference-hash-value-deleted/call-reference-hash-value-deleted.qtest": 1,
-    "examples/test/qore/classes/call-target-before-args/call-target-before-args.qtest": 1,
-    "examples/test/qore/classes/child-program-private-internal-member/child-program-private-internal-member.qtest": 1,
-    "examples/test/qore/classes/class-identity-private-access/class-identity-private-access.qtest": 1,
-    "examples/test/qore/classes/declaring-class-internal-member/declaring-class-internal-member.qtest": 1,
-    "examples/test/qore/classes/deep-inheritance-chain/deep-inheritance-chain.qtest": 1,
-    "examples/test/qore/classes/deleted-by-args-call-targets/deleted-by-args-call-targets.qtest": 1,
-    "examples/test/qore/classes/deleted-by-args-variant-class/deleted-by-args-variant-class.qtest": 1,
-    "examples/test/qore/classes/deleted-object-by-name/deleted-object-by-name.qtest": 1,
-    "examples/test/qore/classes/imported-private-internal-paths/imported-private-internal-paths.qtest": 1,
-    "examples/test/qore/classes/internal-member-base-typed/internal-member-base-typed.qtest": 1,
-    "examples/test/qore/classes/member-import-order/member-import-order.qtest": 1,
-    "examples/test/qore/classes/method-lookup-before-args/method-lookup-before-args.qtest": 1,
-    "examples/test/qore/classes/named-call-member-code/named-call-member-code.qtest": 1,
-    "examples/test/qore/classes/nested-call-targets/nested-call-locals.qtest": 1,
-    "examples/test/qore/classes/nested-call-targets/nested-call-targets.qtest": 1,
-    "examples/test/qore/classes/object-member-enumeration/object-member-enumeration.qtest": 1,
-    "examples/test/qore/classes/object-val-visibility/object-val-visibility.qtest": 1,
-    "examples/test/qore/classes/private-internal-dynamic-calls/private-internal-dynamic-calls.qtest": 1,
-    "examples/test/qore/classes/private-internal-member-init/private-internal-member-init.qtest": 1,
-    "examples/test/qore/classes/private-internal-member-type/private-internal-member-type.qtest": 1,
-    "examples/test/qore/classes/private-internal-self-member/private-internal-self-member.qtest": 1,
-    "examples/test/qore/classes/pseudo-method-receiver-type/pseudo-method-receiver-type.qtest": 1,
-    "examples/test/qore/classes/reflection-private-internal/reflection-private-internal.qtest": 1,
-    "examples/test/qore/classes/self-call-dispatch/self-call-dispatch.qtest": 1,
-    "examples/test/qore/classes/sibling-private-member/sibling-private-member.qtest": 1,
-    "examples/test/qore/classes/static-method-ref-deleted-program/static-method-ref-deleted-program.qtest": 1,
 }
 
 
