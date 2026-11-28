@@ -15513,7 +15513,23 @@ bool qore_aot_callref_entry_valid(const QoreAOTCallRefEntry& e) {
 }
 }
 
-extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const QoreAOTCallRefEntry* entries,
+// the layout of the records that qcc generates (emitAOTCallRefEntries(): {ptr, ptr, i32, i8, [15 x i8], i8, ptr}) and
+// that qore_aot_register_callref_entries_v2() reads; a change needs registration functions of a new version
+static_assert(sizeof(QoreAOTCallRefEntry) == 48 && offsetof(QoreAOTCallRefEntry, sig_code) == 16
+    && offsetof(QoreAOTCallRefEntry, nparams) == 20 && offsetof(QoreAOTCallRefEntry, kinds) == 21
+    && offsetof(QoreAOTCallRefEntry, ncaptures) == 36 && offsetof(QoreAOTCallRefEntry, capture_names) == 40
+    && QORE_AOT_CALLREF_MAX_PARAMS == 15, "the layout of the call-reference entries of registration version 2");
+
+extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const void*, int32_t) {
+    // the 40-byte records of an image of qcc of qore#5578 A1b, which Qore refuses once the image's constructor
+    // functions have run: never read with the layout of QoreAOTCallRefEntry, and nothing is registered
+}
+
+extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v1(const void*, int32_t) {
+    // qore_aot_register_callref_entries_v1() registered nothing
+}
+
+extern "C" DLLEXPORT void qore_aot_register_callref_entries_v2(const QoreAOTCallRefEntry* entries,
         int32_t num_entries) {
     if (!entries || num_entries <= 0) {
         return;
@@ -15540,7 +15556,7 @@ extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const QoreAOTCall
     }
 }
 
-extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v1(const QoreAOTCallRefEntry* entries,
+extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v2(const QoreAOTCallRefEntry* entries,
         int32_t num_entries) {
     if (!entries || num_entries <= 0) {
         return;

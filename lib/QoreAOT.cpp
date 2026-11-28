@@ -18252,9 +18252,11 @@ static bool emitAOTClosureCallRefAdapter(llvm::LLVMContext& ctx, llvm::Module& m
     defined in the module, emits an adapter with the call-reference ABI (emitAOTCallRefAdapter()), and adds the adapters
     of the closures that emitAOTClosureCallRefAdapter() emitted whose standard entries are defined in the module; then
     emits a table of QoreAOTCallRefEntry records that a constructor function of the image registers when it is loaded
-    (qore_aot_register_callref_entries_v1()) and a destructor function unregisters when it is unloaded (qore#5578).
-    Every image (executable, script object or module) registers its own table, so the entries need no other
-    registration path.
+    (qore_aot_register_callref_entries_v2()) and a destructor function unregisters when it is unloaded
+    (qore_aot_unregister_callref_entries_v2(), qore#5578).  The _v1 functions take the 40-byte records of the images of
+    qcc of qore#5578 A1b and register nothing: the constructor runs before Qore checks the image, so a layout of the
+    records needs functions of its own.  Every image (executable, script object or module) registers its own table,
+    so the entries need no other registration path.
 
     @return false if the compilation was cancelled
 */
@@ -18421,10 +18423,10 @@ static bool emitAOTCallRefEntries(llvm::LLVMContext& ctx, llvm::Module& module,
         fb.CreateRetVoid();
         return f;
     };
-    llvm::appendToGlobalCtors(module, emit_ctor("qore_aot_callref_register", "qore_aot_register_callref_entries_v1"),
+    llvm::appendToGlobalCtors(module, emit_ctor("qore_aot_callref_register", "qore_aot_register_callref_entries_v2"),
         65535);
     llvm::appendToGlobalDtors(module, emit_ctor("qore_aot_callref_unregister",
-        "qore_aot_unregister_callref_entries_v1"), 65535);
+        "qore_aot_unregister_callref_entries_v2"), 65535);
     return true;
 }
 

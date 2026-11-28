@@ -952,7 +952,9 @@ constexpr uint32_t qore_aot_callref_sig_code(uint8_t ret_kind, const uint8_t* ki
 }
 
 //! A call-reference entry of an AOT function in the table that its image registers (qore#5578)
-/** The layout is the one that qcc generates (QoreIRToLLVM::emitAOTCallRefEntries()).
+/** The layout is the one that qcc generates (QoreIRToLLVM::emitAOTCallRefEntries()); an image gives its table to
+    qore_aot_register_callref_entries_v2().  A change of the layout needs registration functions of a new version, as
+    the image's constructor function registers its table before the reader checks the image's format.
 */
 struct QoreAOTCallRefEntry {
     //! the function's standard native entry, which its variant holds (UserVariantBase::getCachedAOTFunction())
@@ -990,15 +992,42 @@ struct QoreAOTCallRefEntry {
 /** The entries are found by the standard native entry of their function (qore_aot_find_callref_entry()), which
     publishes the entry on the function's variant (UserVariantBase::getAOTCallRefEntry()).  The array is the image's own
     data: it stays valid until a destructor function of the image unregisters it with
-    qore_aot_unregister_callref_entries_v1() when the image is unloaded.  Malformed entries are ignored.
+    qore_aot_unregister_callref_entries_v2() when the image is unloaded.  Malformed entries are ignored.
+
+    The records have the layout of QoreAOTCallRefEntry with the captured values of closures (48 bytes, qore#5578 A2);
+    the 40-byte records (without them) of the images of qcc of qore#5578 A1b are given to
+    qore_aot_register_callref_entries_v1(), which registers nothing.
 */
-extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const QoreAOTCallRefEntry* entries,
+extern "C" DLLEXPORT void qore_aot_register_callref_entries_v2(const QoreAOTCallRefEntry* entries,
     int32_t num_entries);
 
-//! Removes the registration of qore_aot_register_callref_entries_v1(); called by a destructor function of the image
+//! Removes the registration of qore_aot_register_callref_entries_v2(); called by a destructor function of the image
 //! when it is unloaded
-extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v1(const QoreAOTCallRefEntry* entries,
+extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v2(const QoreAOTCallRefEntry* entries,
     int32_t num_entries);
+
+//! Does nothing: the registration function of the call-reference entries of the images of qcc of qore#5578 A1b
+/** The constructor function of such an image calls it when the image is loaded, before Qore checks the image (its AOT
+    runtime identity and format) and refuses it, with a table of 40-byte records (QoreAOTCallRefEntry without
+    \c ncaptures and \c capture_names).  The table is not read: read as an array of QoreAOTCallRefEntry, its
+    records would be misaligned and read beyond its end, and the bytes after a record's kinds and the next record's
+    standard entry would be taken as the number and the names of captured values.  Nothing is registered, so a call
+    through a reference to a function of such an image would take the generic call path.  Images with the 48-byte
+    records register through qore_aot_register_callref_entries_v2().
+
+    @param entries the image's table of 40-byte records, which is not read
+    @param num_entries the number of records
+*/
+extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const void* entries, int32_t num_entries);
+
+//! Does nothing: the unregistration function of the call-reference entries of the images of qcc of qore#5578 A1b
+/** The destructor function of such an image calls it with the table that its constructor function gave to
+    qore_aot_register_callref_entries_v1(), which registered nothing; the table is not read.
+
+    @param entries the image's table of 40-byte records, which is not read
+    @param num_entries the number of records
+*/
+extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v1(const void* entries, int32_t num_entries);
 
 //! Returns the call-reference entry of the function whose standard native entry is \a fn, or nullptr (qore#5578)
 /** @param generation set to the generation of the registrations that the lookup saw, which a variant compares with
