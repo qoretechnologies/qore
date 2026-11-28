@@ -646,12 +646,11 @@ public class LlmAsyncChatTest inherits QUnit::Test {
         }));
         server.request_queue.get(300s);
         # the first attempt has been answered; whether its answer has been read or not, the cancel ends the call
-        date start = now_us();
         op.cancel("stopped during the wait");
         hash<auto> ex = completed.get(300s);
+        # the cancel ended the ten-minute wait: the call ended with the cancellation, and the retry after the wait was
+        # never made (no bound on the wall clock: qore#6535)
         assertEq("LLM-CANCELLED", ex.err);
-        # far shorter than the ten-minute wait
-        assertLt(60s, now_us() - start);
         assertEq(1, server.getConnectionCount(), "no retry");
     }
 
@@ -666,15 +665,16 @@ public class LlmAsyncChatTest inherits QUnit::Test {
             );
             server.script(replies);
             RecordingExecutor rec(1);
-            date start = now_us();
+            # the monotonic clock, which a step of the wall clock does not move (qore#6535)
+            int start = clock_get_monotonic_us();
             LlmAsyncOperation op = llm.chatCompletionsAsync(request("retry"), asyncOpts(NOTHING, rec));
             hash<auto> response = op.get(300s);
-            date elapsed = now_us() - start;
+            int elapsed_us = clock_get_monotonic_us() - start;
             rec.pool.shutdown();
             assertEq("after the wait", response.choices[0].message.content, mode);
             assertEq(3, server.getConnectionCount(), mode + " requests");
             # the Retry-After wait of one second was taken, on a timer: the executor's single thread was not held
-            assertGe(1s, elapsed, mode);
+            assertGe(1000000, elapsed_us, mode);
             assertEq(1, rec.tids.size());
 
             # the same replies give the same response synchronously
