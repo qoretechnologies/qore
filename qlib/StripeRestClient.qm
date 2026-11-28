@@ -281,6 +281,9 @@ public class StripeRestClient inherits RestClient::RestClient, StripeRestClientB
     #! Returns the default headers sent with every request
     # the type of RestClient::getDefaultHeaders(), which this overrides (issue #5838)
     hash<auto> getDefaultHeaders() {
+        # the caller of this override is the one that is checked: the base class's getter would see this override,
+        # which is library code, as its caller (qore#7864)
+        SandboxManager::checkSecretAccess(getSecretOwner(), "default headers");
         return headers;
     }
 }
