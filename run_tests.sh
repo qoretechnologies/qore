@@ -3535,6 +3535,23 @@ watchdog_message() {
     fi
 }
 
+# Returns 0 if descriptor 4, open for reading and writing, is a FIFO (or a pipe): a line written to it is read back
+# from it.  The lines before it, which a process left by an earlier test that still has the FIFO's name may have
+# written, are skipped (and so dropped); the line names the test (TEST_PROCESS_MARK), so it is not one of theirs.  A
+# regular file it might be instead ends without the line (its offset is after the line written), as does /dev/null, so
+# the check never waits: a FIFO has the line.  The descriptor itself is checked: on macOS, stat() of /dev/fd/4 was seen
+# to describe descriptor 4 of another process that looked up /dev/fd/4 at the same time (qore#7931).
+event_fd_is_fifo() {
+    fifo_check_line="fifo-check $TEST_PROCESS_MARK"
+    echo "$fifo_check_line" 2>/dev/null >&4 || return 1
+    while IFS= read -r fifo_check 2>/dev/null <&4; do
+        if [ "$fifo_check" = "$fifo_check_line" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Runs a test (the arguments after the time limit) with its time limit; returns the test's exit code, or 124 if it
 # exceeded its time limit.  Sets WATCHDOG_TEST_EXIT to the test's own exit code, WATCHDOG_TIMED_OUT to 1 if the
 # watchdog ended the test as it exceeded its time limit, and WATCHDOG_ERROR to 1 if the watchdog failed; both are 0
@@ -3548,24 +3565,27 @@ run_with_watchdog() {
     rm -f "$TEST_EVENT_FIFO"
     # The FIFO is opened for reading and writing, so that neither the writes below nor the test's block; a redirection
     # of exec that fails ends the shell, so it is opened in a subshell first.  Descriptor 4 must be the FIFO: a read of
-    # any other file ends at once without an event, which the watchdog took for the time limit when the FIFO had been
-    # removed before it was opened, and the open had made a regular file.  /dev/fd/4 is this shell's descriptor where
-    # /dev/fd exists (bash also has it without); elsewhere the name is checked, which no other runner uses.
+    # any other file ends at once without an event, which the watchdog would take for the end of its events.
+    # A read-write redirection creates the file it opens if it is missing, so the FIFO is opened only once its name is
+    # known to be a FIFO: in the directory of the test's events, which only this runner makes, writes and removes
+    # (see TEST_EVENT_DIR and run_tests_parallel()), so it is still the FIFO when it is opened, and the open never
+    # makes a file.  The descriptor is then checked by itself (see event_fd_is_fifo()), not by the name /dev/fd/4: on
+    # macOS, stat() of /dev/fd/<n> can describe descriptor <n> of another process that looks up the same name at the
+    # same time, so the check failed for a FIFO that was opened (qore#7931).
     watchdog_fifo=0
-    if ! mkfifo "$TEST_EVENT_FIFO" || ! (exec 4<>"$TEST_EVENT_FIFO") 2>/dev/null; then
-        watchdog_fifo_error="cannot be made or opened"
+    if ! mkfifo "$TEST_EVENT_FIFO"; then
+        watchdog_fifo_error="cannot be made"
+    elif [ ! -p "$TEST_EVENT_FIFO" ]; then
+        watchdog_fifo_error="was removed after it was made, before it was opened"
+    elif ! (exec 4<>"$TEST_EVENT_FIFO") 2>/dev/null; then
+        watchdog_fifo_error="cannot be opened"
     else
         exec 4<>"$TEST_EVENT_FIFO"
-        if [ -e /dev/fd/4 ]; then
-            if [ -p /dev/fd/4 ]; then
-                watchdog_fifo=1
-            fi
-        elif [ -p "$TEST_EVENT_FIFO" ]; then
+        if event_fd_is_fifo; then
             watchdog_fifo=1
-        fi
-        if [ $watchdog_fifo -eq 0 ]; then
+        else
             exec 4>&-
-            watchdog_fifo_error="was removed before it was opened, and the open made a file that is not a FIFO"
+            watchdog_fifo_error="was opened, but the descriptor opened is not the FIFO"
         fi
     fi
     # Without the FIFO, the time limit is kept by the timeout command
