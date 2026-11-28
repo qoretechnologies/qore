@@ -467,7 +467,8 @@ qclass Class [
     dom=REFLECTION;
     vparent=AbstractClass,Serializable;
     serializer=reinterpret_cast<q_serializer_t>(QoreReflectionClass_serializer);
-    deserializer=QoreReflectionClass_deserializer
+    deserializer=QoreReflectionClass_deserializer;
+    flags=noQoreValues
 ];
 
 //! Creates the object from the class name or namespace-justified path as a string

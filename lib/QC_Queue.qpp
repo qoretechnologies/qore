@@ -104,7 +104,7 @@ hashdecl Qore::Thread::QueueTryResult<T> {
 
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option
  */
-qclass Queue<T> [dom=THREAD_CLASS; arg=Queue *q; ns=Qore::Thread; legacy_raw];
+qclass Queue<T> [dom=THREAD_CLASS; arg=Queue *q; ns=Qore::Thread; legacy_raw; values_visitor=qore_queue_check_values];
 
 //! Creates the Queue object
 /** @par Example:

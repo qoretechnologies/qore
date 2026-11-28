@@ -80,7 +80,8 @@ qclass SSLCertificate [
     arg=QoreSSLCertificate* s;
     vparent=Serializable;
     serializer=reinterpret_cast<q_serializer_t>(SSLCertificate_serializer);
-    deserializer=SSLCertificate_deserializer
+    deserializer=SSLCertificate_deserializer;
+    flags=noQoreValues
 ];
 
 //! Creates the SSLCertificate object from the PEM-encoded version of the X.509 certificate

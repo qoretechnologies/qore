@@ -561,13 +561,15 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
 
         @return the document of the API in the cache: \a info, or the document published for it before
 
-        @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot publish a document,
-        as the cache is process-wide (see @ref sandbox_process_wide_registries)
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot publish a document,
+        as the cache is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs registers
+        only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
 
         @since GoogleDataProvider 2.2
     */
     private static hash<auto> registerSchemaInfo(string api, hash<auto> info) {
-        SandboxManager::checkProcessWideRegistration("publish a Google API Discovery document");
+        SandboxManager::checkProcessWideRegistrationOf("publish a Google API Discovery document", info);
         AutoLock al(m);
         return info_map{api} ?? (info_map{api} = info);
     }

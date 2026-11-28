@@ -373,14 +373,25 @@ auto result = p.callFunction("main");
     |interrupts, force-termination and I/O cancellation (@ref sandbox_interrupt)|apply|apply
     |@ref sandbox_resources "resource limits" and budgets, @ref sandbox_isolation_domains "isolation domains", and the \
     filesystem and network policy|apply|apply
-    |@ref sandbox_process_wide_registries "process-wide registrations" (\c \
-    SandboxManager::isProcessWideRegistrationAllowed())|refused|refused
+    |@ref sandbox_process_wide_registries "process-wide registrations" of callbacks and objects (\c \
+    SandboxManager::checkProcessWideRegistrationOf()), and exit hooks|allowed for values that record no sandbox \
+    provenance and run no code of a sandboxed %Program, also in the members of objects (created in \c \
+    SandboxManager::callDetached()); refused under a sandbox with an isolation domain|refused
+    |process-wide settings that store no code (\c SandboxManager::checkProcessWideRegistrationOf() with no value), \
+    and changes of the standard I/O objects (\c stdin, \c stdout and \c stderr)|allowed (refused under a sandbox \
+    with an isolation domain: the domain is the tenant boundary for process-wide settings)|refused
+    |the module blacklist (\c qore_add_module_to_blacklist()), a security control of the host|refused|refused
+    |the registries that check with \c SandboxManager::checkProcessWideRegistration() or \c \
+    isProcessWideRegistrationAllowed() (they do not name the values that they store)|refused|refused
+    |\c SandboxManager::callDetached()|allowed (refused under a sandbox with an isolation domain)|refused
     |a module loaded by path in place of a module of the module path, or into a %Program container under its \
-    name (it would replace the module for every later user), and the modules that the governed code chose|refused, \
-    or private to the loading code|refused, or private to the loading code
+    name (it would replace the module for every later user), and the modules that the governed code chose|loaded \
+    as library code, with no sandbox of the loader (under a sandbox with an isolation domain: refused, or private \
+    to the loading code)|refused, or private to the loading code
     |a change, copy or serialization of a @ref sandbox_shared_objects "shared object", and objects created as \
     shared|allowed, as trusted code|refused
-    |a process-shared @ref sandbox_lazy_shared_values "lazy value", and the capabilities of trusted code (\c \
+    |a process-shared @ref sandbox_lazy_shared_values "lazy value" (its build is detached from the trusted \
+    manager), and the capabilities of trusted code (\c \
     SandboxManager::createTrustedBuildCall(), \c createSystemPolicyCall(), \c createSystemThreadCall(), \c \
     callGoverned(), @ref sandbox_thread_capabilities "thread capability scopes")|allowed|refused
     |relating classes by injection (@ref Qore::Program::importClass() "Program::importClass()"), and the re-export of \
@@ -400,10 +411,27 @@ auto result = p.callFunction("main");
     teardown)|kept, as for trusted code|never deferred
     |uncontrolled APIs (@ref sandbox_uncontrolled_api)|allowed|refused
 
-    The process-wide registrations, and the modules that replace a module of the module path, stay refused to code
-    that any manager governs, because what such code registers or loads carries its manager (see
-    @ref sandbox_provenance), whose interrupts, limits and isolation domain would then apply to every later user.  A manager's own configuration cannot be loosened by the code that it governs, whatever
-    its class.
+    A manager reaches the later users of what the code that it governs registers in two ways: through the
+    @ref sandbox_provenance "provenance" that the objects and callbacks that the code creates record, and through the
+    %Program of the code itself, whose sandbox governs that code whoever calls it.  The first can be left out, the
+    second cannot.  So code that a trusted manager governs creates the objects and callbacks of library code that it
+    registers in @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()": they do not record the
+    trusted manager, while the code that creates them still runs governed by it (its interrupts, limits and
+    accounting apply), and restricted provenance is never left out.  The value-aware registration checks
+    (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "SandboxManager::checkProcessWideRegistrationOf()",
+    \c qore_check_process_wide_registration_of() in the C++ API) accept only values that record no sandbox provenance
+    and run no code of a sandboxed %Program (an object of one of its classes, or its closure, function or method;
+    also a class object of the reflection module that describes one of its classes), so that the manager's
+    interrupts, limits and accounting do not reach the later users of the registry; the registries that do not name
+    the values they store still refuse code that any manager governs.  The owner of an object created in
+    \c callDetached() at the enforcement level of tenant isolation is still the sandbox that governs the caller (see
+    @ref sandbox_object_ownership): only its provenance leaves the manager out.  \c callDetached() is refused under a
+    manager with an @ref sandbox_isolation_domains "isolation domain", whose domain would be lost.  A module that code
+    that a trusted manager governs loads, also by path in place of a module of the module path, is loaded as library
+    code: it is initialized behind the module initialization barrier (see @ref sandbox_module_init) and gets no sandbox
+    of the loader, so it brings none to its later users; restricted loaders, loaders with restricting parse options and
+    loaders under a manager with an isolation domain are refused as before.  A manager's own configuration cannot be
+    loosened by the code that it governs, whatever its class.
 
     @since %Qore 3.0
 
@@ -846,10 +874,13 @@ authenticate();
 
     The same applies to the code of a module that changes such state for its caller: a registry, lookup, resolver,
     serializer, codec, schema or type cache of a standard module, which every caller uses, refuses registrations,
-    replacements and removals from sandboxed code
-    (@ref Qore::SandboxManager::isSandboxed() "SandboxManager::isSandboxed()"), whatever functional domains the
-    sandbox gives it, so that one tenant cannot change what a module does for another;
-    modules register their entries in their initialization, which no sandbox governs (see @ref sandbox_module_init).
+    replacements and removals from restricted code, and from code that a sandbox with an isolation domain governs,
+    whatever functional domains the sandbox gives it, so that one tenant cannot change what a module does for another;
+    code that a trusted (governed) sandbox governs registers only values that record no sandbox provenance and run no
+    code of a sandboxed %Program (see @ref sandbox_process_wide_registries); a cache that a module fills on the
+    caller's thread refuses code that any sandbox governs
+    (@ref Qore::SandboxManager::isSandboxed() "SandboxManager::isSandboxed()").
+    Modules register their entries in their initialization, which no sandbox governs (see @ref sandbox_module_init).
     A check of the sources of the standard modules (\c examples/test/runner/test_shared_registry_checks.py) fails for
     a registry mutator that makes no such check.
 
@@ -858,12 +889,12 @@ authenticate();
     A registry of callbacks, hooks, handlers or listeners that the library or a module keeps for the whole process is
     shared by the code of every %Program: a module from the module path is loaded once per process, and what such a
     registry holds runs or is used later for every caller, with the data of that caller.  Such registries therefore
-    refuse registrations, replacements and removals by code that is sandboxed or acts for sandboxed code (the code of
-    a sandboxed %Program or of a %Program that sandboxed code created, code that such a %Program calls, and code that a
-    sandbox governs, also through a policy barrier or a system-policy capability) with
-    \c SANDBOX-REGISTRATION-ERROR.  Trusted code is not affected, nor is the initialization of library code (see
-    @ref sandbox_module_init), whatever code loads the module first, so what the host and the library register stays
-    in place for every caller.
+    refuse registrations, replacements and removals by code that is restricted or acts for restricted code (see
+    @ref sandbox_manager_classes), also through a policy barrier or a system-policy capability, with
+    \c SANDBOX-REGISTRATION-ERROR; code that a trusted (governed) sandbox governs registers only values that record no
+    sandbox provenance and run no code of a sandboxed %Program (see below).  Trusted code is not affected, nor is the
+    initialization of library code (see @ref sandbox_module_init), whatever code loads the module first, so what the
+    host and the library register stays in place for every caller.
 
     The builtin registries that apply the rule:
     - signal handlers: @ref Qore::set_signal_handler() "set_signal_handler()" and
@@ -899,7 +930,15 @@ authenticate();
     <a href="https://github.com/qoretechnologies/qore/issues/6245">issue #6245</a>.
 
     The registries, lookups, resolvers, serializers, codecs, schemas and type caches of the standard modules apply
-    the same rule with exceptions of their own, which each API documents (see @ref sandbox_module_state); the other
+    the same rule with exceptions of their own, which each API documents (see @ref sandbox_module_state), and raise
+    \c DATA-PROVIDER-REGISTRATION-DENIED: the datasource serializer, deserializer and credential resolver and the
+    table resolver of \c SqlUtil, the datasource and table lookups of \c DbDataProvider, the codecs of
+    \c RestSchemaActions, the connection schemes and pending schemes of \c ConnectionProvider (whose registrations by
+    code that a trusted sandbox governs run in
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()") and the schemas of the HL7 v2 schema
+    registry of \c Hl7v2Util check the values that they register; the table cache of \c SqlUtil, the schema files
+    that \c Hl7v2Util caches and the schemes that a loader of the caller gives refuse code that any sandbox governs,
+    as they are built on the caller's thread; the other
     callback registries of the standard modules raise \c SANDBOX-REGISTRATION-ERROR, for example the child provider
     generators that some data provider modules keep, the logger and the settings of the process-wide
     \c AsyncSocketIo controller and the catalog change listeners of \c DataProvider (\c DATA-PROVIDER-LISTENER-ERROR).
@@ -912,14 +951,35 @@ authenticate();
     \c DATA-PROVIDER-REGISTRATION-DENIED.  The storage of these registries is \c private:internal, so a subclass
     cannot change it either.  A module that keeps a
     registry of its own calls
-    @ref Qore::SandboxManager::checkProcessWideRegistration() "SandboxManager::checkProcessWideRegistration()" before
-    it changes it (\c qore_check_process_wide_registration() in the C++ API,
-    \c QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION); where the registration is only a side effect of an operation that
-    the caller may perform, such as an \c HttpServer setting its logger on the process-wide async I/O controller or
-    an \c AsyncSocketIoController created with an autostop flag setting it on that controller, it leaves the
-    registration out when
-    @ref Qore::SandboxManager::isProcessWideRegistrationAllowed() "SandboxManager::isProcessWideRegistrationAllowed()"
-    returns @ref False, and the object then uses the process's setting.
+    @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "SandboxManager::checkProcessWideRegistrationOf()"
+    with the values that it registers before it changes it (\c qore_check_process_wide_registration_of() in the C++
+    API, \c QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF), or with no value for a setting that stores no code or
+    object: restricted code is refused, and code that a trusted (governed) sandbox governs is refused a value that
+    records the provenance of a sandbox or runs the code of a sandboxed %Program (see @ref sandbox_manager_classes); it
+    creates the objects and callbacks of library code that it registers in
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()".  The check walks the value: the
+    elements of lists and hashes, the members of objects at every access level, the values that closures captured and
+    the private data of builtin classes.  The private data of a builtin class is accepted only if the class declares
+    that it holds no Qore value, object or code, or registers a visitor of the values that it holds, which are then
+    checked (\c Queue, \c LazySharedValue and \c LazySharedMap); an object with the private data of any other builtin
+    class (also \c File, \c Socket, \c HTTPClient, \c Datasource, iterators, and the loggers of the \c logger_bin
+    module) is refused to code that a sandbox governs, as the check cannot see what it holds.  The no-value form
+    @ref Qore::SandboxManager::checkProcessWideRegistration() "SandboxManager::checkProcessWideRegistration()"
+    (\c qore_check_process_wide_registration(), \c QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION) refuses code that any
+    sandbox governs, for a registry that cannot name the values that it stores.  Where the registration is only a
+    side effect of an operation that the caller may perform, such as an \c HttpServer setting its logger on the
+    process-wide async I/O controller or an \c AsyncSocketIoController created with an autostop flag setting it on
+    that controller, it leaves the registration out when
+    @ref Qore::SandboxManager::isProcessWideRegistrationAllowedFor() "SandboxManager::isProcessWideRegistrationAllowedFor()"
+    (or, without a value, @ref Qore::SandboxManager::isProcessWideRegistrationAllowed()
+    "SandboxManager::isProcessWideRegistrationAllowed()") returns @ref False, and the object then uses the process's
+    setting.
+
+    A removal passes no value, so code that a trusted (governed) sandbox without an isolation domain governs can also
+    remove what such a registry holds, such as the datasource credential resolver of \c SqlUtil
+    (@ref SqlUtil::sqlutil_register_ds_credential_resolver() "sqlutil_register_ds_credential_resolver()"); this affects
+    only the availability of the registration for other callers, as the isolation domain is the tenant boundary for
+    process-wide state (see @ref sandbox_isolation_domains).
 
     Restricted code, or code that acts for it (see @ref sandbox_manager_classes), does not get the loggers that the
     host configured either: @ref Qore::AsyncIoController::getLogger() "AsyncIoController::getLogger()" and
@@ -1329,8 +1389,18 @@ authenticate();
     constructor's \c require_shared option, which refuses to create a private object.
 
     The value is published as it is: the builder marks or freezes the objects that it shares, as for any shared
-    object; the check of the value before it is published refuses only objects and callable values that sandboxed or
-    restricted code created, in the value and in the lists and hashes that it holds, not in the members of objects.  A
+    object; the check of the value before it is published refuses objects and callable values that record the
+    provenance of a sandbox or the restrictions of the code that created them, or that run the code of a sandboxed
+    %Program, in the value and in the lists and hashes that it holds, and for a value that code which a trusted
+    (governed) sandbox governs created, or whose builder such code created or is the code of a sandboxed %Program
+    (whoever creates the value), also in what its objects and closures hold (the rule of the process-wide
+    registrations, see
+    @ref sandbox_process_wide_registries).  The build of a process-shared object that
+    code which a trusted (governed) sandbox governs created is detached from that sandbox, as in
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()": the builder still runs governed by it,
+    but the objects and callbacks of library code that it creates do not record it, so they are published and its
+    interrupts and limits do not reach the later callers; a closure of the creating %Program, or an object of one of its
+    classes, is refused.  Under a sandbox with an isolation domain nothing is detached.  A
     thread that waits for a value that another thread builds keeps the locks that it holds, so a builder must not take
     a lock that a caller can hold while it waits for the value.
 

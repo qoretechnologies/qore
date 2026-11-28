@@ -2476,13 +2476,15 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         clock, in microseconds; none if it has none) in the thread of the request, before the time of the request is
         checked, or @ref nothing to remove it
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
     */
     static dbgSetAttemptFailedHook(*code<nothing(hash<ExceptionInfo>, *int)> hook) [dom=PROCESS_CONTROL] {
         # the method's functional domain refuses a caller restricted from process control; restricted Programs load
         # this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
-        SandboxManager::checkProcessWideRegistration("set the attempt-failed hook of HTTP client connection "
-            "managers");
+        SandboxManager::checkProcessWideRegistrationOf("set the attempt-failed hook of HTTP client connection "
+            "managers", hook);
         dbg_attempt_failed_hook = hook;
     }
     #! @endcond
