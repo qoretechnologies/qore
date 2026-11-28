@@ -978,10 +978,13 @@ QoreValue QoreIRInterpreter::evalComparison(QoreIROpcode op, const QoreValue& le
         case QoreIROpcode::CmpFloat: {
             double l = left.getAsFloat();
             double r = right.getAsFloat();
+            // the side of the NaN is named as the AST interpreter names it, the left side first
+            // (QoreLogicalComparisonOperatorNode::doComparison())
             if (std::isnan(l) || std::isnan(r)) {
                 if (xsink) {
-                    xsink->raiseException("NAN-COMPARE-ERROR",
-                        "NaN in floating-point comparison for logical comparison operator");
+                    xsink->raiseException("NAN-COMPARE-ERROR", std::isnan(l)
+                        ? "NaN in floating-point value on left hand side of logical comparison operator"
+                        : "NaN in floating-point value on right hand side of logical comparison operator");
                 }
                 return QoreValue();
             }
