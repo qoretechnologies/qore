@@ -2253,9 +2253,9 @@ if (action.data_provider_info) {
         if (prov) {
             list<string> pl = prov.split(PathSep);
             foreach string mod in (pl) {
-                Program p(PO_NO_USER_API);
+                *Program p;
                 try {
-                    p.loadModule(mod);
+                    p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {
                     if (SandboxManager::isTerminalIoAllowed()) {
                         stderr.printf("ERROR: invalid QORE_DATA_PROVIDERS module %y %s: %s: %s\n", mod, get_ex_pos(ex),
@@ -2331,9 +2331,9 @@ if (action.data_provider_info) {
                     }
                     continue;
                 }
-                Program p(PO_NO_USER_API);
+                *Program p;
                 try {
-                    p.loadModule(mod);
+                    p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {
                     if (failure_callback) {
                         failure_callback(<DataProviderEnvironmentLoadFailureInfo>{
@@ -2773,6 +2773,52 @@ class DataProviderModuleLoader {
             }
         }
         return False;
+    }
+}
+
+#! Creates the Programs of the registration modules that the host configured with QORE_DATA_PROVIDERS (qore#7860)
+/** Not public: only the module's own code uses it.  A Program that module code creates while restricted code is on the
+    call stack takes the restrictions of that code: the Program is created, and the registration module loaded in it,
+    in a trusted build, as the host's Program.  The build does only that: the module is one that the host configured,
+    which it checks, and the registration maps are read and the provider modules loaded after the build returns, by the
+    caller's code.  Without the capability (the module was loaded first by code that may not use the
+    \c UNCONTROLLED_API domain), the Program is created by the caller's code, and has its restrictions.
+*/
+class DataProviderEnvironmentProgramLoader {
+    private:internal {
+        #! the trusted build capability, or nothing if it could not be created
+        static *code build = DataProviderEnvironmentProgramLoader::initBuild();
+    }
+
+    #! Returns a new Program with the registration module loaded
+    static Program load(string mod) {
+        return build ? call_function(build, mod) : DataProviderEnvironmentProgramLoader::loadIntern(mod);
+    }
+
+    #! Creates the capability; the method is called by name, so that the module can be loaded by any Program
+    private:internal static *code initBuild() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \DataProviderEnvironmentProgramLoader::buildIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: the Program is created by the caller's code
+        }
+    }
+
+    #! The callback of the capability: only a registration module that the host configured is loaded
+    private:internal static Program buildIntern(string mod) {
+        *string prov = getenv("QORE_DATA_PROVIDERS");
+        if (!prov || !inlist(mod, prov.split(PathSep))) {
+            throw "DATA-PROVIDER-ERROR", sprintf("%y is not a data provider registration module that the process "
+                "configured", mod);
+        }
+        return DataProviderEnvironmentProgramLoader::loadIntern(mod);
+    }
+
+    private:internal static Program loadIntern(string mod) {
+        Program p(PO_NO_USER_API);
+        p.loadModule(mod);
+        return p;
     }
 }
 
