@@ -196,14 +196,15 @@ printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, 
 
     #! returns the sections of \a out that start with a line matching \a start and end with a line matching \a end,
     #! by the function of the probe whose name is in the first line
-    private static hash<string, string> getSections(string out, string start, string end) {
+    private static hash<string, string> getSections(string out, string start, string end,
+            list<string> names = ProbeFunctions) {
         hash<string, string> rv = {};
         *string name;
         string text;
         foreach string line in (out.split("\n")) {
             if (!name) {
                 if (line.regex(start)) {
-                    foreach string f in (ProbeFunctions) {
+                    foreach string f in (names) {
                         if (line.regex("[^A-Za-z0-9_]" + f + "[^A-Za-z0-9]")) {
                             name = f;
                             text = line + "\n";
@@ -295,7 +296,7 @@ printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, 
         output is that of the AST interpreter
     */
     probeElision() {
-        string out = run((qcc, "-O3", "-o", dir.path + "/probe", writeProbe()), "QORE_IR_OPT_STATS=1 ");
+        string out = run((qcc, "-O3", "-o", dir.path + "/probe", writeProbe()), "QORE_IR_OPT_STATS=1 QORE_AOT_DUMP_IR=1 ");
         *list<*string> m = out =~ x/^IR-OPT-AOT-EFFECTS: try_elide[^ ]*: .* native-specializations=([0-9]+) exception-edges-elided=([0-9]+)$/m;
         assertTrue(m.size() == 2, out);
         assertEq(1, m[0].toInt(), "native-specializations");
@@ -303,7 +304,34 @@ printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, 
         # the invoke of try_mixed() loses its edge, and its comparison keeps the handler's
         m = out =~ x/^IR-OPT-AOT-EFFECTS: try_mixed[^ ]*: .* native-specializations=([0-9]+) exception-edges-elided=([0-9]+)$/m;
         assertTrue(m.size() == 2, out);
+        assertEq(1, m[0].toInt(), "try_mixed native-specializations");
         assertEq(1, m[1].toInt(), "try_mixed exception-edges-elided");
+        # the IR that is lowered, after the pass: the block of the comparison ends with the multiplication that the
+        # invoke was, now a native operation and a branch, while the comparison keeps its edge to the handler
+        hash<string, string> ir = getSections(out, "^=== IR for ", "^=================", ("try_mixed",));
+        assertTrue(exists ir.try_mixed, out);
+        list<list<string>> blocks = ();
+        foreach string line in (ir.try_mixed.split("\n")) {
+            if (line =~ /^[^ =].*:$/) {
+                blocks += list<string>();
+                continue;
+            }
+            if (blocks) {
+                blocks[blocks.size() - 1] += line;
+            }
+        }
+        *list<string> same_block;
+        foreach list<string> b in (blocks) {
+            if ((select b, $1 =~ /\bne\.any .*exception:/) && (select b, $1 =~ /\bmul\.int\b/)) {
+                same_block = b;
+                break;
+            }
+        }
+        assertTrue(exists same_block, ir.try_mixed);
+        if (same_block) {
+            assertEq((), select same_block, $1 =~ /\binvoke\./, "no invoke in the block");
+            assertRegex("^  br -> ", same_block.last(), "the block ends with the branch of the elision");
+        }
         hash<ExecModeHarness::ModeRunResult> r = runResult((dir.path + "/probe",));
         assertEq(0, r.rc, r.out);
         assertEq("3 3 3 eq ne 7 -1 -1\n", r.stdout);

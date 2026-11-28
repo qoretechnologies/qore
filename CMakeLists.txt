@@ -3042,6 +3042,11 @@ add_executable(qore-aot-ir-verify-test examples/test/ir/aot_ir_verify.cpp)
 target_include_directories(qore-aot-ir-verify-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-aot-ir-verify-test PRIVATE libqore)
+# the late exception-edge elision of an invoke keeps the handler's phis while the block still branches there (qore#7904)
+add_executable(qore-late-exception-edge-phi-test examples/test/ir/late_exception_edge_phi.cpp)
+target_include_directories(qore-late-exception-edge-phi-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-late-exception-edge-phi-test PRIVATE libqore)
 add_executable(qore-aot-builtin-type-path-test examples/test/ir/aot_builtin_type_path_cache.cpp)
 target_include_directories(qore-aot-builtin-type-path-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)

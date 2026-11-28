@@ -213,10 +213,10 @@ int sub cmp_elided_invoke(*int value, auto a, auto b) {
     for (int i = 0; i < 2; ++i) {
         try {
             c = 1;
+            # the comparison and the multiplication are in one block: a ternary between them would make a diamond
             bool ne = a != b;
-            c = ne ? 2 : 3;
             int r = (value * 3) + c;
-            c = r;
+            c = ne ? r : -r;
         } catch (hash<ExceptionInfo> ex) {
             return -c;
         }
