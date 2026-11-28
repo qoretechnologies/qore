@@ -41,7 +41,7 @@ string sub new_version() {
 }
 
 #! a schema that the host created before any tenant runs
-our HostSchema fixed_schema(new_version());
+our HostSchema fixed_schema;
 
 #! the host gives its caller its existing schema
 HostSchema sub host_fixed() {
@@ -115,6 +115,7 @@ string sub register(string kind, string version) {
     }
 
     constructor() : QUnit::Test("Hl7v2SchemaProcessWideRegistrationsTest", "1.0") {
+        fixed_schema = new HostSchema(new_version());
         addTestCase("a trusted governed caller registers a schema without sandbox code", \trustedTest());
         addTestCase("a schema that records the sandbox or holds the code of the governed Program is refused",
             \ownCodeTest());

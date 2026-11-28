@@ -34,16 +34,21 @@ class HostHolder {
 }
 
 #! a lookup that the host created before any tenant runs
-our code fixed_cb = sub (*auto a, *auto b) { throw "Q7838-HOST-LOOKUP"; };
+our code fixed_cb;
 
 #! the host gives its caller its existing lookup
 code sub host_fixed() {
     return fixed_cb;
 }
 
-#! the host creates a holder object for its caller
+#! the holder objects that the host created: a method call reference does not keep its object alive
+our list<HostHolder> holders;
+
+#! the host creates a holder object for its caller, which it keeps
 HostHolder sub host_holder() {
-    return new HostHolder();
+    HostHolder h();
+    push holders, h;
+    return h;
 }
 
 #! the host creates a call reference to the method of a holder object
@@ -105,6 +110,7 @@ string sub register(string site, string kind) {
     }
 
     constructor() : QUnit::Test("DbDataProviderProcessWideRegistrationsTest", "1.0") {
+        fixed_cb = sub (*auto a, *auto b) { throw "Q7838-HOST-LOOKUP"; };
         addTestCase("a trusted governed caller sets a lookup without sandbox code", \trustedTest());
         addTestCase("a lookup with the code of the governed Program is refused", \ownCodeTest());
         addTestCase("a restricted caller is refused", \restrictedTest());

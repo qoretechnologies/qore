@@ -34,16 +34,21 @@ class HostHolder {
 }
 
 #! a callback that the host created before any tenant runs
-our code fixed_cb = string sub (*auto a, *auto b) { return "host"; };
+our code fixed_cb;
 
 #! the host gives its caller its existing callback
 code sub host_fixed() {
     return fixed_cb;
 }
 
-#! the host creates a holder object for its caller
+#! the holder objects that the host created: a method call reference does not keep its object alive
+our list<HostHolder> holders;
+
+#! the host creates a holder object for its caller, which it keeps
 HostHolder sub host_holder() {
-    return new HostHolder();
+    HostHolder h();
+    push holders, h;
+    return h;
 }
 
 #! the host creates a call reference to the method of a holder object
@@ -119,6 +124,7 @@ string sub remove_registration(string site) {
     }
 
     constructor() : QUnit::Test("SqlUtilProcessWideRegistrationsTest", "1.0") {
+        fixed_cb = string sub (*auto a, *auto b) { return "host"; };
         addTestCase("a trusted governed caller registers a callback without sandbox code", \trustedTest());
         addTestCase("a callback with the code of the governed Program is refused", \ownCodeTest());
         addTestCase("a restricted caller is refused", \restrictedTest());

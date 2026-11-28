@@ -39,18 +39,13 @@ string sub new_scheme() {
 }
 
 #! the scheme information that the host took before any tenant runs
-our hash<ConnectionSchemeInfo> fixed_info = ConnectionSchemeCache::getSchemeEx("file");
+our hash<ConnectionSchemeInfo> fixed_info;
 
 #! the scheme that the host's pending initialization registers
 our string pending_scheme;
 
 #! the pending initialization that the host created before any tenant runs: it has a cancellation point
-our code fixed_init = sub () {
-    Mutex m();
-    m.lock();
-    m.unlock();
-    ConnectionSchemeCache::registerScheme(pending_scheme, fixed_info);
-};
+our code fixed_init;
 
 #! the host gives its caller its existing scheme information with the given metadata
 hash<ConnectionSchemeInfo> sub host_info(*hash<auto> metadata) {
@@ -129,6 +124,13 @@ string sub deregister(string scheme) {
     }
 
     constructor() : QUnit::Test("ConnectionSchemeProcessWideRegistrationsTest", "1.0") {
+        fixed_info = ConnectionSchemeCache::getSchemeEx("file");
+        fixed_init = sub () {
+            Mutex m();
+            m.lock();
+            m.unlock();
+            ConnectionSchemeCache::registerScheme(pending_scheme, fixed_info);
+        };
         addTestCase("a trusted governed caller registers a scheme without sandbox code", \trustedTest());
         addTestCase("the registration of a trusted governed caller runs detached", \detachedTest());
         addTestCase("a scheme with the code of the governed Program is refused", \ownCodeTest());
