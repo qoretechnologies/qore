@@ -248,21 +248,32 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
             push rv, (enc, encode(text, enc) + last.substr(0, 1), size);
         }
         # the generic UTF-16 encoding in the byte order of its byte order mark: the offset counts the mark
-        string text = jsonText(Chars."UTF-16", 6000);
-        binary prefix = encode(text.substr(0, 20), "UTF-16");
-        push rv, ("UTF-16LE", prefix + <00dc> + binary(convert_encoding(text.substr(20), "UTF-16LE")), prefix.size(),
-            "UTF-16");
+        *string reason = skipReason("UTF-16") ?? encoding_decodes_invalid("UTF-16LE", <00dc>);
+        if (reason) {
+            printf("UTF-16: invalid sequences skipped: %s\n", reason);
+        } else {
+            string text = jsonText(Chars."UTF-16", 6000);
+            binary prefix = encode(text.substr(0, 20), "UTF-16");
+            push rv, ("UTF-16LE", prefix + <00dc> + binary(convert_encoding(text.substr(20), "UTF-16LE")),
+                prefix.size(), "UTF-16");
+        }
         return rv;
     }
 
-    #! checks that the parse of the stream raises the given exception alone
+    #! checks that the parse of the stream raises the given exception alone, after the given events, if any
     private checkError(InputStream is, string enc, string err, string desc_regex, string label,
-            *string next_err) {
+            *string next_err, *list<hash<auto>> expected_events) {
         *hash<ExceptionInfo> ex;
+        list<hash<auto>> got = ();
         try {
-            streamEvents(is, enc);
+            JsonSaxParser p();
+            p.parseStream(is, sub (hash<auto> e) { push got, e; }, enc);
         } catch (hash<ExceptionInfo> e) {
             ex = e;
+        }
+        if (exists expected_events) {
+            # no event follows the error
+            assertEq(expected_events, got, label + ": the events");
         }
         assertEq(err, ex.err, label);
         assertRegex(desc_regex, ex.desc ?? "", label);
@@ -281,6 +292,26 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
         }
     }
 
+    #! returns the events of the document up to the given position that precede an error reading the text there
+    /** The events of the text up to the position followed by a character that cannot follow it (\c "#"): the parser
+        emits the event of a number or a literal (\c true, \c false, \c null) only after it reads the character after
+        it, so a number or a literal that ends at the position has no event, as with an error reading the next
+        character; the event of a string, a key or a bracket is emitted when its last character is read
+    */
+    private static list<hash<auto>> prefixEvents(string prefix) {
+        list<hash<auto>> rv = ();
+        # the parser reads the first three bytes of the text before its first event, for a UTF-8 byte order mark
+        if (binary(prefix).size() < 3) {
+            return rv;
+        }
+        try {
+            JsonSaxParser p();
+            p.parse(prefix + "#", sub (hash<auto> e) { push rv, e; });
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return rv;
+    }
+
     #! an error reading the text at every position of a document is raised alone, wherever the parser is
     errorAtEveryPosition() {
         # a low surrogate that does not follow a high surrogate, if the platform refuses it
@@ -293,18 +324,20 @@ public class JsonSaxStreamEncodingTest inherits QUnit::Test {
             # the invalid sequence, and a code unit cut off by the end, read one byte at a time, so that the parser
             # sees the error wherever it reads next
             binary p16 = binary(convert_encoding(prefix, "UTF-16LE"));
+            # the events of the text before the error, and no other
+            list<hash<auto>> pe = prefixEvents(prefix);
             if (!reason) {
                 checkError(new CountingInputStream(p16 + <00dc> + binary(convert_encoding(Doc.substr(i), "UTF-16LE")),
                     1), "UTF-16LE", "INVALID-ENCODING", invalidRegex("UTF-16LE", p16.size()),
-                    sprintf("invalid at %d", i));
+                    sprintf("invalid at %d", i), NOTHING, pe);
             }
             checkError(new CountingInputStream(p16 + <41>, 1), "UTF-16LE", "INVALID-ENCODING",
-                invalidRegex("UTF-16LE", p16.size()), sprintf("cut off at %d", i));
+                invalidRegex("UTF-16LE", p16.size()), sprintf("cut off at %d", i), NOTHING, pe);
             # an exception of the stream is the second exception of the parse error, and the only one after it
             foreach string enc in ("UTF-8", "UTF-16LE") {
                 checkError(new FailingInputStream(encode(prefix, enc)), enc, "JSON-SAX-PARSE-ERROR",
                     "^stream read error: TEST-STREAM-ERROR$", sprintf("%s stream error at %d", enc, i),
-                    "TEST-STREAM-ERROR");
+                    "TEST-STREAM-ERROR", pe);
             }
         }
     }
