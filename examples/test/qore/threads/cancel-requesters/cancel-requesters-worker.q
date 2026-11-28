@@ -233,14 +233,36 @@ const Cases = {
         {"at": "host"},
         {"at": "A"},
     ),
-    # a clear in sandboxed code discards every request, also another requester's; a new request is delivered again
+    # a clear in sandboxed code discards only its own Program's request: the unscoped request stays pending and is
+    # delivered in code it applies to; a clear in unrestricted code discards every request; a new request is
+    # delivered again
     "clear in A": (
         {"at": "A", "req": (("host", "h"), ("B", "b"), ("A", "a")), "clear": True},
         {"at": "B"},
-        {"at": "host"},
+        {"at": "host", "clear": True},
+        {"at": "B"},
         {"at": "B", "req": (("B", "b2"),)},
         {"at": "A", "req": (("host", "h2"),)},
     ),
+    # a clear in sandboxed code leaves another Program's request pending (code of A called from code of B: both
+    # apply)
+    "clear in A keeps B": ({"at": "BA", "req": (("A", "a"), ("B", "b")), "clear": True},),
+    "clear in A keeps B, B first": ({"at": "BA", "req": (("B", "b"), ("A", "a")), "clear": True},),
+    # a clear in unrestricted code discards the requests of every requester
+    "host clear": (
+        {"at": "host", "req": (("host", "h"), ("A", "a"), ("B", "b")), "clear": True},
+        {"at": "A"},
+        {"at": "B"},
+    ),
+    "host clear of scoped requests": (
+        {"at": "BA", "req": (("A", "a"), ("B", "b"))},
+        {"at": "host", "clear": True},
+        {"at": "BA"},
+    ),
+    # every scoped request that does not apply to the current code is dropped, whatever the order of the requests:
+    # the thread then runs code of A without passing a cancellation point outside A and B
+    "A,B@B then A": ({"at": "B", "req": (("A", "a"), ("B", "b"))}, {"at": "A"}),
+    "B,A@B then A": ({"at": "B", "req": (("B", "b"), ("A", "a"))}, {"at": "A"}),
 };
 
 ExecMode mode = ExecModes{ARGV[0] ?? "tiered"};

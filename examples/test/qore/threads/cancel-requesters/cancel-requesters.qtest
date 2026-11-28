@@ -18,8 +18,10 @@
 /** A thread can have an unscoped request (from unrestricted code) and requests scoped to the sandboxed Programs that
     made them.  Every pending request is delivered at the next cancellation point of code it applies to, whatever the
     order and the origin of the requests: a request of one requester never changes or removes another's.
-    thread_cancelled() reports whether a request applies to the current code, and clear_thread_cancel() discards
-    every request.
+    thread_cancelled() reports whether a request applies to the current code.  clear_thread_cancel() discards every
+    request when unrestricted code calls it, and only its own Program's request when sandboxed code calls it.  A
+    scoped request that does not apply to the code running at a cancellation point is dropped, whatever the order of
+    the requests.
 
     The worker makes the requests of each case while its target thread waits with cancellation deferred, and reports
     what the thread saw at its next cancellation points in each Program context; it runs in every execution mode.
@@ -47,7 +49,13 @@ class CancelRequestersTest inherits QUnit::Test {
             "A@A no reason": "A:T:-",
             "switch host,A": "B:T:h,host:T:h,A:T:h,host:F:none,A:F:none,B:F:none",
             "switch A,B": "B:T:b,B:T:b,host:F:none,A:F:none",
-            "clear in A": "A:F:none,B:F:none,host:F:none,B:T:b2,A:T:h2",
+            "clear in A": "A:T:h,B:T:h,host:F:none,B:F:none,B:T:b2,A:T:h2",
+            "clear in A keeps B": "BA:T:b",
+            "clear in A keeps B, B first": "BA:T:b",
+            "host clear": "host:F:none,A:F:none,B:F:none",
+            "host clear of scoped requests": "BA:T:a,host:F:none,BA:F:none",
+            "A,B@B then A": "B:T:b,A:F:none",
+            "B,A@B then A": "B:T:b,A:F:none",
         };
     }
 
