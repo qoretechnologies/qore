@@ -1782,11 +1782,13 @@ authenticate();
     - a call reference to a builtin is the code of the %Program that created it, which gives its identity to the code
       that it hands the reference to; a reference to a builtin that calls code by name, such as
       @ref Qore::call_function() "call_function()", gives it for every builtin of every module
-    - a call reference that sandboxed code gets from another %Program, such as with
-      @ref Qore::Program::getCallReference() "Program::getCallReference()", is not that %Program's code: the
-      reference keeps the sandbox of the code that got it (see @ref sandbox_provenance), and a builtin that it calls
-      gives \c nullptr if that sandbox does not govern the %Program that the reference enters
-    - a builtin that a \c background expression calls is the code of the %Program that the expression runs in
+    - a call reference or closure that sandboxed code gets from another %Program, such as with
+      @ref Qore::Program::getCallReference() "Program::getCallReference()" or a closure that an expression of
+      @ref Qore::Program::getExpression() "Program::getExpression()" creates, is not that %Program's code: it keeps
+      the sandbox of the code that got it (see @ref sandbox_provenance), and a builtin that it calls gives \c nullptr
+      if that sandbox does not govern the %Program that the call enters
+    - a builtin that a \c background expression calls is the code of the %Program that the expression runs in,
+      unless the sandbox of the code that started the expression does not govern that %Program
     - library code is not resolved to the code that it serves: a builtin that a module's code calls reports the
       module's %Program
     - it is \c nullptr where the calling code cannot be identified (no %Qore thread, the innermost frame of the call

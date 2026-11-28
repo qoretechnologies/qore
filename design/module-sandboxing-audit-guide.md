@@ -428,14 +428,21 @@ calls it.
   call with no frame of Qore code below it (the first call of a thread, the call that a `background` expression makes
   itself, also through `call_function()` with a name) reports its frame's Program; for a `background` expression,
   only if it is the Program that the expression runs in (the `CT_NEWTHREAD` frame `ThreadData::bg_expr_frame`).
-- A call reference records the Program that its call enters, which is not the creating code's for a reference
-  obtained from another Program (`Program::getCallReference()`): a builtin frame entered through a call reference
-  whose sandbox provenance does not govern the frame's Program gives `nullptr`.  `QoreCallReferenceCallHelper`
-  records each reference call with the frame of the code that calls the reference (`ThreadData::call_ref_calls`,
-  only while a reference with provenance can exist), and the call-site API checks the reference's provenance
-  (`qore_provenance_exceeds_program()`: every manager that it records must govern the Program, restrictions need a
-  restricted Program) for each builtin frame of the walk.  A reference that a Program's own code creates while
-  sandboxed code called it records that sandbox, so it fails closed too.
+- A call reference or closure records the Program that its call enters, which is not the creating code's for a
+  reference obtained from another Program (`Program::getCallReference()`) or a closure that an expression of another
+  Program creates (`Program::getExpression()`): a frame entered through a call reference or closure whose sandbox
+  provenance does not govern the frame's Program gives `nullptr`.  `QoreSandboxProvenanceHelper`'s constructor for a
+  call reference, which every call of a reference or closure applies, records the call with the frame of the code
+  that makes it when the reference or closure has provenance (`ThreadData::call_site_records`, by
+  `QoreCallerSandboxHelper::applyCallProvenance()`, out of line and cold, so that a call without provenance costs
+  nothing more; also when the same provenance is already in effect), and its destructor pops the record.  The
+  call-site API checks the recorded provenance (`qore_provenance_exceeds_program()`: every manager that it records
+  must govern the Program, restrictions need a restricted Program, a library module's Program is the module's code)
+  for each builtin frame of the walk and for the frame of the calling code.  A `background` expression's builtin
+  fails closed if the sandbox that its thread inherited (`ThreadData::thread_start_sandbox_context`) does not govern
+  the expression's Program.  A reference or closure that a Program's own code creates while sandboxed code called it
+  records that sandbox, so it fails closed too.  If a call cannot be recorded for lack of memory, the API fails closed
+  in that thread from then on.
 - `nullptr` (no Qore thread, the innermost frame is not a builtin's, the builtin was not called by Qore code as
   above, or the frame records no Program) is unknown code: refuse what a sandboxed caller would be refused.
 - The answer is meaningful only in the C++ body of the builtin variant that the library called: other module C++ code

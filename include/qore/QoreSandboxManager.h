@@ -1357,16 +1357,18 @@ DLLEXPORT QoreProgram* qore_get_caller_program();
       their calls in the same Program (call_function() with a name, for example): a builtin that makes its calls in
       another Program (Program::callFunction() of a builtin) is not the code that the call is made for, and the
       Program that it makes the call in is not the calling code's
-    - when the builtin, or a builtin between it and the calling code, was called through a call reference whose
-      sandbox provenance (the sandbox of the code that created the reference, see QoreSandboxProvenanceHelper) does not
-      govern the Program that the frame records: a call reference records the Program that its call enters, which is
-      not the creating code's when it was obtained from another Program (Program::getCallReference()), and such a
-      Program is not the code that made the call
+    - when the builtin, a builtin between it and the calling code, or the calling code itself was called through a
+      call reference or closure whose sandbox provenance (the sandbox of the code that created it, see
+      QoreSandboxProvenanceHelper) does not govern the Program that the frame records: a call reference or closure
+      records the Program that its call enters, which is not the creating code's when it was obtained from another
+      Program (Program::getCallReference(), a closure that an expression of another Program creates), and such a
+      Program is not the code that made the call; a library module's Program is not judged by the code that it serves
     - when the frame records no Program
 
     A builtin call with no frame of Qore code below it (the first call of a thread, such as the builtin call of a
     \c background expression, also through call_function() with a name) reports the Program of its frame: for a
-    \c background expression, the Program that the expression runs in, which is the Program of the code that holds it.
+    \c background expression, the Program that the expression runs in, which is the Program of the code that holds it,
+    unless the sandbox that the thread inherited from the code that started it does not govern that Program.
 
     @return the Program of the code that made the innermost builtin call, which is not referenced and is valid during
     the call only, or nullptr if that code cannot be identified; a caller that keeps it longer takes a reference of its
