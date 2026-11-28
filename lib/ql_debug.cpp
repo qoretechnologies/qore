@@ -26215,6 +26215,14 @@ static QoreValue f_dbg_tz_set_zoneinfo_root(const QoreListNode* params, RuntimeC
 }
 
 //! Debug-only: returns the number of records that a session of a socket keeps for its streams, by kind
+//! Debug-only: returns the ID of the Program whose application the calling code's work belongs to (qore#7962)
+/** As the async I/O controller and the other owners of per-application work see it (qore_aio_caller_app_id()); 0 if
+    the work belongs to no application.  Tests use it to show which application a governed call's work belongs to.
+*/
+static QoreValue f_dbg_caller_app_id(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(qore_aio_caller_app_id());
+}
+
 /** The QUIC session with the given ID, or the HTTP/2 session of the socket if no ID is given.  Tests use it to show
     that a long-lived session does not keep records for the streams it has finished.  DEBUG builds only.
 */
@@ -40867,6 +40875,7 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "names");
     qns.addBuiltinVariant("dbg_clear_http1_header_read_op_failure", f_dbg_clear_http1_header_read_op_failure,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_caller_app_id", f_dbg_caller_app_id, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_stream_records", f_dbg_socket_stream_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",

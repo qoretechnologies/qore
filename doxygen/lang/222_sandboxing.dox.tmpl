@@ -1141,6 +1141,17 @@ authenticate();
     Code that a @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()" call runs acts for the
     application of the governed %Program, as before.
 
+    Host code that a sandbox may already govern (host code that a sandboxed caller calls) applies the sandbox of a
+    %Program to an operation with
+    @ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()" (qore#7962): the call
+    is governed by the composition of the sandbox that governs the calling code and the sandbox of the %Program, so
+    every policy and limit of both applies, and the code of the call acts for the calling code's application where a
+    sandbox governs the calling code (else for the governed %Program's).  It is never weaker than either sandbox, so it
+    needs no trust: it replaces deciding from @ref Qore::SandboxManager::isSandboxed() "SandboxManager::isSandboxed()"
+    whether a call must be governed, which a policy barrier or a system-policy capability can make true while no
+    policy applies.  In a system-policy capability, a sandbox that a governed call applies governs the policy of the
+    call, while the policy of the code that called the capability stays masked.
+
     @since %Qore 3.0
 
     @subsection sandbox_shared_objects Shared Objects

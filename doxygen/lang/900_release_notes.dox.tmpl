@@ -2085,6 +2085,12 @@
     whoever configures a datasource decides what its options may do; see @ref sandbox_datasource_options
     (<a href="https://github.com/qoretechnologies/qore/issues/5741">issue 5741</a>).
 
+    @par Calling Host Code Under a Composed Sandbox
+    The new @ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()" calls host code
+    under both the sandbox that governs the calling code and the sandbox of a governed %Program, never weaker than
+    either, also for host code that a sandboxed caller calls
+    (<a href="https://github.com/qoretechnologies/qore/issues/7962">issue 7962</a>).
+
     @par C++ API: DBI Drivers Judge a Connection by the Code That Chose It
     A driver reads the code that created a datasource and set its connection values with the new
     \c Datasource::getConnectChoosers() and judges a connection by it, not by the code that opens it (a behaviour
