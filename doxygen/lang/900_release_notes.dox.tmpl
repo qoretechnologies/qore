@@ -3196,6 +3196,9 @@
       the list overloads of bulk creates and upserts align records with different fields instead of refusing them
       (see @ref dataprovider_bulk_empty_records)
       (<a href="https://github.com/qoretechnologies/qore/issues/7980">issue 7980</a>)
+    - the bulk inserter and upserter of @ref dataproviderintro "DataProvider" write the values of a bulk block that
+      are not lists as a value of each of its records instead of dropping them
+      (<a href="https://github.com/qoretechnologies/qore/issues/7982">issue 7982</a>)
     - bulk reads of @ref mewsrestdataproviderintro "MewsRestDataProvider" tables give a value for each record in
       every column when records lack fields, and end after a full last page instead of requesting it again
       (<a href="https://github.com/qoretechnologies/qore/issues/7934">issue 7934</a>)

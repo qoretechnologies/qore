@@ -52,10 +52,14 @@ public class AbstractDataProviderBulkOperation {
         */
         int buf_rows = 0;
 
-        #! "constant" record values; must be equal in all calls to queueData
+        #! not used
+        /** A value of a hash-of-lists block that is not a list is a value of each of its records, which is buffered
+            in its column as other values are (qore#7982); before DataProvider 3.13 such values were kept here and not
+            written
+        */
         hash<auto> cval;
 
-        #! "constant" record value keys
+        #! not used; see \c cval
         list<string> cval_keys;
 
         #! record count
@@ -102,14 +106,6 @@ public class AbstractDataProviderBulkOperation {
         # prepare buffer hash if necessary
         if (!buf) {
             setupInitialRecord(recs);
-        }
-
-        # remove constant args
-        if (cval_keys) {
-            recs -= cval_keys;
-        }
-        if (!recs) {
-            return;
         }
 
         # a hash with no list or buffer value is one record, and each of its values is one cell of its column, also
@@ -401,24 +397,10 @@ map op2.queueData($1), data2.iterator();
     }
 
     #! sets up the block buffer given the initial template hash of lists for inserting
+    /** A value of \a recs that is not a list is a value of each of its records: it has a column of its own, as the
+        other fields (qore#7982)
+    */
     private setupInitialRecord(hash<auto> recs) {
-        # ensure we have at least one list of columns values
-        bool has_list;
-        foreach auto val in (recs.iterator()) {
-            if (val.typeCode() == NT_LIST) {
-                has_list = True;
-                break;
-            }
-        }
-
-        # do not include constant values in the template record
-        if (has_list) {
-            cval = map {$1.key: remove recs{$1.key}}, recs.pairIterator(), $1.value.typeCode() != NT_LIST;
-            if (cval) {
-                cval_keys = keys cval;
-            }
-        }
-
         buf = map {$1: ()}, keys recs;
     }
 }

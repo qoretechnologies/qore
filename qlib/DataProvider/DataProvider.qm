@@ -1906,6 +1906,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()" align records with
       different fields instead of refusing them; see @ref dataprovider_bulk_empty_records
       (<a href="https://github.com/qoretechnologies/qore/issues/7980">issue 7980</a>)
+    - fixed @ref DataProvider::DefaultBulkInserter "DefaultBulkInserter", @ref DataProvider::DefaultBulkUpserter
+      "DefaultBulkUpserter" and the other bulk operations to write a value of a bulk block that is not a list as a
+      value of each of its records instead of dropping it
+      (<a href="https://github.com/qoretechnologies/qore/issues/7982">issue 7982</a>)
     - fixed @ref DataProvider::HashDataType::getDefaultValue() "HashDataType::getDefaultValue()" to remove the default
       value of the type only when the type refuses it, not when its check fails in the context of the caller
       (<a href="https://github.com/qoretechnologies/qore/issues/7734">issue 7734</a>)
