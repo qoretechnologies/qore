@@ -111,7 +111,8 @@ public namespace EdifactUtil {
                 if (ch == "\\") {
                     out += "\\\\";
                 } else if (ch == "\"") {
-                    out += "\\\"";
+                    # Util::parse_to_qore_value() ends a quoted string at the next double quote, whatever precedes it
+                    out += "\\x22";
                 } else if (code == 0x0a) {
                     out += "\\n";
                 } else if (code == 0x0d) {
@@ -125,6 +126,72 @@ public namespace EdifactUtil {
                 }
             }
             return "\"" + out + "\"";
+        }
+
+        #! Decodes the escape sequences that serializeCacheString() writes
+        /** Util::parse_to_qore_value() reads a quoted string up to the next quote character and decodes no escape
+            sequences.  A backslash that does not start one of them is kept as it is; a cache written before the
+            double quote was written as <tt>\\x22</tt> has no double quote in its strings, as
+            Util::parse_to_qore_value() could not read them
+        */
+        private string decodeCacheString(string val) {
+            if (val.find("\\") == -1) {
+                return val;
+            }
+            list<string> chars = val.splitChars();
+            int size = chars.size();
+            string out = "";
+            for (int i = 0; i < size; ++i) {
+                string ch = chars[i];
+                if (ch != "\\" || (i + 1) == size) {
+                    out += ch;
+                    continue;
+                }
+                switch (chars[i + 1]) {
+                    case "\\": out += "\\"; ++i; break;
+                    case "\"": out += "\""; ++i; break;
+                    case "n": out += "\n"; ++i; break;
+                    case "r": out += "\r"; ++i; break;
+                    case "t": out += "\t"; ++i; break;
+                    case "x": {
+                        # only the ASCII characters that serializeCacheString() writes this way
+                        if ((i + 3) < size && (chars[i + 2] + chars[i + 3]) =~ /^[0-7][0-9a-fA-F]$/) {
+                            out += chr(parse_hex_string(chars[i + 2] + chars[i + 3])[0]);
+                            i += 3;
+                        } else {
+                            out += ch;
+                        }
+                        break;
+                    }
+                    default:
+                        out += ch;
+                        break;
+                }
+            }
+            return out;
+        }
+
+        #! Decodes the escape sequences in the strings and hash keys of a value that Util::parse_to_qore_value() read
+        private auto decodeCacheValue(auto val) {
+            switch (val.typeCode()) {
+                case NT_STRING:
+                    return decodeCacheString(val);
+                case NT_LIST: {
+                    list<auto> out = ();
+                    foreach auto item in (val) {
+                        push out, decodeCacheValue(item);
+                    }
+                    return auto_cast(out);
+                }
+                case NT_HASH: {
+                    hash<auto> out = {};
+                    foreach hash<auto> i in (val.pairIterator()) {
+                        out{decodeCacheString(i.key)} = decodeCacheValue(i.value);
+                    }
+                    return auto_cast(out);
+                }
+            }
+            return val;
         }
 
         private string serializeCacheValue(auto val) {
@@ -190,7 +257,7 @@ public namespace EdifactUtil {
             }
             try {
                 string contents = FileLocationHandler::getTextFileFromLocation(schema_path);
-                hash data = cast<hash>(Util::parse_to_qore_value(contents));
+                hash data = cast<hash>(decodeCacheValue(Util::parse_to_qore_value(contents)));
                 return new EdifactSchema(data);
             } catch (hash ex) {
                 if (ex.err == "LOCATION-ERROR" || ex.err == "FILE-ERROR"
