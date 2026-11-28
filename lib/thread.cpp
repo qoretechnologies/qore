@@ -2002,21 +2002,21 @@ public:
     QoreThreadLocalStorage::get() costs an exported function call and a lookup for each read (qore#7936).  It is set
     when the thread's data is created and cleared when it is deleted, as the storage key was.
 */
+static constinit thread_local ThreadData* thread_data_tls = nullptr;
+
+namespace {
+//! get() and set() of the thread's data; local to this file, so the pointer is not exported from the library
 class ThreadDataTls {
 public:
-    DLLLOCAL ThreadData* get() const {
-        return td;
+    ThreadData* get() const {
+        return thread_data_tls;
     }
 
-    DLLLOCAL void set(ThreadData* p) {
-        td = p;
+    void set(ThreadData* p) {
+        thread_data_tls = p;
     }
-
-private:
-    static constinit thread_local ThreadData* td;
 };
-
-constinit thread_local ThreadData* ThreadDataTls::td = nullptr;
+}
 
 static ThreadDataTls thread_data;
 
