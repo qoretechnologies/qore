@@ -6357,8 +6357,14 @@ public:
             const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
 
     //! Releases the source Program of the class, which has been taken from spgm
+    /** Releases the strong reference (deref_source_program) or the dependency reference (dep_source_program) that the
+        class holds on its source Program, exactly once: the caller has taken the Program from spgm, so no other path
+        can release it again (qore#7890)
+    */
     DLLLOCAL void releaseSourceProgram(QoreProgram* p, ExceptionSink* xsink) {
         assert(p);
+        // the two kinds of reference are mutually exclusive
+        assert(!deref_source_program || !dep_source_program);
         if (deref_source_program) {
             p->deref(xsink);
         } else if (dep_source_program) {

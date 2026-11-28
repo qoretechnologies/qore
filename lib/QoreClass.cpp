@@ -6932,14 +6932,22 @@ void QoreClass::setSystem() {
     // before touching a file on the caller's behalf -- reads the wrong Program's parse options and
     // its check silently passes.
     // Note that QoreBuiltinClass(QoreProgram*, ...) assigns the source Program after calling this
-    // method, so a Program supplied explicitly by a module is preserved.
+    // method, so a Program supplied explicitly by a module is kept while the class is held only by its
+    // objects; QoreNamespace::addSystemClass() calls this method again and clears it.
     QoreProgram* spgm = priv->spgm.exchange(nullptr);
     if (spgm) {
-        if (priv->deref_source_program) {
-            priv->deref_source_program = false;
-            spgm->deref(nullptr);
-        }
+        // the reference that the class holds on its source Program is released with it, whichever it is: a strong
+        // reference (deref_source_program), or the dependency reference of a class that a module created for the
+        // Program with QoreBuiltinClass(QoreProgram*, ...) (dep_source_program, qore#7797), which kept the Program
+        // from ever being destroyed when it was not released here (qore#7890)
+        // the Program is not freed here: the caller is the code that created the class for it, or that adds it to a
+        // namespace, before the class is published, so the Program is still alive, and code that reads spgm without
+        // dataLock() (see getReferencedSourceProgram()) cannot reach the class yet
+        priv->releaseSourceProgram(spgm, nullptr);
+        priv->deref_source_program = false;
     }
+    // a class without a source Program holds no reference to one
+    assert(!priv->dep_source_program);
 }
 
 void QoreClass::setMemberWriteGate(q_member_write_gate_t gate) {
