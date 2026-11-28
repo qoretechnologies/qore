@@ -2796,6 +2796,17 @@ DLLLOCAL int qore_caller_restricted_state(qore_program_id_t* pgm_id = nullptr);
 */
 DLLLOCAL bool qore_caller_is_restricted(qore_program_id_t* pgm_id = nullptr);
 
+//! Returns true if the code that calls an external-process or process-control builtin is restricted (qore#7871)
+/** True if a governing sandbox that refuses uncontrolled APIs governs the code, resolved as for a filesystem or
+    network policy check (a policy barrier, a system-policy capability or a capability frame of trusted code is
+    honoured); without such a grant, also if the code is restricted as qore_caller_is_restricted() classifies it (a
+    Program restricted without a manager, a restricted context or provenance frame, a hidden restricted caller, the
+    class of restricted code; fails closed); under a grant, also if restricted code that the grant does not hide runs:
+    the code that calls the builtin, what was entered inside the grant (qore_thread_sandboxed_entered_since() from the
+    grant), and the contexts and provenance frames that the policy walk visits under the grant
+*/
+DLLLOCAL bool qore_caller_restricts_process_control();
+
 //! Returns true if the code that calls the current builtin is the code of a restricted Program (qore#7737)
 /** As qore_calling_code_is_sandboxed(), where a Program counts only if qore_program_is_restricted() reports it
     restricted: a Program that a trusted (governed) sandbox governs is not; the code of a class that restricted code
