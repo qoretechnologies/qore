@@ -17290,6 +17290,30 @@ static bool qore_ir_analysis_conversion_accepts_type(bool int_conversion, const 
 }
 
 
+//! Returns true if a specialized opcode cannot raise an exception: an opcode that the registry says cannot raise, or a
+//! comparison of native ints or floats other than the spaceship comparison of floats, which raises for a NaN
+//! (QoreIRInterpreter::evalComparison(); their native code has no exception check)
+static bool qore_ir_specialized_opcode_cannot_raise(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::EqInt:
+        case QoreIROpcode::NeInt:
+        case QoreIROpcode::LtInt:
+        case QoreIROpcode::LeInt:
+        case QoreIROpcode::GtInt:
+        case QoreIROpcode::GeInt:
+        case QoreIROpcode::CmpInt:
+        case QoreIROpcode::EqFloat:
+        case QoreIROpcode::NeFloat:
+        case QoreIROpcode::LtFloat:
+        case QoreIROpcode::LeFloat:
+        case QoreIROpcode::GtFloat:
+        case QoreIROpcode::GeFloat:
+            return true;
+        default:
+            return !getOpcodeMayThrowException(static_cast<int>(op));
+    }
+}
+
 size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
         size_t* exception_edges_elided) {
     size_t specialized = 0;
@@ -17575,6 +17599,49 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
         }
     };
 
+    // removes the incoming values of a block from the phis of a block that it no longer branches to, as the exception
+    // edge that an elision removed was its only edge there
+    auto repair_removed_edge_phis = [&](const QoreIRBasicBlock* from, QoreIRBasicBlock* removed_target) {
+        for (const auto& target_inst : removed_target->instructions) {
+            (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi repair");
+            if (target_inst->opcode != QoreIROpcode::Phi) {
+                continue;
+            }
+            auto& phi = static_cast<QoreIRPhiInstruction&>(*target_inst);
+            phi.incoming.erase(std::remove_if(phi.incoming.begin(), phi.incoming.end(),
+                [&](const QoreIRPhiIncoming& incoming) {
+                    (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi removal");
+                    return incoming.block == from;
+                }), phi.incoming.end());
+            phi.operands.clear();
+            phi.operands.reserve(phi.incoming.size());
+            for (const QoreIRPhiIncoming& incoming : phi.incoming) {
+                (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi operand repair");
+                phi.operands.push_back(incoming.value);
+            }
+        }
+    };
+    // true if a block still has an edge to a block: an exception target of one of its instructions, or a successor of
+    // its terminator
+    auto block_reaches = [&](const QoreIRBasicBlock* from, const QoreIRBasicBlock* target) {
+        bool found = false;
+        for (const auto& i : from->instructions) {
+            (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge edge check");
+            const auto* throw_inst = i ? qore_ir_inst_cast<const QoreIRThrowInstruction*>(i.get()) : nullptr;
+            if (i && (i->exception_target == target || (throw_inst && throw_inst->exception_target == target))) {
+                found = true;
+                break;
+            }
+        }
+        if (!found && !from->instructions.empty() && from->instructions.back()) {
+            qore_ir_visit_successors(*from->instructions.back(), [&](QoreIRBasicBlock* succ) {
+                if (succ == target) {
+                    found = true;
+                }
+            });
+        }
+        return found;
+    };
     for (const auto& block : func.blocks) {
         std::unordered_map<const LocalVar*, QoreIRValueFacts> local_facts;
         for (size_t inst_index = 0;
@@ -17648,45 +17715,26 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
                     }
                     if (removed_target
                             && removed_target != normal_target) {
-                        for (const auto& target_inst :
-                                removed_target->instructions) {
-                            (void)qore_ir_analysis_cancelled(check_count,
-                                "IR late exception-edge phi repair");
-                            if (target_inst->opcode
-                                    != QoreIROpcode::Phi) {
-                                continue;
-                            }
-                            auto& phi =
-                                static_cast<QoreIRPhiInstruction&>(
-                                    *target_inst);
-                            phi.incoming.erase(std::remove_if(
-                                phi.incoming.begin(),
-                                phi.incoming.end(),
-                                [&](const QoreIRPhiIncoming& incoming) {
-                                    (void)qore_ir_analysis_cancelled(
-                                        check_count,
-                                        "IR late exception-edge"
-                                        " phi removal");
-                                    return incoming.block == block.get();
-                                }), phi.incoming.end());
-                            phi.operands.clear();
-                            phi.operands.reserve(
-                                phi.incoming.size());
-                            for (const QoreIRPhiIncoming& incoming :
-                                    phi.incoming) {
-                                (void)qore_ir_analysis_cancelled(
-                                    check_count,
-                                    "IR late exception-edge"
-                                    " phi operand repair");
-                                phi.operands.push_back(
-                                    incoming.value);
-                            }
-                        }
+                        repair_removed_edge_phis(block.get(), removed_target);
                     }
                     continue;
                 }
             }
+            QoreIROpcode before_opcode = inst->opcode;
             specialize_instruction(inst);
+            // an operation that a try block gave the handler as its exception target (a comparison, qore#7904) and
+            // that the specialization made one that cannot raise loses the edge, as an invoke does above
+            if (inst->exception_target && inst->opcode != before_opcode && late_exception_edge_elision
+                    && qore_ir_specialized_opcode_cannot_raise(inst->opcode)) {
+                QoreIRBasicBlock* removed_target = inst->exception_target;
+                inst->exception_target = nullptr;
+                if (exception_edges_elided) {
+                    ++*exception_edges_elided;
+                }
+                if (!block_reaches(block.get(), removed_target)) {
+                    repair_removed_edge_phis(block.get(), removed_target);
+                }
+            }
 
             if (inst->opcode == QoreIROpcode::StoreLocal) {
                 const auto* store =

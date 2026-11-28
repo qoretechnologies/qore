@@ -85,7 +85,21 @@ int sub try_key(int n, hash<T> h) {
     return c;
 }
 
-printf(\"%d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, <T>{}));
+# the comparison of a local assigned an int in the same block is specialized to a comparison of ints, which cannot
+# raise, and loses its exception edge
+string sub try_elide(int i) {
+    try {
+        auto x = i + 1;
+        if (x != 4) {
+            return \"ne\";
+        }
+        return \"eq\";
+    } catch (hash<ExceptionInfo> ex) {
+        return \"C\";
+    }
+}
+
+printf(\"%d %d %d %s %s\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, <T>{}), try_elide(3), try_elide(1));
 ";
         #! the functions of the probe
         const ProbeFunctions = ("try_ne", "try_cmp", "try_key");
@@ -113,6 +127,7 @@ printf(\"%d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, <T>{}));
         addTestCase("AOT executables match the interpreter", \aot());
         addTestCase("no invoke of the operations in the probe's IR", \probeIr());
         addTestCase("no generic helper in the probe's native code", \probeNative());
+        addTestCase("a specialized comparison loses its exception edge", \probeElision());
         set_return_value(main());
     }
 
@@ -254,7 +269,25 @@ printf(\"%d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, <T>{}));
         }
         assertRegex("\\bne\\.any .*exception:try\\.catch", ir.try_ne);
         assertRegex("\\blt\\.any .*exception:try\\.catch", ir.try_cmp);
+        assertRegex("\\beq\\.hard .*exception:try\\.catch", ir.try_cmp);
+        assertRegex("\\bcmp\\.any .*exception:try\\.catch", ir.try_cmp);
         assertRegex("\\bhash\\.key\\.access\\.hash[a-z.]* \\.e .*exception:try\\.catch", ir.try_key);
+    }
+
+    #! the comparison of try_elide() is specialized to one of ints, which cannot raise, and loses its exception edge
+    /** As the late exception-edge elision of an invoke (qore_ir_specialize_proven_native_operations()); the probe's
+        output is that of the AST interpreter
+    */
+    probeElision() {
+        string out = run((qcc, "-O3", "-o", dir.path + "/probe", writeProbe()), "QORE_IR_OPT_STATS=1 ");
+        *list<*string> m = out =~ x/^IR-OPT-AOT-EFFECTS: try_elide[^ ]*: .* native-specializations=([0-9]+) exception-edges-elided=([0-9]+)$/m;
+        assertTrue(m.size() == 2, out);
+        assertEq(1, m[0].toInt(), "native-specializations");
+        assertEq(1, m[1].toInt(), "exception-edges-elided");
+        hash<ExecModeHarness::ModeRunResult> r = runResult((dir.path + "/probe",));
+        assertEq(0, r.rc, r.out);
+        assertEq("3 3 3 eq ne\n", r.stdout);
+        assertEq(r.stdout, runFixture((qore, "--exec-mode=ast", writeProbe())));
     }
 
     #! the native code of the probe's functions calls neither generic helper, and reads the member by its slot
