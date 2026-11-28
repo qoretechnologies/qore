@@ -125,10 +125,14 @@ class AOTCallRefRegistrationAbiTest inherits QUnit::Test {
         }
         tmp = new TmpDir("qore-aot-callref-abi-");
         hash<string, string> conf = linkConfig();
-        string cxx = ENV.CXX ?? (conf.cxx ? AOTCallRefRegistrationAbiTest::shellQuote(conf.cxx) : "c++");
-        # only a compiler that the shell cannot run skips (CXX can name a launcher first, the configured compiler is
-        # a path): any other failure of the build is a failure of the test
-        string tool = ENV.CXX ? TestBuildTools::command_words(ENV.CXX, "c++")[0] : (conf.cxx ?? "c++");
+        # CXX is a command line, which can name a launcher first; the configured compiler is a path, quoted for the
+        # shell; the tool checked is the one run
+        list<string> cxx_words = TestBuildTools::command_words(ENV.CXX, "");
+        string tool = cxx_words ? cxx_words[0] : (conf.cxx ?: "c++");
+        string cxx = cxx_words
+            ? cxx_words.join(" ")
+            : (conf.cxx ? AOTCallRefRegistrationAbiTest::shellQuote(conf.cxx) : "c++");
+        # only a compiler that the shell cannot run skips: any other failure of the build is a failure of the test
         if (!TestBuildTools::find_command(tool)) {
             skip_reason = sprintf("no C++ compiler to build the host: %y is not available", tool);
             testSkip(skip_reason);
