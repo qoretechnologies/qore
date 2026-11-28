@@ -67,7 +67,7 @@ qclass LogisticRegression [arg=QoreLogisticRegression* lr; ns=Qore::ML; vparent=
 //! Creates a LogisticRegression with the given options
 /** @param options a hash with the following optional keys:
     - \c learning_rate (float, default 0.01): step size for online SGD updates via <tt>update()</tt>
-    - \c max_iterations (int, default 100): maximum number of L-BFGS iterations
+    - \c max_iterations (int, default 100): maximum number of L-BFGS iterations; 1 to 2147483647
     - \c tolerance (float, default 1e-4): convergence tolerance for L-BFGS gradient norm
     - \c regularization (float, default 1.0): regularization strength (only used when penalty is "l2")
     - \c penalty (string, default "l2"): regularization type; "l2" or "none"
@@ -121,9 +121,9 @@ LogisticRegression::constructor(*hash<auto> options) {
             "learning_rate must be > 0; got %f", learning_rate);
         return;
     }
-    if (max_iterations < 1) {
+    if (max_iterations < 1 || max_iterations > INT32_MAX) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
-            "max_iterations must be >= 1; got " QLLD, max_iterations);
+            "max_iterations must be 1 to 2147483647; got " QLLD, max_iterations);
         return;
     }
     if (tolerance < 0.0) {

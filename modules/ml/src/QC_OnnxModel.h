@@ -36,6 +36,7 @@
 #include "OnnxContentIdentity.h"
 #include "ml_common.h"
 
+#include <limits>
 #include <vector>
 #include <string>
 #include <memory>
@@ -750,8 +751,15 @@ private:
     DLLLOCAL void parsePoolOptions(const QoreHashNode* pool_options, ExceptionSink* xsink);
     DLLLOCAL std::unique_ptr<Lease> acquire(ExceptionSink* xsink);
     DLLLOCAL void release(size_t index);
+    //! the most milliseconds of a wait option
+    /** A wait is a deadline of the steady clock, an int64 count of nanoseconds: a quarter of the milliseconds that the
+        count holds leaves room for the time of the clock and for the conversions of a timed wait (about 73 years).
+    */
+    static constexpr int64_t MaxPoolWaitMs = std::numeric_limits<int64_t>::max() / 1000000 / 4;
+
     DLLLOCAL int64_t getPositiveOption(const QoreHashNode* options, const char* name,
-        int64_t current, bool allow_zero, ExceptionSink* xsink);
+        int64_t current, bool allow_zero, ExceptionSink* xsink,
+        int64_t max_value = std::numeric_limits<int64_t>::max());
     DLLLOCAL void validateReady(ExceptionSink* xsink) const;
     DLLLOCAL size_t findAvailableUnlocked() const;
     DLLLOCAL void recordRun(size_t batch_items);

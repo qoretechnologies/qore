@@ -853,7 +853,7 @@ Tensor Tensor::mockDevice(string device_kind = "cuda", int device_id = 0) [flags
 
     @param device_kind the device family to upload to; only \c "cuda" is supported in this
         release; defaults to \c "cuda"
-    @param device_id the device ordinal to allocate on; defaults to 0
+    @param device_id the device ordinal to allocate on, 0 to 2147483647; defaults to 0
 
     @return a new device-backed Tensor with the same dtype and shape
 

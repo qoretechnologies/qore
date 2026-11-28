@@ -264,6 +264,13 @@ Ort::MemoryInfo makeOrtMemoryInfo(const QoreBufferDeviceInfo* dev, ExceptionSink
             qore_buffer_device_kind_name(dev->kind));
         return Ort::MemoryInfo(nullptr);
     }
+    // ONNX Runtime takes a device id as an int; a negative id is the default device 0
+    if (dev->device_id > INT32_MAX) {
+        xsink->raiseException("ML-ONNX-DEVICE-MISMATCH",
+            "device buffer is on '%s' device " QLLD ", which is outside the device ids 0 to 2147483647 of ONNX "
+            "Runtime", qore_buffer_device_kind_name(dev->kind), (int64)dev->device_id);
+        return Ort::MemoryInfo(nullptr);
+    }
     int id = dev->device_id >= 0 ? static_cast<int>(dev->device_id) : 0;
     return Ort::MemoryInfo(name, OrtArenaAllocator, id, OrtMemTypeDefault);
 }
@@ -1152,7 +1159,13 @@ QoreOnnxRunOptions::QoreOnnxRunOptions(const QoreHashNode* opts, ExceptionSink* 
 
     QoreValue severity_val = opts->getKeyValue("log_severity_level");
     if (!severity_val.isNullOrNothing()) {
-        log_severity_level = static_cast<int>(severity_val.getAsBigInt());
+        int64_t severity = severity_val.getAsBigInt();
+        if (severity < INT32_MIN || severity > INT32_MAX) {
+            xsink->raiseException("ML-ONNX-RUN-OPTIONS-ERROR", "invalid log_severity_level " QLLD
+                "; must be in the range -2147483648 to 2147483647", (int64)severity);
+            return;
+        }
+        log_severity_level = static_cast<int>(severity);
         try {
             options.SetRunLogSeverityLevel(log_severity_level);
         } catch (const Ort::Exception& e) {
@@ -1164,7 +1177,13 @@ QoreOnnxRunOptions::QoreOnnxRunOptions(const QoreHashNode* opts, ExceptionSink* 
 
     QoreValue verbosity_val = opts->getKeyValue("log_verbosity_level");
     if (!verbosity_val.isNullOrNothing()) {
-        log_verbosity_level = static_cast<int>(verbosity_val.getAsBigInt());
+        int64_t verbosity = verbosity_val.getAsBigInt();
+        if (verbosity < INT32_MIN || verbosity > INT32_MAX) {
+            xsink->raiseException("ML-ONNX-RUN-OPTIONS-ERROR", "invalid log_verbosity_level " QLLD
+                "; must be in the range -2147483648 to 2147483647", (int64)verbosity);
+            return;
+        }
+        log_verbosity_level = static_cast<int>(verbosity);
         try {
             options.SetRunLogVerbosityLevel(log_verbosity_level);
         } catch (const Ort::Exception& e) {
@@ -1418,9 +1437,9 @@ void QoreOnnxModel::configureBaseSessionOptions(Ort::SessionOptions& opts,
     QoreValue intra_val = config->getKeyValue("intra_op_threads");
     if (!intra_val.isNullOrNothing()) {
         int64_t intra = intra_val.getAsBigInt();
-        if (intra < 1) {
+        if (intra < 1 || intra > INT32_MAX) {
             xsink->raiseException("ML-ONNX-ERROR",
-                "invalid intra_op_threads %lld; must be >= 1", (long long)intra);
+                "invalid intra_op_threads %lld; must be in the range 1 to 2147483647", (long long)intra);
             return;
         }
         opts.SetIntraOpNumThreads((int)intra);
@@ -1432,9 +1451,9 @@ void QoreOnnxModel::configureBaseSessionOptions(Ort::SessionOptions& opts,
     QoreValue inter_val = config->getKeyValue("inter_op_threads");
     if (!inter_val.isNullOrNothing()) {
         int64_t inter = inter_val.getAsBigInt();
-        if (inter < 0) {
+        if (inter < 0 || inter > INT32_MAX) {
             xsink->raiseException("ML-ONNX-ERROR",
-                "invalid inter_op_threads %lld; must be >= 0", (long long)inter);
+                "invalid inter_op_threads %lld; must be in the range 0 to 2147483647", (long long)inter);
             return;
         }
         opts.SetInterOpNumThreads((int)inter);
@@ -1472,7 +1491,14 @@ void QoreOnnxModel::configureBaseSessionOptions(Ort::SessionOptions& opts,
     // log_severity on session options
     QoreValue log_sev_val = config->getKeyValue("log_severity");
     if (!log_sev_val.isNullOrNothing()) {
-        opts.SetLogSeverityLevel((int)log_sev_val.getAsBigInt());
+        int64_t log_sev = log_sev_val.getAsBigInt();
+        if (log_sev < 0 || log_sev > 4) {
+            xsink->raiseException("ML-ONNX-ERROR",
+                "invalid log_severity %lld; must be 0-4 (0=verbose, 1=info, 2=warning, "
+                "3=error, 4=fatal)", (long long)log_sev);
+            return;
+        }
+        opts.SetLogSeverityLevel(static_cast<int>(log_sev));
     }
 
     QoreValue profile_prefix_val = config->getKeyValue("profile_file_prefix");
@@ -1817,10 +1843,10 @@ void QoreOnnxModel::configureDeviceBinding(const QoreHashNode* config, Exception
                     "suffix must be an integer", spec.c_str());
                 return;
             }
-            if (device_binding.device_id < 0) {
+            if (device_binding.device_id < 0 || device_binding.device_id > INT32_MAX) {
                 xsink->raiseException("ML-ONNX-DEVICE-BINDING-ERROR",
-                    "invalid device_binding.default_output_device '%s'; device id must be >= 0",
-                    spec.c_str());
+                    "invalid device_binding.default_output_device '%s'; device id must be in the range 0 to "
+                    "2147483647", spec.c_str());
                 return;
             }
         }
@@ -1880,6 +1906,12 @@ bool QoreOnnxModel::resolveOutputDeviceInfo(const QoreHashNode* device,
         }
         QoreValue id_val = device->getKeyValue("device_id");
         out.device_id = id_val.isNullOrNothing() ? 0 : id_val.getAsBigInt();
+        // ONNX Runtime takes a device id as an int; a negative id is the default device 0
+        if (out.device_id > INT32_MAX) {
+            xsink->raiseException("ML-ONNX-DEVICE-BINDING-ERROR",
+                "invalid device_id " QLLD "; must be at most 2147483647", (int64)out.device_id);
+            return false;
+        }
         out.name = kind->c_str();
         return true;
     }
@@ -5379,7 +5411,8 @@ void QoreOnnxSessionPool::parsePoolOptions(const QoreHashNode* pool_options,
     if (*xsink) {
         return;
     }
-    timeout_ms = getPositiveOption(pool_options, "timeout_ms", timeout_ms, true, xsink);
+    // a time in milliseconds is added to a clock in nanoseconds, whose int64 count must hold it
+    timeout_ms = getPositiveOption(pool_options, "timeout_ms", timeout_ms, true, xsink, MaxPoolWaitMs);
     if (*xsink) {
         return;
     }
@@ -5389,7 +5422,7 @@ void QoreOnnxSessionPool::parsePoolOptions(const QoreHashNode* pool_options,
         return;
     }
     dynamic_batch_wait_ms = getPositiveOption(pool_options, "dynamic_batch_wait_ms",
-        dynamic_batch_wait_ms, true, xsink);
+        dynamic_batch_wait_ms, true, xsink, MaxPoolWaitMs);
     if (*xsink) {
         return;
     }
@@ -5400,7 +5433,7 @@ void QoreOnnxSessionPool::parsePoolOptions(const QoreHashNode* pool_options,
 }
 
 int64_t QoreOnnxSessionPool::getPositiveOption(const QoreHashNode* options,
-        const char* name, int64_t current, bool allow_zero, ExceptionSink* xsink) {
+        const char* name, int64_t current, bool allow_zero, ExceptionSink* xsink, int64_t max_value) {
     if (!options) {
         return current;
     }
@@ -5415,6 +5448,11 @@ int64_t QoreOnnxSessionPool::getPositiveOption(const QoreHashNode* options,
         xsink->raiseException("ML-ONNX-POOL-ERROR",
             "invalid %s value %lld; expected %s integer", name, (long long)parsed,
             allow_zero ? "a non-negative" : "a positive");
+        return current;
+    }
+    if (parsed > max_value) {
+        xsink->raiseException("ML-ONNX-POOL-ERROR",
+            "invalid %s value %lld; must be at most %lld", name, (long long)parsed, (long long)max_value);
         return current;
     }
     return parsed;

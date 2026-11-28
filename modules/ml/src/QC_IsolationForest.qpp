@@ -31,6 +31,23 @@
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclIsolationForestResult;
 
+// reads the integer option @p key into @p out when it is set; returns -1 after raising @p err if the value is outside
+// @p lo to @p hi (qore#7853), else 0
+static int ifIntOption(const QoreHashNode* options, const char* key, int64 lo, int64 hi, int64& out,
+        const char* err, ExceptionSink* xsink) {
+    QoreValue v = options->getKeyValue(key);
+    if (v.isNullOrNothing()) {
+        return 0;
+    }
+    int64 val = v.getAsBigInt();
+    if (val < lo || val > hi) {
+        xsink->raiseException(err, "%s must be in " QLLD " to " QLLD "; got " QLLD, key, lo, hi, val);
+        return -1;
+    }
+    out = val;
+    return 0;
+}
+
 //! The IsolationForest class implements the Isolation Forest anomaly detection algorithm
 /** Isolation Forest detects anomalies by randomly partitioning data. Anomalous points
     are isolated in fewer partitions (shorter path lengths) than normal points.
@@ -69,11 +86,12 @@ qclass IsolationForest [arg=QoreIsolationForest* iforest; ns=Qore::ML; vparent=A
 
 //! Creates an IsolationForest with the given options
 /** @param options a hash with the following optional keys:
-    - \c n_trees (int): number of isolation trees to build (default: 100)
-    - \c sample_size (int): number of samples to use for each tree (default: 256)
-    - \c max_depth (int): maximum tree depth; 0 = auto (ceil(log2(sample_size))) (default: 0)
+    - \c n_trees (int): number of isolation trees to build (default: 100); 1 to 2147483647
+    - \c sample_size (int): number of samples to use for each tree (default: 256); 2 to 2147483647
+    - \c max_depth (int): maximum tree depth; 0 or a negative value = auto (ceil(log2(sample_size))) (default: 0);
+      -2147483648 to 2147483647
     - \c threshold (float): anomaly score threshold for the is_anomaly flag (default: 0.5)
-    - \c seed (int): random seed for reproducibility; 0 = random (default: 0)
+    - \c seed (int): random seed for reproducibility; 0 = random (default: 0); 0 to 4294967295
 
     @par Example:
     @code{.py}
@@ -90,26 +108,17 @@ IsolationForest::constructor(*hash<auto> options) {
     int64 seed = 0;
 
     if (options) {
+        const char* err = "ML-ISOLATION-FOREST-ERROR";
+        if (ifIntOption(options, "n_trees", 1, 2147483647LL, n_trees, err, xsink)
+            || ifIntOption(options, "sample_size", 2, 2147483647LL, sample_size, err, xsink)
+            || ifIntOption(options, "max_depth", -2147483648LL, 2147483647LL, max_depth, err, xsink)
+            || ifIntOption(options, "seed", 0, 4294967295LL, seed, err, xsink)) {
+            return;
+        }
         QoreValue v;
-        v = options->getKeyValue("n_trees");
-        if (!v.isNullOrNothing()) {
-            n_trees = v.getAsBigInt();
-        }
-        v = options->getKeyValue("sample_size");
-        if (!v.isNullOrNothing()) {
-            sample_size = v.getAsBigInt();
-        }
-        v = options->getKeyValue("max_depth");
-        if (!v.isNullOrNothing()) {
-            max_depth = v.getAsBigInt();
-        }
         v = options->getKeyValue("threshold");
         if (!v.isNullOrNothing()) {
             threshold = v.getAsFloat();
-        }
-        v = options->getKeyValue("seed");
-        if (!v.isNullOrNothing()) {
-            seed = v.getAsBigInt();
         }
     }
 

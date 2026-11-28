@@ -50,9 +50,9 @@ qclass CrossValidator [arg=QoreCrossValidator* cv; ns=Qore::ML; flags=final];
 
 //! Creates a CrossValidator instance
 /** @param options a hash with the following keys:
-    - \c n_folds (int, default 5): number of folds (must be >= 2)
+    - \c n_folds (int, default 5): number of folds; 2 to 2147483647
     - \c shuffle (bool, default False): whether to shuffle indices before splitting
-    - \c seed (int, default 0 = random): random seed for reproducible shuffling
+    - \c seed (int, default 0 = random): random seed for reproducible shuffling; 0 to 4294967295
 
     @throw ML-CROSS-VALIDATOR-ERROR invalid option values
 */
@@ -76,9 +76,16 @@ CrossValidator::constructor(*hash<auto> options) {
         }
     }
 
-    if (n_folds < 2) {
+    // the options are checked as 64-bit values before they are stored as an int and a 32-bit unsigned seed
+    // (qore#7853)
+    if (n_folds < 2 || n_folds > std::numeric_limits<int>::max()) {
         xsink->raiseException("ML-CROSS-VALIDATOR-ERROR",
-            "n_folds must be >= 2; got " QLLD, n_folds);
+            "n_folds must be 2 to %d; got " QLLD, std::numeric_limits<int>::max(), n_folds);
+        return;
+    }
+    if (seed < 0 || seed > 0xffffffffLL) {
+        xsink->raiseException("ML-CROSS-VALIDATOR-ERROR",
+            "seed must be 0 to 4294967295; got " QLLD, seed);
         return;
     }
 
