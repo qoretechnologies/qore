@@ -487,7 +487,7 @@ QoreListNode* QoreKMeans::getCentroids(ExceptionSink* xsink) {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreKMeans::serializeStateLocked() const {
+std::vector<uint8_t> QoreKMeans::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, k);

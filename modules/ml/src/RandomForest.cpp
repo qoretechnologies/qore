@@ -426,7 +426,7 @@ QoreListNode* QoreRandomForest::getClasses(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreRandomForest::serializeStateLocked() const {
+std::vector<uint8_t> QoreRandomForest::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, n_trees);
     MLSerialization::writeInt32(buf, max_depth);

@@ -330,7 +330,7 @@ QoreListNode* QoreSelectKBest::getSelectedIndices(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreSelectKBest::serializeStateLocked() const {
+std::vector<uint8_t> QoreSelectKBest::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, k);
     MLSerialization::writeString(buf, score_func);

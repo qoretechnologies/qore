@@ -344,7 +344,7 @@ QoreListNode* QoreHoltWinters::getSeasonal(ExceptionSink* xsink) {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreHoltWinters::serializeStateLocked() const {
+std::vector<uint8_t> QoreHoltWinters::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, period);

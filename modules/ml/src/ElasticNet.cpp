@@ -548,7 +548,7 @@ void QoreElasticNet::fitSparse(const SparseMatrixXd& X, const VectorXd& y, Excep
     fitted = true;
 }
 
-std::vector<uint8_t> QoreElasticNet::serializeStateLocked() const {
+std::vector<uint8_t> QoreElasticNet::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeScalar(buf, alpha);

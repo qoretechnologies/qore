@@ -245,7 +245,7 @@ int QorePolynomialFeatures::getNumOutputFeatures() const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QorePolynomialFeatures::serializeStateLocked() const {
+std::vector<uint8_t> QorePolynomialFeatures::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, degree);
     MLSerialization::writeBool(buf, include_bias);

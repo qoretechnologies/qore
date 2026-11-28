@@ -66,7 +66,7 @@ QoreListNode* QoreSparseMatrix::toTriplets(ExceptionSink* xsink) const {
     return sparseToQoreTripletList(matrix, xsink);
 }
 
-std::vector<uint8_t> QoreSparseMatrix::serializeStateLocked() const {
+std::vector<uint8_t> QoreSparseMatrix::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     int32_t rows = static_cast<int32_t>(matrix.rows());
     int32_t cols = static_cast<int32_t>(matrix.cols());

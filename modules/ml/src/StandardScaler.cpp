@@ -270,7 +270,7 @@ QoreListNode* QoreStandardScaler::getStdAsList(ExceptionSink* xsink) const {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreStandardScaler::serializeStateLocked() const {
+std::vector<uint8_t> QoreStandardScaler::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeBool(buf, with_mean);

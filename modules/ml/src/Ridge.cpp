@@ -462,7 +462,7 @@ void QoreRidge::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
     fitted = true;
 }
 
-std::vector<uint8_t> QoreRidge::serializeStateLocked() const {
+std::vector<uint8_t> QoreRidge::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeScalar(buf, alpha);

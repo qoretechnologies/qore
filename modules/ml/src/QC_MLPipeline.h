@@ -156,7 +156,7 @@ protected:
         return fitted;
     }
 
-    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
 
 private:
     std::vector<PipelineStep> steps;

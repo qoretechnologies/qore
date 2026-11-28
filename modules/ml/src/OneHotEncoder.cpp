@@ -144,7 +144,7 @@ QoreListNode* QoreOneHotEncoder::getOutputFeatureNames(ExceptionSink* xsink) con
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreOneHotEncoder::serializeStateLocked() const {
+std::vector<uint8_t> QoreOneHotEncoder::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, drop_first ? 1 : 0);
     MLSerialization::writeInt32(buf, n_features);
