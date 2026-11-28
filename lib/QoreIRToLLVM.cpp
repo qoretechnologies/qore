@@ -6899,9 +6899,11 @@ void QoreIRToLLVM::emitTempReleaseSequence(llvm::Module& module, const std::vect
 void QoreIRToLLVM::emitCleanupSlotRelease(llvm::Value* alloca_ptr, llvm::FunctionCallee decref) {
     llvm::Value* val = builder->CreateLoad(i64_type, alloca_ptr);
     llvm::BasicBlock* next = nullptr;
-    if (builder->GetInsertPoint() == builder->GetInsertBlock()->end() && released_constructor_slots.count(alloca_ptr)) {
+    if (builder->GetInsertPoint() == builder->GetInsertBlock()->end() && (released_constructor_slots.count(alloca_ptr)
+            || fallback_given_cleanup_slots.count(alloca_ptr))) {
         // Paths that skipped the consuming truth test still own the object. Where the release
-        // dominates this cleanup, LLVM folds the empty-slot test and the call away (#6657).
+        // dominates this cleanup, LLVM folds the empty-slot test and the call away (#6657); so on the fast path of a
+        // call whose cold fallback the runtime makes, which empties the slots that it gives (qore#7850).
         auto* func = builder->GetInsertBlock()->getParent();
         auto* release = llvm::BasicBlock::Create(ctx, "constructor.release", func);
         next = llvm::BasicBlock::Create(ctx, "constructor.done", func);
@@ -9712,6 +9714,12 @@ void QoreIRToLLVM::releaseCleanupForValueId(uint32_t value_id,
 
     auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
             llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+    if (alloca_it->second && fallback_given_cleanup_slots.count(alloca_it->second)) {
+        // the fast path of the call emptied the slot: the release is tested inline (qore#7850)
+        emitCleanupSlotRelease(alloca_it->second, decref_fn);
+        invoke_alloca_map.erase(alloca_it);
+        return;
+    }
     if (alloca_it->second) {
         llvm::Value* old_val = builder->CreateLoad(i64_type,
                 alloca_it->second);
@@ -10858,6 +10866,7 @@ llvm::Value* QoreIRToLLVM::buildArgCleanupArray(const QoreIRInstruction* inst,
         return rv;
     }
     store_slots();
+    arg_cleanup_array_slots[cleanup_array] = std::move(slot_ptrs);
     return cleanup_array;
 }
 
@@ -15194,7 +15203,11 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             fallback_args.push_back(object_base);
         }
         fallback_args.push_back(args_array);
-        fallback_args.push_back(arg_cleanups);
+        // a call that cannot unwind is given slots of its own (see giveFallbackArgCleanupCopies()); a call that can
+        // is given the slots, as its landing pad releases what they hold
+        std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>> copied_slots;
+        fallback_args.push_back(fallback_consume_throwing_name ? arg_cleanups
+            : giveFallbackArgCleanupCopies(llvm_func, arg_cleanups, nargs, copied_slots));
         fallback_args.push_back(llvm::ConstantInt::get(i32_type, nargs));
         fallback_args.push_back(xsink_arg);
         if (fallback_consume_throwing_name) {
@@ -15204,6 +15217,7 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
                 module, llvm_func, inst);
         } else {
             fallback_result = builder->CreateCall(helper, fallback_args);
+            restoreFallbackArgCleanupCopies(copied_slots);
         }
     } else {
         auto ft = object_base
@@ -15254,17 +15268,63 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
 }
 
 // documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::giveFallbackArgCleanupCopies(llvm::Function* llvm_func, llvm::Value* arg_cleanups,
+        int nargs, std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>>& copied_slots) {
+    assert(copied_slots.empty());
+    // an array that buildArgCleanupArray() gives only when a read through a reference holds its value may be null,
+    // and is given as it is
+    auto slots_it = arg_cleanup_array_slots.find(arg_cleanups);
+    if (slots_it == arg_cleanup_array_slots.end()
+            || QORE_ENV_IS_SET("QORE_DISABLE_AOT_FALLBACK_PRIVATE_ARG_CLEANUPS")) {
+        return arg_cleanups;
+    }
+    const std::vector<llvm::Value*>& slots = slots_it->second;
+    assert(slots.size() == static_cast<size_t>(nargs));
+    llvm::IRBuilder<> ab(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+    llvm::Value* given_cleanups = ab.CreateAlloca(ptr_type, llvm::ConstantInt::get(i32_type, nargs),
+        "aot_fallback_arg_cleanups");
+    copied_slots.reserve(nargs);
+    for (int i = 0; i < nargs; ++i) {
+        if (i && !(i % 100)) {
+            (void)qore_check_cancel(nullptr, "AOT fallback call cleanup slot copy");
+        }
+        llvm::Value* given = slots[i];
+        if (!llvm::isa<llvm::ConstantPointerNull>(given)) {
+            llvm::AllocaInst* own = ab.CreateAlloca(i64_type, nullptr, "aot_fallback_arg_cleanup");
+            builder->CreateStore(builder->CreateLoad(i64_type, given), own);
+            copied_slots.emplace_back(given, own);
+            if (llvm::isa<llvm::AllocaInst>(given)) {
+                fallback_given_cleanup_slots.insert(given);
+            }
+            given = own;
+        }
+        builder->CreateStore(given, builder->CreateGEP(ptr_type, given_cleanups, llvm::ConstantInt::get(i32_type, i)));
+    }
+    return given_cleanups;
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::restoreFallbackArgCleanupCopies(
+        const std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>>& copied_slots) {
+    // what the runtime took over or left is what the slots hold after the call
+    for (const auto& [from, own] : copied_slots) {
+        builder->CreateStore(builder->CreateLoad(i64_type, own), from);
+    }
+}
+
+// documented in QoreIRToLLVM.h
 llvm::Value* QoreIRToLLVM::emitAotDebuggerGuardedFastCall(llvm::Module& module, llvm::Function* llvm_func,
         const QoreIRInstruction* inst, int32_t slot, const BatchCalleeInfo& callee_info,
         const std::vector<llvm::Value*>& raw_args, const std::vector<uint32_t>& raw_arg_ids,
         const std::vector<llvm::Value*>& boxed_args, llvm::Value* arg_cleanups, int nargs,
         bool has_arg_cleanups, const char* fallback_name, const char* fallback_consume_name,
         llvm::BasicBlock* exception_target, const std::function<llvm::Value*(bool&)>& emit_fast,
-        bool& fast_nothrow, std::string& error) {
+        bool& fast_nothrow, std::string& error, llvm::Value* fast_guard) {
     assert(raw_args.size() == static_cast<size_t>(nargs) && boxed_args.size() == static_cast<size_t>(nargs));
     // no debugger can be attached to a Program that cannot be debugged, and code compiled without debugging does not
-    // check: the call is made without the runtime
-    if (aot_debugger_checks != AOTDebuggerChecks::All) {
+    // check: without a guard of its own, the call is made without the runtime
+    const bool debugger_checks = aot_debugger_checks == AOTDebuggerChecks::All;
+    if (!debugger_checks && !fast_guard) {
         fast_nothrow = false;
         llvm::Value* fast_result = emit_fast(fast_nothrow);
         assert(fast_result || !error.empty());
@@ -15275,9 +15335,13 @@ llvm::Value* QoreIRToLLVM::emitAotDebuggerGuardedFastCall(llvm::Module& module, 
     llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "aot_debugger_call_merge", llvm_func);
     std::vector<llvm::StoreInst*> trailing_stores = qore_llvm_location_stores(builder->GetInsertBlock(),
         loc_cache_ptr, call_site_cache_ptr);
-    llvm::Value* no_debugger = qore_llvm_emit_no_debugger_attached(*builder, module);
+    llvm::Value* fast_cond = debugger_checks ? qore_llvm_emit_no_debugger_attached(*builder, module) : nullptr;
+    if (fast_guard) {
+        // the guard's checks pass for the arguments of almost every call (qore#7850)
+        fast_cond = fast_cond ? builder->CreateAnd(fast_cond, fast_guard) : fast_guard;
+    }
     qore_llvm_sink_stores(trailing_stores, fast_bb, debugger_bb);
-    builder->CreateCondBr(no_debugger, fast_bb, debugger_bb, llvm::MDBuilder(ctx).createBranchWeights(999, 1));
+    builder->CreateCondBr(fast_cond, fast_bb, debugger_bb, llvm::MDBuilder(ctx).createBranchWeights(999, 1));
 
     builder->SetInsertPoint(fast_bb);
     fast_nothrow = false;
@@ -15304,16 +15368,20 @@ llvm::Value* QoreIRToLLVM::emitAotDebuggerGuardedFastCall(llvm::Module& module, 
     if (has_arg_cleanups) {
         auto helper = module.getOrInsertFunction(fallback_consume_name, llvm::FunctionType::get(i64_type,
             {ptr_type, i32_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
+        // the runtime is given slots of its own (see giveFallbackArgCleanupCopies())
+        std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>> copied_slots;
+        llvm::Value* given_cleanups = giveFallbackArgCleanupCopies(llvm_func, arg_cleanups, nargs, copied_slots);
         debugger_result = builder->CreateCall(helper, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
-            args_array, arg_cleanups, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
+            args_array, given_cleanups, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
+        restoreFallbackArgCleanupCopies(copied_slots);
     } else {
         auto helper = module.getOrInsertFunction(fallback_name, llvm::FunctionType::get(i64_type,
             {ptr_type, i32_type, ptr_type, i32_type, ptr_type}, false));
         debugger_result = builder->CreateCall(helper, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
             args_array, llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
     }
-    // the path is taken only while a debugger is attached: cold, so that the registers of the code are given to the
-    // call made without the runtime
+    // the path is taken only while a debugger is attached, or for an argument that fails the guard (a deleted object
+    // or a freed container): cold, so that the registers of the code are given to the call made without the runtime
     llvm::cast<llvm::CallInst>(debugger_result)->addFnAttr(llvm::Attribute::Cold);
     debugger_result = emitFallbackResultToFastReturnKind(module, callee_info, debugger_result);
     if (fast_nothrow) {
@@ -15505,9 +15573,11 @@ llvm::Value* QoreIRToLLVM::emitFastEntryLiveGuards(llvm::Module& module, llvm::V
         llvm::Value* ok = builder->CreateCall(live, {boxed});
         can_use_fast_entry = builder->CreateAnd(can_use_fast_entry,
             builder->CreateICmpNE(ok, llvm::ConstantInt::get(i32_type, 0)));
-        if (current_ir_func && QORE_ENV_IS_SET("QORE_JIT_DEBUG_LIVE_GUARDS")) {
-            fprintf(stderr, "JIT: fast-entry argument %u has a live-value guard for SSA value %u in '%s'\n", i,
-                raw_arg_ids[i], current_ir_func->getDisplayName().c_str());
+        if (current_ir_func
+                && (aot_mode ? QORE_ENV_IS_SET("QORE_AOT_DEBUG") : QORE_ENV_IS_SET("QORE_JIT_DEBUG_LIVE_GUARDS"))) {
+            // AOT: a context-independent call guarded by the checks (qore#7850)
+            fprintf(stderr, "%s: fast-entry argument %u has a live-value guard for SSA value %u in '%s'\n",
+                aot_mode ? "AOT" : "JIT", i, raw_arg_ids[i], current_ir_func->getDisplayName().c_str());
         }
     }
     return can_use_fast_entry;
@@ -18297,6 +18367,8 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     exit_temp_cleanup_slot.clear();
     persistent_cleanup_allocas.clear();
     released_constructor_slots.clear();
+    arg_cleanup_array_slots.clear();
+    fallback_given_cleanup_slots.clear();
     call_return_cleanup_allocas.clear();
     rarely_held_cleanup_allocas.clear();
     element_read_held_flag = nullptr;
@@ -29221,6 +29293,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             bool aot_context_independent_fast_entry_call = aot_approach_b_callee
                     && aot_approach_b_callee->context_independent_fast_entry && !aot_take_over;
+            // AOT: a context-independent call whose arguments need only live-value checks (qore#7760) is made
+            // without the runtime, or inlined, if they pass, else through the runtime (qore#7850)
+            bool aot_live_guarded_call = false;
             bool aot_fixed_hash_remap_call = aot_approach_b_callee
                     && static_cast<bool>(aot_approach_b_callee->fixed_hash_remap)
                     && nargs == 1 && call_date_kind_guards.empty() && !aot_take_over;
@@ -29262,8 +29337,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && (fastEntryNativeArgsNeedNothingGuard(
                                 *aot_approach_b_callee, raw_arg_ids)
                             || !call_date_kind_guards.empty())) {
-                    // the guarded call with a generic fallback checks the arguments
-                    aot_context_independent_fast_entry_call = false;
+                    if (call_date_kind_guards.empty()
+                            && fastEntryArgsNeedOnlyLiveGuards(*aot_approach_b_callee, raw_arg_ids)
+                            && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_LIVE_GUARDED_FAST_ENTRY")) {
+                        aot_live_guarded_call = true;
+                    } else {
+                        // the guarded call with a generic fallback checks the arguments
+                        aot_context_independent_fast_entry_call = false;
+                    }
                 }
                 if (is_approach_b) {
                     const auto& callee_info = *direct_batch_callee;
@@ -30549,10 +30630,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     return fast_result;
                 };
                 bool fast_nothrow = false;
+                llvm::Value* live_guard = aot_live_guarded_call
+                    ? emitFastEntryLiveGuards(module, llvm::ConstantInt::getTrue(ctx), *aot_approach_b_callee,
+                        raw_args, raw_arg_ids, boxed_args)
+                    : nullptr;
                 call_result = emitAotDebuggerGuardedFastCall(module, llvm_func, inst, call_slot,
                     *aot_approach_b_callee, raw_args, raw_arg_ids, boxed_args, arg_cleanups, nargs,
                     has_arg_cleanups, "qore_rt_call_direct_aot", "qore_rt_call_direct_aot_consume_args", nullptr,
-                    emit_fast, fast_nothrow, error);
+                    emit_fast, fast_nothrow, error, live_guard);
                 if (!call_result) {
                     return false;
                 }

@@ -1209,6 +1209,13 @@ private:
     //! Constructor-result slots cleared by ReleaseOwnedTemp. A later statement cleanup on a path that
     //! skipped the release still owns the object until that cleanup (#6657).
     std::unordered_set<llvm::Value*> released_constructor_slots;
+    //! The cleanup slots of each argument cleanup array that buildArgCleanupArray() made (null for an argument that
+    //! gives no slot, or one given only when it holds its value: a select), by the array
+    std::unordered_map<llvm::Value*, std::vector<llvm::Value*>> arg_cleanup_array_slots;
+    //! Cleanup slots given to a call that a fast path makes without the runtime and a cold fallback makes through it
+    //! (giveFallbackArgCleanupCopies()): the fast path empties them, the fallback leaves them as the runtime does,
+    //! and the release of a slot tests it inline, so that LLVM removes the release from the fast path (qore#7850)
+    std::unordered_set<llvm::Value*> fallback_given_cleanup_slots;
     //! Cleanup allocas that the call that uses their value clears when it returns (the slots of the reads of foreach
     //! variables that keep the object of a weak reference for a call, qore#6594): they hold a value only between the
     //! read and the call, so only an exception edge or an exit releases them, not the end of the statement
@@ -1862,6 +1869,23 @@ private:
             const FastEntryTakeOver* take_over = nullptr,
             const AbstractQoreFunctionVariant* ref_fast_variant = nullptr);
 
+    //! Returns the argument cleanup array to give to the cold call through the runtime of a call that a fast path makes
+    //! without it, which cannot unwind: an array of slots of its own, holding the values of @a arg_cleanups' slots
+    /** The address of a cleanup slot given to the runtime escapes the function, and LLVM then keeps the slot, its
+        stores and its release on the fast path too (qore#7850).  Returns @a arg_cleanups itself for an array that
+        buildArgCleanupArray() did not make or makes only when a read through a reference holds its value (it may be
+        null).  The release of a copied slot tests it inline (fallback_given_cleanup_slots, emitCleanupSlotRelease()).
+
+        @param copied_slots [out] each slot and its copy, which restoreFallbackArgCleanupCopies() copies back after
+        the call
+    */
+    DLLLOCAL llvm::Value* giveFallbackArgCleanupCopies(llvm::Function* llvm_func, llvm::Value* arg_cleanups,
+            int nargs, std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>>& copied_slots);
+
+    //! Copies back the slots that giveFallbackArgCleanupCopies() gave to a call, after it
+    DLLLOCAL void restoreFallbackArgCleanupCopies(
+            const std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>>& copied_slots);
+
     //! Emits a call through a context-independent fast entry or its body summary that is made only while no debugger
     //! is attached (qore#7676)
     /** @a emit_fast emits the call without the runtime in the block that the check of the debugger leads to while no
@@ -1873,6 +1897,10 @@ private:
         @a exception_target, the exception target of an Invoke, or else with emitExceptionCheck().
 
         @param fast_nothrow [out] true if the call made without the runtime cannot raise an exception
+        @param fast_guard if not nullptr, an i1 that must also be true for the call to be made without the runtime,
+        such as the live-value checks of its arguments (emitFastEntryLiveGuards(), qore#7850): otherwise the call is
+        made through the runtime, which binds the arguments as a generic call does, also when the Program cannot be
+        debugged
 
         @return the result in the return kind of the fast entry, or nullptr with @a error set
     */
@@ -1882,7 +1910,7 @@ private:
             const std::vector<llvm::Value*>& boxed_args, llvm::Value* arg_cleanups, int nargs,
             bool has_arg_cleanups, const char* fallback_name, const char* fallback_consume_name,
             llvm::BasicBlock* exception_target, const std::function<llvm::Value*(bool&)>& emit_fast,
-            bool& fast_nothrow, std::string& error);
+            bool& fast_nothrow, std::string& error, llvm::Value* fast_guard = nullptr);
 
     //! Emits the entry into the Program of another module's function before its native call (qore#6035)
     /** qore_rt_enter_cross_module_call() enters the Program with the state that the runtime call path sets up
