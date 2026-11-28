@@ -107,28 +107,6 @@ extern char **environ;
 #endif
 #endif
 
-// Refuses an external-process or process-control builtin to restricted code (qore#7871)
-// The code that calls the builtin is restricted (qore_caller_restricts_process_control()) when a sandbox that refuses
-// uncontrolled APIs governs it (see SandboxManager::setUncontrolledApiPolicy() and qore_caller_is_restricted()), also
-// when its Program was parsed with parse options that allow the functional domain, for host code run with
-// SandboxManager::callGoverned() for such a Program and for the objects and callbacks created under such a sandbox; a
-// policy barrier or system-policy capability of trusted code is honoured.  A trusting sandbox governs trusted code:
-// it bounds its limits, interrupts and I/O policies, and leaves it process control.
-//
-// @param what the name of the builtin, for the message
-// @param xsink for the exception
-//
-// @return 0 if the call may proceed, -1 if it is refused (PROCESS-ACCESS-DENIED raised)
-static int qore_check_process_control(const char* what, ExceptionSink* xsink) {
-    if (!qore_caller_restricts_process_control()) {
-        return 0;
-    }
-    xsink->raiseException("PROCESS-ACCESS-DENIED", "%s() cannot be called by code that a restricting sandbox "
-        "governs, or by code acting for it: the sandbox controls the process that the code may affect only through "
-        "its policies (see SandboxManager::setUncontrolledApiPolicy())", what);
-    return -1;
-}
-
 // a module name with a NUL character would be cut at the NUL character and blacklist another module
 static int check_blacklist_name(const QoreString& name, ExceptionSink* xsink) {
     return q_check_no_nul(name.c_str(), name.size(), "module name", "module names", "BLACKLIST-ERROR", xsink);
@@ -1341,8 +1319,14 @@ srand(now());
     @see rand() for a function that returns a random number related to the seed given here
 
     @since %Qore 0.8.13 the random number generator is seeded randomly when the %Qore library is initialized
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 nothing srand(softint seed) [flags=NAMED_ARGS;dom=PROCESS] {
+   if (qore_check_process_control("srand", xsink)) {
+      return QoreValue();
+   }
 #ifdef HAVE_RANDOM
    srandom((int)seed);
 #else
@@ -2162,8 +2146,14 @@ list<hash<ScanWaitInfo>> get_scan_waits() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
     @see qore_get_library_options()
 
     @since %Qore 0.9.3.1
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
 */
 int qore_set_library_options(int options) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("qore_set_library_options", xsink)) {
+        return QoreValue();
+    }
     return qore_set_library_options(options);
 }
 
@@ -2200,8 +2190,14 @@ int qore_get_library_options() [dom=PROCESS] {
     @see get_global_http2_mode()
 
     @since %Qore 3.0
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
 */
 nothing set_global_http2_mode(string mode) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("set_global_http2_mode", xsink)) {
+        return QoreValue();
+    }
     // the mode is compared as a C string, which would be cut at a NUL character
     if (q_check_no_nul(mode->c_str(), mode->size(), "HTTP/2 mode", "HTTP/2 modes", "SET-GLOBAL-HTTP2-MODE-ERROR",
             xsink)) {
@@ -2236,8 +2232,14 @@ nothing set_global_http2_mode(string mode) [flags=NAMED_ARGS;dom=PROCESS] {
     @see get_global_http2_mode()
 
     @since %Qore 3.0
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
 */
 nothing set_global_http2_mode(enum<HTTP2Mode> mode) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("set_global_http2_mode", xsink)) {
+        return QoreValue();
+    }
     int64 mode_val = mode.getAsBigInt();
     if (mode_val < HTTP2_MODE_DISABLED || mode_val > HTTP2_MODE_REQUIRED) {
         xsink->raiseException("SET-GLOBAL-HTTP2-MODE-ERROR",

@@ -2896,6 +2896,17 @@ DLLLOCAL bool qore_caller_is_restricted(qore_program_id_t* pgm_id = nullptr);
 */
 DLLLOCAL bool qore_caller_restricts_process_control();
 
+//! Refuses a process-control builtin to restricted code (qore#7871, qore#7872)
+/** For kill(), the builtins that act on the whole process and the builtins that change settings that every Program
+    of the process shares: raises \c PROCESS-ACCESS-DENIED if qore_caller_restricts_process_control() returns true
+
+    @param what the name of the builtin, for the message
+    @param xsink for the exception
+
+    @return 0 if the call may proceed, -1 if it is refused (the exception is raised)
+*/
+DLLLOCAL int qore_check_process_control(const char* what, ExceptionSink* xsink);
+
 //! Returns true if the code that calls the current builtin is the code of a restricted Program (qore#7737)
 /** As qore_calling_code_is_sandboxed(), where a Program counts only if qore_program_is_restricted() reports it
     restricted: a Program that a trusted (governed) sandbox governs is not; the code of a class that restricted code

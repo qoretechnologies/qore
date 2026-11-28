@@ -9385,6 +9385,18 @@ bool qore_caller_restricts_process_control() {
     return false;
 }
 
+int qore_check_process_control(const char* what, ExceptionSink* xsink) {
+    assert(what);
+    assert(xsink);
+    if (!qore_caller_restricts_process_control()) {
+        return 0;
+    }
+    xsink->raiseException("PROCESS-ACCESS-DENIED", "%s() cannot be called by code that a restricting sandbox "
+        "governs, or by code acting for it: the sandbox controls what the code may do to the process only through "
+        "its policies (see SandboxManager::setUncontrolledApiPolicy())", what);
+    return -1;
+}
+
 bool qore_caller_restricts_domain(int64 domain) {
     // only the restricting options are domains; the positive options (PO_ALLOW_*) and PO_IN_MODULE are not
     const QoreParseOptions dom = QoreParseOptions(domain) & qore_restricting_domain_options();
