@@ -189,6 +189,31 @@ load_module("UncontrolledApiLibProgram");
             }));
         }
     }
+    # code of restricted callers that a library module loaded first by code restricted from the file system parses in
+    # its own Program (qore#7860 takes the caller's restrictions there; the library's relief of uncontrolled APIs must
+    # not reach the code: refused as the baseline is) and in an evaluation Program of it
+    {
+        Program parse_first(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        parse_first.setExecMode(mode);
+        parse_first.parse("%modern\n%requires UncontrolledApiLibParse\nauto sub t() { return 1; }",
+            "uncontrolled-api-lib-parse-first");
+    }
+    foreach hash<auto> i in ({"filesystem": PO_NO_FILESYSTEM, "network": PO_NO_NETWORK,
+            "external-process": PO_NO_EXTERNAL_PROCESS, "uncontrolled": PO_NO_UNCONTROLLED_APIS, "none": 0}
+            .pairIterator()) {
+        Program pp(PO_NEW_STYLE | i.value);
+        pp.setExecMode(mode);
+        pp.parse("%modern\n%requires UncontrolledApiLibParse\n"
+            "auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
+            "auto sub own() { return run(auto sub () { "
+            "return uncontrolled_lib_parse_own(\"(new UncontrolledProbe::Probe()).value()\"); }); }\n"
+            "auto sub eval() { return run(auto sub () { "
+            "return uncontrolled_lib_parse_eval(\"(new UncontrolledProbe::Probe()).value()\"); }); }",
+            "uncontrolled-api-lib-parse-" + i.key);
+        printf("first-load|library-parse-own-%s|%y\n", i.key, run(auto sub () { return pp.callFunction("own"); }));
+        printf("first-load|library-parse-eval-%s|%y\n", i.key, run(auto sub () { return pp.callFunction("eval"); }));
+    }
+
     # reflection objects bound to the Program of a library module loaded first by restricted code, which the library
     # hands to that code: the code is refused them as with the baseline restriction
     foreach hash<auto> i in ({"refl-filesystem": PO_NO_FILESYSTEM, "refl-baseline": PO_NO_UNCONTROLLED_APIS,

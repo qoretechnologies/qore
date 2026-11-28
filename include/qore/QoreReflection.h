@@ -358,6 +358,11 @@ public:
 
     //! evaluates the function with the given variant (which must belong to the function) and program (where the function must be defined) and returns the result
     /** @note Do not use this function with class methods
+
+        @note A fixed variant is run without any check of its functional domains (also not of the restriction
+        classes of an uncontrolled API, qore#7832): trusted C++ code that runs it for other code checks them itself
+        (QoreExternalVariant::getDomain(), qore_variant_uncontrolled_api_refused_classes()), or uses the form that
+        takes a QoreReflectionCaller
     */
     DLLEXPORT QoreValue evalFunction(const QoreExternalVariant* variant, const QoreListNode* args, QoreProgram* pgm,
             ExceptionSink* xsink) const;

@@ -1,7 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: parent - the module API, copy, snapshot and command checks run in the test's own process
-# test-platform: macos - binary test modules, module commands, AOT module loading and JIT code generation of builtin calls
+# test-platform: macos - binary test modules, module commands, AOT module loading and JIT code of builtin calls
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -93,6 +93,7 @@ public class UncontrolledApiRestrictionClassesTest inherits QUnit::Test {
         addTestCase("copies of classes", \copyTest());
         addTestCase("error descriptions", \errorTest());
         addTestCase("reflection", \reflectionTest());
+        addTestCase("a method that another module adds", \addedMethodTest());
         addTestCase("core uncontrolled APIs", \coreApiTest());
         addTestCase("snapshot", \snapshotTest());
         addTestCase("module command snapshot", \commandSnapshotTest());
@@ -292,7 +293,9 @@ auto sub n() { object o = create_object(\"UncontrolledProbe::Probe\"); return o.
             p.parse("%requires reflection
 auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
 auto sub cls(string c) { return run(auto sub () { return Reflection::Class::forName(c).newObject().value(); }); }
-auto sub func() { return run(auto sub () { return Reflection::Function::forName(\"UncontrolledProbe::call\").call(); }); }
+auto sub func() {
+    return run(auto sub () { return Reflection::Function::forName(\"UncontrolledProbe::call\").call(); });
+}
 auto sub vcall() {
     return run(auto sub () {
         return Reflection::Function::forName(\"UncontrolledProbe::call\").getVariants()[0].call();
@@ -324,6 +327,27 @@ auto sub vcallargs() {
         assertEq(res.uncontrolled.fs, res.network.fs, "FsProbe does not enforce NETWORK");
     }
 
+    #! a method that another module adds to a class in its own module context is that module's code: it enforces what
+    #! that module enforces, at most what the class enforces (qore#7832)
+    addedMethodTest() {
+        load_module("uncontrolledaddmethod");
+        hash<string, hash<string, auto>> res;
+        foreach hash<auto> i in ({"filesystem": PO_NO_FILESYSTEM, "uncontrolled": PO_NO_UNCONTROLLED_APIS, "none": 0}
+                .pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value);
+            p.parse("auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+object sub make() { return create_object(\"UncontrolledEnforce::EnfProbe\"); }
+auto sub value() { return run(auto sub () { object o = make(); return o.value(); }); }
+auto sub added() { return run(auto sub () { object o = make(); return o.added(); }); }
+", "added-method-" + i.key);
+            res{i.key} = {"value": p.callFunction("value"), "added": p.callFunction("added")};
+        }
+        assertEq({"value": 45, "added": 46}, res.none);
+        assertEq(45, res.filesystem.value, "the class's own method: its module enforces FILESYSTEM");
+        assertEq("INVALID-FUNCTION-ACCESS", res.filesystem.added, "the added method: its module enforces nothing");
+        assertRegex("^[A-Z-]+$", res.uncontrolled.added, "the baseline refuses it");
+    }
+
     #! the uncontrolled APIs of the library run no foreign code: they are not refused for the classes
     coreApiTest() {
         Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS);
@@ -346,7 +370,8 @@ auto sub vcallargs() {
             h, "unrestricted code");
         assertTrue(s.checkFile("/tmp"));
         assertEq(0, s.checkProcess(DOM_EXTERNAL_PROCESS));
-        assertThrows("INVALID-FUNCTION-ACCESS", \s.checkProcess(), DOM_PROCESS_CONTROL, "process control is not a class");
+        assertThrows("INVALID-FUNCTION-ACCESS", \s.checkProcess(), DOM_PROCESS_CONTROL,
+            "process control is not a class");
 
         foreach hash<auto> i in (ClassDomains.pairIterator()) {
             Program p(PO_NEW_STYLE | i.value);
@@ -513,6 +538,19 @@ auto sub vcallargs() {
             mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, the loader calls it");
         assertEq("42", res."first-load"."library-module-ext-dynamic-unrestricted",
             mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, unrestricted caller");
+        # code of restricted callers that a library loaded first by a PO_NO_FILESYSTEM loader parses in its own Program
+        # (with qore#7860) does not get the library's relief: refused with PROGRAM-ERROR as for the baseline; the code
+        # of an unrestricted caller keeps the library's behavior; in an evaluation Program of the library, as the
+        # baseline
+        assertEq("\"PROGRAM-ERROR\"", res."first-load"."library-parse-own-uncontrolled", mode + ": baseline parse");
+        assertEq("42", res."first-load"."library-parse-own-none", mode + ": unrestricted caller's code");
+        foreach string opt in (Classes) {
+            assertEq(res."first-load"."library-parse-own-uncontrolled", res."first-load"."library-parse-own-" + opt,
+                mode + ": " + opt + " caller's code parsed in a trusted library's Program: as PO_NO_UNCONTROLLED_APIS");
+            assertEq(res."first-load"."library-parse-eval-uncontrolled", res."first-load"."library-parse-eval-" + opt,
+                mode + ": " + opt + " caller's code in an evaluation Program of the library: as the baseline");
+        }
+
         # reflection objects bound to the Program of a library loaded first by restricted code: refused to that code
         # as with the baseline
         assertEq(res."first-load"."library-module-refl-baseline", res."first-load"."library-module-refl-filesystem",

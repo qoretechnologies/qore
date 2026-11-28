@@ -123,6 +123,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(uncontrolledprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module that adds a method to another module's class (qore#7832) ------------------------------------------
+# (uncontrolled-api/uncontrolledaddmethod-module.cpp)
+
+add_library(uncontrolledaddmethod MODULE uncontrolled-api/uncontrolledaddmethod-module.cpp)
+add_dependencies(uncontrolledaddmethod libqore)
+target_include_directories(uncontrolledaddmethod PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(uncontrolledaddmethod PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(uncontrolledaddmethod PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/uncontrolledaddmethod")
+if (CMAKE_HOST_APPLE)
+    target_link_options(uncontrolledaddmethod PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the module that declares the restriction classes that its runtime enforces (qore#7832) ------------------------
 # (uncontrolled-api/uncontrolledenforce-module.cpp)
 
@@ -421,7 +443,8 @@ target_compile_definitions(aotv1fail PRIVATE AOTV1_FAIL=1)
 target_compile_definitions(aotv1ok PRIVATE AOTV1_FAIL=0)
 
 # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
-foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe uncontrolledenforce dsoptprobe dbitargetprobe
+foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe uncontrolledenforce
+        uncontrolledaddmethod dsoptprobe dbitargetprobe
         restrictedbuiltinprobe
         tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
         ancestryprobe moddepbase moddepuser)

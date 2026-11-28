@@ -1030,6 +1030,11 @@ public:
         only once the class is in a namespace, so a class that is never added to one must set it before its first
         object).  0 is allowed; the refusal follows the value set.
 
+        A builtin method that another module adds to the class in its own module context (its init function) is that
+        module's code: it enforces what that module declared, at most what the class enforces.  A module must not add
+        methods to another module's class outside a module context (at run time): such a method, and the copy method
+        and destructor of the class, are judged by the class.
+
         The value belongs to the class's shared private data: the copies of the class (QoreClass(const QoreClass&),
         copy(), the copy of a class imported into another Program) keep it, and it is set for them all.  A class that
         inherits the class is refused what the class is refused, in addition to what its own runtime does not enforce.

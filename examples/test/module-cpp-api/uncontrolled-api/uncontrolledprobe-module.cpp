@@ -26,6 +26,7 @@
       \c classRefused(path), \c classEnforced(path): the module API of qore#7832
     - the class \c Snapshot: a QoreCallerRestrictionSnapshot of the code that creates it
     - \c foreignThread(): a snapshot and the caller's classes on a thread that Qore does not know
+    - \c parseInCurrentProgram(code, func): parses code in the current Program and calls its function \c func
     - the module commands \c uc (refused by \c PO_NO_UNCONTROLLED_APIS, counted otherwise), \c snapshot (records
       the classes of a snapshot of the issuer) and \c snapshot-thread (the same on a thread that Qore does not know);
       \c commandResults()
@@ -303,8 +304,8 @@ QoreValue Snapshot_classes(const QoreMethod& method, const void* ptr, QoreObject
 
 QoreValue Snapshot_checkFile(const QoreMethod& method, const void* ptr, QoreObject* self,
         AbstractPrivateData* private_data, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
-    return get_snapshot(private_data).checkFilesystemAccess(get_hard_value_param(args, 0).get<const QoreStringNode>()->c_str(), QSEC_READ,
-        xsink);
+    return get_snapshot(private_data).checkFilesystemAccess(
+        get_hard_value_param(args, 0).get<const QoreStringNode>()->c_str(), QSEC_READ, xsink);
 }
 
 QoreValue Snapshot_checkProcess(const QoreMethod& method, const void* ptr, QoreObject* self,
@@ -331,6 +332,24 @@ QoreValue Snapshot_allowsProcessOnThread(const QoreMethod& method, const void* p
     h->setKeyValue("restricts", restricts, xsink);
     h->setKeyValue("reason", new QoreStringNode(reason), xsink);
     return h.release();
+}
+
+//! parses code in the current Program and calls a function of it, as a template engine of a binary module parses
+//! the code that it is given in the Program of the code that calls it
+QoreValue f_parseInCurrentProgram(const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    // added to the code that the Program has (a Program can be parsed with parse() only once)
+    pgm->parsePending(get_hard_value_param(args, 0).get<const QoreStringNode>()->c_str(), "uncontrolled-parse", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    pgm->parseCommit(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return pgm->callFunction(get_hard_value_param(args, 1).get<const QoreStringNode>()->c_str(), nullptr, xsink);
 }
 
 //! takes a snapshot and asks for the caller's classes on a thread that Qore does not know: every class (fail closed)
@@ -494,6 +513,8 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
         stringTypeInfo, QORE_PARAM_NO_ARG, "a10");
     ns->addBuiltinVariant(nullptr, "commandResults", f_commandResults, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
     ns->addBuiltinVariant(nullptr, "foreignThread", f_foreignThread, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    ns->addBuiltinVariant(nullptr, "parseInCurrentProgram", f_parseInCurrentProgram, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "code", stringTypeInfo, QORE_PARAM_NO_ARG, "func");
 }
 
 void uncontrolledprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

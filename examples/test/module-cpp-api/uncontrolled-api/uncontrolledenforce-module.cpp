@@ -64,6 +64,11 @@ std::string twice_err;
 //! the module commands that were allowed
 std::atomic<int64> uc_count{0};
 
+//! returns the string argument \a i
+const char* arg_str(const QoreListNode* args, size_t i) {
+    return get_hard_value_param(args, i).get<const QoreStringNode>()->c_str();
+}
+
 //! returns the code of the exception in \a xsink and clears it
 std::string take_err(ExceptionSink& xsink) {
     std::string rv;
@@ -127,7 +132,7 @@ QoreValue f_scopeClass(const void* ptr, const QoreListNode* args, RuntimeConfig&
     if (*xsink) {
         return QoreValue();
     }
-    return create_class("UncontrolledEnfDyn", get_hard_value_param(args, 0).get<const QoreStringNode>()->c_str(), xsink);
+    return create_class("UncontrolledEnfDyn", arg_str(args, 0), xsink);
 }
 
 QoreValue f_scopeUnknown(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -143,7 +148,7 @@ QoreValue f_scopeUnknown(const void* ptr, const QoreListNode* args, RuntimeConfi
         QoreModuleEnforcementScope inner("no-such-module", &unknown);
         h->setKeyValue("err", new QoreStringNode(take_err(unknown)), xsink);
         h->setKeyValue("inner", inner.getEnforcedDomains(), xsink);
-        int64 dom = create_class("UncontrolledEnfDyn", get_hard_value_param(args, 0).get<const QoreStringNode>()->c_str(), xsink);
+        int64 dom = create_class("UncontrolledEnfDyn", arg_str(args, 0), xsink);
         h->setKeyValue("class_enforced", dom, xsink);
     }
     // a module that declared nothing
@@ -156,7 +161,7 @@ QoreValue f_scopeUnknown(const void* ptr, const QoreListNode* args, RuntimeConfi
 }
 
 QoreValue f_unscopedClassEnforced(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
-    return create_class("UncontrolledEnfDyn", get_hard_value_param(args, 0).get<const QoreStringNode>()->c_str(), xsink);
+    return create_class("UncontrolledEnfDyn", arg_str(args, 0), xsink);
 }
 
 //! loads a user module in a QoreModuleEnforcementScope of the module: the classes that the user module's code creates
@@ -167,12 +172,12 @@ QoreValue f_scopeLoadModule(const void* ptr, const QoreListNode* args, RuntimeCo
         return QoreValue();
     }
     // a class created in the scope itself takes the declaration
-    int64 own = create_class("UncontrolledEnfDyn", get_hard_value_param(args, 1).get<const QoreStringNode>()->c_str(),
+    int64 own = create_class("UncontrolledEnfDyn", arg_str(args, 1),
         xsink);
     if (*xsink) {
         return QoreValue();
     }
-    if (ModuleManager::runTimeLoadModule(get_hard_value_param(args, 0).get<const QoreStringNode>()->c_str(),
+    if (ModuleManager::runTimeLoadModule(arg_str(args, 0),
             getProgram(), xsink)) {
         return QoreValue();
     }
