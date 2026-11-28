@@ -86,6 +86,21 @@ class InspectingTemplateFileManager inherits TemplateFileManager {
     }
 }
 
+#! a template manager whose setup code sets a parse option
+class SettingTemplateManager inherits StaticTemplateManager {
+    private {
+        int opt;
+    }
+
+    constructor(int opt, *SandboxManager sm) : StaticTemplateManager(NOTHING, sm) {
+        self.opt = opt;
+    }
+
+    setupProgram(Program p) {
+        p.setParseOptions(opt);
+    }
+}
+
 #! a template manager that records the parse options of its template Programs after their setup
 class RecordingTemplateManager inherits StaticTemplateManager {
     public {
@@ -160,6 +175,8 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
             \readdRestrictionsTest());
         addTestCase("options that give more freedom are removed", \positiveOptionsTest());
         addTestCase("only compiled templates leave a restriction record", \restrictionRecordTest());
+        addTestCase("parse directives that give more freedom are refused", \directiveTest());
+        addTestCase("setup code that gives options that give more freedom is refused", \setupFreedomTest());
         addTestCase("the configuration of the sandbox includes the isolation domain and time zone limits",
             \snapshotFieldsTest());
         set_return_value(main());
@@ -446,6 +463,80 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
 }", "tenant");
         int opts = tenant.callFunction("template_options", po, getSandbox());
         assertEq(0, opts & StaticTextTemplateBase::RestrictedTemplateRemovedParseOptions, "tenant");
+    }
+
+    directiveTest() {
+        foreach string directive in (("allow-returns", "allow-statement-no-effect")) {
+            string bad = sprintf("{%%\n%%%s\n%%}<p>DIRECTIVE-7857</p>", directive);
+            string good = "<p>CLEAN-7857</p>";
+            foreach bool restricted in ((False, True)) {
+                string mode = (restricted ? "restricted " : "trusted ") + directive;
+                StaticTemplateManager stm(NOTHING, restricted ? getSandbox() : NOTHING);
+                if (restricted) {
+                    assertThrows("TEMPLATE-SANDBOX-ERROR", "more freedom", \stm.add(), ("d.html", bad), mode);
+                    assertFalse(stm.hasTemplate("d.html"), mode);
+                } else {
+                    stm.add("d.html", bad);
+                    assertEq("<p>DIRECTIVE-7857</p>", stm.render("d.html", {}).body, mode);
+                }
+                # the clean source is compiled under the same name
+                stm.add("d.html", good);
+                assertEq(good, stm.render("d.html", {}).body, mode);
+            }
+
+            # a template file: refused, then compiled again from the clean source, also after purge()
+            string path = tmp.path + DirSep + "directive.qhtml";
+            TemplateFileManager tfm(NOTHING, NOTHING, getSandbox());
+            date mtime = now_us();
+            writeFile(path, bad);
+            assertThrows("TEMPLATE-SANDBOX-ERROR", "more freedom", \tfm.render(), ("directive.qhtml", path, mtime, {}),
+                directive);
+            writeFile(path, good);
+            assertEq(good, tfm.render("directive.qhtml", path, mtime + 1D, {}).body, directive);
+            # the source with the directive again, then the clean source after a purge
+            writeFile(path, bad);
+            assertThrows("TEMPLATE-SANDBOX-ERROR", "more freedom", \tfm.render(),
+                ("directive.qhtml", path, mtime + 2D, {}), directive);
+            tfm.purge("directive.qhtml");
+            writeFile(path, good);
+            assertEq(good, tfm.render("directive.qhtml", path, mtime + 3D, {}).body, directive + " purged");
+            writeFile(path, good);
+            assertEq(good, tfm.render("directive.qhtml", path, mtime + 4D, {}).body, directive + " recompiled");
+        }
+    }
+
+    setupFreedomTest() {
+        foreach int opt in ((PO_ALLOW_RETURNS, PO_ALLOW_STATEMENT_NO_EFFECT)) {
+            foreach bool restricted in ((False, True)) {
+                # the option lock does not refuse these options; the check after the setup does
+                SettingTemplateManager setter(opt, restricted ? getSandbox() : NOTHING);
+                if (restricted) {
+                    # refused by the check after the setup, before the template source is parsed
+                    assertThrows("TEMPLATE-SANDBOX-ERROR", "setup code.*more freedom", \setter.add(),
+                        ("s.html", "SET-7857"));
+                    assertFalse(setter.hasTemplate("s.html"));
+                } else {
+                    setter.add("s.html", "SET-7857");
+                    assertEq("SET-7857", setter.render("s.html", {}).body);
+                }
+            }
+            # a template file whose setup code sets the option is refused when it is created
+            string path = tmp.path + DirSep + "setup-freedom.qhtml";
+            writeFile(path, "<p>SET-7857</p>");
+            code psetup = sub (Program p) { p.setParseOptions(opt); };
+            assertThrows("TEMPLATE-SANDBOX-ERROR", "setup code.*more freedom", sub () {
+                new FileTemplate(path, StaticTextTemplateBase::DefaultProgramOptions, psetup, getSandbox());
+            });
+            FileTemplate trusted(path, StaticTextTemplateBase::DefaultProgramOptions, psetup);
+            assertEq("<p>SET-7857</p>", trusted.render(now_us(), {}).body);
+        }
+
+        # an option that gives more freedom is never taken as a restriction of a template Program
+        Program p(StaticTextTemplateBase::DefaultProgramOptions | PO_ALLOW_RETURNS | PO_ALLOW_STATEMENT_NO_EFFECT
+            | PO_NO_FILESYSTEM);
+        int restrictions = StaticTextTemplateBase::getTemplateRestrictions(p);
+        assertEq(0, restrictions & StaticTextTemplateBase::RestrictedTemplateRemovedParseOptions);
+        assertEq(PO_NO_FILESYSTEM, restrictions & PO_NO_FILESYSTEM);
     }
 
     restrictionRecordTest() {

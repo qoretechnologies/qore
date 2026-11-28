@@ -134,6 +134,9 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         addTestCase("streamed files with more than one link", \streamLinkTest());
         addTestCase("a pre-compressed variant that is a link", \precompressedLinkTest());
         addTestCase("paths leading outside are answered as missing files", \outsideAsMissingTest());
+        addTestCase("a file replaced by a link after the checks", \swappedLinkTest());
+        addTestCase("a file replaced by a FIFO after the checks", \swappedFifoTest());
+        addTestCase("an index that leads outside of the root", \outsideIndexTest());
         set_return_value(main());
     }
 
@@ -1155,6 +1158,129 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         assertEq(rv_missing.code, rv_outside.code);
         assertEq("DEFAULT-7857", rv_outside.body);
         assertEq(rv_missing.body, rv_outside.body);
+    }
+
+    swappedLinkTest() {
+        string source = "<p>{{ 6 * 7 }}-SWAPPED-SOURCE-7857</p>";
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            hash<auto> h = addHandler(NOTHING, restricted);
+            TestFileHandler fh = h.handler;
+            writeFile(h.root + DirSep + "tpl.qhtml", source);
+            # each way of opening a served file: streamed, compressed on the fly and a range
+            list<hash<auto>> cases = (
+                {"name": "streamed", "headers": NOTHING},
+                {"name": "compressed", "headers": {"Accept-Encoding": "gzip"}, "size": 2000},
+                {"name": "range", "headers": {"Range": "bytes=0-3"}},
+            );
+            foreach hash<auto> c in (cases) {
+                string path = h.root + DirSep + c.name + ".txt";
+                writeFile(path, strmul("S", c.size ?? 10));
+                # the file is replaced by a link to the template after it was checked and before it is opened
+                fh.headers_hook = sub (string p) {
+                    makeLink(h.root + DirSep + "tpl.qhtml", p);
+                };
+                hash<auto> rv = request(h.url + "/" + c.name + ".txt", c.headers);
+                fh.headers_hook = NOTHING;
+                if (restricted) {
+                    assertEq(404, rv.code, sprintf("%s %s: %s", mode, c.name, rv.body));
+                    assertNotContains("<p>{{", rv.body, mode + " " + c.name);
+                } else if (c.name == "streamed") {
+                    # outside of restricted mode, the link is followed as before: the start of the template source
+                    # is sent (as many bytes as the file had)
+                    assertContains("<p>{{", rv.body, mode + " " + c.name);
+                }
+            }
+        }
+
+        # a pre-compressed variant replaced by a link after the checks is not used: the file itself is sent
+        hash<auto> h = addHandler(NOTHING, True);
+        TestFileHandler fh = h.handler;
+        fh.mtime_override = 2020-01-01T00:00:00Z;
+        string content = strmul("VARIANT-FILE-7857 ", 200);
+        writeFile(h.root + DirSep + "v.txt", content);
+        File gz();
+        gz.open2(h.root + DirSep + "v.txt.gz", O_CREAT | O_WRONLY | O_TRUNC);
+        gz.write(gzip(content));
+        gz.close();
+        File tgz();
+        tgz.open2(h.root + DirSep + "tpl.qhtml.gz", O_CREAT | O_WRONLY | O_TRUNC);
+        tgz.write(gzip(source));
+        tgz.close();
+        fh.headers_hook = sub (string p) {
+            makeLink(h.root + DirSep + "tpl.qhtml.gz", p + ".gz");
+        };
+        hash<auto> info;
+        hash<auto> rv = client.send(NOTHING, "GET", h.url + "/v.txt", {"Accept-Encoding": "gzip"}, NOTHING, \info);
+        fh.headers_hook = NOTHING;
+        string body = rv.body.typeCode() == NT_BINARY ? rv.body.toString() : rv.body;
+        assertEq(200, info."response-headers".status_code, "variant");
+        assertEq(content, body, "variant");
+    }
+
+    swappedFifoTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("no FIFOs");
+        }
+        # restricted mode only: outside of it, the open of a FIFO blocks as before
+        hash<auto> h = addHandler(NOTHING, True);
+        TestFileHandler fh = h.handler;
+        foreach hash<auto> c in (({"name": "streamed", "headers": NOTHING},
+                {"name": "range", "headers": {"Range": "bytes=0-3"}})) {
+            string path = h.root + DirSep + c.name + "-fifo.txt";
+            writeFile(path, "FIFO-7857");
+            # the file is replaced by a FIFO after it was checked and before it is opened
+            fh.headers_hook = sub (string p) {
+                unlink(p);
+                mkfifo(p);
+            };
+            date start = now_us();
+            hash<auto> rv = request(h.url + "/" + c.name + "-fifo.txt", c.headers);
+            fh.headers_hook = NOTHING;
+            assertEq(404, rv.code, c.name + ": " + rv.body);
+            # the request ends without waiting for the FIFO (the client timeout is 20 seconds)
+            assertLt(10s, now_us() - start, c.name);
+        }
+
+        # a template file replaced by a FIFO before it is read
+        string tpath = h.root + DirSep + "fifo.qhtml";
+        hash<auto> opt = {
+            "psetup": sub (Program p) {
+                unlink(tpath);
+                mkfifo(tpath);
+            },
+        };
+        h = addHandler(opt, True);
+        tpath = h.root + DirSep + "fifo.qhtml";
+        writeFile(tpath, "<p>FIFO-TEMPLATE-7857</p>");
+        hash<auto> rv = request(h.url + "/fifo.qhtml");
+        assertEq(500, rv.code, rv.body);
+        assertContains("TEMPLATE-FILE-ERROR", rv.body, "template");
+    }
+
+    outsideIndexTest() {
+        string outside = tmp.path + DirSep + "outside-index.html";
+        writeFile(outside, "OUTSIDE-INDEX-7857");
+        hash<auto> h = addHandler(NOTHING, True);
+        # an index that leads outside to a file that exists, and one that leads outside to a file that does not
+        foreach hash<auto> c in (({"dir": "existing", "target": outside},
+                {"dir": "dangling", "target": tmp.path + DirSep + "no-such-index.html"},
+                {"dir": "none"})) {
+            mkdir(h.root + DirSep + c.dir);
+            writeFile(h.root + DirSep + c.dir + DirSep + "file.txt", "F");
+            if (c.target) {
+                makeLink(c.target, h.root + DirSep + c.dir + DirSep + "index.html");
+            }
+        }
+        hash<auto> none = request(h.url + "/none/");
+        assertEq(200, none.code, none.body);
+        foreach string dir in (("existing", "dangling")) {
+            hash<auto> rv = request(h.url + "/" + dir + "/");
+            # answered as a directory without an index: the listing
+            assertEq(none.code, rv.code, dir + ": " + rv.body);
+            assertContains(">file.txt<", rv.body, dir);
+            assertNotContains("OUTSIDE-INDEX-7857", rv.body, dir);
+        }
     }
 
     removedFileTest() {
