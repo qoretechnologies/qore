@@ -1005,6 +1005,10 @@ private:
         static or global variable or a module), which runs once, and the function is optimized: a function compiled
         without optimization (getBigFunctionThreshold()) keeps every instruction of the inline sequences, and their
         blocks must not make it one.  The tables are then not made, and SROA promotes the slots.
+
+        QORE_IR_OPT_STATS prints the choice for each function (temp-exit-cleanup), with the reason that a function
+        keeps the calls: budget, init, other-reads, optnone, big-fn (the inline sequences would make it optnone),
+        slot (a slot that is no entry-block alloca of the function) or cancelled.
     */
     void inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func);
 

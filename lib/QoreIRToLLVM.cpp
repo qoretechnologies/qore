@@ -7438,17 +7438,20 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
             }
         }
     }
-    // every slot of the entries is still there
+    // every slot of the entries is still there, and is what finalizeCleanupFrameTable() requires of it: an alloca
+    // of the entry block of this function
     for (size_t i = 0; !kept && i < calls.size(); ++i) {
         const ExitCleanupCall& c = calls[i];
         const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
         if (c.first + static_cast<size_t>(c.count) > table.size()) {
-            kept = "slots";
+            kept = "slot";
             break;
         }
         for (unsigned j = c.first; j < c.first + c.count; ++j) {
-            if (!table.slots[j]) {
-                kept = "slots";
+            auto* alloca = llvm::dyn_cast_or_null<llvm::AllocaInst>(static_cast<llvm::Value*>(table.slots[j]));
+            if (!alloca || alloca->getParent() != &llvm_func->getEntryBlock()) {
+                assert(false && "a slot of an exit cleanup table is not an entry-block alloca of its function");
+                kept = "slot";
                 break;
             }
         }
@@ -7473,7 +7476,8 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
                 }
             }
             if (llvm_func->size() + added >= big_fn_threshold) {
-                kept = "optnone";
+                // the inline sequences would make the function one without optimization
+                kept = "big-fn";
             }
         }
     }

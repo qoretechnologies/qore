@@ -351,9 +351,8 @@ for (int pass = 0; pass < 2; ++pass) {
                 assertFalse(stats{"f" + n}.table, mode + " f" + n);
             }
             assertTrue(stats.many.table, mode + " many");
-            # its inline sequences would exceed the budget, or an exception edge of a statement with many temporaries
-            # reads the table too
-            assertTrue(inlist(stats.many.kept, ("budget", "other-reads")), mode + " many: " + stats.many.kept);
+            # its inline sequences exceed the budget, which is checked before any other condition
+            assertEq("budget", stats.many.kept, mode + " many kept");
             stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()), "QORE_IR_OPT_STATS=1 " + TableEnv),
                 getNames());
             foreach int n in (Sizes) {
@@ -393,6 +392,8 @@ for (int pass = 0; pass < 2; ++pass) {
                 run((qcc, "-O3") + control.args + ("-c", "--output-dir=" + out_dir, src), control.env);
                 string object = out_dir + "/object-" + i.key + ".qo";
                 assertTrue(is_file(object), label);
+                # the release of the locals at the exits calls qore_rt_cleanup_run_frame() too, above its own budget
+                # (prepareBoxedExitCleanupArray()), so the fixtures have few locals
                 string undefined = run(("nm", "-u", object));
                 assertEq(control.table, undefined =~ /qore_rt_cleanup_run_frame/, label);
             }
