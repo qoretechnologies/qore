@@ -2419,7 +2419,8 @@ public class HttpListenerInterface inherits AbstractLogger {
 
     #! Removes a dedicated socket handler from the listener
     /** @note The object of the listener that handlers get refuses this variant to restricted code and to the code of a
-        tenant (a sandbox with an isolation domain governs it), which cannot tell whose connection it removes; such
+        tenant (the owner rules apply to it, see @ref Qore::SandboxManager::isTenantIsolated()
+        "SandboxManager::isTenantIsolated()"), which cannot tell whose connection it removes; such
         code uses removeExternalDedicatedSocket(softstring, AbstractHttpSocketHandlerInterface) with its own handler
     */
     removeExternalDedicatedSocket(softstring id) {
@@ -2509,7 +2510,8 @@ public class HttpListenerInterface inherits AbstractLogger {
             of its requests); any other value, such as the internal key of a connection, closes nothing
 
         @note The object of the listener that handlers get refuses this variant to restricted code and to the code of a
-        tenant (a sandbox with an isolation domain governs it), which cannot tell whose session it closes; such code
+        tenant (the owner rules apply to it, see @ref Qore::SandboxManager::isTenantIsolated()
+        "SandboxManager::isTenantIsolated()"), which cannot tell whose session it closes; such code
         uses signalPersistentSessionClose(softstring, AbstractHttpRequestHandler) with its own handler
     */
     signalPersistentSessionClose(softstring uh) {
