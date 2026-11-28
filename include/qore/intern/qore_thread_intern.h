@@ -2903,6 +2903,10 @@ DLLLOCAL QoreProgram* qore_caller_cache_program();
 //! Makes the next \a count resolutions of the sandbox that governs the thread in qore_caller_sandbox_state() fail as
 //! if no memory could be allocated (debug builds, for tests)
 DLLLOCAL void qore_dbg_fail_next_sandbox_resolutions(int count);
+
+//! Makes the next \a count records of calls of call references and closures with sandbox provenance fail as if no
+//! memory could be allocated (debug builds, for tests; qore#7028)
+DLLLOCAL void qore_dbg_fail_next_call_site_records(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside
@@ -2989,6 +2993,13 @@ public:
     */
     DLLLOCAL static __attribute__((noinline, cold)) void applyCallProvenance(QoreSandboxProvenanceHelper& helper,
         QoreSandboxContext* captured, const ResolvedCallReferenceNode* callback);
+
+    //! Applies the provenance of a call reference or closure that is called, if it has any, and records the call
+    /** QoreSandboxProvenanceHelper(const ResolvedCallReferenceNode*) calls it: the lookup of the provenance and the
+        cold recording (applyCallProvenance()) out of line, so that the constructor keeps nothing across the lookup
+    */
+    DLLLOCAL static void applyCallReferenceProvenance(QoreSandboxProvenanceHelper& helper,
+        const ResolvedCallReferenceNode* callback);
 
     //! Applies a provenance context to an inactive helper (QoreSandboxProvenanceHelper::apply()) in thread \a td
     /** @return true if the helper took the reference to \a captured, false if the same context is already in effect

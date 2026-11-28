@@ -960,10 +960,11 @@ public:
         const QoreStackLocation* caller_frame;
         //! the provenance of the reference or closure, which the helper holds a reference to
         const QoreSandboxContext* ctx;
-        //! the Program that the call enters (the reference's or closure's), or nullptr if it gives none
+        //! the Program that the call enters: the reference's or closure's for a call of user code, the Program of
+        //! the code that made the call (\c caller_pgm) for a call of a builtin, which runs there
         const QoreProgram* entered;
-        //! the Program of the code that made the call: the Program of \c caller_frame, or the thread's current
-        //! Program without it
+        //! the Program that the code that made the call runs in (the thread's current Program), which the builtin
+        //! calls that it makes record
         const QoreProgram* caller_pgm;
     };
     //! the calls of call references and closures with sandbox provenance that run in this thread, innermost last
@@ -8456,13 +8457,16 @@ static bool qore_provenance_exceeds_program(const QoreSandboxContext& ctx, QoreP
     Program): it also records the sandbox of the code that made it, and a Program that that sandbox does not govern is
     not the code that made the call
 */
-/** A record does not judge a builtin call that reports the Program of the code that made the recorded call when that
-    call enters another Program: the builtin is not called by the call's code, whose builtin calls record the Program
-    that the call enters, but by an argument expression of the call, which the calling code evaluates (inside the call
-    in some execution modes and paths, before it in others) and which is that code's call.  (The frame of a closure or
-    user function that the call runs records the calling code's Program as well; the builtin calls made in it record
-    the Program that it runs in.)  So a record never lets a builtin call report a Program other than the Program of the
-    code that made the recorded call.
+/** A record does not judge a builtin call that reports the Program that the code that made the recorded call runs
+    in, when the call enters another Program: the code of a call of user code (and its default argument values) runs
+    with the Program that the call enters, whose builtin calls record it, so such a builtin call is not the call's but
+    an argument expression's, which the calling code evaluates (inside the call in some execution modes and paths,
+    before it in others) and which is that code's call.  A call of a builtin (a reference to a builtin method or static
+    method), whose own frame records the calling code's Program, is recorded as entering the calling code's Program,
+    so its frame is always judged; so is every builtin call of a call that enters the calling code's own Program, where
+    an argument cannot be told from a default argument value of the code of the call (which fails closed).  So a record
+    never lets a builtin call report a Program other than the Program that the code that made the recorded call runs
+    in.
 
     @param pgm the Program that the builtin call reports
 */
@@ -10827,13 +10831,38 @@ QoreCallerSandboxHelper::~QoreCallerSandboxHelper() {
 
 QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const ResolvedCallReferenceNode* callback) {
     if (callback) {
-        // a reference or closure without provenance records nothing; the recording is out of line (qore#7028)
-        QoreSandboxContext* captured = qore_get_call_reference_provenance(callback);
-        if (captured) {
-            QoreCallerSandboxHelper::applyCallProvenance(*this, captured, callback);
-        }
+        QoreCallerSandboxHelper::applyCallReferenceProvenance(*this, callback);
     }
 }
+
+void QoreCallerSandboxHelper::applyCallReferenceProvenance(QoreSandboxProvenanceHelper& helper,
+        const ResolvedCallReferenceNode* callback) {
+    // a reference or closure without provenance records nothing; the recording is out of line (qore#7028)
+    QoreSandboxContext* captured = qore_get_call_reference_provenance(callback);
+    if (captured) {
+        applyCallProvenance(helper, captured, callback);
+    }
+}
+
+#ifdef DEBUG
+//! the number of the next call records that fail as if no memory could be allocated (debug builds, for tests)
+static std::atomic<int> dbg_fail_call_site_records{0};
+
+void qore_dbg_fail_next_call_site_records(int count) {
+    dbg_fail_call_site_records.store(count > 0 ? count : 0);
+}
+
+//! Returns true if a call record must fail (debug builds, for tests)
+static bool qore_dbg_fail_call_site_record() {
+    int count = dbg_fail_call_site_records.load();
+    while (count > 0) {
+        if (dbg_fail_call_site_records.compare_exchange_weak(count, count - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
 
 void QoreCallerSandboxHelper::applyCallProvenance(QoreSandboxProvenanceHelper& helper,
         QoreSandboxContext* captured, const ResolvedCallReferenceNode* callback) {
@@ -10847,11 +10876,22 @@ void QoreCallerSandboxHelper::applyCallProvenance(QoreSandboxProvenanceHelper& h
     // the call is recorded with the frame of the code that makes it, that code's Program and the Program that the
     // call enters, before the provenance is applied, so that the record is popped after anything that the call
     // applies (see ~QoreSandboxProvenanceHelper())
+    // the Program that the calling code runs in, which its builtin calls record (a frame records the Program of the
+    // code that called its code); a call of user code enters the reference's or closure's Program in a frame of its
+    // own, while the own frame of a builtin that a reference calls records the calling code's Program
     const QoreStackLocation* caller = td->current_stack_location.load(std::memory_order_relaxed);
+    const QoreProgram* caller_pgm = td->current_pgm;
+    const QoreFunction* cf = callback->getFunction();
+    bool user = cf && cf->hasUser() && !cf->hasBuiltin();
     bool recorded = false;
     try {
-        td->call_site_records.push_back({&helper, caller, captured, callback->getProgram(),
-            caller ? caller->getProgram() : td->current_pgm});
+#ifdef DEBUG
+        if (qore_dbg_fail_call_site_record()) {
+            throw std::bad_alloc();
+        }
+#endif
+        td->call_site_records.push_back({&helper, caller, captured, user ? callback->getProgram() : caller_pgm,
+            caller_pgm});
         recorded = true;
     } catch (std::bad_alloc&) {
         // fails closed while this call runs (the outermost lost call clears it)
