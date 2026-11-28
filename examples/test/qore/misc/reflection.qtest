@@ -1104,7 +1104,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("FutureImpl", "get", ("timeout_ms",));
         assertNamedConstructorVariantCount("ThreadPool",
             ("max_threads", "min_idle_threads", "max_idle_threads", "idle_release_timeout"));
-        assertNamedClassMethodVariantCount("ThreadPool", "submit", ("task", "cancel_callback"));
+        assertNamedClassMethodVariantCount("ThreadPool", "submit", ("task", "cancel_callback", "cancel_data"));
         assertNamedConstructorVariantCount("AbstractConnectionPool", ("options",));
         assertNamedClassMethodVariantCount("AbstractConnectionPool", "destroyResource", ("resource",));
         assertNamedClassMethodVariantCount("AbstractConnectionPool", "resetResource", ("resource",));
