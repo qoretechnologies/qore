@@ -424,9 +424,8 @@ void QoreMLPipeline::fitMatrix(const MatrixXd& X, const VectorXd* y, ExceptionSi
         return;
     }
 
-    MatrixXd current = X;
-
-    // Process all steps except the last
+    // the order of the steps and the target are checked before any step is fit, so that a refused fit leaves the
+    // pipeline as it was
     for (size_t i = 0; i < steps.size() - 1; ++i) {
         if (!isTransformer(steps[i].type)) {
             xsink->raiseException("ML-PIPELINE-ERROR",
@@ -435,6 +434,30 @@ void QoreMLPipeline::fitMatrix(const MatrixXd& X, const VectorXd* y, ExceptionSi
                 steps[i].name.c_str(), static_cast<int>(i));
             return;
         }
+    }
+    if (!y) {
+        const char* supervised = nullptr;
+        switch (steps.back().type) {
+            case PipelineStepType::LINEAR_REGRESSION: supervised = "LinearRegression"; break;
+            case PipelineStepType::LOGISTIC_REGRESSION: supervised = "LogisticRegression"; break;
+            case PipelineStepType::KNN_CLASSIFICATION: supervised = "KNN"; break;
+            default: break;
+        }
+        if (supervised) {
+            xsink->raiseException("ML-PIPELINE-ERROR", "%s estimator requires target vector y; use fitMatrix(X, y)",
+                supervised);
+            return;
+        }
+    }
+
+    // the steps are fit one after the other, each on the output of the steps before it, so once a step is fit, the
+    // pipeline is fitted only when all of its steps are: a failure of a later step leaves the pipeline unfitted
+    fitted = false;
+
+    MatrixXd current = X;
+
+    // Process all steps except the last
+    for (size_t i = 0; i < steps.size() - 1; ++i) {
         current = fitTransformer(steps[i], current, xsink);
         if (*xsink) {
             return;
@@ -543,6 +566,9 @@ void QoreMLPipeline::fitMatrix(const MatrixXd& X, const VectorXd* y, ExceptionSi
         }
     }
 
+    if (*xsink) {
+        return;
+    }
     fitted = true;
 }
 

@@ -134,22 +134,48 @@ std::string QorePolynomialFeatures::termName(const Term& term) const {
 
 void QorePolynomialFeatures::fit(const MatrixXd& X, ExceptionSink* xsink) {
     std::lock_guard<std::mutex> lk(mtx);
+    std::vector<Term> prev_terms;
+    fitLocked(X, prev_terms, xsink);
+}
 
+int QorePolynomialFeatures::fitLocked(const MatrixXd& X, std::vector<Term>& prev_terms, ExceptionSink* xsink) {
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-POLYNOMIAL-FEATURES-ERROR",
             "cannot fit on empty data");
-        return;
+        return -1;
     }
 
-    n_features = (int)X.cols();
-    generateTerms();
+    // the new terms replace the previous ones, which are kept in prev_terms to be restored if the fit fails
+    int prev_features = n_features;
+    int prev_output_cols = n_output_cols;
+    prev_terms.clear();
+    prev_terms.swap(terms);
+    try {
+        n_features = (int)X.cols();
+        generateTerms();
+    } catch (...) {
+        restoreLocked(prev_terms, prev_features, prev_output_cols, fitted);
+        throw;
+    }
     fitted = true;
+    return 0;
+}
+
+void QorePolynomialFeatures::restoreLocked(std::vector<Term>& prev_terms, int prev_features, int prev_output_cols,
+        bool prev_fitted) {
+    terms.swap(prev_terms);
+    n_features = prev_features;
+    n_output_cols = prev_output_cols;
+    fitted = prev_fitted;
 }
 
 MatrixXd QorePolynomialFeatures::transform(const MatrixXd& X,
     ExceptionSink* xsink) const {
     std::lock_guard<std::mutex> lk(mtx);
+    return transformLocked(X, xsink);
+}
 
+MatrixXd QorePolynomialFeatures::transformLocked(const MatrixXd& X, ExceptionSink* xsink) const {
     if (!fitted) {
         xsink->raiseException("ML-POLYNOMIAL-FEATURES-ERROR",
             "transformer has not been fitted");
@@ -172,11 +198,27 @@ MatrixXd QorePolynomialFeatures::transform(const MatrixXd& X,
 
 MatrixXd QorePolynomialFeatures::fitTransform(const MatrixXd& X,
     ExceptionSink* xsink) {
-    fit(X, xsink);
-    if (*xsink) {
+    std::lock_guard<std::mutex> lk(mtx);
+    // the fit and the transform succeed together, or the previous fit is kept
+    bool prev_fitted = fitted;
+    int prev_features = n_features;
+    int prev_output_cols = n_output_cols;
+    std::vector<Term> prev_terms;
+    if (fitLocked(X, prev_terms, xsink)) {
         return MatrixXd();
     }
-    return transform(X, xsink);
+    MatrixXd result;
+    try {
+        result = transformLocked(X, xsink);
+    } catch (...) {
+        restoreLocked(prev_terms, prev_features, prev_output_cols, prev_fitted);
+        throw;
+    }
+    if (*xsink) {
+        restoreLocked(prev_terms, prev_features, prev_output_cols, prev_fitted);
+        return MatrixXd();
+    }
+    return result;
 }
 
 QoreListNode* QorePolynomialFeatures::getOutputFeatureNames(

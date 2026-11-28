@@ -31,7 +31,12 @@ class QoreNaiveBayes : public QoreMLModel {
 public:
     DLLLOCAL QoreNaiveBayes(double var_smoothing);
 
-    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
+    //! Fits the model (thread-safe)
+    /** The new state replaces the model's only when the fit succeeds, together with the field names and the target
+        field if given; a refused fit leaves the model as it was (qore#7854).
+    */
+    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
     DLLLOCAL void update(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* predict(const RowVectorXd& point, ExceptionSink* xsink) const;
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;

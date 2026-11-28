@@ -32,7 +32,9 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <new>
 #include <numeric>
+#include <stdexcept>
 
 // Extern declarations for hashdecls (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclKNNClassificationResult;
@@ -59,7 +61,8 @@ double QoreKNN::computeDistance(const RowVectorXd& a, const RowVectorXd& b) cons
     return 1.0 - a.dot(b) / (norm_a * norm_b);
 }
 
-void QoreKNN::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
+void QoreKNN::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
@@ -82,9 +85,39 @@ void QoreKNN::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
         return;
     }
 
+    // the new state is built aside and replaces the model's only when it is complete (qore#7854)
+    MatrixXd new_data;
+    VectorXd new_labels;
+    std::vector<std::string> new_names;
+    std::string new_target;
+    try {
+        new_data = X;
+        new_labels = y;
+        if (names) {
+            new_names = *names;
+        }
+        if (target) {
+            new_target = *target;
+        }
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-KNN-ERROR", "not enough memory to fit the model to " QLLD " rows",
+            (int64)X.rows());
+        return;
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-KNN-ERROR", "not enough memory to fit the model to " QLLD " rows",
+            (int64)X.rows());
+        return;
+    }
+
     n_features = static_cast<int>(X.cols());
-    ref_data = X;
-    ref_labels = y;
+    ref_data.swap(new_data);
+    ref_labels.swap(new_labels);
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
 }
 

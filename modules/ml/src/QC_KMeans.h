@@ -61,7 +61,10 @@ public:
     DLLLOCAL std::string getAlgorithmName() const override { return "KMeans"; }
 
     //! Full batch fit
-    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink);
+    /** The new state replaces the model's only when the fit succeeds, together with the field names if given; a
+        failed or cancelled fit leaves the model as it was (qore#7854).
+    */
+    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
     //! Mini-batch online update
     DLLLOCAL void update(const MatrixXd& data, ExceptionSink* xsink);

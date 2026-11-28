@@ -147,7 +147,7 @@ void QoreKMeans::updateCentroids(const MatrixXd& data, const std::vector<int>& a
     centroid_counts = counts;
 }
 
-void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink) {
+void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
     std::lock_guard<std::mutex> lk(mtx);
     int n = static_cast<int>(data.rows());
     if (n == 0) {
@@ -161,6 +161,41 @@ void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink) {
             "reduce k or provide more data", k, n);
         return;
     }
+
+    // the field names change with the model
+    std::vector<std::string> new_names;
+    if (names) {
+        new_names = *names;
+    }
+
+    // a fit that fails or is cancelled leaves the model as it was before the fit: its state is moved aside here and
+    // moved back unless the fit succeeds; the centroid counts are copied, as a fit without iterations keeps them,
+    // before the centroids are moved, so that a failed copy leaves the model as it was
+    struct PreviousState {
+        QoreKMeans& m;
+        std::vector<int> centroid_counts;
+        MatrixXd centroids;
+        std::mt19937 rng;
+        double inertia;
+        int n_features;
+        bool fitted;
+        bool keep = false;
+
+        PreviousState(QoreKMeans& m) : m(m), centroid_counts(m.centroid_counts), centroids(std::move(m.centroids)),
+                rng(m.rng), inertia(m.inertia), n_features(m.n_features), fitted(m.fitted) {
+        }
+
+        ~PreviousState() {
+            if (!keep) {
+                m.centroids = std::move(centroids);
+                m.centroid_counts.swap(centroid_counts);
+                m.rng = rng;
+                m.inertia = inertia;
+                m.n_features = n_features;
+                m.fitted = fitted;
+            }
+        }
+    } previous(*this);
 
     n_features = static_cast<int>(data.cols());
 
@@ -205,6 +240,10 @@ void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink) {
     }
 
     fitted = true;
+    if (names) {
+        field_names.swap(new_names);
+    }
+    previous.keep = true;
 }
 
 void QoreKMeans::update(const MatrixXd& data, ExceptionSink* xsink) {
@@ -223,6 +262,11 @@ void QoreKMeans::update(const MatrixXd& data, ExceptionSink* xsink) {
 
     int n = static_cast<int>(data.rows());
 
+    // the batch updates copies of the centroids and their counts, which replace the model's only when the whole
+    // batch succeeds, so that a failed or cancelled update leaves the model as it was
+    MatrixXd new_centroids = centroids;
+    std::vector<int> new_counts = centroid_counts;
+
     // Mini-batch update (Sculley 2010)
     for (int i = 0; i < n; ++i) {
         if (i % 100 == 0 && qore_check_cancel(xsink, "KMeans update")) {
@@ -232,7 +276,7 @@ void QoreKMeans::update(const MatrixXd& data, ExceptionSink* xsink) {
         double min_dist = std::numeric_limits<double>::max();
         int best = 0;
         for (int c = 0; c < k; ++c) {
-            double d = (data.row(i) - centroids.row(c)).squaredNorm();
+            double d = (data.row(i) - new_centroids.row(c)).squaredNorm();
             if (d < min_dist) {
                 min_dist = d;
                 best = c;
@@ -241,25 +285,29 @@ void QoreKMeans::update(const MatrixXd& data, ExceptionSink* xsink) {
 
         // Update centroid with learning rate 1/(count+1)
         // the count saturates at its maximum, where the learning rate no longer changes
-        if (centroid_counts[best] < INT32_MAX - 1) {
-            ++centroid_counts[best];
+        if (new_counts[best] < INT32_MAX - 1) {
+            ++new_counts[best];
         }
-        double lr = 1.0 / centroid_counts[best];
-        centroids.row(best) = (1.0 - lr) * centroids.row(best) + lr * data.row(i);
+        double lr = 1.0 / new_counts[best];
+        new_centroids.row(best) = (1.0 - lr) * new_centroids.row(best) + lr * data.row(i);
     }
 
     // Recompute inertia on this batch
-    inertia = 0.0;
+    double new_inertia = 0.0;
     for (int i = 0; i < n; ++i) {
         double min_dist = std::numeric_limits<double>::max();
         for (int c = 0; c < k; ++c) {
-            double d = (data.row(i) - centroids.row(c)).squaredNorm();
+            double d = (data.row(i) - new_centroids.row(c)).squaredNorm();
             if (d < min_dist) {
                 min_dist = d;
             }
         }
-        inertia += min_dist;
+        new_inertia += min_dist;
     }
+
+    centroids.swap(new_centroids);
+    centroid_counts.swap(new_counts);
+    inertia = new_inertia;
 }
 
 QoreHashNode* QoreKMeans::predictInternal(const RowVectorXd& point, ExceptionSink* xsink) const {

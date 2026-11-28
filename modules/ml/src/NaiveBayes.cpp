@@ -27,7 +27,7 @@ double QoreNaiveBayes::logPdf(double x, double mean, double var) const {
 }
 
 void QoreNaiveBayes::fit(const MatrixXd& X, const VectorXd& y,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, const std::vector<std::string>* names, const std::string* target) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
@@ -41,36 +41,46 @@ void QoreNaiveBayes::fit(const MatrixXd& X, const VectorXd& y,
         return;
     }
 
-    n_features = (int)X.cols();
-    total_samples = (int)X.rows();
+    // the new state is built aside and replaces the model's state only when the fit succeeds, so that a failed fit
+    // leaves the model as it was; the field names and the target field change with it
+    std::vector<std::string> new_names;
+    if (names) {
+        new_names = *names;
+    }
+    std::string new_target;
+    if (target) {
+        new_target = *target;
+    }
+    int new_n_features = (int)X.cols();
+    int new_total_samples = (int)X.rows();
 
     // Determine unique classes
     std::set<double> unique_classes;
     for (int64_t i = 0; i < y.size(); ++i) {
         unique_classes.insert(y(i));
     }
-    classes.assign(unique_classes.begin(), unique_classes.end());
-    n_classes = (int)classes.size();
+    std::vector<double> new_classes(unique_classes.begin(), unique_classes.end());
+    int new_n_classes = (int)new_classes.size();
 
     // Compute per-class statistics using Welford's online algorithm (single pass)
-    class_stats.resize(n_classes);
-    for (int c = 0; c < n_classes; ++c) {
-        ClassStats& cs = class_stats[c];
+    std::vector<ClassStats> new_stats(new_n_classes);
+    for (int c = 0; c < new_n_classes; ++c) {
+        ClassStats& cs = new_stats[c];
         cs.count = 0;
-        cs.mean = VectorXd::Zero(n_features);
-        cs.var = VectorXd::Zero(n_features);  // accumulates M2 (sum of squared diffs)
+        cs.mean = VectorXd::Zero(new_n_features);
+        cs.var = VectorXd::Zero(new_n_features);  // accumulates M2 (sum of squared diffs)
     }
 
     // Single pass: accumulate mean and M2 per class using Welford's method
     for (int64_t i = 0; i < y.size(); ++i) {
         // Find class index
         int c = -1;
-        for (int k = 0; k < n_classes; ++k) {
-            if (y(i) == classes[k]) { c = k; break; }
+        for (int k = 0; k < new_n_classes; ++k) {
+            if (y(i) == new_classes[k]) { c = k; break; }
         }
         if (c < 0) { continue; }
 
-        ClassStats& cs = class_stats[c];
+        ClassStats& cs = new_stats[c];
         cs.count++;
         VectorXd x = X.row(i).transpose();
         VectorXd delta = x - cs.mean;
@@ -80,17 +90,28 @@ void QoreNaiveBayes::fit(const MatrixXd& X, const VectorXd& y,
     }
 
     // Finalize: convert M2 to population variance, add smoothing, compute priors
-    for (int c = 0; c < n_classes; ++c) {
-        ClassStats& cs = class_stats[c];
+    for (int c = 0; c < new_n_classes; ++c) {
+        ClassStats& cs = new_stats[c];
         if (cs.count > 1) {
             cs.var /= cs.count;  // population variance (matches sklearn)
         } else {
-            cs.var = VectorXd::Zero(n_features);
+            cs.var = VectorXd::Zero(new_n_features);
         }
         cs.var.array() += var_smoothing;
-        cs.prior = std::log((double)cs.count / total_samples);
+        cs.prior = std::log((double)cs.count / new_total_samples);
     }
 
+    n_features = new_n_features;
+    total_samples = new_total_samples;
+    classes.swap(new_classes);
+    n_classes = new_n_classes;
+    class_stats.swap(new_stats);
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
 }
 
@@ -104,6 +125,10 @@ void QoreNaiveBayes::update(const MatrixXd& X, const VectorXd& y,
         return;
     }
 
+    // the statistics are updated in a copy that replaces the model's statistics only when the whole batch has been
+    // processed, so that a failed update leaves the model as it was
+    std::vector<ClassStats> new_stats = class_stats;
+
     // Online update: adjust means and variances with new data
     for (int c = 0; c < n_classes; ++c) {
         std::vector<int> indices;
@@ -116,7 +141,7 @@ void QoreNaiveBayes::update(const MatrixXd& X, const VectorXd& y,
             continue;
         }
 
-        ClassStats& cs = class_stats[c];
+        ClassStats& cs = new_stats[c];
         int new_count = (int)indices.size();
         int combined = cs.count + new_count;
 
@@ -152,11 +177,14 @@ void QoreNaiveBayes::update(const MatrixXd& X, const VectorXd& y,
         cs.count = combined;
     }
 
-    total_samples += (int)X.rows();
+    int new_total_samples = total_samples + (int)X.rows();
     // Update priors
     for (int c = 0; c < n_classes; ++c) {
-        class_stats[c].prior = std::log((double)class_stats[c].count / total_samples);
+        new_stats[c].prior = std::log((double)new_stats[c].count / new_total_samples);
     }
+
+    class_stats.swap(new_stats);
+    total_samples = new_total_samples;
 }
 
 QoreHashNode* QoreNaiveBayes::predictInternal(const RowVectorXd& point,

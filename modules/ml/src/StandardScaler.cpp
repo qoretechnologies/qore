@@ -28,9 +28,24 @@
 #include "QC_StandardScaler.h"
 #include "ml_serialization.h"
 
+#include <new>
+
 extern const TypedHashDecl* hashdeclStandardScalerInfo;
 
-void QoreStandardScaler::fit(const MatrixXd& data, ExceptionSink* xsink) {
+//! computes the mean and the standard deviation of each column of @p data
+static void ssComputeParams(const MatrixXd& data, VectorXd& mean_vec, VectorXd& std_vec) {
+    Eigen::Index n_features = data.cols();
+    mean_vec = data.colwise().mean();
+    std_vec.resize(n_features);
+    for (Eigen::Index j = 0; j < n_features; ++j) {
+        double variance = (data.col(j).array() - mean_vec(j)).square().mean();
+        double std_val = std::sqrt(variance);
+        // Avoid division by zero: if std is near zero, set to 1.0
+        std_vec(j) = (std_val > 1e-10) ? std_val : 1.0;
+    }
+}
+
+void QoreStandardScaler::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
@@ -39,20 +54,26 @@ void QoreStandardScaler::fit(const MatrixXd& data, ExceptionSink* xsink) {
         return;
     }
 
-    n_features = static_cast<int>(data.cols());
-
-    // Compute mean per feature
-    mean_vec = data.colwise().mean();
-
-    // Compute std per feature
-    std_vec.resize(n_features);
-    for (int j = 0; j < n_features; ++j) {
-        double variance = (data.col(j).array() - mean_vec(j)).square().mean();
-        double std_val = std::sqrt(variance);
-        // Avoid division by zero: if std is near zero, set to 1.0
-        std_vec(j) = (std_val > 1e-10) ? std_val : 1.0;
+    // the new fit is built aside and replaces the previous one only when it is complete
+    VectorXd new_mean, new_std;
+    std::vector<std::string> new_names;
+    try {
+        ssComputeParams(data, new_mean, new_std);
+        if (names) {
+            new_names = *names;
+        }
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-STANDARD-SCALER-ERROR", "not enough memory to fit " QLLD " features",
+            (int64)data.cols());
+        return;
     }
 
+    n_features = static_cast<int>(data.cols());
+    mean_vec.swap(new_mean);
+    std_vec.swap(new_std);
+    if (names) {
+        field_names.swap(new_names);
+    }
     fitted = true;
 }
 
@@ -142,7 +163,8 @@ MatrixXd QoreStandardScaler::inverseTransform(const MatrixXd& data, ExceptionSin
     return result;
 }
 
-MatrixXd QoreStandardScaler::fitTransform(const MatrixXd& data, ExceptionSink* xsink) {
+MatrixXd QoreStandardScaler::fitTransform(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
@@ -151,27 +173,35 @@ MatrixXd QoreStandardScaler::fitTransform(const MatrixXd& data, ExceptionSink* x
         return MatrixXd();
     }
 
+    // the fit and the transform succeed together, or the previous fit is kept
+    VectorXd new_mean, new_std;
+    std::vector<std::string> new_names;
+    MatrixXd result;
+    try {
+        ssComputeParams(data, new_mean, new_std);
+        if (names) {
+            new_names = *names;
+        }
+        result = data;
+        if (with_mean) {
+            result = result.rowwise() - new_mean.transpose();
+        }
+        if (with_std) {
+            result = result.array().rowwise() / new_std.transpose().array();
+        }
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-STANDARD-SCALER-ERROR", "not enough memory to fit and transform " QLLD
+            " rows of " QLLD " features", (int64)data.rows(), (int64)data.cols());
+        return MatrixXd();
+    }
+
     n_features = static_cast<int>(data.cols());
-
-    mean_vec = data.colwise().mean();
-
-    std_vec.resize(n_features);
-    for (int j = 0; j < n_features; ++j) {
-        double variance = (data.col(j).array() - mean_vec(j)).square().mean();
-        double std_val = std::sqrt(variance);
-        std_vec(j) = (std_val > 1e-10) ? std_val : 1.0;
+    mean_vec.swap(new_mean);
+    std_vec.swap(new_std);
+    if (names) {
+        field_names.swap(new_names);
     }
-
     fitted = true;
-
-    // Transform in place
-    MatrixXd result = data;
-    if (with_mean) {
-        result = result.rowwise() - mean_vec.transpose();
-    }
-    if (with_std) {
-        result = result.array().rowwise() / std_vec.transpose().array();
-    }
     return result;
 }
 

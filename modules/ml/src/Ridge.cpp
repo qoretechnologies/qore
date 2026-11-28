@@ -36,7 +36,8 @@ QoreRidge::QoreRidge(double alpha, bool fit_intercept, bool normalize)
     : alpha(alpha), fit_intercept(fit_intercept), do_normalize(normalize) {
 }
 
-void QoreRidge::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
+void QoreRidge::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
@@ -51,18 +52,24 @@ void QoreRidge::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) 
         return;
     }
 
-    n_features = static_cast<int>(X.cols());
+    // the new state is built aside and replaces the current one only when the fit succeeds
+    int new_n_features = static_cast<int>(X.cols());
+    VectorXd new_means;
+    VectorXd new_stds;
+    VectorXd new_coefficients;
+    double new_intercept = 0.0;
+    double new_r_squared = 0.0;
 
     // Optionally normalize features
     MatrixXd X_proc = X;
     if (do_normalize) {
-        feature_means = X.colwise().mean();
-        feature_stds.resize(n_features);
-        for (int j = 0; j < n_features; ++j) {
-            double std_val = std::sqrt((X.col(j).array() - feature_means(j)).square().mean());
-            feature_stds(j) = (std_val > 1e-10) ? std_val : 1.0;
+        new_means = X.colwise().mean();
+        new_stds.resize(new_n_features);
+        for (int j = 0; j < new_n_features; ++j) {
+            double std_val = std::sqrt((X.col(j).array() - new_means(j)).square().mean());
+            new_stds(j) = (std_val > 1e-10) ? std_val : 1.0;
         }
-        X_proc = (X.rowwise() - feature_means.transpose()).array().rowwise() / feature_stds.transpose().array();
+        X_proc = (X.rowwise() - new_means.transpose()).array().rowwise() / new_stds.transpose().array();
     }
 
     // Center data for Ridge regression
@@ -79,38 +86,61 @@ void QoreRidge::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) 
     // Solve (X^T X + alpha * I) beta = X^T y via LDLT decomposition
     MatrixXd XtX = X_proc.transpose() * X_proc;
     XtX.diagonal().array() += alpha;
-    coefficients = XtX.ldlt().solve(X_proc.transpose() * y_proc);
+    new_coefficients = XtX.ldlt().solve(X_proc.transpose() * y_proc);
 
     // Compute intercept
     if (fit_intercept) {
-        intercept = y_mean - X_mean * coefficients;
+        new_intercept = y_mean - X_mean * new_coefficients;
     } else {
-        intercept = 0.0;
+        new_intercept = 0.0;
     }
 
     // If normalized, transform coefficients back to original scale
     if (do_normalize) {
-        for (int j = 0; j < n_features; ++j) {
-            coefficients(j) /= feature_stds(j);
+        for (int j = 0; j < new_n_features; ++j) {
+            new_coefficients(j) /= new_stds(j);
         }
         if (fit_intercept) {
-            intercept -= coefficients.dot(feature_means);
+            new_intercept -= new_coefficients.dot(new_means);
         }
     }
 
     // Compute R-squared on original data
-    VectorXd y_pred = X * coefficients;
+    VectorXd y_pred = X * new_coefficients;
     if (fit_intercept) {
-        y_pred.array() += intercept;
+        y_pred.array() += new_intercept;
     }
     double ss_res = (y - y_pred).squaredNorm();
     double ss_tot = (y.array() - y.mean()).square().sum();
     if (ss_tot > 1e-10) {
-        r_squared = 1.0 - ss_res / ss_tot;
+        new_r_squared = 1.0 - ss_res / ss_tot;
     } else {
-        r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
+        new_r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
     }
 
+    std::vector<std::string> new_names;
+    std::string new_target;
+    if (names) {
+        new_names = *names;
+    }
+    if (target) {
+        new_target = *target;
+    }
+
+    n_features = new_n_features;
+    coefficients = std::move(new_coefficients);
+    intercept = new_intercept;
+    r_squared = new_r_squared;
+    if (do_normalize) {
+        feature_means = std::move(new_means);
+        feature_stds = std::move(new_stds);
+    }
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
 }
 
@@ -142,32 +172,41 @@ void QoreRidge::update(const MatrixXd& X, const VectorXd& y,
 
     int n = static_cast<int>(X.rows());
 
+    // the update is applied to a copy that replaces the model only when the whole batch is processed
+    VectorXd new_coefficients = coefficients;
+    double new_intercept = intercept;
+    double new_r_squared = 0.0;
+
     // SGD update with L2 penalty: gradient = error * x + alpha * coefficients
     for (int i = 0; i < n; ++i) {
         if (i % 100 == 0 && qore_check_cancel(xsink, "Ridge update")) {
             return;
         }
-        double predicted = X.row(i).dot(coefficients) + intercept;
+        double predicted = X.row(i).dot(new_coefficients) + new_intercept;
         double error = predicted - y(i);
-        coefficients -= lr * (error * X.row(i).transpose() + alpha * coefficients);
+        new_coefficients -= lr * (error * X.row(i).transpose() + alpha * new_coefficients);
         if (fit_intercept) {
-            intercept -= lr * error;
+            new_intercept -= lr * error;
         }
     }
 
     // Recompute R-squared on the new batch
-    VectorXd y_pred = X * coefficients;
+    VectorXd y_pred = X * new_coefficients;
     if (fit_intercept) {
-        y_pred.array() += intercept;
+        y_pred.array() += new_intercept;
     }
     double ss_res = (y - y_pred).squaredNorm();
     double y_mean_val = y.mean();
     double ss_tot = (y.array() - y_mean_val).square().sum();
     if (ss_tot > 1e-10) {
-        r_squared = 1.0 - ss_res / ss_tot;
+        new_r_squared = 1.0 - ss_res / ss_tot;
     } else {
-        r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
+        new_r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
     }
+
+    coefficients = std::move(new_coefficients);
+    intercept = new_intercept;
+    r_squared = new_r_squared;
 }
 
 QoreHashNode* QoreRidge::predictInternal(const RowVectorXd& point, ExceptionSink* xsink) const {
@@ -344,7 +383,11 @@ void QoreRidge::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
         return;
     }
 
-    n_features = static_cast<int>(X.cols());
+    // the new state is built aside and replaces the current one only when the fit succeeds
+    int new_n_features = static_cast<int>(X.cols());
+    VectorXd new_coefficients;
+    double new_intercept = 0.0;
+    double new_r_squared = 0.0;
     int n_samples = static_cast<int>(X.rows());
 
     // Note: normalization with sparse data is skipped (centering destroys sparsity)
@@ -369,11 +412,11 @@ void QoreRidge::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
         XtX_dense.diagonal().array() += alpha;
 
         VectorXd Xty_adj = Xty - n_samples * X_mean * y_mean;
-        coefficients = XtX_dense.ldlt().solve(Xty_adj);
-        intercept = y_mean - X_mean.dot(coefficients);
+        new_coefficients = XtX_dense.ldlt().solve(Xty_adj);
+        new_intercept = y_mean - X_mean.dot(new_coefficients);
     } else {
         // Add alpha to diagonal of sparse XtX
-        for (int j = 0; j < n_features; ++j) {
+        for (int j = 0; j < new_n_features; ++j) {
             XtX.coeffRef(j, j) += alpha;
         }
         Eigen::SparseMatrix<double> XtX_colmajor = XtX;
@@ -383,24 +426,28 @@ void QoreRidge::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
             xsink->raiseException("ML-RIDGE-ERROR", "sparse LDLT decomposition failed");
             return;
         }
-        coefficients = solver.solve(Xty);
+        new_coefficients = solver.solve(Xty);
         if (solver.info() != Eigen::Success) {
             xsink->raiseException("ML-RIDGE-ERROR", "sparse LDLT solve failed");
             return;
         }
-        intercept = 0.0;
+        new_intercept = 0.0;
     }
 
     // R-squared
-    VectorXd y_pred = (X * coefficients).array() + intercept;
+    VectorXd y_pred = (X * new_coefficients).array() + new_intercept;
     double ss_res = (y - y_pred).squaredNorm();
     double ss_tot = (y.array() - y.mean()).square().sum();
     if (ss_tot > 1e-10) {
-        r_squared = 1.0 - ss_res / ss_tot;
+        new_r_squared = 1.0 - ss_res / ss_tot;
     } else {
-        r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
+        new_r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
     }
 
+    n_features = new_n_features;
+    coefficients = std::move(new_coefficients);
+    intercept = new_intercept;
+    r_squared = new_r_squared;
     fitted = true;
 }
 

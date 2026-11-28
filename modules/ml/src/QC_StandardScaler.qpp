@@ -97,8 +97,8 @@ nothing StandardScaler::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    scaler->setFieldNames(field_names);
-    scaler->fit(matrix, xsink);
+    // the field names are set with the rest of a successful fit
+    scaler->fit(matrix, xsink, &field_names);
 }
 
 //! Fits the scaler on a numeric matrix
@@ -291,8 +291,8 @@ list<hash<auto>> StandardScaler::fitTransform(list<auto> data) {
     if (*xsink) {
         return QoreValue();
     }
-    scaler->setFieldNames(field_names);
-    MatrixXd result = scaler->fitTransform(matrix, xsink);
+    // the field names are set with the rest of a successful fit
+    MatrixXd result = scaler->fitTransform(matrix, xsink, &field_names);
     if (*xsink) {
         return QoreValue();
     }

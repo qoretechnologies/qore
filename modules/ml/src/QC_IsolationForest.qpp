@@ -156,8 +156,8 @@ nothing IsolationForest::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    iforest->setFieldNames(field_names);
-    iforest->fit(matrix, xsink);
+    // the field names are set only when the fit succeeds
+    iforest->fit(matrix, xsink, &field_names);
 }
 
 //! Trains the model on a numeric matrix

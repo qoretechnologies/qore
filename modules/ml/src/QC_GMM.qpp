@@ -162,8 +162,8 @@ nothing GMM::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    gmm->setFieldNames(field_names);
-    gmm->fit(matrix, xsink);
+    // the field names change with the model, only when the fit succeeds
+    gmm->fit(matrix, xsink, &field_names);
 }
 
 //! Trains the model on a numeric matrix

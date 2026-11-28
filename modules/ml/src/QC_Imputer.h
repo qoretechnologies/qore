@@ -49,13 +49,20 @@ public:
     }
 
     //! Compute fill values from training data
-    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink);
+    /** a successful fit also sets the field names to @p names when it is not null; a failed fit leaves the
+        previous fit
+    */
+    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
     //! Replace NaN values with fitted fill values
     DLLLOCAL MatrixXd transform(const MatrixXd& data, ExceptionSink* xsink) const;
 
     //! Fit and transform in one step
-    DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink);
+    /** a successful call also sets the field names to @p names when it is not null; a failed call leaves the
+        previous fit
+    */
+    DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
 
     //! Whether the imputer has been fitted
     DLLLOCAL bool isFitted() const override { return fitted; }
@@ -103,6 +110,9 @@ private:
 
     //! Compute the most frequent value of non-NaN values in a column
     DLLLOCAL static double computeMostFrequent(const MatrixXd& data, Eigen::Index col);
+
+    //! Compute the fill value of each column of @p data with the strategy of the imputer
+    DLLLOCAL void computeFillValues(const MatrixXd& data, VectorXd& values) const;
 };
 
 #endif // _QORE_MODULE_ML_QC_IMPUTER_H

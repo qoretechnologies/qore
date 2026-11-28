@@ -107,8 +107,8 @@ nothing PCA::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    pca->setFieldNames(field_names);
-    pca->fitInternal(matrix, xsink);
+    // the field names change with the model, only when the fit succeeds
+    pca->fitInternal(matrix, xsink, &field_names);
 }
 
 //! Fits the model on a numeric matrix
@@ -206,8 +206,8 @@ list<hash<PCAResult>> PCA::fitTransform(list<auto> data) {
     if (*xsink) {
         return QoreValue();
     }
-    pca->setFieldNames(field_names);
-    return pca->fitTransformInternal(matrix, xsink);
+    // the field names change with the model, only when the fit and the transform succeed
+    return pca->fitTransformInternal(matrix, xsink, &field_names);
 }
 
 //! Fits the model and transforms a numeric matrix in one step

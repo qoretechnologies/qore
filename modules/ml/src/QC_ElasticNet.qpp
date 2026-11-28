@@ -227,9 +227,7 @@ nothing ElasticNet::fit(list<hash<auto>> data, string target_field) {
         y(i) = target_v.getAsFloat();
     }
 
-    enet->setFieldNames(feat_names);
-    enet->setTargetField(target);
-    enet->fit(X, y, xsink);
+    enet->fit(X, y, xsink, &feat_names, &target);
 }
 
 //! Trains the model on a numeric feature matrix and target vector

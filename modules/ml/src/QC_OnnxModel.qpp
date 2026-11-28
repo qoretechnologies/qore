@@ -155,6 +155,9 @@ nothing OnnxIoBinding::bindInput(string name, auto value) [flags=NAMED_ARGS] {
 /** @param inputs hash whose keys are model input names and whose values are
     accepted input tensor data
 
+    The inputs replace the bound inputs only when each of them can be bound; when
+    an input is missing or refused, the bound inputs are kept.
+
     @throw ML-ONNX-BINDING-ERROR if any required input is missing or invalid
 */
 nothing OnnxIoBinding::bindInputs(hash<auto> inputs) [flags=NAMED_ARGS] {
@@ -218,6 +221,9 @@ nothing OnnxIoBinding::bindOutputDevice(string name, *hash<auto> device) [flags=
 /** @param device optional explicit @code{"kind": "cuda", "device_id": 0}@endcode
         hash; when NOTHING the session's device_binding policy and active provider
         select the device
+
+    When the device is refused, the bound outputs are kept; when an output cannot
+    be bound to it, no output is left bound.
 
     @see OnnxIoBinding::bindOutputDevice()
 

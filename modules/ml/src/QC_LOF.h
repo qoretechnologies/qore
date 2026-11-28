@@ -48,7 +48,11 @@ public:
     DLLLOCAL QoreLOF(int k, double threshold);
 
     //! Fit on an Eigen matrix (stores reference data, precomputes k-NN and LRD)
-    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink);
+    /** The new state replaces the model's only when the fit succeeds, together with the field names if given; a
+        refused or cancelled fit leaves the model as it was (qore#7854).
+    */
+    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
 
     //! Score a single row vector
     DLLLOCAL QoreHashNode* score(const RowVectorXd& point, ExceptionSink* xsink) const;

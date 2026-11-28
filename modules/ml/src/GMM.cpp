@@ -320,7 +320,7 @@ double QoreGMM::computeLogLikelihood(const MatrixXd& data) const {
     return total_ll;
 }
 
-void QoreGMM::fit(const MatrixXd& data, ExceptionSink* xsink) {
+void QoreGMM::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
@@ -336,6 +336,45 @@ void QoreGMM::fit(const MatrixXd& data, ExceptionSink* xsink) {
             n_components, n);
         return;
     }
+
+    // the field names change with the model
+    std::vector<std::string> new_names;
+    if (names) {
+        new_names = *names;
+    }
+
+    // a fit that fails or is cancelled leaves the model as it was before the fit: its state is moved aside here and
+    // moved back unless the fit succeeds
+    struct PreviousState {
+        QoreGMM& m;
+        std::vector<VectorXd> means;
+        std::vector<MatrixXd> covariances;
+        VectorXd weights;
+        std::mt19937 rng;
+        double log_likelihood;
+        int n_features;
+        int batch_count;
+        bool fitted;
+        bool keep = false;
+
+        PreviousState(QoreGMM& m) : m(m), means(std::move(m.means)), covariances(std::move(m.covariances)),
+                weights(std::move(m.weights)), rng(m.rng), log_likelihood(m.log_likelihood),
+                n_features(m.n_features), batch_count(m.batch_count), fitted(m.fitted) {
+        }
+
+        ~PreviousState() {
+            if (!keep) {
+                m.means = std::move(means);
+                m.covariances = std::move(covariances);
+                m.weights = std::move(weights);
+                m.rng = rng;
+                m.log_likelihood = log_likelihood;
+                m.n_features = n_features;
+                m.batch_count = batch_count;
+                m.fitted = fitted;
+            }
+        }
+    } previous(*this);
 
     n_features = static_cast<int>(data.cols());
 
@@ -368,6 +407,10 @@ void QoreGMM::fit(const MatrixXd& data, ExceptionSink* xsink) {
 
     fitted = true;
     batch_count = 1;
+    if (names) {
+        field_names.swap(new_names);
+    }
+    previous.keep = true;
 }
 
 void QoreGMM::update(const MatrixXd& data, ExceptionSink* xsink) {
@@ -393,11 +436,10 @@ void QoreGMM::update(const MatrixXd& data, ExceptionSink* xsink) {
         return;
     }
 
-    // the batch count saturates at its maximum, where the learning rate no longer changes
-    if (batch_count < INT32_MAX - 1) {
-        ++batch_count;
-    }
-    double eta = 1.0 / (batch_count + 1.0);
+    // the new parameters are built aside and replace the model's parameters only when the update succeeds; the
+    // batch count saturates at its maximum, where the learning rate no longer changes
+    int next_batch_count = batch_count < INT32_MAX - 1 ? batch_count + 1 : batch_count;
+    double eta = 1.0 / (next_batch_count + 1.0);
 
     // E-step: compute responsibilities on new data using current parameters
     MatrixXd responsibilities = eStep(data);
@@ -458,17 +500,28 @@ void QoreGMM::update(const MatrixXd& data, ExceptionSink* xsink) {
 
     // Blend old and new parameters
     for (int c = 0; c < n_components; ++c) {
-        means[c] = (1.0 - eta) * means[c] + eta * new_means[c];
-        covariances[c] = (1.0 - eta) * covariances[c] + eta * new_covariances[c];
-        weights(c) = (1.0 - eta) * weights(c) + eta * new_weights(c);
+        new_means[c] = (1.0 - eta) * means[c] + eta * new_means[c];
+        new_covariances[c] = (1.0 - eta) * covariances[c] + eta * new_covariances[c];
+        new_weights(c) = (1.0 - eta) * weights(c) + eta * new_weights(c);
     }
 
     // Normalize weights to sum to 1
-    double weight_sum = weights.sum();
-    weights /= weight_sum;
+    double weight_sum = new_weights.sum();
+    new_weights /= weight_sum;
 
-    // Recompute log-likelihood on this batch
-    log_likelihood = computeLogLikelihood(data);
+    // Recompute log-likelihood on this batch with the new parameters, which are swapped back when it fails
+    means.swap(new_means);
+    covariances.swap(new_covariances);
+    weights.swap(new_weights);
+    try {
+        log_likelihood = computeLogLikelihood(data);
+    } catch (...) {
+        means.swap(new_means);
+        covariances.swap(new_covariances);
+        weights.swap(new_weights);
+        throw;
+    }
+    batch_count = next_batch_count;
 }
 
 QoreHashNode* QoreGMM::predictInternal(const RowVectorXd& point, ExceptionSink* xsink) const {

@@ -33,7 +33,10 @@ public:
         bool bootstrap, const std::string& criterion,
         const std::string& task, int64_t seed);
 
-    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
+    //! fits the model; the field names and the target field, if given, replace the model's only when the fit
+    //! succeeds: a fit that fails leaves the model as it was
+    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
 
     //! Classify a single row (task must be "classification")
     DLLLOCAL QoreHashNode* predictClassification(const RowVectorXd& point, ExceptionSink* xsink) const;

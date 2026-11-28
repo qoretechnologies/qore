@@ -33,7 +33,7 @@ QoreGradientBoostedTrees::QoreGradientBoostedTrees(int n_estimators,
 }
 
 void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, const std::vector<std::string>* names, const std::string* target) {
     std::lock_guard<std::mutex> lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
@@ -47,51 +47,283 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
         return;
     }
 
-    n_features = (int)X.cols();
-    int n_samples = (int)X.rows();
-    trees.clear();
-    actual_n_estimators = 0;
-
-    // Split train/validation if early stopping enabled
-    int n_train = n_samples;
-    int n_val = 0;
-    std::vector<int> train_idx, val_idx;
-    if (validation_fraction > 0 && validation_fraction < 1.0) {
-        n_val = (int)(n_samples * validation_fraction);
-        n_train = n_samples - n_val;
-        std::vector<int> all_idx(n_samples);
-        std::iota(all_idx.begin(), all_idx.end(), 0);
-        std::shuffle(all_idx.begin(), all_idx.end(), rng);
-        train_idx.assign(all_idx.begin(), all_idx.begin() + n_train);
-        val_idx.assign(all_idx.begin() + n_train, all_idx.end());
-    } else {
-        train_idx.resize(n_train);
-        std::iota(train_idx.begin(), train_idx.end(), 0);
+    // the field names are committed with the model
+    std::vector<std::string> new_names;
+    std::string new_target;
+    if (names) {
+        new_names = *names;
+    }
+    if (target) {
+        new_target = *target;
     }
 
-    if (task == "classification") {
-        // Determine classes
-        std::set<double> unique_classes;
-        for (int i : train_idx) {
-            unique_classes.insert(y(i));
-        }
-        classes.assign(unique_classes.begin(), unique_classes.end());
-        n_classes = (int)classes.size();
+    // the fit builds its state in the members; the previous state is moved aside and moved back when the fit fails or
+    // is cancelled, so that the model is then as it was
+    struct {
+        int n_features;
+        int n_classes;
+        int actual_n_estimators;
+        double initial_prediction;
+        std::vector<double> initial_predictions;
+        std::vector<double> classes;
+        std::vector<FlatTree> trees;
+    } saved = {n_features, n_classes, actual_n_estimators, initial_prediction, std::move(initial_predictions),
+        std::move(classes), std::move(trees)};
+    initial_predictions.clear();
+    classes.clear();
+    trees.clear();
+    auto restoreModel = [this, &saved]() {
+        n_features = saved.n_features;
+        n_classes = saved.n_classes;
+        actual_n_estimators = saved.actual_n_estimators;
+        initial_prediction = saved.initial_prediction;
+        initial_predictions = std::move(saved.initial_predictions);
+        classes = std::move(saved.classes);
+        trees = std::move(saved.trees);
+    };
 
-        if (n_classes == 2) {
-            // Binary classification: log-loss with sigmoid
-            // F_0 = log(p / (1-p)) where p = mean(y == class_1)
-            int pos_count = 0;
+    // any exception (also an allocation failure) restores the previous state before it continues
+    try {
+        n_features = (int)X.cols();
+        int n_samples = (int)X.rows();
+        trees.clear();
+        actual_n_estimators = 0;
+
+        // Split train/validation if early stopping enabled
+        int n_train = n_samples;
+        int n_val = 0;
+        std::vector<int> train_idx, val_idx;
+        if (validation_fraction > 0 && validation_fraction < 1.0) {
+            n_val = (int)(n_samples * validation_fraction);
+            n_train = n_samples - n_val;
+            std::vector<int> all_idx(n_samples);
+            std::iota(all_idx.begin(), all_idx.end(), 0);
+            std::shuffle(all_idx.begin(), all_idx.end(), rng);
+            train_idx.assign(all_idx.begin(), all_idx.begin() + n_train);
+            val_idx.assign(all_idx.begin() + n_train, all_idx.end());
+        } else {
+            train_idx.resize(n_train);
+            std::iota(train_idx.begin(), train_idx.end(), 0);
+        }
+
+        if (task == "classification") {
+            // Determine classes
+            std::set<double> unique_classes;
             for (int i : train_idx) {
-                if (y(i) == classes[1]) {
-                    ++pos_count;
+                unique_classes.insert(y(i));
+            }
+            classes.assign(unique_classes.begin(), unique_classes.end());
+            n_classes = (int)classes.size();
+
+            if (n_classes == 2) {
+                // Binary classification: log-loss with sigmoid
+                // F_0 = log(p / (1-p)) where p = mean(y == class_1)
+                int pos_count = 0;
+                for (int i : train_idx) {
+                    if (y(i) == classes[1]) {
+                        ++pos_count;
+                    }
+                }
+                double p = (double)pos_count / n_train;
+                p = std::max(1e-7, std::min(1.0 - 1e-7, p));
+                initial_prediction = std::log(p / (1.0 - p));
+
+                // Initialize F(x) for all training samples
+                VectorXd F = VectorXd::Constant(n_samples, initial_prediction);
+
+                double best_val_loss = std::numeric_limits<double>::max();
+                int no_improve_count = 0;
+
+                for (int m = 0; m < n_estimators; ++m) {
+                    if ((m % 10) == 0 && m > 0) {
+                        if (qore_check_cancel(xsink, "training gradient boosted trees")) {
+                            restoreModel();
+                            return;
+                        }
+                    }
+
+                    // Compute residuals: y_binary - sigmoid(F)
+                    VectorXd residuals(n_samples);
+                    for (int i : train_idx) {
+                        double y_bin = (y(i) == classes[1]) ? 1.0 : 0.0;
+                        residuals(i) = y_bin - sigmoid(F(i));
+                    }
+
+                    // Subsample
+                    std::vector<int> sample_idx;
+                    if (subsample < 1.0) {
+                        int n_sub = std::max(1, (int)(n_train * subsample));
+                        sample_idx.resize(n_sub);
+                        std::uniform_int_distribution<int> dist(0, n_train - 1);
+                        for (int i = 0; i < n_sub; ++i) {
+                            sample_idx[i] = train_idx[dist(rng)];
+                        }
+                    } else {
+                        sample_idx = train_idx;
+                    }
+
+                    // Fit tree to residuals
+                    FlatTree tree;
+                    tree.fit(X, residuals, max_depth, min_samples_split,
+                        min_samples_leaf, "mse", "regression", rng,
+                        nullptr, &sample_idx);
+                    trees.push_back(std::move(tree));
+                    ++actual_n_estimators;
+
+                    // Update F
+                    for (int i = 0; i < n_samples; ++i) {
+                        F(i) += learning_rate * trees.back().predict(X.row(i));
+                    }
+
+                    // Early stopping
+                    if (n_val > 0) {
+                        double val_loss = 0;
+                        for (int i : val_idx) {
+                            double y_bin = (y(i) == classes[1]) ? 1.0 : 0.0;
+                            double p_val = sigmoid(F(i));
+                            p_val = std::max(1e-7, std::min(1.0 - 1e-7, p_val));
+                            val_loss -= y_bin * std::log(p_val)
+                                + (1.0 - y_bin) * std::log(1.0 - p_val);
+                        }
+                        val_loss /= n_val;
+                        if (val_loss < best_val_loss - 1e-7) {
+                            best_val_loss = val_loss;
+                            no_improve_count = 0;
+                        } else {
+                            ++no_improve_count;
+                            if (no_improve_count >= n_iter_no_change) {
+                                break;
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Multiclass: one-vs-rest with softmax (K trees per round)
+                // F_k(x) = log(prior_k) for each class k
+                initial_predictions.resize(n_classes);
+                for (int k = 0; k < n_classes; ++k) {
+                    int count = 0;
+                    for (int i : train_idx) {
+                        if (y(i) == classes[k]) {
+                            ++count;
+                        }
+                    }
+                    double p = std::max(1e-7, (double)count / n_train);
+                    initial_predictions[k] = std::log(p);
+                }
+
+                // F[i][k] = raw score for sample i, class k
+                MatrixXd F(n_samples, n_classes);
+                for (int i = 0; i < n_samples; ++i) {
+                    for (int k = 0; k < n_classes; ++k) {
+                        F(i, k) = initial_predictions[k];
+                    }
+                }
+
+                double best_val_loss = std::numeric_limits<double>::max();
+                int no_improve_count = 0;
+
+                for (int m = 0; m < n_estimators; ++m) {
+                    if ((m % 10) == 0 && m > 0) {
+                        if (qore_check_cancel(xsink, "training gradient boosted trees")) {
+                            restoreModel();
+                            return;
+                        }
+                    }
+
+                    // Compute softmax probabilities for training samples
+                    MatrixXd probs(n_samples, n_classes);
+                    for (int i : train_idx) {
+                        double max_f = F.row(i).maxCoeff();
+                        double sum_exp = 0;
+                        for (int k = 0; k < n_classes; ++k) {
+                            probs(i, k) = std::exp(F(i, k) - max_f);
+                            sum_exp += probs(i, k);
+                        }
+                        for (int k = 0; k < n_classes; ++k) {
+                            probs(i, k) /= sum_exp;
+                        }
+                    }
+
+                    // Subsample (shared across all K trees in this round)
+                    std::vector<int> sample_idx;
+                    if (subsample < 1.0) {
+                        int n_sub = std::max(1, (int)(n_train * subsample));
+                        sample_idx.resize(n_sub);
+                        std::uniform_int_distribution<int> dist(0, n_train - 1);
+                        for (int i = 0; i < n_sub; ++i) {
+                            sample_idx[i] = train_idx[dist(rng)];
+                        }
+                    } else {
+                        sample_idx = train_idx;
+                    }
+
+                    // Fit one tree per class: residual_k = y_one_hot_k - prob_k
+                    for (int k = 0; k < n_classes; ++k) {
+                        VectorXd residuals(n_samples);
+                        for (int i : train_idx) {
+                            double y_k = (y(i) == classes[k]) ? 1.0 : 0.0;
+                            residuals(i) = y_k - probs(i, k);
+                        }
+
+                        FlatTree tree;
+                        tree.fit(X, residuals, max_depth, min_samples_split,
+                            min_samples_leaf, "mse", "regression", rng,
+                            nullptr, &sample_idx);
+                        trees.push_back(std::move(tree));
+                    }
+                    ++actual_n_estimators;
+
+                    // Update F for all samples
+                    int tree_base = (int)trees.size() - n_classes;
+                    for (int i = 0; i < n_samples; ++i) {
+                        for (int k = 0; k < n_classes; ++k) {
+                            F(i, k) += learning_rate * trees[tree_base + k].predict(X.row(i));
+                        }
+                    }
+
+                    // Early stopping on validation set
+                    if (n_val > 0) {
+                        double val_loss = 0;
+                        for (int i : val_idx) {
+                            // Compute softmax for validation sample
+                            double max_f = F.row(i).maxCoeff();
+                            double sum_exp = 0;
+                            for (int k = 0; k < n_classes; ++k) {
+                                sum_exp += std::exp(F(i, k) - max_f);
+                            }
+                            // Cross-entropy loss
+                            for (int k = 0; k < n_classes; ++k) {
+                                if (y(i) == classes[k]) {
+                                    double p = std::exp(F(i, k) - max_f) / sum_exp;
+                                    p = std::max(1e-7, p);
+                                    val_loss -= std::log(p);
+                                    break;
+                                }
+                            }
+                        }
+                        val_loss /= n_val;
+                        if (val_loss < best_val_loss - 1e-7) {
+                            best_val_loss = val_loss;
+                            no_improve_count = 0;
+                        } else {
+                            ++no_improve_count;
+                            if (no_improve_count >= n_iter_no_change) {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
-            double p = (double)pos_count / n_train;
-            p = std::max(1e-7, std::min(1.0 - 1e-7, p));
-            initial_prediction = std::log(p / (1.0 - p));
+        } else {
+            // Regression: MSE loss
+            // F_0 = mean(y)
+            double sum = 0;
+            for (int i : train_idx) {
+                sum += y(i);
+            }
+            initial_prediction = sum / n_train;
 
-            // Initialize F(x) for all training samples
             VectorXd F = VectorXd::Constant(n_samples, initial_prediction);
 
             double best_val_loss = std::numeric_limits<double>::max();
@@ -100,17 +332,13 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
             for (int m = 0; m < n_estimators; ++m) {
                 if ((m % 10) == 0 && m > 0) {
                     if (qore_check_cancel(xsink, "training gradient boosted trees")) {
-                        trees.clear();
+                        restoreModel();
                         return;
                     }
                 }
 
-                // Compute residuals: y_binary - sigmoid(F)
-                VectorXd residuals(n_samples);
-                for (int i : train_idx) {
-                    double y_bin = (y(i) == classes[1]) ? 1.0 : 0.0;
-                    residuals(i) = y_bin - sigmoid(F(i));
-                }
+                // Residuals = y - F
+                VectorXd residuals = y - F;
 
                 // Subsample
                 std::vector<int> sample_idx;
@@ -125,7 +353,6 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                     sample_idx = train_idx;
                 }
 
-                // Fit tree to residuals
                 FlatTree tree;
                 tree.fit(X, residuals, max_depth, min_samples_split,
                     min_samples_leaf, "mse", "regression", rng,
@@ -142,128 +369,8 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                 if (n_val > 0) {
                     double val_loss = 0;
                     for (int i : val_idx) {
-                        double y_bin = (y(i) == classes[1]) ? 1.0 : 0.0;
-                        double p_val = sigmoid(F(i));
-                        p_val = std::max(1e-7, std::min(1.0 - 1e-7, p_val));
-                        val_loss -= y_bin * std::log(p_val)
-                            + (1.0 - y_bin) * std::log(1.0 - p_val);
-                    }
-                    val_loss /= n_val;
-                    if (val_loss < best_val_loss - 1e-7) {
-                        best_val_loss = val_loss;
-                        no_improve_count = 0;
-                    } else {
-                        ++no_improve_count;
-                        if (no_improve_count >= n_iter_no_change) {
-                            break;
-                        }
-                    }
-                }
-            }
-        } else {
-            // Multiclass: one-vs-rest with softmax (K trees per round)
-            // F_k(x) = log(prior_k) for each class k
-            initial_predictions.resize(n_classes);
-            for (int k = 0; k < n_classes; ++k) {
-                int count = 0;
-                for (int i : train_idx) {
-                    if (y(i) == classes[k]) {
-                        ++count;
-                    }
-                }
-                double p = std::max(1e-7, (double)count / n_train);
-                initial_predictions[k] = std::log(p);
-            }
-
-            // F[i][k] = raw score for sample i, class k
-            MatrixXd F(n_samples, n_classes);
-            for (int i = 0; i < n_samples; ++i) {
-                for (int k = 0; k < n_classes; ++k) {
-                    F(i, k) = initial_predictions[k];
-                }
-            }
-
-            double best_val_loss = std::numeric_limits<double>::max();
-            int no_improve_count = 0;
-
-            for (int m = 0; m < n_estimators; ++m) {
-                if ((m % 10) == 0 && m > 0) {
-                    if (qore_check_cancel(xsink, "training gradient boosted trees")) {
-                        trees.clear();
-                        return;
-                    }
-                }
-
-                // Compute softmax probabilities for training samples
-                MatrixXd probs(n_samples, n_classes);
-                for (int i : train_idx) {
-                    double max_f = F.row(i).maxCoeff();
-                    double sum_exp = 0;
-                    for (int k = 0; k < n_classes; ++k) {
-                        probs(i, k) = std::exp(F(i, k) - max_f);
-                        sum_exp += probs(i, k);
-                    }
-                    for (int k = 0; k < n_classes; ++k) {
-                        probs(i, k) /= sum_exp;
-                    }
-                }
-
-                // Subsample (shared across all K trees in this round)
-                std::vector<int> sample_idx;
-                if (subsample < 1.0) {
-                    int n_sub = std::max(1, (int)(n_train * subsample));
-                    sample_idx.resize(n_sub);
-                    std::uniform_int_distribution<int> dist(0, n_train - 1);
-                    for (int i = 0; i < n_sub; ++i) {
-                        sample_idx[i] = train_idx[dist(rng)];
-                    }
-                } else {
-                    sample_idx = train_idx;
-                }
-
-                // Fit one tree per class: residual_k = y_one_hot_k - prob_k
-                for (int k = 0; k < n_classes; ++k) {
-                    VectorXd residuals(n_samples);
-                    for (int i : train_idx) {
-                        double y_k = (y(i) == classes[k]) ? 1.0 : 0.0;
-                        residuals(i) = y_k - probs(i, k);
-                    }
-
-                    FlatTree tree;
-                    tree.fit(X, residuals, max_depth, min_samples_split,
-                        min_samples_leaf, "mse", "regression", rng,
-                        nullptr, &sample_idx);
-                    trees.push_back(std::move(tree));
-                }
-                ++actual_n_estimators;
-
-                // Update F for all samples
-                int tree_base = (int)trees.size() - n_classes;
-                for (int i = 0; i < n_samples; ++i) {
-                    for (int k = 0; k < n_classes; ++k) {
-                        F(i, k) += learning_rate * trees[tree_base + k].predict(X.row(i));
-                    }
-                }
-
-                // Early stopping on validation set
-                if (n_val > 0) {
-                    double val_loss = 0;
-                    for (int i : val_idx) {
-                        // Compute softmax for validation sample
-                        double max_f = F.row(i).maxCoeff();
-                        double sum_exp = 0;
-                        for (int k = 0; k < n_classes; ++k) {
-                            sum_exp += std::exp(F(i, k) - max_f);
-                        }
-                        // Cross-entropy loss
-                        for (int k = 0; k < n_classes; ++k) {
-                            if (y(i) == classes[k]) {
-                                double p = std::exp(F(i, k) - max_f) / sum_exp;
-                                p = std::max(1e-7, p);
-                                val_loss -= std::log(p);
-                                break;
-                            }
-                        }
+                        double diff = y(i) - F(i);
+                        val_loss += diff * diff;
                     }
                     val_loss /= n_val;
                     if (val_loss < best_val_loss - 1e-7) {
@@ -278,77 +385,17 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                 }
             }
         }
-    } else {
-        // Regression: MSE loss
-        // F_0 = mean(y)
-        double sum = 0;
-        for (int i : train_idx) {
-            sum += y(i);
-        }
-        initial_prediction = sum / n_train;
-
-        VectorXd F = VectorXd::Constant(n_samples, initial_prediction);
-
-        double best_val_loss = std::numeric_limits<double>::max();
-        int no_improve_count = 0;
-
-        for (int m = 0; m < n_estimators; ++m) {
-            if ((m % 10) == 0 && m > 0) {
-                if (qore_check_cancel(xsink, "training gradient boosted trees")) {
-                    trees.clear();
-                    return;
-                }
-            }
-
-            // Residuals = y - F
-            VectorXd residuals = y - F;
-
-            // Subsample
-            std::vector<int> sample_idx;
-            if (subsample < 1.0) {
-                int n_sub = std::max(1, (int)(n_train * subsample));
-                sample_idx.resize(n_sub);
-                std::uniform_int_distribution<int> dist(0, n_train - 1);
-                for (int i = 0; i < n_sub; ++i) {
-                    sample_idx[i] = train_idx[dist(rng)];
-                }
-            } else {
-                sample_idx = train_idx;
-            }
-
-            FlatTree tree;
-            tree.fit(X, residuals, max_depth, min_samples_split,
-                min_samples_leaf, "mse", "regression", rng,
-                nullptr, &sample_idx);
-            trees.push_back(std::move(tree));
-            ++actual_n_estimators;
-
-            // Update F
-            for (int i = 0; i < n_samples; ++i) {
-                F(i) += learning_rate * trees.back().predict(X.row(i));
-            }
-
-            // Early stopping
-            if (n_val > 0) {
-                double val_loss = 0;
-                for (int i : val_idx) {
-                    double diff = y(i) - F(i);
-                    val_loss += diff * diff;
-                }
-                val_loss /= n_val;
-                if (val_loss < best_val_loss - 1e-7) {
-                    best_val_loss = val_loss;
-                    no_improve_count = 0;
-                } else {
-                    ++no_improve_count;
-                    if (no_improve_count >= n_iter_no_change) {
-                        break;
-                    }
-                }
-            }
-        }
+    } catch (...) {
+        restoreModel();
+        throw;
     }
 
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
 }
 

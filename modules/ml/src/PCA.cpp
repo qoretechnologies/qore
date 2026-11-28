@@ -35,12 +35,12 @@
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclPCAResult;
 
-void QorePCA::fitInternal(const MatrixXd& data, ExceptionSink* xsink) {
+void QorePCA::fitInternal(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
     std::lock_guard<std::mutex> lk(mtx);
-    doFit(data, xsink);
+    doFit(data, xsink, names);
 }
 
-void QorePCA::doFit(const MatrixXd& data, ExceptionSink* xsink) {
+void QorePCA::doFit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
     int n = static_cast<int>(data.rows());
     int d = static_cast<int>(data.cols());
 
@@ -50,30 +50,37 @@ void QorePCA::doFit(const MatrixXd& data, ExceptionSink* xsink) {
         return;
     }
 
-    n_features = d;
+    // the new state is computed first and replaces the model's state only when the fit succeeds, so that a failed
+    // fit leaves the previous model as it was; the field names change with it
+    std::vector<std::string> new_names;
+    if (names) {
+        new_names = *names;
+    }
 
     // Compute mean
-    mean_vec = data.colwise().mean();
+    VectorXd new_mean;
+    new_mean = data.colwise().mean();
 
     // Center data
-    MatrixXd centered = data.rowwise() - mean_vec.transpose();
+    MatrixXd centered = data.rowwise() - new_mean.transpose();
 
     // Optionally scale
+    VectorXd new_stddev;
     if (scale) {
         // Compute standard deviation
-        stddev_vec.resize(d);
+        new_stddev.resize(d);
         for (int j = 0; j < d; ++j) {
             double variance = centered.col(j).squaredNorm() / (n > 1 ? n - 1 : 1);
-            stddev_vec(j) = std::sqrt(variance);
-            if (stddev_vec(j) < 1e-12) {
-                stddev_vec(j) = 1.0;  // avoid division by zero for constant features
+            new_stddev(j) = std::sqrt(variance);
+            if (new_stddev(j) < 1e-12) {
+                new_stddev(j) = 1.0;  // avoid division by zero for constant features
             }
         }
         for (int j = 0; j < d; ++j) {
-            centered.col(j) /= stddev_vec(j);
+            centered.col(j) /= new_stddev(j);
         }
     } else {
-        stddev_vec = VectorXd::Ones(d);
+        new_stddev = VectorXd::Ones(d);
     }
 
     // Compute covariance matrix (1/(n-1) * X^T * X)
@@ -136,16 +143,23 @@ void QorePCA::doFit(const MatrixXd& data, ExceptionSink* xsink) {
         keep = 1;
     }
 
-    actual_n_components = keep;
-
     // Store top components (rows = components, cols = features)
-    components.resize(keep, d);
-    explained_variance_ratio_vec.resize(keep);
+    MatrixXd new_components(keep, d);
+    VectorXd new_evr(keep);
     for (int i = 0; i < keep; ++i) {
-        components.row(i) = eigenvectors.col(sorted_indices[i]).transpose();
-        explained_variance_ratio_vec(i) = eigenvalues(sorted_indices[i]) / total_variance;
+        new_components.row(i) = eigenvectors.col(sorted_indices[i]).transpose();
+        new_evr(i) = eigenvalues(sorted_indices[i]) / total_variance;
     }
 
+    n_features = d;
+    actual_n_components = keep;
+    mean_vec.swap(new_mean);
+    stddev_vec.swap(new_stddev);
+    components.swap(new_components);
+    explained_variance_ratio_vec.swap(new_evr);
+    if (names) {
+        field_names.swap(new_names);
+    }
     fitted = true;
 }
 
@@ -205,22 +219,69 @@ QoreHashNode* QorePCA::transformMatrixColumns(const MatrixXd& data, ExceptionSin
     return doTransformMatrixColumns(data, xsink);
 }
 
-QoreListNode* QorePCA::fitTransformInternal(const MatrixXd& data, ExceptionSink* xsink) {
+void QorePCA::swapFittedState(FittedState& state) {
+    components.swap(state.components);
+    mean_vec.swap(state.mean_vec);
+    stddev_vec.swap(state.stddev_vec);
+    explained_variance_ratio_vec.swap(state.explained_variance_ratio_vec);
+    std::swap(n_features, state.n_features);
+    std::swap(actual_n_components, state.actual_n_components);
+    std::swap(fitted, state.fitted);
+}
+
+// a fit and transform that fails or is cancelled in its fit or in its transform leaves the model as it was before
+// it: the previous state is kept aside and restored unless both succeed
+QoreListNode* QorePCA::fitTransformInternal(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names) {
     std::lock_guard<std::mutex> lk(mtx);
-    doFit(data, xsink);
-    if (*xsink) {
-        return nullptr;
+    // the field names change with the model, when both the fit and the transform succeed
+    std::vector<std::string> new_names;
+    if (names) {
+        new_names = *names;
     }
-    return doTransformMatrix(data, xsink);
+    FittedState previous;
+    swapFittedState(previous);
+    try {
+        doFit(data, xsink);
+        if (*xsink) {
+            swapFittedState(previous);
+            return nullptr;
+        }
+        QoreListNode* rv = doTransformMatrix(data, xsink);
+        if (*xsink) {
+            swapFittedState(previous);
+            return nullptr;
+        }
+        if (names) {
+            field_names.swap(new_names);
+        }
+        return rv;
+    } catch (...) {
+        swapFittedState(previous);
+        throw;
+    }
 }
 
 QoreHashNode* QorePCA::fitTransformMatrixColumns(const MatrixXd& data, ExceptionSink* xsink) {
     std::lock_guard<std::mutex> lk(mtx);
-    doFit(data, xsink);
-    if (*xsink) {
-        return nullptr;
+    FittedState previous;
+    swapFittedState(previous);
+    try {
+        doFit(data, xsink);
+        if (*xsink) {
+            swapFittedState(previous);
+            return nullptr;
+        }
+        QoreHashNode* rv = doTransformMatrixColumns(data, xsink);
+        if (*xsink) {
+            swapFittedState(previous);
+            return nullptr;
+        }
+        return rv;
+    } catch (...) {
+        swapFittedState(previous);
+        throw;
     }
-    return doTransformMatrixColumns(data, xsink);
 }
 
 QoreListNode* QorePCA::doTransformMatrix(const MatrixXd& data, ExceptionSink* xsink) {

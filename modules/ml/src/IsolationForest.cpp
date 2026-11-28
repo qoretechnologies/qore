@@ -60,7 +60,7 @@ double QoreIsolationForest::averagePathLength(int n) {
     return 2.0 * hn - 2.0 * (static_cast<double>(n - 1)) / static_cast<double>(n);
 }
 
-void QoreIsolationForest::fit(const MatrixXd& data, ExceptionSink* xsink) {
+void QoreIsolationForest::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
     std::lock_guard<std::mutex> lk(mtx);
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
@@ -68,42 +68,72 @@ void QoreIsolationForest::fit(const MatrixXd& data, ExceptionSink* xsink) {
         return;
     }
 
-    n_features = static_cast<int>(data.cols());
-    actual_sample_size = std::min(sample_size, static_cast<int>(data.rows()));
-
-    // Compute max depth if not specified
-    int max_d = max_depth;
-    if (max_d <= 0) {
-        max_d = static_cast<int>(std::ceil(std::log2(static_cast<double>(actual_sample_size))));
-        if (max_d < 1) {
-            max_d = 1;
-        }
+    // the field names are committed with the model
+    std::vector<std::string> new_names;
+    if (names) {
+        new_names = *names;
     }
 
+    // the fit builds its state in the members (buildTree() and buildNode() use them); the previous state is moved
+    // aside and moved back when the fit fails or is cancelled, so that the model is then as it was
+    struct {
+        int n_features;
+        int actual_sample_size;
+        std::vector<IsolationTree> trees;
+    } saved = {n_features, actual_sample_size, std::move(trees)};
     trees.clear();
-    trees.reserve(n_trees);
+    auto restoreModel = [this, &saved]() {
+        n_features = saved.n_features;
+        actual_sample_size = saved.actual_sample_size;
+        trees = std::move(saved.trees);
+    };
 
-    // Create index vector for sampling
-    std::vector<int> all_indices(data.rows());
-    std::iota(all_indices.begin(), all_indices.end(), 0);
+    // any exception (also an allocation failure) restores the previous state before it continues
+    try {
+        n_features = static_cast<int>(data.cols());
+        actual_sample_size = std::min(sample_size, static_cast<int>(data.rows()));
 
-    for (int t = 0; t < n_trees; ++t) {
-        if (qore_check_cancel(xsink, "IsolationForest fit")) {
-            return;
+        // Compute max depth if not specified
+        int max_d = max_depth;
+        if (max_d <= 0) {
+            max_d = static_cast<int>(std::ceil(std::log2(static_cast<double>(actual_sample_size))));
+            if (max_d < 1) {
+                max_d = 1;
+            }
         }
 
-        // Random subsample without replacement
-        std::vector<int> sample_indices(all_indices);
-        for (int i = static_cast<int>(sample_indices.size()) - 1; i > 0; --i) {
-            std::uniform_int_distribution<int> dist(0, i);
-            int j = dist(rng);
-            std::swap(sample_indices[i], sample_indices[j]);
-        }
-        sample_indices.resize(actual_sample_size);
+        trees.clear();
+        trees.reserve(n_trees);
 
-        trees.push_back(buildTree(data, sample_indices));
+        // Create index vector for sampling
+        std::vector<int> all_indices(data.rows());
+        std::iota(all_indices.begin(), all_indices.end(), 0);
+
+        for (int t = 0; t < n_trees; ++t) {
+            if (qore_check_cancel(xsink, "IsolationForest fit")) {
+                restoreModel();
+                return;
+            }
+
+            // Random subsample without replacement
+            std::vector<int> sample_indices(all_indices);
+            for (int i = static_cast<int>(sample_indices.size()) - 1; i > 0; --i) {
+                std::uniform_int_distribution<int> dist(0, i);
+                int j = dist(rng);
+                std::swap(sample_indices[i], sample_indices[j]);
+            }
+            sample_indices.resize(actual_sample_size);
+
+            trees.push_back(buildTree(data, sample_indices));
+        }
+    } catch (...) {
+        restoreModel();
+        throw;
     }
 
+    if (names) {
+        field_names.swap(new_names);
+    }
     fitted = true;
 }
 
