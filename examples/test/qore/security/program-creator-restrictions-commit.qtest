@@ -1,0 +1,126 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class ProgramCreatorRestrictionsCommitTest
+
+#! a Program without restrictions that the restricted code can reach: its initializers parse code in it
+our Program kept;
+
+#! Tests that the code of a Program that runs while trusted code commits a parse into it has the restrictions of that
+#! Program (qore#7860)
+/** Trusted code parses the source of restricted code into a Program with restrictions; the commit runs the Program's
+    constant initializers and class static initializers, which run with no Program context of their own: the code
+    that they parse in a Program without the restrictions is refused, a Program that they create has the
+    restrictions, locked, a module that they load by its path has them, locked, which a module parse option mask
+    does not strip (a child process, as the mask is process-wide), and a parse in another Program that they start
+    keeps them for the code that that parse runs.
+*/
+class ProgramCreatorRestrictionsCommitTest inherits QUnit::Test {
+    public {
+        #! the source of the restricted Program
+        const TenantSource = "%modern
+string sub try_parse(string name) {
+    try {
+        kept.parse(sprintf('int sub %s() { return 1; }', name), name);
+        return sprintf('%d', kept.callFunction(name));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub lock_state() {
+    Program p(PO_NEW_STYLE);
+    try {
+        p.disableParseOptions(PO_NO_EXTERNAL_PROCESS);
+        return 'allowed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub nested() {
+    Program p2(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+    p2.importGlobalVariable('kept');
+    p2.parse(\"%modern
+string sub tp(string name) {
+    try {
+        kept.parse(sprintf('int sub %s() { return 1; }', name), name);
+        return sprintf('%d', kept.callFunction(name));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+const D = tp('fd');
+string sub get_d() { return D; }
+\", 'p2');
+    return p2.callFunction('get_d');
+}
+const C = try_parse('fc');
+const N = nested();
+class S {
+    public {
+        static string s = try_parse('fs');
+        static string locked = lock_state();
+    }
+}
+hash<auto> sub results() {
+    return {
+        'constant': C,
+        'static': S::s,
+        'created': S::locked,
+        'nested': N,
+    };
+}
+";
+    }
+
+    constructor() : QUnit::Test("ProgramCreatorRestrictionsCommitTest", "1.0", \ARGV) {
+        addTestCase("the initializers that a commit runs have the restrictions of their Program", \initializers());
+        addTestCase("a module that an initializer loads by its path has the restrictions, which no mask strips",
+            \maskedModule());
+        set_return_value(main());
+    }
+
+    initializers() {
+        kept = new Program(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        Program restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        restricted.importGlobalVariable("kept");
+        restricted.parse(TenantSource, "tenant");
+        assertEq({
+            "constant": "PROGRAM-ERROR",
+            "static": "PROGRAM-ERROR",
+            "created": "OPTIONS-LOCKED",
+            "nested": "PROGRAM-ERROR",
+        }, restricted.callFunction("results"));
+        # the Program without the restrictions is unchanged for trusted code
+        kept.parse("string sub trusted() { return 'ran'; }", "trusted");
+        assertEq("ran", kept.callFunction("trusted"));
+    }
+
+    maskedModule() {
+        string module = get_script_dir() + "program-creator-restrictions-tenant" + DirSep + "PcrCommitMod.qm";
+        assertEq("PARSE-EXCEPTION\n", runChild("PcrCommitMaskChild.q", (module,)));
+    }
+
+    #! runs a child script of the fixture directory with the interpreter under test and returns its output
+    private string runChild(string script, *list<string> args) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = get_script_dir() + "program-creator-restrictions";
+        string vars = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", quote(libdir), quote(libdir),
+            quote(libdir));
+        return backquote(sprintf("%s %s -b %s %s 2>&1", vars, quote(qore_bin), quote(dir + "/" + script),
+            args ? (map quote($1), args).join(" ") : ""));
+    }
+
+    #! quotes a value for the shell
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

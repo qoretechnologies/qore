@@ -3032,6 +3032,42 @@ DLLLOCAL int qore_caller_sandbox_state();
 */
 DLLLOCAL int qore_caller_restricted_state(qore_program_id_t* pgm_id = nullptr);
 
+//! gives the parse-option restrictions that a Program created now takes from the code on the call stack, whatever
+//! code creates it (qore#7860)
+/** The functional-domain restrictions of every Program on the call stack (not only of the nearest one: also when
+    module or library code between restricted code and the creation creates it), of code compiled in a restricted
+    Program that runs in another Program, of the restrictions that module code runs with for a sandboxed caller, of
+    the code that started the thread or submitted the work that it runs, and of objects and call references that
+    restricted code created.  A Program with PO_NO_CHILD_PO_RESTRICTIONS adds none unless it is restricted
+    sandboxed code, as when it creates a Program itself.  The walk stops at a module initialization barrier: the
+    initialization of library module code is not a call by the code that loads it, and the code of a trusted build
+    (SandboxManager::createTrustedBuildCall()) runs for the Program that created the capability.
+
+    @param restrictions set to the restrictions to add and lock in the new Program
+    @param lock set to true if the new Program must lock its restrictions and must not get
+    PO_NO_CHILD_PO_RESTRICTIONS: restrictions were found, or the calling code is restricted sandboxed code
+
+    @return 0 if resolved, -1 if the calling code cannot be resolved for lack of memory: the Program must not be
+    created (fails closed)
+*/
+DLLLOCAL int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock);
+
+//! returns true if the code that loads a module is not trusted for the decisions of the module loader (qore#7860)
+/** As qore_caller_is_untrusted(), and also true if code with functional-domain restrictions is on the call stack
+    (qore_caller_program_creation_restrictions()), also below the module or library code that loads the module for it,
+    whose Program takes them: the module that it chooses is the restricted code's own (a tenant-chosen module), and it
+    cannot replace a module of the module path; fails closed
+*/
+DLLLOCAL bool qore_caller_is_untrusted_module_loader();
+
+//! returns true if the innermost module initialization barrier of the thread is that of a trusted build
+//! (SandboxManager::createTrustedBuildCall()) whose capability library code created: a module that it loads must be
+//! library code (qore#7860)
+/** Library code builds from the host's configuration only; the walk of the restrictions of the calling code stops at
+    the barrier of the build, so a module that is not library code that it loaded would get none
+*/
+DLLLOCAL bool qore_runtime_in_library_trusted_build();
+
 //! Returns true if the code running on the current thread is restricted, or acts for restricted code (qore#7737)
 /** The classification of the rules that restrict what code may do (shared objects, injection, the disclosure of
     process-wide state, private access by reflection, module paths and commands, the marking of the origin of
@@ -3176,6 +3212,10 @@ DLLLOCAL QoreProgram* qore_caller_cache_program();
 //! Makes the next \a count resolutions of the sandbox that governs the thread in qore_caller_sandbox_state() fail as
 //! if no memory could be allocated (debug builds, for tests)
 DLLLOCAL void qore_dbg_fail_next_sandbox_resolutions(int count);
+
+//! Makes the next \a count resolutions of qore_caller_program_creation_restrictions() fail as if no memory could be
+//! allocated (debug builds, for tests)
+DLLLOCAL void qore_dbg_fail_next_program_creation_restrictions(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside
@@ -3246,6 +3286,28 @@ public:
         return app_id;
     }
 
+    //! Returns the functional-domain restrictions of the caller that the switch to the target Program hides
+    //! (qore_caller_program_creation_restrictions(); qore#7860)
+    DLLLOCAL const QoreParseOptions& getCallerRestrictions() const {
+        return caller_restrictions;
+    }
+
+    //! Returns the helper with caller restrictions that was active before this one on the thread, if any
+    DLLLOCAL const QoreCallerSandboxHelper* getPreviousRestricted() const {
+        return previous_restricted;
+    }
+
+    //! Returns true if \a pgm is the target Program that the parse or module load switched to, which is still the
+    //! current Program in the same Program context: it is not the calling code (qore#7860)
+    DLLLOCAL bool isSwitchTarget(const QoreProgram* pgm, const ProgramThreadCountContextHelper* ctx) const {
+        return switch_target && pgm == switch_target && ctx == switch_ctx;
+    }
+
+    //! Returns the helper that switched to a target Program before this one on the thread, if any
+    DLLLOCAL const QoreCallerSandboxHelper* getPreviousSwitch() const {
+        return previous_switch;
+    }
+
     DLLLOCAL QoreCallerSandboxHelper(const QoreCallerSandboxHelper&) = delete;
     DLLLOCAL QoreCallerSandboxHelper& operator=(const QoreCallerSandboxHelper&) = delete;
 
@@ -3261,6 +3323,18 @@ private:
     bool restricted = false;
     //! the application that the caller acted for (see getAppId())
     qore_program_id_t app_id = 0;
+    //! see getCallerRestrictions()
+    QoreParseOptions caller_restrictions;
+    //! see getPreviousRestricted()
+    const QoreCallerSandboxHelper* previous_restricted = nullptr;
+    //! true if the helper is the thread's innermost one with caller restrictions
+    bool restrictions_pushed = false;
+    //! the target Program that the parse or module load switches to, if it is not the current Program
+    const QoreProgram* switch_target = nullptr;
+    //! the Program context of the thread when the helper was created
+    const ProgramThreadCountContextHelper* switch_ctx = nullptr;
+    //! see getPreviousSwitch()
+    const QoreCallerSandboxHelper* previous_switch = nullptr;
 };
 
 //! The generation of the sandbox managers of all Programs: incremented after a manager is set on any Program

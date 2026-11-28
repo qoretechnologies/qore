@@ -1099,9 +1099,72 @@ QoreStringNode* qore_get_caller_temp_dir() {
     return pgm ? qore_program_private::get(*pgm)->getTempDir() : nullptr;
 }
 
+qore_program_private::CallerCreationRestrictions qore_program_private::getCallerCreationRestrictions() {
+    CallerCreationRestrictions cr;
+    if (qore_caller_program_creation_restrictions(cr.restrictions, cr.lock)) {
+        // the calling code cannot be resolved: the Program has every restriction (fails closed)
+        cr.restrictions = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+            & ~QoreParseOptions(PO_IN_MODULE);
+        cr.lock = true;
+        cr.failed = true;
+    }
+    return cr;
+}
+
+thread_local const qore_program_private::CallerCreationRestrictions* qore_program_private::precomputed_cr = nullptr;
+
+int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
+    QoreParseOptions restrictions;
+    bool lock;
+    if (qore_caller_program_creation_restrictions(restrictions, lock)) {
+        xsink->raiseException("PROGRAM-ERROR", "the restrictions of the calling code could not be resolved, so no code "
+            "can be parsed in the Program for it");
+        return -1;
+    }
+    if (!restrictions) {
+        return 0;
+    }
+    // the check and the lock are one step with the changes of the options that are checked against the lock: the
+    // write lock before po_mutex (see po_mutex)
+    std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+    std::lock_guard<std::mutex> po_guard(po_mutex);
+    // the restrictions of the calling code that the Program's own options lack
+    if (restrictions & ~pwo.parse_options.loadShared()) {
+        xsink->raiseException("PROGRAM-ERROR", "the calling code has functional-domain restrictions that the Program "
+            "does not have, so no code can be parsed in the Program for it");
+        return -1;
+    }
+    // the code parsed for the calling code runs with the options of the Program: they keep the restrictions that the
+    // parse was checked against for good, as for a Program that such code creates
+    locked_restrictions |= restrictions;
+    po_locked = true;
+    return 0;
+}
+
+qore_program_private::CallerCreationRestrictions qore_program_private::takeCallerCreationRestrictions() {
+    if (precomputed_cr) {
+        // only this Program uses them: a Program that its construction creates resolves its own
+        CallerCreationRestrictions cr = *precomputed_cr;
+        precomputed_cr = nullptr;
+        return cr;
+    }
+    return getCallerCreationRestrictions();
+}
+
 qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
-        QoreProgram* p_pgm, const QoreParseOptions* p_parse_options, ExceptionSink* xsink)
-        : qore_program_private_base(n_pgm, n_parse_options, p_pgm, p_parse_options) {
+        QoreProgram* p_pgm, const QoreParseOptions* p_parse_options, ExceptionSink* xsink,
+        const CallerCreationRestrictions& cr)
+        : qore_program_private_base(n_pgm, applyCallerCreationRestrictions(n_parse_options, cr), p_pgm,
+            p_parse_options) {
+    // a Program created while restricted code is on the call stack, by whatever code (module or library code that
+    // the restricted code called, a thread or task that it started, a callback that it gave), takes and locks the
+    // restrictions of that code, as a Program that the code creates itself does (qore#7860); the base has them
+    // already, as the options that it was created with
+    if (cr.lock) {
+        assert((pwo.parse_options.loadShared() & cr.restrictions) == cr.restrictions);
+        locked_restrictions |= cr.restrictions;
+        po_locked = true;
+    }
     // a Program created with no Program running is a host Program, whose code is not restricted for time zones
     // (QoreTimeZoneManager::callerRestricted())
     tz_host = !qore_thread_current_program_if_any();
@@ -1169,6 +1232,12 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
     // the parent's external data is copied here rather than from setParent(), so that a module's
     // copy hook runs against a complete Program, as AbstractQoreProgramExternalData::copy()
     // documents; a failure is reported in xsink, and the caller deletes the Program (issue #6786)
+    if (cr.failed && xsink) {
+        // the caller deletes the Program, which is not used: no data of the parent is copied to it
+        ext_parent = nullptr;
+        xsink->raiseException("PROGRAM-ERROR", "the restrictions of the calling code could not be resolved, so no "
+            "Program can be created for it");
+    }
     copyExternalData(xsink);
     // a Program that code that is not trusted creates has no host: none of its defines was set by one (its parse
     // option defines included); the library modules that it loads have their own platform defines; code that a

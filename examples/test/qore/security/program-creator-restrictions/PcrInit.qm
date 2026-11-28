@@ -1,0 +1,79 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# library code of program-creator-restrictions.qtest (PcrInitChild.q loads it from the module path): its
+# initialization creates a Program for itself and compiles code that reads external information there
+
+%modern
+
+module PcrInit {
+    version = "1.0";
+    desc = "creates a Program for itself when it is initialized (program-creator-restrictions.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        PcrInit::init_result = PcrInit::compile();
+        PcrInit::kept = new Program(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        PcrInit::kept_result = PcrInit::compile_kept();
+    };
+}
+
+public namespace PcrInit {
+#! the result of the compilation made when the module was initialized
+our *string init_result;
+
+#! a Program that the module keeps for all of its callers, created when the module is initialized
+our *Program kept;
+
+#! the result of the compilation in the kept Program made when the module was initialized
+our *string kept_result;
+
+#! the number of the functions compiled in the kept Program
+our int kept_n;
+
+#! the code compiled: it parses only where external information may be read
+const Source = "string sub f() { if (False) { gethostname(); } return 'parsed'; }";
+
+#! compiles the code in a new Program; returns \c "parsed" or the error of the parse
+string sub compile() {
+    try {
+        Program p(PO_NEW_STYLE);
+        p.parse(Source, "pcr-init");
+        return p.callFunction("f");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! compiles the code in the kept Program; returns \c "parsed" or the error of the parse
+string sub compile_kept() {
+    try {
+        string name = sprintf("f%d", ++kept_n);
+        kept.parse(replace(Source, "string sub f()", "string sub " + name + "()"), "pcr-init-kept");
+        return kept.callFunction(name);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns the result of the compilation in the kept Program made when the module was initialized
+public *string sub get_kept_result() {
+    return kept_result;
+}
+
+#! compiles the code in the kept Program for the caller; returns \c "parsed" or the error of the parse
+public string sub compile_kept_now() {
+    return compile_kept();
+}
+
+#! returns the result of the compilation made when the module was initialized
+public *string sub get_init_result() {
+    return init_result;
+}
+
+#! compiles the code in a new Program for the caller; returns \c "parsed" or the error of the parse
+public string sub compile_now() {
+    return compile();
+}
+}

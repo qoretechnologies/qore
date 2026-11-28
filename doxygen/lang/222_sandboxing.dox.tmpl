@@ -133,7 +133,15 @@ Program p(opts);
       functionality through module code, give its %Program a @ref Qore::SandboxManager "SandboxManager" (with a default
       deny policy to keep it and the modules it was given off the network or the filesystem; see
       @ref sandbox_net_rules and @ref sandbox_fs_policy), or @ref Qore::PO_NO_MODULES "PO_NO_MODULES" so that it cannot
-      import modules
+      import modules.  A %Program that module code creates while the code of a %Program with restrictions is on the
+      call stack takes and locks those restrictions all the same, whoever creates it, and no code is parsed for such
+      code in a %Program that exists already and lacks one of them (with Program::parse() or an
+      @ref Qore::Expression "Expression", for example): the parse raises \c PROGRAM-ERROR, and a parse that goes on
+      locks those restrictions in the %Program (see @ref program_creator_restrictions).  The rule follows the call
+      stack: source that a module takes from its caller and compiles later, when the caller's code is no longer on
+      the call stack, is compiled with the restrictions that the module gives it, so a module compiles such source
+      within the caller's call, or in a %Program that it creates with the caller's restrictions when it takes the
+      source
     - <b>Code of other Programs</b>: only module code, the code of a %Program with
       @ref Qore::PO_IN_MODULE "PO_IN_MODULE" (the %Program of a user module), inherits the restrictions of a sandboxed
       caller.  The code of any other %Program that a sandboxed %Program calls, such as a function imported with
@@ -1796,9 +1804,11 @@ authenticate();
       no other path of the host from it
     - a %Program created by the code of the %Program takes its directory when it is created, so that code cannot go
       back to the platform default by creating a %Program; a %Program created by module code takes none, as the module
-      may keep it for all of its callers (its code runs with the module's restrictions)
-    - code restricted from external information that calls into a host %Program lent to it gets the directory of its
-      own %Program, not that of the lent %Program (see @ref sandbox_lent_program_information)
+      may keep it for all of its callers (it takes the restrictions of the restricted code on the call stack when it
+      is created; see @ref program_creator_restrictions)
+    - code restricted from external information that calls into a host %Program lent to it, or into a %Program
+      restricted from external information that has no directory of its own, gets the directory of its own %Program,
+      not that of the %Program that it calls (see @ref sandbox_lent_program_information)
     - setting the directory grants no access to it: the host allows it in the file system policy of a sandboxed
       %Program, which can make it the only location that the code can write to; if the calling code cannot write to
       it, @ref Util::tmp_location() "tmp_location()" raises \c TMP-ERROR and uses no other directory
