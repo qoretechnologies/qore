@@ -646,12 +646,14 @@ public namespace %s {
         foreach string m in (("redirect", "event-queue", "open", "open2")) {
             assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("file_call", k, m), m);
         }
-        # data-class changes: allowed to trusted (governed) code, refused to restricted code
+        # data-class changes: allowed to trusted (governed) and to restricted code
         assertEq("\"kept\"", rp.callFunction("keep", k));
         foreach string m in (("set-pos", "charset")) {
             assertEq("\"changed\"", p.callFunction("file_call", k, m), m);
-            assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("file_call", k, m), m + ": restricted");
+            assertEq("\"changed\"", rp.callFunction("file_call", k, m), m + ": restricted");
         }
+        # an attach-class change of restricted code: refused
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("file_call", k, "event-queue"), "restricted");
     }
 
     appenderFileTest() {
@@ -662,7 +664,7 @@ public namespace %s {
         assertEq("\"kept\"", rp.callFunction("keep", k));
         assertEq("\"changed\"", p.callFunction("appender_file_markers", k));
         assertTrue(cast<Logger>(get_app_registry(k)).getAppenders()[0].lifecycleMarkersEnabled());
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("appender_file_markers", k));
+        assertEq("\"changed\"", rp.callFunction("appender_file_markers", k), "restricted");
     }
 
     lazyTest() {
@@ -684,8 +686,9 @@ public namespace %s {
         assertEq("\"kept\"", rp.callFunction("keep", k));
         assertEq("True", p.callFunction("appender_queue_push", k, ak));
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("appender_queue_push_unregistered", k));
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("appender_queue_push", k, ak));
-        assertEq(1, cast<LoggerAppenderQueue>(get_app_registry(k)).size());
+        # restricted code: the registered appender and plain data pass
+        assertEq("True", rp.callFunction("appender_queue_push", k, ak));
+        assertEq(2, cast<LoggerAppenderQueue>(get_app_registry(k)).size());
     }
 
     queueTest() {
@@ -695,10 +698,9 @@ public namespace %s {
         registerIn(p, k, "host_queue");
         Queue q = get_app_registry(k);
         assertEq("\"kept\"", rp.callFunction("keep", k));
+        # data changes: trusted (governed) and restricted code alike
         foreach string m in (("insert", "set-error", "clear-error")) {
-            int size = q.size();
-            assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("queue_call", k, m), m + ": restricted");
-            assertEq(size, q.size(), m + ": restricted: unchanged");
+            assertEq("\"changed\"", rp.callFunction("queue_call", k, m), m + ": restricted");
             assertEq("\"changed\"", p.callFunction("queue_call", k, m), m);
         }
         # the error status that trusted (governed) code set cleared the queue
@@ -754,14 +756,9 @@ public namespace %s {
                 p.run();
                 list<string> result = p.getGlobalVariable("result");
                 string what = sprintf("%y %s", mode, trusted ? "trusted" : "restricted");
-                if (trusted) {
-                    assertEq(("stored", "stored", "SANDBOX-REGISTRATION-ERROR"), result, what);
-                    assertEq(6, h.n, what);
-                } else {
-                    assertEq(("SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR",
-                        "SANDBOX-REGISTRATION-ERROR"), result, what);
-                    assertEq(0, h.n, what);
-                }
+                # plain data passes for trusted (governed) and restricted code; the tenant's object does not
+                assertEq(("stored", "stored", "SANDBOX-REGISTRATION-ERROR"), result, what);
+                assertEq(6, h.n, what);
                 assertNothing(h.v, what);
             }
         }
@@ -819,13 +816,8 @@ list<string> sub run(string k, code store_n, code store_v) {
 }", "compiled-tenant");
             list<string> result = p.callFunction("run", k, host.callFunction("get_store_n"),
                 host.callFunction("get_store_v"));
-            if (trusted) {
-                assertEq(("stored", "stored", "SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR"), result,
-                    "trusted");
-            } else {
-                assertEq(("SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR",
-                    "SANDBOX-REGISTRATION-ERROR"), result, "restricted");
-            }
+            assertEq(("stored", "stored", "SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR"), result,
+                trusted ? "trusted" : "restricted");
             assertEq(6, h.n);
             assertNothing(h.v);
         }

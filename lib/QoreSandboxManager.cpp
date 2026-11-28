@@ -3611,6 +3611,30 @@ bool qore_caller_detach_admitted() {
     return true;
 }
 
+//! Returns true if a sandbox with an isolation domain (or a mixed one) governs the caller (qore#7882)
+/** Fails closed: true if the sandboxes cannot be resolved (may throw std::bad_alloc)
+*/
+bool qore_caller_under_isolation_domain() {
+    struct ContextHolder {
+        QoreSandboxContext* ctx;
+        ~ContextHolder() {
+            ctx->deref();
+        }
+    } holder{new QoreSandboxContext(false)};
+    const QoreSandboxContext* ctx = holder.ctx;
+    std::string domain = qore_caller_isolation_domain();
+    if (!domain.empty()) {
+        return true;
+    }
+    for (const QoreSandboxManager* sm : {ctx->manager, ctx->policy_manager, ctx->provenance_manager,
+            ctx->provenance_policy_manager}) {
+        if (sm && QoreSandboxComposition::foldIsolationDomain(sm, domain)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 //! The decision of the process-wide registration checks (qore#7745): 0 allowed, 1 refused to restricted code, 2
 //! refused under an isolation domain, 3 a value refused (\a desc set), 4 the sandboxes cannot be resolved
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
@@ -3844,18 +3868,16 @@ thread_local ResolvedCallReferenceNode* qore_dbg_registration_mark_hook = nullpt
 
 int qore_registered_caller_decision() {
     try {
-        // restricted code, or code that acts for it, changes no registered object; fails closed
-        if (qore_caller_is_restricted()) {
-            return -1;
-        }
         // code that no sandbox governs: unchanged; fails closed: governed if the sandbox cannot be resolved
         if (!qore_caller_is_sandboxed()) {
             return 0;
         }
         // code under an isolation domain would change what the code of other domains uses
-        if (!qore_caller_detach_admitted()) {
+        if (qore_caller_under_isolation_domain()) {
             return -1;
         }
+        // code that a sandbox governs, trusted (governed) or restricted: value-checked (the shared-object rule
+        // refuses restricted code a change of a shared object first, see qore_object_private::registeredCallerDecision())
     } catch (std::bad_alloc&) {
         // fails closed
         return -1;

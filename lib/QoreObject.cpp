@@ -1263,6 +1263,18 @@ int qore_object_private::registeredCallerDecision() const {
             }
         }
     }
+    // the shared-object rule (qore#6843) refuses restricted code any change of a shared object; fails closed
+    if (isShared()) {
+        bool restricted;
+        try {
+            restricted = qore_caller_is_restricted();
+        } catch (...) {
+            restricted = true;
+        }
+        if (restricted) {
+            return -1;
+        }
+    }
     return qore_registered_caller_decision();
 }
 
@@ -1303,10 +1315,10 @@ void qore_object_private::raiseRegisteredChangeError(const char* what, const cha
             "'%s' with %s: a process-wide registration accepted the object, which is shared by the code of every "
             "Program in the process; register a new value instead", what, theclass->getName(), reason);
     } else {
-        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is restricted, acts for restricted code or "
-            "that a sandbox with an isolation domain governs cannot %s an object of class '%s', and code that a "
-            "sandbox governs cannot remove what it uses: a process-wide registration accepted the object, which is "
-            "shared by the code of every Program in the process", what, theclass->getName());
+        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox with an isolation domain governs "
+            "cannot %s an object of class '%s', and other code that a sandbox governs cannot remove or replace what it "
+            "uses: a process-wide registration accepted the object, which is shared by the code of every Program in "
+            "the process", what, theclass->getName());
     }
 }
 

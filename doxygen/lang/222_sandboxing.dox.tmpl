@@ -1368,7 +1368,7 @@ authenticate();
     A change of a registered object depends on the code that makes it:
     - code that no sandbox governs changes it as before; what it adds to it (a member value, an appender, a filter,
       a layout, a parent logger or a queue) is marked as registered, with what that holds
-    - code that a trusted (governed) sandbox governs changes its data with plain data only (scalars, and lists and
+    - code that a sandbox governs, trusted (governed) or restricted, changes its data with plain data only (scalars, and lists and
       hashes of them) or with objects that are registered too and pass the registration check themselves, such as
       @ref Qore::Logger::Logger::setLevel() "Logger::setLevel()" with a level,
       @ref Qore::Thread::Queue::push() "Queue::push()" with plain data, or a member write of plain data; it cannot add
@@ -1380,8 +1380,9 @@ authenticate();
       data or NOTHING, or by removing it from a container member), remove what the object uses or delete it, nor
       write through a reference that the object holds; to change those, it registers a new value, which the
       registration checks in full
-    - code that is restricted or acts for restricted code, and code that a sandbox with an isolation domain governs,
-      changes nothing; consuming the values of a registered queue is its use, which stays allowed
+    - code that a sandbox with an isolation domain governs changes nothing, and restricted code changes nothing of an
+      object that is also a @ref sandbox_shared_objects "shared object"; consuming the values of a registered queue is
+      its use, which stays allowed
 
     A change that is refused raises \c SANDBOX-REGISTRATION-ERROR and leaves the object as it was; the rule fails
     closed if the governing sandbox cannot be resolved.  The code of the object's own class changes it in an update

@@ -247,13 +247,14 @@ DLLEXPORT bool qore_object_is_registered(const QoreObject* obj);
       member of the object (QoreObject::setMemberValue() and its relatives), once the change has succeeded; a method
       that keeps an attached object only in its private data marks it with qore_registered_object_hand_out() after
       the change
-    - code that a trusted (governed) sandbox without an isolation domain governs: for \c QRCK_DATA, the values must be
+    - code that a sandbox without an isolation domain governs, trusted (governed) or restricted: for \c QRCK_DATA, the values must be
       plain data (also in lists and hashes) or objects that are registered too; for \c QRCK_ATTACH, each value must
       be an object that is registered too, and a change with no value is refused: such code registers a new value
       instead, which the registration checks in full.  A registered object passes only if it also passes the tests
       that the registration check makes of an object itself (no sandbox provenance, no code of a sandboxed Program):
       a graph that the host registered can hold an object that governed code created
-    - code that is restricted or acts for restricted code, and code under an isolation domain: refused
+    - code under an isolation domain: refused; restricted code is refused a change of an object that is also shared
+      (\c SHARED-OBJECT-ERROR, the shared-object rule)
 
     It fails closed: a change is refused if the governing sandbox cannot be resolved.  A change that the object's own
     class code makes in an update scope for it (qore_update_shared_object()) is allowed, as for a shared object.

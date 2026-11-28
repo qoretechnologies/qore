@@ -466,6 +466,10 @@ string sub restricted_change(string key) {
     return run(sub () { auto h = host_registry_get(key); h.v = 1; return 'changed'; });
 }
 
+string sub restricted_attach(string key) {
+    return run(sub () { auto h = host_registry_get(key); h.v = new TBox(); return 'changed'; });
+}
+
 string sub restricted_logger_level(string key) {
     return run(sub () { host_registry_get(key).setLevel(LoggerLevel::ERROR); return 'changed'; });
 }
@@ -720,14 +724,20 @@ string sub register_unwalked(string key, string func) {
         Queue q = get_app_registry(qk);
         q.push("host");
 
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("restricted_change", hk));
-        assertNothing(get_app_registry(hk).v);
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("restricted_logger_level", lk));
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("restricted_queue_push", qk));
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("restricted_queue_clear", qk));
-        assertEq(1, q.size());
+        # restricted code changes data as trusted (governed) code does
+        assertEq("\"changed\"", rp.callFunction("restricted_change", hk));
+        assertEq(1, get_app_registry(hk).v);
+        assertEq("\"changed\"", rp.callFunction("restricted_logger_level", lk));
+        assertEq(LoggerLevel::ERROR, cast<Logger>(get_app_registry(lk)).getLevel().getValue());
+        assertEq("\"changed\"", rp.callFunction("restricted_queue_push", qk));
+        assertEq(2, q.size());
         # consuming the values of a registered queue is its use
         assertEq("\"host\"", rp.callFunction("restricted_queue_get", qk));
+        assertEq("\"changed\"", rp.callFunction("restricted_queue_clear", qk));
+        assertEq(0, q.size());
+        # it attaches nothing of its own, and removes and deletes nothing
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("restricted_attach", hk));
+        assertEq(1, get_app_registry(hk).v);
         assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("restricted_delete", hk));
         assertEq("HostHolder", get_app_registry(hk).className());
     }

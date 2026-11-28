@@ -166,9 +166,8 @@ Queue::copy() {
     @throw QUEUE-ERROR The queue was deleted while at least one thread was blocked on it
     @throw QUEUE-TIMEOUT-ERROR the timeout value must be >= -2147483648 and <= 2147483647 or this exception is thrown
     @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the queue (see
-    @ref sandbox_registered_objects), and code that is restricted, acts for restricted code or that a sandbox with an
-    isolation domain governs tried to add a value, or code that a sandbox governs tried to add an object that is not
-    registered or code
+    @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to add a value, or
+    code that a sandbox governs tried to add an object that is not registered or code
 
     @since %Qore 0.8.4 this method takes a timeout parameter
  */
@@ -197,9 +196,8 @@ nothing Queue::push(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     @throw QUEUE-ERROR The queue was deleted while at least one thread was blocked on it
     @throw QUEUE-TIMEOUT-ERROR the timeout value must be >= -2147483648 and <= 2147483647 or this exception is thrown
     @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the queue (see
-    @ref sandbox_registered_objects), and code that is restricted, acts for restricted code or that a sandbox with an
-    isolation domain governs tried to add a value, or code that a sandbox governs tried to add an object that is not
-    registered or code
+    @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to add a value, or
+    code that a sandbox governs tried to add an object that is not registered or code
 
     @since %Qore 0.8.4 this method takes a timeout parameter
  */

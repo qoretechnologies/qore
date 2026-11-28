@@ -517,13 +517,14 @@ restricted one of shared objects (qore#7879):
 - code that no sandbox governs: unchanged; what it adds to a registered object (a member value, an appender, filter,
   layout, parent or queue) is marked, with the graph that the walk reaches from it
   (`qore_sandbox_collect_registered_graph()`), once the change has stored it
-- code that a trusted (governed) sandbox without an isolation domain governs: a **data** change passes only plain data
+- code that a sandbox without an isolation domain governs, trusted (governed) or restricted: a **data** change passes only plain data
   (scalars, lists and hashes of them) and objects that are registered too, or constants of the whole process; an
   **attach** change (adding or replacing an object, code or a callback that the object uses) passes only an object
   that is registered too; a **removal** of what the object uses, and its deletion, are refused.  Such code registers a
   new value instead, which the registration checks in full
-- restricted code, code that acts for it and code under an isolation domain: every change is refused; consuming the
-  values of a registered queue (`get()`, `pop()`) is its use and stays allowed
+- code under an isolation domain: every change is refused; restricted code is refused every change of an object that
+  is also shared, by the shared-object rule (`SHARED-OBJECT-ERROR`); consuming the values of a registered queue
+  (`get()`, `pop()`) is its use and stays allowed
 - a refusal raises `SANDBOX-REGISTRATION-ERROR` and changes nothing (fails closed); a change that the object's own
   class code makes in an update scope for it (`SandboxManager::updateSharedObject()`) is allowed, as for a shared
   object

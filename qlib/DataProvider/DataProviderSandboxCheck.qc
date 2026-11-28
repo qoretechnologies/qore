@@ -88,6 +88,15 @@ public final class DataProviderSandboxCheck {
         hash<DataProviderSandboxDecision> decision();
     }
 
+    #! Makes a copy of the check that decides again on its first use
+    /** The cached state is not copied: the copy is an ordinary object, which finds the modules of the hierarchy and
+        decides again (qore#7882)
+    */
+    copy() {
+        remove modules;
+        decision = new hash<DataProviderSandboxDecision>();
+    }
+
     #! Returns @ref True if check() must be called
     /** The cached decision is checked first, so that a caller builds the arguments of check() only when the decision
         is not cached for the current state, or when it refuses a sandboxed caller
