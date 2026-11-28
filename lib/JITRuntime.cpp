@@ -1455,15 +1455,21 @@ extern "C" DLLEXPORT void qore_rt_cleanup_run_frame(uint64_t* frame, const uint6
             }
             continue;
         }
+        uint64_t* slot = qore_rt_frame_slot(frame, entry);
+        uint64_t bits = *slot;
+        // most slots are empty at the exit of the frame: NOTHING (VAL_NOTHING, 0), as the end of the statement or a
+        // return path released and cleared them already, or a null iterator; there is nothing to release or clear
+        // then (qore#5759)
+        if (!bits) {
+            continue;
+        }
         if (tag & QORE_FRAME_ENTRY_ITERATOR) {
-            void** iter_slot = reinterpret_cast<void**>(qore_rt_frame_slot(frame, entry));
+            void** iter_slot = reinterpret_cast<void**>(slot);
             void* iter = *iter_slot;
             *iter_slot = nullptr;
             qore_rt_iterator_cleanup(iter);
             continue;
         }
-        uint64_t* slot = qore_rt_frame_slot(frame, entry);
-        uint64_t bits = *slot;
         *slot = 0;
         if (tag & QORE_FRAME_ENTRY_OBJECT) {
             qore_rt_object_slot_release(bits, xsink);
