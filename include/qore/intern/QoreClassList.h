@@ -94,7 +94,11 @@ private:
     */
     bool ns_vars : 1;
 
-    DLLLOCAL void deleteAll();
+    //! releases the classes; \a xsink as for qore_class_private::deref()
+    DLLLOCAL void deleteAll(ExceptionSink* xsink = nullptr);
+
+    //! adds copies of the classes of \a old to the list (see the copy constructor)
+    DLLLOCAL void copyFrom(const QoreClassList& old, const QoreParseOptions& po, ExceptionSink& xsink);
 
     //! releases the references of a class added to the list after its data was released
     /** A class can be added while the Program's data is released or afterwards (by a runtime module load in a
@@ -104,11 +108,15 @@ private:
     */
     DLLLOCAL void releaseAdded(cl_rec_t& rec);
 
-    //! adds a copy of a class; \a vars is true if the copy may share the values of its static variables
+    //! inserts the entry of a copy of a class, which then holds the copy; can throw std::bad_alloc before that
     /** The entry takes over the copy's reference to the values, if it has one (see
-        qore_class_private::takeWrapperVarRef()), and releases it at once if \a vars is false
+        qore_class_private::takeWrapperVarRef()); the caller then calls finishInternal() with it
     */
-    DLLLOCAL void addInternal(QoreClass* ot, bool priv, bool vars);
+    DLLLOCAL cl_rec_t& insertInternal(QoreClass* ot, bool priv);
+
+    //! finishes adding a copy with insertInternal(); \a vars is true if the copy may share the values of its static
+    //! variables, or the entry releases its reference to them at once; can throw std::bad_alloc
+    DLLLOCAL void finishInternal(cl_rec_t& rec, bool vars);
 
     //! returns true if a copy of the class in the given entry of this list may share the values of its static variables
     /** see qore_class_private::var_refs
