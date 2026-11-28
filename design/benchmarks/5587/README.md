@@ -126,6 +126,47 @@ request context, authentication or logging, and does not block) is four times ch
 dispatched normally; a route registered with `addFastRoute()` is cheaper still (about 8 us of server CPU per request,
 `design/http-server-fast-routes.md`).
 
+### Measured with callgrind (#5759)
+
+Where `perf stat` cannot count (`kernel.perf_event_paranoid` above 2), the same count comes from callgrind: the server
+of `instructions-http.sh` runs under `valgrind --tool=callgrind` instead of `perf stat -e instructions:u`, and the
+`summary:` line of its output is the count.  Callgrind's count is lower than `perf stat`'s for the same build (about
+4.94 M against 6.37 M per keep-alive request on develop a83f0f9e16): threads run serialized under valgrind, so a wait
+does not spin.  It is exact and repeatable to a few hundred instructions per request, so changes are compared with
+it, never with figures of `perf stat`.  Per request: (count for 400 requests - count for 1) / 399.  With
+`--fn-skip='*(*' --fn-skip='qore_rt_*'` (and the allocator and libc string functions) the cost of the runtime helpers
+is given to the Qore function that calls them, which gives the cost of each Qore function and source line.
+
+|!Change|!Ordinary, keep-alive|!Inline, keep-alive|!Ordinary, new connection|!Inline, new connection
+|develop a83f0f9e16|4.944 M|1.731 M|6.423 M|3.202 M
+|`qore_rt_cleanup_run_frame()` skips the empty slots of a frame|4.726 M|1.667 M| |
+|no stack-protected frame on the fast path of `qore_rt_decref()` and the reload-chain helpers|4.648 M|1.661 M| |
+|the context values of an `Accept-Encoding` value cached with its preferences|4.563 M|1.659 M| |
+|the handler list is searched over a list of its values, not a hash iterator object|4.543 M|1.648 M| |
+|no search of the dynamic handlers of a server that has none|4.479 M|1.646 M|5.903 M|3.069 M
+
+Ordinary dispatch then costs 2.72 times inline dispatch for a keep-alive request and 1.92 times for a new connection.
+Where the 2.83 M instructions of the difference go (keep-alive, per request, from the callgrind profiles of both):
+
+|!Part|!Instructions|!In inline dispatch
+|the hand-off to the handler pool: `submitDispatchToHandlerPool()`, the pool task (`dispatchTaskRunner()`, `runDispatchPoolTask()`, `runDispatchBody()`) and the request's closure|0.29 M|no
+|the request context: `onHttpRequest()` (`getContextTemplate()`) and `processNativeRequest()` outside `handleRequest()`, with `setupRequestHead()`, `maskRequestPath()`, `getSessionToken()` and `translateToRequestResult()`|0.81 M|no
+|`handleRequest()` without the handler: the request checks, the encoding, size and rate settings of the context, the handler lookup, the handler's `preprocessRequest()` and `authenticateRequest()`, the body read (`getRequestBody()`), the thread-local data of the handler|1.06 M|no
+|`sendReply()`: the response checks, the header merge and canonicalization, `http_set_reply_headers()`, `doResponse()`|0.74 M|no
+|the handler: `AbstractHttpRequestHandler::handleRequest()` and the handler's own code, against `processInlineRequest()` with `handleInlineRequest()`|+0.01 M|its own
+|the inline check that fails (`tryInlineRequest()`), against the one that succeeds (without `processInlineRequest()`)|-0.03 M|yes
+|the shared code below, which runs a little differently (the rest)|-0.05 M|yes
+
+Both paths share the I/O (about 0.2 M), `handleConnectionResult()` and `handleHeaderComplete()` on the dispatcher
+worker (0.44 M to 0.50 M without the inline check) and `handleRequestResult()` (about 0.49 M).  So the difference is the
+hand-off (about 10%) and the work that inline dispatch skips by design: the request context, the checks,
+authentication and logging of `handleRequest()`, and the reply code of `sendReply()` (about 90%).  No function
+dominates it: about 130 calls of Qore functions and methods and 60 of pseudo-methods per request each cost thousands
+of instructions in the runtime (argument binding, local variables kept on the runtime stack, the cleanup of the
+frame); a trivial function such as `http_get_field()` costs about 5,700 instructions, a pseudo-method of a value of
+no declared type (`x.typeCode()`) about 3,000, and a reference argument (`\cx`) bound to a typed parameter about
+5,800.
+
 ## Locks on the fast-route path
 
 Before the change the I/O thread took five short mutexes for every fast-route request (the socket's context pointer, the
