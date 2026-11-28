@@ -1457,6 +1457,14 @@ bool SandboxManager::getFilesystemDefaultPolicy() {
     A host that attaches a sandbox only for its resource limits, interrupts or I/O policy, and trusts the code to use
     uncontrolled APIs, allows them.
 
+    A sandbox that allows uncontrolled APIs and whose filesystem or network policy restricts the code (see
+    filesystemRestricts() and networkRestricts(); a new sandbox restricts both until its default policies allow
+    access) still refuses the uncontrolled APIs whose modules do not enforce that restriction class themselves, as
+    their runtimes would not apply the policy: a call raises \c INVALID-FUNCTION-ACCESS, and their module commands are
+    refused (see @ref uncontrolled-api-restriction-classes).  A host that trusts the code with the uncontrolled runtimes
+    therefore also allows the file system and the network (as in the example below), or runs the infrastructure that
+    uses them in a system-policy call.
+
     @warning allowing uncontrolled APIs trusts the code with the whole process: the runtimes that they give access to
     (Java, Python, JavaScript) reach files, processes, the network and the data of every %Program in the process
     without any sandbox seeing it; never allow them for code that is not trusted, such as the code of a tenant (see

@@ -729,6 +729,11 @@ public:
         code to use uncontrolled APIs, allows them.  When more than one sandbox governs the code, the uncontrolled
         APIs are allowed only if every one of them allows them.
 
+        A sandbox that allows them and whose filesystem or network policy restricts the code (filesystemRestricts(),
+        networkRestricts(); a new sandbox restricts both until its default policies allow access) still refuses the
+        uncontrolled APIs whose modules do not enforce that restriction class (see
+        qore_sandbox_refuses_uncontrolled_api_classes() and @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS).
+
         @since %Qore 3.0
     */
     DLLEXPORT void setUncontrolledApiPolicy(bool allow);
@@ -1513,6 +1518,35 @@ DLLEXPORT int64 qore_class_uncontrolled_api_refused_classes(const QoreClass& cls
     @since %Qore 3.0
 */
 DLLEXPORT int64 qore_variant_uncontrolled_api_refused_classes(const QoreExternalVariant& variant);
+
+//! Returns true if the sandboxes that govern the calling code refuse an uncontrolled API whose runtime enforces the
+//! given restriction classes
+/** True if a governing sandbox refuses uncontrolled APIs (see qore_sandbox_allows_uncontrolled_apis()), or allows them
+    but restricts a class that \a enforced does not have: its file-system policy restricts
+    (QoreSandboxManager::filesystemRestricts(): \c FILESYSTEM) or its network policy does
+    (QoreSandboxManager::networkRestricts(): \c NETWORK); a sandbox has no process policy.  The sandboxes are
+    resolved as qore_sandbox_allows_uncontrolled_apis() resolves them for \a purpose.  Fails closed: true on a
+    thread that %Qore does not know.
+
+    A module uses it where it runs foreign code for its caller outside the checks of the builtins (the builtins of
+    the \c UNCONTROLLED_API domain and the module commands are checked by %Qore), with the classes that its runtime
+    enforces (qore_module_get_enforced_domains()).
+
+    @param enforced the restriction classes that the runtime enforces (bits of
+    @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)
+    @param purpose how the governing sandboxes are resolved: QoreSandboxManagerHelper::Policy for the check of an
+    operation (a policy barrier or system-policy capability of trusted code lifts the policy), as the builtins use
+
+    @return true if an uncontrolled API whose runtime enforces \a enforced is refused to the calling code
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_sandbox_refuses_uncontrolled_api_classes(int64 enforced,
+        QoreSandboxManagerHelper::Purpose purpose);
+
+//! defined if qore_sandbox_refuses_uncontrolled_api_classes() and
+//! QoreModuleCommandContext::getSandboxRestrictedClasses() are available
+#define QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES 1
 
 //! defined if @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS, qore_uncontrolled_api_refused_options(),
 //! qore_program_refuses_uncontrolled_apis(), qore_caller_uncontrolled_api_restricted_classes(),

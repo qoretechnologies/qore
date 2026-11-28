@@ -172,7 +172,12 @@ Program sub get_program(bool allow) {
     p.setExecMode(Modes{mode_name});
     SandboxManager sm();
     if (allow) {
+        # a sandbox that trusts the code with uncontrolled APIs also allows the file system and the
+        # network: a policy that restricts them refuses the uncontrolled APIs whose modules do not
+        # enforce them (qore#7832 step 1, David's decision of 2026-11-28)
         sm.setUncontrolledApiPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
     }
     p.setSandboxManager(sm);
     p.parse((use_module ? "%requires UncontrolledProbeCalls\n" : Functions) + TopLevel, "uncontrolled-api-modes");

@@ -3793,6 +3793,23 @@ private:
     bool active;
 };
 
+//! returns the restriction classes (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) that the sandboxes that govern the
+//! code running on the thread restrict (qore#7832)
+/** FILESYSTEM if a governing manager's file-system policy restricts (QoreSandboxManager::filesystemRestricts()),
+    NETWORK if its network policy does (networkRestricts()); sandboxes have no process policy.  The managers are
+    resolved as for qore_thread_sandbox_allows_uncontrolled_apis(): \a policy true honours a policy barrier and a
+    system-policy capability of trusted code.  Allocates nothing
+*/
+DLLLOCAL int64 qore_thread_sandbox_uncontrolled_api_restricted_classes(bool policy);
+
+//! returns -1 if the sandboxes that govern the code running on the thread refuse uncontrolled APIs, otherwise the
+//! restriction classes that they restrict (qore#7832)
+/** One walk of the governing managers for the answers of qore_thread_sandbox_allows_uncontrolled_apis() and
+    qore_thread_sandbox_uncontrolled_api_restricted_classes(), for the per-call check of an uncontrolled API.  0 on a
+    thread that %Qore does not know, as those functions answer there.  Allocates nothing
+*/
+DLLLOCAL int64 qore_thread_sandbox_uncontrolled_api_state(bool policy);
+
 //! returns true if \a pgm is the Program of a library module that its module header trusts with uncontrolled APIs: it
 //! is trusted with the restriction classes that they reach (qore#7832)
 DLLLOCAL bool qore_program_trusts_uncontrolled_apis(const QoreProgram* pgm);

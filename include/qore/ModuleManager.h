@@ -91,7 +91,9 @@
     QoreCallerRestrictionSnapshot, qore_module_declare_enforced_domains(), qore_module_get_enforced_domains(),
     QoreModuleEnforcementScope, QoreModuleCommandRestrictions::getCallerRestrictions(int64),
     QoreClass::setEnforcedDomains() and QoreClass::getEnforcedDomains()) with their feature macro
-    QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT (#7832);
+    QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT, and qore_sandbox_refuses_uncontrolled_api_classes() and
+    QoreModuleCommandContext::getSandboxRestrictedClasses() (a member added to a class that only %Qore creates) with
+    their feature macro QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES (#7832);
     changed in 2.3 (never in a released module API): qore_type_get_code_param_types() and
     qore_type_get_type_arguments() have forms that copy the types to a type_vec_t that the caller gives and return a
     bool (#6419), with their feature macros _QORE_HAS_CODE_PARAM_TYPES_BY_REF and _QORE_HAS_TYPE_ARGUMENTS_BY_REF;
@@ -375,7 +377,9 @@ public:
         \c PO_NO_UNCONTROLLED_APIS added if the calling code is restricted from a class of
         @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that is not in \a enforced_domains: a module that refuses an
         uncontrolled operation to callers with \c PO_NO_UNCONTROLLED_APIS (hasAny()) refuses it to them as well.  The
-        restriction classes are those of the parse options only: a sandbox does not add them.
+        restriction classes are those of the parse options and those that a sandbox that governs the calling code
+        restricts (its file-system policy: \c FILESYSTEM, its network policy: \c NETWORK; see
+        qore_sandbox_refuses_uncontrolled_api_classes()).
 
         @param enforced_domains the restriction classes that the module's runtime enforces (see
         qore_module_get_enforced_domains())
@@ -436,11 +440,22 @@ public:
     //! returns a copy of the restrictions that can be kept or given to another thread
     DLLEXPORT QoreModuleCommandRestrictions copy() const;
 
+    //! returns the restriction classes (bits of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) that the sandboxes
+    //! that govern the issuing code restrict (qore#7832)
+    /** A sandbox that allows uncontrolled APIs but restricts file-system or network access restricts the issuer from
+        these classes; %Qore adds \c PO_NO_UNCONTROLLED_APIS to the restrictions of the command if the module does
+        not enforce one of them, so a handler that refuses uncontrolled commands by \c PO_NO_UNCONTROLLED_APIS needs
+        nothing more.  A command that a handler issues while it handles a command keeps them.
+
+        @since %Qore 3.0 (module API 2.3)
+    */
+    DLLEXPORT int64 getSandboxRestrictedClasses() const;
+
     DLLEXPORT virtual ~QoreModuleCommandContext();
 
     //! not for module use: Qore creates the context
     DLLLOCAL QoreModuleCommandContext(Origin origin, const QoreProgram* issuer, const QoreProgram* target,
-        const QoreParseOptions& po, bool sandboxed);
+        const QoreParseOptions& po, bool sandboxed, int64 sandbox_classes);
 
     QoreModuleCommandContext(const QoreModuleCommandContext&) = delete;
     QoreModuleCommandContext& operator=(const QoreModuleCommandContext&) = delete;
@@ -449,6 +464,8 @@ private:
     Origin origin;
     const QoreProgram* issuer;
     const QoreProgram* target;
+    //! the restriction classes that the sandboxes that govern the issuer restrict
+    int64 sandbox_classes;
 };
 
 //! Declares the restriction classes that the runtime of the binary module being initialized enforces (qore#7832)

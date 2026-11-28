@@ -19,6 +19,7 @@
     - \c scopeLoadModule(module, name): creates a class in a QoreModuleEnforcementScope of the module and loads a user
       module in the scope, whose code creates classes in its own module context
     - the module command \c uc: refused by \c PO_NO_UNCONTROLLED_APIS, counted otherwise; \c commandCount()
+    - the module command \c nested: issues the command \c uc to the \c uncontrolledprobe module while it is handled
 
     Qore Programming Language
 
@@ -241,6 +242,11 @@ void uncontrolledenforce_module_parse_cmd(const QoreString& cmd, ExceptionSink* 
             return;
         }
         ++uc_count;
+        return;
+    }
+    if (cmd == "nested") {
+        // a command that this handler issues to the probe module, which enforces nothing, for the same issuer
+        MM.issueRuntimeCmd("uncontrolledprobe", getProgram(), QoreString("uc"), xsink);
         return;
     }
     xsink->raiseException("UNCONTROLLEDENFORCE-COMMAND-ERROR", "unknown command '%s'", cmd.c_str());

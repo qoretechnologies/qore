@@ -1903,8 +1903,16 @@ static QORE_INTERN_NOINLINE int check_sandbox_restricted_builtin(const QoreFunct
     if (!(functionality & QDOM_UNCONTROLLED_API)) {
         return 0;
     }
-    if (qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)) {
-        return 0;
+    // the restriction classes that a sandbox that allows uncontrolled APIs restricts, and that the runtime of the API
+    // does not enforce (qore#7832)
+    // (one walk of the governing managers: -1 if they refuse uncontrolled APIs, otherwise the classes they restrict)
+    int64 sandbox_denied = 0;
+    const int64 sandbox_state = qore_thread_sandbox_uncontrolled_api_state(true);
+    if (sandbox_state >= 0) {
+        if (!sandbox_state || !(sandbox_denied = qore_variant_uncontrolled_api_implied_domain(variant)
+                & sandbox_state)) {
+            return 0;
+        }
     }
     // the destructor of a builtin class is not refused: it only releases what the object holds, and the object is
     // destroyed in any case (when its last reference is released, also at the end of a scope); refusing it would only
@@ -1918,6 +1926,14 @@ static QORE_INTERN_NOINLINE int check_sandbox_restricted_builtin(const QoreFunct
         return 0;
     }
     std::string class_path = func->classPath();
+    if (sandbox_denied) {
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the sandbox that governs the calling code restricts %s, "
+            "which uncontrolled API %s '%s%s%s(%s)' does not enforce (qore#7832)",
+            qore_uncontrolled_api_class_desc(sandbox_denied).c_str(), !class_path.empty() ? "method" : "function",
+            !class_path.empty() ? class_path.c_str() : "", !class_path.empty() ? "::" : "", func->getName(),
+            variant->getSignature()->getSignatureText());
+        return -1;
+    }
     xsink->raiseException("INVALID-FUNCTION-ACCESS", "the sandbox that governs the calling code does not allow access "
         "to uncontrolled API %s '%s%s%s(%s)' (see SandboxManager::setUncontrolledApiPolicy())",
         !class_path.empty() ? "method" : "function", !class_path.empty() ? class_path.c_str() : "",

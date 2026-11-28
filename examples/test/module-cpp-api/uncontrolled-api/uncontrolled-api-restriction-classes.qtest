@@ -545,9 +545,9 @@ auto sub added() { return run(auto sub () { object o = make(); return o.added();
         assertEq("\"PROGRAM-ERROR\"", res."first-load"."library-parse-own-uncontrolled", mode + ": baseline parse");
         assertEq("42", res."first-load"."library-parse-own-none", mode + ": unrestricted caller's code");
         foreach string opt in (Classes) {
-            assertEq(res."first-load"."library-parse-own-uncontrolled", res."first-load"."library-parse-own-" + opt,
+            assertEq(res."first-load"."library-parse-own-uncontrolled", res."first-load"{"library-parse-own-" + opt},
                 mode + ": " + opt + " caller's code parsed in a trusted library's Program: as PO_NO_UNCONTROLLED_APIS");
-            assertEq(res."first-load"."library-parse-eval-uncontrolled", res."first-load"."library-parse-eval-" + opt,
+            assertEq(res."first-load"."library-parse-eval-uncontrolled", res."first-load"{"library-parse-eval-" + opt},
                 mode + ": " + opt + " caller's code in an evaluation Program of the library: as the baseline");
         }
 
@@ -560,8 +560,8 @@ auto sub added() { return run(auto sub () { object o = make(); return o.added();
         assertEq("[3, 3, 42]", res."first-load"."library-module-refl-none",
             mode + ": reflection objects of a library's Program: allowed to unrestricted code");
         foreach string sb in (("trusting", "refusing")) {
-            assertEq(res."first-load"."library-module-ext-dynamic-sandboxed-baseline-" + sb,
-                res."first-load"."library-module-ext-dynamic-sandboxed-" + sb,
+            assertEq(res."first-load"{"library-module-ext-dynamic-sandboxed-baseline-" + sb},
+                res."first-load"{"library-module-ext-dynamic-sandboxed-" + sb},
                 mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, " + sb + " sandbox: as PO_NO_UNCONTROLLED_APIS");
         }
         assertRegex("^\"[A-Z-]+\"$", res."first-load"."library-module-ext-dynamic-sandboxed-refusing",

@@ -352,6 +352,12 @@ QoreValue f_parseInCurrentProgram(const void* ptr, const QoreListNode* args, Run
     return pgm->callFunction(get_hard_value_param(args, 1).get<const QoreStringNode>()->c_str(), nullptr, xsink);
 }
 
+//! returns qore_sandbox_refuses_uncontrolled_api_classes() for the Policy purpose
+QoreValue f_sandboxRefuses(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_sandbox_refuses_uncontrolled_api_classes(HARD_QORE_VALUE_INT(args, 0),
+        QoreSandboxManagerHelper::Policy);
+}
+
 //! takes a snapshot and asks for the caller's classes on a thread that Qore does not know: every class (fail closed)
 QoreValue f_foreignThread(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 classes = -1;
@@ -515,6 +521,8 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     ns->addBuiltinVariant(nullptr, "foreignThread", f_foreignThread, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
     ns->addBuiltinVariant(nullptr, "parseInCurrentProgram", f_parseInCurrentProgram, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "code", stringTypeInfo, QORE_PARAM_NO_ARG, "func");
+    ns->addBuiltinVariant(nullptr, "sandboxRefuses", f_sandboxRefuses, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "a11");
 }
 
 void uncontrolledprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

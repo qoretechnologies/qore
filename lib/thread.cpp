@@ -8416,6 +8416,55 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy) {
         && visit_thread_provenance(td, policy, false, allows);
 }
 
+int64 qore_thread_sandbox_uncontrolled_api_state(bool policy) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    int64 rv = 0;
+    // one walk for both answers of a call of an uncontrolled API: the first manager that refuses them ends it, as in
+    // qore_thread_sandbox_allows_uncontrolled_apis(); otherwise every manager is visited, as in
+    // qore_thread_sandbox_uncontrolled_api_restricted_classes()
+    auto visit = [&rv](QoreSandboxManager* sm) -> bool {
+        if (!sm->getUncontrolledApiPolicy()) {
+            return false;
+        }
+        if (sm->filesystemRestricts()) {
+            rv |= QDOM_FILESYSTEM;
+        }
+        if (sm->networkRestricts()) {
+            rv |= QDOM_NETWORK;
+        }
+        return true;
+    };
+    if (!visit_thread_sandbox_stack(td, nullptr, policy, false, visit)
+            || !visit_thread_provenance(td, policy, false, visit)) {
+        return -1;
+    }
+    return rv & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+}
+
+int64 qore_thread_sandbox_uncontrolled_api_restricted_classes(bool policy) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    int64 rv = 0;
+    // every manager that the walks visit governs the code (a composition restricts if a member does)
+    auto collect = [&rv](QoreSandboxManager* sm) -> bool {
+        if (sm->filesystemRestricts()) {
+            rv |= QDOM_FILESYSTEM;
+        }
+        if (sm->networkRestricts()) {
+            rv |= QDOM_NETWORK;
+        }
+        return true;
+    };
+    visit_thread_sandbox_stack(td, nullptr, policy, false, collect);
+    visit_thread_provenance(td, policy, false, collect);
+    return rv & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+}
+
 bool qore_thread_sandbox_governed_by(const QoreSandboxManager* sm) {
     assert(sm);
     ThreadData* td = thread_data.get();

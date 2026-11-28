@@ -4050,6 +4050,15 @@ std::string qore_uncontrolled_api_denial_note(int64 implied_denied) {
         "code: ") + qore_uncontrolled_api_class_desc(implied_denied) + " (qore#7832)";
 }
 
+bool qore_sandbox_refuses_uncontrolled_api_classes(int64 enforced, QoreSandboxManagerHelper::Purpose purpose) {
+    // a thread that Qore does not know: no sandbox can be resolved (fail closed)
+    if (!qore_get_thread_data()) {
+        return true;
+    }
+    const int64 state = qore_thread_sandbox_uncontrolled_api_state(purpose == QoreSandboxManagerHelper::Policy);
+    return state < 0 || (state & ~enforced) != 0;
+}
+
 int64 qore_class_uncontrolled_api_refused_classes(const QoreClass& cls) {
     return qore_class_private::get(cls)->getUncontrolledApiImpliedDomain();
 }
