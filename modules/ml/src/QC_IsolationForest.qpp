@@ -59,6 +59,11 @@ hash<IsolationForestResult> result = iforest.score({"temperature": 85.0, "pressu
 printf("Anomaly score: %f, is anomaly: %y\n", result.anomaly_score, result.is_anomaly);
     @endcode
 
+    @par Values that are not numbers
+    A feature value that is not a number (\c NaN, also a null or missing value) is not used to choose the split
+    point of a node and goes to the right branch of every split, both in training and in scoring.  The split point
+    of a feature whose values include an infinite value is drawn from the finite part of its range.
+
 */
 qclass IsolationForest [arg=QoreIsolationForest* iforest; ns=Qore::ML; vparent=AbstractMLAnomalyDetector];
 

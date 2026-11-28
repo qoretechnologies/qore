@@ -29,6 +29,9 @@
 #include "ml_serialization.h"
 #include "ml_nearest.h"
 
+#include <new>
+#include <stdexcept>
+
 #include <algorithm>
 #include <numeric>
 
@@ -95,51 +98,64 @@ void QoreLOF::fitLocked(const StateLock& lk,
         return;
     }
 
-    // the new state is built aside and replaces the model's only when the fit is complete: a cancelled fit leaves the
-    // model as it was (qore#7854)
-    std::vector<std::vector<int>> knn_idx(n);
-    std::vector<double> kd(n);
+    // the state is built aside and replaces the model's only when the fit succeeds; the memory that the fit needs
+    // grows with the square of the number of rows, so running out of memory raises an exception (qore#7852)
+    std::vector<std::vector<int>> knn_idx;
+    std::vector<double> kd;
     std::vector<double> lrds;
-
-    // Compute pairwise distances and k-NN for all reference points
-
-    for (int i = 0; i < n; ++i) {
-        if (i % 100 == 0 && qore_check_cancel(xsink, "LOF fit")) {
-            return;
-        }
-
-        // Compute distances from point i to all other points
+    MatrixXd ref;
+    try {
+        // Compute pairwise distances and k-NN for all reference points
+        knn_idx.resize(n);
+        kd.resize(n);
         VectorXd distances(n);
-        for (int j = 0; j < n; ++j) {
-            distances(j) = (data.row(i) - data.row(j)).norm();
-        }
-
-        // Find the k nearest neighbors other than the point itself: neighbors at the same distance are taken and
-        // ordered in the order of the data, and a NaN distance (from a NaN or infinite value) is infinite
-        ml_select_nearest(distances.data(), n, k, knn_idx[i], i);
-        kd[i] = distances(knn_idx[i].back());
-    }
-
-    // Compute LRD for all reference points
-    lrds.resize(n);
-    for (int i = 0; i < n; ++i) {
-        double sum_reach_dist = 0.0;
-        for (int j_idx : knn_idx[i]) {
-            double actual_dist = (data.row(i) - data.row(j_idx)).norm();
-            // a NaN distance is infinite, as in the selection of the neighbors
-            if (std::isnan(actual_dist)) {
-                actual_dist = std::numeric_limits<double>::infinity();
+        std::vector<int> sel;
+        for (int i = 0; i < n; ++i) {
+            if (i % 100 == 0 && qore_check_cancel(xsink, "LOF fit")) {
+                return;
             }
-            sum_reach_dist += std::max(actual_dist, kd[j_idx]);
+
+            // Compute distances from point i to all other points
+            for (int j = 0; j < n; ++j) {
+                distances(j) = (data.row(i) - data.row(j)).norm();
+            }
+
+            // Find the k nearest neighbors other than the point itself: neighbors at the same distance are taken and
+            // ordered in the order of the data, and a NaN distance (from a NaN or infinite value) is infinite; each
+            // list keeps only its k neighbors
+            ml_select_nearest(distances.data(), n, k, sel, i);
+            knn_idx[i].assign(sel.begin(), sel.end());
+            kd[i] = distances(sel.back());
         }
-        if (sum_reach_dist < 1e-10) {
-            lrds[i] = std::numeric_limits<double>::max();
-        } else {
-            lrds[i] = static_cast<double>(k) / sum_reach_dist;
+
+        // Compute LRD for all reference points
+        lrds.resize(n);
+        for (int i = 0; i < n; ++i) {
+            double sum_reach_dist = 0.0;
+            for (int j_idx : knn_idx[i]) {
+                double actual_dist = (data.row(i) - data.row(j_idx)).norm();
+                // a NaN distance is infinite, as in the selection of the neighbors
+                if (std::isnan(actual_dist)) {
+                    actual_dist = std::numeric_limits<double>::infinity();
+                }
+                sum_reach_dist += std::max(actual_dist, kd[j_idx]);
+            }
+            if (sum_reach_dist < 1e-10) {
+                lrds[i] = std::numeric_limits<double>::max();
+            } else {
+                lrds[i] = static_cast<double>(k) / sum_reach_dist;
+            }
         }
+        ref = data;
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-LOF-ERROR", "not enough memory to fit the model to %d rows", n);
+        return;
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-LOF-ERROR", "not enough memory to fit the model to %d rows", n);
+        return;
     }
 
-    MatrixXd ref = data;
+    // the field names change with the model (qore#7854)
     std::vector<std::string> new_names;
     if (names) {
         new_names = *names;

@@ -106,7 +106,8 @@ LOF::constructor(*hash<auto> options) {
             "k must be >= 1; got " QLLD, k);
         return;
     }
-    if (threshold <= 0.0) {
+    // a threshold that is not a number is refused (qore#7852)
+    if (!(threshold > 0.0)) {
         xsink->raiseException("ML-LOF-ERROR",
             "threshold must be > 0.0; got %f", threshold);
         return;

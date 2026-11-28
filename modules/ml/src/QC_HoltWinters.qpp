@@ -170,7 +170,7 @@ hash<HoltWintersResult> HoltWinters::update(float value) {
 }
 
 //! Forecasts N steps ahead
-/** @param steps number of steps to forecast (>= 1)
+/** @param steps number of steps to forecast (1 to 2147483647)
     @return a list of forecasted float values
 
     @par Example:
@@ -178,10 +178,15 @@ hash<HoltWintersResult> HoltWinters::update(float value) {
 list<float> next_12 = hw.forecast(12);
     @endcode
 
-    @throw ML-HOLTWINTERS-ERROR model not fitted or steps < 1
+    @throw ML-HOLTWINTERS-ERROR model not fitted, \a steps out of range, or a forecast that does not fit in the
+    available memory
 */
 list<float> HoltWinters::forecast(int steps) {
-    return hw->forecast(steps, xsink);
+    if (steps < 1 || steps > INT32_MAX) {
+        xsink->raiseException("ML-HOLTWINTERS-ERROR", "steps must be in 1 to %d; got " QLLD, INT32_MAX, steps);
+        return QoreValue();
+    }
+    return hw->forecast(static_cast<int>(steps), xsink);
 }
 
 //! Returns the configured seasonal period

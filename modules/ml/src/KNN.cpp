@@ -91,6 +91,18 @@ void QoreKNN::fitLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& 
         return;
     }
 
+    if (task == "classification") {
+        // class labels are rounded to 64-bit integers: each must be a number in that range (qore#7852)
+        for (Eigen::Index i = 0; i < y.size(); ++i) {
+            double v = y(i);
+            if (!(v >= -9.0e18 && v <= 9.0e18)) {
+                xsink->raiseException("ML-KNN-ERROR", "class label %g in row " QLLD " is not a number in the "
+                    "range of a 64-bit integer", v, (int64)i);
+                return;
+            }
+        }
+    }
+
     // the new state is built aside and replaces the model's only when it is complete (qore#7854)
     MatrixXd new_data;
     VectorXd new_labels;

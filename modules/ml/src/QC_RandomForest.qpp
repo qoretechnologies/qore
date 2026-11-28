@@ -34,6 +34,12 @@ extern const TypedHashDecl* hashdeclFeatureImportanceInfo;
     printf("Predicted: %d\n", results[0].predicted_class);
     @endcode
 
+    @par Values that are not numbers
+    A feature value that is not a number (\c NaN, also a null or missing value) is ordered after all other values
+    and goes to the right branch of every split, both in training and in prediction.  The class labels of a
+    classification model are converted to integers: a label that is not a number in the range of a 32-bit integer
+    is refused with an @c ML-RANDOM-FOREST-ERROR exception.
+
     @since ml 1.0
 */
 qclass RandomForest [arg=QoreRandomForest* rf; ns=Qore::ML; vparent=AbstractMLClassifier];

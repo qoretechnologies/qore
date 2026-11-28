@@ -34,6 +34,11 @@ extern const TypedHashDecl* hashdeclDBSCANResult;
 /** DBSCAN finds clusters of arbitrary shape by identifying dense regions in the data.
     Points that don't belong to any cluster are classified as noise.
 
+    The distance between two points is not a number when a value of either is not a number, or, with the
+    \c "cosine" metric, when the similarity of the points cannot be computed (a value is infinite, or so large that
+    the norm of the point overflows); such points are not neighbors.  The distances of all pairs of points are kept
+    while clustering, so the memory needed grows with the square of the number of points.
+
     @par Example:
     @code{.py}
 DBSCAN db({"epsilon": 0.5, "min_points": 5, "metric": "euclidean"});
@@ -75,7 +80,8 @@ DBSCAN::constructor(hash<auto> options) {
         metric = mlStdString(**metric_str);
     }
 
-    if (epsilon <= 0.0) {
+    // an epsilon that is not a number is refused (qore#7852)
+    if (!(epsilon > 0.0)) {
         xsink->raiseException("ML-DBSCAN-ERROR",
             "epsilon must be > 0; got %f", epsilon);
         return;
@@ -117,7 +123,7 @@ for (int i = 0; i < results.size(); ++i) {
 }
     @endcode
 
-    @throw ML-DBSCAN-ERROR no data provided
+    @throw ML-DBSCAN-ERROR no data provided, or the clustering does not fit in the available memory
     @throw ML-DATA-ERROR data format errors
 */
 list<hash<DBSCANResult>> DBSCAN::cluster(list<auto> data) {
@@ -133,7 +139,7 @@ list<hash<DBSCANResult>> DBSCAN::cluster(list<auto> data) {
 /** @param matrix a list of lists of numeric values
     @return a list of @ref DBSCANResult hashes
 
-    @throw ML-DBSCAN-ERROR no data provided
+    @throw ML-DBSCAN-ERROR no data provided, or the clustering does not fit in the available memory
     @throw ML-DATA-ERROR data format errors
 */
 list<hash<DBSCANResult>> DBSCAN::clusterMatrix(list<auto> matrix) {

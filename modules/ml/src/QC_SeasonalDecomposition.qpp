@@ -94,7 +94,8 @@ SeasonalDecomposition::copy() {
 //! Decomposes a time series into trend, seasonal, and residual components
 /** @param series a list of float values (>= 2 * period values required)
     @return a list of @ref SeasonalDecompositionResult hashes; trend and residual are
-    NOTHING at the edges where the moving average cannot be computed
+    NOTHING at the edges where the moving average cannot be computed, and where a value in the window of the moving
+    average is not a number
 
     @par Example:
     @code{.py}

@@ -76,6 +76,9 @@ PolynomialFeatures::copy() {
 
 //! Fits on a numeric matrix (learns feature count)
 /** @param matrix list of row lists
+
+    @throw ML-POLYNOMIAL-FEATURES-ERROR the data is empty, or the polynomial terms of the degree over the columns
+    of the data exceed the limit of 16777216 terms with 67108864 feature indices in all
 */
 nothing PolynomialFeatures::fitMatrix(list<list<float>> matrix) {
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
@@ -86,6 +89,9 @@ nothing PolynomialFeatures::fitMatrix(list<list<float>> matrix) {
 //! Transforms input features to polynomial features
 /** @param matrix list of row lists
     @return list of row lists with polynomial features
+
+    @throw ML-POLYNOMIAL-FEATURES-ERROR not fitted, the number of columns differs from the number of features, or
+    not enough memory for the output
 */
 list<auto> PolynomialFeatures::transformMatrix(list<list<float>> matrix) {
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
@@ -106,6 +112,9 @@ list<auto> PolynomialFeatures::transformMatrix(list<list<float>> matrix) {
 //! Fits and transforms in one step
 /** @param matrix list of row lists
     @return list of row lists with polynomial features
+
+    @throw ML-POLYNOMIAL-FEATURES-ERROR the data is empty, the polynomial terms exceed the limits of fitMatrix(),
+    or not enough memory for the output
 */
 list<auto> PolynomialFeatures::fitTransformMatrix(list<list<float>> matrix) {
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);

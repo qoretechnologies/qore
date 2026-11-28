@@ -142,8 +142,7 @@ class MlRefitStatePreprocessingTest inherits QUnit::Test {
     }
 
     oneHotEncoderMemoryTest() {
-        # one column of 40000 categories asks for an output of 40000 x 40000 values, beyond the limit; the
-        # allocation failure is raised as the exception of the statement
+        # one column of 40000 categories asks for an output of 40000 x 40000 values, beyond the limit
         list<string> lines = runLimited("ML::OneHotEncoder enc();\n"
             "enc.fitMatrix(((0.0,), (1.0,)));\n"
             "list<auto> big = map (float($1),), xrange(40000);\n"
@@ -156,6 +155,6 @@ class MlRefitStatePreprocessingTest inherits QUnit::Test {
             "list<auto> r = enc.transformMatrix(((1.0,),))[0];\n"
             "printf(\"%d %g %g\\n\", r.size(), r[0], r[1]);\n"
             "printf(\"%d\\n\", enc.getOutputFeatureNames().size());\n");
-        assertEq(("started", "MEMORY-ALLOCATION-ERROR", "2 0.0 1.0", "2"), lines);
+        assertEq(("started", "ML-ONE-HOT-ENCODER-ERROR", "2 0.0 1.0", "2"), lines);
     }
 }

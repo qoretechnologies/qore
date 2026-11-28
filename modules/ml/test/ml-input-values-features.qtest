@@ -1,0 +1,106 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - std::bad_alloc from the C++ library for an allocation that does not fit in memory
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+%requires ./MlStateTestUtil.qm
+
+%exec-class MlInputValuesFeaturesTest
+
+#! Feature selectors, feature extractors, SparseMatrix and MLPipeline handle every input value and size
+/** (qore#7852) Values that are not numbers, out-of-range values and sizes that do not match are either handled as
+    documented or refused with an exception.
+*/
+class MlInputValuesFeaturesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml input values: features", "1.0", \ARGV) {
+        addTestCase("SelectKBest scores data with values that are not numbers by mutual information",
+            \selectKBestMutualInfoNanTest());
+        addTestCase("SelectKBest ranks scores that are not numbers below the others", \selectKBestNanScoreTest());
+        addTestCase("SelectKBest treats target values that are not numbers as one class",
+            \selectKBestNanLabelTest());
+        addTestCase("RFE ranks features for class labels of any magnitude as for small labels",
+            \rfeLargeLabelTest());
+        addTestCase("SparseMatrix computes the density of a matrix with more cells than the integer range",
+            \sparseDensityTest());
+        addTestCase("SparseMatrix refuses a dense form that does not fit in memory", \sparseDenseMemoryTest());
+        addTestCase("MLPipeline refuses a target whose length differs from its rows and keeps its steps",
+            \pipelineTargetSizeTest());
+        set_return_value(main());
+    }
+
+    selectKBestMutualInfoNanTest() {
+        list<auto> X = ();
+        list<auto> y = ();
+        for (int i = 0; i < 40; ++i) {
+            X += (((i % 3) ? float(i) : @nan@, (i % 5) ? NOTHING : float(i % 2), (i == 7) ? @inf@ : float(i)),);
+            y += i % 2;
+        }
+        ML::SelectKBest skb({"k": 1, "score_func": "mutual_info"});
+        skb.fitMatrix(X, y);
+        list<auto> scores = skb.getScores();
+        assertEq(3, scores.size());
+        assertEq(1, skb.getSelectedIndices().size());
+        assertEq(1, skb.transformMatrix(((1.0, 2.0, 3.0),))[0].size());
+    }
+
+    selectKBestNanScoreTest() {
+        # the first feature has a value that is not a number, so its score is not a number
+        ML::SelectKBest skb({"k": 1});
+        skb.fitMatrix(((@nan@, 0.0), (1.0, 0.1), (5.0, 5.0), (6.0, 5.2)), (0, 0, 1, 1));
+        assertEq((1,), skb.getSelectedIndices());
+    }
+
+    selectKBestNanLabelTest() {
+        list<auto> X = ((1.0, 4.0), (2.0, 3.0), (6.0, 1.0), (7.0, 2.5), (3.0, 3.5));
+        foreach string sf in ("f_classif", "mutual_info") {
+            ML::SelectKBest a({"k": 1, "score_func": sf});
+            a.fitMatrix(X, (0, 0, @nan@, @nan@, 0));
+            ML::SelectKBest b({"k": 1, "score_func": sf});
+            b.fitMatrix(X, (0, 0, 2, 2, 0));
+            assertEq(b.getScores(), a.getScores(), sf);
+        }
+    }
+
+    rfeLargeLabelTest() {
+        # only the first feature separates the classes
+        list<auto> X = ((0.0, 5.0, 1.0), (1.0, 3.0, 1.0), (2.0, 4.0, 2.0), (10.0, 5.0, 2.0), (11.0, 3.0, 1.0),
+            (12.0, 4.0, 2.0));
+        ML::RFE small({"n_features_to_select": 1});
+        small.fitMatrix(X, (0, 0, 0, 1, 1, 1));
+        assertEq(1, small.getRanking()[0]);
+        foreach list<auto> labels in ((1e10, 1e10, 1e10, 2e10, 2e10, 2e10), (-@inf@, -@inf@, -@inf@, 3e9, 3e9, 3e9)) {
+            ML::RFE rfe({"n_features_to_select": 1});
+            rfe.fitMatrix(X, labels);
+            assertEq(small.getRanking(), rfe.getRanking(), sprintf("%y", labels[0]));
+        }
+    }
+
+    sparseDensityTest() {
+        ML::SparseMatrix sm(65537, 65537, ({"row": 0, "col": 0, "value": 1.0},));
+        assertEq(1.0 / (65537.0 * 65537.0), sm.density());
+    }
+
+    sparseDenseMemoryTest() {
+        # a matrix of 2^20 x 2^28 cells without entries, restored from its state
+        ML::SparseMatrix sm = cast<ML::SparseMatrix>(restore("SparseMatrix", i32(0x100000) + i32(0x10000000)
+            + i32(0)));
+        assertEq(0, sm.nnz());
+        assertThrows("ML-SPARSE-ERROR", \sm.toDense());
+    }
+
+    pipelineTargetSizeTest() {
+        ML::MLPipeline p();
+        p.addStandardScaler("scale", new ML::StandardScaler());
+        p.addLinearRegression("model", new ML::LinearRegression());
+        p.fitMatrixWithTarget(((1.0,), (2.0,), (3.0,)), (3.0, 5.0, 7.0));
+        list<auto> before = p.transformMatrix(((2.0,),));
+        assertThrows("ML-PIPELINE-ERROR", \p.fitMatrixWithTarget(), (((10.0,), (20.0,), (40.0,)), (1.0, 2.0)));
+        assertEq(before, p.transformMatrix(((2.0,),)));
+    }
+}
