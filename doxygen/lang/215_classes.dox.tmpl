@@ -809,12 +809,12 @@ D::p = new Program(PO_NEW_STYLE);
     runs when the variable is first read or assigned.  An initializer that reads or assigns its own variable sees its
     current value and does not run again; the value of the initializer then replaces any value it assigned.
 
-    While an initializer that runs at a first access runs, a first access in another thread does not wait for it:
-    that thread runs the initializer itself, and the first value stored is the initial value of the variable, which
-    every thread then reads, while the other values are released.  An initializer with side effects (one that
-    counts, opens a connection or registers a callback, for example) can therefore run more than once when the first
-    accesses to its variable are concurrent.  A copy of the class imported into another program while the
-    initializer runs is not initialized, and runs the initializer when it is first accessed.
+    While an initializer that runs at a first access runs, a first access in another thread waits for it, as for a
+    function-local static variable in C++: the initializer runs once, and the waiting thread reads its value, or gets
+    its exception if it fails (a later access then runs it again, as the variable has no value).  Initializers that
+    read each other's variables in different threads raise \c THREAD-DEADLOCK instead of waiting for each other.  A
+    copy of the class imported into another program while the initializer runs is not initialized, and runs the
+    initializer when it is first accessed.
     @endparblock
 
     @section class_members Class Members
