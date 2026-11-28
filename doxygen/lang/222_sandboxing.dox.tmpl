@@ -2722,7 +2722,11 @@ socket) and connects to the checked addresses only
     that it does not trust, such as the code of a tenant: the isolation of tenants from each other and from the host
     relies on this rule.  The modules check what they can for code that is trusted with them (the \c jni module, for
     example, makes a call from Java into %Qore for code that a sandbox governs only in the %Program of that code), but
-    this does not make the runtimes safe for code that is not trusted.
+    this does not make the runtimes safe for code that is not trusted.  Likewise, such a sandbox is no boundary for
+    the internals of an object that the host lends to the code it governs: that code may read the object's members,
+    \c private:internal members included, with the \c reflection module.  So when a class refuses to give sandboxed
+    callers the credentials it holds, that refusal protects them only from code restricted by parse options or
+    governed by a sandbox that refuses uncontrolled APIs.
 
     A refused call runs no code: the refusal comes once the variant of the call is known and before any of its
     default arguments is evaluated.  The rule applies to builtin code (implemented in C++, such as the Java and Python
