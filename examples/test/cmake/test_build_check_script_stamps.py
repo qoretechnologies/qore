@@ -22,6 +22,7 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,13 @@ exit 2
 '''
 
 
+def make_writable(path):
+    """Gives the owner write permission on path and on every file and directory below it (not symbolic links)"""
+    for entry in [path, *path.rglob("*")]:
+        if not entry.is_symlink():
+            entry.chmod(entry.stat().st_mode | stat.S_IWUSR)
+
+
 class BuildCheckScriptStampsTest(unittest.TestCase):
     def setUp(self):
         if not shutil.which(CMAKE):
@@ -82,6 +90,8 @@ class BuildCheckScriptStampsTest(unittest.TestCase):
         self.root = Path(directory.name)
         self.tree = self.root / "tree"
         shutil.copytree(ROOT / "cmake", self.tree / "cmake")
+        # the copy keeps the modes of a read-only source tree; the tests edit it
+        make_writable(self.tree / "cmake")
         (self.tree / "CMakeLists.txt").write_text(PROJECT)
         (self.tree / "codegen.cpp").write_text("// a fingerprinted source\n")
         helpers = self.tree / "examples/test/docker_test"
