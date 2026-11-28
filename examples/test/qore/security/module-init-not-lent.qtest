@@ -9,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Util
+%requires FsUtil
 # the modules of the test are found through a module path that the test prepends: they are not library code
 %prepend-module-path "${SCRIPT_DIR}/module-init-not-lent"
 %requires InitState
@@ -86,14 +87,23 @@ class ModuleInitNotLentTest inherits QUnit::Test {
 
     #! the object that the initialization of a module that a lent method loads creates is not lent
     private testLate(string mode) {
-        string path = normalize_dir(get_script_dir()) + DirSep + "module-init-not-lent" + DirSep + "InitStateLate.qm";
+        # a module of its own for each mode, which the lent method loads first
+        string name = "InitStateLate" + mode.upr();
+        TmpDir tmp("qore-module-init-not-lent-");
+        string path = tmp.path + DirSep + name + ".qm";
+        string src = ReadOnlyFile::readTextFile(normalize_dir(get_script_dir()) + DirSep + "module-init-not-lent"
+            + DirSep + "InitStateLate.qm");
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(src, "InitStateLate", name));
+        f.close();
         InitState::Probe lender();
         Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
         p.setExecMode(Modes{mode});
-        p.parse("%modern\n%requires InitState\nstring sub t(InitState::Probe o, string path) { try { InitState::Probe late = "
-            "o.loadLate(path); return late.probe(); } catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + "
-            "ex.desc; } }", "late");
-        assertEq("FILESYSTEM", p.callFunction("t", lender, path), "the late module's object, " + mode);
+        p.parse("%modern\n%requires InitState\nstring sub t(InitState::Probe o, string path, string name) { try { "
+            "InitState::Probe late = o.loadLate(path, name); return late.probe(); } catch (hash<ExceptionInfo> ex) { "
+            "return ex.err + \": \" + ex.desc; } }", "late");
+        assertEq("FILESYSTEM", p.callFunction("t", lender, path, name), "the late module's object, " + mode);
         # the lent object itself is still lent
         assertEq("none", runWith(mode, PO_NO_FILESYSTEM, lender), "the lent object, " + mode);
     }

@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 #! a module for module-init-not-lent.qtest that a method of a lent object loads by its path: the object that its
-#! initialization creates is the module's, not the lent method's, so it is not lent (qore#7870)
+#! initialization creates is the module's, not the lent method's, so it is not lent (qore#7870); the test loads a
+#! copy of it for each execution mode, with "InitStateLate" replaced by a name of its own
 
 %modern
 %requires InitState
@@ -15,7 +16,7 @@ module InitStateLate {
     license = "MIT";
     init = sub () {
         InitStateLate::Late = new InitState::Probe();
-        InitState::Registry::LateGetter = \InitStateLate::get_late();
+        InitState::Registry::LateGetters{"InitStateLate"} = \InitStateLate::get_late();
     };
 }
 

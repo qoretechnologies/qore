@@ -14302,6 +14302,12 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
         // Initializers can load further modules; mark this thread as being inside a module load so the
         // module-lock-ordering debug net sees the same state it sees during module-load initialization.
         QoreModuleLoadLockHelper aot_init_al;
+        // the constant of a module is the module's state, also when the code that reads it first runs its
+        // initializer: what the initializer creates is not lent (qore#7870); a script's constant is its own Program's
+        std::optional<QoreModuleStateInitMarker> module_state;
+        if (rec->pgm) {
+            module_state.emplace();
+        }
 
         std::unique_ptr<ProgramThreadCountContextHelper> shadow_ctx;
         std::unique_ptr<ProgramCallContextHelper> shadow_call_ctx;

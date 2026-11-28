@@ -1191,6 +1191,27 @@ struct QoreTrustedBuildTag {
     const QoreProgram* creator = nullptr;
 };
 
+//! Marks the creation of a module's own state on the thread while it exists (qore#7870)
+/** What is created while it is the innermost mark, apart from what a method of a lent object that is called later
+    creates, is the module's state, which every Program that requires the module reaches: it is not lent to the code
+    that the loading code gives objects to, whether the module is library code or not (see
+    qore_creation_by_lending_code()).  It needs no allocation: it saves the previous mark and restores it.
+*/
+class QoreModuleStateInitMarker {
+public:
+    DLLLOCAL QoreModuleStateInitMarker();
+    DLLLOCAL ~QoreModuleStateInitMarker();
+
+    QoreModuleStateInitMarker(const QoreModuleStateInitMarker&) = delete;
+    QoreModuleStateInitMarker& operator=(const QoreModuleStateInitMarker&) = delete;
+
+private:
+    //! the thread whose mark this is, or nullptr
+    ThreadData* td = nullptr;
+    //! the mark that was the innermost before, restored by the destructor
+    uint64_t prev_seq = 0;
+};
+
 class QoreModuleInitSandboxBarrierHelper {
 public:
     //! Establishes the barrier for a module that is library code (\a active), or a lift for one that is not
@@ -1204,9 +1225,8 @@ public:
         A lift that cannot be recorded makes failed() return true: the load must then fail, since the module would
         be initialized as library code otherwise.
 
-        In either case, the helper marks the module's load and initialization on the thread while it exists (with no
-        allocation): what is created then is the module's own state, which is not lent to the code that the loading
-        code gives objects to, whether the module is library code or not (qore#7870)
+        In either case, the helper marks the module's load and initialization on the thread while it exists (see
+        QoreModuleStateInitMarker, qore#7870)
     */
     DLLLOCAL QoreModuleInitSandboxBarrierHelper(bool active);
 
@@ -1233,10 +1253,9 @@ public:
     }
 
 private:
-    //! the thread whose innermost module initialization this helper marks (bool constructor only), or nullptr
-    ThreadData* init_td = nullptr;
-    //! the order number of the module initialization that was the innermost before, restored by the destructor
-    uint64_t prev_module_init_seq = 0;
+    //! the mark of the module's load and initialization; a member, so that it is removed also if the constructor
+    //! throws (qore#7870)
+    QoreModuleStateInitMarker init_marker;
     bool pushed = false;
     bool record_failed = false;
     //! true if the barrier of library code could not be recorded for lack of memory (counted on the thread)

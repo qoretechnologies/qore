@@ -37,11 +37,10 @@ public namespace InitState {
             return rv ? rv.join(",") : "none";
         }
 
-        #! loads a module by its path and returns the result of the probe of the object that its initialization
-        #! created, as the calling code calls it
-        Probe loadLate(string path) {
+        #! loads a module by its path and returns the object that its initialization created
+        Probe loadLate(string path, string name) {
             load_module(path);
-            return InitState::Registry::getLate();
+            return InitState::Registry::getLate(name);
         }
     }
 
@@ -54,8 +53,8 @@ public namespace InitState {
             static *Probe InitProbe;
             #! created when code calls getLazy() first
             static *Probe LazyProbe;
-            #! the function that returns the object of the module that a lent method loads
-            static *code LateGetter;
+            #! the functions that return the objects of the modules that a lent method loads, by module name
+            static hash<string, code> LateGetters = {};
         }
 
         #! called by the module's init closure
@@ -79,9 +78,9 @@ public namespace InitState {
             return LazyProbe;
         }
 
-        #! returns the object of the module that a lent method loads
-        static Probe getLate() {
-            return call_function(LateGetter);
+        #! returns the object of the module with the given name that a lent method loaded
+        static Probe getLate(string name) {
+            return call_function(LateGetters{name});
         }
     }
 }

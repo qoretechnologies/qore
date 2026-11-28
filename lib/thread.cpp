@@ -1012,7 +1012,7 @@ public:
     //! the last order number given to a grant (GrantSnapshot::seq)
     uint64_t grant_seq = 0;
     //! the order number (from grant_seq) of the innermost module load or initialization in progress on the thread,
-    //! of library code or not, or 0 (see QoreModuleInitSandboxBarrierHelper)
+    //! of library code or not, or 0 (see QoreModuleStateInitMarker)
     /** What is created while it is the innermost, apart from what a method of a lent object that is called later
         creates, belongs to the module and not to the code that loads it, so it is not lent (see
         qore_creation_by_lending_code(); qore#7870)
@@ -9839,16 +9839,26 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(const Qor
     }
 }
 
+QoreModuleStateInitMarker::QoreModuleStateInitMarker() : td(thread_data.get()) {
+    if (td) {
+        prev_seq = td->module_init_seq;
+        td->module_init_seq = ++td->grant_seq;
+    }
+}
+
+QoreModuleStateInitMarker::~QoreModuleStateInitMarker() {
+    if (td) {
+        assert(td == thread_data.get());
+        assert(td->module_init_seq > prev_seq);
+        td->module_init_seq = prev_seq;
+    }
+}
+
 QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool active) {
     ThreadData* td = thread_data.get();
     if (!td) {
         return;
     }
-    // the load and initialization of a module, library code or not: what is created while it runs is the module's
-    // (see qore_creation_by_lending_code(), qore#7870); restored by the destructor
-    init_td = td;
-    prev_module_init_seq = td->module_init_seq;
-    td->module_init_seq = ++td->grant_seq;
     if (active) {
         // the code that loads the library module, which nested loads are checked for (see qore_caller_is_untrusted())
         const bool untrusted = qore_caller_is_untrusted();
@@ -9917,11 +9927,6 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
 }
 
 QoreModuleInitSandboxBarrierHelper::~QoreModuleInitSandboxBarrierHelper() {
-    if (init_td) {
-        assert(init_td == thread_data.get());
-        assert(init_td->module_init_seq > prev_module_init_seq);
-        init_td->module_init_seq = prev_module_init_seq;
-    }
     if (unrecorded) {
         ThreadData* td = thread_data.get();
         assert(td && td->module_init_barrier_unrecorded);
@@ -10384,15 +10389,16 @@ QoreParseOptions qore_creation_origin_for(const QoreProgram* code_pgm, bool span
 
 //! returns true if the code that creates an object now is the code of a Program that is not a module's (the host's,
 //! whose objects can be lent), or runs in a method of a lent object (a nested lending) (qore#7052)
-/** Objects that library code creates in its initialization, or for no Program (the shared state of the library), are
-    not lent by anybody: their methods are checked against their callers as before
+/** Objects that module code creates in its initialization (library code or not, see QoreModuleStateInitMarker), or
+    for no Program (the shared state of the library), are not lent by anybody: their methods are checked against
+    their callers as before
 */
 static bool qore_creation_by_lending_code(ThreadData* td, bool& in_lent_method, const QoreProgram*& lent_pgm) {
     in_lent_method = false;
     lent_pgm = nullptr;
     const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
-    // inside a method of a lent object: what it creates is lent as it is, unless a library module is initialized
-    // inside the method (its first load): the state that the initialization creates belongs to nobody
+    // inside a method of a lent object: what it creates is lent as it is, unless a module (library code or not) is
+    // initialized inside the method (its first load): the state that the initialization creates belongs to nobody
     const ThreadData::CapabilityFrame* cf = qore_get_innermost_capability_frame(td);
     if (cf && (!mib || cf->snapshot.seq > mib->seq) && cf->snapshot.seq > td->module_init_seq) {
         in_lent_method = true;
