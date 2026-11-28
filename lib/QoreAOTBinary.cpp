@@ -11003,7 +11003,7 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
     //   bit  2 = signature literally has the `...` ellipsis (sig->hasVarargs())
     //   bit  3 = callable type-parameter declarations follow parse options
     //   bit  4 = the declared functional domains (i64) follow the parse options (v33)
-    //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED; v54, qore#7899)
+    //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED; v55, qore#7899)
     //   bit 15 = format marker: "bits 2+ are meaningful" (new-format qmod)
     //
     // Bits 0 and 2 together let the reader separate two distinct
@@ -11056,9 +11056,12 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
         flags |= 0x0010;
     }
     // bit 5: the variant is declared deprecated: a call to it from code parsed against the image gives the same
-    // DEPRECATED warning as a call to the variant parsed from source (qore#7899)
-    if (v->getFlags() & QCF_DEPRECATED) {
-        flags |= QORE_AOT_SIG_FLAG_DEPRECATED;
+    // DEPRECATED warning as a call to the variant parsed from source (qore#7899); written only into images of a
+    // format that has it (v55)
+    if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_DEPRECATED_VARIANT_VERSION) {
+        if (v->getFlags() & QCF_DEPRECATED) {
+            flags |= QORE_AOT_SIG_FLAG_DEPRECATED;
+        }
     }
     writer.writeU16(flags);
 
@@ -20861,7 +20864,7 @@ static bool readAndSetupVariantSignature(
     bool bit0 = (sig_flags & 0x0001) != 0;
     bool bit2 = (sig_flags & 0x0004) != 0;
     bool has_callable_type_params = reader.getHeader().version >= 10 && (sig_flags & 0x0008);
-    deprecated = new_format && reader.getHeader().version >= QORE_AOT_BATCH_AOT3_VERSION
+    deprecated = new_format && reader.getHeader().version >= QORE_AOT_DEPRECATED_VARIANT_VERSION
         && (sig_flags & QORE_AOT_SIG_FLAG_DEPRECATED) != 0;
     if (new_format) {
         // bit 2 tells us precisely whether the signature had `...`;

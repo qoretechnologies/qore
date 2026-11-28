@@ -749,10 +749,6 @@ constexpr uint16_t QORE_AOT_BATCH_AOT_IDENTITY2_VERSION = 53;
 //!        (UserClosureVariant::getAOTBlockLocation()); the signature had the location of the block, and the errors
 //!        located at the signature, such as the error of a missing return value, had another line than in AST
 //!        (qore#7787)
-//!      - the signature flags of a user variant (a function, method or static method variant) have the bit
-//!        QORE_AOT_SIG_FLAG_DEPRECATED (0x0020) when the variant is declared deprecated: the variant read gets
-//!        QCF_DEPRECATED, and a call to it gives the DEPRECATED warning that a call to the variant parsed from source
-//!        gives; no record grows, and an image without the bit gives no warning, as before (qore#7899)
 //! The shared format version for the changes of the AOT3 batch (see v54 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT3_VERSION = 54;
 //! First format version whose debug IR can have HandlerAbandonReturn (see v54 above, qore#7625).
@@ -762,6 +758,24 @@ constexpr uint16_t QORE_AOT_HANDLER_ABANDON_RETURN_VERSION = QORE_AOT_BATCH_AOT3
 constexpr uint16_t QORE_AOT_MISSING_RETURN_LOCATION_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
 //! First format version whose closure records have the location of the closure's signature (see v54 above, qore#7787)
 constexpr uint16_t QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
+//! v55 (the AOT4 batch; the reader refuses v54 and older images, also those that a qcc executable embeds):
+//!      - the signature flags of a user variant (a function, constructor, method or static method variant) have the
+//!        bit QORE_AOT_SIG_FLAG_DEPRECATED (0x0020) when the variant is declared deprecated: the variant read gets
+//!        QCF_DEPRECATED, and a call to it gives the DEPRECATED warning that a call to the variant parsed from source
+//!        gives; no record grows (qore#7899)
+//!      - call-reference entry records (QoreAOTCallRefEntry) are 48 bytes: a closure's entry (<closure>_direct_fast_cref)
+//!        has the number (ncaptures) and names (capture_names) of its captured values after the parameter kinds, and
+//!        images register them with qore_aot_register_callref_entries_v2() / qore_aot_unregister_callref_entries_v2()
+//!        (weak); qore_aot_register_callref_entries_v1() / _unregister_..._v1(), which v54 images call from their
+//!        constructor functions with 40-byte records before the reader can refuse them, are kept as no-ops (qore#5578 A2)
+//!      - no other format change, but the code that a v54 compiler wrote calls other runtime entry points:
+//!        qore_rt_call_ref_*_v1() also call closures and calls into a module's Program, and call sites keep no per-site
+//!        slot (qore#5578 A2)
+//! The shared format version for the changes of the AOT4 batch (see v55 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
+//! First format version whose user variant signatures record that the variant is deprecated (see v55 above,
+//! qore#7899)
+constexpr uint16_t QORE_AOT_DEPRECATED_VARIANT_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
 constexpr uint16_t QORE_AOT_BATCH_AL_VERSION = 48;
 //! The shared format version for the changes in batch AM (see v49 above).
@@ -807,15 +821,17 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! debug IR of a v54 image has the release of what a handler compiled as a function of its own handed over on the
 //! paths of a debugger's requests that abandon its return (qore#7625), its closure records have the location of the
 //! closure's signature, and its native code passes the location of the signature to the missing return value helper
-//! of a fast entry (qore#7787)
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
+//! of a fast entry (qore#7787).
+//! Old compiled artifacts must be rebuilt (see v55 above): the reader refuses v54 and older images the same way; the
+//! signature of each deprecated user variant of a v55 image records that it is deprecated (qore#7899)
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! First format version whose function variant flags record each variant's public flag (see v25 above).
 constexpr uint16_t QORE_AOT_VARIANT_PUBLIC_VERSION = 25;
 //! Variant-flags bit of FUNCTIONS and METHODS records (QORE_AOT_FEAT_METHOD_SYNC): the variant is synchronized
 constexpr uint8_t QORE_AOT_VARIANT_FLAG_SYNCHRONIZED = 0x01;
 //! Variant-flags bit of FUNCTIONS records (QORE_AOT_VARIANT_PUBLIC_VERSION): the variant is module-public
 constexpr uint8_t QORE_AOT_VARIANT_FLAG_PUBLIC = 0x02;
-//! Signature-flags bit of a user variant's signature (writeVariantSignature(), see v54 above): the variant is declared
+//! Signature-flags bit of a user variant's signature (writeVariantSignature(), see v55 above): the variant is declared
 //! deprecated (QCF_DEPRECATED), and a call to it gives a DEPRECATED warning as with its source (qore#7899)
 constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
 //! First format version with source locations of calls, members and default arguments (see v26 above).
@@ -960,16 +976,18 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
 static_assert(QORE_AOT_HANDLER_ABANDON_RETURN_VERSION == QORE_AOT_BATCH_AOT3_VERSION
     && QORE_AOT_MISSING_RETURN_LOCATION_VERSION == QORE_AOT_BATCH_AOT3_VERSION
-    && QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION == QORE_AOT_BATCH_AOT3_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT3_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT3_VERSION,
-    "the format changes of the AOT3 batch share one format version (v54), which the reader requires");
+    && QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION == QORE_AOT_BATCH_AOT3_VERSION,
+    "the format changes of the AOT3 batch share one format version (v54)");
+static_assert(QORE_AOT_DEPRECATED_VARIANT_VERSION == QORE_AOT_BATCH_AOT4_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT4_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT4_VERSION,
+    "the format changes of the AOT4 batch share one format version (v55), which the reader requires");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {
