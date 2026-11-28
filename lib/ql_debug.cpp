@@ -27145,6 +27145,13 @@ static QoreValue f_dbg_socket_is_nonblocking(const QoreListNode* params, Runtime
 #endif
 }
 
+//! Debug-only: makes the IPv6 sockets bound by Socket::bind*() IPv6-only (IPV6_V6ONLY=1) while set (qore#7951)
+/** @return the previous setting
+*/
+static QoreValue f_dbg_socket_force_v6only(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_socket_force_v6only.exchange(get_param_value(params, 0).getAsBool());
+}
+
 //! Debug-only: returns the number of steps taken walking class hierarchies and member lists at parse time
 /** Tests use this to check that the work of parsing a deep class hierarchy grows with the square of its depth, not
     faster, without measuring time (issue #6106)
@@ -40510,6 +40517,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_socket_close_io", f_dbg_socket_close_io, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK | QDOM_NETWORK, nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_socket_force_v6only", f_dbg_socket_force_v6only, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK | QDOM_NETWORK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "force");
     qns.addBuiltinVariant("dbg_socket_is_nonblocking", f_dbg_socket_is_nonblocking,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK | QDOM_NETWORK, boolOrNothingTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");

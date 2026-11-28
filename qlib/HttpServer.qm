@@ -2489,6 +2489,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - \c port: an integer port number if available (note that this key is not present when retrieving information about UNIX sockets)
         - \c family: the network address family (see @ref network_address_family_constants "Network Address Family Constants")
         - \c familystr: a string describing the network address family (ex: "ipv4")
+        - \c v6only: (IPv6 listeners only) @ref True "True" if the listener accepts only IPv6 clients, @ref False "False" if it is a dual-stack listener that also accepts IPv4 clients; see the \c v6only key of the @ref socket_info_hash "socket information hash"
         - \c proto: the protocol used; either \c "http" or \c "https" for secure listeners
         - \c id: the listener ID
         - \c bind: the bind specification used

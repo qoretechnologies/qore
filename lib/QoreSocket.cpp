@@ -1341,7 +1341,7 @@ private:
 };
 
 static QoreHashNode* qore_socket_make_sockaddr_output(const struct sockaddr_storage& addr, socklen_t len,
-        const std::string& socketname, const std::string& hostname = std::string()) {
+        const std::string& socketname, const std::string& hostname = std::string(), int v6only = -1) {
     QoreHashNode* h = new QoreHashNode(autoTypeInfo);
     BinaryNode* b = new BinaryNode();
     b->append(&addr, sizeof(addr));
@@ -1352,6 +1352,9 @@ static QoreHashNode* qore_socket_make_sockaddr_output(const struct sockaddr_stor
     }
     if (!hostname.empty()) {
         h->setKeyValue("hostname", new QoreStringNode(hostname), nullptr);
+    }
+    if (v6only >= 0) {
+        h->setKeyValue("v6only", static_cast<int64>(v6only), nullptr);
     }
     return h;
 }
@@ -1384,7 +1387,7 @@ public:
             qore_socket_private* priv = qore_socket_private::get(*sock);
             int rc = action == Action::Peer
                 ? priv->getPeerSockAddr(xsink, addr, len)
-                : priv->getSocketSockAddr(xsink, addr, len);
+                : priv->getSocketSockAddr(xsink, addr, len, &v6only);
             if (rc) {
                 done = true;
                 return nullptr;
@@ -1417,7 +1420,7 @@ public:
     }
 
     DLLLOCAL virtual QoreValue getOutput() const override {
-        return success ? qore_socket_make_sockaddr_output(addr, len, socketname, hostname) : QoreValue();
+        return success ? qore_socket_make_sockaddr_output(addr, len, socketname, hostname, v6only) : QoreValue();
     }
 
     DLLLOCAL virtual const char* getStateImpl() const override {
@@ -1451,6 +1454,7 @@ private:
     socklen_t len = 0;
     std::string socketname;
     std::string hostname;
+    int v6only = -1;
     bool done = false;
     bool success = false;
 };
@@ -4640,8 +4644,14 @@ static QoreHashNode* qore_socket_get_addr_info_from_output(const QoreValue outpu
         hostname = QoreStringDataHelper(hostname_value).c_str();
     }
 
+    int v6only = -1;
+    QoreValue v6only_value = h->getKeyValue("v6only");
+    if (v6only_value.getType() == NT_INT) {
+        v6only = v6only_value.getAsBigInt() ? 1 : 0;
+    }
+
     return qore_socket_private::makeAddrInfo(addr, static_cast<socklen_t>(raw_len), socketname,
-        hostname.empty() ? nullptr : hostname.c_str());
+        hostname.empty() ? nullptr : hostname.c_str(), v6only);
 }
 
 static QoreHashNode* qore_socket_exec_address_info(QoreSocket* s,
@@ -10224,6 +10234,7 @@ void SocketConnectInetHappyEyeballsPollState::assignWinner(ExceptionSink* xsink)
 
 #ifdef DEBUG
 std::atomic<bool> qore_dbg_connect_no_immediate_check{false};
+std::atomic<bool> qore_dbg_socket_force_v6only{false};
 std::atomic<bool> qore_dbg_connect_complete_before_immediate_check{false};
 std::atomic<void (*)()> qore_dbg_connect_before_check_attempts{nullptr};
 std::atomic<void (*)()> qore_dbg_connect_after_socket_check{nullptr};
@@ -16516,6 +16527,12 @@ static int qore_socket_bind_inet_resolved_direct(QoreSocket* s, const char* name
             priv->close();
             continue;
         }
+#ifdef DEBUG
+        if (ai.family == AF_INET6 && qore_dbg_socket_force_v6only.load(std::memory_order_relaxed)) {
+            int on = 1;
+            setsockopt(priv->sock, IPPROTO_IPV6, IPV6_V6ONLY, (SETSOCKOPT_ARG_4)&on, sizeof(on));
+        }
+#endif
         int prt = q_get_port_from_addr(reinterpret_cast<const struct sockaddr*>(&ai.addr));
         if (!priv->bindIntern(reinterpret_cast<struct sockaddr*>(&ai.addr), ai.addrlen, prt, reuseaddr,
                 sandbox_manager, nullptr, xsink)) {
