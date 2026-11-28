@@ -45,7 +45,12 @@ public class DefaultBulkRecordInterface inherits AbstractDataProviderBulkRecordI
     }
 
     #! Returns a hash of lists according to the block size
-    /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    /** Every field of a record of the block is a column, with one value for each record: a field that a record does
+        not have is @ref nothing in its row.  A block is complete once it has \c block_size records of which one has
+        a field, so records with no fields before it are rows of the block with no value; records with no fields at
+        the end of the input have no column to give them and end the stream.
+
+        @throw INVALID-ITERATOR the iterator is not pointing at a valid element
 
         @note This call moves the internal record pointer forward, therefore multiple calls of this methods will
         return different results as long as data is available
@@ -72,7 +77,10 @@ public class DefaultBulkRecordInterface inherits AbstractDataProviderBulkRecordI
             foreach string key in (keys rv) {
                 push rv{key}, rec{key};
             }
-            if (++cnt == block_size) {
+            # records with no fields have no column to give them in a hash of lists, and a block with no records
+            # ends the stream: the block is only full once a record has a field, so that the records after a block
+            # of empty records are read; the empty records before it are rows with no value (qore#7933)
+            if (++cnt >= block_size && rv) {
                 break;
             }
         }
