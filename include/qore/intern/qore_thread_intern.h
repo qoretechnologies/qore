@@ -3636,6 +3636,92 @@ DLLLOCAL const char* get_module_context_name();
 DLLLOCAL const char* set_module_context_path(const char* p);
 DLLLOCAL const char* get_module_context_path();
 
+//! the declaration state of the init function of a binary module that runs on the thread (qore#7832)
+/** see qore_module_declare_enforced_domains(); a frame of its own for each module initialization, so that a module that
+    an init function loads does not see the declaration of the module that loads it
+*/
+struct QoreModuleInitEnforcementFrame {
+    //! the feature name of the module
+    const char* feature;
+    //! the declared restriction classes
+    int64 enforced = 0;
+    //! true once the module has declared
+    bool declared = false;
+    //! true once a builtin class or builtin function variant was created in the frame
+    bool created = false;
+
+    DLLLOCAL QoreModuleInitEnforcementFrame(const char* feature) : feature(feature) {
+    }
+};
+
+//! makes a module initialization frame current on the thread while a binary module's init function runs (qore#7832)
+/** The default enforced restriction classes of the builtins created in it are 0 until the module declares them
+*/
+class QoreModuleInitEnforcementHelper {
+public:
+    DLLLOCAL QoreModuleInitEnforcementHelper(QoreModuleInitEnforcementFrame& frame);
+    DLLLOCAL ~QoreModuleInitEnforcementHelper();
+
+    QoreModuleInitEnforcementHelper(const QoreModuleInitEnforcementHelper&) = delete;
+    QoreModuleInitEnforcementHelper& operator=(const QoreModuleInitEnforcementHelper&) = delete;
+
+private:
+    QoreModuleInitEnforcementFrame* old_frame;
+    int64 old_enforced;
+    const char* old_context;
+    bool active;
+};
+
+//! returns the default enforced restriction classes of a builtin class or builtin function variant created now on the
+//! thread, and records in the current module initialization frame that a builtin was created (qore#7832)
+/** 0 outside a module initialization that declared classes and outside a QoreModuleEnforcementScope, and for a
+    builtin created in another module context than the one that the initialization or the scope started in (fail
+    closed)
+*/
+DLLLOCAL int64 qore_module_take_ambient_enforced_domains();
+
+//! makes \a enforced the default enforced restriction classes of the builtins created on the thread, outside any
+//! module initialization frame, for a QoreModuleEnforcementScope; \a active is false if the thread has no data
+DLLLOCAL void qore_module_enforcement_push_scope(int64 enforced, void*& old_frame, int64& old_enforced,
+        const char*& old_context, bool& active);
+//! restores what qore_module_enforcement_push_scope() replaced
+DLLLOCAL void qore_module_enforcement_pop_scope(void* old_frame, int64 old_enforced, const char* old_context);
+
+//! applies the restriction classes \a enforced to the builtins that the thread creates while the object exists, in the
+//! current module context (the core's own builtins: every class, as they run no foreign code; qore#7832)
+class QoreModuleEnforcementDefaultHelper {
+public:
+    DLLLOCAL QoreModuleEnforcementDefaultHelper(int64 enforced) {
+        qore_module_enforcement_push_scope(enforced, old_frame, old_enforced, old_context, active);
+    }
+
+    DLLLOCAL ~QoreModuleEnforcementDefaultHelper() {
+        if (active) {
+            qore_module_enforcement_pop_scope(old_frame, old_enforced, old_context);
+        }
+    }
+
+    QoreModuleEnforcementDefaultHelper(const QoreModuleEnforcementDefaultHelper&) = delete;
+    QoreModuleEnforcementDefaultHelper& operator=(const QoreModuleEnforcementDefaultHelper&) = delete;
+
+private:
+    void* old_frame;
+    int64 old_enforced;
+    const char* old_context;
+    bool active;
+};
+
+//! returns true if \a pgm is the Program of a library module that its module header trusts with uncontrolled APIs: it
+//! is trusted with the restriction classes that they reach (qore#7832)
+DLLLOCAL bool qore_program_trusts_uncontrolled_apis(const QoreProgram* pgm);
+
+//! returns the names of the restriction classes in \a classes, for an error message (qore#7832)
+DLLLOCAL std::string qore_uncontrolled_api_class_desc(int64 classes);
+
+//! returns the note of an error message for the restriction classes \a implied_denied that refuse an uncontrolled API
+//! whose runtime does not enforce them, or an empty string if there are none (qore#7832)
+DLLLOCAL std::string qore_uncontrolled_api_denial_note(int64 implied_denied);
+
 DLLLOCAL void parse_set_try_reexport(bool tr);
 DLLLOCAL bool parse_get_try_reexport();
 

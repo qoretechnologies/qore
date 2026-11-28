@@ -606,9 +606,11 @@ int VarRefNewObjectNode::parseInitConstructorCall(const QoreProgramLocation* loc
     // throw an exception if trying to instantiate a class with abstract method variants
     qore_class_private::get(*const_cast<QoreClass*>(qc))->parseCheckAbstractNew(loc);
 
-    if (qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
-        parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' class",
-            qc->getName());
+    if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain(),
+            qore_class_private::get(*qc)->getUncontrolledApiImpliedDomain())) {
+        // the restriction classes of an uncontrolled API whose runtime does not enforce them (qore#7832)
+        parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' class%s",
+            qc->getName(), qore_uncontrolled_api_denial_note(denied.getLo() & ~qc->getDomain()).c_str());
         err = -1;
     }
 

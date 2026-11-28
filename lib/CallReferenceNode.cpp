@@ -806,12 +806,13 @@ static int check_call_reference_domain(const QoreProgramLocation* loc, QoreParse
         return 0;
     }
     QoreParseOptions denied = qore_program_private::parseDeniedDomains(parse_context.pgm, dom,
-        f->parseGetUniqueDeclaredDomain());
+        f->parseGetUniqueDeclaredDomain(), f->parseGetUniqueImpliedDomain());
     if (!denied) {
         return 0;
     }
-    parse_error(*loc, "parse options do not allow a call reference to method '%s::%s()'; functional domain: %s",
-        m->getClass()->getName(), m->getName(), qore_describe_source_domains(denied.getLo()).c_str());
+    parse_error(*loc, "parse options do not allow a call reference to method '%s::%s()'; functional domain: %s%s",
+        m->getClass()->getName(), m->getName(), qore_describe_source_domains(denied.getLo()).c_str(),
+        qore_uncontrolled_api_denial_note(denied.getLo() & ~dom).c_str());
     return -1;
 }
 
@@ -2599,9 +2600,10 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
     }
 
     // check class capabilities against parse options
-    if (qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
-        parse_error(*loc, "class '%s' implements capabilities that are not allowed by current parse options",
-            qc->getName());
+    if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain(),
+            qore_class_private::get(*qc)->getUncontrolledApiImpliedDomain())) {
+        parse_error(*loc, "class '%s' implements capabilities that are not allowed by current parse options%s",
+            qc->getName(), qore_uncontrolled_api_denial_note(denied.getLo() & ~qc->getDomain()).c_str());
         return -1;
     }
 

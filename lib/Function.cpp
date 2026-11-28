@@ -4832,7 +4832,39 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     // the restrictions that module code inherits from its caller
     QoreParseOptions po = variant->getParseOptions((variant->getFlags() & QCF_CALLER_RESTRICTION_RELIEF)
         ? runtime_get_own_program_state_parse_options(ppo) : ppo);
-    return rv | qore_denied_domains(vflags, po);
+    rv |= qore_denied_domains(vflags, po);
+    // an uncontrolled API is refused for the restriction classes that its runtime does not enforce, as for
+    // PO_NO_UNCONTROLLED_APIS; the code of a library module trusted with uncontrolled APIs is trusted with what they
+    // reach (qore#7832)
+    if ((vflags & QDOM_UNCONTROLLED_API) && (po.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
+        rv |= qore_uncontrolled_api_implied_denied(variant, po,
+            user_dom_code_pgm ? user_dom_code_pgm : ::getProgram());
+    }
+    return rv;
+}
+
+int64 qore_variant_uncontrolled_api_implied_domain(const AbstractQoreFunctionVariant* variant) {
+    if (variant->isUser() || !(variant->getFunctionality() & QDOM_UNCONTROLLED_API)) {
+        return 0;
+    }
+    if (const QoreClass* cls = variant->getClass()) {
+        return qore_class_private::get(*cls)->getUncontrolledApiMethodImpliedDomain();
+    }
+    return QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~variant->getUncontrolledApiEnforcedDomains();
+}
+
+int64 qore_uncontrolled_api_implied_denied(const AbstractQoreFunctionVariant* variant, const QoreParseOptions& po,
+        const QoreProgram* code_pgm) {
+    int64 denied = po.getLo() & qore_variant_uncontrolled_api_implied_domain(variant);
+    // the code of a library module that its header trusts with uncontrolled APIs is trusted with the classes that its
+    // own Program has (inherited from the code that loaded the module first), as the trust removed the restriction of
+    // uncontrolled APIs from that Program; at run time, only the classes that module code always takes from its own
+    // Program (the file-system and network options, see get_module_own_access_parse_options()): the other classes can
+    // come from the restrictions of its caller, which still refuse them (fail closed)
+    if (denied && qore_program_trusts_uncontrolled_apis(code_pgm)) {
+        denied &= ~(code_pgm->getParseOptions64() & get_module_own_access_parse_options().getLo());
+    }
+    return denied;
 }
 
 //! returns the functional domain bits of a builtin method variant that the restrictions of the caller do not allow
@@ -4879,9 +4911,14 @@ static QORE_INTERN_NOINLINE int64 qore_get_entered_builtin_method_denied_domains
             return QDOM_DEFAULT;
         }
     }
-    return user_dom_code_pgm
-        ? qore_denied_domains(vflags, qore_relieve_module_declared_domains(user_dom_po, user_dom_code_pgm))
-        : qore_denied_domains(vflags, user_dom_po);
+    const QoreParseOptions po = user_dom_code_pgm
+        ? qore_relieve_module_declared_domains(user_dom_po, user_dom_code_pgm) : user_dom_po;
+    int64 denied = qore_denied_domains(vflags, po);
+    // the restriction classes that the method's runtime does not enforce, as for PO_NO_UNCONTROLLED_APIS (qore#7832)
+    if ((vflags & QDOM_UNCONTROLLED_API) && (po.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
+        denied |= qore_uncontrolled_api_implied_denied(variant, po, user_dom_code_pgm);
+    }
+    return denied;
 }
 
 //! returns the functional domain bits of \a variant, which has the functional domains \a vflags, that a call resolved
@@ -4906,10 +4943,13 @@ static QORE_INTERN_NOINLINE int64 qore_get_runtime_variant_denied_domains(const 
 static void raise_invalid_function_access(ExceptionSink* xsink, const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, int64 denied) {
     std::string class_path = func->classPath();
+    // the restriction classes of an uncontrolled API whose runtime does not enforce them (qore#7832)
+    int64 implied = denied & ~variant->getFunctionality() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
     xsink->raiseException("INVALID-FUNCTION-ACCESS", "parse options do not allow access to %s%s '%s%s%s(%s)'; "
-        "functional domain: %s", variant->isUser() ? "" : "builtin ", !class_path.empty() ? "method" : "function",
+        "functional domain: %s%s", variant->isUser() ? "" : "builtin ", !class_path.empty() ? "method" : "function",
         !class_path.empty() ? class_path.c_str() : "", !class_path.empty() ? "::" : "", func->getName(),
-        variant->getSignature()->getSignatureText(), qore_describe_source_domains(denied).c_str());
+        variant->getSignature()->getSignatureText(), qore_describe_source_domains(denied).c_str(),
+        qore_uncontrolled_api_denial_note(implied).c_str());
 }
 
 const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariantNamed(ExceptionSink* xsink,

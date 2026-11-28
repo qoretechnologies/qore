@@ -1331,6 +1331,14 @@ public:
     // used to track the current module context
     const char* module_context_name = nullptr;
 
+    //! the initialization frame of the binary module whose init function runs on the thread (qore#7832)
+    QoreModuleInitEnforcementFrame* module_enforcement_frame = nullptr;
+    //! the default enforced restriction classes of the builtins created on the thread (qore#7832)
+    int64 module_ambient_enforced = 0;
+    //! the module context name (module_context_name) in which module_ambient_enforced was set: the default applies
+    //! only to the builtins created in that context, not to those that another module creates meanwhile (qore#7832)
+    const char* module_ambient_context = nullptr;
+
     // used to track the current module context path
     const char* module_context_path = nullptr;
 
@@ -5389,6 +5397,115 @@ const char* set_module_context_name(const char* n) {
 const char* get_module_context_name() {
     ThreadData* td = thread_data.get();
     return td ? td->module_context_name : nullptr;
+}
+
+QoreModuleInitEnforcementHelper::QoreModuleInitEnforcementHelper(QoreModuleInitEnforcementFrame& frame) {
+    ThreadData* td = thread_data.get();
+    active = td != nullptr;
+    if (active) {
+        old_frame = td->module_enforcement_frame;
+        old_enforced = td->module_ambient_enforced;
+        old_context = td->module_ambient_context;
+        td->module_enforcement_frame = &frame;
+        // the module enforces nothing until it declares (fail closed), also inside a scope of another module
+        td->module_ambient_enforced = 0;
+        td->module_ambient_context = td->module_context_name;
+    } else {
+        old_frame = nullptr;
+        old_enforced = 0;
+        old_context = nullptr;
+    }
+}
+
+QoreModuleInitEnforcementHelper::~QoreModuleInitEnforcementHelper() {
+    if (active) {
+        ThreadData* td = thread_data.get();
+        assert(td);
+        td->module_enforcement_frame = old_frame;
+        td->module_ambient_enforced = old_enforced;
+        td->module_ambient_context = old_context;
+    }
+}
+
+//! returns true if both module context names are the same (both nullptr, or equal strings)
+static bool qore_same_module_context(const char* a, const char* b) {
+    return a == b || (a && b && !strcmp(a, b));
+}
+
+int64 qore_module_take_ambient_enforced_domains() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    if (td->module_enforcement_frame) {
+        td->module_enforcement_frame->created = true;
+    }
+    // the default reaches only the builtins created in the module context in which it was set: the builtins that
+    // another module creates meanwhile (a user module that the init function loads, which makes Python classes, for
+    // example) enforce nothing (fail closed)
+    if (!td->module_ambient_enforced
+            || !qore_same_module_context(td->module_context_name, td->module_ambient_context)) {
+        return 0;
+    }
+    return td->module_ambient_enforced;
+}
+
+void qore_module_enforcement_push_scope(int64 enforced, void*& old_frame, int64& old_enforced,
+        const char*& old_context, bool& active) {
+    ThreadData* td = thread_data.get();
+    active = td != nullptr;
+    if (!active) {
+        old_frame = nullptr;
+        old_enforced = 0;
+        old_context = nullptr;
+        return;
+    }
+    old_frame = td->module_enforcement_frame;
+    old_enforced = td->module_ambient_enforced;
+    old_context = td->module_ambient_context;
+    // a scope is not a module initialization: nothing can be declared in it
+    td->module_enforcement_frame = nullptr;
+    td->module_ambient_enforced = enforced;
+    td->module_ambient_context = td->module_context_name;
+}
+
+void qore_module_enforcement_pop_scope(void* old_frame, int64 old_enforced, const char* old_context) {
+    ThreadData* td = thread_data.get();
+    assert(td);
+    td->module_enforcement_frame = static_cast<QoreModuleInitEnforcementFrame*>(old_frame);
+    td->module_ambient_enforced = old_enforced;
+    td->module_ambient_context = old_context;
+}
+
+int qore_module_declare_enforced_domains(int64 domains, ExceptionSink* xsink) {
+    assert(xsink);
+    ThreadData* td = thread_data.get();
+    QoreModuleInitEnforcementFrame* frame = td ? td->module_enforcement_frame : nullptr;
+    if (!frame) {
+        xsink->raiseException("MODULE-ENFORCEMENT-ERROR", "qore_module_declare_enforced_domains() can only be called "
+            "from the init function of a binary module");
+        return -1;
+    }
+    if (frame->declared) {
+        xsink->raiseException("MODULE-ENFORCEMENT-ERROR", "module '%s': qore_module_declare_enforced_domains() was "
+            "already called", frame->feature);
+        return -1;
+    }
+    if (frame->created) {
+        xsink->raiseException("MODULE-ENFORCEMENT-ERROR", "module '%s': qore_module_declare_enforced_domains() must be "
+            "called before the module creates any builtin class or function", frame->feature);
+        return -1;
+    }
+    if (domains & ~static_cast<int64>(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
+        xsink->raiseException("MODULE-ENFORCEMENT-ERROR", "module '%s': invalid restriction classes 0x" QLLX " (only "
+            "the bits of QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS, 0x" QLLX ", can be declared)", frame->feature,
+            domains, static_cast<int64>(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS));
+        return -1;
+    }
+    frame->declared = true;
+    frame->enforced = domains;
+    td->module_ambient_enforced = domains;
+    return 0;
 }
 
 const char* set_module_context_path(const char* p) {

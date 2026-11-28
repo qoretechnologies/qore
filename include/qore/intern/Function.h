@@ -1507,6 +1507,14 @@ public:
 
     DLLLOCAL virtual int64 getFunctionality() const = 0;
 
+    //! returns the restriction classes that the runtime of a builtin variant of the uncontrolled-API domain enforces
+    //! (qore#7832); not called for a method, whose class decides (see qore_variant_uncontrolled_api_implied_domain())
+    /** 0 (fail closed) for a variant that does not record them; user variants are never checked
+    */
+    DLLLOCAL virtual int64 getUncontrolledApiEnforcedDomains() const {
+        return 0;
+    }
+
     // set flag to recheck params against committed variants in stage 2 parsing after type resolution (only for user
     // variants); should never be called with builtin variants
     DLLLOCAL virtual void setRecheck() {
@@ -1638,6 +1646,20 @@ private:
     DLLLOCAL AbstractQoreFunctionVariant(const AbstractQoreFunctionVariant& old) = delete;
     DLLLOCAL AbstractQoreFunctionVariant& operator=(AbstractQoreFunctionVariant& orig) = delete;
 };
+
+//! returns the restriction classes that code restricted from them is refused \a variant for, in addition to its
+//! functional domain (qore#7832)
+/** 0 for a user variant and for a variant without the uncontrolled-API domain; else the classes of
+    QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that its runtime does not enforce: for a method, those of its class
+    (qore_class_private::getUncontrolledApiMethodImpliedDomain()), for a function, those of the variant
+*/
+DLLLOCAL int64 qore_variant_uncontrolled_api_implied_domain(const AbstractQoreFunctionVariant* variant);
+
+//! returns the restriction classes that the options \a po refuse \a variant for, an uncontrolled API whose runtime
+//! does not enforce them (qore#7832); for the code of a library module that declares uncontrolled APIs
+//! (qore_program_trusts_uncontrolled_apis()), not the classes that its own Program has
+DLLLOCAL int64 qore_uncontrolled_api_implied_denied(const AbstractQoreFunctionVariant* variant,
+        const QoreParseOptions& po, const QoreProgram* code_pgm);
 
 //! see qore_get_variant_denied_domains(); \a vflags is the variant's functionality, which is not QDOM_DEFAULT
 DLLLOCAL int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* variant, int64 vflags,
@@ -3194,6 +3216,24 @@ public:
             }
             int64 vf = v->getFunctionality();
             rv = first ? vf : (rv & vf);
+            first = false;
+        }
+        return rv;
+    }
+
+    //! returns the restriction classes that all variants are refused for as uncontrolled APIs whose runtimes do not
+    //! enforce them (qore_variant_uncontrolled_api_implied_domain(); qore#7832), with the variants of
+    //! parseGetUniqueFunctionality()
+    DLLLOCAL int64 parseGetUniqueImpliedDomain() const {
+        bool nn = static_cast<bool>(parse_get_parse_options() & PO_REQUIRE_TYPES);
+        bool first = true;
+        int64 rv = QDOM_DEFAULT;
+        for (const AbstractQoreFunctionVariant* v : vlist) {
+            if (nn && (v->getFlags() & QCF_RUNTIME_NOOP)) {
+                continue;
+            }
+            int64 vi = qore_variant_uncontrolled_api_implied_domain(v);
+            rv = first ? vi : (rv & vi);
             first = false;
         }
         return rv;

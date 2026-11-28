@@ -2676,6 +2676,8 @@ QoreHashNode* QoreBuiltinModule::getHash(bool with_filename) const {
     ph->setKeyValueIntern("user", false);
     ph->setKeyValueIntern("api_major", api_major);
     ph->setKeyValueIntern("api_minor", api_minor);
+    // the restriction classes that the module's runtime enforces (qore#7832)
+    ph->setKeyValueIntern("enforced_domains", enforced_dom);
 
     if (info) {
         ph->setKeyValueIntern("info", info->hashRefSelf());
@@ -3142,11 +3144,97 @@ static void qore_get_command_restrictions(QoreParseOptions& po, bool& sandboxed,
     }
 }
 
+//! returns \a po with PO_NO_UNCONTROLLED_APIS if it restricts a class of QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS
+//! that \a enforced does not have (qore#7832)
+/** A module command handler and a module function refuse an uncontrolled operation by PO_NO_UNCONTROLLED_APIS; an
+    issuer restricted from a class that the module's runtime does not enforce is refused it as well.  Allocates
+    nothing.
+*/
+static QoreParseOptions qore_augment_uncontrolled_api_restrictions(const QoreParseOptions& po, int64 enforced) {
+    if (po.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~enforced) {
+        return po | QoreParseOptions(PO_NO_UNCONTROLLED_APIS);
+    }
+    return po;
+}
+
 QoreModuleCommandRestrictions QoreModuleCommandRestrictions::getCallerRestrictions() {
+    return getCallerRestrictions(0);
+}
+
+QoreModuleCommandRestrictions QoreModuleCommandRestrictions::getCallerRestrictions(int64 enforced_domains) {
     QoreParseOptions po;
     bool sandboxed;
     qore_get_command_restrictions(po, sandboxed, nullptr, false);
-    return QoreModuleCommandRestrictions(po, sandboxed);
+    return QoreModuleCommandRestrictions(qore_augment_uncontrolled_api_restrictions(po, enforced_domains), sandboxed);
+}
+
+namespace {
+//! the restriction classes that the loaded binary modules declared (qore#7832), by feature name
+/** Kept apart from the module map, so that QoreModuleEnforcementScope never takes the module manager's mutex, which is
+    not recursive and which a thread that creates builtins may hold; only modules that declared classes are recorded,
+    and binary modules are never unloaded before the end of the process
+*/
+struct QoreModuleEnforcementRegistry {
+    std::mutex m;
+    std::map<std::string, int64> map;
+};
+
+QoreModuleEnforcementRegistry& qore_module_enforcement_registry() {
+    static QoreModuleEnforcementRegistry reg;
+    return reg;
+}
+}
+
+//! records the declaration of a binary module that has been loaded (qore#7832); without memory the module is not
+//! recorded, and a QoreModuleEnforcementScope for it applies 0 (fail closed)
+static void qore_module_record_enforced_domains(const char* feature, int64 dom) {
+    if (!dom) {
+        return;
+    }
+    QoreModuleEnforcementRegistry& reg = qore_module_enforcement_registry();
+    try {
+        std::lock_guard<std::mutex> lck(reg.m);
+        reg.map[feature] = dom;
+    } catch (std::bad_alloc&) {
+    }
+}
+
+int64 qore_module_get_enforced_domains(const char* module_name) {
+    if (!module_name) {
+        return 0;
+    }
+    QoreModuleEnforcementRegistry& reg = qore_module_enforcement_registry();
+    try {
+        // the key is made before the lock is taken
+        std::string key(module_name);
+        std::lock_guard<std::mutex> lck(reg.m);
+        auto i = reg.map.find(key);
+        return i == reg.map.end() ? 0 : i->second;
+    } catch (std::bad_alloc&) {
+        return 0;
+    }
+}
+
+QoreModuleEnforcementScope::QoreModuleEnforcementScope(const char* module_name, ExceptionSink* xsink)
+        : enforced(0), old_enforced(0), old_frame(nullptr), old_context(nullptr), active(false) {
+    int64 dom = qore_module_get_enforced_domains(module_name);
+    if (!dom && xsink) {
+        xsink->raiseException("MODULE-ENFORCEMENT-ERROR", "module '%s' is not a loaded binary module that declared "
+            "restriction classes that its runtime enforces", module_name ? module_name : "<null>");
+    }
+    // a scope that cannot apply a declaration applies 0, also over the default of an enclosing scope (fail closed)
+    enforced = dom;
+    qore_module_enforcement_push_scope(enforced, old_frame, old_enforced, old_context, active);
+}
+
+QoreModuleEnforcementScope::~QoreModuleEnforcementScope() {
+    if (active) {
+        qore_module_enforcement_pop_scope(old_frame, old_enforced, old_context);
+    }
+}
+
+int64 QoreModuleEnforcementScope::getEnforcedDomains() const {
+    return enforced;
 }
 
 void QoreBuiltinModule::issueModuleCmd(const QoreProgramLocation* loc, const QoreString& cmd, ExceptionSink* xsink) {
@@ -7861,6 +7949,8 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromDesc(ExceptionSink& x
         return nullptr;
     }
 
+    // the declaration state of the module's init function (qore#7832)
+    QoreModuleInitEnforcementFrame enforcement_frame(name);
     try {
         assert(q_gettid());
         // Run only module init code without the module-manager mutex; the in-progress
@@ -7893,6 +7983,9 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromDesc(ExceptionSink& x
             // Program does not take the library mark, which the code that its initialization runs (the replay of its
             // commands, the loads of its dependencies) would otherwise see (qore#7361)
             QoreUntrustedAOTInitHelper untrusted_init(mod_info.is_aot && !own_trusted);
+            // the module can declare the restriction classes that its runtime enforces; the builtins that its init
+            // function creates take the declaration (qore#7832)
+            QoreModuleInitEnforcementHelper enforcement(enforcement_frame);
             mod_info.init(ctx, xsink);
         }
         if (xsink) {
@@ -7922,6 +8015,8 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromDesc(ExceptionSink& x
 
     std::unique_ptr<QoreBuiltinModule> bmi(new QoreBuiltinModule(nullptr, path, mod_info,
         dlh ? dlh->release() : nullptr, info, load_opt));
+    // the restriction classes that the module declared that its runtime enforces (qore#7832)
+    bmi->setEnforcedDomains(enforcement_frame.enforced);
     // an AOT user module has the mask its Program was created with (see qore_aot_module_init_impl())
     if (qore_is_aot_user_module(name)) {
         bmi->addParseOptionMask(getLoadParseOptionMask());
@@ -7964,6 +8059,8 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromDesc(ExceptionSink& x
     }
     mi = bmi.get();
     QMM.addModule(bmi.release());
+    // a QoreModuleEnforcementScope can apply the declaration of the registered module (qore#7832)
+    qore_module_record_enforced_domains(name, enforcement_frame.enforced);
 
     ModuleReExportHelper mrh(mi, reexport);
 
@@ -8876,11 +8973,16 @@ void QoreModuleManager::issueParseCmd(const QoreProgramLocation* loc, const char
         po |= outer->getParseOptions();
         sandboxed = sandboxed || outer->isSandboxed();
     }
-    QoreModuleCommandContext ctx(QoreModuleCommandContext::MC_PARSE, pgm, pgm, po, sandboxed);
+    // an issuer restricted from a class that the module's runtime does not enforce is refused what PO_NO_UNCONTROLLED_APIS
+    // refuses (qore#7832)
+    QoreModuleCommandContext ctx(QoreModuleCommandContext::MC_PARSE, pgm, pgm,
+        qore_augment_uncontrolled_api_restrictions(po, mi->getEnforcedDomains()), sandboxed);
     QoreModuleCommandScope scope(ctx);
     mi->issueModuleCmd(loc, cmd, qore_program_ops(pgm).getParseExceptionSink());
-    // a compiled program replays the command with the restrictions that were in force at the directive
-    qore_program_private::get(*pgm)->addModuleParseCommand(mname, cmd, ctx.getParseOptions());
+    // a compiled program replays the command with the restrictions that were in force at the directive, before the
+    // augmentation, which the replay recomputes for the module that it loads then (qore#7832)
+    qore_program_private::get(*pgm)->addModuleParseCommand(mname, cmd,
+        po & QoreModuleCommandRestrictions::getRestrictingOptions());
 }
 
 #define QORE_MAX_MODULE_ERROR_DESC 200
@@ -8974,8 +9076,10 @@ int QoreModuleManager::issueRuntimeCmd(const char* mname, QoreProgram* pgm, cons
     // command as the directive of its source
     QoreProgramContextHelper pch(pgm);
 
-    // the handler gets the restrictions of the issuing code, not those of the target Program it runs in (issue #5699)
-    QoreModuleCommandContext cmd_ctx(origin, issuer, pgm, cmd_po, cmd_sandboxed);
+    // the handler gets the restrictions of the issuing code, not those of the target Program it runs in (issue #5699),
+    // with PO_NO_UNCONTROLLED_APIS if they restrict a class that the module's runtime does not enforce (qore#7832)
+    QoreModuleCommandContext cmd_ctx(origin, issuer, pgm,
+        qore_augment_uncontrolled_api_restrictions(cmd_po, mi->getEnforcedDomains()), cmd_sandboxed);
     QoreModuleCommandScope cmd_scope(cmd_ctx);
 
     // issue #4254: module commands run unlocked

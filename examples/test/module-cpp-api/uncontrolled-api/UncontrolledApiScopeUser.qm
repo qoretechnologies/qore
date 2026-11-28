@@ -1,0 +1,31 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A user module whose initialization creates a builtin class of the uncontrolled-API domain through the
+# uncontrolledenforce test module (qore#7832); loaded in a QoreModuleEnforcementScope of that module by
+# uncontrolled-api-restriction-classes.qtest: the class is created in this module's context, so it does not take the
+# declaration of the scope
+
+%modern
+
+%requires uncontrolledenforce
+
+module UncontrolledApiScopeUser {
+    version = "1.0";
+    desc = "test user module that creates builtin classes in its initialization";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        scope_user_enforced = UncontrolledEnforce::unscopedClassEnforced("ScopeUser0");
+    };
+}
+
+#! the classes that the class created in the module's initialization enforces
+our int scope_user_enforced;
+
+#! returns the classes that the class created in the module's initialization enforces
+public int sub uncontrolled_scope_user_enforced() {
+    return scope_user_enforced;
+}

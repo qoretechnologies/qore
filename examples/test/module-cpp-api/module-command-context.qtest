@@ -42,8 +42,10 @@ class ModuleCommandContextTest inherits QUnit::Test {
             + "05 parse, restricted after:   ok | origin=0 po=none sandboxed=0 issuer_is_target=1 target_is_handler=1\n"
             + "06 restricted, record:        ok | origin=1 po=restricted sandboxed=0 issuer_is_target=1 target_is_handler=1\n"
             + "07 restricted, path:          CMDCTX-DENIED\n"
-            + "08 restricted, code:          ok\n"
-            + "09 restricted, thread:        CMDCTX-THREAD=allowed\n"
+            # a PO_NO_FILESYSTEM issuer is restricted from a class that the module does not enforce: its command has
+            # PO_NO_UNCONTROLLED_APIS (qore#7832)
+            + "08 restricted, code:          CMDCTX-DENIED\n"
+            + "09 restricted, thread:        CMDCTX-THREAD=denied\n"
             + "10 restricted, nested:        ok | origin=1 po=restricted sandboxed=0 issuer_is_target=1 target_is_handler=1\n"
             + "11 no-uncontrolled, code:     CMDCTX-DENIED\n"
             + "12 no-uncontrolled, path:     ok\n"

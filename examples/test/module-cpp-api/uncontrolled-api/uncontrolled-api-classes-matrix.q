@@ -1,0 +1,184 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The equivalence matrix of the restriction classes of uncontrolled APIs (qore#7832); see
+# uncontrolled-api-restriction-classes.qtest, which runs it in every execution mode
+#
+# usage: uncontrolled-api-classes-matrix.q <ast|ir|jit|tiered>
+#
+# For each set of restrictions (Options) and each path by which code reaches an uncontrolled API (Paths), a Program
+# with the restrictions and the given execution mode (a Program created at run time does not take the --exec-mode of
+# the process) parses and runs the code of the path; the script prints one line for each:
+#   <options>|<path>|<result>
+# where the result is the value that the code returns, or the code of the exception that refuses it.  The test checks
+# that each class of QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS gives the results of PO_NO_UNCONTROLLED_APIS for the
+# builtins of a module that does not enforce it, and the results without restrictions for those that do.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}"
+%requires uncontrolledprobe
+%requires uncontrolledenforce
+
+const Modes = {
+    "ast": EM_AST,
+    "ir": EM_IR,
+    "jit": EM_JIT,
+    "tiered": EM_TIERED,
+};
+
+#! the sets of restrictions; the classes are derived from Qore::UNCONTROLLED_API_RESTRICTION_DOMAINS
+const Options = {
+    # the baseline
+    "uncontrolled": PO_NO_UNCONTROLLED_APIS,
+    "filesystem": PO_NO_FILESYSTEM,
+    "network": PO_NO_NETWORK,
+    "external-process": PO_NO_EXTERNAL_PROCESS,
+    # not classes: process and thread control (qore#7832 decision D1)
+    "process-control": PO_NO_PROCESS_CONTROL,
+    "process-thread-control": PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL,
+    # the trusted mapper Programs of Qorus: decision-dependent (the set of classes is on hold)
+    "qorus-mapper": PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_UNCONTROLLED_APIS),
+    # the control
+    "none": 0,
+};
+
+#! the code of the paths: each defines t(), which the Program calls with a probe that the host created (lent) and an
+#! object of the host whose user method uses a probe; the result is the value, or the code of the exception
+const Paths = {
+    # the variant or class is found when the code is parsed
+    "parse-new": "auto sub t(auto lent, auto host) { return (new UncontrolledProbe::Probe()).value(); }",
+    "parse-static": "auto sub t(auto lent, auto host) { return UncontrolledProbe::Probe::staticWithDefault(); }",
+    "parse-function": "auto sub t(auto lent, auto host) { return UncontrolledProbe::call(); }",
+    "parse-call-ref": "auto sub t(auto lent, auto host) { code c = \\UncontrolledProbe::call(); return c(); }",
+    "parse-inherit": "class X inherits UncontrolledProbe::Probe {} auto sub t(auto lent, auto host) { "
+        "return (new X()).value(); }",
+    "parse-typed-method": "auto sub t(UncontrolledProbe::Probe lent, auto host) { return lent.value(); }",
+    "parse-fs-new": "auto sub t(auto lent, auto host) { return (new UncontrolledProbe::FsProbe()).value(); }",
+    "parse-enf-new": "auto sub t(auto lent, auto host) { return (new UncontrolledEnforce::EnfProbe()).value(); }",
+    "parse-enf-function": "auto sub t(auto lent, auto host) { return UncontrolledEnforce::enfCall(); }",
+    # the variant or class is found when the code runs
+    "create-object": "auto sub t(auto lent, auto host) { object o = create_object(\"UncontrolledProbe::Probe\"); "
+        "return o.value(); }",
+    "call-function": "auto sub t(auto lent, auto host) { return call_function(\"UncontrolledProbe::call\"); }",
+    "call-object-method": "auto sub t(auto lent, auto host) { return call_object_method(lent, \"value\"); }",
+    "fs-create-object": "auto sub t(auto lent, auto host) { "
+        "object o = create_object(\"UncontrolledProbe::FsProbe\"); return o.value(); }",
+    "enf-create-object": "auto sub t(auto lent, auto host) { "
+        "object o = create_object(\"UncontrolledEnforce::EnfProbe\"); return o.value(); }",
+    "enf-call-function": "auto sub t(auto lent, auto host) { "
+        "return call_function(\"UncontrolledEnforce::enfCall\"); }",
+    # a class that the probe module creates for the Program at run time: the default, and a class that enforces
+    # the file-system class
+    "dynamic-default": "auto sub t(auto lent, auto host) { UncontrolledProbe::dynamicClass(\"D0\", -1); "
+        "object o = create_object(\"UncontrolledDyn::D0\"); return o.value(); }",
+    "dynamic-fs": "auto sub t(auto lent, auto host) { UncontrolledProbe::dynamicClass(\"D1\", DOM_FILESYSTEM); "
+        "object o = create_object(\"UncontrolledDyn::D1\"); return o.value(); }",
+    # a class that the enforcing module creates at run time in a QoreModuleEnforcementScope
+    "scope-class": "auto sub t(auto lent, auto host) { UncontrolledEnforce::scopeClass(\"S0\"); "
+        "object o = create_object(\"UncontrolledEnfDyn::S0\"); return o.value(); }",
+    # capabilities: a probe that the host created and lent, and a user method of the host that uses a probe
+    "lent-object": "auto sub t(auto lent, auto host) { return lent.value(); }",
+    "host-method": "auto sub t(auto lent, auto host) { return host.run(); }",
+    # a closure that the restricted code created and the host calls
+    "closure": "auto sub t(auto lent, auto host) { return auto sub () { "
+        "return call_function(\"UncontrolledProbe::call\"); }; }",
+    # a thread that the restricted code starts
+    "background": "auto sub t(auto lent, auto host) { Queue q(); background sub () { "
+        "try { q.push(call_function(\"UncontrolledProbe::call\")); } "
+        "catch (hash<ExceptionInfo> ex) { q.push(ex.err); } }(); return q.get(); }",
+    # module commands: by a directive, at run time, and what the module API reports to a module function
+    "command-directive": "%module-cmd(uncontrolledprobe) uc\nauto sub t(auto lent, auto host) { return \"ok\"; }",
+    "command-runtime": "auto sub t(auto lent, auto host) { Program::issueModuleCmd(\"uncontrolledprobe\", \"uc\"); "
+        "return \"ok\"; }",
+    "enf-command-runtime": "auto sub t(auto lent, auto host) { "
+        "Program::issueModuleCmd(\"uncontrolledenforce\", \"uc\"); return \"ok\"; }",
+    "caller-restrictions": "auto sub t(auto lent, auto host) { "
+        "return UncontrolledProbe::callerRestrictions(0) ? \"CALLER-RESTRICTED\" : \"allowed\"; }",
+    "caller-restrictions-enf": "auto sub t(auto lent, auto host) { "
+        "return UncontrolledProbe::callerRestrictions(DOM_FILESYSTEM | DOM_NETWORK) ? \"CALLER-RESTRICTED\" "
+        ": \"allowed\"; }",
+    # a library module that declares the uncontrolled-API domain: a capability of its own
+    "library-module": "%requires UncontrolledApiLib\nauto sub t(auto lent, auto host) { "
+        "return uncontrolled_lib_value(); }",
+    "library-module-dynamic": "%requires UncontrolledApiLib\nauto sub t(auto lent, auto host) { "
+        "return uncontrolled_lib_dynamic_value(); }",
+    # qore#7860 (not in the base yet): the Program that library code creates for restricted code takes on its
+    # restrictions; expected to change when it lands (allowed now)
+    "library-new-program": "%requires UncontrolledApiLibProgram\nauto sub t(auto lent, auto host) { "
+        "return uncontrolled_lib_pgm_new_program(); }",
+};
+
+#! a class of the host whose user method uses a probe: the host's code
+class HostUser {
+    auto run() {
+        return (new UncontrolledProbe::Probe()).value();
+    }
+}
+
+#! runs \a c and returns its value, or the code of the exception
+auto sub run(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+*string mode_name = ARGV[0];
+if (!mode_name || !exists Modes{mode_name}) {
+    stderr.printf("usage: %s <%s>\n", get_script_name(), (keys Modes).join("|"));
+    exit(2);
+}
+auto mode = Modes{mode_name};
+
+# a library module that declares the uncontrolled-API domain, loaded first by code without restrictions: the Programs
+# that it creates have none (until qore#7860)
+load_module("UncontrolledApiLibProgram");
+
+# a library module that declares the uncontrolled-API domain, loaded first by code restricted from the file system:
+# it is trusted with what uncontrolled APIs reach, whatever the code that loads it first
+{
+    Program first(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+    first.setExecMode(mode);
+    printf("first-load|library-module|%y\n", run(auto sub () {
+        first.parse("%modern\n%requires UncontrolledApiLib\nauto sub t() { return uncontrolled_lib_value(); }",
+            "uncontrolled-api-lib-first");
+        return first.callFunction("t");
+    }));
+    # a library module that does not declare the domain, loaded first by code with a restriction class or with the
+    # baseline restriction: refused as for the baseline
+    Program undeclared(PO_NEW_STYLE | PO_NO_NETWORK);
+    undeclared.setExecMode(mode);
+    printf("first-load|undeclared-module-class|%y\n", run(auto sub () {
+        undeclared.parse("%modern\n%requires UncontrolledApiLibUndeclared\nauto sub t() { "
+            "return uncontrolled_undeclared_lib_value(); }", "uncontrolled-api-lib-undeclared");
+        return undeclared.callFunction("t");
+    }));
+    Program undeclared_base(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+    undeclared_base.setExecMode(mode);
+    printf("first-load|undeclared-module-baseline|%y\n", run(auto sub () {
+        undeclared_base.parse("%modern\n%requires UncontrolledApiLibUndeclaredBase\nauto sub t() { "
+            "return uncontrolled_undeclared_base_lib_value(); }", "uncontrolled-api-lib-undeclared-base");
+        return undeclared_base.callFunction("t");
+    }));
+}
+
+UncontrolledProbe::Probe lent();
+HostUser host();
+foreach hash<auto> opt in (Options.pairIterator()) {
+    foreach hash<auto> path in (Paths.pairIterator()) {
+        Program p(PO_NEW_STYLE | opt.value);
+        p.setExecMode(mode);
+        auto rv = run(auto sub () {
+            p.parse("%modern\n" + path.value, "uncontrolled-api-classes-" + opt.key + "-" + path.key);
+            auto v = p.callFunction("t", lent, host);
+            # the host calls a closure that the restricted code created
+            return path.key == "closure" ? run(v) : v;
+        });
+        printf("%s|%s|%y\n", opt.key, path.key, rv);
+    }
+}
