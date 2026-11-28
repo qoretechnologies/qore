@@ -8643,12 +8643,11 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
                     : signature.getParamTypeInfo(i);
             // the value's type is read once for the checks below (QoreValue::getType() is not inlined)
             qore_type_t val_type = val.getType();
-            // Apply type filtering for complex hash parameters, and strip the complex type of a list passed to an
-            // untyped parameter (`any`), as the IR engines do (instantiateFastCallParams()); a typed list parameter
-            // was filtered with the arguments (qore#6032)
-            if (paramTypeInfo && (val_type == NT_HASH
-                    || (val_type == NT_LIST && !QoreTypeInfo::hasType(paramTypeInfo)
-                        && QoreTypeInfo::mayRequireFilter(paramTypeInfo, val)))) {
+            // strip the complex type of a list or hash passed to an untyped parameter (`any`), as the IR engines do
+            // (instantiateFastCallParams()); a typed parameter was filtered with the arguments
+            // (CodeEvaluationHelper::prepareDefaultArgsImpl(), qore#6032), and is accepted once per call (qore#7850)
+            if (paramTypeInfo && (val_type == NT_HASH || val_type == NT_LIST) && !QoreTypeInfo::hasType(paramTypeInfo)
+                    && QoreTypeInfo::mayRequireFilter(paramTypeInfo, val)) {
                 QoreTypeInfo::acceptInputParam(paramTypeInfo, i, signature.getName(i), val, xsink);
                 if (*xsink) {
                     return -1;
