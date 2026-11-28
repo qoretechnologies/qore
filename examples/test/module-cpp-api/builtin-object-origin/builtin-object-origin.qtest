@@ -44,10 +44,19 @@ class Plain {
         return host_fn();
     }
 }
+our *bool ser_hook_seen;
 class Ser inherits Serializable {
     bool m() {
         return host_fn();
     }
+    # a user method that a builtin method (Serializable::serializeToData()) calls back
+    private:internal *hash<auto> serializeMembers(*hash<auto> members) {
+        ser_hook_seen = host_fn();
+        return members;
+    }
+}
+*bool sub get_ser_hook_seen() {
+    return ser_hook_seen;
 }
 object sub make_plain() {
     return new Plain();
@@ -145,6 +154,9 @@ string sub dir_path(Dir d) {
         object ser = tenant.callFunction("make_ser");
         assertFalse(plain.m(), "a class without a parent");
         assertFalse(ser.m(), "a class that inherits a builtin class");
+        # also a user method of the object that its inherited builtin method calls back
+        ser.serializeToData();
+        assertEq(False, tenant.callFunction("get_ser_hook_seen"), "a user method that a builtin method calls back");
         # the inherited builtin methods of such an object follow its creator (see subclassTest())
         object probe = tenant.callFunction("make_sub");
         assertTrue(probe.callerRestrictsDomain(DOM_EXTERNAL_INFO), "an inherited builtin method");

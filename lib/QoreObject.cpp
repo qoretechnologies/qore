@@ -179,6 +179,7 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
         if (origin) {
             builtin_origin_ctx.reset(new QoreSandboxContext(false));
             builtin_origin_ctx->origin_restrictions = origin;
+            builtin_origin_ctx->builtin_origin = true;
         }
     }
     //printd(5, "qore_object_private::qore_object_private() this: %p obj: %p '%s'\n", this, obj, oc->getName());
@@ -2914,11 +2915,12 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
         : QoreParseOptions();
     // the same for the builtin origin of an object of a class that inherits a builtin class: the copier's (set when the
     // copy was created) with the source's; allocated before anything is changed
-    QoreSandboxContext* new_builtin_origin = nullptr;
+    std::unique_ptr<QoreSandboxContext> new_builtin_origin;
     QoreSandboxContext* src_bo = source.builtin_origin;
     if (src_bo && builtin_origin && (builtin_origin->origin_restrictions & ~src_bo->origin_restrictions)) {
-        new_builtin_origin = new QoreSandboxContext(false);
+        new_builtin_origin.reset(new QoreSandboxContext(false));
         new_builtin_origin->origin_restrictions = src_bo->origin_restrictions | builtin_origin->origin_restrictions;
+        new_builtin_origin->builtin_origin = true;
     }
     QoreSandboxContext* prov;
     if (copier_origin) {
@@ -2945,7 +2947,7 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
     sandbox_provenance = prov;
     if (new_builtin_origin) {
         builtin_origin->deref();
-        builtin_origin = new_builtin_origin;
+        builtin_origin = new_builtin_origin.release();
     } else if (src_bo) {
         // the copier recorded nothing more than the source
         src_bo->ref();

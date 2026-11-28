@@ -9490,11 +9490,25 @@ static QoreParseOptions qore_get_calling_code_restrictions_intern(ThreadData* td
     // the frames before it from what the grant lends
     const QoreSandboxProvenanceHelper* boundary = provenance_boundary ? provenance_boundary
         : (grant && td->trusted_policy_depth ? td->trusted_policy_boundary : nullptr);
+    // the innermost frame when the thread last switched between the code of different Programs: it and the frames
+    // before it were applied before the switch (qore#7302)
+    const QoreSandboxProvenanceHelper* switch_frame = td->latestSwitchProvenance();
+    bool before_switch = false;
     for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
         if ((mib && frame == mib->provenance) || (boundary && frame == boundary)) {
             break;
         }
-        rv |= frame->getContext()->origin_restrictions;
+        if (frame == switch_frame) {
+            before_switch = true;
+        }
+        const QoreSandboxContext* ctx = frame->getContext();
+        // the builtin origin of an object counts for the builtin code of the call that applied it only: not for code
+        // that runs after a switch to another Program since, such as the object's own user methods that the builtin
+        // method calls back, which run with their Program, which decides for them (qore#7039)
+        if (ctx->builtin_origin && before_switch) {
+            continue;
+        }
+        rv |= ctx->origin_restrictions;
     }
     rv |= qore_get_caller_domain_restrictions(td, mib, grant, grant_ctx);
     return rv & qore_restricting_domain_options();

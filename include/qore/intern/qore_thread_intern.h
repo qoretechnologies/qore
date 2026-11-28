@@ -1566,6 +1566,10 @@ public:
         qore_get_provenance_origin_restrictions()
     */
     QoreParseOptions origin_restrictions;
+    //! true for the builtin origin of an object (qore_object_private::builtin_origin, QoreBuiltinOriginFrame): it counts
+    //! only for the builtin code of the call that applied it, not for code that runs after a switch to another Program
+    //! since (the object's own user methods that the builtin method calls back) (qore#7039)
+    bool builtin_origin = false;
     //! The generation of the work of the capturing code, for a continuation (runtime_get_thread_generation()), or 0
     /** The work that the context continues on another thread (a step or a callback of a poll operation, the callback
         of a timer) runs with it: a worker of the async I/O controller does not share one generation between the work
