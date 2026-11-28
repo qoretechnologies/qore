@@ -3796,9 +3796,26 @@ static bool qore_ir_rewrite_value_operands(QoreIRInstruction& inst,
         case QoreIROpcode::IteratorCreate:
         case QoreIROpcode::IteratorCreateIterate:
         case QoreIROpcode::IteratorCreateSelectors:
-        case QoreIROpcode::IteratorCreateSource:
-            qore_ir_rewrite_value(static_cast<QoreIRIteratorCreateInstruction&>(inst).iterable, replacements);
+        case QoreIROpcode::IteratorCreateSource: {
+            auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
+            qore_ir_rewrite_value(create.iterable, replacements);
+            // the values that the frame's exit releases before the iterator follow their replacements
+            // (QoreIRIteratorCreateInstruction::exit_release_values); a value replaced by another of them is released
+            // once; compacted in place, so that the rewrite allocates nothing (see IteratorNext below)
+            std::vector<QoreIRValue>& values = create.exit_release_values;
+            size_t kept = 0;
+            for (size_t i = 0; i < values.size(); ++i) {
+                QoreIRValue rv = values[i];
+                qore_ir_rewrite_value(rv, replacements);
+                if (std::any_of(values.begin(), values.begin() + kept,
+                        [&rv](const QoreIRValue& k) { return k.id == rv.id; })) {
+                    continue;
+                }
+                values[kept++] = rv;
+            }
+            values.erase(values.begin() + kept, values.end());
             break;
+        }
         case QoreIROpcode::IteratorNext:
         case QoreIROpcode::IteratorNextSelectors: {
             auto& next = static_cast<QoreIRIteratorNextInstruction&>(inst);
@@ -8209,6 +8226,10 @@ static size_t qore_ir_prune_unreachable_blocks(QoreIRFunction& func) {
                 } else if (inst.opcode == QoreIROpcode::IteratorNext
                         || inst.opcode == QoreIROpcode::IteratorNextSelectors) {
                     auto& values = static_cast<QoreIRIteratorNextInstruction&>(inst).release_values;
+                    values.erase(std::remove_if(values.begin(), values.end(), is_removed_value), values.end());
+                } else if (inst.opcode == QoreIROpcode::IteratorCreate) {
+                    // the values that the frame's exit releases before the iterator (qore#7930)
+                    auto& values = static_cast<QoreIRIteratorCreateInstruction&>(inst).exit_release_values;
                     values.erase(std::remove_if(values.begin(), values.end(), is_removed_value), values.end());
                 }
                 ++it;

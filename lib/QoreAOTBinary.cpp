@@ -16833,7 +16833,50 @@ bool qore_aot_write_ir_catch_tables(QoreAOTBinaryWriter& writer, const QoreIRFun
             }
         }
     }
-    return writeTable(exit_restores);
+    if (!writeTable(exit_restores)) {
+        return false;
+    }
+    // the values that the frame's exit releases before the iterator of a fold
+    // (QoreIRIteratorCreateInstruction::exit_release_values), which the IR interpreter that runs a module's debug IR
+    // releases as the IR that it was made from does (qore#7930); only an iterator that the exit releases has them
+    if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION) {
+        std::vector<std::tuple<uint16_t, uint16_t, const std::vector<QoreIRValue>*>> releases;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(inst.get());
+                if (!create || create->exit_release_values.empty()) {
+                    continue;
+                }
+                // the reader takes them only for an iterator that the exit releases before the handlers
+                if (create->restore_on_exception_exit != QoreIRExceptionExitRestore::BeforeHandlers) {
+                    qoreAOTSetExprSerializationError("the IR of function '" + func.name + "' has exit releases for "
+                        "an iterator that the frame's exit does not release before the handlers");
+                    return false;
+                }
+                auto p = pos.find(inst.get());
+                if (p == pos.end()) {
+                    continue;
+                }
+                if (create->exit_release_values.size() > UINT16_MAX) {
+                    qoreAOTSetExprSerializationError("the IR of function '" + func.name + "' has an iterator with "
+                        "more exit releases than the AOT format can record");
+                    return false;
+                }
+                releases.emplace_back(p->second.first, p->second.second, &create->exit_release_values);
+            }
+        }
+        std::sort(releases.begin(), releases.end());
+        writer.writeU32(static_cast<uint32_t>(releases.size()));
+        for (const auto& [block, inst, values] : releases) {
+            writer.writeU16(block);
+            writer.writeU16(inst);
+            writer.writeU16(static_cast<uint16_t>(values->size()));
+            for (const QoreIRValue& v : *values) {
+                writer.writeU32(v.id);
+            }
+        }
+    }
+    return true;
 }
 
 // ---- Namespace Deserialization (Phase 4) ----

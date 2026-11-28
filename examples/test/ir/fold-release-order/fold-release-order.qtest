@@ -1,0 +1,159 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - JIT and AOT code generation of the exception paths of functional operators
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class FoldReleaseOrderTest
+
+#! issue #7930: a foldl over an iterator whose expression raises releases its accumulator before its element
+/** The AST interpreter's foldl releases its argument list (the accumulator, then the element) before its functional
+    iterator when its expression raises an exception.  When no handler of the function enclosed a foldl over an
+    iterator, the compiled modes released the iterator, which holds the element, at the function's exit before the
+    accumulator.
+
+    The frame's exit now releases a fold's accumulator and element before its iterator, and a call in the fold's
+    expression that the element is given to (f($2)) leaves it in its slot, as the AST interpreter's argument list keeps
+    it while the call runs (QoreIRIteratorCreateInstruction::exit_release_values).
+
+    fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose body
+    raises, with and without a handler in the function, nested folds, folds in a loop, in a destructor, before a raise
+    and over an iterator whose next() raises, and logs the release of every object.  Its output with the AST
+    interpreter is checked, and it must be the same in every other execution mode, on the IR tier, as AOT executables
+    compiled with -O0 and -O3, and with a debugger attached to such an executable, whose functions then run their
+    serialized debug IR.
+*/
+class FoldReleaseOrderTest inherits QUnit::Test {
+    public {
+        #! the output of the AST interpreter
+        const AstLines = (
+            "foldl_it: rel a1; rel a2; catch BODY",
+            "foldl_it_ctx: rel b1; rel b2; catch BODY",
+            "foldl_list: rel c1; rel c2; rel c3; catch BODY",
+            "foldl_tlist: rel d1; rel d2; rel d3; catch BODY",
+            "foldl_acc: rel e1; rel e2; rel e1+e2+e3; rel e1+e2; rel e3; catch BODY",
+            "foldl_acc_list: rel x1+x2+x3; rel x1+x2; rel x1; rel x2; rel x3; catch BODY",
+            "foldl_acc_tlist: rel y1+y2+y3; rel y1+y2; rel y1; rel y2; rel y3; catch BODY",
+            "foldl_first: rel z1; rel z2; catch BODY",
+            "foldr_list: rel g1; rel g2; rel g3; catch BODY",
+            "foldr_acc: rel h3+h2+h1; rel h3+h2; rel h1; rel h2; rel h3; catch BODY",
+            "map_it: rel i2; rel i1; catch BODY",
+            "map_it_ctx: rel j2; rel j1; catch BODY",
+            "map_list: rel k1; rel k2; rel k3; catch BODY",
+            "map_new: rel l1; rel l2x; rel l2; rel l1x; catch BODY",
+            "select_it: rel m2; rel m1; catch BODY",
+            "map_select_it: rel n3; rel n1; rel n2; catch BODY",
+            "hmap_it: rel o2; rel o1; catch BODY",
+            "take_it: rel p2; rel p1; catch BODY",
+            "foreach_it: rel q1; rel q2; catch BODY",
+            "foldl_it_handler: rel r1; rel r2; inner catch",
+            "foldl_acc_handler: rel s1; rel s2; rel s1+s2+s3; rel s1+s2; rel s3; inner catch",
+            "foldl_it_normal: rel t1; rel t2; rel t1+t2; rel t3; result t1+t2+t3; rel t1+t2+t3",
+            "foldl_args: rel u1; rel u2; rel u1+u2; rel u3; catch BODY",
+            "foldl_nested: rel v1; rel v2; rel v1+v2; rel v3; rel w1; rel w2; catch BODY",
+            "foldl_nested_outer: rel aa1; rel aa2; rel aa3; rel ab1; rel ab2; catch BODY",
+            "foldl_loop: rel ac01; rel ac02; rel ac01+ac02; rel ac03; rel ac01+ac02+ac03; rel ac11; rel ac12;"
+                " rel ac11+ac12; rel ac13; catch BODY",
+            "foldl_break: rel ad1; rel ad2; rel ad1+ad2; rel ad3; rel ad1+ad2+ad3; catch AFTER",
+            "foldl_after: rel ae1; rel ae2; rel ae1+ae2; rel ae3; rel ae1+ae2+ae3; catch AFTER",
+            "foldl_rethrow: rel af1; rel af2; rel af1+af2; rel af3; inner catch; catch BODY",
+            "foldl_handler_after: rel ag1; rel ag2; rel ag1+ag2; rel ag3; catch BODY",
+            "foldl_dtor: rel ah1; rel ah2; rel ah1+ah2; rel ah3; catch BODY",
+            "foldl_acc_ctx: rel ai1; rel ai2; rel ai1+ai2; rel ai3; catch BODY",
+            "foldl_next: rel aj1; rel aj2; rel aj1+aj2; catch NEXT",
+        );
+    }
+
+    public {
+        #! the cases compared with a debugger attached to the AOT executable: their fold's expression raises for the
+        #! first element that it gets
+        const DebugIRCases = ("foldl_it", "foldl_it_ctx", "foldl_first", "foldl_nested_outer");
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+        string script;
+    }
+
+    constructor() : QUnit::Test("fold release order", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/fold-release-order.q";
+
+        addTestCase("AST interpreter", \astTest());
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executable -O0", \aotTest(), "-O0");
+        addTestCase("AOT executable -O3", \aotTest(), "-O3");
+        addTestCase("AOT debug IR", \aotTest(), ("-g -O0", True));
+        set_return_value(main());
+    }
+
+    #! checks the output of the AST interpreter, which the other modes must give
+    private astTest() {
+        string out = ast();
+        list<string> lines = select out.split("\n"), $1;
+        foreach string line in (AstLines) {
+            assertTrue(inlist(line, lines), line);
+        }
+        # every case runs three times
+        assertEq(3 * AstLines.size(), lines.size());
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        string exp = ast();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script)), mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin, script)),
+            ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc and checks that the executable gives the output of the AST interpreter
+    /** @param debug runs the executable with a debugger attached, so that its functions run their debug IR in the IR
+        interpreter (the exit releases of the fold iterators are serialized with it)
+    */
+    private aotTest(string opt, bool debug = False) {
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("fold-release-order-aot-");
+        string exe = dir.path + "/fold-release-order";
+        string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
+        assertTrue(is_file(exe), "qcc " + opt + " compiles the script: " + out);
+        string name = "AOT " + opt + (debug ? " debug IR" : "");
+        string exe_out = ExecModeHarness::run_any(sprintf("%s %s%s", env, exe, debug ? " debug" : ""));
+        if (!debug) {
+            assertEq(ast(), exe_out, name);
+            return;
+        }
+        # the debug IR keeps the first element of a fold, its first accumulator, until the next one replaces it, which
+        # gives another order than the AST interpreter's on the normal path: only the cases whose expression raises
+        # for the first element that it gets are compared (see DebugIRCases, qore#7975)
+        list<string> exp = select ast().split("\n"), inlist($1.split(":")[0], DebugIRCases);
+        list<string> got = select exe_out.split("\n"), inlist($1.split(":")[0], DebugIRCases);
+        assertEq(3 * DebugIRCases.size(), exp.size());
+        assertEq(exp, got, name);
+    }
+
+    #! returns the output of the script with the AST interpreter
+    private string ast() {
+        return ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, script));
+    }
+}
