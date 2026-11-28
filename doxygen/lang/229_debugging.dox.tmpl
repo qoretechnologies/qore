@@ -175,6 +175,20 @@
     At the stop at the start of a program, before its first statement, the thread has not entered the code of the
     program: expressions are evaluated with its code and global variables, and there are no local variables.
 
+    @subsection debugging_warnings Warnings
+
+    The runtime gives a debugger the warnings that concern the programs that it debugs with
+    @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()", whose default implementation writes them to
+    standard error.  The only warning so far is \c AOT-CODE-WITHOUT-DEBUGGING: code compiled with \c qcc without
+    \c -g is loaded in the program, so that the debugger can miss the entry and exit of some calls and cannot step
+    some functions (see @ref aot_debugging).  It is given once for the program: when the program is added to a
+    debugger, in the thread that adds it, or, for code that is loaded while the debugger is attached, at the next
+    debugger event of the program, in the thread of that event; a warning that is not given yet when the program is
+    removed from the debugger, or is deleted, is not given then, and the next debugger that it is added to gets it.
+
+    @ref DebugProgramControl::DebugProgramControl "DebugProgramControl" sends it to its clients as a \c warning
+    event; \c qdbg shows it, and \c qdbg-vsc-adapter shows it in the debug console of Visual Studio Code.
+
     @section debugging_vscode Debugging in Visual Studio Code
 
     The Qore extension of Visual Studio Code debugs %Qore programs with \c qdbg-vsc-adapter, which the extension finds

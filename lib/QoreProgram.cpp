@@ -4737,11 +4737,38 @@ QoreHashNode* qore_program_private::getSourceIndicesIntern(name_section_sline_st
     return rv.release();
 }
 
+void qore_program_private::giveAotWarning(ExceptionSink* xsink) {
+    // once for the Program (qore#7676)
+    if (aot_warning_given.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+    AutoQoreCounterDec ad(&debug_program_counter, false);
+    qore_debug_program_private* p = getDebugProgram(ad);
+    if (!p) {
+        // the debugger was detached meanwhile: the next one gets the warning
+        aot_warning_given.store(false, std::memory_order_release);
+        return;
+    }
+    std::string label;
+    {
+        std::lock_guard<std::mutex> l(aot_without_debugging_lock);
+        label = aot_without_debugging_label;
+    }
+    QoreString desc;
+    desc.sprintf("a debugger is attached while code compiled without debugging (qcc -g) is loaded (%s): calls in it "
+        "may give no entry/exit events, and some of its functions cannot be stepped", label.c_str());
+    ReferenceHolder<QoreHashNode> info(new QoreHashNode(autoTypeInfo), nullptr);
+    info->setKeyValue("label", new QoreStringNode(label), nullptr);
+    p->onWarning(pgm, "AOT-CODE-WITHOUT-DEBUGGING", desc.c_str(), *info, xsink);
+}
+
 void qore_program_private::onAttach(DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     printd(5, "qore_program_private::onAttach() this: %p, dp: %p\n", this, p);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onAttach(pgm, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -4762,6 +4789,8 @@ void qore_program_private::onStep(const StatementBlock *blockStatement, const Ab
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onStep(pgm, blockStatement, statement, bkptId, flow, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -4772,6 +4801,8 @@ void qore_program_private::onFunctionEnter(const StatementBlock *statement, Debu
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onFunctionEnter(pgm, statement, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -4782,6 +4813,8 @@ void qore_program_private::onFunctionExit(const StatementBlock *statement, QoreV
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onFunctionExit(pgm, statement, returnValue, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -4792,6 +4825,8 @@ void qore_program_private::onException(const AbstractStatement *statement, Debug
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onException(pgm, statement, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -4802,6 +4837,8 @@ void qore_program_private::onExit(const StatementBlock *statement, QoreValue& re
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onExit(pgm, statement, returnValue, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -6846,6 +6883,12 @@ void QoreDebugProgram::onException(QoreProgram *pgm, const AbstractStatement *st
 }
 
 void QoreDebugProgram::onExit(QoreProgram *pgm, const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) {
+}
+
+void QoreDebugProgram::onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
+        ExceptionSink* xsink) {
+    // the warning as the runtime wrote it before qore#7789
+    fprintf(stderr, "warning: %s\n", desc);
 }
 
 void QoreDebugProgram::addProgram(QoreProgram *pgm, ExceptionSink* xsink) {

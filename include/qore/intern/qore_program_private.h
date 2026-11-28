@@ -7750,27 +7750,37 @@ public:
             // sequentially consistent with the attach (attachDebug()): one of the two sees the other
             aot_without_debugging.store(true, std::memory_order_seq_cst);
         }
-        if (dpgm.load(std::memory_order_seq_cst)) {
-            warnAotCodeWithoutDebugging();
+        // registered while a debugger is attached: the warning is given at the Program's next debugger event, as
+        // the code that registers it can hold the locks of the module manager, under which the debugger's code must
+        // not run (qore#7789)
+        if (dpgm.load(std::memory_order_seq_cst) && !aot_warning_given.load(std::memory_order_acquire)) {
+            aot_warning_pending.store(true, std::memory_order_release);
         }
     }
 
-    //! warns once on stderr that a debugger is attached to the Program while it has AOT code compiled without
-    //! debugging (qore#7676)
-    DLLLOCAL void warnAotCodeWithoutDebugging() {
-        if (!aot_without_debugging.load(std::memory_order_seq_cst)
-                || aot_without_debugging_warned.exchange(true, std::memory_order_acq_rel)) {
-            return;
+    //! gives the debugger that has just been attached to the Program the warning for its AOT code compiled without
+    //! debugging (qore#7676, qore#7789), if it has any; called by the thread that attached it, without locks
+    DLLLOCAL void warnDebuggerOnAttach(ExceptionSink* xsink) {
+        // sequentially consistent with noteAotCodeWithoutDebugging(): one of the two sees the other
+        if (aot_without_debugging.load(std::memory_order_seq_cst)) {
+            giveAotWarning(xsink);
         }
-        std::string label;
-        {
-            std::lock_guard<std::mutex> l(aot_without_debugging_lock);
-            label = aot_without_debugging_label;
-        }
-        fprintf(stderr, "warning: a debugger is attached while code compiled without debugging (qcc -g) is loaded "
-            "(%s): calls in it may give no entry/exit events, and some of its functions cannot be stepped\n",
-            label.c_str());
     }
+
+    //! gives the debugger the warning for AOT code registered while it is attached, at a debugger event of the
+    //! Program (qore#7789); an exception of the debugger's code is discarded, as it would be raised to the debugged
+    //! code
+    DLLLOCAL void deliverPendingDebuggerWarning() {
+        if (aot_warning_pending.load(std::memory_order_relaxed)
+                && aot_warning_pending.exchange(false, std::memory_order_acq_rel)) {
+            ExceptionSink xsink2;
+            giveAotWarning(&xsink2);
+            xsink2.clear();
+        }
+    }
+
+    //! gives the debugger the warning for the Program's AOT code compiled without debugging, once for the Program
+    DLLLOCAL void giveAotWarning(ExceptionSink* xsink);
 
     //! attaches the debug program
     /** @param n_dpgm the debug program
@@ -7798,8 +7808,8 @@ public:
             // sequentially consistent with noteAotCodeWithoutDebugging(): one of the two sees the other
             dpgm.store(const_cast<qore_debug_program_private*>(n_dpgm), std::memory_order_seq_cst);
         }
-        // the warning for AOT code of the Program compiled without debugging (qore#7676)
-        warnAotCodeWithoutDebugging();
+        // the warning for AOT code of the Program compiled without debugging is given by the caller, without the
+        // locks (qore_debug_program_private::addProgram(), qore#7789)
         // the IR interpreter no longer inlines the calls of this Program's methods (issue #6473); after the store, and
         // under tlock, but not under the stripe lock, as it takes the lock of the inline sites
         qore_ir_suspend_inline_states(&dpgm);
@@ -7841,6 +7851,9 @@ public:
             if (dpgm.exchange(nullptr, std::memory_order_release)) {
                 qore_aot_debug_program_change(false);
             }
+            // a warning not given yet is not given to the debugger that is detached; the next one gets it at its attach,
+            // as the warning has not been given (it is given once for the Program, qore#7676)
+            aot_warning_pending.store(false, std::memory_order_release);
         }
         printd(5, "qore_program_private::detachDebug, dpgm: %p, pgm_data_map: size:%d\n",
             dpgm.load(std::memory_order_relaxed), (int)(pgm_data_map.size()));
@@ -8389,8 +8402,12 @@ private:
     std::atomic<qore_debug_program_private*> dpgm{nullptr};
     //! set once AOT code compiled without debugging is registered into the Program (noteAotCodeWithoutDebugging())
     std::atomic<bool> aot_without_debugging{false};
-    //! set once the warning for that code has been given (warnAotCodeWithoutDebugging())
-    std::atomic<bool> aot_without_debugging_warned{false};
+    //! set once the warning for that code has been given to a debugger (giveAotWarning()): it is given once for the
+    //! Program (qore#7676)
+    std::atomic<bool> aot_warning_given{false};
+    //! set when such code is registered while a debugger is attached, for the Program's next debugger event
+    //! (deliverPendingDebuggerWarning()); cleared when the debugger is detached
+    std::atomic<bool> aot_warning_pending{false};
     //! the label of the first binary compiled without debugging registered into the Program
     std::string aot_without_debugging_label;
     //! protects aot_without_debugging_label
@@ -8626,23 +8643,28 @@ public:
     DLLLOCAL void addProgram(QoreProgram* pgm, ExceptionSink *xsink) {
         if (!pgm->priv->checkAllowDebugging(xsink))
             return;
-        QoreAutoRWWriteLocker al(&tlock);
-        qore_program_map_t::iterator i = qore_program_map.find(pgm);
-        printd(5, "qore_debug_program_private::addProgram(), this: %p, pgm: %p, found: %d\n", this, pgm,
-            (int)(i != qore_program_map.end()));
-        if (i != qore_program_map.end())
-            return;  // already exists
-        pgm->ref();
-        try {
-            // fork() waits for the change (see qore_program_private_base::recordLock())
-            pgm->priv->attachDebug(this, [this, pgm] () {
-                QORE_DBG_RECORD_CHANGE(QPRS_DEBUG_PROGRAMS, pgm->priv);
-                qore_program_map.insert(qore_program_map_t::value_type(pgm, pgm->priv));
-            });
-        } catch (...) {
-            pgm->deref();
-            throw;
+        {
+            QoreAutoRWWriteLocker al(&tlock);
+            qore_program_map_t::iterator i = qore_program_map.find(pgm);
+            printd(5, "qore_debug_program_private::addProgram(), this: %p, pgm: %p, found: %d\n", this, pgm,
+                (int)(i != qore_program_map.end()));
+            if (i != qore_program_map.end())
+                return;  // already exists
+            pgm->ref();
+            try {
+                // fork() waits for the change (see qore_program_private_base::recordLock())
+                pgm->priv->attachDebug(this, [this, pgm] () {
+                    QORE_DBG_RECORD_CHANGE(QPRS_DEBUG_PROGRAMS, pgm->priv);
+                    qore_program_map.insert(qore_program_map_t::value_type(pgm, pgm->priv));
+                });
+            } catch (...) {
+                pgm->deref();
+                throw;
+            }
         }
+        // the warning for the Program's AOT code compiled without debugging, in the thread that adds the Program,
+        // without the locks, as it calls the debugger (qore#7789); the reference of the map keeps the Program
+        pgm->priv->warnDebuggerOnAttach(xsink);
     }
 
     DLLLOCAL void removeProgram(QoreProgram* pgm) {
@@ -8791,6 +8813,14 @@ public:
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
         dpgm->onExit(pgm, statement, returnValue, rs, rts, xsink);
+    }
+
+    //! gives the debugger a warning about the Program (qore#7789)
+    DLLLOCAL void onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
+            ExceptionSink* xsink) {
+        CallbackRef cr(dpgm, xsink);
+        AutoQoreCounterDec ad(&debug_program_counter);
+        dpgm->onWarning(pgm, err, desc, info, xsink);
     }
 
     DLLLOCAL bool attachThread(QoreProgram* pgm, int tid) {
