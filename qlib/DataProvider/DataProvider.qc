@@ -2838,7 +2838,13 @@ class DataProviderEnvironmentProgramLoader {
             throw "DATA-PROVIDER-ERROR", sprintf("%y is not a data provider registration module that the process "
                 "configured", mod);
         }
-        return DataProviderEnvironmentProgramLoader::loadIntern(mod);
+        # a module that is not library code is never loaded here (the trusted build refuses to load one), nor
+        # used if it is loaded already
+        Program p = DataProviderEnvironmentProgramLoader::loadIntern(mod);
+        if (!(get_module_hash(){mod}.library ?? False)) {
+            throw "DATA-PROVIDER-ERROR", sprintf("%y is not library code", mod);
+        }
+        return p;
     }
 
     private:internal static Program loadIntern(string mod) {
