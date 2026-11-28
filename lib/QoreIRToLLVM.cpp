@@ -23697,6 +23697,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             bool exact_fresh_container =
                 exact_fresh_container_values.count(
                     inst->operands[0].id);
+            // the value of a member of self of the identical declared type, which the local's type leaves unchanged
+            // (QoreIRValueFacts::exact_lvalue_type, qore#7856): a plain store, which neither converts the value nor
+            // makes a weak or opaque reference, and not the store of the variable of a foreach loop
+            bool exact_lvalue_value = false;
+            if (linst->local && local_ti && linst->mode == AssignmentMode::Normal && !linst->foreach_assignment
+                    && current_ir_func) {
+                const QoreIRValueFacts* store_facts = current_ir_func->getValueFacts(inst->operands[0]);
+                exact_lvalue_value = store_facts && store_facts->exact_lvalue_type == local_ti
+                    && specializeType(local_ti) == local_ti;
+            }
 
             // Case 1: Complex hash/list and hashdecl types need type coercion
             // via acceptAssignment() to set complexTypeInfo for runtime variant
@@ -23706,7 +23716,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             bool is_complex_typed = linst->local
                 && QoreTypeInfo::isComplex(local_ti)
                 && !QoreTypeInfo::isReference(local_ti)
-                && !exact_fresh_container;
+                && !exact_fresh_container
+                && !exact_lvalue_value;
 
             // Case 2: Plain hash/list types need type STRIPPING.
             // When a hash literal like (key: 1) is created by qore_rt_make_hash,
@@ -23737,6 +23748,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && QoreTypeInfo::hasType(local_ti)
                 && !QoreTypeInfo::isReference(local_ti)
                 && !exact_fresh_container
+                && !exact_lvalue_value
                 && !is_complex_typed
                 && !needs_type_strip
                 && !QoreTypeInfo::getTypedHash(local_ti)
@@ -24254,7 +24266,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // Type-stripped: qore_rt_coerce_value already produced the
                 // plain hash/list value.
                 bool use_no_coerce = needs_value_coerce || needs_type_strip
-                    || exact_fresh_container || linst->mode != AssignmentMode::Normal;
+                    || exact_fresh_container || exact_lvalue_value || linst->mode != AssignmentMode::Normal;
                 const char* aot_helper_name = element_store ? "qore_rt_assign_local_aot"
                     : (linst->mode != AssignmentMode::Normal ? "qore_rt_assign_local_no_coerce_aot"
                         : (use_no_coerce ? "qore_rt_assign_local_no_coerce_eval_weak_aot"

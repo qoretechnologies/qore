@@ -1414,6 +1414,13 @@ enum class QoreIRValueOwnership : uint8_t {
 //! Parse- and IR-derived facts attached to an SSA value.
 struct QoreIRValueFacts {
     const QoreTypeInfo* type_info = nullptr;
+    //! a type that the value is known to have exactly, as the value of an lvalue of this declared type (qore#7856)
+    /** Set for the value of a member of self whose declared type is one that an assignment leaves such a value
+        unchanged with (see qore_ir_store_type_is_exact()): a store to a local of the identical type needs no
+        conversion.  Unlike \c type_info, which the other optimizations read, it is read only by that store; it is not
+        propagated through a phi.
+    */
+    const QoreTypeInfo* exact_lvalue_type = nullptr;
     QoreIRAssignedState assigned_state = QoreIRAssignedState::Unknown;
     QoreIRValueRepresentation representation = QoreIRValueRepresentation::Unknown;
     QoreIRListDensity list_density = QoreIRListDensity::Unknown;
