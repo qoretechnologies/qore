@@ -1050,7 +1050,10 @@ authenticate();
     \c SERIALIZATION-ERROR if a non-public member has a value, as for the non-public state of the classes that trusted
     code declared (see @ref sandbox_serialization); the \c serializeMembers() method of a class is not called for such
     code, whose serialization has the automatic members only (a transient member is not serialized), and the
-    serializers of builtin classes, whose state is their own, are not affected.  The trusted serialization APIs
+    serializers of builtin classes, whose state is their own, are not affected.  For these reads of the whole object,
+    the owner decides: trusted code reads an object that a sandbox owns only for that sandbox, and an object that no
+    sandbox owns, also one that it created while it served sandboxed code, as before (the code of the object's class
+    serializes it, for example).  The trusted serialization APIs
     (@ref Qore::Program::serialize() "Program::serialize()", @ref Qore::Program::serializeToData()
     "Program::serializeToData()" and the trusted forms of @ref Qore::Serializable "Serializable", see
     @ref sandbox_trusted_serialization) are exempt: they give the non-public members of any object, as only trusted
@@ -1713,7 +1716,9 @@ authenticate();
     - the proxy of the environment is not used at all, and neither are the AWS region and the GCP quota project of the
       environment; such code gives them explicitly
     - @ref Util::tmp_location() "tmp_location()" takes no directory from the environment (\c TMPDIR and the others):
-      it is the platform's default (\c /tmp), or the directory that the host set for the code's %Program (see
+      it is the platform's default (\c /tmp), returned unresolved (its symbolic links are not resolved, ex: \c /tmp
+      on macOS, a link to \c /private/tmp, so that it is the same absolute path whatever the current directory is;
+      see @ref sandbox_fs_dir_cwd), or the directory that the host set for the code's %Program (see
       @ref sandbox_temp_dir), also for the temporary files and directories that library code creates without a
       directory (ex: @ref FsUtil::TmpDir "TmpDir"), which such code places elsewhere by giving their directory; @ref Util::TerminalColor::isColorDisabled() "TerminalColor::isColorDisabled()" does not read
       \c NO_COLOR, @ref QUnit::Test::getEnv() "QUnit::Test::getEnv()" gives no values,
