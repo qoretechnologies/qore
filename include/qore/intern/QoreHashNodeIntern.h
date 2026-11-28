@@ -1416,7 +1416,8 @@ public:
     DLLLOCAL __attribute__((noinline)) HashMember* createMemberKnownAbsentFor(const char* key, QoreValue value,
         ExceptionSink* xsink);
 
-    //! assigns \a value to the member \a key of a new hash \a hash as it is stored where a runtime API took it from:
+    //! assigns \a value to the member \a key of a hash \a hash that no other code can see (a new one, or one that the
+    //! caller holds the only reference to) as it is stored where a runtime API took it from:
     //! an object is stored as it is, without the member's type check, deleted or not (a deleted object is no value
     //! for a class type: see QoreTypeInfo::isDeadValue()), any other value is assigned as QoreHashNode::setKeyValue()
     //! assigns it

@@ -115,7 +115,8 @@
     state events of an @ref Qore::AsyncIoController "AsyncIoController" operation keep the operation and the socket
     that it was submitted with (ex: an operation canceled by its deletion); a poll operation and
     @ref Qore::Socket::poll() "Socket::poll()" take a deleted socket as a closed one, and a socket deleted while it is
-    polled has no element in the result of @ref Qore::Socket::poll() "Socket::poll()".
+    polled has no element in the result of @ref Qore::Socket::poll() "Socket::poll()" and of
+    @ref Qore::EventLoop::poll() "EventLoop::poll()".
 
     <hr>
     @section int_type int
