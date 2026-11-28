@@ -239,7 +239,7 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL void installFrameState(int32_t stream_id, Queue* msg_queue,
-        QoreValue initial, ExceptionSink* xsink);
+        QoreValue initial, int64_t max_message_size, ExceptionSink* xsink);
 
     //! Installs an SSE parser on an active ChannelAction stream
     DLLLOCAL void installSseState(int32_t stream_id, Queue* queue,

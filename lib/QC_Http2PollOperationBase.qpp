@@ -691,6 +691,22 @@ void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* 
     wakeIoThread(&wake_xsink);
 }
 
+void Http2PollOperationPriv::setStreamWebSocketMessageLimit(int32_t stream_id, size_t size) {
+    // Registrations move from the pending queue to the active map in continuePoll(), under these locks in order.
+    AutoLocker op(op_lock);
+    AutoLocker pending(sq_lock);
+    for (auto it = pending_stream_registrations.rbegin(); it != pending_stream_registrations.rend(); ++it) {
+        if (it->first == stream_id && it->second.frame_state) {
+            it->second.frame_state->setMaxMessageSize(size);
+            return;
+        }
+    }
+    auto it = stream_queues.find(stream_id);
+    if (it != stream_queues.end() && it->second.frame_state) {
+        it->second.frame_state->setMaxMessageSize(size);
+    }
+}
+
 void Http2PollOperationPriv::registerPersistentSessionQueue(Queue* queue, QoreObject* queue_obj,
         ExceptionSink* xsink) {
     Queue* old_q = nullptr;
@@ -1614,6 +1630,14 @@ nothing Http2PollOperationBase::registerStreamFrameState(int stream_id,
 
     priv->registerStreamFrameState(static_cast<int32_t>(stream_id), queue_ptr,
         const_cast<QoreObject*>(obj_queue));
+}
+
+//! Sets the incoming WebSocket message size limit for one registered CONNECT stream before accepting it
+/** @param stream_id the HTTP/2 stream ID
+    @param size the limit in bytes (0 uses the 16 MiB default)
+*/
+nothing Http2PollOperationBase::setStreamWebSocketMessageLimit(int stream_id, int size) [flags=NAMED_ARGS] {
+    priv->setStreamWebSocketMessageLimit(static_cast<int32_t>(stream_id), size > 0 ? size : 0);
 }
 
 //! Clears all stream queue registrations

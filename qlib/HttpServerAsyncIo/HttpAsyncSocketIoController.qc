@@ -3856,6 +3856,11 @@ public class HttpAsyncSocketIoController {
             "keep_alive": True,
             "ssl": True,  # QUIC always uses TLS
         };
+        if (is_websocket_connect) {
+            conn_info.header_info.set_websocket_message_limit = sub (int size) {
+                h3op.setStreamWebSocketMessageLimit(session_id, stream_id, size);
+            };
+        }
         # the character sets and the media type of the request, as for HTTP/1.x (qore#6318, qore#6333)
         conn_info.header_info += Priv::http_request_header_info(hdr);
 
@@ -7269,6 +7274,11 @@ public class HttpAsyncSocketIoController {
             "keep_alive": True,
             "ssl": dispatch_ssl,
         };
+        if (is_websocket_connect) {
+            conn_info.header_info.set_websocket_message_limit = sub (int size) {
+                dispatch_h2op.setStreamWebSocketMessageLimit(dispatch_stream_id, size);
+            };
+        }
         # the character sets and the media type of the request, as for HTTP/1.x (qore#6318, qore#6333)
         conn_info.header_info += Priv::http_request_header_info(hdr);
 

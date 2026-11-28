@@ -1436,7 +1436,7 @@ int Http3ClientPollOperationPriv::markFrameStateCloseSent(int64_t stream_id, Exc
 }
 
 void Http3ClientPollOperationPriv::installFrameState(int64_t stream_id, Queue* msg_queue,
-        QoreValue initial, ExceptionSink* xsink) {
+        QoreValue initial, int64_t max_message_size, ExceptionSink* xsink) {
     ValueHolder initial_holder(initial, xsink);
     // Send callback runs on the I/O thread from within execute() -> feedData.
     // sendQuicClientStreamData enqueues the DATA frame; ngtcp2 flushes it in
@@ -1459,6 +1459,9 @@ void Http3ClientPollOperationPriv::installFrameState(int64_t stream_id, Queue* m
 
     auto frame_state = std::make_unique<WebSocketStreamFrameState>(
         msg_queue, std::move(send_cb), /* is_server */ false);
+    if (max_message_size > 0) {
+        frame_state->setMaxMessageSize(static_cast<size_t>(max_message_size));
+    }
 
     // Install the frame state on the existing ChannelAction under its
     // per-action mutex — see Http2 counterpart for the race-free semantics.
@@ -2592,6 +2595,7 @@ int Http3ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     @param initial_body optional body bytes already consumed by the caller
            (the stream handle defers the body of a coalesced headers+body
            event to the next read); fed to the decoder before the drain
+    @param max_message_size maximum incoming message size in bytes (0 uses the 16 MiB default)
 
     @throw HTTPCLIENT-STREAM-CLOSED if the stream is not found or already
            complete
@@ -2600,7 +2604,7 @@ int Http3ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     @since %Qore 3.0
 */
 nothing Http3ClientPollOperationBase::installFrameState(int stream_id,
-        Queue[Queue] message_queue, *data initial_body) [flags=NAMED_ARGS] {
+        Queue[Queue] message_queue, *data initial_body, int max_message_size = 0) [flags=NAMED_ARGS] {
     QoreValue initial;
     if (initial_body) {
         ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
@@ -2611,7 +2615,7 @@ nothing Http3ClientPollOperationBase::installFrameState(int stream_id,
         initial = h.release();
     }
     Queue* queue_ptr = message_queue.release();
-    priv->installFrameState(static_cast<int64_t>(stream_id), queue_ptr, initial, xsink);
+    priv->installFrameState(static_cast<int64_t>(stream_id), queue_ptr, initial, max_message_size, xsink);
 }
 
 //! Installs an SSE parser on an active ChannelAction stream
