@@ -952,6 +952,40 @@ std::vector<uint8_t> qore_ir_get_fast_entry_param_rejects_nothing(
     return rejects;
 }
 
+std::vector<uint8_t> qore_ir_get_fast_entry_param_dead_value_checks(
+        const UserSignature* sig, const QoreIRFunction* ir_func) {
+    unsigned num_params = sig ? sig->numParams() : 0;
+    std::vector<uint8_t> checks(num_params, 0);
+    for (unsigned i = 0; i < num_params; ++i) {
+        if (i && !(i % 100)
+                && qore_check_cancel(nullptr, "IR fast-entry parameter dead-value metadata analysis")) {
+            // unknown: every argument that can be such a value is checked
+            return {};
+        }
+        const LocalVar* lv = sig->lv[i];
+        if (!lv) {
+            continue;
+        }
+        const QoreTypeInfo* ti = ir_func
+            ? ir_func->specializeType(lv->getTypeInfo()) : lv->getTypeInfo();
+        if (!QoreTypeInfo::hasType(ti)) {
+            // auto keeps the value
+            continue;
+        }
+        // a type that can take an object, other than a class type, which takes a deleted object of its class as an
+        // object of its class (issue #6159; qore#7760)
+        if (QoreTypeInfo::parseReturns(ti, NT_OBJECT) != QTI_NOT_EQUAL
+                && !QoreTypeInfo::getUniqueReturnClass(ti) && !QoreTypeInfo::getUniqueReturnClassOrNothing(ti)) {
+            checks[i] |= QFE_DEAD_OBJECT;
+        }
+        if (QoreTypeInfo::parseReturns(ti, NT_LIST) != QTI_NOT_EQUAL
+                || QoreTypeInfo::parseReturns(ti, NT_HASH) != QTI_NOT_EQUAL) {
+            checks[i] |= QFE_FREED_CONTAINER;
+        }
+    }
+    return checks;
+}
+
 BatchCalleeReturnKind qore_ir_get_fast_entry_return_kind(
         const AbstractQoreFunctionVariant* variant, bool never_returns_nothing,
         const QoreIRFunction* ir_func) {
@@ -2370,6 +2404,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
             const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
             info.param_kinds = qore_ir_get_fast_entry_param_kinds(*callee.ir_func, sig);
             info.param_rejects_nothing = qore_ir_get_fast_entry_param_rejects_nothing(sig);
+            info.param_dead_value_checks = qore_ir_get_fast_entry_param_dead_value_checks(sig);
         }
         // a callee eligible for neither has no fast entry
         info.ref_fast_entry = !info.approach_b_eligible && callee.ref_fast_entry;

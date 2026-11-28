@@ -791,6 +791,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_leave_cross_module_call", reinterpret_cast<void*>(&qore_rt_leave_cross_module_call) },
     { "qore_rt_object_is_valid", reinterpret_cast<void*>(&qore_rt_object_is_valid) },
     { "qore_rt_date_kind_matches", reinterpret_cast<void*>(&qore_rt_date_kind_matches) },
+    { "qore_rt_value_is_live", reinterpret_cast<void*>(&qore_rt_value_is_live) },
     { "qore_rt_check_valid_object_call_receiver",
         reinterpret_cast<void*>(&qore_rt_check_valid_object_call_receiver) },
     { "qore_rt_object_has_exact_aot_target_class",
@@ -9292,7 +9293,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_fixed_hash_remap2_aot(QoreAOTContext* ctx,
         const char* input_key2, uint64_t input_hash2_64, uint32_t input_hash2_32,
         const char* output_key2, const char* type_path, ExceptionSink* xsink) {
     QoreValue value = fromBits(value_bits);
-    if (value.getType() != NT_HASH) {
+    // a hash freed under a weak reference is no value for the parameter (qore#7760): the call checks it
+    if (value.getType() != NT_HASH || QoreTypeInfo::isDeadValue(value, NT_HASH)) {
         uint64_t args[1] = {value_bits};
         return qore_rt_call_direct_aot(ctx, slot, args, 1, xsink);
     }
@@ -9851,7 +9853,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_impl(
         // an untyped element (list, softlist, list<any>) strips the complex type of a container,
         // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
         if (QoreTypeInfo::hasType(vti)) {
-            if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+            if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
                 QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
             }
         } else if (entry.isPointer()) {
@@ -9894,7 +9896,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_impl(
         // an untyped element (list, softlist, list<any>) strips the complex type of a container,
         // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
         if (QoreTypeInfo::hasType(vti)) {
-            if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+            if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
                 QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
             }
         } else if (entry.isPointer()) {
@@ -9980,7 +9982,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_aot_impl(
         // an untyped element (list, softlist, list<any>) strips the complex type of a container,
         // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
         if (QoreTypeInfo::hasType(vti)) {
-            if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+            if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
                 QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
             }
         } else if (entry.isPointer()) {
@@ -10024,7 +10026,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_aot_impl(
         // an untyped element (list, softlist, list<any>) strips the complex type of a container,
         // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
         if (QoreTypeInfo::hasType(vti)) {
-            if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+            if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
                 QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
             }
         } else if (entry.isPointer()) {
@@ -11046,6 +11048,9 @@ static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
         if (value.isNothing() || value.needsEval()
                 || !QoreTypeInfo::acceptsInputUnchecked(sig->getParamTypeInfo(i),
                     value.getTypeInfo())
+                // a deleted object, or a list or hash freed under a weak reference, has the type of its class or
+                // container, but is no value for the parameter's type (qore#7760)
+                || (value.isPointer() && QoreTypeInfo::isDeadValue(value))
                 // no-narrow container params must bind through the TLS paths so
                 // applyNoNarrowContainerType() gives them assignment semantics; the parameter's type tells it, as
                 // for isStaticallyFastCallEligible(): the local variables of the signature are freed with the code of
@@ -15668,8 +15673,9 @@ static bool takeExactMethodParam(const UserSignature* sig, unsigned num_params, 
         type = qore_substitute_type_params_if_needed(type, receiver_type_info);
     }
     if (QoreTypeInfo::hasType(type)) {
-        // A list<auto> parameter accepts every concrete list unchanged (QTS_COMPLEXLIST).
-        if (!(type == autoListTypeInfo && val.getType() == NT_LIST)
+        // A list<auto> parameter accepts every concrete list unchanged (QTS_COMPLEXLIST), except a list freed under
+        // a weak reference, which it takes as no value (qore#7760)
+        if (!(type == autoListTypeInfo && val.getType() == NT_LIST && !QoreTypeInfo::isDeadValue(val))
                 && !type->acceptsRuntimeValueWithoutFilter(val)) {
             return false;
         }
@@ -24182,6 +24188,25 @@ extern "C" DLLEXPORT int qore_rt_date_kind_matches(uint64_t value, int32_t flags
     }
     return static_cast<const DateTimeNode*>(node)->isRelative()
         == static_cast<bool>(flags & QORE_DATE_KIND_GUARD_RELATIVE);
+}
+
+extern "C" DLLEXPORT int qore_rt_value_is_live(uint64_t value) {
+    // decoded inline, as in qore_rt_date_kind_matches(): a deleted object, or a list or hash freed under a weak
+    // reference, is no value for a type (qore#7760)
+    QoreValue v = fromBits(value);
+    if (!v.isPointer()) {
+        return 1;
+    }
+    const AbstractQoreNode* node = v.getPtr();
+    if (!node) {
+        return 1;
+    }
+    qore_type_t t = node->getType();
+    // the state is read inline: one load for a list or a hash, the object's status for an object
+    if (t == NT_LIST || t == NT_HASH) {
+        return !qore_container_is_freed(node, t);
+    }
+    return t != NT_OBJECT || qore_object_private::isValidInline(static_cast<const QoreObject*>(node));
 }
 
 extern "C" DLLEXPORT void qore_rt_check_valid_object_call_receiver(

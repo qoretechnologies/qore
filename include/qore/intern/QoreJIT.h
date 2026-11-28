@@ -664,6 +664,12 @@ struct BatchCalleeInfo {
     unsigned num_params = 0;             //!< Number of parameters
     std::vector<BatchCalleeParamKind> param_kinds; //!< Fast-entry parameter ABI kinds
     std::vector<uint8_t> param_rejects_nothing; //!< True for params that cannot accept NOTHING
+    //! The values that each param's type takes as no value and that its argument is checked for before the fast
+    //! entry is called (QoreFastEntryDeadValueCheck flags, qore#7760): a deleted object for a type that is not a class
+    //! type and that can take an object, a list or hash freed under a weak reference for a type that can take one
+    //! (@ref auto and an untyped param keep both); computed from the signature, not stored in an AOT binary: empty if
+    //! not known, when every argument that can be such a value is checked
+    std::vector<uint8_t> param_dead_value_checks;
     std::vector<uint8_t> param_noescape; //!< Boxed params that can remain borrowed for the call
     std::vector<uint8_t> param_may_modify; //!< Params rebound or mutated inside the callee
     std::vector<const LocalVar*> capture_locals; //!< Read-only scalar captures passed to fast entries
@@ -810,6 +816,16 @@ DLLLOCAL BatchCalleeParamKind qore_ir_get_scalar_local_kind(const LocalVar* loca
 
 //! Derive fast-entry parameter NOTHING rejection metadata from the signature.
 DLLLOCAL std::vector<uint8_t> qore_ir_get_fast_entry_param_rejects_nothing(
+        const UserSignature* sig, const QoreIRFunction* ir_func = nullptr);
+
+//! The values that a fast-entry param's type takes as no value (BatchCalleeInfo::param_dead_value_checks)
+enum QoreFastEntryDeadValueCheck : uint8_t {
+    QFE_DEAD_OBJECT = 1 << 0,     //!< a deleted object
+    QFE_FREED_CONTAINER = 1 << 1, //!< a list or hash freed under a weak reference
+};
+
+//! Derive the values that the params of a fast entry take as no value (BatchCalleeInfo::param_dead_value_checks)
+DLLLOCAL std::vector<uint8_t> qore_ir_get_fast_entry_param_dead_value_checks(
         const UserSignature* sig, const QoreIRFunction* ir_func = nullptr);
 
 //! Derive the fast-entry return ABI from the exact declared return type and
