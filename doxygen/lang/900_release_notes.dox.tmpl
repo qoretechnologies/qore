@@ -3104,6 +3104,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - code that reports parse errors to a Program after its parse has ended, such as the initialization of a binary
+      module that code loads at run time, no longer writes into the memory of the parse's caller in release builds,
+      which could crash the process (<a href="https://github.com/qoretechnologies/qore/issues/7928">issue 7928</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)

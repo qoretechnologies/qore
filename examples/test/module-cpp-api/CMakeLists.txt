@@ -145,6 +145,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(tlpdprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module whose initialization creates an object construction expression (issue #7928) -------------------------
+# (module-init-parse-sink/parsesinkprobe-module.cpp)
+
+add_library(parsesinkprobe MODULE module-init-parse-sink/parsesinkprobe-module.cpp)
+add_dependencies(parsesinkprobe libqore)
+target_include_directories(parsesinkprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(parsesinkprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(parsesinkprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/parsesinkprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(parsesinkprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the module with a DBI driver that reports the setters of its options (qore#5741) --------------------------------
 # (datasource-option-setter/dsoptprobe-module.cpp)
 

@@ -6422,7 +6422,10 @@ void QoreProgram::parseCmdLineDefines(ExceptionSink& xs, ExceptionSink& ws, int 
         return;
     }
 
+    // the sinks are local to this function: they are cleared on every way out (issue #7928)
+    qore_program_private::ParseSinkScope sink_scope(*priv);
     priv->startParsing(&xs, &ws, wm);
+    sink_scope.arm();
 
     for (std::map<std::string, std::string>::const_iterator it = defmap.begin(); it != defmap.end(); ++it) {
         const char *str = it->first.c_str();

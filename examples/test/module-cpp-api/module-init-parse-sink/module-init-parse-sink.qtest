@@ -1,0 +1,70 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs in a child process that sets its own execution mode
+# test-platform: macos - binary module loading at run time and the module's initialization in the loader's Program
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The parsesinkprobe test module (examples/test/module-cpp-api/module-init-parse-sink) is built into the build tree
+# and never installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+
+# The parse exception sink of a Program is cleared when a parse of it ends (issue #7928): a library module's Program,
+# parsed when the module was loaded, kept the sink of that parse, a variable on the stack of its loader, in release
+# builds, and a binary module that the library's code loaded at run time for a Program created then, whose
+# initialization created an object construction expression in the library's Program, wrote into the memory of a frame
+# that had ended, and the process crashed.  Each run is a qore subprocess, so that a crash is a failure of the test.
+# This is a regression test of release builds: debug builds cleared the sink, and whether the write into the memory
+# of the ended frame crashes depends on how that memory is used then (it crashed in every run of a release build
+# without the fix).
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ModuleInitParseSinkTest
+
+class ModuleInitParseSinkTest inherits QUnit::Test {
+    private {
+        #! the qore interpreter of the test
+        string qore_bin;
+        #! the interpreter options of the test, given to its children
+        list<string> interpreter_opts;
+    }
+
+    constructor() : QUnit::Test("module-init-parse-sink", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        interpreter_opts = TestInterpreter::interpreter_options(get_script_path());
+        addTestCase("a binary module loaded at run time by library code for a new Program", \loadTest());
+        set_return_value(main());
+    }
+
+    loadTest() {
+        string module_path = get_script_dir() + ":" + (ENV.QORE_MODULE_DIR ?? "");
+        string opts;
+        foreach string opt in (interpreter_opts) {
+            opts += ModuleInitParseSinkTest::shellQuote(opt) + " ";
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # no core file for a crash
+            string cmd = sprintf("ulimit -c 0; QORE_MODULE_DIR=%s %s %s--exec-mode=%s %s %s 2>&1; echo \"rc=$?\"",
+                ModuleInitParseSinkTest::shellQuote(module_path), ModuleInitParseSinkTest::shellQuote(qore_bin), opts,
+                mode, ModuleInitParseSinkTest::shellQuote(get_script_dir() + "module-init-parse-sink-child.q"), mode);
+            string out = backquote(cmd);
+            *list<*string> m = (out =~ x/^(.*)rc=([0-9]+)\n$/s);
+            assertTrue(exists m, mode + ": exit status: " + out);
+            if (!exists m) {
+                continue;
+            }
+            assertEq(0, int(m[1]), sprintf("%s: exit status: %s", mode, m[0]));
+            assertEq("loaded: 1\n", m[0], mode + ": the module is loaded and its default argument constructs");
+        }
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}
