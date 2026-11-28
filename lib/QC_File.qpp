@@ -1199,6 +1199,11 @@ nothing File::redirect(Qore::File[File] target_file) [flags=NAMED_ARGS] {
     if (check_system_object_change(self, "File::redirect", xsink))
         return QoreValue();
 
+    // the target of a file that a process-wide registration accepted (qore#7882)
+    if (check_registered_file_attach(self, obj_target_file, "redirect", xsink)) {
+        return QoreValue();
+    }
+
     f->redirect(**target_file, xsink);
 }
 

@@ -435,9 +435,8 @@ the objects and callbacks of library code that it registers in `SandboxManager::
 call references created while it runs do not record the managers that governed the caller when it was entered
 (`QoreSandboxDetachHelper`, applied in `qore_capture_sandbox_provenance()` only for a creation that found a manager);
 restricted provenance is never left out, and `callDetached()` is refused under a manager with an isolation domain.
-The check runs when the value is registered: a later change through a reference that the caller kept (adding a filter
-of its own to the appender of a registered logger, for example) is not checked, so a registry copies, freezes or owns
-what it registers (qore#7882).  The owner of an object created there at tenant isolation (qore#6842) is the context
+The check runs when the value is registered; a later change through a reference that the caller kept is checked by
+the registered-object rule below (qore#7882).  The owner of an object created there at tenant isolation (qore#6842) is the context
 that the creation would have recorded without the call: `qore_object_private::setCreatorOwnership()` is the one place where the owner and the
 provenance differ, also for an object that takes the owner of the object in whose method it is created.
 
@@ -495,6 +494,84 @@ The caches that a module fills on the caller's thread keep `checkSharedRegistrat
 manager), with a comment at each, and so cache nothing for code that any sandbox governs (its value is returned to it
 uncached): the `SqlUtil` table cache, the schema files that `Hl7v2SchemaRegistry::loadFile()` caches and the schemes
 that a caller's loader gives `ConnectionSchemeCache::getSchemeImpl()`.
+
+#### Objects that a registration accepted
+
+A value-aware registration check (`qore_check_process_wide_registration_of()`, and so
+`SandboxManager::checkProcessWideRegistrationOf()` and the `DataProvider` catalog's `checkRegistrationOf()`) that passes
+for code that a trusted (governed) sandbox governs marks every object that its walk visited as **registered**
+(`qore_object_private::registered_object`, next to `shared_object`; set with release ordering before the registry
+publishes the value, never cleared, and it sets the shared mark too, so the fast paths that test `isShared()`, such
+as the scalar member store of compiled code, leave such an object to the checked paths).  The mark is collected by the
+same walker as the check (`QoreDetachedValueCheck` in its collecting mode), so the check and the mark cannot diverge;
+the contents of a `Queue` are channel data, not part of the graph: they are checked, never marked.  A mark set by a
+check whose registration then fails for another reason stays set (fails closed).
+
+The rule (qore#7882), decided with the registration classification (`qore_registered_caller_decision()`), not the
+restricted one of shared objects (qore#7879):
+
+- code that no sandbox governs: unchanged; what it adds to a registered object (a member value, an appender, filter,
+  layout, parent or queue) is marked, with the graph that the walk reaches from it
+  (`qore_sandbox_mark_registered_objects()`)
+- code that a trusted (governed) sandbox without an isolation domain governs: a **data** change passes only plain data
+  (scalars, lists and hashes of them) and objects that are registered too, or constants of the whole process; an
+  **attach** change (adding or replacing an object, code or a callback that the object uses) passes only an object
+  that is registered too; a **removal** of what the object uses, and its deletion, are refused.  Such code registers a
+  new value instead, which the registration checks in full
+- restricted code, code that acts for it and code under an isolation domain: every change is refused; consuming the
+  values of a registered queue (`get()`, `pop()`) is its use and stays allowed
+- a refusal raises `SANDBOX-REGISTRATION-ERROR` and changes nothing (fails closed); a change that the object's own
+  class code makes in an update scope for it (`SandboxManager::updateSharedObject()`) is allowed, as for a shared
+  object
+
+Where it is enforced:
+
+- **Qore classes** (qlib registry entries, `DataProvider` types and fields, the objects of an `AbstractTable` or a
+  REST client once they are marked): the generic member-write paths of `qore_object_private`.  An lvalue that writes a
+  member of a registered object for trusted (governed) code works on a copy of the member value
+  (`LValueHelper::RegisteredMemberWrite`), which `~LValueHelper()` commits with the object's lock still held only if
+  the new value passes; merges are checked with the merged hash; member removal, deletion (also with
+  Reflection's `DestructorMethod::call()`) are refused; the C++ member-write API (`QoreObject::setValue()`,
+  `setInternalMemberValue()`, `setMemberValue()`) applies the same rule.  A `checkChange()` of a class
+  (`AbstractDataProviderType`, `AbstractDataField`) stays for clarity, but the core rule is the enforcement: a
+  subclass cannot bypass it
+- **builtin classes**: each mutator calls `qore_check_registered_object_change(self, QRCK_DATA | QRCK_ATTACH, values,
+  count, what, xsink)` (`QORE_HAVE_REGISTERED_OBJECT_CHECK`) first, before it changes any C++ state; a mutator that
+  also writes a member writes it before it changes its C++ state, so that a refused write leaves nothing behind (no
+  C++ pointer to an object that no member keeps).  A getter of a registered object that hands out a child that the
+  walk did not reach marks it (`qore_registered_object_hand_out()`); prefer extending the class's private-data
+  visitor so that the walk reaches it.  A module-lifetime singleton object that code uses as data (the predefined
+  logger levels) is marked with `qore_mark_process_constant_object()`
+
+The builtin classes whose objects can be registered and their mutators:
+
+| Class | Data changes | Attach changes and removals |
+|---|---|---|
+| `Logger` | `setLevel()`, `incLevel()`, `decLevel()`, `setAdditivity()` | `setParent()`, `addAppender()`, `removeAppender()`, `removeAllAppenders()` |
+| `LoggerAppender` | `open()`, `close()` | `setQueue()`, `addFilter()`, `removeFilter()`, `removeAllFilters()` |
+| `LoggerAppenderWithLayout` | - | `setLayout()` |
+| `LoggerAppenderFile` | `setFileName()`, `openFile()`, `closeFile()`, `closeFileStatic()`, `reopen()`, `setLifecycleMarkers()`, `writeLifecycleMarker()` | - |
+| `LoggerAppenderQueue` | the event data of `push()` | the appender of `push()` |
+| `LoggerPattern`, `LoggerLayoutPattern` | `setPattern()` | - |
+| `Queue` | `push()`, `insert()`, `clear()`, `setError()`, `clearError()` | - |
+| `File`, `ReadOnlyFile` | the methods that call `check_system_object_change()` (`open()`, `close()`, `setEncoding()`, `setPos()`, `lock()`, `chown()`, ...), the argument of `setEventQueue()` | `setEventQueue()`, `redirect()` |
+| `LazySharedValue`, `LazySharedMap` | - | - (no mutators; a value built later is marked when `get()` hands it out) |
+
+The global `AsyncIoController` setters (`setLogger()`, `setTimerCallback()`) are registrations themselves, which mark
+what they register.  A builtin class whose private data holds objects or code and has no visitor (`ThreadPool`,
+`StreamWriter`, the connection state of `HTTPClient` and so of a `RestClient`) is refused by the registration check
+(fails closed), so it is never in a registered graph; a class that gets a visitor must add its mutators to this table.
+
+What the mark cannot reach, and why:
+
+- the variables that a registered closure captured (qore#7937): a closure has no object to mark, and a sibling closure
+  that the registering code kept can rebind a captured variable after the registration; the captured objects are
+  marked, the variables are not
+- the public static members of qlib classes that act as process-wide registries (qore#7938), such as
+  `AbstractConnection::post_processing`: a static member is no object, and what is stored there is not registered, so
+  it is checked by no registration
+- a registry with a weaker caller check than the value-aware one (qore#7939) registers values without the walk, so they
+  are not marked
 
 #### Process-wide state built on first use
 

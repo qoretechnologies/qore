@@ -1351,6 +1351,43 @@ authenticate();
 
     @since %Qore 3.0
 
+    @subsection sandbox_registered_objects Registered Objects
+
+    The value check of a process-wide registration (see @ref sandbox_process_wide_registries) runs when the value is
+    registered.  So that code that kept a reference to what it registered cannot change it afterwards, a check that
+    passes for code that a trusted (governed) sandbox governs marks every object that it walked as \b registered: a
+    logger with its appenders, filters, layouts and queues, a data provider type with the types and fields that it
+    holds, a queue, or an object of a Qore class with the objects in its members.  The mark is never cleared, and it
+    marks the object as a @ref sandbox_shared_objects "shared object" too
+    (@ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()").  The values in a
+    registered queue are its data, not part of the registered value: they are not marked.
+
+    A change of a registered object depends on the code that makes it:
+    - code that no sandbox governs changes it as before; what it adds to it (a member value, an appender, a filter,
+      a layout, a parent logger or a queue) is marked as registered, with what that holds
+    - code that a trusted (governed) sandbox governs changes its data with plain data only (scalars, and lists and
+      hashes of them) or with objects that are registered too, such as
+      @ref Qore::Logger::Logger::setLevel() "Logger::setLevel()" with a level,
+      @ref Qore::Thread::Queue::push() "Queue::push()" with plain data, or a member write of plain data; it cannot add
+      or replace an object, code or a callback that the object uses (such as
+      @ref Qore::Logger::Logger::addAppender() "Logger::addAppender()",
+      @ref Qore::Logger::LoggerAppender::addFilter() "LoggerAppender::addFilter()" or
+      @ref Qore::Logger::LoggerAppenderWithLayout::setLayout() "LoggerAppenderWithLayout::setLayout()") unless what it
+      adds is registered too, nor remove what the object uses or delete it; to change those, it registers a new value,
+      which the registration checks in full
+    - code that is restricted or acts for restricted code, and code that a sandbox with an isolation domain governs,
+      changes nothing; consuming the values of a registered queue is its use, which stays allowed
+
+    A change that is refused raises \c SANDBOX-REGISTRATION-ERROR and leaves the object as it was; the rule fails
+    closed if the governing sandbox cannot be resolved.  The code of the object's own class changes it in an update
+    scope (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), as for a shared
+    object.  The rule applies to member writes, merges, removals and deletions in every execution mode, also with the
+    reflection API and with the C++ member-write API, and to the methods of the builtin classes whose objects can be
+    registered; a binary module whose objects can be registered calls \c qore_check_registered_object_change() first in
+    each method that changes an object (<tt>qore/QoreSharedObject.h</tt>, \c QORE_HAVE_REGISTERED_OBJECT_CHECK).
+
+    @since %Qore 3.0
+
     @subsection sandbox_lazy_shared_values Process-Wide Values Built on First Use
 
     Library code that builds process-wide state lazily, the first time that a caller needs it (a registry filled on

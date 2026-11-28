@@ -93,6 +93,14 @@ class DataProviderSandboxState {
                 "that records the provenance of a sandbox or runs the code of a sandboxed Program",
                 removal ? "remove" : "register", what, name);
         }
+        # the value that code that a trusted (governed) sandbox governs registers is marked as registered by the
+        # value-aware check, which passes here as the check above did: a later change of it by code that a sandbox
+        # governs is then checked as the registration was (qore#7882)
+        if (!removal && exists value && !Priv::_trusted_deferred_init
+                && !DataProviderSandboxState::inCheckedRegistration() && SandboxManager::isSandboxed()) {
+            SandboxManager::checkProcessWideRegistrationOf(sprintf("register %s %y in the process-wide data provider "
+                "catalog", what, name), value);
+        }
     }
 
     #! Returns True if the calling code may change a process-wide registry or cache

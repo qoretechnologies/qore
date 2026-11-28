@@ -3114,6 +3114,23 @@ static bool SandboxManager::isSharedObject(object obj) [flags=RET_VALUE_ONLY] {
     return qore_object_private::get(*obj)->isShared();
 }
 
+//! Returns @ref True if a process-wide registration accepted the object (qore#7882)
+/** A value-aware registration check (checkProcessWideRegistrationOf()) marks every object of the graph that it walked
+    once it has passed, for a registration of code that a trusted (governed) sandbox governs, and code that no sandbox
+    governs marks an object that it adds to a registered object.  The mark is never cleared and implies the
+    shared-object mark (isSharedObject()).  Code that a sandbox governs then changes a registered object only with
+    plain data or with objects that are registered too (see @ref sandbox_registered_objects).
+
+    @param obj the object to check
+
+    @return @ref True if a process-wide registration accepted the object
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isRegisteredObject(object obj) [flags=RET_VALUE_ONLY] {
+    return qore_object_private::get(*obj)->isRegistered();
+}
+
 //! Returns @ref True if the calling code may mark objects as shared with shareObject()
 /** Code that no restricting sandbox governs may (see @ref sandbox_manager_classes), and so may the code of a class of
     a shared object in an update scope for it (see updateSharedObject()), as long as it does not run for restricted

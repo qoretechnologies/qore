@@ -160,7 +160,13 @@ LazySharedValue::copy() {
     @note see the class description for the lock order of the wait
 */
 auto LazySharedValue::get(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
-    return v->get(timeout_ms, xsink);
+    ValueHolder rv(v->get(timeout_ms, xsink), xsink);
+    // a value built after a process-wide registration accepted the object is marked as registered when it is handed
+    // out, as the graph of the registration would have been (qore#7882)
+    if (!*xsink) {
+        qore_registered_object_hand_out(self, *rv, xsink);
+    }
+    return rv.release();
 }
 
 //! Returns @ref True if the value is built as trusted code for every caller, @ref False for a private value

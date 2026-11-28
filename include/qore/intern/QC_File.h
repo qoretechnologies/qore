@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -61,8 +61,23 @@ DLLLOCAL inline int check_terminal_io(const QoreObject* self, const char* m, Exc
 
     @return 0 if the call is allowed, -1 (with SHARED-OBJECT-ERROR raised) if not
 */
+/** A file that a process-wide registration accepted (the file of a registered logger appender, for one) is changed
+    only by code that no sandbox governs, and by trusted (governed) code as a data change (qore#7882): see
+    qore_check_registered_object_change()
+*/
 DLLLOCAL inline int check_system_object_change(const QoreObject* self, const char* m, ExceptionSink* xsink) {
-    return self->isSystemObject() ? qore_check_system_object_change(m, xsink) : 0;
+    if (self->isSystemObject()) {
+        return qore_check_system_object_change(m, xsink);
+    }
+    return qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "change the state of", xsink);
+}
+
+//! Refuses a call that attaches \a v (a queue, a target file) to a file that a process-wide registration accepted
+//! for code that a sandbox governs, unless \a v is registered too (qore#7882)
+DLLLOCAL inline int check_registered_file_attach(const QoreObject* self, const QoreObject* v, const char* what,
+        ExceptionSink* xsink) {
+    QoreValue av(const_cast<QoreObject*>(v));
+    return qore_check_registered_object_change(self, QRCK_ATTACH, v ? &av : nullptr, v ? 1 : 0, what, xsink);
 }
 
 #endif // _QORE_CLASS_FILE_H

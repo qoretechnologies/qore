@@ -214,4 +214,87 @@ if (!priv->hasCache()) {
 DLLEXPORT QoreValue qore_update_shared_object(QoreObject* obj, q_shared_object_update_t update, void* arg,
         ExceptionSink* xsink);
 
+//! The kinds of changes of an object that a process-wide registration accepted (qore#7882)
+/** See qore_check_registered_object_change()
+*/
+enum QoreRegisteredChangeKind : int {
+    //! a change of the object's data: the new values must be plain data, or objects that are registered too
+    QRCK_DATA = 0,
+    //! a change that adds, replaces or removes an object, code or a callback that the object uses: each value must be
+    //! an object that is registered too; a change with no value (a removal) is refused to governed code
+    QRCK_ATTACH = 1,
+};
+
+//! Returns true if a process-wide registration accepted the object (qore#7882)
+/** The value-aware registration checks (qore_check_process_wide_registration_of()) mark every object of the graph
+    that they walked once they have passed, for a registration of code that a trusted (governed) sandbox governs; the
+    mark is never cleared, and it implies the shared-object mark (qore_object_is_shared()).  An object that code that
+    no sandbox governs adds to a registered object is marked too.
+
+    @param obj the object, or nullptr (false)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_object_is_registered(const QoreObject* obj);
+
+//! Refuses a change of an object that a process-wide registration accepted that would bring a sandbox to every user
+//! of the registry (qore#7882)
+/** For the methods of a builtin class whose objects can be registered that change the object's data or what it uses
+    (its children, code or callbacks): called first, before the method changes anything.  For an object that is not
+    registered it returns 0 at the cost of one atomic load.  For a registered object:
+    - code that no sandbox governs: allowed; for \c QRCK_ATTACH, the objects attached are marked as registered as well
+      (with the graphs that the registration check walks from them)
+    - code that a trusted (governed) sandbox without an isolation domain governs: for \c QRCK_DATA, the values must be
+      plain data (also in lists and hashes) or objects that are registered too; for \c QRCK_ATTACH, each value must
+      be an object that is registered too, and a change with no value is refused: such code registers a new value
+      instead, which the registration checks in full
+    - code that is restricted or acts for restricted code, and code under an isolation domain: refused
+
+    It fails closed: a change is refused if the governing sandbox cannot be resolved.  A change that the object's own
+    class code makes in an update scope for it (qore_update_shared_object()) is allowed, as for a shared object.
+
+    @param obj the object that the method changes
+    @param kind the kind of the change
+    @param values the new values, or nullptr if \a count is 0
+    @param count the number of values
+    @param what what the caller tried to do, for the exception, phrased for an object (ex: \c "add an appender to")
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_check_registered_object_change(const QoreObject* obj, QoreRegisteredChangeKind kind,
+        const QoreValue* values, size_t count, const char* what, ExceptionSink* xsink);
+
+//! Marks what a getter of a registered object hands out, if the registration walk does not reach it (qore#7882)
+/** For a builtin getter that hands out a child of \a parent that the private-data visitor of the class does not
+    give: if \a parent is registered, the objects of \a child (and the graphs that the registration check walks from
+    them) are marked as registered.  Nothing is done otherwise.
+
+    @param parent the object whose getter hands out \a child
+    @param child the value handed out
+    @param xsink for the exceptions of destructors that the release of temporary references runs
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_registered_object_hand_out(const QoreObject* parent, const QoreValue child,
+        ExceptionSink* xsink);
+
+//! Marks a process-wide singleton object of a module as a constant of the whole process (qore#6749, qore#7882)
+/** For an object that a binary module creates once, with no Program, and gives to the code of every Program (such as
+    the objects of the predefined logger levels): no code can give it a member, and the registered-object checks
+    (qore_check_registered_object_change()) accept it as data that no code changes.  An object that a Program owns is
+    not marked.  The mark is never cleared; set it before the object is given to any code.
+
+    @param obj the object
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_mark_process_constant_object(QoreObject* obj);
+
+//! defined if qore_object_is_registered(), qore_check_registered_object_change(),
+//! qore_registered_object_hand_out() and qore_mark_process_constant_object() are available
+#define QORE_HAVE_REGISTERED_OBJECT_CHECK 1
+
 #endif

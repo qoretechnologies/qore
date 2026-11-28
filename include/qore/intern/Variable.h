@@ -1197,6 +1197,61 @@ private:
         }
     };
     std::unique_ptr<MemberLValue> member_lvalue;
+public:
+    //! The write of a member of an object that a process-wide registration accepted (qore#7882)
+    /** Set up by qore_object_private::checkSharedLValueChange() for the object whose member the lvalue writes, and
+        bound to the member by qore_object_private::bindMemberLValue():
+        - for trusted (governed) code, the lvalue works on \a temp, a copy of the member's value (a container of it is
+          copied when it is changed, as \a temp holds a reference to it), which ~LValueHelper() commits to \a slot,
+          with the object's lock still held, only if the value check of the new value passes; otherwise the member
+          keeps its value and SANDBOX-REGISTRATION-ERROR is raised
+        - for code that no sandbox governs, the lvalue writes the member, and the objects that its new value holds are
+          marked as registered when the lvalue ends (see qore_sandbox_mark_registered())
+
+        A path that goes on to another object leaves the member unchanged (the object is changed, not the reference to
+        it): the write is then dropped, and the other object's own rule applies.
+    */
+    struct RegisteredMemberWrite {
+        //! the registered object
+        qore_object_private* obj;
+        //! the name of the member, for the exception
+        std::string member;
+        //! the member's value in the object, or nullptr while the lvalue is not bound to it yet
+        QoreValue* slot = nullptr;
+        //! the copy that trusted (governed) code changes
+        QoreValue temp;
+        //! true for trusted (governed) code, false for code that no sandbox governs
+        bool governed;
+
+        DLLLOCAL RegisteredMemberWrite(qore_object_private* obj, const char* mem, bool governed)
+                : obj(obj), member(mem ? mem : ""), governed(governed) {
+        }
+    };
+    //! the write of a member of a registered object, or nullptr; see RegisteredMemberWrite
+    std::unique_ptr<RegisteredMemberWrite> registered_write;
+
+    //! Sets up the write of a member of the registered object \a obj; see RegisteredMemberWrite
+    DLLLOCAL void setRegisteredWrite(qore_object_private* obj, const char* mem, bool governed);
+
+    //! Binds the lvalue to the member value \a slot of the registered object of the write set up for it
+    DLLLOCAL void bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti);
+
+    //! Drops the write of a member of a registered object that is not \a obj, as the path goes on to \a obj
+    DLLLOCAL void dropRegisteredWrite(const qore_object_private* obj) {
+        if (registered_write && registered_write->obj != obj) [[unlikely]] {
+            dropRegisteredWriteIntern();
+        }
+    }
+
+private:
+    DLLLOCAL QORE_INTERN_NOINLINE void dropRegisteredWriteIntern();
+
+    //! Commits or refuses the write of a member of a registered object, with the lvalue's locks still held; the
+    //! objects to mark as registered once the locks are released are added to \a mark (qore#7882)
+    DLLLOCAL QORE_INTERN_NOINLINE void finishRegisteredWrite(std::vector<QoreObject*>& mark);
+    //! Checks the value that the write gate or the accessors of a member of a registered object get; returns true if
+    //! it is refused (an exception is raised) (qore#7882)
+    DLLLOCAL QORE_INTERN_NOINLINE bool checkRegisteredGateWrite();
     //! called once, before the root of the lvalue (a variable, a member of self, a static class variable or a
     //! reference) is resolved and locked, when the keys and indices of the path to it have been evaluated (see the
     //! constructor with a root hook); a non-zero return value stops the resolution of the lvalue

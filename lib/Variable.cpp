@@ -1491,7 +1491,8 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         cold_flags(o.cold_flags), before(o.before), rdt(o.rdt), weak_lock_count(o.weak_lock_count),
         assignment_only(o.assignment_only), removal_objects(std::move(o.removal_objects)),
         removed_objects(std::move(o.removed_objects)), vivified(std::move(o.vivified)),
-        member_lvalue(std::move(o.member_lvalue)), read_access(o.read_access),
+        member_lvalue(std::move(o.member_lvalue)), registered_write(std::move(o.registered_write)),
+        read_access(o.read_access),
         track_write_protection(o.track_write_protection),
         write_protected(o.write_protected),
         read_only_resolution(o.read_only_resolution), read_value_only(o.read_value_only),
@@ -1723,6 +1724,13 @@ LValueHelper::~LValueHelper() {
         val = nullptr;
     }
 
+    // the write of a member of a registered object is committed or refused with the object's lock still held; the
+    // objects that host code added to it are marked once the locks are released (qore#7882)
+    std::vector<QoreObject*> registered_mark;
+    if (registered_write) [[unlikely]] {
+        finishRegisteredWrite(registered_mark);
+    }
+
     bool obj_chg = before;
     bool obj_ref = false;
 
@@ -1831,7 +1839,18 @@ LValueHelper::~LValueHelper() {
     // write replaced, which run code of other Programs and of modules (a jni or python callback taking its lock)
     ref_pgms.release(vl.xsink);
 
-    if (member_lvalue && member_lvalue->write_back && member_lvalue_modified && !*vl.xsink) {
+    // the objects that host code added to a registered object (qore#7882), and the copy of a member value whose write
+    // was refused or dropped, which are released or marked with no lvalue lock held
+    if (registered_write) [[unlikely]] {
+        registered_write->temp.discard(vl.xsink);
+        registered_write->temp = QoreValue();
+    }
+    if (!registered_mark.empty()) [[unlikely]] {
+        qore_sandbox_mark_registered_objects(registered_mark, vl.xsink);
+    }
+
+    if (member_lvalue && member_lvalue->write_back && member_lvalue_modified && !*vl.xsink
+            && !checkRegisteredGateWrite()) {
         const qore_class_private* cls = qore_class_private::get(*member_lvalue->object->getClass());
         if (member_lvalue->accessor_info) {
             cls->evalMemberAccessorSet(*member_lvalue->object, member_lvalue->member.c_str(),
@@ -3155,6 +3174,8 @@ int LValueHelper::setBufferElementLValue(QoreBufferNode* b, size_t index) {
 
 int LValueHelper::setMemberWriteGateLValue(QoreObject* object, const char* member,
         const QoreMemberInfo* accessor_info) {
+    // a write of a member of another (registered) object is dropped: the path goes on to this object (qore#7882)
+    dropRegisteredWrite(qore_object_private::get(*object));
     auto entry = std::make_unique<MemberLValue>(object, member, accessor_info, vl.xsink);
     // Keep the receiver before unlocking the parent lvalue; a gate can call external or Qore code.
     vl.del();
@@ -3490,7 +3511,118 @@ int LValueHelper::doHashObjLValue(const QoreHashObjectDereferenceOperatorNode* o
     return weak_source_resolution ? doHashObjLValueImpl<true>(op, rc, for_remove) : doHashObjLValueImpl<false>(op, rc, for_remove);
 }
 
+void LValueHelper::setRegisteredWrite(qore_object_private* obj, const char* mem, bool governed) {
+    // a write set up for another object on the path is dropped: the path goes on to this one
+    if (registered_write) {
+        dropRegisteredWriteIntern();
+    }
+    registered_write = std::make_unique<RegisteredMemberWrite>(obj, mem, governed);
+}
+
+void LValueHelper::bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti) {
+    assert(registered_write);
+    assert(!registered_write->slot);
+    registered_write->slot = &slot;
+    if (!registered_write->governed) {
+        setValue(slot, ti);
+        return;
+    }
+    // trusted (governed) code changes a copy; the reference that the copy holds makes every container of the value
+    // that the change reaches be copied before it is changed, so the member's value is not changed until the commit
+    registered_write->temp = slot.refSelf();
+    setValue(registered_write->temp, ti);
+}
+
+void LValueHelper::dropRegisteredWriteIntern() {
+    assert(registered_write);
+    // the member keeps its value: the copy, if any, is released after the lvalue's locks, as a replaced value is
+    if (registered_write->temp.hasNode()) {
+        AbstractQoreNode* n = registered_write->temp.takeNode();
+        if (n) {
+            tvec.push_back(n);
+        }
+    }
+    registered_write->temp = QoreValue();
+    registered_write.reset();
+}
+
+void LValueHelper::finishRegisteredWrite(std::vector<QoreObject*>& mark) {
+    RegisteredMemberWrite& rw = *registered_write;
+    // not bound to the member: nothing was written to it (a write through the member's write gate or accessors is
+    // checked when it is written back, see checkRegisteredGateWrite())
+    if (!rw.slot) {
+        return;
+    }
+    if (!rw.governed) {
+        // code that no sandbox governs: the objects that the new value holds are marked as registered (they are
+        // referenced here and marked with no lock held)
+        qore_sandbox_collect_unregistered_objects(*rw.slot, mark);
+        return;
+    }
+    // trusted (governed) code: the new value is committed only if it is plain data, or holds objects that are
+    // registered too; a change that the operation itself refused (an exception) keeps what it changed before, as an
+    // lvalue does, if that passes the check
+    std::string desc;
+    if (qore_registered_value_passes(rw.temp, false, &desc)) {
+        QoreValue old = *rw.slot;
+        *rw.slot = rw.temp;
+        rw.temp = QoreValue();
+        // the lvalue's own storage is now the member
+        if (qv == &rw.temp) {
+            qv = rw.slot;
+        }
+        // the value replaced is released after the scan, as any value that a write replaced
+        if (old.hasNode()) {
+            if (AbstractQoreNode* n = old.takeNode()) {
+                tvec.push_back(n);
+            }
+        }
+        return;
+    }
+    // refused: the member keeps its value, and the copy, with what the operation changed in it, is released after
+    // the lvalue's locks; the object counts and the scan of the object are those of the unchanged member
+    std::string what = "change member '" + rw.member + "' of";
+    rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);
+    qv = nullptr;
+    val = nullptr;
+    ocvec.clear();
+    robj = nullptr;
+    rw.slot = nullptr;
+    if (rw.temp.hasNode()) {
+        if (AbstractQoreNode* n = rw.temp.takeNode()) {
+            tvec.push_back(n);
+        }
+    }
+    rw.temp = QoreValue();
+}
+
+bool LValueHelper::checkRegisteredGateWrite() {
+    if (!registered_write || registered_write->slot) [[likely]] {
+        return false;
+    }
+    RegisteredMemberWrite& rw = *registered_write;
+    if (rw.obj != qore_object_private::get(**member_lvalue->object)) {
+        return false;
+    }
+    // the value that the member's setter would get
+    if (!rw.governed) {
+        std::vector<QoreObject*> mark;
+        qore_sandbox_collect_unregistered_objects(*member_lvalue->value, mark);
+        qore_sandbox_mark_registered_objects(mark, vl.xsink);
+        return false;
+    }
+    std::string desc;
+    if (qore_registered_value_passes(*member_lvalue->value, false, &desc)) {
+        return false;
+    }
+    std::string what = "change member '" + rw.member + "' of";
+    rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);
+    return true;
+}
+
 void LValueHelper::setObjectContext(qore_object_private* obj) {
+    // a write of a member of another (registered) object is dropped: the path goes on to this object (qore#7882)
+    dropRegisteredWrite(obj);
     // a reference that named the object does not name a container of the path
     ref_list_type = nullptr;
     ref_decl_type = nullptr;

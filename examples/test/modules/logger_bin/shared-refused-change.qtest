@@ -15,7 +15,7 @@
 /** The Logger classes keep the objects that they use (appenders, filters, a layout, a parent, a queue) in internal
     members, which hold the references to them, and in their private data, which uses them.  A change that the
     shared-object rule refuses to restricted code must leave both as they were: the private data must not use an
-    object that no member keeps.
+    object that no member keeps, and the C++ member-write API must apply the rule as a member write of Qore code does.
 */
 
 #! an appender of the host
@@ -72,7 +72,13 @@ LoggerAppender sub host_new_appender() {
     return new HostAppender(new HostLayout());
 }
 
+Logger sub host_new_logger() {
+    return new Logger("q7882-parent");
+}
 
+LoggerAppenderQueue sub host_new_queue() {
+    return new LoggerAppenderQueue();
+}
 
 class LoggerSharedRefusedChangeTest inherits QUnit::Test {
     public {
@@ -106,8 +112,17 @@ string sub remove_appenders() {
     return run(sub () { host_shared_logger().removeAllAppenders(); });
 }
 
+string sub set_queue() {
+    return run(sub () { host_shared_appender().setQueue(host_new_queue()); });
+}
 
+string sub set_parent() {
+    return run(sub () { host_shared_logger().setParent(host_new_logger()); });
+}
 
+string sub set_level() {
+    return run(sub () { host_shared_logger().setLevel(LoggerLevel::ERROR); });
+}
 ";
     }
 
@@ -123,7 +138,7 @@ string sub remove_appenders() {
         sm.setNetworkDefaultPolicy(True);
         Program p(PO_NEW_STYLE);
         foreach string f in (("host_shared_logger", "host_shared_appender", "host_new_filter", "host_new_layout",
-                "host_new_appender")) {
+                "host_new_appender", "host_new_logger", "host_new_queue")) {
             p.importFunction(f);
         }
         p.setSandboxManager(sm);
@@ -160,11 +175,19 @@ string sub remove_appenders() {
     }
 
     refusedTest() {
-        foreach string func in (("add_filter", "set_layout", "add_appender", "remove_filters", "remove_appenders")) {
+        foreach string func in (("add_filter", "set_layout", "add_appender", "remove_filters", "remove_appenders",
+                "set_queue", "set_parent", "set_level")) {
             setUpShared();
+            # an appender's queue is set while it is closed
+            if (func == "set_queue") {
+                shared_appender.close();
+            }
             {
                 Program p = tenant();
                 assertEq("SHARED-OBJECT-ERROR", p.callFunction(func), func);
+            }
+            if (func == "set_queue") {
+                shared_appender.open();
             }
             # what the refused change created is released: the host's objects keep using only what their members keep
             checkHostLogging(func);
