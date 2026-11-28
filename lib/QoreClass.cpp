@@ -14575,7 +14575,9 @@ public:
         }
         // the restrictions that an object of a class that inherits this builtin class records for its builtin
         // methods (qore#7039)
-        builtin_origin.set(self);
+        if (qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
+            builtin_origin.set(self);
+        }
 #ifdef QORE_MANAGE_STACK
         if (check_stack(td, xsink)) {
             return -1;

@@ -11403,11 +11403,13 @@ void QoreBuiltinOriginFrame::set(const QoreObject* self) {
     if (!ctx) {
         return;
     }
+    assert(!frame);
     ctx->ref();
-    frame.apply(ctx);
-    if (frame.getContext()) {
-        qore_record_receiver_provenance(&frame, self);
-        qore_mark_builtin_receiver_frame(frame);
+    frame.emplace();
+    frame->apply(ctx);
+    if (frame->getContext()) {
+        qore_record_receiver_provenance(&*frame, self);
+        qore_mark_builtin_receiver_frame(*frame);
     }
 }
 

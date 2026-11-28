@@ -2930,14 +2930,16 @@ class QoreBuiltinOriginFrame {
 public:
     DLLLOCAL QoreBuiltinOriginFrame() = default;
 
-    //! applies \a self's builtin origin, if it has one
+    //! applies \a self's builtin origin, if it has one; called at most once
     DLLLOCAL void set(const QoreObject* self);
 
     QoreBuiltinOriginFrame(const QoreBuiltinOriginFrame&) = delete;
     QoreBuiltinOriginFrame& operator=(const QoreBuiltinOriginFrame&) = delete;
 
 private:
-    QoreSandboxProvenanceHelper frame;
+    //! the frame, made only for an object with a builtin origin: the call of an object without one, the usual case,
+    //! does not run the frame's destructor (qore#7039)
+    std::optional<QoreSandboxProvenanceHelper> frame;
 };
 
 //! Marks the provenance frame that \a frame applied for the receiver of a call of a builtin method (qore#7039)
