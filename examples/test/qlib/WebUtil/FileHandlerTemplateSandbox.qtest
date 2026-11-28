@@ -130,6 +130,10 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         addTestCase("templates are found by their real path", \templateByRealPathTest());
         addTestCase("a link to a FIFO outside of the root", \fifoTest());
         addTestCase("files with more than one link", \hardLinkTest());
+        addTestCase("options that give more freedom are removed", \positiveOptionsTest());
+        addTestCase("streamed files with more than one link", \streamLinkTest());
+        addTestCase("a pre-compressed variant that is a link", \precompressedLinkTest());
+        addTestCase("paths leading outside are answered as missing files", \outsideAsMissingTest());
         set_return_value(main());
     }
 
@@ -1025,6 +1029,132 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
                 assertContains(Secret, rv.body, "trusted");
             }
         }
+    }
+
+    positiveOptionsTest() {
+        int positive = PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE
+            | PO_ENABLE_DEBUG | PO_ALLOW_STATEMENT_NO_EFFECT | PO_ALLOW_RETURNS;
+        list<int> seen = ();
+        hash<auto> opt = {
+            "po": StaticTextTemplateBase::DefaultProgramOptions | positive,
+            "psetup": sub (Program p) { seen += p.getParseOptions(); },
+        };
+        hash<auto> h = addHandler(opt, True);
+        writeFile(h.root + DirSep + "p.qhtml", "<p>POSITIVE-7857</p>");
+        hash<auto> rv = request(h.url + "/p.qhtml");
+        assertEq(200, rv.code, rv.body);
+        assertEq(1, seen.size());
+        assertEq(0, seen[0] & positive, "no options that give more freedom");
+        # the template cannot use what the options would allow
+        writeFile(h.root + DirSep + "pc.qhtml", "<p>{{ ProgramControl::getAllPrograms().size() }}</p>");
+        rv = request(h.url + "/pc.qhtml");
+        assertEq(500, rv.code, rv.body);
+        assertContains("TEMPLATE-ERROR", rv.body, "ProgramControl");
+    }
+
+    streamLinkTest() {
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            # with a stat cache, so that a cached status cannot let a link through
+            hash<auto> h = addHandler({"stat_cache_ttl": 60s}, restricted);
+            TestFileHandler fh = h.handler;
+            # streamed as it is (identity); the file is given a second link after it was checked
+            string path = h.root + DirSep + "stream.txt";
+            writeFile(path, "STREAM-7857");
+            fh.headers_hook = sub (string p) {
+                makeHardLink(p, p + ".second");
+            };
+            hash<auto> rv = request(h.url + "/stream.txt");
+            fh.headers_hook = NOTHING;
+            if (restricted) {
+                assertEq(404, rv.code, mode + " race: " + rv.body);
+                assertNotContains("STREAM-7857", rv.body, mode + " race");
+            } else {
+                assertEq(200, rv.code, mode + " race: " + rv.body);
+                assertEq("STREAM-7857", rv.body, mode + " race");
+            }
+
+            # the status of a file is cached with one link; the file is given a second link afterwards
+            string cpath = h.root + DirSep + "cached.txt";
+            writeFile(cpath, "CACHED-7857");
+            rv = request(h.url + "/cached.txt");
+            assertEq(200, rv.code, mode + " cached first: " + rv.body);
+            makeHardLink(cpath, cpath + ".second");
+            rv = request(h.url + "/cached.txt");
+            if (restricted) {
+                assertEq(404, rv.code, mode + " cached: " + rv.body);
+            } else {
+                assertEq(200, rv.code, mode + " cached: " + rv.body);
+            }
+
+            # the same for a template that is compiled already, which is not read again
+            string tpath = h.root + DirSep + "cached.qhtml";
+            writeFile(tpath, "<p>CACHED-TEMPLATE-7857</p>");
+            rv = request(h.url + "/cached.qhtml");
+            assertEq(200, rv.code, mode + " cached template first: " + rv.body);
+            makeHardLink(tpath, tpath + ".second");
+            rv = request(h.url + "/cached.qhtml");
+            if (restricted) {
+                assertEq(404, rv.code, mode + " cached template: " + rv.body);
+            } else {
+                assertEq(200, rv.code, mode + " cached template: " + rv.body);
+            }
+        }
+    }
+
+    precompressedLinkTest() {
+        string source = "<p>{{ 6 * 7 }}-PRECOMPRESSED-SOURCE-7857</p>";
+        string content = strmul("PLAIN-7857 ", 200);
+        # outside of restricted mode, the link is followed as before; the template source is then sent as the gzip
+        # variant, which the client cannot decode, so only restricted mode is requested here
+        hash<auto> h = addHandler(NOTHING, True);
+        # the file is older than the variant
+        cast<TestFileHandler>(h.handler).mtime_override = 2020-01-01T00:00:00Z;
+        writeFile(h.root + DirSep + "tpl.qhtml", source);
+        writeFile(h.root + DirSep + "x.txt", content);
+        # the gzip variant of x.txt is a link to the template
+        makeLink("tpl.qhtml", h.root + DirSep + "x.txt.gz");
+        hash<auto> info;
+        hash<auto> rv = client.send(NOTHING, "GET", h.url + "/x.txt", {"Accept-Encoding": "gzip"}, NOTHING, \info);
+        assertEq(200, info."response-headers".status_code);
+        string body = rv.body.typeCode() == NT_BINARY ? rv.body.toString() : rv.body;
+        # the file itself is sent, compressed on the fly, never the template source
+        assertEq(content, body);
+        assertNotContains("PRECOMPRESSED-SOURCE-7857", body, "source");
+        # a variant that is the file itself is used
+        File gz();
+        gz.open2(h.root + DirSep + "own.txt.gz", O_CREAT | O_WRONLY | O_TRUNC);
+        gz.write(gzip(strmul("OWN-GZIP-7857 ", 200)));
+        gz.close();
+        writeFile(h.root + DirSep + "own.txt", content);
+        rv = client.send(NOTHING, "GET", h.url + "/own.txt", {"Accept-Encoding": "gzip"}, NOTHING, \info);
+        body = rv.body.typeCode() == NT_BINARY ? rv.body.toString() : rv.body;
+        assertEq(strmul("OWN-GZIP-7857 ", 200), body, "own variant");
+    }
+
+    outsideAsMissingTest() {
+        string outside = tmp.path + DirSep + "missing-outside.txt";
+        writeFile(outside, "MISSING-OUTSIDE-7857");
+        # a POST is answered in the same way for a link leading outside and for a file that does not exist
+        hash<auto> h = addHandler(NOTHING, True);
+        makeLink(outside, h.root + DirSep + "out.txt");
+        hash<auto> info;
+        client.send("x", "POST", h.url + "/out.txt", {"Content-Type": "text/plain"}, NOTHING, \info);
+        int outside_code = info."response-headers".status_code;
+        client.send("x", "POST", h.url + "/missing.txt", {"Content-Type": "text/plain"}, NOTHING, \info);
+        int missing_code = info."response-headers".status_code;
+        assertEq(missing_code, outside_code, "POST");
+        assertEq(501, outside_code, "POST");
+
+        # with a default target, both are answered with the default target
+        h = addHandler({"default_target": "index.html"}, True);
+        writeFile(h.root + DirSep + "index.html", "DEFAULT-7857");
+        makeLink(outside, h.root + DirSep + "out.txt");
+        hash<auto> rv_outside = request(h.url + "/out.txt");
+        hash<auto> rv_missing = request(h.url + "/missing.txt");
+        assertEq(rv_missing.code, rv_outside.code);
+        assertEq("DEFAULT-7857", rv_outside.body);
+        assertEq(rv_missing.body, rv_outside.body);
     }
 
     removedFileTest() {

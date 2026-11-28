@@ -80,6 +80,24 @@ class InspectingTemplateFileManager inherits TemplateFileManager {
     bool hasTemplateObject(string tname) {
         return exists th{tname};
     }
+
+    bool hasRestrictionRecord(string tname) {
+        return exists template_restrictions{tname};
+    }
+}
+
+#! a template manager that records the parse options of its template Programs after their setup
+class RecordingTemplateManager inherits StaticTemplateManager {
+    public {
+        list<int> options = ();
+    }
+
+    constructor(int po, *SandboxManager sm) : StaticTemplateManager(po, sm) {
+    }
+
+    setupProgram(Program p) {
+        options += p.getParseOptions();
+    }
 }
 
 #! a template file manager whose first template Program gets restrictions from its setup code, as the Program of a
@@ -114,6 +132,11 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
         string secret_path;
 
         const Secret = "STATIC-SECRET-7857";
+
+        #! the options that give more freedom that a caller can give
+        const PositiveOptions = PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION | PO_NO_CHILD_PO_RESTRICTIONS
+            | PO_ALLOW_REPARSE | PO_ALLOW_WEAK_REFERENCES | PO_ENABLE_DEBUG | PO_ALLOW_STATEMENT_NO_EFFECT
+            | PO_ALLOW_RETURNS;
     }
 
     constructor() : Test("StaticTemplateManagerSandboxTest", "1.0", \ARGV) {
@@ -135,6 +158,8 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
             \recompileRestrictionsTest());
         addTestCase("a template added again keeps the restrictions of the template it replaces",
             \readdRestrictionsTest());
+        addTestCase("options that give more freedom are removed", \positiveOptionsTest());
+        addTestCase("only compiled templates leave a restriction record", \restrictionRecordTest());
         addTestCase("the configuration of the sandbox includes the isolation domain and time zone limits",
             \snapshotFieldsTest());
         set_return_value(main());
@@ -362,6 +387,81 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
                 assertEq("READDED-7857", trim(stm.render("x.html", {}).body), mode);
             }
         }
+    }
+
+    #! returns the options that a restricted template Program created with the given options has
+    private static int getExpectedOptions(int po) {
+        int rv = (po | StaticTextTemplateBase::RestrictedTemplateParseOptions)
+            & ~StaticTextTemplateBase::RestrictedTemplateRemovedParseOptions;
+        return rv & ~(PO_ALLOW_BARE_REFS | PO_ASSUME_LOCAL);
+    }
+
+    positiveOptionsTest() {
+        int po = StaticTextTemplateBase::DefaultProgramOptions | PositiveOptions;
+        assertEq(PositiveOptions, PositiveOptions & (PO_POSITIVE_OPTIONS | PO_ALLOW_STATEMENT_NO_EFFECT
+            | PO_ALLOW_RETURNS));
+
+        # the options of the first template and of a template added again under the same name; the Program is
+        # independent of the Program of the module, so it has exactly these options: a Program that inherits from the
+        # Program of the module would have more
+        RecordingTemplateManager stm(po, getSandbox());
+        stm.add("x.html", "X");
+        stm.add("x.html", "Y");
+        assertEq(2, stm.options.size());
+        foreach int opts in (stm.options) {
+            assertEq(0, opts & StaticTextTemplateBase::RestrictedTemplateRemovedParseOptions, "no positive options");
+            assertEq(getExpectedOptions(po), opts, "exact options");
+        }
+
+        # a template file compiled again
+        list<int> file_options = ();
+        string path = tmp.path + DirSep + "positive.qhtml";
+        writeFile(path, "<p>A</p>");
+        TemplateFileManager tfm(po, sub (Program p) { file_options += p.getParseOptions(); }, getSandbox());
+        date mtime = now_us();
+        tfm.render("positive.qhtml", path, mtime, {});
+        writeFile(path, "<p>B</p>");
+        assertEq("<p>B</p>", tfm.render("positive.qhtml", path, mtime + 1D, {}).body);
+        assertEq(2, file_options.size());
+        foreach int opts in (file_options) {
+            assertEq(0, opts & StaticTextTemplateBase::RestrictedTemplateRemovedParseOptions, "file template");
+        }
+
+        # the setup code cannot give the options back
+        foreach int opt in (PO_ALLOW_INJECTION, PO_ALLOW_DEBUGGER, PO_NO_CHILD_PO_RESTRICTIONS) {
+            TextTemplateBase t(po, getSandbox());
+            Program p = t.getProgram();
+            assertThrows("OPTIONS-LOCKED", sub () { p.setParseOptions(opt); });
+        }
+
+        # the template code cannot use what the options would allow
+        StaticTemplateManager pc(po, getSandbox());
+        assertThrows("TEMPLATE-ERROR", \pc.add(), ("p.html", "{{ ProgramControl::getAllPrograms().size() }}"));
+
+        # code restricted with parse options that creates the template with the options gets the same
+        Program tenant(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS | PO_NO_FILESYSTEM);
+        tenant.parse("int sub template_options(int po, SandboxManager sm) {
+    TextTemplateBase t(po, sm);
+    return t.getProgram().getParseOptions();
+}", "tenant");
+        int opts = tenant.callFunction("template_options", po, getSandbox());
+        assertEq(0, opts & StaticTextTemplateBase::RestrictedTemplateRemovedParseOptions, "tenant");
+    }
+
+    restrictionRecordTest() {
+        string path = tmp.path + DirSep + "record.qhtml";
+        InspectingTemplateFileManager tfm(getSandbox());
+        date mtime = now_us();
+        # a template that never compiled leaves no record
+        writeFile(path, "<p>{{ 1 + }}</p>");
+        assertThrows("TEMPLATE-ERROR", \tfm.render(), ("never.qhtml", path, mtime, {}));
+        assertFalse(tfm.hasTemplateObject("never.qhtml"));
+        assertFalse(tfm.hasRestrictionRecord("never.qhtml"));
+        # a compiled template that is removed leaves one
+        writeFile(path, "<p>OK</p>");
+        tfm.render("compiled.qhtml", path, mtime, {});
+        tfm.purge("compiled.qhtml");
+        assertTrue(tfm.hasRestrictionRecord("compiled.qhtml"));
     }
 
     lockOptionsTest() {
