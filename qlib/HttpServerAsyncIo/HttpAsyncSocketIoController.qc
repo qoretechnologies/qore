@@ -1540,7 +1540,12 @@ public class HttpAsyncSocketIoController {
         the code that calls it: the task takes the target/body pair from a
         handoff of this submission only, never the pair of another submission
         (qore#7494), and releases them before it ends; the closure that the
-        pool keeps captures only the handoff.
+        pool keeps captures only the handoff.  The body is handed over to the
+        task: this call keeps no reference to it, so its release (and the
+        destructors that it runs) is in the worker, inside its active count,
+        also when the worker ends before this call returns (qore#7792); a
+        caller that keeps its own reference to \a body until the call returns
+        (to run it elsewhere if the submission fails) releases it there instead.
 
         Exceptions raised by \a body are not caught here; callers may add their
         own try/catch inside \a body for dispatch-specific error handling.
@@ -1569,8 +1574,10 @@ public class HttpAsyncSocketIoController {
         Priv::HttpHandlerPool pool = handler_pool;
         # the runner takes the work item of this submission only: a task of the pool runs with the context (sandbox
         # restrictions and provenance) of the code that submitted it, so the work item of another submission taken
-        # from a shared queue could run with the wrong context (qore#7494)
-        Priv::HttpHandlerHandoff handoff(target, body);
+        # from a shared queue could run with the wrong context (qore#7494); the body is handed over to it, so that the
+        # worker drops its last reference inside its active count, not this thread when the worker ended first
+        # (qore#7792); if the submission fails, the handoff releases it here without running it
+        Priv::HttpHandlerHandoff handoff(target, remove body);
         submitHandlerTask(pool, handlerTaskRunner(pool, handoff));
     }
 
@@ -1588,7 +1595,8 @@ public class HttpAsyncSocketIoController {
         check_thread_callable(target, "HttpAsyncSocketIoController::submitToHandlerPool()");
         body = AsyncIoController::wrapModuleCleanupWork(body);
         Priv::HttpHandlerPool pool = handler_pool;
-        Priv::HttpHandlerHandoff handoff(target, body);
+        # the body is handed over, as in submitToHandlerPool() (qore#7792)
+        Priv::HttpHandlerHandoff handoff(target, remove body);
         # the handoff is the task's cancel data, with which the pool's task cancel callback ends the dispatch of a task
         # that the pool cancels (qore#7784)
         submitHandlerTask(pool, dispatchTaskRunner(pool, handoff), handoff);
@@ -1597,7 +1605,8 @@ public class HttpAsyncSocketIoController {
     #! Submits a task that runs a work item of submitToHandlerPool() to the handler pool
     /** The task runs with the context (sandbox restrictions and provenance) of the code that submits it: the code
         that called submitToHandlerPool(), and an override of this method on the call stack.  An override must submit
-        the task by calling this method of HttpAsyncSocketIoController in the calling thread.
+        the task by calling this method of HttpAsyncSocketIoController in the calling thread, and hand it over
+        (<tt>remove task</tt>), so that the worker releases it (qore#7792).
 
         This is a test hook, not an extension point: a test holds a submission here, after its task was submitted, to
         make submissions overlap at a point of its choice (qore#7494).
@@ -1610,7 +1619,8 @@ public class HttpAsyncSocketIoController {
         @throw any exception raised by ThreadPool::submit() (e.g. when stopping)
     */
     private submitHandlerTask(Qore::Thread::ThreadPool pool, code task, *object cancel_data) {
-        pool.submit(task, NOTHING, cancel_data);
+        # the task is handed over to the pool, so that the worker releases it, not this thread (qore#7792)
+        pool.submit(remove task, NOTHING, cancel_data);
     }
 
     #! Takes the handler-pool thread that runs the calling task out of the handler pool
@@ -5761,9 +5771,10 @@ public class HttpAsyncSocketIoController {
 
         # the handler-pool task runs the dispatch in its own thread, which a drain there ends (see waitDrain())
         Priv::running_dispatch = NOTHING;
-        # the task ends the dispatch once it is submitted
+        # the task ends the dispatch once it is submitted; the closure is handed over, so that the worker releases it
+        # (qore#7792)
         try {
-            submitDispatchToHandlerPool(dispatch_target, request_handler);
+            submitDispatchToHandlerPool(dispatch_target, remove request_handler);
         } catch (hash<ExceptionInfo> ex) {
             # the connection is closed, then the dispatch ends
             endUnsubmittedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, conn_info, ex,
@@ -6162,9 +6173,10 @@ public class HttpAsyncSocketIoController {
 
         # the handler-pool task runs the dispatch in its own thread, which a drain there ends (see waitDrain())
         Priv::running_dispatch = NOTHING;
-        # the task ends the dispatch once it is submitted
+        # the task ends the dispatch once it is submitted; the closure is handed over, so that the worker releases it
+        # (qore#7792)
         try {
-            submitDispatchToHandlerPool(dispatch_target, request_handler);
+            submitDispatchToHandlerPool(dispatch_target, remove request_handler);
         } catch (hash<ExceptionInfo> ex) {
             # the connection is closed, then the dispatch ends
             endUnsubmittedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, conn_info, ex,
