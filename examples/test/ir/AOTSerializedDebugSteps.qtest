@@ -1,4 +1,5 @@
 #!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # Copyright 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 %modern
@@ -6,6 +7,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %exec-class SerializedDebugStepsTest
 
 class SerializedDebugStepsTest inherits QUnit::Test {
@@ -90,16 +92,31 @@ printf("serialized-debug-steps: ok");
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
+    #! runs a command in its default environment with the given controls and checks that it succeeds; returns its
+    #! output on stdout and stderr apart from the warnings of the module loader and the native compilation trace,
+    #! which are not output of the command
     private string run(list<string> args, bool attached = True, bool native = True, bool legacy = False) {
-        int status;
-        string output = backquote("QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 "
+        return runCommand(args, attached, native, legacy).out;
+    }
+
+    #! runs a program like run() and checks that it writes nothing to stderr; returns its output on stdout
+    private string runProgram(list<string> args, bool attached = True, bool native = True, bool legacy = False) {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, attached, native, legacy);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, bool attached, bool native,
+            bool legacy) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+            "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 "
             + "QORE_TEST_ATTACH_DEBUGGER=" + (attached ? "1 " : "0 ")
             + "QORE_TEST_LEGACY_STEPS=" + (legacy ? "1 " : "0 ")
             + (native ? "" : "QORE_DISABLE_AOT_NATIVE_CLOSURES=1 ")
             + "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
-            + (map quote($1), args).join(" ") + " 2>&1", \status);
-        assertEq(0, status, output);
-        return output;
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
     }
 
     private check() {
@@ -124,7 +141,7 @@ printf("serialized-debug-steps: ok");
         string expected = "serialized-debug-steps: ok";
         foreach string mode in (("ast", "ir", "tiered", "jit")) {
             foreach bool attached in ((False, True)) {
-                assertEq(expected, run((qore, "--exec-mode=" + mode, source), attached), mode);
+                assertEq(expected, runProgram((qore, "--exec-mode=" + mode, source), attached), mode);
             }
         }
         foreach string level in (("-O0", "-O3")) {
@@ -135,7 +152,7 @@ printf("serialized-debug-steps: ok");
                 run(args + ("-o", executable, source));
                 foreach bool native in ((False, True)) {
                     foreach bool attached in ((False, True)) {
-                        assertEq(expected, run((executable,), attached, native),
+                        assertEq(expected, runProgram((executable,), attached, native),
                             sprintf("%s stripped=%y native=%y attached=%y", level, stripped, native, attached));
                     }
                 }

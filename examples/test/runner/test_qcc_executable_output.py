@@ -224,7 +224,7 @@ ALLOWED = {
 
 #: the number of entries of each list, which only shrinks: when a test is converted, remove its entry and lower the
 #: number
-SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 28}
+SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 14}
 
 #: the tests that still run qcc executables with 2>&1, which are to be converted: test -> the number of its flagged
 #: calls; the lists only shrink (test_pending_counts fails when the number of a test's calls changes: when one is
@@ -250,20 +250,6 @@ PENDING_AOT3 = {
 PENDING = {
     # the runs of qcc executables with 2>&1 whose commands are built by concatenation or in a variable, which the check
     # sees since qore#7818: to be converted like those of #7805 (a test cannot be added here: the lists only shrink)
-    "examples/test/ir/AOTOverloadSelfRecursion.qtest": 1,
-    "examples/test/ir/AOTPathPushResult.qtest": 1,
-    "examples/test/ir/AOTPlainFunctionClassContext.qtest": 1,
-    "examples/test/ir/AOTQoLinkNativeSymbols.qtest": 1,
-    "examples/test/ir/AOTScopedFunctionNoFallback.qtest": 1,
-    "examples/test/ir/AOTScriptAggregateNativeRegister.qtest": 1,
-    "examples/test/ir/AOTScriptPendingConstantRecovery.qtest": 1,
-    "examples/test/ir/AOTSelfMemberIntUpdate.qtest": 1,
-    "examples/test/ir/AOTSerializedDebugSteps.qtest": 1,
-    "examples/test/ir/AOTSiblingNameCollision.qtest": 1,
-    "examples/test/ir/AOTSplitStaticCallSlot.qtest": 1,
-    "examples/test/ir/AOTStaticModuleShadowing.qtest": 1,
-    "examples/test/ir/AOTStoredCapturedClosure.qtest": 1,
-    "examples/test/ir/AOTSymbolIndex.qc": 1,
     "examples/test/ir/AOTTopLevelSourceLocations.qtest": 1,
     "examples/test/ir/AOTTryLocalReload.qtest": 1,
     "examples/test/ir/GenericSpecializationPrograms.qc": 1,
