@@ -1911,6 +1911,13 @@ private:
 /** Called with the source variable; see qore_dbg_set_static_var_copy_hook()
 */
 DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
+
+//! the test hook that the first-run initialization of a static variable calls (qore#7876)
+/** Called with the variable and the phase: 0 after the initializer is evaluated, before its value is stored, with no
+    lock of the variable held; 1 while the value is stored, with the write lock of the variable held.  See
+    qore_dbg_set_static_var_init_hook()
+*/
+DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
 #endif
 
 class QoreVarInfo : public QoreMemberInfoBaseAccess {
@@ -1918,8 +1925,12 @@ public:
     mutable QoreVarRWLock rwl;
     QoreLValueGeneric val;
     bool finalized;
-    // flag telling if the static var has been evaluated
-    bool eval_init = false;
+    //! set once the variable has been initialized: its initial value is stored (qore#7876)
+    /** Set under the write lock of the variable together with the value (see assignInitFiltered()), so that a copy
+        made under the read lock (the import copy of the class) sees either an uninitialized variable or its initial
+        value; read without the lock by the fast path of an access, which then reads the value under the lock
+    */
+    std::atomic<bool> eval_init{false};
     // flag telling if the initial value was provided by a builtin class rather than a Qore initializer
     bool builtin_value = false;
     //! set when the variable's value is held in external storage owned by a module
@@ -2039,7 +2050,8 @@ private:
 
     //! Copies the variable with the read lock of \a old held by \a lock, which lives until the copy is made
     DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access, const CopyReadLock&)
-            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized), eval_init(old.eval_init),
+            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized),
+            eval_init(old.eval_init.load(std::memory_order_relaxed)),
             builtin_value(old.builtin_value),
             // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
             // not copied, since the module data belongs to the variable the module registered
@@ -2073,7 +2085,11 @@ public:
 
         @return 0 for OK, -1 if an exception was raised
     */
-    DLLLOCAL int assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink);
+    /** @param from_initializer true when called by evalInit() with the value of the initializer: the value is then
+        stored only if the variable is not initialized and its value has not been released, and the variable is
+        marked initialized with it (qore#7876)
+    */
+    DLLLOCAL int assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink, bool from_initializer = false);
 
 #ifdef DEBUG
     DLLLOCAL void del() {
@@ -2163,7 +2179,7 @@ public:
             // back through the accessor when the lvalue is released
             return lvh.setStaticVarAccessorLValue(*this);
         }
-        if (!eval_init && evalInit(name, lvh.vl.xsink)) {
+        if (!eval_init.load(std::memory_order_acquire) && evalInit(name, lvh.vl.xsink)) {
             return -1;
         }
         lvh.setAndLock(rwl);
@@ -2195,7 +2211,7 @@ public:
         if (get_cb) {
             return getAccessorValue(xsink);
         }
-        if (!eval_init && evalInit(name, xsink)) {
+        if (!eval_init.load(std::memory_order_acquire) && evalInit(name, xsink)) {
             return QoreValue();
         }
         QoreAutoVarRWReadLocker al(rwl);

@@ -8013,6 +8013,16 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_copy_fault(QoreProgram* target
 }
 
 std::atomic<void (*)(const void*)> qore_static_var_copy_hook{nullptr};
+std::atomic<void (*)(const void*, int)> qore_static_var_init_hook{nullptr};
+
+//! sets the test hook that the first-run initialization of a static variable calls (qore#7876); debug builds only,
+//! looked up by test modules with dlsym()
+/** The hook is called with the variable and the phase (see qore_static_var_init_hook) by every initialization of a
+    static variable in any thread; in phase 1 the write lock of the variable is held
+*/
+extern "C" DLLEXPORT void qore_dbg_set_static_var_init_hook(void (*hook)(const void*, int)) {
+    qore_static_var_init_hook.store(hook, std::memory_order_release);
+}
 
 bool QoreVarInfo::dbgTryReplaceValue(QoreValue v, ExceptionSink* xsink) {
     ValueHolder holder(v, xsink);
@@ -8047,6 +8057,12 @@ extern "C" DLLEXPORT void qore_dbg_set_static_var_copy_hook(void (*hook)(const v
 //! class has no such variable (qore#7843); debug builds only, for tests (see dlsym())
 extern "C" DLLEXPORT const void* qore_dbg_class_static_var(const QoreClass* qc, const char* name) {
     return qore_class_private::get(*qc)->vars.find(name);
+}
+
+//! returns true if the current thread holds the write lock of the static variable \a var (qore#7876); debug builds
+//! only, for tests (see dlsym())
+extern "C" DLLEXPORT bool qore_dbg_static_var_write_locked(const void* var) {
+    return qore_var_rwlock_ops(static_cast<const QoreVarInfo*>(var)->rwl).writeLockedByCurrentThread();
 }
 
 //! replaces the value of the static variable \a var with \a v if no thread holds a lock of the variable
@@ -16900,10 +16916,65 @@ int QoreVarInfo::checkOwnerReleased(const char* name, ExceptionSink* xsink) cons
     return -1;
 }
 
+namespace {
+//! A static variable whose initializer the current thread is running (qore#7876)
+/** The frames of a thread form a stack: an initializer can read other variables, whose initializers then run in the
+    same thread.  An initializer that reads its own variable reads its current value instead of running again.
+*/
+struct StaticVarInitFrame {
+    const QoreVarInfo* var;
+    StaticVarInitFrame* next;
+};
+
+//! the innermost static variable whose initializer the current thread is running
+thread_local StaticVarInitFrame* static_var_init_frames = nullptr;
+
+//! pushes the frame of a static variable whose initializer the current thread runs, and pops it when destroyed
+class StaticVarInitScope {
+public:
+    explicit StaticVarInitScope(const QoreVarInfo* var) : frame{var, static_var_init_frames} {
+        static_var_init_frames = &frame;
+    }
+
+    ~StaticVarInitScope() {
+        assert(static_var_init_frames == &frame);
+        static_var_init_frames = frame.next;
+    }
+
+    StaticVarInitScope(const StaticVarInitScope&) = delete;
+    StaticVarInitScope& operator=(const StaticVarInitScope&) = delete;
+
+    //! returns true if the current thread is running the initializer of \a var
+    static bool running(const QoreVarInfo* var) {
+        for (const StaticVarInitFrame* f = static_var_init_frames; f; f = f->next) {
+            if (f->var == var) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    StaticVarInitFrame frame;
+};
+
+#ifdef DEBUG
+void static_var_init_hook(const QoreVarInfo* var, int phase) {
+    if (void (*hook)(const void*, int) = qore_static_var_init_hook.load(std::memory_order_acquire)) {
+        hook(var, phase);
+    }
+}
+#endif
+}
+
 int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pending) {
     printd(5, "QoreVarInfo::evalInit() %s committing %s var (exp: %s)\n", name, privpub(access), exp.getFullTypeName());
 
-    if (eval_init) {
+    if (eval_init.load(std::memory_order_acquire)) {
+        return 0;
+    }
+    // an initializer that reads its own variable sees its current value instead of recursing
+    if (StaticVarInitScope::running(this)) {
         return 0;
     }
 
@@ -16919,9 +16990,11 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     // The initializer is evaluated into its own sink: the caller's sink is shared by every initializer committed
     // with this one, so classifying it would let one initializer's exception decide another's outcome.
     ExceptionSink init_xsink;
-    // set while the initializer runs so that one that reads the variable itself sees its current value instead of
-    // recursing
-    eval_init = true;
+    // The variable is marked initialized only when its value is stored, under its write lock (qore#7876): a copy of
+    // the variable (the import copy of its class) or a read in another thread made while the initializer runs sees
+    // it uninitialized, and initializes it itself, instead of seeing it initialized without a value.  An initializer
+    // that another thread runs at the same time is not waited for; the first value stored is the initial value.
+    StaticVarInitScope init_scope(this);
     if (exp) {
         // the initializer runs with the parse options of the code that declares the variable, as a constant's does
         // (qore#6205) and as the code of a function runs with those of its declaration, not with those of the code
@@ -16951,18 +17024,22 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
         // the initializer is evaluated as a statement of its own (see design/temporary-lifetime.md)
         QoreScopedEvalHolder val(exp, true, &init_xsink);
         if (!init_xsink) {
-            assignInitFiltered(name, val.takeReferencedValue(), &init_xsink);
+            assignInitFiltered(name, val.takeReferencedValue(), &init_xsink, true);
         }
     } else {
-        init(&init_xsink);
+        // the variable starts as NOTHING (see init())
+        QoreAutoVarRWWriteLocker al(rwl);
+        if (!eval_init.load(std::memory_order_relaxed) && !finalized) {
+            val.set(getTypeInfo());
+            eval_init.store(true, std::memory_order_release);
+        }
     }
     if (!init_xsink) {
         return 0;
     }
 
-    // a variable whose initialization failed has no value; leaving it marked initialized would make every later
-    // read return a value that was never assigned
-    eval_init = false;
+    // a variable whose initialization failed has no value and stays uninitialized, so that every later read reports
+    // the failure instead of returning a value that was never assigned
     if (defer_pending && qore_is_deferred_runtime_init_exception(&init_xsink)) {
         init_xsink.clear();
         return 0;
@@ -16971,7 +17048,7 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     return -1;
 }
 
-int QoreVarInfo::assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink) {
+int QoreVarInfo::assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink, bool from_initializer) {
     ValueHolder holder(v, xsink);
     // the outcome must reflect only this initialization; deriving it from the sink state would report a spurious
     // failure whenever the caller's sink already held an unrelated exception
@@ -16985,8 +17062,40 @@ int QoreVarInfo::assignInitFiltered(const char* name, QoreValue v, ExceptionSink
             return -1;
         }
     }
-    // a slot with an optimized value type returns any value it cannot store
-    discard(assignInit(holder.release()), *ts);
+#ifdef DEBUG
+    if (from_initializer) {
+        static_var_init_hook(this, 0);
+    }
+#endif
+    // stored under the write lock, as an assignment is, so that a reader or a copy of the variable never sees a
+    // partly stored value (qore#7876); what is released is released after the lock
+    AbstractQoreNode* left;
+    {
+        QoreAutoVarRWWriteLocker al(rwl);
+#ifdef DEBUG
+        if (from_initializer) {
+            static_var_init_hook(this, 1);
+        }
+#endif
+        if (from_initializer && (eval_init.load(std::memory_order_relaxed) || finalized)) {
+            // initialized by another thread's initializer in the meantime, or its value released: this value is not
+            // the initial value
+            left = nullptr;
+        } else if (from_initializer && val.assigned) {
+            // the initializer assigned its own variable (its reads and writes of it do not run it again): its value
+            // replaces that assignment, as an assignment does
+            QoreValue nv = holder.release();
+            left = val.assignAssume(nv);
+            eval_init.store(true, std::memory_order_release);
+        } else {
+            // a slot with an optimized value type returns any value it cannot store
+            left = assignInit(holder.release());
+            if (from_initializer) {
+                eval_init.store(true, std::memory_order_release);
+            }
+        }
+    }
+    discard(left, *ts);
     return ts.raised() ? -1 : 0;
 }
 

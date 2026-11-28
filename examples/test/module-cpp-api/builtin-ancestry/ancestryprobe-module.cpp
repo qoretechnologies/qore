@@ -47,6 +47,11 @@
       source variable when its value is copied, with the libqore debug functions
       \c qore_dbg_set_static_var_copy_hook(), \c qore_dbg_class_static_var() and
       \c qore_dbg_static_var_try_replace() (qore#7843)
+    - <tt>AncestryProbe::staticVarInit(Program target, Program source, string path, string var, string func)</tt>:
+      calls \a func, whose first read of the static variable \a var runs its deferred initializer; the class is
+      imported into \a target after the initializer is evaluated and before its value is stored, and the store is
+      checked to hold the write lock of the variable, with the libqore debug functions
+      \c qore_dbg_set_static_var_init_hook() and \c qore_dbg_static_var_write_locked() (qore#7876)
     - <tt>AncestryProbe::copyResolve()</tt>: the classes of a scenario are copied and the copies are resolved as the
       copy of a whole namespace does, with the libqore debug function \c qore_dbg_copy_and_resolve_classes(), while
       the parent class of a class is still getting base classes and once it is complete (qore#7704)
@@ -1200,6 +1205,144 @@ QoreValue f_static_var_copy(const QoreListNode* args, RuntimeConfig&, ExceptionS
     return rv.release();
 }
 
+typedef void (*static_var_init_hook_setter_t)(void (*)(const void*, int));
+typedef bool (*static_var_write_locked_t)(const void*);
+
+//! the state of staticVarInit(): the variable whose first-run initialization the hook acts on, and what it saw
+struct StaticVarInitState {
+    copy_fault_t copy_fault = nullptr;
+    static_var_write_locked_t write_locked = nullptr;
+    std::atomic<const void*> var{nullptr};
+    //! the Programs and the class of the import made by the hook; set before the hook is armed
+    QoreProgram* target = nullptr;
+    QoreProgram* source = nullptr;
+    const char* path = nullptr;
+    //! the hash of the import made in phase 0, or nullptr
+    QoreHashNode* import = nullptr;
+    //! the exceptions of the import
+    ExceptionSink import_xsink;
+    int phase0 = 0;
+    int phase1 = 0;
+    //! the number of phase 1 calls made with the write lock of the variable held by the thread
+    int phase1_locked = 0;
+};
+
+StaticVarInitState static_var_init;
+
+//! the initialization hook of staticVarInit(): imports the class while the initializer's value is not stored yet
+//! (phase 0), and records whether the value is stored with the write lock of the variable held (phase 1)
+void static_var_init_hook(const void* var, int phase) {
+    if (var != static_var_init.var.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (!phase) {
+        if (!static_var_init.phase0++ && !static_var_init.import_xsink) {
+            static_var_init.import = static_var_init.copy_fault(static_var_init.target, static_var_init.source,
+                static_var_init.path, nullptr, false, 0, &static_var_init.import_xsink);
+        }
+        return;
+    }
+    ++static_var_init.phase1;
+    if (static_var_init.write_locked(var)) {
+        ++static_var_init.phase1_locked;
+    }
+}
+
+//! AncestryProbe::staticVarInit(Program target, Program source, string path, string var, string func): calls
+//! \a func in \a source, which reads the static variable \a var of class \a path first, while its initializer is
+//! deferred to its first read; when the initializer's value is evaluated and not stored yet, the class is imported
+//! into \a target as copyFault() does (qore#7876)
+/** Returns a hash with \c import (the hash of copyFault() for the import, or nothing if it was not made), \c phase0
+    and \c phase1 (the numbers of the calls of the initialization hook before and while the value was stored),
+    \c phase1_locked (the number of the latter made with the write lock of the variable held) and \c result (the
+    return value of \a func), or nothing in a release build
+*/
+QoreValue f_static_var_init(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    copy_fault_t copy_fault = get_copy_fault();
+    auto set_hook = reinterpret_cast<static_var_init_hook_setter_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_static_var_init_hook"));
+    auto find_var = reinterpret_cast<class_static_var_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_static_var"));
+    auto write_locked = reinterpret_cast<static_var_write_locked_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_static_var_write_locked"));
+    if (!copy_fault || !set_hook || !find_var || !write_locked) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> target(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> source(get_program(HARD_QORE_VALUE_OBJECT(args, 1), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(path, const QoreStringNode, args, 2);
+    HARD_QORE_VALUE_PARAM(var_name, const QoreStringNode, args, 3);
+    HARD_QORE_VALUE_PARAM(func, const QoreStringNode, args, 4);
+    const QoreClass* qc = source->findClass(path->c_str(), xsink);
+    if (!qc) {
+        if (!*xsink) {
+            xsink->raiseException("STATIC-VAR-INIT-ERROR", "class '%s' not found", path->c_str());
+        }
+        return QoreValue();
+    }
+    const void* var = find_var(qc, var_name->c_str());
+    if (!var) {
+        xsink->raiseException("STATIC-VAR-INIT-ERROR", "class '%s' has no static variable '%s'", path->c_str(),
+            var_name->c_str());
+        return QoreValue();
+    }
+
+    // armed for the call only; the state is reset when the hook is disarmed, also if the call fails
+    struct HookArm {
+        static_var_init_hook_setter_t set_hook;
+
+        HookArm(static_var_init_hook_setter_t set_hook, copy_fault_t copy_fault, static_var_write_locked_t write_locked,
+                QoreProgram* target, QoreProgram* source, const char* path, const void* var) : set_hook(set_hook) {
+            static_var_init.copy_fault = copy_fault;
+            static_var_init.write_locked = write_locked;
+            static_var_init.target = target;
+            static_var_init.source = source;
+            static_var_init.path = path;
+            static_var_init.import = nullptr;
+            static_var_init.phase0 = 0;
+            static_var_init.phase1 = 0;
+            static_var_init.phase1_locked = 0;
+            static_var_init.var.store(var, std::memory_order_release);
+            set_hook(static_var_init_hook);
+        }
+
+        ~HookArm() {
+            set_hook(nullptr);
+            static_var_init.var.store(nullptr, std::memory_order_release);
+            static_var_init.target = nullptr;
+            static_var_init.source = nullptr;
+            static_var_init.path = nullptr;
+        }
+
+        HookArm(const HookArm&) = delete;
+        HookArm& operator=(const HookArm&) = delete;
+    };
+    ValueHolder result(xsink);
+    ReferenceHolder<QoreHashNode> import(xsink);
+    {
+        HookArm arm(set_hook, copy_fault, write_locked, *target, *source, path->c_str(), var);
+        result = source->callFunction(func->c_str(), nullptr, xsink);
+        import = static_var_init.import;
+        static_var_init.import = nullptr;
+    }
+    xsink->assimilate(static_var_init.import_xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("import", import.release(), xsink);
+    rv->setKeyValue("phase0", static_cast<int64>(static_var_init.phase0), xsink);
+    rv->setKeyValue("phase1", static_cast<int64>(static_var_init.phase1), xsink);
+    rv->setKeyValue("phase1_locked", static_cast<int64>(static_var_init.phase1_locked), xsink);
+    rv->setKeyValue("result", result.release(), xsink);
+    return rv.release();
+}
+
 //! AncestryProbe::copyFaultGap(Program target, int step): a builtin class B with managed user data, a system
 //! constructor, methods, a static method, a member and a static variable, whose parent class A is still getting base
 //! classes, is created in a namespace of the calling Program and imported into \a target twice while A is open: once
@@ -1382,6 +1525,10 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
         autoHashOrNothingTypeInfo, 6, objectTypeInfo, QORE_PARAM_NO_ARG, "target", objectTypeInfo, QORE_PARAM_NO_ARG,
         "source", stringTypeInfo, QORE_PARAM_NO_ARG, "path", stringTypeInfo, QORE_PARAM_NO_ARG, "var",
         anyTypeInfo, QORE_PARAM_NO_ARG, "value", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step");
+    module_ns->addBuiltinVariant("staticVarInit", f_static_var_init, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo, 5, objectTypeInfo, QORE_PARAM_NO_ARG, "target", objectTypeInfo, QORE_PARAM_NO_ARG,
+        "source", stringTypeInfo, QORE_PARAM_NO_ARG, "path", stringTypeInfo, QORE_PARAM_NO_ARG, "var",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "func");
     module_ns->addBuiltinVariant("copyResolve", f_copy_resolve, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo);
 }
 

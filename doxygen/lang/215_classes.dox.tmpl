@@ -802,6 +802,21 @@ public class D {
 D::p = new Program(PO_NEW_STYLE);
     @endcode
 
+    @par Initialization of Static Class Variables
+    @parblock
+    The initializer of a static class variable runs when the class is committed, unless it reads a symbol that is not
+    available yet (a symbol of an AOT-compiled module that is linked later, or an external stub constant); it then
+    runs when the variable is first read or assigned.  An initializer that reads or assigns its own variable sees its
+    current value and does not run again; the value of the initializer then replaces any value it assigned.
+
+    While an initializer that runs at a first access runs, a first access in another thread does not wait for it:
+    that thread runs the initializer itself, and the first value stored is the initial value of the variable, which
+    every thread then reads, while the other values are released.  An initializer with side effects (one that
+    counts, opens a connection or registers a callback, for example) can therefore run more than once when the first
+    accesses to its variable are concurrent.  A copy of the class imported into another program while the
+    initializer runs is not initialized, and runs the initializer when it is first accessed.
+    @endparblock
+
     @section class_members Class Members
 
     @subsection public_members Public Member Declarations
