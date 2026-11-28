@@ -2396,28 +2396,27 @@ constexpr size_t QORE_RT_CROSS_MODULE_CALL_STATE_ALIGN = 16;
 QoreAOTContext* qore_rt_try_get_cross_module_fast_entry(QoreAOTContext* ctx, int32_t slot,
     const char* fast_symbol, const void** fast_fn);
 
-//! Calls a reference to an AOT function through the function's call-reference entry (qore#5578)
+//! Calls a reference to an AOT function or an AOT closure through its call-reference entry (qore#5578)
 /** The helpers qore_rt_call_ref_<r>_<a>_v1() take no argument (\c 0) or one argument of a native kind (\c int,
     \c float or \c bool, the latter as 0 or 1) and give a native value (\c int, \c float, \c bool as 0 or 1) or a
     NaN-boxed value (\c value, which the caller owns).  qore_rt_call_ref_boxed_v1() takes NaN-boxed arguments, which
     stay the caller's, and gives a NaN-boxed value.
 
-    The call is made only if the reference is a plain reference to a user function whose variant has a call-reference
-    entry (UserVariantBase::getAOTCallRefEntry()) taking parameters of the kinds of the arguments and returning a value
-    of the kind of the result (any kind for a NaN-boxed result), and the checks of every call through a reference
-    without the generic call path pass (qore_rt_admit_function_reference()), the function running in the caller's
-    Program; the helper then pushes the frame of the call, calls the entry with the AOT context of the variant in the
-    callee's Program, pops the frame and returns 1, with an exception in \a xsink if the callee raised one.
+    The call is made only if the value is a plain reference to a user function or a plain closure whose variant has a
+    call-reference entry (UserVariantBase::getAOTCallRefEntry()) taking parameters of the kinds of the arguments and
+    returning a value of the kind of the result (any kind for a NaN-boxed result), and the checks of every call through
+    a reference without the generic call path pass (qore_rt_admit_function_reference() for a function, the checks of
+    qore_rt_call_ref_closure_t() for a closure, which also reads its captured values); the callee runs in the caller's
+    Program or in a module's, which the helper enters as for a direct call of another module's function; the helper
+    then pushes the frame of the call, calls the entry with the AOT context of the variant in the callee's Program,
+    pops the frame and returns 1, with an exception in \a xsink if the callee raised one.
 
     @return 1 if the call was made (or refused with an exception, as the generic call path refuses it), with its value
     in \a result; 0 if nothing was done (\a result is not written), and the caller makes the call through the generic
     call path (qore_rt_call_closure_fast()); 2 (the helpers with a native result only) if the call was made through an
     entry that returns a NaN-boxed value, which the caller owns and converts, in the bits of \a result (NOTHING if the
-    callee raised an exception); QORE_RT_CALL_REF_NOT_FUNCREF if nothing was done because the value is not a reference
-    to a function (a closure, for example): the call site keeps the value, and does not call the helper again while
-    its call is made with that same value (the generic call path is always correct)
+    callee raised an exception)
 */
-#define QORE_RT_CALL_REF_NOT_FUNCREF (-1)
 int qore_rt_call_ref_int_0_v1(uint64_t ref_bits, int64_t* result, ExceptionSink* xsink);
 int qore_rt_call_ref_int_int_v1(uint64_t ref_bits, int64_t a0, int64_t* result, ExceptionSink* xsink);
 int qore_rt_call_ref_int_float_v1(uint64_t ref_bits, double a0, int64_t* result, ExceptionSink* xsink);
@@ -2439,9 +2438,8 @@ int qore_rt_call_ref_boxed_v1(uint64_t ref_bits, const uint64_t* args, int nargs
     ExceptionSink* xsink);
 //! qore_rt_call_ref_boxed_v1() for a call that gives the cleanup slots of the temporaries among its arguments
 /** The entry borrows them; they are released in the frame of the call once it returns, unless an exception is pending
-    (the caller releases them then, after the value); a refused call releases them; if nothing was done (0 or
-    QORE_RT_CALL_REF_NOT_FUNCREF), they are untouched, for the generic call path
-    (qore_rt_call_closure_fast_consume_args())
+    (the caller releases them then, after the value); a refused call releases them; if nothing was done (0), they are
+    untouched, for the generic call path (qore_rt_call_closure_fast_consume_args()); the same for a closure
 */
 int qore_rt_call_ref_boxed_given_v1(uint64_t ref_bits, const uint64_t* args, uint64_t** arg_cleanups, int nargs,
     uint64_t* result, ExceptionSink* xsink);

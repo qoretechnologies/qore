@@ -919,7 +919,12 @@ extern "C" void qore_aot_unregister_module_fast_entries_v1(const char* mod_name,
     int32_t num_entries);
 
 //! The highest number of parameters of a function with a call-reference entry (QoreAOTCallRefEntry)
+//! The highest number of parameters and captured values together of a closure with a call-reference entry
 constexpr unsigned QORE_AOT_CALLREF_MAX_PARAMS = 15;
+
+//! The highest number of captured values of a closure with a call-reference entry (as many as
+//! qore_ir_get_readonly_scalar_closure_captures() admits)
+constexpr unsigned QORE_AOT_CALLREF_MAX_CAPTURES = 4;
 
 //! The native entry of an AOT function that a call through a reference to it can take (qore#5578)
 /** The entry takes the arguments in an array of raw slots, one for each parameter, in the kind of the parameter
@@ -927,11 +932,17 @@ constexpr unsigned QORE_AOT_CALLREF_MAX_PARAMS = 15;
     value in the same raw form, in the kind of its return (BatchCalleeReturnKind).  qcc generates it as an adapter that
     calls the function's native fast entry, which reads nothing of its own AOT context (a context-independent fast
     entry), with the AOT context of the callee's Program; see QoreIRToLLVM::emitAOTCallRefEntries().
+
+    The entry of a closure (QoreAOTCallRefEntry::ncaptures) takes the values of the variables that the closure captures
+    after its arguments, one slot for each, in the order of QoreAOTCallRefEntry::capture_names, each in the native kind
+    of its variable: the adapter calls the closure's native fast entry
+    (<tt>\<closure\>_direct_fast(params..., captures..., ctx, xsink)</tt>), which takes them as parameters.
 */
 using QoreAOTCallRefFn = uint64_t (*)(const uint64_t* raw_args, QoreAOTContext* callee_ctx, ExceptionSink* xsink);
 
 //! Encodes the signature of a call-reference entry: the return kind in the low two bits, then two bits for each
-//! parameter kind, the first parameter's first (the code of qore#5578: ret | arg << 2)
+//! parameter kind, the first parameter's first (the code of qore#5578: ret | arg << 2); for a closure, the kinds of
+//! its captured values follow those of its parameters
 constexpr uint32_t qore_aot_callref_sig_code(uint8_t ret_kind, const uint8_t* kinds, unsigned nparams) {
     uint32_t code = ret_kind & 3;
     for (unsigned i = 0; i < nparams; ++i) {
@@ -950,10 +961,23 @@ struct QoreAOTCallRefEntry {
     QoreAOTCallRefFn cref_fn;
     //! the signature: qore_aot_callref_sig_code() of the return kind and the parameter kinds
     uint32_t sig_code;
-    //! the number of parameters, at most QORE_AOT_CALLREF_MAX_PARAMS
+    //! the number of parameters; with ncaptures, at most QORE_AOT_CALLREF_MAX_PARAMS
     uint8_t nparams;
-    //! the kind of each parameter (BatchCalleeParamKind)
+    //! the kind of each parameter (BatchCalleeParamKind), then of each captured value of a closure
     uint8_t kinds[QORE_AOT_CALLREF_MAX_PARAMS];
+    //! the number of captured values that the entry of a closure takes after its arguments (0 for a function), at
+    //! most QORE_AOT_CALLREF_MAX_CAPTURES
+    /** Each is a native int, float or bool (the closure captures read-only variables of those exact types only, see
+        qore_ir_get_readonly_scalar_closure_captures()), and the closure's body makes no call (qore#5578 A2: the
+        runtime reads them when the call is made, see qore_rt_call_ref_closure_t())
+    */
+    uint8_t ncaptures;
+    //! the names of the captured variables in the order of the entry's slots, or nullptr if it takes none
+    /** The order of a closure's captured variables at run time (the declaration order of the variables of the code
+        that the image loaded) is not the one that the compiler saw, so the runtime maps them by name (unique among
+        the variables that a closure captures: an inner declaration hides an outer one)
+    */
+    const char* const* capture_names;
 
     //! returns the kind of the value that the entry returns (BatchCalleeReturnKind)
     DLLLOCAL uint8_t retKind() const {
