@@ -525,7 +525,7 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
             writeFile(path, "<p>SET-7857</p>");
             code psetup = sub (Program p) { p.setParseOptions(opt); };
             assertThrows("TEMPLATE-SANDBOX-ERROR", "setup code.*more freedom", sub () {
-                new FileTemplate(path, StaticTextTemplateBase::DefaultProgramOptions, psetup, getSandbox());
+                new FileTemplate(path, StaticTextTemplateBase::DefaultProgramOptions, psetup, NOTHING, getSandbox());
             });
             FileTemplate trusted(path, StaticTextTemplateBase::DefaultProgramOptions, psetup);
             assertEq("<p>SET-7857</p>", trusted.render(now_us(), {}).body);

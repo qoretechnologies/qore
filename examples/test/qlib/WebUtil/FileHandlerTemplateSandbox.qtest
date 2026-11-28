@@ -333,20 +333,28 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
     }
 
     contextFieldsTest() {
-        hash<auto> h = addHandler({"template_headers": ("x-test",)}, True);
-        writeFile(h.root + DirSep + "f.qhtml", "{{ $ctx.method }}|{{ $ctx.resource_path }}|{{ $ctx.url_root }}|"
-            "{{ $ctx.params.a }}|{{ $ctx.headers.\"x-test\" }}|{{ $ctx.headers.authorization ?? \"none\" }}|"
-            "{{ $ctx.headers.cookie ?? \"none\" }}|{{ $ctx.headers.\"proxy-authorization\" ?? \"none\" }}|"
-            "{{ $ctx.user ?? \"nouser\" }}|{{ $ctx.ssl ? \"https\" : \"http\" }}|{{ $ctx.path }}");
-        hash<auto> rv = request(h.url + "/f.qhtml?a=1", {
-            "Authorization": Credential,
-            "Cookie": CookieValue,
-            "Proxy-Authorization": Credential,
-            "X-Test": "x7857",
-        });
-        assertEq(200, rv.code, rv.body);
-        assertEq(sprintf("GET|f.qhtml|%s|1|x7857|none|none|none|nouser|http|%s/f.qhtml?a=1", h.url.substr(1),
-            h.url.substr(1)), rv.body);
+        # without setup code, and with setup code, which makes the template one whose code the request filter of
+        # trusted-mode templates applies to (see FileTemplate::runsRestrictedCode()): a restricted template gets
+        # its TemplateRequestInfo hash in both cases
+        foreach *code psetup in ((NOTHING, sub (Program p) {})) {
+            string mode = psetup ? "with setup code" : "without setup code";
+            # values of different types, so that the hash is not typed for one of them
+            hash<auto> opt = {"template_headers": ("x-test",), "psetup": psetup};
+            hash<auto> h = addHandler(opt, True);
+            writeFile(h.root + DirSep + "f.qhtml", "{{ $ctx.method }}|{{ $ctx.resource_path }}|{{ $ctx.url_root }}|"
+                "{{ $ctx.params.a }}|{{ $ctx.headers.\"x-test\" }}|{{ $ctx.headers.authorization ?? \"none\" }}|"
+                "{{ $ctx.headers.cookie ?? \"none\" }}|{{ $ctx.headers.\"proxy-authorization\" ?? \"none\" }}|"
+                "{{ $ctx.user ?? \"nouser\" }}|{{ $ctx.ssl ? \"https\" : \"http\" }}|{{ $ctx.path }}");
+            hash<auto> rv = request(h.url + "/f.qhtml?a=1", {
+                "Authorization": Credential,
+                "Cookie": CookieValue,
+                "Proxy-Authorization": Credential,
+                "X-Test": "x7857",
+            });
+            assertEq(200, rv.code, mode + ": " + rv.body);
+            assertEq(sprintf("GET|f.qhtml|%s|1|x7857|none|none|none|nouser|http|%s/f.qhtml?a=1", h.url.substr(1),
+                h.url.substr(1)), rv.body, mode);
+        }
     }
 
     setupReplacesSandboxTest() {
@@ -760,10 +768,14 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
     }
 
     #! renders a dump of the template headers in a restricted handler with the given options
-    private string dumpHeaders(*hash<auto> opt, *code cx_hook) {
+    private string dumpHeaders(*hash<auto> opt, *code cx_hook, *softlist<string> credential_headers) {
         hash<auto> h = addHandler(opt, True);
         TestFileHandler fh = h.handler;
         fh.cx_hook = cx_hook;
+        if (credential_headers) {
+            # the handler's opt-in to credential fields (no authenticator of the platform)
+            fh.setRequestCredentialHeaders(credential_headers);
+        }
         writeFile(h.root + DirSep + "h.qhtml", "<p>{{ sprintf(\"%y\", $ctx.headers) }}</p>");
         hash<auto> rv = request(h.url + "/h.qhtml", {
             "X-Api-Key": "KEY7857",
@@ -818,10 +830,18 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         assertNotContains(Credential, body, "credential");
 
         # a credential field is given only if it is added explicitly
-        body = dumpHeaders({"template_headers": ("Authorization", "x-api-key")});
-        assertContains(Credential, body, "added credential");
+        # a credential field that the request filter withholds is not given even if it is named in the option
+        body = dumpHeaders({"template_headers": ("Authorization", "x-api-key", "cookie")});
+        assertNotContains(Credential, body, "credential named in template_headers");
+        assertNotContains("COOKIE7857", body, "cookie named in template_headers");
         assertContains("KEY7857", body, "added api key");
-        assertNotContains("COOKIE7857", body, "cookie");
+
+        # the handler's opt-in to the Authorization field (setRequestCredentialHeaders()) is honoured, also without
+        # the option; the cookie is never given
+        body = dumpHeaders(NOTHING, NOTHING, "authorization");
+        assertContains(Credential, body, "opted-in credential");
+        assertNotContains("COOKIE7857", body, "cookie with opt-in");
+        assertNotContains("KEY7857", body, "api key with opt-in");
 
         # the referer is given only if it is added
         body = dumpHeaders({"template_headers": ("Referer",)});
