@@ -65,17 +65,17 @@ public const string CCS_CUSTOMIZED = "customized";
 /** this class can be specialized to provide for user-defined connection types
 
     @par Lending a Connection
-    A connection object that trusted code lends to restricted or sandboxed code (see
-    @ref sandbox_lent_connections) lends its configuration with it: the code that holds the object can read its URL,
-    options and credentials, as it can use its clients.  Code that may not receive the host's secrets (sandboxed code,
+    A connection object that trusted code lends to restricted or sandboxed code (see @ref sandbox_lent_connections)
+    lends its configuration with it: the code that holds the object can read its URL, options and credentials, as it can
+    use its clients (see @ref sandbox_lent_ownership).  Code that may not receive the host's secrets (sandboxed code,
     and code restricted from external information) gets connection objects from lookup functions such as
     @ref ConnectionProvider::get_connection() "get_connection()" only from modules that resolve names for it (see
-    @ref connectionprovider_caller_scoped), and other connection objects only when trusted code lends or grants them.
-    A host that wants restricted code to use a connection without its credentials lends it a data provider or a client
-    created from the connection instead: a data provider does not give restricted code the connection object that it
-    was created from, nor credentials that it keeps itself (see checkCallerMayReceiveConnection()), while a client,
-    also the client that a data provider uses and returns, keeps its credentials from restricted code only where its
-    class documents it.
+    @ref connectionprovider_caller_scoped), and other connection objects only when trusted code lends or grants them.  A
+    host that wants restricted code to use a connection without its credentials lends it a data provider or a client
+    created from the connection instead: a data provider does not give restricted code the connection object that it was
+    created from, nor credentials that it keeps itself (see checkCallerMayReceiveConnection()), while a client, also the
+    client that a data provider uses and returns, keeps its credentials from restricted code only where its class
+    documents it.
 
     @deprecated use AbstractConnectionWithInfo instead
 */

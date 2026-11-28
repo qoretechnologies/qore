@@ -1475,6 +1475,15 @@ authenticate();
     copy it for another URL, for example) reach what the restricted code chooses; hand over the connection object
     instead.
 
+    @anchor sandbox_lent_ownership
+    Restricted and sandboxed code gets only its own interfaces, connections and their clients, and what trusted code
+    lends it: the lookups of connections by name are scoped to the caller
+    (<a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>), and in Qorus sandboxed code
+    gets the connections of its own group.  A borrower sees exactly what it is lent, so a lent object's configuration
+    or credentials that reach the code that it was lent to do not cross from one owner to another: a report of such a
+    case is a security issue only with a concrete scenario that names who owns the object, which restricted code
+    borrows it, and why that code must not read it.
+
     A lent object lends what its methods and members give, and a connection object gives its configuration: the code
     that the host lends a connection to can read its URL, options and credentials, as it can use its clients (see
     @ref sandbox_lent_connections).  Code that may not receive the host's secrets (sandboxed code, and code restricted

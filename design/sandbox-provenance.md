@@ -304,6 +304,15 @@ Program is not counted, the provenance frames from the one innermost at entry do
 of native code are decided as without it. The user-facing text is `sandbox_lent_objects` in
 doxygen/lang/222_sandboxing.dox.tmpl. Tests: examples/test/qore/security/caller-restriction-capability.qtest.
 
+Ownership rule (qore#7945): restricted or sandboxed code gets only its own interfaces, connections and their clients
+(in Qorus, its own group's; `get_connection*()` are caller-scoped, qore#6844) and what trusted code lends it, and a
+borrower sees exactly what it is lent, so a lent object's configuration or credentials reaching its borrower is not a
+cross-owner leak. Security triage of such a report first establishes a concrete cross-owner scenario (who owns the
+object, which restricted code borrows it, why the borrower must not read it) before any core change (a member read
+filter, redaction of lent objects) is considered. What a lent object holds without lending it stays with its owner:
+a data provider does not give restricted code the connection that it was created from
+(`AbstractConnection::checkCallerMayReceiveConnection()`). User-facing text: `sandbox_lent_ownership`.
+
 ## The immediate caller of library code (qore#7302)
 
 The caller walk (`qore_get_caller_domain_restrictions()`, `qore_find_caller_program()`) answers for the nearest
