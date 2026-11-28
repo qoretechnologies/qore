@@ -145,16 +145,27 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         A request is run in the root directory with runConfined(), which also refuses a path that a concurrent change
         of the file system made leave the root directory after this check.
 
+        The error names the normalized path and the root directory, except for code restricted from external
+        information (see
+        @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
+        code that the provider is lent to: it names the path as the caller gave it, and not the root directory
+        (qore#7927).
+
         @param path the path to check; normalized relative to the root directory on output
 
         @throw SANDBOX-ERROR the path is outside of the root directory, or it cannot be resolved
     */
     final private checkPath(reference<string> path) {
+        string given = path;
         path = normalize_dir(path, root);
         if (!FileDataProviderBase::isUnder(path, root)) {
+            # the host directories only for a caller that could read them itself (qore#7927)
+            if (!SandboxManager::callerMayReadExternalInfo()) {
+                throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of the sandbox", given);
+            }
             throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of sandbox %y", path, root);
         }
-        checkRealPath(path, getRealRoot());
+        checkRealPath(path, getRealRoot(), given);
     }
 
     #! Removes the given path, as @ref FsUtil::remove_path() "remove_path()" does, confined to the root directory
@@ -172,39 +183,73 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         string real_root = getRealRoot();
         *hash<auto> h = hlstat(path);
         if (h.type == "DIRECTORY") {
-            checkTreeLinks(path, real_root);
+            runHidingRoot(real_root, sub () { checkTreeLinks(path, real_root, getRootRelativePath(path)); });
         }
         runConfined(sub () { remove_path(path); });
     }
 
     #! Checks that the real path of the given path is under the real path of the root directory
-    private:internal checkRealPath(string path, string real_root) {
+    /** @param path the normalized path to check, under the root directory
+        @param real_root the real path of the root directory
+        @param given the path as the caller gave it, or relative to the root directory, for the error given to code
+        restricted from external information (qore#7927)
+    */
+    private:internal checkRealPath(string path, string real_root, string given) {
         *string real = FileDataProviderBase::getRealPath(path);
         if (!real) {
+            # the host directories only for a caller that could read them itself (qore#7927)
+            if (!SandboxManager::callerMayReadExternalInfo()) {
+                throw "SANDBOX-ERROR", sprintf("%y: attempt to access a path that cannot be resolved in the sandbox",
+                    given);
+            }
             throw "SANDBOX-ERROR", sprintf("%y: attempt to access a path that cannot be resolved in sandbox %y", path,
                 root);
         }
         if (!FileDataProviderBase::isUnder(real, real_root)) {
+            if (!SandboxManager::callerMayReadExternalInfo()) {
+                throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of the sandbox through a symbolic "
+                    "link", given);
+            }
             throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of sandbox %y through a symbolic link",
                 path, root);
         }
     }
 
     #! Checks the symbolic links in the given directory and its subdirectories with checkRealPath()
-    private:internal checkTreeLinks(string dir_path, string real_root) {
+    /** @param dir_path the normalized path of the directory, under the root directory
+        @param real_root the real path of the root directory
+        @param rel_path the path of the directory relative to the root directory, for the errors given to code
+        restricted from external information (qore#7927)
+    */
+    private:internal checkTreeLinks(string dir_path, string real_root, string rel_path) {
         # directory entries are file-system bytes, which may not be valid text in the path's encoding
         Dir dir("ISO-8859-1");
         dir.chdir(dir_path);
         string parent = binary_to_string(binary(dir_path), "ISO-8859-1");
+        string rel_parent = binary_to_string(binary(rel_path), "ISO-8859-1");
         foreach string name in (dir.listNames()) {
             string path = join_paths(parent, name);
+            string rel = join_paths(rel_parent, name);
             *hash<auto> h = hlstat(path);
             if (h.type == "SYMBOLIC-LINK") {
-                checkRealPath(path, real_root);
+                checkRealPath(path, real_root, rel);
             } else if (h.type == "DIRECTORY") {
-                checkTreeLinks(path, real_root);
+                checkTreeLinks(path, real_root, rel);
             }
         }
+    }
+
+    #! Returns the normalized path under the root directory relative to the root directory (\c "." for the root)
+    private:internal string getRootRelativePath(string path) {
+        if (path == root || path + DirSep == root) {
+            return ".";
+        }
+        # character lengths and offsets, as in isUnder()
+        int len = root.length();
+        if (len && root[len - 1] != DirSep) {
+            ++len;
+        }
+        return path.substr(len);
     }
 
     #! Runs the file-system operation of a request, confined to the root directory when "lock" and "root" are set
@@ -218,6 +263,9 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
 
         @return the return value of the operation
 
+        For code restricted from external information, the host paths of the root directory in the description of
+        an exception that the operation raises are given relative to the root directory (see runHidingRoot())
+
         @throw SANDBOX-ERROR the root directory cannot be resolved
         @throw FILESYSTEM-ACCESS-DENIED the operation reached a file outside of the root directory
     */
@@ -228,17 +276,87 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         string real_root = getRealRoot();
         # every path is under the root directory of the file system
         if (real_root == DirSep) {
+            return runHidingRoot(real_root, op);
+        }
+        return runHidingRoot(real_root, auto sub () {
+            return SandboxManager::callWithFilesystemRoot(real_root, readonly ? QSEC_READ : QSEC_ALL, op);
+        });
+    }
+
+    #! Runs the operation, giving the errors that it raises without the root directory's host path (qore#7927)
+    /** The paths of a request are made absolute in the root directory by checkPath(), so the errors of the file
+        system name the root directory; code restricted from external information (see
+        @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
+        code that the provider is lent to, gets them relative to it.  The exception is rethrown with its call stack;
+        exceptions chained to it are not changed.
+
+        @param real_root the real path of the root directory
+        @param op the operation
+
+        @return the return value of the operation
+    */
+    private:internal auto runHidingRoot(string real_root, code op) {
+        if (SandboxManager::callerMayReadExternalInfo()) {
             return op();
         }
-        return SandboxManager::callWithFilesystemRoot(real_root, readonly ? QSEC_READ : QSEC_ALL, op);
+        try {
+            return op();
+        } catch (hash<ExceptionInfo> ex) {
+            auto desc = ex.desc;
+            if (desc.typeCode() == NT_STRING) {
+                desc = hideRoot(desc, real_root);
+            }
+            auto arg = ex.arg;
+            if (arg.typeCode() == NT_STRING) {
+                arg = hideRoot(arg, real_root);
+            }
+            rethrow ex.err, desc, arg;
+        }
+    }
+
+    #! Returns the text with the paths under the root directory relative to it, and the root directory as \c "."
+    private:internal string hideRoot(string text, string real_root) {
+        # the longer path first, so that a root directory whose name is a prefix of the other one is replaced whole
+        list<string> dirs = map $1, (root, real_root), $1.val() && $1 != DirSep;
+        if (dirs.size() == 2) {
+            if (dirs[0] == dirs[1]) {
+                dirs = (dirs[0],);
+            } else if (dirs[1].length() > dirs[0].length()) {
+                dirs = (dirs[1], dirs[0]);
+            }
+        }
+        foreach string dir in (dirs) {
+            if (dir[dir.length() - 1] == DirSep) {
+                dir = dir.substr(0, -1);
+            }
+            text = replace(text, dir + DirSep, "");
+            # the root directory itself, but not a directory whose name starts with its name
+            int i = 0;
+            while ((i = text.find(dir, i)) != -1) {
+                int end = i + dir.length();
+                if (end == text.length() || !(text[end] =~ /^[[:alnum:]._~+-]$/)) {
+                    splice text, i, dir.length(), ".";
+                    ++i;
+                } else {
+                    i = end;
+                }
+            }
+        }
+        return text;
     }
 
     #! Returns the real path of the root directory
-    /** @throw SANDBOX-ERROR the root directory cannot be resolved
+    /** The error names the root directory, except for code restricted from external information (qore#7927)
+
+        @throw SANDBOX-ERROR the root directory cannot be resolved
     */
     private:internal string getRealRoot() {
         *string real_root = FileDataProviderBase::getRealPath(root);
         if (!real_root) {
+            # the host directories only for a caller that could read them itself (qore#7927)
+            if (!SandboxManager::callerMayReadExternalInfo()) {
+                throw "SANDBOX-ERROR", "the sandbox directory cannot be resolved";
+            }
             throw "SANDBOX-ERROR", sprintf("the sandbox directory %y cannot be resolved", root);
         }
         return real_root;
