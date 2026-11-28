@@ -40,16 +40,7 @@ public:
     DLLLOCAL MatrixXd fitTransform(const MatrixXd& X, const VectorXd& y,
         ExceptionSink* xsink);
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "RFE"; }
-
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
 
     //! Get boolean support mask (True = feature selected)
     DLLLOCAL QoreListNode* getSupport(ExceptionSink* xsink) const;
@@ -57,9 +48,19 @@ public:
     //! Get feature ranking (1 = selected, 2+ = elimination round)
     DLLLOCAL QoreListNode* getRanking(ExceptionSink* xsink) const;
 
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreRFE* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     //! The state that a fit computes
@@ -90,7 +91,6 @@ private:
     std::vector<bool> support;
     std::vector<int> ranking;  // 1 = selected, 2+ = elimination round
     std::vector<std::string> field_names;
-    mutable std::mutex mtx;
 };
 
 #endif

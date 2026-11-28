@@ -396,7 +396,7 @@ QoreListNode* QoreSVM::predictMatrix(const MatrixXd& X,
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreSVM::serializeState() const {
+std::vector<uint8_t> QoreSVM::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     MLSerialization::writeScalar(buf, C);
     MLSerialization::writeString(buf, kernel);

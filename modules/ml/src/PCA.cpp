@@ -451,7 +451,7 @@ QoreListNode* QorePCA::getStddev(ExceptionSink* xsink) {
     return eigenVectorToQoreList(stddev_vec);
 }
 
-std::vector<uint8_t> QorePCA::serializeState() const {
+std::vector<uint8_t> QorePCA::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, n_components);

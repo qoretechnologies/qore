@@ -537,7 +537,7 @@ void QoreLasso::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
     fitted = true;
 }
 
-std::vector<uint8_t> QoreLasso::serializeState() const {
+std::vector<uint8_t> QoreLasso::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeScalar(buf, alpha);

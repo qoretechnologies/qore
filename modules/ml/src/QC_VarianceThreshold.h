@@ -35,15 +35,7 @@ public:
     DLLLOCAL MatrixXd transform(const MatrixXd& X, ExceptionSink* xsink) const;
     DLLLOCAL MatrixXd fitTransform(const MatrixXd& X, ExceptionSink* xsink);
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "VarianceThreshold"; }
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
 
     //! Get per-feature variances (from fit)
     DLLLOCAL QoreListNode* getVariances(ExceptionSink* xsink) const;
@@ -51,9 +43,19 @@ public:
     //! Get the mask of selected features (true = kept)
     DLLLOCAL QoreListNode* getSupport(ExceptionSink* xsink) const;
 
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreVarianceThreshold* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     //! computes a new fit of @p X without changing the selector; returns -1 after raising an exception
@@ -67,7 +69,6 @@ private:
     std::vector<bool> support;  //!< true = feature kept
     int n_selected = 0;
     std::vector<std::string> field_names;
-    mutable std::mutex mtx;
 };
 
 #endif

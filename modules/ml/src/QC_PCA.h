@@ -48,8 +48,10 @@ public:
           center(center), scale(scale) {
     }
 
-    DLLLOCAL int getNumComponents() const { return actual_n_components; }
-    DLLLOCAL bool isFitted() const override { return fitted; }
+    DLLLOCAL int getNumComponents() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return actual_n_components;
+    }
 
     DLLLOCAL std::string getAlgorithmName() const override { return "PCA"; }
 
@@ -88,16 +90,20 @@ public:
     //! Get standard deviation vector
     DLLLOCAL QoreListNode* getStddev(ExceptionSink* xsink);
 
-    //! Store field names
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
-
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QorePCA* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     //! The fitted state, kept aside while a fit and transform that can fail runs
@@ -137,7 +143,6 @@ private:
     bool fitted = false;
     std::vector<std::string> field_names;
 
-    mutable std::mutex mtx;
 };
 
 #endif // _QORE_MODULE_ML_QC_PCA_H

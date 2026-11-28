@@ -29,6 +29,11 @@
 
 #include <limits>
 
+#ifdef DEBUG
+#include <atomic>
+#include <condition_variable>
+#endif
+
 int mlCheckFieldKeys(const std::vector<std::string>& field_names, ExceptionSink* xsink) {
     for (size_t i = 0; i < field_names.size(); ++i) {
         if (i && !(i % 100) && qore_check_cancel(xsink, "checking field names")) {
@@ -243,3 +248,79 @@ RowVectorXd qoreListToRowVector(const QoreListNode* list, ExceptionSink* xsink) 
     }
     return row;
 }
+
+#ifdef DEBUG
+namespace {
+//! the hold point of the tests of the state locks (qore#7893)
+struct MLDbgHold {
+    std::mutex m;
+    std::condition_variable cond;
+    //! true while a point is armed and not reached, read without the lock by the points that are not armed
+    std::atomic<bool> armed{false};
+    //! the armed point
+    std::string point;
+    //! a thread was held at the point
+    bool held = false;
+    //! the held thread may continue, or the hold was released before the point was reached
+    bool released = false;
+    //! a thread waited for the lock of a model or of a validator while a thread was held
+    bool contended = false;
+};
+
+MLDbgHold ml_dbg_hold;
+}
+
+void mlDbgHoldPoint(const char* point) {
+    if (!ml_dbg_hold.armed.load()) {
+        return;
+    }
+    std::unique_lock<std::mutex> lk(ml_dbg_hold.m);
+    if (!ml_dbg_hold.armed.load() || ml_dbg_hold.point != point) {
+        return;
+    }
+    ml_dbg_hold.armed.store(false);
+    ml_dbg_hold.held = true;
+    ml_dbg_hold.cond.notify_all();
+    ml_dbg_hold.cond.wait(lk, [] { return ml_dbg_hold.released; });
+}
+
+void mlDbgNoteLockWait() {
+    std::lock_guard<std::mutex> lk(ml_dbg_hold.m);
+    if (ml_dbg_hold.held && !ml_dbg_hold.released) {
+        ml_dbg_hold.contended = true;
+        ml_dbg_hold.released = true;
+        ml_dbg_hold.cond.notify_all();
+    }
+}
+
+void mlDbgHoldArm(const std::string& point) {
+    std::lock_guard<std::mutex> lk(ml_dbg_hold.m);
+    ml_dbg_hold.point = point;
+    ml_dbg_hold.held = false;
+    ml_dbg_hold.released = false;
+    ml_dbg_hold.contended = false;
+    ml_dbg_hold.armed.store(true);
+}
+
+bool mlDbgHoldWait() {
+    std::unique_lock<std::mutex> lk(ml_dbg_hold.m);
+    ml_dbg_hold.cond.wait(lk, [] { return ml_dbg_hold.held || ml_dbg_hold.released; });
+    return ml_dbg_hold.held;
+}
+
+QoreHashNode* mlDbgHoldRelease() {
+    bool held, contended;
+    {
+        std::lock_guard<std::mutex> lk(ml_dbg_hold.m);
+        ml_dbg_hold.armed.store(false);
+        ml_dbg_hold.released = true;
+        ml_dbg_hold.cond.notify_all();
+        held = ml_dbg_hold.held;
+        contended = ml_dbg_hold.contended;
+    }
+    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    h->setKeyValue("held", held, nullptr);
+    h->setKeyValue("contended", contended, nullptr);
+    return h;
+}
+#endif

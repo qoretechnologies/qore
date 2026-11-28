@@ -64,34 +64,38 @@ public:
     DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names = nullptr);
 
-    //! Whether the imputer has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "Imputer"; }
 
     //! Get imputer info
     DLLLOCAL QoreHashNode* getInfo(ExceptionSink* xsink) const;
 
-    //! Store field names
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
-
     //! Transform a single row (no lock, no fitted check)
     DLLLOCAL RowVectorXd transformRow(const RowVectorXd& row, ExceptionSink* xsink) const;
 
     //! Getters
-    DLLLOCAL int getNumFeatures() const { return n_features; }
+    DLLLOCAL int getNumFeatures() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return n_features;
+    }
     DLLLOCAL const std::string& getStrategy() const { return strategy; }
 
     //! Get fill values as a Qore list
     DLLLOCAL QoreListNode* getFillValuesList(ExceptionSink* xsink) const;
 
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QoreImputer* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     std::string strategy;       // "mean", "median", "most_frequent", "constant"
@@ -102,8 +106,6 @@ private:
     VectorXd fill_values;       // one per feature
 
     std::vector<std::string> field_names;
-
-    mutable std::mutex mtx;
 
     //! Compute the median of non-NaN values in a column
     DLLLOCAL static double computeMedian(const MatrixXd& data, Eigen::Index col);

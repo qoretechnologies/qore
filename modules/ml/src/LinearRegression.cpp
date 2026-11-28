@@ -129,6 +129,7 @@ void QoreLinearRegression::fit(const MatrixXd& X, const VectorXd& y, ExceptionSi
         feature_means = std::move(new_means);
         feature_stds = std::move(new_stds);
     }
+    ML_DBG_HOLD_POINT("fit-field-names");
     if (names) {
         field_names.swap(new_names);
     }
@@ -448,7 +449,7 @@ void QoreLinearRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& y,
     fitted = true;
 }
 
-std::vector<uint8_t> QoreLinearRegression::serializeState() const {
+std::vector<uint8_t> QoreLinearRegression::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeBool(buf, fit_intercept);

@@ -55,21 +55,7 @@ public:
 
     DLLLOCAL QoreHashNode* getFeatureImportances(ExceptionSink* xsink) const;
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "RandomForest"; }
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
-    DLLLOCAL void setTargetField(const std::string& name) {
-        target_field = name;
-    }
-    DLLLOCAL const std::string& getTargetField() const {
-        return target_field;
-    }
 
     //! Get all tree data for ONNX export
     DLLLOCAL QoreListNode* getTreesData(ExceptionSink* xsink) const;
@@ -78,17 +64,37 @@ public:
     DLLLOCAL int getNumTrees() const { return n_trees; }
 
     //! Get number of features
-    DLLLOCAL int getNumFeatures() const { return n_features; }
+    DLLLOCAL int getNumFeatures() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return n_features;
+    }
 
     //! Get number of classes (0 for regression)
-    DLLLOCAL int getNumClasses() const { return n_classes; }
+    DLLLOCAL int getNumClasses() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return n_classes;
+    }
 
     //! Get class labels
     DLLLOCAL QoreListNode* getClasses(ExceptionSink* xsink) const;
 
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreRandomForest* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
+
+    DLLLOCAL std::string getTargetFieldLocked() const override {
+        return target_field;
+    }
 
 private:
     int n_trees;
@@ -108,7 +114,6 @@ private:
     std::vector<double> classes;
     std::vector<std::string> field_names;
     std::string target_field;
-    mutable std::mutex mtx;
 
     DLLLOCAL int computeMaxFeatures() const;
     DLLLOCAL QoreHashNode* predictInternal(const RowVectorXd& point,

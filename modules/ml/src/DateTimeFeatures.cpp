@@ -120,7 +120,7 @@ QoreListNode* QoreDateTimeFeatures::getOutputFeatureNames(ExceptionSink* xsink) 
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreDateTimeFeatures::serializeState() const {
+std::vector<uint8_t> QoreDateTimeFeatures::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     MLSerialization::writeStringVector(buf, features);
     return buf;

@@ -33,23 +33,24 @@ public:
     DLLLOCAL MatrixXd transform(const MatrixXd& X, ExceptionSink* xsink) const;
     DLLLOCAL MatrixXd fitTransform(const MatrixXd& X, ExceptionSink* xsink);
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "PolynomialFeatures"; }
-
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
 
     DLLLOCAL QoreListNode* getOutputFeatureNames(ExceptionSink* xsink) const;
     DLLLOCAL int getNumOutputFeatures() const;
 
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QorePolynomialFeatures* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     //! Generate the list of (feature_index, ...) tuples for all polynomial terms
@@ -77,7 +78,6 @@ private:
     int n_output_cols = 0;
     std::vector<Term> terms;
     std::vector<std::string> field_names;
-    mutable std::mutex mtx;
 };
 
 #endif

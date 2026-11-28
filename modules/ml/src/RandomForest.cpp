@@ -133,6 +133,7 @@ void QoreRandomForest::fit(const MatrixXd& X, const VectorXd& y,
         classes = std::move(new_classes);
     }
     trees = std::move(new_trees);
+    ML_DBG_HOLD_POINT("fit-field-names");
     if (names) {
         field_names.swap(new_names);
     }
@@ -413,7 +414,7 @@ QoreListNode* QoreRandomForest::getClasses(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreRandomForest::serializeState() const {
+std::vector<uint8_t> QoreRandomForest::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, n_trees);
     MLSerialization::writeInt32(buf, max_depth);

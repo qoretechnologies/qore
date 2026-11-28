@@ -239,12 +239,13 @@ QoreListNode* QorePolynomialFeatures::getOutputFeatureNames(
 }
 
 int QorePolynomialFeatures::getNumOutputFeatures() const {
+    std::lock_guard<std::mutex> lk(mtx);
     return n_output_cols;
 }
 
 // --- Serialization ---
 
-std::vector<uint8_t> QorePolynomialFeatures::serializeState() const {
+std::vector<uint8_t> QorePolynomialFeatures::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, degree);
     MLSerialization::writeBool(buf, include_bias);

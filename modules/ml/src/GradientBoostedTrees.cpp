@@ -697,7 +697,7 @@ QoreListNode* QoreGradientBoostedTrees::getClasses(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreGradientBoostedTrees::serializeState() const {
+std::vector<uint8_t> QoreGradientBoostedTrees::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, n_estimators);
     MLSerialization::writeScalar(buf, learning_rate);

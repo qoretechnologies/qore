@@ -219,8 +219,10 @@ lr.update(new_batch, 0.01);
     @throw ML-DATA-ERROR data format errors
 */
 nothing LinearRegression::update(list<hash<auto>> data, float learning_rate) {
-    const std::vector<std::string>& feat_names = lr->getFieldNames();
-    const std::string& target_name = lr->getTargetField();
+    // the field names and the target field of the same fit
+    std::vector<std::string> feat_names;
+    std::string target_name;
+    lr->getFieldState(feat_names, target_name);
     if (feat_names.empty() || target_name.empty()) {
         xsink->raiseException("ML-LINEAR-REGRESSION-ERROR",
             "model was fitted with fitMatrix(); use updateMatrix() or fit() with hash records first");

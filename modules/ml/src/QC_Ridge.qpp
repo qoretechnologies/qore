@@ -210,8 +210,10 @@ nothing Ridge::fitMatrix(list<list<float>> X, list<float> y) {
     @throw ML-DATA-ERROR data format errors
 */
 nothing Ridge::update(list<hash<auto>> data, float learning_rate) {
-    const std::vector<std::string>& feat_names = ridge->getFieldNames();
-    const std::string& target_name = ridge->getTargetField();
+    // the field names and the target field of the same fit
+    std::vector<std::string> feat_names;
+    std::string target_name;
+    ridge->getFieldState(feat_names, target_name);
     if (feat_names.empty() || target_name.empty()) {
         xsink->raiseException("ML-RIDGE-ERROR",
             "model was fitted with fitMatrix(); use updateMatrix() or fit() with hash records first");

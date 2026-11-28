@@ -253,7 +253,7 @@ QoreListNode* QoreImputer::getFillValuesList(ExceptionSink* xsink) const {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreImputer::serializeState() const {
+std::vector<uint8_t> QoreImputer::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeString(buf, strategy);

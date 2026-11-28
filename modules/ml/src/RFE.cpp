@@ -251,7 +251,7 @@ QoreListNode* QoreRFE::getRanking(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreRFE::serializeState() const {
+std::vector<uint8_t> QoreRFE::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, n_features_to_select);
     MLSerialization::writeInt32(buf, step);

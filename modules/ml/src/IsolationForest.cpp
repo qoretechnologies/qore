@@ -340,7 +340,7 @@ QoreListNode* QoreIsolationForest::getTrees(ExceptionSink* xsink) const {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreIsolationForest::serializeState() const {
+std::vector<uint8_t> QoreIsolationForest::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, n_trees);

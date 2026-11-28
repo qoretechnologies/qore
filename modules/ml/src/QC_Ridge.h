@@ -69,9 +69,6 @@ public:
     //! Predict for multiple rows
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
 
-    //! Whether the model has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "Ridge"; }
 
     //! Get coefficients as a Qore list
@@ -98,20 +95,24 @@ public:
     //! Get model info (coefficients, intercept, r_squared, n_features, alpha)
     DLLLOCAL QoreHashNode* getModelInfo(ExceptionSink* xsink) const;
 
-    //! Store field names for hash-based input
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
-
-    //! Store the target field name
-    DLLLOCAL void setTargetField(const std::string& name) { target_field = name; }
-    DLLLOCAL const std::string& getTargetField() const { return target_field; }
-
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QoreRidge* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
+
+    DLLLOCAL std::string getTargetFieldLocked() const override {
+        return target_field;
+    }
 
 private:
     double alpha;
@@ -132,9 +133,6 @@ private:
     //! Field names for hash-based API
     std::vector<std::string> field_names;
     std::string target_field;
-
-    //! Mutex protecting fit/predict
-    mutable std::mutex mtx;
 
     //! Predict for a single point (must be called with mtx held)
     DLLLOCAL QoreHashNode* predictInternal(const RowVectorXd& point, ExceptionSink* xsink) const;

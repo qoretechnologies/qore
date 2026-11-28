@@ -57,44 +57,43 @@ public:
     //! Get feature importances
     DLLLOCAL QoreHashNode* getFeatureImportances(ExceptionSink* xsink) const;
 
-    //! Whether the model has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "DecisionTree"; }
 
-    //! Field names for hash-based API
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
-    DLLLOCAL void setTargetField(const std::string& name) {
-        target_field = name;
-    }
-    DLLLOCAL const std::string& getTargetField() const {
-        return target_field;
-    }
-
-    //! Serialization
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreDecisionTree* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
-
-    //! Access to internal tree (for RandomForest/GBT)
-    DLLLOCAL const FlatTree& getTree() const { return tree; }
 
     //! Get tree node data for ONNX export
     DLLLOCAL QoreListNode* getTreeData(ExceptionSink* xsink) const;
 
     //! Get number of features
-    DLLLOCAL int getNumFeatures() const { return n_features; }
+    DLLLOCAL int getNumFeatures() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return n_features;
+    }
 
     //! Get number of classes (0 for regression)
-    DLLLOCAL int getNumClasses() const { return tree.n_classes; }
+    DLLLOCAL int getNumClasses() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return tree.n_classes;
+    }
 
     //! Get class labels
     DLLLOCAL QoreListNode* getClasses(ExceptionSink* xsink) const;
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
+
+    DLLLOCAL std::string getTargetFieldLocked() const override {
+        return target_field;
+    }
 
 private:
     int max_depth;
@@ -109,7 +108,6 @@ private:
     int n_features = 0;
     std::vector<std::string> field_names;
     std::string target_field;
-    mutable std::mutex mtx;
 
     //! Internal predict (caller must hold lock)
     DLLLOCAL QoreHashNode* predictInternal(const RowVectorXd& point,

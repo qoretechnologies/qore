@@ -125,7 +125,7 @@ QoreListNode* QoreLabelEncoder::getClasses(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreLabelEncoder::serializeState() const {
+std::vector<uint8_t> QoreLabelEncoder::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     MLSerialization::writeStringVector(buf, classes);
     MLSerialization::writeStringVector(buf, field_names);

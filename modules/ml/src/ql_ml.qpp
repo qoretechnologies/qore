@@ -1295,13 +1295,15 @@ binary blob = ml_serialize(km);
     @throw ML-SERIALIZE-ERROR if the model is not fitted
 */
 binary ml_serialize(AbstractMLModel[QoreMLModel] model) [dom=DEFAULT] {
-    if (!model->isFitted()) {
+    // the state and the field names of the same fit
+    std::vector<uint8_t> state;
+    std::vector<std::string> names;
+    if (!model->getFittedState(state, names)) {
         xsink->raiseException("ML-SERIALIZE-ERROR",
             "model has not been fitted: call fit() before serializing");
         return QoreValue();
     }
-    return MLSerialization::serializeModel(model->getAlgorithmName(),
-        model->serializeState(), "{}", model->getFieldNames(), xsink);
+    return MLSerialization::serializeModel(model->getAlgorithmName(), state, "{}", names, xsink);
 }
 
 //! Deserializes a binary blob back to an ML model object
@@ -1369,14 +1371,16 @@ ml_save_model(km, "/tmp/model.qml");
 nothing ml_save_model(AbstractMLModel[QoreMLModel] model, string path, *hash<auto> options) [dom=FILESYSTEM] {
     // Reserved in the public signature; the current native format has no configurable options.
     static_cast<void>(options);
-    if (!model->isFitted()) {
+    // the state and the field names of the same fit
+    std::vector<uint8_t> state;
+    std::vector<std::string> names;
+    if (!model->getFittedState(state, names)) {
         xsink->raiseException("ML-SERIALIZE-ERROR",
             "model has not been fitted: call fit() before saving");
         return QoreValue();
     }
     SimpleRefHolder<BinaryNode> blob(MLSerialization::serializeModel(
-        model->getAlgorithmName(), model->serializeState(), "{}",
-        model->getFieldNames(), xsink));
+        model->getAlgorithmName(), state, "{}", names, xsink));
     if (*xsink) {
         return QoreValue();
     }
