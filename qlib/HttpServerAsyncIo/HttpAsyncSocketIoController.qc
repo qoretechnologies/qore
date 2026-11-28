@@ -43,8 +43,6 @@ public enum HttpConnectionState : string {
     Http2 = "http2",
     #! HTTP/2 sending response (async send via I/O thread)
     Http2Sending = "http2_sending",
-    #! HTTP/2 WebSocket (RFC 8441)
-    Http2WebSocket = "http2_websocket",
     #! Fused send response + idle wait + read next header (HTTP/1.x keep-alive optimization)
     SendAndReadHeader = "send_and_read_header",
     #! HTTP/3 multiplexed connection over QUIC
@@ -81,8 +79,6 @@ public enum HttpPollType : string {
     WebSocket = "websocket",
     #! HTTP/2
     Http2 = "http2",
-    #! HTTP/2 WebSocket
-    Http2WebSocket = "http2_websocket",
     #! HTTP/3
     Http3 = "http3",
 }
@@ -4704,12 +4700,6 @@ public class HttpAsyncSocketIoController {
                 timeout = -1s;
                 break;
             }
-            case HttpConnectionState::Http2WebSocket: {
-                if (!cinfo.stream_op) return;
-                op = cinfo.stream_op;
-                timeout = -1s;
-                break;
-            }
             case HttpConnectionState::Http3: {
                 if (!cinfo.stream_op) {
                     log(LoggerLevel::ERROR, "HTTP/3 connection %s has no stream_op", uh);
@@ -5033,13 +5023,6 @@ public class HttpAsyncSocketIoController {
                     handleHttp2SendComplete(uh, cinfo, h2op);
                 } else if (h2op.isClosed() || h2op.hasError()) {
                     handleHttp2ConnectionClosed(uh, cinfo, h2op);
-                }
-                break;
-            }
-            case HttpConnectionState::Http2WebSocket: {
-                Http2WebSocketStream ws_stream = cast<Http2WebSocketStream>(result.spop);
-                if (!ws_stream.isOpen()) {
-                    handleHttp2WebSocketClose(uh, cinfo, ws_stream);
                 }
                 break;
             }
@@ -7666,32 +7649,6 @@ public class HttpAsyncSocketIoController {
                 remove connections{uh};
             }
             try { cinfo.sock.close(); } catch () {}
-        }
-    }
-
-    #! Handles HTTP/2 WebSocket close
-    private handleHttp2WebSocketClose(string uh, hash<HttpActiveConnectionInfo> cinfo,
-            Http2WebSocketStream ws_stream) {
-        log(LoggerLevel::DEBUG, "HTTP/2 WebSocket close: %y stream=%d (code: %d)",
-            uh, ws_stream.getStreamId(), ws_stream.getCloseCode());
-
-        {
-            AutoWriteLock al(m);
-            remove connections{uh};
-        }
-
-        # Cancel the poll operation from the I/O controller cache to release socket reference
-        try {
-            controller.cancel(cinfo.sock);
-        } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "Error cancelling HTTP/2 WebSocket operation for %y: %s: %s", uh, ex.err, ex.desc);
-        }
-
-        try {
-            cinfo.target.onWebSocketClose(cinfo.sock, ws_stream.getCloseCode(),
-                ws_stream.getCloseReason(), cinfo.listener, cinfo.cx);
-        } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "onWebSocketClose callback threw for %s: %s: %s", uh, ex.err, ex.desc);
         }
     }
 
