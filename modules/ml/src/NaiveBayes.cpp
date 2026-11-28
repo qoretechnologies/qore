@@ -28,7 +28,7 @@ double QoreNaiveBayes::logPdf(double x, double mean, double var) const {
 
 void QoreNaiveBayes::fit(const MatrixXd& X, const VectorXd& y,
         ExceptionSink* xsink, const std::vector<std::string>* names, const std::string* target) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-NAIVE-BAYES-ERROR", "cannot fit on empty data");
@@ -117,7 +117,7 @@ void QoreNaiveBayes::fit(const MatrixXd& X, const VectorXd& y,
 
 void QoreNaiveBayes::update(const MatrixXd& X, const VectorXd& y,
         ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-NAIVE-BAYES-ERROR",
@@ -245,7 +245,13 @@ QoreHashNode* QoreNaiveBayes::predictInternal(const RowVectorXd& point,
 
 QoreHashNode* QoreNaiveBayes::predict(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreNaiveBayes::predictLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-NAIVE-BAYES-ERROR", "model has not been fitted");
         return nullptr;
@@ -260,7 +266,7 @@ QoreHashNode* QoreNaiveBayes::predict(const RowVectorXd& point,
 
 QoreListNode* QoreNaiveBayes::predictMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-NAIVE-BAYES-ERROR", "model has not been fitted");
         return nullptr;

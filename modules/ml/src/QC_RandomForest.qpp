@@ -191,15 +191,14 @@ nothing RandomForest::fitMatrix(list<auto> matrix, list<auto> target) {
     @throw ML-RANDOM-FOREST-ERROR if the model is not fitted, not a classification model, or features don't match
 */
 hash<RandomForestClassificationResult> RandomForest::predictClassification(hash<auto> record) {
-    const std::vector<std::string>& field_names = rf->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-RANDOM-FOREST-ERROR",
-            "model was trained with matrix API; use predictClassificationMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*rf);
+    RowVectorXd point;
+    if (rf->getRecordRow(lk, record, point, "ML-RANDOM-FOREST-ERROR",
+            "model was trained with matrix API; use predictClassificationMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return rf->predictClassification(point, xsink);
+    return rf->predictClassificationLocked(lk, point, xsink);
 }
 
 //! Predicts a regression value for a single record hash
@@ -209,15 +208,14 @@ hash<RandomForestClassificationResult> RandomForest::predictClassification(hash<
     @throw ML-RANDOM-FOREST-ERROR if the model is not fitted, not a regression model, or features don't match
 */
 hash<RandomForestRegressionResult> RandomForest::predictRegression(hash<auto> record) {
-    const std::vector<std::string>& field_names = rf->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-RANDOM-FOREST-ERROR",
-            "model was trained with matrix API; use predictRegressionMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*rf);
+    RowVectorXd point;
+    if (rf->getRecordRow(lk, record, point, "ML-RANDOM-FOREST-ERROR",
+            "model was trained with matrix API; use predictRegressionMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return rf->predictRegression(point, xsink);
+    return rf->predictRegressionLocked(lk, point, xsink);
 }
 
 //! Classifies multiple rows in matrix form

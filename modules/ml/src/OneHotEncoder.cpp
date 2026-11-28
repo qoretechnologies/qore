@@ -75,7 +75,7 @@ static MatrixXd ohEncode(const MatrixXd& X, bool drop_first, const std::vector<s
 }
 
 void QoreOneHotEncoder::fit(const MatrixXd& X, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     // the new categories are built aside and replace the previous ones only when complete
     std::vector<std::vector<int>> cats;
@@ -90,7 +90,7 @@ void QoreOneHotEncoder::fit(const MatrixXd& X, ExceptionSink* xsink) {
 }
 
 MatrixXd QoreOneHotEncoder::transform(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-ONE-HOT-ENCODER-ERROR", "encoder has not been fitted");
@@ -105,7 +105,7 @@ MatrixXd QoreOneHotEncoder::transform(const MatrixXd& X, ExceptionSink* xsink) c
 }
 
 MatrixXd QoreOneHotEncoder::fitTransform(const MatrixXd& X, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     // the fit and the transform are made with the new categories before they replace the previous ones
     std::vector<std::vector<int>> cats;
@@ -122,7 +122,7 @@ MatrixXd QoreOneHotEncoder::fitTransform(const MatrixXd& X, ExceptionSink* xsink
 }
 
 QoreListNode* QoreOneHotEncoder::getOutputFeatureNames(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-ONE-HOT-ENCODER-ERROR", "encoder has not been fitted");

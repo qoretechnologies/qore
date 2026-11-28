@@ -66,7 +66,12 @@ std::vector<std::string> QoreTextFeatures::tokenize(const std::string& text) con
 }
 
 void QoreTextFeatures::fit(const QoreListNode* documents, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    fitLocked(lk, documents, xsink);
+}
+
+void QoreTextFeatures::fitLocked(const StateLock& lk, const QoreListNode* documents, ExceptionSink* xsink) {
+    assert(&lk.model == this);
 
     if (!documents || documents->empty()) {
         xsink->raiseException("ML-TEXT-FEATURES-ERROR", "cannot fit on empty document list");
@@ -174,7 +179,13 @@ void QoreTextFeatures::fit(const QoreListNode* documents, ExceptionSink* xsink) 
 
 QoreListNode* QoreTextFeatures::transform(const QoreListNode* documents,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return transformLocked(lk, documents, xsink);
+}
+
+QoreListNode* QoreTextFeatures::transformLocked(const StateLock& lk, const QoreListNode* documents,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-TEXT-FEATURES-ERROR",
@@ -250,15 +261,18 @@ QoreListNode* QoreTextFeatures::transform(const QoreListNode* documents,
 
 QoreListNode* QoreTextFeatures::fitTransform(const QoreListNode* documents,
         ExceptionSink* xsink) {
-    fit(documents, xsink);
+    // the transform uses the fit of the same call, under one lock (qore#7895)
+    StateLock lk(*this);
+    fitLocked(lk, documents, xsink);
     if (*xsink) {
         return nullptr;
     }
-    return transform(documents, xsink);
+    ML_DBG_HOLD_POINT("fit-transform");
+    return transformLocked(lk, documents, xsink);
 }
 
 QoreListNode* QoreTextFeatures::getVocabulary(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-TEXT-FEATURES-ERROR",

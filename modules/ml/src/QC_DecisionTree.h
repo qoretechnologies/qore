@@ -42,8 +42,16 @@ public:
     //! Classify a single row (task must be "classification")
     DLLLOCAL QoreHashNode* predictClassification(const RowVectorXd& point, ExceptionSink* xsink) const;
 
+    //! predictClassification() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL QoreHashNode* predictClassificationLocked(const StateLock& lk,
+        const RowVectorXd& point, ExceptionSink* xsink) const;
+
     //! Predict regression for a single row (task must be "regression")
     DLLLOCAL QoreHashNode* predictRegression(const RowVectorXd& point, ExceptionSink* xsink) const;
+
+    //! predictRegression() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL QoreHashNode* predictRegressionLocked(const StateLock& lk,
+        const RowVectorXd& point, ExceptionSink* xsink) const;
 
     //! Classify multiple rows
     DLLLOCAL QoreListNode* predictClassificationMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
@@ -67,13 +75,13 @@ public:
 
     //! Get number of features
     DLLLOCAL int getNumFeatures() const {
-        std::lock_guard<std::mutex> lk(mtx);
+        MLStateLock lk(mtx);
         return n_features;
     }
 
     //! Get number of classes (0 for regression)
     DLLLOCAL int getNumClasses() const {
-        std::lock_guard<std::mutex> lk(mtx);
+        MLStateLock lk(mtx);
         return tree.n_classes;
     }
 

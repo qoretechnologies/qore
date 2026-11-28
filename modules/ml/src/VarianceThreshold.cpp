@@ -82,7 +82,7 @@ int QoreVarianceThreshold::fitAside(const MatrixXd& X, VectorXd& new_variances, 
 }
 
 void QoreVarianceThreshold::fit(const MatrixXd& X, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     // the new fit is built aside and replaces the previous one only when it is complete
     VectorXd new_variances;
@@ -100,7 +100,7 @@ void QoreVarianceThreshold::fit(const MatrixXd& X, ExceptionSink* xsink) {
 
 MatrixXd QoreVarianceThreshold::transform(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR",
@@ -117,7 +117,7 @@ MatrixXd QoreVarianceThreshold::transform(const MatrixXd& X,
 
 MatrixXd QoreVarianceThreshold::fitTransform(const MatrixXd& X,
         ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     // the fit and the transform succeed together, or the previous fit is kept
     VectorXd new_variances;
@@ -139,7 +139,7 @@ MatrixXd QoreVarianceThreshold::fitTransform(const MatrixXd& X,
 }
 
 QoreListNode* QoreVarianceThreshold::getVariances(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR", "not fitted");
         return nullptr;
@@ -152,7 +152,7 @@ QoreListNode* QoreVarianceThreshold::getVariances(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreVarianceThreshold::getSupport(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR", "not fitted");
         return nullptr;

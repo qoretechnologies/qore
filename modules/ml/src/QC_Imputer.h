@@ -57,6 +57,9 @@ public:
     //! Replace NaN values with fitted fill values
     DLLLOCAL MatrixXd transform(const MatrixXd& data, ExceptionSink* xsink) const;
 
+    //! transform() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL MatrixXd transformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
+
     //! Fit and transform in one step
     /** a successful call also sets the field names to @p names when it is not null; a failed call leaves the
         previous fit
@@ -74,7 +77,7 @@ public:
 
     //! Getters
     DLLLOCAL int getNumFeatures() const {
-        std::lock_guard<std::mutex> lk(mtx);
+        MLStateLock lk(mtx);
         return n_features;
     }
     DLLLOCAL const std::string& getStrategy() const { return strategy; }

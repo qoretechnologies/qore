@@ -79,6 +79,9 @@ public:
     //! Score a single row vector; returns anomaly score in [0, 1] (thread-safe after fitting)
     DLLLOCAL QoreHashNode* score(const RowVectorXd& point, ExceptionSink* xsink) const;
 
+    //! score() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL QoreHashNode* scoreLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
+
     //! Score multiple rows (thread-safe after fitting)
     DLLLOCAL QoreListNode* scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const;
 
@@ -88,8 +91,8 @@ public:
     DLLLOCAL int getNumTrees() const { return n_trees; }
     DLLLOCAL int getSampleSize() const { return sample_size; }
     DLLLOCAL double getThreshold() const { return threshold; }
-    DLLLOCAL int getActualSampleSize() const {
-        std::lock_guard<std::mutex> lk(mtx);
+    DLLLOCAL int getActualSampleSize(const StateLock& lk) const {
+        assert(&lk.model == this);
         return actual_sample_size;
     }
 

@@ -233,7 +233,7 @@ void QoreSelectKBest::commit(FitState& st) {
 
 void QoreSelectKBest::fit(const MatrixXd& X, const VectorXd& y,
     ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     // the new state is computed aside and kept only when the fit succeeds
     FitState st;
@@ -244,7 +244,7 @@ void QoreSelectKBest::fit(const MatrixXd& X, const VectorXd& y,
 }
 
 MatrixXd QoreSelectKBest::transform(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR",
@@ -268,7 +268,7 @@ MatrixXd QoreSelectKBest::transform(const MatrixXd& X, ExceptionSink* xsink) con
 
 MatrixXd QoreSelectKBest::fitTransform(const MatrixXd& X, const VectorXd& y,
     ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     // the fit and the transform are made under one lock, and the new state is kept only when both succeed
     FitState st;
@@ -288,7 +288,7 @@ MatrixXd QoreSelectKBest::fitTransform(const MatrixXd& X, const VectorXd& y,
 }
 
 QoreListNode* QoreSelectKBest::getScores(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR", "not fitted");
         return nullptr;
@@ -301,7 +301,7 @@ QoreListNode* QoreSelectKBest::getScores(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreSelectKBest::getSupport(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR", "not fitted");
         return nullptr;
@@ -314,7 +314,7 @@ QoreListNode* QoreSelectKBest::getSupport(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreSelectKBest::getSelectedIndices(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR", "not fitted");
         return nullptr;

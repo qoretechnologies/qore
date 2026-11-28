@@ -78,7 +78,7 @@ double QoreLOF::computeLRD(const RowVectorXd& point, const VectorXd& distances,
 }
 
 void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-LOF-ERROR",
@@ -202,7 +202,12 @@ QoreHashNode* QoreLOF::scoreInternal(const RowVectorXd& point, ExceptionSink* xs
 }
 
 QoreHashNode* QoreLOF::score(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return scoreLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreLOF::scoreLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LOF-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before scoring");
@@ -212,7 +217,7 @@ QoreHashNode* QoreLOF::score(const RowVectorXd& point, ExceptionSink* xsink) con
 }
 
 QoreListNode* QoreLOF::scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LOF-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before scoring");

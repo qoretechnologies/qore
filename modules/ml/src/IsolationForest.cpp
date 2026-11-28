@@ -61,7 +61,7 @@ double QoreIsolationForest::averagePathLength(int n) {
 }
 
 void QoreIsolationForest::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "cannot fit on empty data: provide at least one sample with one feature");
@@ -277,7 +277,13 @@ QoreHashNode* QoreIsolationForest::scoreInternal(const RowVectorXd& point, Excep
 }
 
 QoreHashNode* QoreIsolationForest::score(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return scoreLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreIsolationForest::scoreLocked(const StateLock& lk,
+    const RowVectorXd& point, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before scoring");
@@ -287,7 +293,7 @@ QoreHashNode* QoreIsolationForest::score(const RowVectorXd& point, ExceptionSink
 }
 
 QoreListNode* QoreIsolationForest::scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before scoring");
@@ -317,7 +323,7 @@ QoreListNode* QoreIsolationForest::scoreMatrix(const MatrixXd& data, ExceptionSi
 }
 
 QoreListNode* QoreIsolationForest::getTrees(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");

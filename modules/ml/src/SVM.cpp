@@ -206,7 +206,7 @@ double QoreSVM::predictBinary(const BinarySVM& model,
 
 void QoreSVM::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names, const std::string* target) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-SVM-ERROR", "cannot fit on empty data");
@@ -353,7 +353,13 @@ QoreHashNode* QoreSVM::predictInternal(const RowVectorXd& point,
 
 QoreHashNode* QoreSVM::predict(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreSVM::predictLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-SVM-ERROR", "model has not been fitted");
         return nullptr;
@@ -368,7 +374,7 @@ QoreHashNode* QoreSVM::predict(const RowVectorXd& point,
 
 QoreListNode* QoreSVM::predictMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-SVM-ERROR", "model has not been fitted");
         return nullptr;

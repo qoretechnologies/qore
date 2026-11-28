@@ -138,17 +138,14 @@ printf("Components: %y\n", result.components);
     @throw ML-PCA-ERROR model not fitted or dimension mismatch
 */
 hash<PCAResult> PCA::transform(hash<auto> record) {
-    const std::vector<std::string>& field_names = pca->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-PCA-ERROR",
-            "model was fitted with fitMatrix(); use transformMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*pca);
+    RowVectorXd point;
+    if (pca->getRecordRow(lk, record, point, "ML-PCA-ERROR",
+            "model was fitted with fitMatrix(); use transformMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return pca->transformInternal(point, xsink);
+    return pca->transformInternalLocked(lk, point, xsink);
 }
 
 //! Transforms multiple rows in matrix form
@@ -265,12 +262,14 @@ bool PCA::isFitted() [flags=CONSTANT] {
     @throw ML-PCA-ERROR model not fitted
 */
 int PCA::getNumComponents() {
-    if (!pca->isFitted()) {
+    // the check and the value under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*pca);
+    if (!pca->isFitted(lk)) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
         return QoreValue();
     }
-    return pca->getNumComponents();
+    return pca->getNumComponents(lk);
 }
 
 //! Returns the principal component vectors

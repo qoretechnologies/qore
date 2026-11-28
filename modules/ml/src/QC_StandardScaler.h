@@ -56,8 +56,14 @@ public:
     //! Transform data using fitted parameters
     DLLLOCAL MatrixXd transform(const MatrixXd& data, ExceptionSink* xsink) const;
 
+    //! transform() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL MatrixXd transformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
+
     //! Reverse the transformation
     DLLLOCAL MatrixXd inverseTransform(const MatrixXd& data, ExceptionSink* xsink) const;
+
+    //! inverseTransform() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL MatrixXd inverseTransformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
 
     //! Fit and transform in one step
     /** a successful call also sets the field names to @p names when it is not null; a failed call leaves the
@@ -79,7 +85,7 @@ public:
 
     //! Get number of features
     DLLLOCAL int getNumFeatures() const {
-        std::lock_guard<std::mutex> lk(mtx);
+        MLStateLock lk(mtx);
         return n_features;
     }
 

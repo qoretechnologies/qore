@@ -133,7 +133,7 @@ std::string QorePolynomialFeatures::termName(const Term& term) const {
 }
 
 void QorePolynomialFeatures::fit(const MatrixXd& X, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     std::vector<Term> prev_terms;
     fitLocked(X, prev_terms, xsink);
 }
@@ -171,7 +171,7 @@ void QorePolynomialFeatures::restoreLocked(std::vector<Term>& prev_terms, int pr
 
 MatrixXd QorePolynomialFeatures::transform(const MatrixXd& X,
     ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     return transformLocked(X, xsink);
 }
 
@@ -198,7 +198,7 @@ MatrixXd QorePolynomialFeatures::transformLocked(const MatrixXd& X, ExceptionSin
 
 MatrixXd QorePolynomialFeatures::fitTransform(const MatrixXd& X,
     ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     // the fit and the transform succeed together, or the previous fit is kept
     bool prev_fitted = fitted;
     int prev_features = n_features;
@@ -223,7 +223,7 @@ MatrixXd QorePolynomialFeatures::fitTransform(const MatrixXd& X,
 
 QoreListNode* QorePolynomialFeatures::getOutputFeatureNames(
     ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-POLYNOMIAL-FEATURES-ERROR",
@@ -239,7 +239,7 @@ QoreListNode* QorePolynomialFeatures::getOutputFeatureNames(
 }
 
 int QorePolynomialFeatures::getNumOutputFeatures() const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     return n_output_cols;
 }
 

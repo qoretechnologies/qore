@@ -51,9 +51,12 @@ using RowVectorXd = Eigen::RowVectorXd;
     - \c "fit-field-names": in a fit on records, after the new model state is committed and before the field names
       are replaced (LinearRegression, RandomForest, KMeans)
     - \c "cv-split-rng": in CrossValidator::split(), after the first number drawn from the validator's generator
+    - \c "record-mapped": in a prediction, transformation or update on records, after the records are mapped with
+      the field names of the fit and before the model is used (qore#7895)
+    - \c "fit-transform": in LabelEncoder's and TextFeatures' fitTransform(), between the fit and the transform
 
-    Only a reader that takes the lock with MLStateLock releases the hold: a test must not wait for a call that takes
-    the lock otherwise (a fit, a prediction), which would wait for the held thread until the test is ended.
+    The locks of the models' state and of CrossValidator's generator are MLStateLock locks, so any call that waits
+    for the held thread's lock releases it.
 */
 DLLLOCAL void mlDbgHoldPoint(const char* point);
 

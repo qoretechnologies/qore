@@ -20,7 +20,12 @@ QoreLabelEncoder::QoreLabelEncoder() {
 }
 
 void QoreLabelEncoder::fit(const QoreListNode* values, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    fitLocked(lk, values, xsink);
+}
+
+void QoreLabelEncoder::fitLocked(const StateLock& lk, const QoreListNode* values, ExceptionSink* xsink) {
+    assert(&lk.model == this);
 
     if (!values || values->empty()) {
         xsink->raiseException("ML-LABEL-ENCODER-ERROR", "cannot fit on empty data");
@@ -53,7 +58,13 @@ void QoreLabelEncoder::fit(const QoreListNode* values, ExceptionSink* xsink) {
 
 QoreListNode* QoreLabelEncoder::transform(const QoreListNode* values,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return transformLocked(lk, values, xsink);
+}
+
+QoreListNode* QoreLabelEncoder::transformLocked(const StateLock& lk, const QoreListNode* values,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-LABEL-ENCODER-ERROR", "encoder has not been fitted");
@@ -80,7 +91,7 @@ QoreListNode* QoreLabelEncoder::transform(const QoreListNode* values,
 
 QoreListNode* QoreLabelEncoder::inverseTransform(const QoreListNode* labels,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-LABEL-ENCODER-ERROR", "encoder has not been fitted");
@@ -101,15 +112,18 @@ QoreListNode* QoreLabelEncoder::inverseTransform(const QoreListNode* labels,
 
 QoreListNode* QoreLabelEncoder::fitTransform(const QoreListNode* values,
         ExceptionSink* xsink) {
-    fit(values, xsink);
+    // the transform uses the fit of the same call, under one lock (qore#7895)
+    StateLock lk(*this);
+    fitLocked(lk, values, xsink);
     if (*xsink) {
         return nullptr;
     }
-    return transform(values, xsink);
+    ML_DBG_HOLD_POINT("fit-transform");
+    return transformLocked(lk, values, xsink);
 }
 
 QoreListNode* QoreLabelEncoder::getClasses(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-LABEL-ENCODER-ERROR", "encoder has not been fitted");

@@ -49,7 +49,7 @@ int QoreRandomForest::computeMaxFeatures() const {
 
 void QoreRandomForest::fit(const MatrixXd& X, const VectorXd& y,
         ExceptionSink* xsink, const std::vector<std::string>* names, const std::string* target) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-RANDOM-FOREST-ERROR",
@@ -220,7 +220,13 @@ QoreHashNode* QoreRandomForest::predictInternal(const RowVectorXd& point,
 
 QoreHashNode* QoreRandomForest::predictClassification(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictClassificationLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreRandomForest::predictClassificationLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-RANDOM-FOREST-ERROR", "model has not been fitted");
@@ -241,7 +247,13 @@ QoreHashNode* QoreRandomForest::predictClassification(const RowVectorXd& point,
 
 QoreHashNode* QoreRandomForest::predictRegression(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictRegressionLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreRandomForest::predictRegressionLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-RANDOM-FOREST-ERROR", "model has not been fitted");
@@ -262,7 +274,7 @@ QoreHashNode* QoreRandomForest::predictRegression(const RowVectorXd& point,
 
 QoreListNode* QoreRandomForest::predictClassificationMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-RANDOM-FOREST-ERROR", "model has not been fitted");
@@ -296,7 +308,7 @@ QoreListNode* QoreRandomForest::predictClassificationMatrix(const MatrixXd& X,
 
 QoreListNode* QoreRandomForest::predictRegressionMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-RANDOM-FOREST-ERROR", "model has not been fitted");
@@ -329,7 +341,7 @@ QoreListNode* QoreRandomForest::predictRegressionMatrix(const MatrixXd& X,
 }
 
 QoreHashNode* QoreRandomForest::getFeatureImportances(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RANDOM-FOREST-ERROR",
             "model has not been fitted");
@@ -367,7 +379,7 @@ QoreHashNode* QoreRandomForest::getFeatureImportances(ExceptionSink* xsink) cons
 }
 
 QoreListNode* QoreRandomForest::getTreesData(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RANDOM-FOREST-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -399,7 +411,7 @@ QoreListNode* QoreRandomForest::getTreesData(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreRandomForest::getClasses(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RANDOM-FOREST-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");

@@ -38,7 +38,7 @@ QoreRidge::QoreRidge(double alpha, bool fit_intercept, bool normalize)
 
 void QoreRidge::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names, const std::string* target) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-RIDGE-ERROR",
@@ -146,7 +146,13 @@ void QoreRidge::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
 
 void QoreRidge::update(const MatrixXd& X, const VectorXd& y,
     double lr, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    updateLocked(lk, X, y, lr, xsink);
+}
+
+void QoreRidge::updateLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y,
+    double lr, ExceptionSink* xsink) {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-RIDGE-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before update()");
@@ -234,7 +240,12 @@ QoreHashNode* QoreRidge::predictInternal(const RowVectorXd& point, ExceptionSink
 }
 
 QoreHashNode* QoreRidge::predict(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreRidge::predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-RIDGE-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predict()");
@@ -244,7 +255,7 @@ QoreHashNode* QoreRidge::predict(const RowVectorXd& point, ExceptionSink* xsink)
 }
 
 QoreListNode* QoreRidge::predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RIDGE-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
@@ -274,7 +285,7 @@ QoreListNode* QoreRidge::predictMatrix(const MatrixXd& X, ExceptionSink* xsink) 
 }
 
 QoreHashNode* QoreRidge::getModelInfo(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RIDGE-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -297,7 +308,7 @@ QoreHashNode* QoreRidge::getModelInfo(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreRidge::getCoefficients(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RIDGE-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -311,7 +322,7 @@ QoreListNode* QoreRidge::getCoefficients(ExceptionSink* xsink) const {
 }
 
 double QoreRidge::getIntercept(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RIDGE-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -321,7 +332,7 @@ double QoreRidge::getIntercept(ExceptionSink* xsink) const {
 }
 
 double QoreRidge::getRSquared(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RIDGE-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -331,7 +342,7 @@ double QoreRidge::getRSquared(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreRidge::getFeatureMeans(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RIDGE-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -350,7 +361,7 @@ QoreListNode* QoreRidge::getFeatureMeans(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreRidge::getFeatureStds(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RIDGE-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -369,7 +380,7 @@ QoreListNode* QoreRidge::getFeatureStds(ExceptionSink* xsink) const {
 }
 
 void QoreRidge::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-RIDGE-ERROR",

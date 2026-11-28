@@ -54,6 +54,23 @@
 */
 class QoreMLModel : public AbstractPrivateData {
 public:
+    //! A hold of the model's lock, for a call that uses several parts of the fitted state under one acquisition
+    /** A call that maps a record with the field names of the fit and predicts, transforms or updates with the model
+        holds this lock for the whole call and calls the methods that take it as an argument, so that its result
+        never mixes the state of two fits (qore#7895)
+    */
+    class StateLock {
+    public:
+        DLLLOCAL explicit StateLock(const QoreMLModel& model) : model(model), lk(model.mtx) {
+        }
+
+        //! the model whose lock is held
+        const QoreMLModel& model;
+
+    private:
+        MLStateLock lk;
+    };
+
     //! Returns true if the model has been fitted and is ready for prediction/transformation
     DLLLOCAL bool isFitted() const {
         MLStateLock lk(mtx);
@@ -102,6 +119,43 @@ public:
         names.swap(new_names);
         return true;
     }
+
+    //! Returns true if the model has been fitted; with the lock held
+    DLLLOCAL bool isFitted(const StateLock& lk) const {
+        assert(&lk.model == this);
+        return isFittedLocked();
+    }
+
+    //! Maps a record to a row with the field names of the fit; with the lock held
+    /** @param lk the model's lock, held until the row is used
+        @param record the record
+        @param row the row of the record's values, in the order of the field names
+        @param err the exception code raised if the model was not fitted on records
+        @param desc the description of that exception
+        @param xsink for Qore-language exceptions
+        @param names if not null, the field names are returned here, and they are checked to be valid hash keys, for
+        a result keyed by them
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int getRecordRow(const StateLock& lk, const QoreHashNode* record, RowVectorXd& row, const char* err,
+            const char* desc, ExceptionSink* xsink, std::vector<std::string>* names = nullptr) const;
+
+    //! Maps records to a matrix and their target values to a vector with the field names and the target of the fit
+    /** with the lock held, for an update on records
+
+        @param lk the model's lock, held until the matrix is used
+        @param data the records
+        @param X the matrix of the records' values, one row per record in the order of the field names
+        @param y the target values
+        @param err the exception code raised if the model was not fitted on records
+        @param desc the description of that exception
+        @param xsink for Qore-language exceptions
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int getRecordMatrix(const StateLock& lk, const QoreListNode* data, MatrixXd& X, VectorXd& y,
+            const char* err, const char* desc, ExceptionSink* xsink) const;
 
 protected:
     //! The lock of the model's state; held by the fits and updates when they commit it and by its readers

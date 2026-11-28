@@ -184,15 +184,14 @@ nothing GradientBoostedTrees::fitMatrix(list<auto> matrix, list<auto> target) {
     @throw ML-GBT-ERROR if the model is not fitted, not a classification model, or features don't match
 */
 hash<GBTClassificationResult> GradientBoostedTrees::predictClassification(hash<auto> record) {
-    const std::vector<std::string>& field_names = gbt->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-GBT-ERROR",
-            "model was trained with matrix API; use predictClassificationMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*gbt);
+    RowVectorXd point;
+    if (gbt->getRecordRow(lk, record, point, "ML-GBT-ERROR",
+            "model was trained with matrix API; use predictClassificationMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return gbt->predictClassification(point, xsink);
+    return gbt->predictClassificationLocked(lk, point, xsink);
 }
 
 //! Predicts a regression value for a single record hash
@@ -202,15 +201,14 @@ hash<GBTClassificationResult> GradientBoostedTrees::predictClassification(hash<a
     @throw ML-GBT-ERROR if the model is not fitted, not a regression model, or features don't match
 */
 hash<GBTRegressionResult> GradientBoostedTrees::predictRegression(hash<auto> record) {
-    const std::vector<std::string>& field_names = gbt->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-GBT-ERROR",
-            "model was trained with matrix API; use predictRegressionMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*gbt);
+    RowVectorXd point;
+    if (gbt->getRecordRow(lk, record, point, "ML-GBT-ERROR",
+            "model was trained with matrix API; use predictRegressionMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return gbt->predictRegression(point, xsink);
+    return gbt->predictRegressionLocked(lk, point, xsink);
 }
 
 //! Classifies multiple rows in matrix form

@@ -50,7 +50,7 @@ double QoreElasticNet::softThreshold(double x, double lambda) {
 
 void QoreElasticNet::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names, const std::string* target) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
@@ -279,7 +279,12 @@ QoreHashNode* QoreElasticNet::predictInternal(const RowVectorXd& point, Exceptio
 }
 
 QoreHashNode* QoreElasticNet::predict(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreElasticNet::predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predict()");
@@ -289,7 +294,7 @@ QoreHashNode* QoreElasticNet::predict(const RowVectorXd& point, ExceptionSink* x
 }
 
 QoreListNode* QoreElasticNet::predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
@@ -319,7 +324,7 @@ QoreListNode* QoreElasticNet::predictMatrix(const MatrixXd& X, ExceptionSink* xs
 }
 
 QoreHashNode* QoreElasticNet::getModelInfo(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -344,7 +349,7 @@ QoreHashNode* QoreElasticNet::getModelInfo(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreElasticNet::getCoefficients(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -358,7 +363,7 @@ QoreListNode* QoreElasticNet::getCoefficients(ExceptionSink* xsink) const {
 }
 
 double QoreElasticNet::getIntercept(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -368,7 +373,7 @@ double QoreElasticNet::getIntercept(ExceptionSink* xsink) const {
 }
 
 double QoreElasticNet::getRSquared(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -378,7 +383,7 @@ double QoreElasticNet::getRSquared(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreElasticNet::getFeatureMeans(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -397,7 +402,7 @@ QoreListNode* QoreElasticNet::getFeatureMeans(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreElasticNet::getFeatureStds(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -416,7 +421,7 @@ QoreListNode* QoreElasticNet::getFeatureStds(ExceptionSink* xsink) const {
 }
 
 void QoreElasticNet::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-ELASTICNET-ERROR",

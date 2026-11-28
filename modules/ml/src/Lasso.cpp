@@ -50,7 +50,7 @@ double QoreLasso::softThreshold(double x, double lambda) {
 
 void QoreLasso::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names, const std::string* target) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-LASSO-ERROR",
@@ -271,7 +271,12 @@ QoreHashNode* QoreLasso::predictInternal(const RowVectorXd& point, ExceptionSink
 }
 
 QoreHashNode* QoreLasso::predict(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreLasso::predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predict()");
@@ -281,7 +286,7 @@ QoreHashNode* QoreLasso::predict(const RowVectorXd& point, ExceptionSink* xsink)
 }
 
 QoreListNode* QoreLasso::predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
@@ -311,7 +316,7 @@ QoreListNode* QoreLasso::predictMatrix(const MatrixXd& X, ExceptionSink* xsink) 
 }
 
 QoreHashNode* QoreLasso::getModelInfo(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -335,7 +340,7 @@ QoreHashNode* QoreLasso::getModelInfo(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreLasso::getCoefficients(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -349,7 +354,7 @@ QoreListNode* QoreLasso::getCoefficients(ExceptionSink* xsink) const {
 }
 
 double QoreLasso::getIntercept(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -359,7 +364,7 @@ double QoreLasso::getIntercept(ExceptionSink* xsink) const {
 }
 
 double QoreLasso::getRSquared(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -369,7 +374,7 @@ double QoreLasso::getRSquared(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreLasso::getFeatureMeans(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -388,7 +393,7 @@ QoreListNode* QoreLasso::getFeatureMeans(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreLasso::getFeatureStds(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -407,7 +412,7 @@ QoreListNode* QoreLasso::getFeatureStds(ExceptionSink* xsink) const {
 }
 
 void QoreLasso::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-LASSO-ERROR",

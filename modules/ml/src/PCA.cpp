@@ -36,7 +36,7 @@
 extern const TypedHashDecl* hashdeclPCAResult;
 
 void QorePCA::fitInternal(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     doFit(data, xsink, names);
 }
 
@@ -164,7 +164,12 @@ void QorePCA::doFit(const MatrixXd& data, ExceptionSink* xsink, const std::vecto
 }
 
 QoreHashNode* QorePCA::transformInternal(const RowVectorXd& point, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return transformInternalLocked(lk, point, xsink);
+}
+
+QoreHashNode* QorePCA::transformInternalLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before transform()");
@@ -210,12 +215,12 @@ QoreHashNode* QorePCA::transformInternal(const RowVectorXd& point, ExceptionSink
 }
 
 QoreListNode* QorePCA::transformMatrix(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     return doTransformMatrix(data, xsink);
 }
 
 QoreHashNode* QorePCA::transformMatrixColumns(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     return doTransformMatrixColumns(data, xsink);
 }
 
@@ -233,7 +238,7 @@ void QorePCA::swapFittedState(FittedState& state) {
 // it: the previous state is kept aside and restored unless both succeed
 QoreListNode* QorePCA::fitTransformInternal(const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     // the field names change with the model, when both the fit and the transform succeed
     std::vector<std::string> new_names;
     if (names) {
@@ -263,7 +268,7 @@ QoreListNode* QorePCA::fitTransformInternal(const MatrixXd& data, ExceptionSink*
 }
 
 QoreHashNode* QorePCA::fitTransformMatrixColumns(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     FittedState previous;
     swapFittedState(previous);
     try {
@@ -396,7 +401,7 @@ QoreHashNode* QorePCA::doTransformMatrixColumns(const MatrixXd& data, ExceptionS
 }
 
 QoreListNode* QorePCA::getComponents(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -415,7 +420,7 @@ QoreListNode* QorePCA::getComponents(ExceptionSink* xsink) {
 }
 
 QoreListNode* QorePCA::getExplainedVarianceRatio(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -430,7 +435,7 @@ QoreListNode* QorePCA::getExplainedVarianceRatio(ExceptionSink* xsink) {
 }
 
 QoreListNode* QorePCA::getMean(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -441,7 +446,7 @@ QoreListNode* QorePCA::getMean(ExceptionSink* xsink) {
 }
 
 QoreListNode* QorePCA::getStddev(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");

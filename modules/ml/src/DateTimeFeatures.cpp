@@ -76,7 +76,7 @@ double QoreDateTimeFeatures::extractFeature(const DateTimeNode* dt,
 
 QoreListNode* QoreDateTimeFeatures::transform(const QoreListNode* dates,
         ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!dates || dates->empty()) {
         xsink->raiseException("ML-DATETIMEFEATURES-ERROR",
@@ -110,7 +110,7 @@ QoreListNode* QoreDateTimeFeatures::transform(const QoreListNode* dates,
 }
 
 QoreListNode* QoreDateTimeFeatures::getOutputFeatureNames(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     ReferenceHolder<QoreListNode> result(new QoreListNode(stringTypeInfo), xsink);
     for (const auto& f : features) {
         result->push(new QoreStringNode(f), xsink);

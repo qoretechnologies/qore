@@ -32,7 +32,7 @@
 extern const TypedHashDecl* hashdeclHoltWintersResult;
 
 void QoreHoltWinters::fit(const VectorXd& series, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     int64_t n64 = static_cast<int64_t>(series.size());
     if (n64 < 2 * static_cast<int64_t>(period)) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
@@ -193,7 +193,7 @@ void QoreHoltWinters::fit(const VectorXd& series, ExceptionSink* xsink) {
 }
 
 QoreHashNode* QoreHoltWinters::update(double value, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
             "model has not been fitted: call fit() before update()");
@@ -265,7 +265,7 @@ QoreHashNode* QoreHoltWinters::update(double value, ExceptionSink* xsink) {
 }
 
 QoreListNode* QoreHoltWinters::forecast(int steps, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
             "model has not been fitted: call fit() before forecast()");
@@ -311,7 +311,7 @@ QoreListNode* QoreHoltWinters::forecast(int steps, ExceptionSink* xsink) {
 }
 
 QoreValue QoreHoltWinters::getLevel(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
             "model has not been fitted: call fit() first");
@@ -321,7 +321,7 @@ QoreValue QoreHoltWinters::getLevel(ExceptionSink* xsink) {
 }
 
 QoreValue QoreHoltWinters::getTrend(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
             "model has not been fitted: call fit() first");
@@ -331,7 +331,7 @@ QoreValue QoreHoltWinters::getTrend(ExceptionSink* xsink) {
 }
 
 QoreListNode* QoreHoltWinters::getSeasonal(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
             "model has not been fitted: call fit() first");
