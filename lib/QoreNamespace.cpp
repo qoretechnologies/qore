@@ -108,6 +108,7 @@ DLLLOCAL void init_alloc_tracking_functions(QoreNamespace& ns);
 #include "qore/intern/ql_websocket.h"
 #include "qore/intern/ql_list.h"
 #include "qore/intern/ql_thread.h"
+#include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/ql_crypto.h"
 #include "qore/intern/ql_object.h"
 #include "qore/intern/ql_file.h"
@@ -268,6 +269,8 @@ StaticSystemNamespace* staticSystemNamespace;
 // the structured information of runtime errors that match a language trap; see QoreRuntimeDiagnostic.h
 const TypedHashDecl* hashdeclRuntimeDiagnosticInfo = nullptr;
 const TypedHashDecl* hashdeclSandboxTimeZonePathInfo = nullptr;
+//! the cancellation request of a thread (THREAD-CANCELLED); see qore_make_thread_cancel_info()
+const TypedHashDecl* hashdeclThreadCancelInfo = nullptr;
 
 const TypedHashDecl* hashdeclStatInfo,
     * hashdeclDirStatInfo,
@@ -2233,6 +2236,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclDateTimeInfo = init_hashdecl_DateTimeInfo(qns);
     hashdeclIsoWeekInfo = init_hashdecl_IsoWeekInfo(qns);
     hashdeclCallStackInfo = init_hashdecl_CallStackInfo(qns);
+    hashdeclThreadCancelInfo = init_hashdecl_ThreadCancelInfo(qns);
     hashdeclExceptionInfo = init_hashdecl_ExceptionInfo(qns);
     hashdeclStatementInfo = init_hashdecl_StatementInfo(qns);
     hashdeclStepInTargetInfo = init_hashdecl_StepInTargetInfo(qns);
