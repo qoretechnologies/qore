@@ -120,6 +120,10 @@ string sub register_pending(string scheme, bool own) {
 string sub deregister(string scheme) {
     return run(sub () { ConnectionSchemeCache::deregisterScheme(scheme); });
 }
+
+string sub lookup(string scheme) {
+    return run(sub () { ConnectionSchemeCache::getSchemeEx(scheme); });
+}
 ";
     }
 
@@ -133,6 +137,8 @@ string sub deregister(string scheme) {
         };
         addTestCase("a trusted governed caller registers a scheme without sandbox code", \trustedTest());
         addTestCase("the registration of a trusted governed caller runs detached", \detachedTest());
+        addTestCase("a pending scheme that a trusted governed caller's lookup initializes is registered detached",
+            \pendingDetachedTest());
         addTestCase("a scheme with the code of the governed Program is refused", \ownCodeTest());
         addTestCase("a restricted caller is refused", \restrictedTest());
         addTestCase("a caller with an isolation domain is refused", \domainTest());
@@ -197,6 +203,23 @@ string sub deregister(string scheme) {
         on_exit sm.clearInterrupt();
         ImplicitModuleTransaction::rollback(sp);
         assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()));
+    }
+
+    #! the host registers a pending scheme; the lookup of a trusted governed caller runs its initialization, and
+    #! what the registry creates for the registration (its rollback) does not record the caller's sandbox
+    pendingDetachedTest() {
+        SandboxManager sm = manager(True);
+        Program p = tenant(sm);
+        pending_scheme = new_scheme();
+        on_exit ConnectionSchemeCache::deregisterScheme(pending_scheme);
+        ConnectionSchemeCache::registerPendingScheme(pending_scheme, fixed_init);
+        int sp = ImplicitModuleTransaction::savepoint();
+        assertEq("registered", p.callFunction("lookup", pending_scheme));
+        assertTrue(inlist(pending_scheme, ConnectionSchemeCache::listSchemes()));
+        sm.requestInterrupt();
+        on_exit sm.clearInterrupt();
+        ImplicitModuleTransaction::rollback(sp);
+        assertFalse(inlist(pending_scheme, ConnectionSchemeCache::listSchemes()));
     }
 
     ownCodeTest() {
