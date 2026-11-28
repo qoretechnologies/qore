@@ -236,6 +236,32 @@ and filesystem access, rely on the `SandboxManager` check.  Parse options alone 
 boundary for module code: a caller that is restricted only by its parse options can use every
 module it imports with all the functionality the module's code uses.
 
+#### Compiling code for the caller
+
+A Program that module code creates while restricted code is on the call stack takes and locks the
+functional-domain restrictions of that code, whoever creates it, and no code is parsed for such code
+in a Program that exists already and lacks one of them (`PROGRAM-ERROR`); a parse that goes on locks
+them in the Program (see `qore_caller_program_creation_restrictions()` in `lib/thread.cpp` and the
+`program_creator_restrictions` section of the Program class).  A module that is not library code
+takes them when it is loaded, and no module parse option mask strips them.  The rule follows the call
+stack, so a module that compiles source that its caller gives it must:
+
+- compile it within the caller's call: create the Program and parse the source before the call
+  returns, as WebUtil's `StaticTemplateManager::add()` does;
+- or, if it compiles the source later (from a queue, a timer, a thread of its own, a cache that it
+  recompiles), when the caller's code is no longer on the call stack, create the Program with the
+  caller's restrictions when it takes the source, and compile it there, or refuse the source.  A way
+  to capture the caller's restrictions at the hand-over and to apply them later is being designed
+  (`QoreCallerRestrictionSnapshot`, qore#7832);
+- never compile the caller's source in a Program that it keeps for all of its callers: the parse is
+  refused for a restricted caller, and a parse that goes on restricts the Program for good.
+
+A module that must create a Program as the host for any caller (a provider loader that loads a module
+that the host configured) creates it with a `SandboxManager::createTrustedBuildCall()` capability
+that only loads what the host's configuration names and takes no code or object of the caller; the
+objects that the module then gets from the Program are obtained by the caller's code (see the
+provider loaders of `ConnectionProvider`, `DatasourceProvider` and `DataProvider`).
+
 #### The policy barrier: a sanctioned exception to inheritance
 
 Inheritance is correct by default, but it is wrong for trusted infrastructure that must use

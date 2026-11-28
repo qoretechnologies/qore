@@ -136,8 +136,12 @@ Program p(opts);
       import modules.  A %Program that module code creates while the code of a %Program with restrictions is on the
       call stack takes and locks those restrictions all the same, whoever creates it, and no code is parsed for such
       code in a %Program that exists already and lacks one of them (with Program::parse() or an
-      @ref Qore::Expression "Expression", for example): the parse raises \c PROGRAM-ERROR, and the %Program's options
-      are not changed (see @ref program_creator_restrictions)
+      @ref Qore::Expression "Expression", for example): the parse raises \c PROGRAM-ERROR, and a parse that goes on
+      locks those restrictions in the %Program (see @ref program_creator_restrictions).  The rule follows the call
+      stack: source that a module takes from its caller and compiles later, when the caller's code is no longer on
+      the call stack, is compiled with the restrictions that the module gives it, so a module compiles such source
+      within the caller's call, or in a %Program that it creates with the caller's restrictions when it takes the
+      source
     - <b>Code of other Programs</b>: only module code, the code of a %Program with
       @ref Qore::PO_IN_MODULE "PO_IN_MODULE" (the %Program of a user module), inherits the restrictions of a sandboxed
       caller.  The code of any other %Program that a sandboxed %Program calls, such as a function imported with
