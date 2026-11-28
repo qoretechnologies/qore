@@ -10,6 +10,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../TestBuildTools.qm
 %requires FsUtil
 %requires Util
 
@@ -125,6 +126,13 @@ class AOTCallRefRegistrationAbiTest inherits QUnit::Test {
         tmp = new TmpDir("qore-aot-callref-abi-");
         hash<string, string> conf = linkConfig();
         string cxx = ENV.CXX ?? (conf.cxx ? AOTCallRefRegistrationAbiTest::shellQuote(conf.cxx) : "c++");
+        # only a compiler that the shell cannot run skips (CXX can name a launcher first, the configured compiler is
+        # a path): any other failure of the build is a failure of the test
+        string tool = ENV.CXX ? TestBuildTools::command_words(ENV.CXX, "c++")[0] : (conf.cxx ?? "c++");
+        if (!TestBuildTools::find_command(tool)) {
+            skip_reason = sprintf("no C++ compiler to build the host: %y is not available", tool);
+            testSkip(skip_reason);
+        }
         # the target of libqore on macOS, and the sanitizer runtime of a sanitizer build
         string flags = AOTCallRefRegistrationAbiTest::libqoreTargetFlags().join(" ") + " "
             + (conf.sanitize_flags ?? "");
@@ -134,14 +142,7 @@ class AOTCallRefRegistrationAbiTest inherits QUnit::Test {
         # dlsym() is in libdl on older glibc (the build's dynamic_libs) and in libSystem on macOS
         string out = backquote(sprintf("%s -std=c++17 %s %s/aot-callref-registration-abi/host.cpp %s %s -o %s %s "
             "2>&1", cxx, includes, get_script_dir(), link, conf.dynamic_libs ?? "", host_exe, flags));
-        if (!is_file(host_exe)) {
-            # only a compiler that the shell cannot run skips: a header or a library that is not found fails
-            if (out =~ /(command not found|^sh: [0-9]+: [^:]+: not found$)/m) {
-                skip_reason = "no C++ compiler to build the host: " + out;
-                testSkip(skip_reason);
-            }
-            assertTrue(False, "built the C++ host: " + out);
-        }
+        assertTrue(is_file(host_exe), "built the C++ host: " + out);
         return exe = host_exe;
     }
 
