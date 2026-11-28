@@ -1152,6 +1152,31 @@ cleanup is written both in the shared error-return block and, by
 `emitLateExitCleanup()`, at every `ret`/`resume`, so its multiplier is the same
 edge count.
 
+The release of the statement temporaries at the exits (`emitExitStatementCleanup()`
+and `emitInvokeCleanup()`) is emitted as a `qore_rt_cleanup_run_frame()` call
+at every exit of a function with 32 or more temporaries, which bounds the code
+of a function with many exits (qore#5989). The call reads every entry of its
+table, about 18 instructions per temporary, also at a return taken before any
+temporary holds a value, where the inline sequence folds away once SROA
+promotes the slots. So once the function is lowered,
+`QoreIRToLLVM::inlineExitCleanupCalls()` replaces those calls with the inline
+sequence of their emitter (qore#7905), but only when all of these hold:
+
+- the calls are the only readers of `invoke_cleanup_table` and
+  `exit_temp_cleanup_table`. An exception edge that releases 16 or more
+  temporaries with `qore_rt_cleanup_release_frame_slots()` keeps the slots in
+  the cleanup frame, in memory, where the inline sequence would be a load and a
+  call for each slot;
+- the total of their releases is at most `getCleanupPhiBudget()` (0: no limit);
+- the function is no initializer (`__const_init::` and the others), which runs
+  once;
+- the function is optimized and the added blocks do not make it reach qcc's
+  `--big-fn-threshold` (`getBigFunctionThreshold()`). An `optnone` function
+  keeps every instruction of the inline sequence.
+
+The tables are then not made. `QORE_IR_OPT_STATS` prints the choice for each
+function (`temp-exit-cleanup ... table=<0|1> kept=<reason>`).
+
 A third instance of the pattern lives on the temp-boundary path.
 `flushLocalReloadStateAtTempBoundary()` emitted a two-block NOTHING test per
 tracked local at *every* temp boundary, so a function paid
