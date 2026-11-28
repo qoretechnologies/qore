@@ -180,15 +180,23 @@ static const QoreFunction* get_builtin_func(const QoreStringNode* str, Exception
 
 static const char* tlist[] = { "OPTION", "ALGORITHM", "FUNCTION" };
 
-// raises an exception and returns -1 if code governed by a sandbox manager calls a module parse option mask API;
+// raises an exception and returns -1 if sandboxed code, or code acting for it, calls a module parse option mask API;
 // the APIs change what modules may do in the whole process: they carry the PROCESS functional domain, so code with
-// PO_NO_PROCESS_CONTROL cannot call them, and sandboxed code cannot call them either
+// PO_NO_PROCESS_CONTROL cannot call them, and sandboxed code cannot call them either: code that a sandbox manager
+// governs, and the code of a Program that is sandboxed without a manager (qore#7872), as qore_caller_is_sandboxed()
+// decides; a sandbox manager on the thread refuses the call also under a module initialization barrier
 static int q_check_module_parse_option_mask_caller(const char* func, ExceptionSink* xsink) {
-    QoreSandboxManager* sm = qore_find_thread_sandbox_manager_ref();
-    if (sm) {
-        sm->deref();
-        xsink->raiseException("MODULE-PARSE-OPTION-MASK-ERROR", "%s() cannot be called by code that has a sandbox "
-            "manager", func);
+    bool sandboxed = qore_caller_is_sandboxed();
+    if (!sandboxed) {
+        QoreSandboxManager* sm = qore_find_thread_sandbox_manager_ref();
+        if (sm) {
+            sm->deref();
+            sandboxed = true;
+        }
+    }
+    if (sandboxed) {
+        xsink->raiseException("MODULE-PARSE-OPTION-MASK-ERROR", "%s() cannot be called by code that is sandboxed or "
+            "acts for sandboxed code: the mask applies to the modules of every Program in the process", func);
         return -1;
     }
     return 0;
@@ -3691,7 +3699,8 @@ set_module_parse_option_mask(new ParseOptions(("no-thread-control", "no-thread-c
     @endcode
 
     @throw MODULE-PARSE-OPTION-MASK-ERROR a mask contains an option that is not a restriction (an explicitly-allowed,
-    language, style or module option), or an option in both masks; the calling code has a sandbox manager
+    language, style or module option), or an option in both masks; the calling code is sandboxed or acts for
+    sandboxed code
     @throw PARSE-OPTION-ERROR a module loaded afterwards cannot be parsed because the restrictions that the mask adds
     complete @ref modern "%modern" while the module uses a compatibility option that %modern does not allow (the
     message names the restrictions that the mask adds)

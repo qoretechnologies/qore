@@ -51,7 +51,8 @@ const Kinds = {
     # parsed again for it
     "restricted-requires": {"restricted": True, "sandboxed": False, "requires": True},
     "sandboxed-restricted": {"restricted": True, "sandboxed": True},
-    # a sandbox that allows everything: it governs the code without restricting it from external information
+    # a sandbox that allows the filesystem and the network: it governs the code without restricting it from external
+    # information
     "sandboxed": {"restricted": False, "sandboxed": True},
 };
 
@@ -378,6 +379,9 @@ foreach hash<auto> mode in (Modes.pairIterator()) {
             expected += may_not_read{HostSecretKeys};
             # it declares no subclass that reaches the protected methods of the modules' classes
             expected -= SubclassKeys;
+            # the sandbox refuses uncontrolled APIs (the default): its code cannot change the working directory of the
+            # process (qore#7872)
+            expected.repl_cd = "PROCESS-ACCESS-DENIED";
         }
         foreach string k in (keys expected) {
             check(key + "/" + k, expected{k}, r{k});
