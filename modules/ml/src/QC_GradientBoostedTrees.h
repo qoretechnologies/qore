@@ -40,8 +40,16 @@ public:
     //! Classify a single row (task must be "classification")
     DLLLOCAL QoreHashNode* predictClassification(const RowVectorXd& point, ExceptionSink* xsink) const;
 
+    //! predictClassification() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL QoreHashNode* predictClassificationLocked(const StateLock& lk,
+        const RowVectorXd& point, ExceptionSink* xsink) const;
+
     //! Predict regression for a single row (task must be "regression")
     DLLLOCAL QoreHashNode* predictRegression(const RowVectorXd& point, ExceptionSink* xsink) const;
+
+    //! predictRegression() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL QoreHashNode* predictRegressionLocked(const StateLock& lk,
+        const RowVectorXd& point, ExceptionSink* xsink) const;
 
     //! Classify multiple rows
     DLLLOCAL QoreListNode* predictClassificationMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
@@ -56,7 +64,7 @@ public:
 
     DLLLOCAL std::string getAlgorithmName() const override { return "GradientBoostedTrees"; }
     DLLLOCAL int getActualEstimators() const {
-        std::lock_guard<std::mutex> lk(mtx);
+        MLStateLock lk(mtx);
         return actual_n_estimators;
     }
 
@@ -65,7 +73,7 @@ public:
 
     //! Get initial prediction (regression / binary classification)
     DLLLOCAL double getInitialPrediction() const {
-        std::lock_guard<std::mutex> lk(mtx);
+        MLStateLock lk(mtx);
         return initial_prediction;
     }
 
@@ -77,19 +85,19 @@ public:
 
     //! Get number of trees
     DLLLOCAL int getNumTrees() const {
-        std::lock_guard<std::mutex> lk(mtx);
+        MLStateLock lk(mtx);
         return static_cast<int>(trees.size());
     }
 
     //! Get number of features
     DLLLOCAL int getNumFeatures() const {
-        std::lock_guard<std::mutex> lk(mtx);
+        MLStateLock lk(mtx);
         return n_features;
     }
 
     //! Get number of classes (0 for regression)
     DLLLOCAL int getNumClasses() const {
-        std::lock_guard<std::mutex> lk(mtx);
+        MLStateLock lk(mtx);
         return n_classes;
     }
 

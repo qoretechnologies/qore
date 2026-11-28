@@ -63,7 +63,7 @@ double QoreKNN::computeDistance(const RowVectorXd& a, const RowVectorXd& b) cons
 
 void QoreKNN::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names, const std::string* target) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-KNN-ERROR",
@@ -267,7 +267,13 @@ QoreHashNode* QoreKNN::predictInternal(const RowVectorXd& point, ExceptionSink* 
 
 QoreHashNode* QoreKNN::predictClassification(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictClassificationLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreKNN::predictClassificationLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-KNN-ERROR", "model has not been fitted");
@@ -288,7 +294,13 @@ QoreHashNode* QoreKNN::predictClassification(const RowVectorXd& point,
 
 QoreHashNode* QoreKNN::predictRegression(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictRegressionLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreKNN::predictRegressionLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-KNN-ERROR", "model has not been fitted");
@@ -309,7 +321,7 @@ QoreHashNode* QoreKNN::predictRegression(const RowVectorXd& point,
 
 QoreListNode* QoreKNN::predictClassificationMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-KNN-ERROR", "model has not been fitted");
@@ -343,7 +355,7 @@ QoreListNode* QoreKNN::predictClassificationMatrix(const MatrixXd& X,
 
 QoreListNode* QoreKNN::predictRegressionMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-KNN-ERROR", "model has not been fitted");

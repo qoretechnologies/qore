@@ -67,7 +67,7 @@ VectorXd QoreLogisticRegression::softmax(const VectorXd& z) const {
 
 void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names, const std::string* target) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
@@ -209,7 +209,7 @@ void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, Exception
 }
 
 void QoreLogisticRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
@@ -324,7 +324,13 @@ void QoreLogisticRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& 
 
 void QoreLogisticRegression::update(const MatrixXd& X, const VectorXd& y,
     double lr, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    updateLocked(lk, X, y, lr, xsink);
+}
+
+void QoreLogisticRegression::updateLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y,
+    double lr, ExceptionSink* xsink) {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before update()");
@@ -481,7 +487,13 @@ QoreHashNode* QoreLogisticRegression::predictInternal(const RowVectorXd& point,
 
 QoreHashNode* QoreLogisticRegression::predict(const RowVectorXd& point,
     ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreLogisticRegression::predictLocked(const StateLock& lk, const RowVectorXd& point,
+    ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predict()");
@@ -492,7 +504,7 @@ QoreHashNode* QoreLogisticRegression::predict(const RowVectorXd& point,
 
 QoreListNode* QoreLogisticRegression::predictMatrix(const MatrixXd& X,
     ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
@@ -522,7 +534,7 @@ QoreListNode* QoreLogisticRegression::predictMatrix(const MatrixXd& X,
 }
 
 QoreListNode* QoreLogisticRegression::getWeights(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -540,7 +552,7 @@ QoreListNode* QoreLogisticRegression::getWeights(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreLogisticRegression::getIntercepts(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -554,7 +566,7 @@ QoreListNode* QoreLogisticRegression::getIntercepts(ExceptionSink* xsink) const 
 }
 
 QoreListNode* QoreLogisticRegression::getClasses(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");

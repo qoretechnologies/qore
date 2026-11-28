@@ -121,15 +121,14 @@ nothing NaiveBayes::updateMatrix(list<auto> matrix, list<auto> target) {
     @return NaiveBayesResult hash
 */
 hash<auto> NaiveBayes::predict(hash<auto> record) {
-    const std::vector<std::string>& field_names = nb->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-NAIVE-BAYES-ERROR",
-            "model was trained with matrix API; use predictMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*nb);
+    RowVectorXd point;
+    if (nb->getRecordRow(lk, record, point, "ML-NAIVE-BAYES-ERROR",
+            "model was trained with matrix API; use predictMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return nb->predict(point, xsink);
+    return nb->predictLocked(lk, point, xsink);
 }
 
 //! Predicts for multiple rows

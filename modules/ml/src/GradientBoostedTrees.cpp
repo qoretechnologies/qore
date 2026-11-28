@@ -34,7 +34,7 @@ QoreGradientBoostedTrees::QoreGradientBoostedTrees(int n_estimators,
 
 void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
         ExceptionSink* xsink, const std::vector<std::string>* names, const std::string* target) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-GBT-ERROR", "cannot fit on empty data");
@@ -492,7 +492,13 @@ QoreHashNode* QoreGradientBoostedTrees::predictInternal(const RowVectorXd& point
 
 QoreHashNode* QoreGradientBoostedTrees::predictClassification(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictClassificationLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreGradientBoostedTrees::predictClassificationLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-GBT-ERROR", "model has not been fitted");
@@ -513,7 +519,13 @@ QoreHashNode* QoreGradientBoostedTrees::predictClassification(const RowVectorXd&
 
 QoreHashNode* QoreGradientBoostedTrees::predictRegression(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictRegressionLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreGradientBoostedTrees::predictRegressionLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-GBT-ERROR", "model has not been fitted");
@@ -534,7 +546,7 @@ QoreHashNode* QoreGradientBoostedTrees::predictRegression(const RowVectorXd& poi
 
 QoreListNode* QoreGradientBoostedTrees::predictClassificationMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-GBT-ERROR", "model has not been fitted");
@@ -568,7 +580,7 @@ QoreListNode* QoreGradientBoostedTrees::predictClassificationMatrix(const Matrix
 
 QoreListNode* QoreGradientBoostedTrees::predictRegressionMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-GBT-ERROR", "model has not been fitted");
@@ -602,7 +614,7 @@ QoreListNode* QoreGradientBoostedTrees::predictRegressionMatrix(const MatrixXd& 
 
 QoreHashNode* QoreGradientBoostedTrees::getFeatureImportances(
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-GBT-ERROR", "model has not been fitted");
         return nullptr;
@@ -636,7 +648,7 @@ QoreHashNode* QoreGradientBoostedTrees::getFeatureImportances(
 }
 
 QoreListNode* QoreGradientBoostedTrees::getTreesData(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-GBT-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -668,7 +680,7 @@ QoreListNode* QoreGradientBoostedTrees::getTreesData(ExceptionSink* xsink) const
 }
 
 QoreListNode* QoreGradientBoostedTrees::getInitialPredictions(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-GBT-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -682,7 +694,7 @@ QoreListNode* QoreGradientBoostedTrees::getInitialPredictions(ExceptionSink* xsi
 }
 
 QoreListNode* QoreGradientBoostedTrees::getClasses(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-GBT-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");

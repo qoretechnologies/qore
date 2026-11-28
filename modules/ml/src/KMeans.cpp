@@ -148,7 +148,7 @@ void QoreKMeans::updateCentroids(const MatrixXd& data, const std::vector<int>& a
 }
 
 void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     int n = static_cast<int>(data.rows());
     if (n == 0) {
         xsink->raiseException("ML-KMEANS-ERROR",
@@ -248,7 +248,7 @@ void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vect
 }
 
 void QoreKMeans::update(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before update()");
@@ -342,7 +342,12 @@ QoreHashNode* QoreKMeans::predictInternal(const RowVectorXd& point, ExceptionSin
 }
 
 QoreHashNode* QoreKMeans::predict(const RowVectorXd& point, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreKMeans::predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predict()");
@@ -352,7 +357,7 @@ QoreHashNode* QoreKMeans::predict(const RowVectorXd& point, ExceptionSink* xsink
 }
 
 QoreListNode* QoreKMeans::predictMatrix(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
@@ -382,7 +387,7 @@ QoreListNode* QoreKMeans::predictMatrix(const MatrixXd& data, ExceptionSink* xsi
 
 QoreHashNode* QoreKMeans::predictMatrixColumns(const MatrixXd& data, bool include_centroid_distances,
         ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrixColumns()");
@@ -464,7 +469,7 @@ QoreHashNode* QoreKMeans::predictMatrixColumns(const MatrixXd& data, bool includ
 }
 
 QoreListNode* QoreKMeans::getCentroids(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");

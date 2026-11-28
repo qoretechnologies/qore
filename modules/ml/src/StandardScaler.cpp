@@ -46,7 +46,7 @@ static void ssComputeParams(const MatrixXd& data, VectorXd& mean_vec, VectorXd& 
 }
 
 void QoreStandardScaler::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-STANDARD-SCALER-ERROR",
@@ -114,7 +114,12 @@ RowVectorXd QoreStandardScaler::inverseTransformRow(const RowVectorXd& row, Exce
 }
 
 MatrixXd QoreStandardScaler::transform(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return transformLocked(lk, data, xsink);
+}
+
+MatrixXd QoreStandardScaler::transformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-STANDARD-SCALER-ERROR",
@@ -139,7 +144,13 @@ MatrixXd QoreStandardScaler::transform(const MatrixXd& data, ExceptionSink* xsin
 }
 
 MatrixXd QoreStandardScaler::inverseTransform(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return inverseTransformLocked(lk, data, xsink);
+}
+
+MatrixXd QoreStandardScaler::inverseTransformLocked(const StateLock& lk,
+    const MatrixXd& data, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-STANDARD-SCALER-ERROR",
@@ -165,7 +176,7 @@ MatrixXd QoreStandardScaler::inverseTransform(const MatrixXd& data, ExceptionSin
 
 MatrixXd QoreStandardScaler::fitTransform(const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-STANDARD-SCALER-ERROR",
@@ -206,7 +217,7 @@ MatrixXd QoreStandardScaler::fitTransform(const MatrixXd& data, ExceptionSink* x
 }
 
 QoreHashNode* QoreStandardScaler::getInfo(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-STANDARD-SCALER-ERROR",
@@ -232,7 +243,7 @@ QoreHashNode* QoreStandardScaler::getInfo(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreStandardScaler::getMeanAsList(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-STANDARD-SCALER-ERROR",
             "scaler has not been fitted: call fit() or fitMatrix() first");
@@ -246,7 +257,7 @@ QoreListNode* QoreStandardScaler::getMeanAsList(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreStandardScaler::getStdAsList(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-STANDARD-SCALER-ERROR",
             "scaler has not been fitted: call fit() or fitMatrix() first");

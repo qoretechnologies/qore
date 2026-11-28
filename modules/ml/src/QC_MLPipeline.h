@@ -140,7 +140,7 @@ public:
 
     //! Get the number of steps
     DLLLOCAL int getNumSteps() const {
-        std::lock_guard<std::mutex> lk(mtx);
+        MLStateLock lk(mtx);
         return static_cast<int>(steps.size());
     }
 

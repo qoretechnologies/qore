@@ -48,8 +48,8 @@ public:
           center(center), scale(scale) {
     }
 
-    DLLLOCAL int getNumComponents() const {
-        std::lock_guard<std::mutex> lk(mtx);
+    DLLLOCAL int getNumComponents(const StateLock& lk) const {
+        assert(&lk.model == this);
         return actual_n_components;
     }
 
@@ -64,6 +64,9 @@ public:
 
     //! Transform a single point
     DLLLOCAL QoreHashNode* transformInternal(const RowVectorXd& point, ExceptionSink* xsink);
+
+    //! transformInternal() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL QoreHashNode* transformInternalLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink);
 
     //! Transform multiple points
     DLLLOCAL QoreListNode* transformMatrix(const MatrixXd& data, ExceptionSink* xsink);

@@ -236,17 +236,14 @@ nothing Lasso::fitMatrix(list<list<float>> X, list<float> y) {
     @throw ML-LASSO-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<LassoResult> Lasso::predict(hash<auto> record) {
-    const std::vector<std::string>& feat_names = lasso->getFieldNames();
-    if (feat_names.empty()) {
-        xsink->raiseException("ML-LASSO-ERROR",
-            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*lasso);
+    RowVectorXd point;
+    if (lasso->getRecordRow(lk, record, point, "ML-LASSO-ERROR",
+            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, feat_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return lasso->predict(point, xsink);
+    return lasso->predictLocked(lk, point, xsink);
 }
 
 //! Predicts target values for multiple rows in matrix form

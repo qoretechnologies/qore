@@ -178,17 +178,14 @@ hash<LOFResult> result = lof.score({"x": 10.0, "y": 10.0});
     @throw ML-LOF-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<LOFResult> LOF::score(hash<auto> record) {
-    const std::vector<std::string>& field_names = lof->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-LOF-ERROR",
-            "model was fitted with fitMatrix(); use scoreMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*lof);
+    RowVectorXd point;
+    if (lof->getRecordRow(lk, record, point, "ML-LOF-ERROR",
+            "model was fitted with fitMatrix(); use scoreMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return lof->score(point, xsink);
+    return lof->scoreLocked(lk, point, xsink);
 }
 
 //! Scores multiple rows in matrix form

@@ -57,6 +57,9 @@ public:
     //! Score a single row vector
     DLLLOCAL QoreHashNode* score(const RowVectorXd& point, ExceptionSink* xsink) const;
 
+    //! score() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL QoreHashNode* scoreLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
+
     //! Score multiple rows
     DLLLOCAL QoreListNode* scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const;
 

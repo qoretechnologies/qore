@@ -195,17 +195,14 @@ hash<IsolationForestResult> result = iforest.score({"temperature": 85.0, "pressu
     @throw ML-ISOLATION-FOREST-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<IsolationForestResult> IsolationForest::score(hash<auto> record) {
-    const std::vector<std::string>& field_names = iforest->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
-            "model was fitted with fitMatrix(); use scoreMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*iforest);
+    RowVectorXd point;
+    if (iforest->getRecordRow(lk, record, point, "ML-ISOLATION-FOREST-ERROR",
+            "model was fitted with fitMatrix(); use scoreMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return iforest->score(point, xsink);
+    return iforest->scoreLocked(lk, point, xsink);
 }
 
 //! Scores multiple rows in matrix form
@@ -287,10 +284,12 @@ list<list<hash<auto>>> IsolationForest::getTrees() {
     @throw ML-ISOLATION-FOREST-ERROR if the model has not been fitted
 */
 int IsolationForest::getActualSampleSize() {
-    if (!iforest->isFitted()) {
+    // the check and the value under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*iforest);
+    if (!iforest->isFitted(lk)) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
         return QoreValue();
     }
-    return iforest->getActualSampleSize();
+    return iforest->getActualSampleSize(lk);
 }

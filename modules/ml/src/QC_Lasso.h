@@ -65,6 +65,9 @@ public:
     //! Predict for a single row vector
     DLLLOCAL QoreHashNode* predict(const RowVectorXd& point, ExceptionSink* xsink) const;
 
+    //! predict() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL QoreHashNode* predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
+
     //! Predict for multiple rows
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
 
@@ -90,7 +93,7 @@ public:
 
     //! Get the number of coordinate descent iterations actually executed
     DLLLOCAL int getIterationsRun() const {
-        std::lock_guard<std::mutex> lk(mtx);
+        MLStateLock lk(mtx);
         return iterations_run;
     }
 

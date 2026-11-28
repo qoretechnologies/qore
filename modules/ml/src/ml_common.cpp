@@ -26,6 +26,7 @@
 */
 
 #include "ml_common.h"
+#include "QoreMLModel.h"
 
 #include <limits>
 
@@ -247,6 +248,66 @@ RowVectorXd qoreListToRowVector(const QoreListNode* list, ExceptionSink* xsink) 
         row(i) = list->retrieveEntry(i).getAsFloat();
     }
     return row;
+}
+
+int QoreMLModel::getRecordRow(const StateLock& lk, const QoreHashNode* record, RowVectorXd& row, const char* err,
+        const char* desc, ExceptionSink* xsink, std::vector<std::string>* names) const {
+    assert(&lk.model == this);
+    std::vector<std::string> field_names = getFieldNamesLocked();
+    if (field_names.empty()) {
+        xsink->raiseException(err, "%s", desc);
+        return -1;
+    }
+    // a result keyed by the field names cannot have a field name with a NUL character
+    if (names && mlCheckFieldKeys(field_names, xsink)) {
+        return -1;
+    }
+    RowVectorXd new_row = qoreHashToRowVector(record, field_names, xsink);
+    if (*xsink) {
+        return -1;
+    }
+    ML_DBG_HOLD_POINT("record-mapped");
+    row.swap(new_row);
+    if (names) {
+        names->swap(field_names);
+    }
+    return 0;
+}
+
+int QoreMLModel::getRecordMatrix(const StateLock& lk, const QoreListNode* data, MatrixXd& X, VectorXd& y,
+        const char* err, const char* desc, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
+    std::vector<std::string> field_names = getFieldNamesLocked();
+    std::string target_name = getTargetFieldLocked();
+    if (field_names.empty() || target_name.empty()) {
+        xsink->raiseException(err, "%s", desc);
+        return -1;
+    }
+    if (!data || data->empty()) {
+        xsink->raiseException("ML-DATA-ERROR", "empty data list provided");
+        return -1;
+    }
+
+    size_t n_rows = data->size();
+    size_t n_cols = field_names.size();
+    MatrixXd new_X(n_rows, n_cols);
+    VectorXd new_y(n_rows);
+    for (size_t i = 0; i < n_rows; ++i) {
+        QoreValue row_val = data->retrieveEntry(i);
+        if (row_val.getType() != NT_HASH) {
+            xsink->raiseException("ML-DATA-ERROR", "data element %zu is not a hash", i);
+            return -1;
+        }
+        const QoreHashNode* row = row_val.get<const QoreHashNode>();
+        for (size_t j = 0; j < n_cols; ++j) {
+            new_X(i, j) = mlRecordField(row, field_names[j]).getAsFloat();
+        }
+        new_y(i) = mlRecordField(row, target_name).getAsFloat();
+    }
+    ML_DBG_HOLD_POINT("record-mapped");
+    X.swap(new_X);
+    y.swap(new_y);
+    return 0;
 }
 
 #ifdef DEBUG

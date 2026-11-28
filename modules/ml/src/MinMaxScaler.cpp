@@ -62,7 +62,7 @@ static void mmComputeDataRange(const MatrixXd& data, VectorXd& data_min, VectorX
 }
 
 void QoreMinMaxScaler::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
@@ -127,7 +127,12 @@ RowVectorXd QoreMinMaxScaler::inverseTransformRow(const RowVectorXd& row, Except
 }
 
 MatrixXd QoreMinMaxScaler::transform(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return transformLocked(lk, data, xsink);
+}
+
+MatrixXd QoreMinMaxScaler::transformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
@@ -145,7 +150,13 @@ MatrixXd QoreMinMaxScaler::transform(const MatrixXd& data, ExceptionSink* xsink)
 }
 
 MatrixXd QoreMinMaxScaler::inverseTransform(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return inverseTransformLocked(lk, data, xsink);
+}
+
+MatrixXd QoreMinMaxScaler::inverseTransformLocked(const StateLock& lk,
+    const MatrixXd& data, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
@@ -174,7 +185,7 @@ MatrixXd QoreMinMaxScaler::inverseTransform(const MatrixXd& data, ExceptionSink*
 
 MatrixXd QoreMinMaxScaler::fitTransform(const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
@@ -213,7 +224,7 @@ MatrixXd QoreMinMaxScaler::fitTransform(const MatrixXd& data, ExceptionSink* xsi
 }
 
 QoreHashNode* QoreMinMaxScaler::getInfo(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
@@ -239,7 +250,7 @@ QoreHashNode* QoreMinMaxScaler::getInfo(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreMinMaxScaler::getDataMinList(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
             "scaler has not been fitted: call fit() or fitMatrix() first");
@@ -253,7 +264,7 @@ QoreListNode* QoreMinMaxScaler::getDataMinList(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreMinMaxScaler::getDataMaxList(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
             "scaler has not been fitted: call fit() or fitMatrix() first");

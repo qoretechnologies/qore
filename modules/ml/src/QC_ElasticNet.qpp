@@ -257,17 +257,14 @@ nothing ElasticNet::fitMatrix(list<list<float>> X, list<float> y) {
     @throw ML-ELASTICNET-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<ElasticNetResult> ElasticNet::predict(hash<auto> record) {
-    const std::vector<std::string>& feat_names = enet->getFieldNames();
-    if (feat_names.empty()) {
-        xsink->raiseException("ML-ELASTICNET-ERROR",
-            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*enet);
+    RowVectorXd point;
+    if (enet->getRecordRow(lk, record, point, "ML-ELASTICNET-ERROR",
+            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, feat_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return enet->predict(point, xsink);
+    return enet->predictLocked(lk, point, xsink);
 }
 
 //! Predicts target values for multiple rows in matrix form

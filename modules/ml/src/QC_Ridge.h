@@ -63,8 +63,15 @@ public:
     //! SGD update with L2 penalty (thread-safe)
     DLLLOCAL void update(const MatrixXd& X, const VectorXd& y, double learning_rate, ExceptionSink* xsink);
 
+    //! update() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL void updateLocked(const StateLock& lk,
+        const MatrixXd& X, const VectorXd& y, double learning_rate, ExceptionSink* xsink);
+
     //! Predict for a single row vector
     DLLLOCAL QoreHashNode* predict(const RowVectorXd& point, ExceptionSink* xsink) const;
+
+    //! predict() with the model's lock held, for a call that maps a record under the same lock
+    DLLLOCAL QoreHashNode* predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
 
     //! Predict for multiple rows
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;

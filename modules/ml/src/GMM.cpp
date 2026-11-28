@@ -321,7 +321,7 @@ double QoreGMM::computeLogLikelihood(const MatrixXd& data) const {
 }
 
 void QoreGMM::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-GMM-ERROR",
@@ -414,7 +414,7 @@ void QoreGMM::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<
 }
 
 void QoreGMM::update(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-GMM-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before update()");
@@ -574,7 +574,12 @@ QoreHashNode* QoreGMM::predictInternal(const RowVectorXd& point, ExceptionSink* 
 }
 
 QoreHashNode* QoreGMM::predict(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreGMM::predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-GMM-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predict()");
@@ -584,7 +589,7 @@ QoreHashNode* QoreGMM::predict(const RowVectorXd& point, ExceptionSink* xsink) c
 }
 
 QoreListNode* QoreGMM::predictMatrix(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-GMM-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
@@ -614,7 +619,7 @@ QoreListNode* QoreGMM::predictMatrix(const MatrixXd& data, ExceptionSink* xsink)
 }
 
 QoreListNode* QoreGMM::getMeans(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-GMM-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -633,7 +638,7 @@ QoreListNode* QoreGMM::getMeans(ExceptionSink* xsink) const {
 }
 
 double QoreGMM::getLogLikelihood(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-GMM-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");

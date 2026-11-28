@@ -77,7 +77,7 @@ double QoreImputer::computeMostFrequent(const MatrixXd& data, Eigen::Index col) 
 }
 
 void QoreImputer::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-IMPUTER-ERROR",
@@ -150,7 +150,12 @@ RowVectorXd QoreImputer::transformRow(const RowVectorXd& row, ExceptionSink* xsi
 }
 
 MatrixXd QoreImputer::transform(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return transformLocked(lk, data, xsink);
+}
+
+MatrixXd QoreImputer::transformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-IMPUTER-ERROR",
@@ -177,7 +182,7 @@ MatrixXd QoreImputer::transform(const MatrixXd& data, ExceptionSink* xsink) cons
 
 MatrixXd QoreImputer::fitTransform(const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-IMPUTER-ERROR",
@@ -218,7 +223,7 @@ MatrixXd QoreImputer::fitTransform(const MatrixXd& data, ExceptionSink* xsink,
 }
 
 QoreHashNode* QoreImputer::getInfo(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-IMPUTER-ERROR",
@@ -240,7 +245,7 @@ QoreHashNode* QoreImputer::getInfo(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreImputer::getFillValuesList(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-IMPUTER-ERROR",
             "imputer has not been fitted: call fit() or fitMatrix() first");

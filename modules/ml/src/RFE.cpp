@@ -172,7 +172,7 @@ void QoreRFE::commit(FitState& st) {
 }
 
 void QoreRFE::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     // the new state is computed aside and kept only when the fit succeeds
     FitState st;
@@ -183,7 +183,7 @@ void QoreRFE::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
 }
 
 MatrixXd QoreRFE::transform(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-RFE-ERROR", "selector has not been fitted");
@@ -205,7 +205,7 @@ MatrixXd QoreRFE::transform(const MatrixXd& X, ExceptionSink* xsink) const {
 
 MatrixXd QoreRFE::fitTransform(const MatrixXd& X, const VectorXd& y,
     ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     // the fit and the transform are made under one lock, and the new state is kept only when both succeed
     FitState st;
@@ -224,7 +224,7 @@ MatrixXd QoreRFE::fitTransform(const MatrixXd& X, const VectorXd& y,
 }
 
 QoreListNode* QoreRFE::getSupport(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RFE-ERROR", "not fitted");
         return nullptr;
@@ -237,7 +237,7 @@ QoreListNode* QoreRFE::getSupport(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreRFE::getRanking(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-RFE-ERROR", "not fitted");
         return nullptr;
