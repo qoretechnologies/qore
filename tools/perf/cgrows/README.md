@@ -96,6 +96,13 @@ covered the ast, ir and jit modes; in the aot modes, each layout's pads and dead
 executable (and the environment pad is in the executable's environment), but the aot modes' layouts have not been
 validated (the validated trees had no qcc).
 
+Some of these tables no longer depend on addresses: the IR interpreter's tables of the locals of a call (the locals that
+its caller instantiated, `QoreIRLocalProbeSet`; the function's own locals; and the locals that the call instantiated,
+`IRLocalVarSet`), which `ensureLocalInstantiated()` and `cleanupInstantiatedLocals()` look up for each local of a call,
+are keyed by the locals' declaration numbers (qore#7924), so their lookups cost the same in every layout; before, a
+collision of two locals' addresses cost 7 to 14 instructions per probe or chain step, which moved the ir rows between
+layouts.
+
 When a delta of a row in one mode decides something, check its per-layout values with `CGROW_VERBOSE=1`.
 
 ### Comparing two builds

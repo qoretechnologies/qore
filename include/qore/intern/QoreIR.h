@@ -35,9 +35,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -4865,56 +4868,316 @@ struct IRTakeOverParam {
 };
 
 
-//! An immutable set of locals in an open-addressing table with linear probing, for lookups on the hot path of the IR
-//! interpreter (qore#6627): a lookup is an inlined probe, without the node chase and the out-of-line call of a
-//! std::unordered_set
+//! An immutable set of locals in an open-addressing table, for lookups on the hot path of the IR interpreter
+//! (qore#6627), keyed by the locals' declaration numbers (LocalVar::getDeclarationSeq()), so that where a member lies
+//! in the table, and so what a lookup costs, does not depend on the addresses of the locals (qore#7924)
+/** The table holds pointers and never dereferences them: build() takes each member with its key, and contains() takes
+    the key of the pointer that it looks up, so the table is usable without LocalVar, which this header only declares.
+
+    The slot of a key \c k is <tt>(k * mult) >> shift</tt> (Fibonacci hashing) in a table of
+    <tt>2^(64 - shift)</tt> slots.  For \c n members, build() tries the table sizes \c m, \c 2m and \c 4m, where \c m
+    is the smallest power of 2 that is at least <tt>max(8, 2n)</tt>, each with the multipliers of Multipliers in
+    order, and keeps the first combination in which no two members share a slot: the table is then perfect, and a
+    lookup is one load and one compare, for a member as for a non-member.  When no combination is perfect (very large
+    or sparse sets of keys, or two members with the same key, as LocalVar's copy constructor copies it), the members
+    are placed by linear probing in the order of their keys, in the table of size \c m with the first multiplier, and
+    a lookup probes until it finds the pointer or an empty slot (the table is at most half full).  Either way, the
+    table depends only on the keys, except for the order of members whose keys are equal, which is that of their
+    addresses.
+
+    Membership is decided by comparing pointers: a pointer that is not a member is not found, even with a member's key.
+*/
 class QoreIRLocalProbeSet {
 public:
-    //! builds the table from \a set, replacing what it held
-    DLLLOCAL void build(const std::unordered_set<const LocalVar*>& set) {
-        size_t size = 8;
-        // at most half full, so that a probe is short
-        while (size < set.size() * 2) {
-            size *= 2;
-        }
-        table.assign(size, nullptr);
-        for (const LocalVar* lv : set) {
-            if (!lv) {
-                continue;
+    //! A member of the set and its key
+    struct Member {
+        //! the member, skipped by build() if null
+        const void* ptr;
+        //! the key of the member (for a local: LocalVar::getDeclarationSeq())
+        uint64_t key;
+    };
+
+    //! The number of multipliers that build() tries for each table size
+    static constexpr unsigned NumMultipliers = 4;
+    //! The multipliers that build() tries, in order: odd 64-bit constants, the first 2^64 divided by the golden ratio
+    static constexpr uint64_t Multipliers[NumMultipliers] = {
+        0x9e3779b97f4a7c15ull, 0xc2b2ae3d27d4eb4full, 0x165667b19e3779f9ull, 0xd6e8feb86659fd93ull,
+    };
+    //! The number of times that build() doubles the base table size \c m at most: it tries \c m, \c 2m and \c 4m
+    static constexpr unsigned MaxGrowthShift = 2;
+    //! The smallest table size of a set with members
+    static constexpr size_t MinSize = 8;
+
+    QoreIRLocalProbeSet() = default;
+    // the set owns its table; it is only built, swapped and cleared
+    QoreIRLocalProbeSet(const QoreIRLocalProbeSet&) = delete;
+    QoreIRLocalProbeSet& operator=(const QoreIRLocalProbeSet&) = delete;
+
+    //! Builds the table from \a count members at \a members, replacing what it held; null members are skipped, and a
+    //! member given more than once is a member once
+    /** Strong guarantee: if an allocation fails, std::bad_alloc is thrown and the table is unchanged
+
+        @param members the members with their keys; a member must always be given with the same key
+        @param count the number of members at \a members
+    */
+    DLLLOCAL void build(const Member* members, size_t count) {
+        std::vector<Member> sorted;
+        sorted.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            if (members[i].ptr) {
+                sorted.push_back(members[i]);
             }
-            size_t i = hash(lv) & (size - 1);
-            while (table[i] && table[i] != lv) {
-                i = (i + 1) & (size - 1);
-            }
-            table[i] = lv;
         }
+        // the order of the keys, for a placement that does not depend on the order of the members given; members
+        // with equal keys are ordered by their addresses
+        std::sort(sorted.begin(), sorted.end(), [](const Member& a, const Member& b) -> bool {
+            if (a.key != b.key) {
+                return a.key < b.key;
+            }
+            return std::less<const void*>()(a.ptr, b.ptr);
+        });
+        sorted.erase(std::unique(sorted.begin(), sorted.end(), [](const Member& a, const Member& b) -> bool {
+            return a.ptr == b.ptr;
+        }), sorted.end());
+#ifdef DEBUG
+        // a member is given with one key only
+        {
+            std::vector<const void*> ptrs;
+            ptrs.reserve(sorted.size());
+            for (const Member& m : sorted) {
+                ptrs.push_back(m.ptr);
+            }
+            std::sort(ptrs.begin(), ptrs.end(), std::less<const void*>());
+            assert(std::adjacent_find(ptrs.begin(), ptrs.end()) == ptrs.end());
+        }
+#endif
+
+        size_t n = sorted.size();
+        if (!n) {
+            clear();
+            return;
+        }
+        // a table of more than 2^(bits + MaxGrowthShift) slots cannot be allocated
+        if (n > (static_cast<size_t>(1) << (sizeof(size_t) * 8 - 3 - MaxGrowthShift))) {
+            throw std::bad_alloc();
+        }
+        unsigned base_bits = 3;
+        while ((static_cast<size_t>(1) << base_bits) < n * 2) {
+            ++base_bits;
+        }
+        assert((static_cast<size_t>(1) << base_bits) >= MinSize);
+
+        QoreIRLocalProbeSet result;
+        for (unsigned g = 0; g <= MaxGrowthShift; ++g) {
+            unsigned bits = base_bits + g;
+            size_t size = static_cast<size_t>(1) << bits;
+            std::unique_ptr<const void*[]> table(new const void*[size]);
+            for (unsigned mi = 0; mi < NumMultipliers; ++mi) {
+                std::fill(table.get(), table.get() + size, nullptr);
+                uint8_t shift = static_cast<uint8_t>(64 - bits);
+                bool perfect = true;
+                for (const Member& m : sorted) {
+                    size_t i = static_cast<size_t>((m.key * Multipliers[mi]) >> shift);
+                    if (table[i]) {
+                        perfect = false;
+                        break;
+                    }
+                    table[i] = m.ptr;
+                }
+                if (perfect) {
+                    result.set(std::move(table), bits, mi, true, n);
+                    swap(result);
+                    return;
+                }
+            }
+        }
+
+        // no perfect combination: linear probing in the order of the keys in the base size with the first multiplier
+        size_t size = static_cast<size_t>(1) << base_bits;
+        std::unique_ptr<const void*[]> table(new const void*[size]());
+        uint8_t shift = static_cast<uint8_t>(64 - base_bits);
+        size_t mask = size - 1;
+        for (const Member& m : sorted) {
+            size_t i = static_cast<size_t>((m.key * Multipliers[0]) >> shift);
+            while (table[i]) {
+                assert(table[i] != m.ptr);
+                i = (i + 1) & mask;
+            }
+            table[i] = m.ptr;
+        }
+        result.set(std::move(table), base_bits, 0, false, n);
+        swap(result);
     }
 
-    //! empties the table
-    DLLLOCAL void clear() {
-        table.clear();
+    //! Builds the table from \a members, replacing what it held; see build(const Member*, size_t)
+    DLLLOCAL void build(const std::vector<Member>& members) {
+        build(members.data(), members.size());
     }
 
-    //! returns true if \a lv is in the set
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool contains(const LocalVar* lv) const {
-        if (table.empty() || !lv) {
-            return false;
+    //! Replaces the set that \a owned_set points to (which is deleted) with \a set, and the table \a probe built
+    //! from it with one built from \a set, with the key of each member given by \a key_of
+    /** Strong guarantee: the new table is built before anything is replaced, so if an allocation fails,
+        std::bad_alloc is thrown, \a set is deleted, and \a owned_set and \a probe are unchanged; null members of
+        \a set are not in the table.  QoreIRFunction::setCachedPreInstantiated() replaces its set of locals with it.
+
+        @param owned_set the set that is replaced, owned by the caller: deleted and replaced by \a set
+        @param probe the table built from \a owned_set: replaced by one built from \a set
+        @param set the new set, owned from now on (also if an exception is thrown); may be null for no set
+        @param key_of a function returning the key (a uint64_t) of a non-null member of \a set
+    */
+    template <typename T, typename KeyOf>
+    DLLLOCAL static void replaceSet(const std::unordered_set<const T*>*& owned_set, QoreIRLocalProbeSet& probe,
+            std::unordered_set<const T*>* set, KeyOf key_of) {
+        // a set cannot replace itself: it would be deleted
+        assert(!set || set != owned_set);
+        // owned from now on: deleted if the table cannot be built
+        std::unique_ptr<std::unordered_set<const T*>> new_set(set);
+        QoreIRLocalProbeSet new_probe;
+        if (set) {
+            std::vector<Member> members;
+            members.reserve(set->size());
+            for (const T* p : *set) {
+                if (p) {
+                    members.push_back({p, key_of(p)});
+                }
+            }
+            new_probe.build(members);
         }
-        size_t mask = table.size() - 1;
-        for (size_t i = hash(lv) & mask; table[i]; i = (i + 1) & mask) {
-            if (table[i] == lv) {
+        // nothing below throws: the set and its table are replaced together
+        probe.swap(new_probe);
+        delete owned_set;
+        owned_set = new_set.release();
+    }
+
+    //! Empties the set
+    DLLLOCAL void clear() noexcept {
+        QoreIRLocalProbeSet empty;
+        swap(empty);
+    }
+
+    //! Exchanges the contents of this set with those of \a other
+    DLLLOCAL void swap(QoreIRLocalProbeSet& other) noexcept {
+        storage.swap(other.storage);
+        std::swap(slots, other.slots);
+        std::swap(mult, other.mult);
+        std::swap(mask, other.mask);
+        std::swap(members, other.members);
+        std::swap(shift, other.shift);
+        std::swap(mult_index, other.mult_index);
+        std::swap(perfect, other.perfect);
+    }
+
+    //! Returns true if \a p is in the set
+    /** @param p the pointer to look up; may not be null
+        @param key the key of \a p (for a local: LocalVar::getDeclarationSeq())
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool contains(const void* p, uint64_t key) const {
+        assert(p);
+        size_t i = slotIndex(key);
+        if (perfect) {
+            return slots[i] == p;
+        }
+        return probe(p, i);
+    }
+
+    //! Returns the number of members
+    DLLLOCAL size_t size() const {
+        return members;
+    }
+
+    //! Returns the number of slots of the table (for tests)
+    DLLLOCAL size_t tableSize() const {
+        return mask + 1;
+    }
+
+    //! Returns true if each member is in the slot of its key, so that a lookup reads one slot (for tests)
+    DLLLOCAL bool isPerfect() const {
+        return perfect;
+    }
+
+    //! Returns the index in Multipliers of the multiplier of the table (for tests)
+    DLLLOCAL unsigned multiplierIndex() const {
+        return mult_index;
+    }
+
+    //! Returns the slot of \a p, or tableSize() if it is not a member (for tests)
+    DLLLOCAL size_t slotOf(const void* p, uint64_t key) const {
+        assert(p);
+        size_t i = slotIndex(key);
+        if (perfect) {
+            return slots[i] == p ? i : tableSize();
+        }
+        for (; slots[i]; i = (i + 1) & mask) {
+            if (slots[i] == p) {
+                return i;
+            }
+        }
+        return tableSize();
+    }
+
+    //! Returns the number of slots that contains() reads to look up \a p (for tests)
+    DLLLOCAL size_t probeCount(const void* p, uint64_t key) const {
+        assert(p);
+        size_t i = slotIndex(key);
+        if (perfect) {
+            return 1;
+        }
+        size_t rv = 1;
+        for (; slots[i] && slots[i] != p; i = (i + 1) & mask) {
+            ++rv;
+        }
+        return rv;
+    }
+
+private:
+    //! The table of a set without members: one empty slot, which every key maps to (mult is 0)
+    static constexpr const void* EmptySlots[1] = { nullptr };
+
+    //! the table, if the set has members
+    std::unique_ptr<const void*[]> storage;
+    //! the table: storage, or EmptySlots
+    const void* const* slots = EmptySlots;
+    //! the multiplier of the keys
+    uint64_t mult = 0;
+    //! the number of slots - 1
+    size_t mask = 0;
+    //! the number of members
+    size_t members = 0;
+    //! 64 - log2 of the number of slots
+    uint8_t shift = 63;
+    //! the index of mult in Multipliers
+    uint8_t mult_index = 0;
+    //! true if each member is in the slot of its key
+    bool perfect = true;
+
+    //! sets the table of a set built by build()
+    DLLLOCAL void set(std::unique_ptr<const void*[]>&& table, unsigned bits, unsigned mi, bool n_perfect,
+            size_t n) noexcept {
+        assert(bits >= 3 && bits < 64);
+        assert(mi < NumMultipliers);
+        storage = std::move(table);
+        slots = storage.get();
+        mult = Multipliers[mi];
+        mask = (static_cast<size_t>(1) << bits) - 1;
+        members = n;
+        shift = static_cast<uint8_t>(64 - bits);
+        mult_index = static_cast<uint8_t>(mi);
+        perfect = n_perfect;
+    }
+
+    //! returns the slot of \a key
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE size_t slotIndex(uint64_t key) const {
+        return static_cast<size_t>((key * mult) >> shift);
+    }
+
+    //! looks up \a p in a table that is not perfect, from slot \a i
+    DLLLOCAL bool probe(const void* p, size_t i) const {
+        for (; slots[i]; i = (i + 1) & mask) {
+            if (slots[i] == p) {
                 return true;
             }
         }
         return false;
-    }
-
-private:
-    std::vector<const LocalVar*> table;
-
-    DLLLOCAL static size_t hash(const LocalVar* lv) {
-        uintptr_t a = reinterpret_cast<uintptr_t>(lv);
-        return static_cast<size_t>((a >> 4) ^ (a >> 13));
     }
 };
 
@@ -5300,22 +5563,21 @@ public:
     // set is not changed afterwards, only replaced
     const std::unordered_set<const LocalVar*>* cached_pre_instantiated = nullptr;
 
-    //! The locals of cached_pre_instantiated in an open-addressing table, which the IR interpreter probes for each
-    //! local of a call instead of hashing into the std::unordered_set (qore#6627); built with the set, by
-    //! setCachedPreInstantiated(), and so always holding the same locals
+    //! The locals of cached_pre_instantiated in an open-addressing table keyed by their declaration numbers, which the
+    //! IR interpreter probes for each local of a call instead of hashing into the std::unordered_set (qore#6627,
+    //! qore#7924); built with the set, by setCachedPreInstantiated(), and so always holding the same locals
     QoreIRLocalProbeSet cached_pre_instantiated_probe;
 
     //! Replaces cached_pre_instantiated (which is deleted) with \a set, owned by the function from now on, and builds
-    //! cached_pre_instantiated_probe from it
-    DLLLOCAL void setCachedPreInstantiated(std::unordered_set<const LocalVar*>* set) {
-        delete cached_pre_instantiated;
-        cached_pre_instantiated = set;
-        if (set) {
-            cached_pre_instantiated_probe.build(*set);
-        } else {
-            cached_pre_instantiated_probe.clear();
-        }
-    }
+    //! cached_pre_instantiated_probe from it, keyed by the locals' declaration numbers (qore#7924)
+    /** Strong guarantee (QoreIRLocalProbeSet::replaceSet()): the table is built before anything is replaced, so if an
+        allocation fails, std::bad_alloc is thrown, \a set is deleted, and the previous set and its table are
+        unchanged.
+
+        Defined in QoreIRInterpreter.cpp, as it reads the locals' declaration numbers and this header only declares
+        LocalVar
+    */
+    DLLLOCAL void setCachedPreInstantiated(std::unordered_set<const LocalVar*>* set);
 
     //! The locals whose values the native code of the AOT-compiled function keeps in native storage, with their
     //! QORE_AOT_LOCAL_SLOT_NATIVE_* flags (see QoreAOTBinary.h)
@@ -5832,8 +6094,9 @@ public:
     //! loop variable and the locals declared before the statement (see IRActiveIterator in QoreIRInterpreter.cpp)
     std::unordered_map<const QoreIRInstruction*, uint32_t> interpreter_iterator_slot_boundary;
     //! The locals the function owns (QoreIRFunction::pre_instantiated_locals and every body local), which the
-    //! interpreter tells from the variables of an enclosing scope
-    mutable std::unordered_set<const void*> interpreter_function_own_locals;
+    //! interpreter tells from the variables of an enclosing scope; keyed by the locals' declaration numbers
+    //! (qore#7924)
+    mutable QoreIRLocalProbeSet interpreter_function_own_locals;
     //! Non-zero for the values of LoadLocal instructions that borrow their IR-only local's value if it is an object:
     //! the only use is the base of a method call in the same block with no write to the local before it
     mutable std::vector<uint8_t> interpreter_borrowed_bases;

@@ -450,8 +450,9 @@ static const QoreTypeInfo* substituteRuntimeTypeParams(const QoreTypeInfo* typeI
 //! local of the call (qore#6627)
 /** Wraps the set that QoreIRInterpreter::execute() is given; when that set is the function's own
     (QoreIRFunction::cached_pre_instantiated), the lookups probe QoreIRFunction::cached_pre_instantiated_probe, which
-    QoreIRFunction::setCachedPreInstantiated() built from the same set, instead of hashing into it; a debug build
-    checks that both give the same answer
+    QoreIRFunction::setCachedPreInstantiated() built from the same set, keyed by the locals' declaration numbers, so
+    that a lookup costs the same in every heap layout (qore#7924), instead of hashing into it; a debug build checks
+    that both give the same answer
 */
 class IRPreInstantiated {
 public:
@@ -462,10 +463,11 @@ public:
         probe = n_probe;
     }
 
-    //! returns 1 if the local is pre-instantiated, 0 if not
+    //! returns 1 if the local, which may not be null, is pre-instantiated, 0 if not
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE size_t count(const LocalVar* lv) const {
         if (probe) {
-            bool rv = probe->contains(lv);
+            assert(lv);
+            bool rv = probe->contains(lv, lv->getDeclarationSeq());
             assert(rv == (set->count(lv) > 0));
             return rv ? 1 : 0;
         }
@@ -1726,7 +1728,8 @@ private:
     allocates and frees a node for each, so this is an open-addressing hash set over a power-of-two table with linear
     probing and tombstones: an erase marks the entry, and the table is rebuilt in place only when it fills up.  The
     table belongs to a pooled call frame (IRCallFrame), whose clear() keeps the capacity, so a loop that declares a
-    local runs without malloc.
+    local runs without malloc.  A local's entry is found from its declaration number (Fibonacci hashing, see
+    QoreIRLocalProbeSet), not from its address, so that a probe costs the same in every heap layout (qore#7924).
 */
 class IRLocalVarSet {
 public:
@@ -1738,7 +1741,7 @@ public:
             grow();
         }
         size_t mask = table.size() - 1;
-        size_t i = hash(var) & mask;
+        size_t i = hash(var);
         const LocalVar** tomb = nullptr;
         while (true) {
             const LocalVar* e = table[i];
@@ -1811,14 +1814,17 @@ private:
     size_t used = 0;
     //! the locals in the set
     size_t count_ = 0;
+    //! 64 - log2 of the size of the table (if it has entries)
+    unsigned shift = 64;
 
     DLLLOCAL static const LocalVar* tombstone() {
         return reinterpret_cast<const LocalVar*>(static_cast<uintptr_t>(1));
     }
 
-    DLLLOCAL static size_t hash(const LocalVar* var) {
-        uintptr_t v = reinterpret_cast<uintptr_t>(var);
-        return static_cast<size_t>((v >> 4) ^ (v >> 13));
+    //! returns the entry of \a var in the table, which has entries
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE size_t hash(const LocalVar* var) const {
+        assert(shift < 64);
+        return static_cast<size_t>((var->getDeclarationSeq() * QoreIRLocalProbeSet::Multipliers[0]) >> shift);
     }
 
     DLLLOCAL const LocalVar** find(const LocalVar* var) {
@@ -1826,7 +1832,7 @@ private:
             return nullptr;
         }
         size_t mask = table.size() - 1;
-        size_t i = hash(var) & mask;
+        size_t i = hash(var);
         while (true) {
             const LocalVar* e = table[i];
             if (e == var) {
@@ -1845,9 +1851,16 @@ private:
         if ((count_ + 1) * 2 > size) {
             size *= 2;
         }
+        assert(size >= 16 && !(size & (size - 1)));
+        std::vector<const LocalVar*> new_table(size, nullptr);
         std::vector<const LocalVar*> old;
         old.swap(table);
-        table.assign(size, nullptr);
+        table.swap(new_table);
+        unsigned bits = 0;
+        while ((static_cast<size_t>(1) << bits) < size) {
+            ++bits;
+        }
+        shift = 64 - bits;
         used = 0;
         count_ = 0;
         for (const LocalVar* e : old) {
@@ -3046,7 +3059,7 @@ static bool qore_ir_type_may_hold_reference(const QoreTypeInfo* ti) {
 static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
         std::vector<const LocalVar*>& locals_ordered,
         const IRPreInstantiated* pre_instantiated = nullptr,
-        const std::unordered_set<const void*>* function_own_locals = nullptr,
+        const QoreIRLocalProbeSet* function_own_locals = nullptr,
         IRLocalVarSet* locally_uninstantiated = nullptr) {
     if (!var) {
         return;
@@ -3056,8 +3069,7 @@ static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
     // params accessed from an on_exit handler body).  These are already on the
     // thread-local stack from the calling scope and must NOT be re-instantiated
     // (which would shadow the existing value with NOTHING) or tracked for cleanup.
-    if (function_own_locals
-            && !function_own_locals->count(reinterpret_cast<const void*>(var))) {
+    if (function_own_locals && !function_own_locals->contains(var, var->getDeclarationSeq())) {
         return;
     }
     if (locals.insert(var)) {
@@ -3904,7 +3916,7 @@ static void updateLocalVarFromLvalue(
         const QoreValue& lvalue,
         const QoreValue& value, ExceptionSink* xsink,
         const IRPreInstantiated* pre_instantiated = nullptr,
-        const std::unordered_set<const void*>* function_own_locals = nullptr,
+        const QoreIRLocalProbeSet* function_own_locals = nullptr,
         IRLocalVarSet* locally_uninstantiated = nullptr,
         const std::unordered_map<const LocalVar*, uint32_t>* local_var_slots = nullptr,
         std::vector<QoreValue>* locals_slot_cache_ptr = nullptr) {
@@ -5046,7 +5058,19 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
                 }
             }
         }
-        func.interpreter_function_own_locals = std::move(own_locals);
+        // keyed by the locals' declaration numbers, so that a lookup costs the same in every heap layout (qore#7924)
+        std::vector<QoreIRLocalProbeSet::Member> members;
+        members.reserve(own_locals.size());
+        for (const void* p : own_locals) {
+            // every entry is a local (see QoreIRFunction::pre_instantiated_locals); a null one is no local
+            if (!p) {
+                continue;
+            }
+            members.push_back({p, static_cast<const LocalVar*>(p)->getDeclarationSeq()});
+        }
+        QoreIRLocalProbeSet own_locals_table;
+        own_locals_table.build(members);
+        func.interpreter_function_own_locals.swap(own_locals_table);
     }
     func.interpreter_return_protected_slots = std::move(return_protected_slots);
     func.interpreter_cross_block_slots = std::move(cross_block_slots);
@@ -13010,7 +13034,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // them in pre_instantiated_locals.
     // Computed once with the function's analysis (see buildInterpreterAnalysis()): a copy per call allocated a
     // node for each local in every call
-    const std::unordered_set<const void*>* function_own_locals = &func.interpreter_function_own_locals;
+    const QoreIRLocalProbeSet* function_own_locals = &func.interpreter_function_own_locals;
 
     auto markParentLValueDirty = [&](const QoreIRLValueInstruction* lval_inst,
             const VarRefNode* lval_vrn) {
@@ -18669,7 +18693,8 @@ load_local_done:
                 static constinit QoreEnvFlag debug_uninst_env("QORE_DEBUG_UNINST");
                 const bool debug_uninst = debug_uninst_env.get();
                 if (debug_uninst) {
-                    bool ip2 = pre_instantiated && pre_instantiated->count(local_inst->local) > 0;
+                    bool ip2 = pre_instantiated && local_inst->local
+                        && pre_instantiated->count(local_inst->local) > 0;
                     fprintf(stderr, "UNINST: %s is_closure=%d slot=%d is_pre=%d\n",
                         local_inst->local ? local_inst->local->getName() : "null",
                         local_inst->is_closure, (int)local_inst->slot_id, ip2);
@@ -27551,6 +27576,13 @@ QoreIRFunction::~QoreIRFunction() {
     for (auto* loc : owned_locations) {
         delete loc;
     }
+}
+
+void QoreIRFunction::setCachedPreInstantiated(std::unordered_set<const LocalVar*>* set) {
+    QoreIRLocalProbeSet::replaceSet(cached_pre_instantiated, cached_pre_instantiated_probe, set,
+        [](const LocalVar* lv) -> uint64_t {
+            return lv->getDeclarationSeq();
+        });
 }
 
 void QoreIRFunction::initGuardProfiles() {
