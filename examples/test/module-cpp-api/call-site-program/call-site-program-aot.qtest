@@ -1,0 +1,187 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes started without an execution mode and in qcc executables
+# test-platform: macos - AOT code generation and linking of qcc modules and executables, and binary module loading
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "callsiteprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class CallSiteProgramAotTest
+
+#! The Program of the code at the call site of the innermost builtin call, for AOT code (qore#7028)
+/** The code that calls the builtin is compiled with qcc: as a module that a sandboxed Program loads, and as the host's
+    executable.  The builtin call reports the Program of the code that made it, as for the code that the interpreter
+    runs: the Program of the module for the module's code (a module's code runs in its own Program), the sandboxed
+    Program for its own code, and the host for the host's code.
+*/
+class CallSiteProgramAotTest inherits QUnit::Test {
+    public {
+        const ModuleName = "CallSiteTenantMod";
+
+        #! the code of the module, which calls the builtin method of an object of the host
+        const ModuleCode = "%modern
+%requires callsiteprobe
+module CallSiteTenantMod {
+    version = \"1.0\";
+    desc = \"call-site Program test module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace CallSiteTenantMod {
+    #! calls the builtin method directly
+    public hash<auto> sub modReport(object o) {
+        return o.report();
+    }
+
+    #! returns a closure of the module that calls the builtin method
+    public code sub modClosure() {
+        return hash<auto> sub (object o) {
+            return o.report();
+        };
+    }
+
+    #! the ID of the module's Program, which its code runs in
+    public int sub modProgramId() {
+        return CallSiteProbe::report().current;
+    }
+}
+";
+
+        #! the main script: prints one \"<case> <result>\" line per case
+        const MainCode = "%modern
+%requires callsiteprobe
+
+const TenantCode = \"%modern
+%requires CallSiteTenantMod
+hash<auto> sub via_module(object o) { return CallSiteTenantMod::modReport(o); }
+code sub module_closure() { return CallSiteTenantMod::modClosure(); }
+int sub module_program_id() { return CallSiteTenantMod::modProgramId(); }
+code sub own_closure() { return hash<auto> sub (object o) { return o.report(); }; }
+\";
+
+sub check(string name, int expected, hash<auto> h, int host) {
+    printf(\"%s %s\\n\", name, (h.call_site == expected && h.current == host)
+        ? \"ok\" : sprintf(\"FAIL: expected %d, current %d: %y\", expected, host, h));
+}
+
+Program tenant(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+SandboxManager sm();
+sm.setUncontrolledApiPolicy(True);
+tenant.setSandboxManager(sm);
+tenant.parse(TenantCode, \"tenant\");
+
+object probe = CallSiteProbe::make();
+int host = CallSiteProbe::report().current;
+int tenant_id = tenant.getProgramId();
+int module_id = tenant.callFunction(\"module_program_id\");
+printf(\"distinct %s\\n\", (host != tenant_id && host != module_id && tenant_id != module_id) ? \"ok\" : \"FAIL\");
+
+check(\"host\", host, probe.report(), host);
+code c = tenant.callFunction(\"own_closure\");
+check(\"tenant-closure\", tenant_id, c(probe), host);
+check(\"module-function\", module_id, tenant.callFunction(\"via_module\", probe), host);
+c = tenant.callFunction(\"module_closure\");
+check(\"module-closure\", module_id, c(probe), host);
+";
+
+        const Expected = "distinct ok\nhost ok\ntenant-closure ok\nmodule-function ok\nmodule-closure ok\n";
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("builtin call-site Program in AOT code", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+
+        addTestCase("a qcc module that a sandboxed Program loads", \moduleTest());
+        addTestCase("a qcc executable as the host", \executableTest());
+        set_return_value(main());
+    }
+
+    moduleTest() {
+        TmpDir tmp("qore-call-site-program-aot-mod-");
+        string src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+        write(src_dir + "/" + ModuleName + ".qm", ModuleCode);
+        string main = tmp.path + "/main.qr";
+        write(main, MainCode);
+
+        # the module's source
+        int status;
+        string out = run(env(src_dir) + quote(qore_bin) + " " + quote(main), \status);
+        assertEq(0, status, out);
+        assertEq(Expected, out, "the module's source");
+
+        foreach string level in (("-O0", "-O3")) {
+            string mod_dir = tmp.path + "/qmod" + level;
+            mkdir(mod_dir);
+            string qmod = mod_dir + "/" + ModuleName + ".qmod";
+            string compile_out = run(env(src_dir) + quote(qcc_bin) + " " + level + " --module -o " + quote(qmod)
+                + " " + quote(src_dir + "/" + ModuleName + ".qm"), \status);
+            assertEq(0, status, compile_out);
+            assertTrue(is_file(qmod), "module compiled: " + compile_out);
+            # only the AOT image can satisfy the module requirement
+            out = run(env(mod_dir) + quote(qore_bin) + " " + quote(main), \status);
+            assertEq(0, status, out);
+            assertEq(Expected, out, "the AOT module " + level);
+        }
+    }
+
+    executableTest() {
+        TmpDir tmp("qore-call-site-program-aot-exe-");
+        string src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+        write(src_dir + "/" + ModuleName + ".qm", ModuleCode);
+        string main = tmp.path + "/main.qr";
+        write(main, MainCode);
+        foreach string level in (("-O0", "-O3")) {
+            string exe = tmp.path + "/main" + level;
+            int status;
+            string compile_out = run(env(src_dir) + quote(qcc_bin) + " " + level + " -o " + quote(exe) + " "
+                + quote(main), \status);
+            assertEq(0, status, compile_out);
+            assertTrue(is_file(exe), "executable compiled: " + compile_out);
+            string out = run(env(src_dir) + quote(exe), \status);
+            assertEq(0, status, out);
+            assertEq(Expected, out, "the AOT executable " + level);
+        }
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env(string module_dir) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s ", quote(libqore_dir),
+            quote(libqore_dir), quote(libqore_dir),
+            quote(module_dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "")));
+    }
+
+    private string run(string cmd, reference<int> status) {
+        return backquote(cmd + " 2>&1", \status);
+    }
+
+    private static write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        f.write(body);
+    }
+}

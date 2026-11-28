@@ -402,6 +402,31 @@ unless a sandbox governs the code entered inside it: ask in the code that acts o
 entering the barrier. `examples/test/qore/classes/SandboxManager/sandbox-inherited-methods.qtest` covers each
 resolution path.
 
+#### Identifying the calling code's Program in a builtin
+
+A builtin function or method of a binary module that decides by the code that calls it gets that code's Program with
+`qore_get_builtin_call_site_program()` (`_QORE_HAS_BUILTIN_CALL_SITE_PROGRAM`, `include/qore/QoreSandboxManager.h`),
+called in the builtin's own C++ code before it pushes a stack location of its own or calls Qore code.  It returns
+the Program that compiled the calling code: the Program that the builtin call's frame records, or for code that runs
+in another Program than the one that compiled it, that Program (`qore_foreign_calling_code_program()`).  `getProgram()`
+and `qore_get_call_program_context()` do not name the calling code when the call entered another Program: a method of
+a class that the module created for a Program with `QoreBuiltinClass(QoreProgram*, ...)` runs in that Program, whoever
+calls it.
+
+- A closure, call reference or callback is the code of the Program that created it, wherever it is called and whoever
+  calls it: a function's, closure's or method's body makes its calls with its own Program as their Program context
+  (qore#7394), so the frame of a builtin call that it makes records its Program.
+- Library code is not resolved to the code that it serves (unlike `qore_get_caller_program()`): a builtin that a
+  module's code calls reports the module's Program, which the module resolves itself if it must.
+- `nullptr` (no Qore thread, the innermost frame is not the builtin's, or the frame records no Program) is unknown
+  code: refuse what a sandboxed caller would be refused.
+- The Program is not referenced: it is valid during the call; a module that keeps it takes a reference of its own
+  during the call.
+
+The same frame reading backs the library's own checks (`qore_builtin_caller_program()`,
+`qore_builtin_caller_is_restricted()`, `qore_caller_of_builtin_caller_is_library_code()` in `lib/thread.cpp`), which
+share `qore_innermost_builtin_frame()`.  `examples/test/module-cpp-api/call-site-program/` covers it.
+
 #### Process-wide registries
 
 A registry that a module keeps in a static class member or a module variable (callbacks, hooks, handlers, listeners,

@@ -8280,6 +8280,18 @@ const char* thread_capability_call_refusal(const char* call_name) {
     return nullptr;
 }
 
+//! Returns the frame of the builtin call that runs on the thread of \a td, or nullptr
+/** The innermost frame of the thread is the frame of a builtin call while the builtin's C++ code runs, and its Program
+    is the Program of the code that made the call (CodeEvaluationHelper::initImpl()).  nullptr if the innermost frame
+    is another one (a frame that the builtin pushed itself, the frame of Qore code, or none: a thread entry), which
+    the callers take as an unknown caller
+*/
+static const QoreStackLocation* qore_innermost_builtin_frame(ThreadData* td) {
+    assert(td);
+    const QoreStackLocation* own = td->current_stack_location.load(std::memory_order_relaxed);
+    return (own && own->getCallType() == CT_BUILTIN) ? own : nullptr;
+}
+
 bool qore_builtin_caller_is_sandboxed() {
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -8287,8 +8299,8 @@ bool qore_builtin_caller_is_sandboxed() {
     }
     // the innermost frame is the builtin's own frame, whose Program is that of the code that calls it; fails closed
     // without it
-    const QoreStackLocation* own = td->current_stack_location.load(std::memory_order_relaxed);
-    if (!own || own->getCallType() != CT_BUILTIN) {
+    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
+    if (!own) {
         return true;
     }
     // code compiled in a sandboxed Program that runs in another Program is sandboxed code (qore#7202); its frame
@@ -8304,8 +8316,8 @@ bool qore_builtin_caller_is_restricted() {
     }
     // as qore_builtin_caller_is_sandboxed(), where only a restricted Program counts (qore#7737); fails closed without
     // the builtin's own frame
-    const QoreStackLocation* own = td->current_stack_location.load(std::memory_order_relaxed);
-    if (!own || own->getCallType() != CT_BUILTIN) {
+    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
+    if (!own) {
         return true;
     }
     // and the class of the calling code, as for qore_caller_is_restricted(); code compiled in a restricted Program that
@@ -8319,10 +8331,27 @@ QoreProgram* qore_builtin_caller_program() {
     if (!td) {
         return nullptr;
     }
-    const QoreStackLocation* own = td->current_stack_location.load(std::memory_order_relaxed);
-    if (!own || own->getCallType() != CT_BUILTIN) {
+    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
+    return own ? own->getProgram() : nullptr;
+}
+
+QoreProgram* qore_get_builtin_call_site_program() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
         return nullptr;
     }
+    // fails closed without the builtin's own frame
+    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
+    if (!own) {
+        return nullptr;
+    }
+    // code compiled in another Program than the one that it runs in is the code of the Program that compiled it
+    // (qore#7202); the frame records the Program that it runs in
+    if (const QoreProgram* code_pgm = qore_foreign_calling_code_program()) {
+        return const_cast<QoreProgram*>(code_pgm);
+    }
+    // the Program of the code that made the call, which the frame records (a function, closure or method body runs with
+    // its own Program as the Program context of the calls that it makes, qore#7394)
     return own->getProgram();
 }
 
@@ -8333,8 +8362,8 @@ bool qore_caller_of_builtin_caller_is_library_code() {
     }
     // the frame of the builtin, which records the Program of the code that calls it: the method that checks, which
     // must be library code itself
-    const QoreStackLocation* own = td->current_stack_location.load(std::memory_order_relaxed);
-    if (!own || own->getCallType() != CT_BUILTIN) {
+    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
+    if (!own) {
         return false;
     }
     const QoreProgram* method_pgm = own->getProgram();
@@ -8360,11 +8389,7 @@ bool qore_caller_of_builtin_caller_is_library_code() {
 
 bool qore_innermost_frame_is_builtin() {
     ThreadData* td = thread_data.get();
-    if (!td) {
-        return false;
-    }
-    const QoreStackLocation* own = td->current_stack_location.load(std::memory_order_relaxed);
-    return own && own->getCallType() == CT_BUILTIN;
+    return td && qore_innermost_builtin_frame(td);
 }
 
 void qore_thread_program_stack(std::vector<QoreProgram*>& pgms) {

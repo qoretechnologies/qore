@@ -1769,6 +1769,21 @@ authenticate();
     detects IR damaged by accident; neither is a security boundary, as the module's native code could do anything that
     its IR could (qore#6776).
 
+    @subsection sandbox_native_caller_program Identifying the Calling Code in a Binary Module
+    A binary module whose builtin functions and methods decide by the code that calls them (whether that code is
+    sandboxed, which %Program's resources it may reach) asks the library for the %Program of that code with
+    <tt>qore_get_builtin_call_site_program()</tt> (C++ API, feature macro
+    <tt>_QORE_HAS_BUILTIN_CALL_SITE_PROGRAM</tt>), called in the builtin's own C++ code:
+    - it is the %Program that compiled the code that made the call, in every execution mode and in code compiled with
+      \c qcc; neither the current %Program nor the %Program context of the call names that code when the call entered
+      another %Program, as a call of a method of a class or an object that another %Program owns does
+    - a closure, call reference or callback reports the %Program of the code that runs in it, whoever calls it: a
+      closure that a sandboxed %Program created and that the host calls is the sandboxed %Program's code
+    - library code is not resolved to the code that it serves: a builtin that a module's code calls reports the
+      module's %Program
+    - it is \c nullptr where the calling code cannot be identified (no %Qore thread, or the innermost frame of the call
+      stack is not the builtin's own), which the module must treat as sandboxed code
+
     @subsection sandbox_static_modules Statically Linked Modules
 
     A module compiled by qcc to a <tt>.qo</tt> object and linked into a program is registered by native code (the

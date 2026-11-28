@@ -1,0 +1,169 @@
+/* -*- mode: c++; indent-tabs-mode: nil -*- */
+/** @file callsiteprobe-module.cpp a test binary module that reports the Program of the code at a builtin call site
+
+    Test scaffolding for qore#7028: <tt>CallSiteProbe::make()</tt> creates a builtin class for the calling Program
+    with QoreBuiltinClass(QoreProgram*, ...), which keeps that Program as its source Program, as language bridge
+    modules do, and returns an object of it.  The object's method \c report() and its static method \c sreport(), and
+    the module function <tt>CallSiteProbe::report()</tt>, return what libqore tells a builtin about the code that
+    called it.  This module is built into the build tree and never installed.
+
+    Qore Programming Language
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+#include <qore/Qore.h>
+#include <qore/QoreSandboxManager.h>
+
+#include <system_error>
+#include <thread>
+
+namespace {
+//! the namespace of the module, copied into each Program that loads it
+QoreNamespace ProbeNs("CallSiteProbe");
+
+//! Pushed for a moment to read the innermost frame of the thread's call stack, as module-jni does
+class CallSiteFrameProbe : public QoreExternalRuntimeStackLocationHelper {
+public:
+    //! returns the frame that was innermost when this location was pushed, or nullptr
+    const QoreStackLocation* previous() const {
+        return stack_next;
+    }
+
+    virtual const std::string& getCallName() const override {
+        static const std::string name = "<call site probe>";
+        return name;
+    }
+
+    virtual qore_call_t getCallType() const override {
+        return CT_BUILTIN;
+    }
+
+    virtual const QoreProgramLocation& getLocation() const override {
+        static const QoreExternalProgramLocationWrapper loc("<call site probe>", -1, -1);
+        return loc.get();
+    }
+};
+
+//! the ID of \a pgm, or -1 for no Program
+int64 pgm_id(const QoreProgram* pgm) {
+    return pgm ? static_cast<int64>(pgm->getProgramId()) : -1;
+}
+
+//! returns what libqore tells a builtin about the code that called it
+QoreHashNode* report(ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    // the Program running on the thread
+    rv->setKeyValue("current", pgm_id(getProgram()), xsink);
+    // the Program context of the call
+    rv->setKeyValue("call_context", pgm_id(qore_get_call_program_context()), xsink);
+    // the Program that the innermost (builtin) frame records, and the frame below it
+    {
+        CallSiteFrameProbe probe;
+        const QoreStackLocation* frame = probe.previous();
+        rv->setKeyValue("frame_type", frame ? static_cast<int64>(frame->getCallType()) : -1, xsink);
+        rv->setKeyValue("frame", pgm_id(frame ? frame->getProgram() : nullptr), xsink);
+        const QoreStackLocation* next = frame ? frame->getNext() : nullptr;
+        rv->setKeyValue("next", pgm_id(next ? next->getProgram() : nullptr), xsink);
+    }
+    // the caller Program (qore#6852)
+    qore_program_id_t id;
+    rv->setKeyValue("caller", qore_get_caller_program_id(id) ? -1 : static_cast<int64>(id), xsink);
+#ifdef _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM
+    // the Program of the code at the call site of the innermost builtin call (qore#7028)
+    rv->setKeyValue("call_site", pgm_id(qore_get_builtin_call_site_program()), xsink);
+#endif
+    return rv.release();
+}
+
+QoreValue m_report(const QoreMethod& method, const void* ptr, QoreObject* self, AbstractPrivateData* private_data,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return report(xsink);
+}
+
+QoreValue s_report(const QoreMethod& method, const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return report(xsink);
+}
+
+QoreValue f_report(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return report(xsink);
+}
+
+//! returns what qore_get_builtin_call_site_program() gives in a thread that is not a Qore thread: -1 for nullptr (fails
+//! closed), -2 if the library has no such API
+QoreValue f_unregistered_thread(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 rv = -2;
+#ifdef _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM
+    try {
+        std::thread t([&rv] () {
+            rv = pgm_id(qore_get_builtin_call_site_program());
+        });
+        t.join();
+    } catch (std::system_error& e) {
+        xsink->raiseException("CALL-SITE-PROBE-ERROR", "cannot start a thread: %s", e.what());
+        return QoreValue();
+    }
+#endif
+    return rv;
+}
+
+//! returns an object of a builtin class created for the calling Program
+QoreValue f_make(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // the class keeps the calling Program as its source Program; the object holds the class
+    QoreClassHolder cls(new QoreBuiltinClass(getProgram(), "OwnedProbe", "CallSiteProbe::OwnedProbe"));
+    QoreClass* qc = cls;
+    qc->addMethod(nullptr, "report", m_report, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    qc->addStaticMethod(nullptr, "sreport", s_report, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    qc->initializeBuiltin();
+    ReferenceHolder<QoreObject> obj(new QoreObject(qc, nullptr), xsink);
+    obj->setPrivate(qc->getID(), new AbstractPrivateData);
+    return obj.release();
+}
+
+void callsiteprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
+    ProbeNs.addBuiltinVariant(nullptr, "make", f_make, QCF_NO_FLAGS, QDOM_DEFAULT, objectTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "report", f_report, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "unregisteredThread", f_unregistered_thread, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo);
+}
+
+void callsiteprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
+    qns->addNamespace(ProbeNs.copy());
+}
+
+void callsiteprobe_module_delete() {
+}
+}
+
+extern "C" DLLEXPORT void callsiteprobe_qore_module_desc(QoreModuleInfo& mod_info) {
+    mod_info.name = "callsiteprobe";
+    mod_info.version = PACKAGE_VERSION;
+    mod_info.desc = "test module that reports the Program of the code at a builtin call site";
+    mod_info.author = "Qore Technologies, s.r.o.";
+    mod_info.url = "https://qore.org";
+    mod_info.api_major = QORE_MODULE_API_MAJOR;
+    mod_info.api_minor = QORE_MODULE_API_MINOR;
+    mod_info.init = callsiteprobe_module_init;
+    mod_info.ns_init = callsiteprobe_module_ns_init;
+    mod_info.del = callsiteprobe_module_delete;
+    mod_info.license = QL_MIT;
+    mod_info.license_str = "MIT";
+}

@@ -1315,6 +1315,59 @@ DLLEXPORT QoreProgram* qore_get_caller_program();
 //! defined if qore_get_caller_program_id() and qore_get_caller_program() are available
 #define QORE_HAVE_CALLER_PROGRAM 1
 
+//! Returns the Program that compiled the code that made the innermost builtin call (qore#7028)
+/** Called in the C++ code of a builtin function or method, this returns the Program whose code called it.  A binary
+    module whose sandbox checks decide by the code that calls it uses it: neither the current Program
+    (getProgram()) nor the Program context of the call (qore_get_call_program_context()) names that code when the call
+    entered another Program, such as a method of a class or an object that another Program owns (a class that a
+    module created for a Program with QoreBuiltinClass(QoreProgram*, ...), as language bridge modules do).
+
+    The Program is the one that compiled the calling code, in every execution mode (also in JIT and AOT code):
+    - the Program that the builtin call's frame records: the Program of the code that made the call
+    - for code that runs in another Program than the one that compiled it, the Program that compiled it: such code is
+      that Program's code wherever it runs
+
+    A callback, closure or call reference reports the Program of the code that runs in it, not the Program of the
+    code that called it: a closure that a Program created runs that Program's code, wherever it is called and whoever
+    calls it, so the builtins that it calls report the closure's Program.
+
+    Unlike qore_get_caller_program(), library code is not resolved to the code that it serves: a builtin that the
+    code of a module calls reports the module's Program.
+
+    The function fails closed: it returns nullptr where the calling code cannot be identified, which the caller must
+    treat as unknown code, and so as restricted code (it refuses what it would refuse a sandboxed caller):
+    - on a thread that is not a %Qore thread (without %Qore thread data)
+    - when the innermost frame of the thread's call stack is not the frame of the builtin call: it must be called by
+      the builtin's own code before the builtin pushes a stack location of its own
+      (QoreExternalRuntimeStackLocationHelper) or calls %Qore code
+    - when the frame records no Program
+
+    @return the Program of the code that made the innermost builtin call, which is not referenced and is valid during
+    the call only, or nullptr if that code cannot be identified; a caller that keeps it longer takes a reference of its
+    own while the call runs (QoreProgram::depRef(), for example)
+
+    @par Example:
+    @code{.cpp}
+// a builtin method of a class that the module created for a Program: refuses the call if the calling code is
+// sandboxed or cannot be identified
+QoreProgram* pgm = qore_get_builtin_call_site_program();
+if (!pgm || my_module_program_is_sandboxed(pgm)) {
+    xsink->raiseException("PERMISSION-DENIED", "...");
+    return QoreValue();
+}
+    @endcode
+
+    @see
+    - _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM
+    - qore_get_caller_program()
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreProgram* qore_get_builtin_call_site_program();
+
+//! defined if qore_get_builtin_call_site_program() is available (qore#7028)
+#define _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM 1
+
 //! defined if the uncontrolled-API policy of sandboxes is available
 /** QoreSandboxManager::setUncontrolledApiPolicy(), QoreSandboxManager::getUncontrolledApiPolicy() and
     qore_sandbox_allows_uncontrolled_apis()

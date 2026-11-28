@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "callsiteprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires callsiteprobe
+%requires QUnit
+
+%exec-class CallSiteProgramTest
+
+#! The Program of the code at the call site of the innermost builtin call (qore#7028)
+/** Host code calls code of a sandboxed Program, which calls a method or a static method of an object of a builtin
+    class that the host owns (as a language bridge module creates them): the builtin's call enters the host's Program,
+    so the current Program and the call's Program context name the host, and only the call-site API names the code
+    that made the call
+*/
+class CallSiteProgramTest inherits QUnit::Test {
+    public {
+        const TenantCode = "%modern
+hash<auto> sub direct(object o) { return o.report(); }
+hash<auto> sub direct_static(object o) { return o.sreport(); }
+code sub get_closure() { return hash<auto> sub (object o) { return o.report(); }; }
+code sub get_closure_static() { return hash<auto> sub (object o) { return o.sreport(); }; }
+code sub get_callref() { return \\direct(); }
+public class TenantClass {
+    hash<auto> m(object o) { return o.report(); }
+    code mk() { return hash<auto> sub (object o) { return o.report(); }; }
+}
+object sub get_object() { return new TenantClass(); }
+nothing sub export_class_to(Program p) { p.importClass(\"TenantClass\"); }
+";
+    }
+
+    private {
+        Program tenant;
+        object probe;
+        int host_id;
+        int tenant_id;
+    }
+
+    constructor() : Test("builtin call-site Program", "1.0", \ARGV) {
+        addTestCase("the host's own call", \hostTest());
+        addTestCase("tenant code that the host calls", \tenantTest());
+        addTestCase("a tenant closure that host code calls", \closureTest());
+        addTestCase("a tenant class that a host Program imported", \importedClassTest());
+        addTestCase("no Qore thread", \unregisteredTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tenant = new Program(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        tenant.setSandboxManager(sm);
+        tenant.parse(TenantCode, "tenant");
+        probe = CallSiteProbe::make();
+        host_id = CallSiteProbe::report().current;
+        tenant_id = tenant.getProgramId();
+        assertNeq(host_id, tenant_id);
+    }
+
+    hostTest() {
+        checkCallSite("host", host_id, probe.report());
+        checkCallSite("host static", host_id, probe.sreport());
+    }
+
+    tenantTest() {
+        checkCallSite("function", tenant_id, tenant.callFunction("direct", probe));
+        checkCallSite("function static", tenant_id, tenant.callFunction("direct_static", probe));
+        code cr = tenant.callFunction("get_callref");
+        checkCallSite("call reference", tenant_id, cr(probe));
+        object o = tenant.callFunction("get_object");
+        checkCallSite("method", tenant_id, o.m(probe));
+        checkCallSite("call_object_method()", tenant_id, call_object_method(o, "m", probe));
+    }
+
+    closureTest() {
+        code c = tenant.callFunction("get_closure");
+        checkCallSite("closure", tenant_id, c(probe));
+        code cs = tenant.callFunction("get_closure_static");
+        checkCallSite("closure static", tenant_id, cs(probe));
+        object o = tenant.callFunction("get_object");
+        code mc = o.mk();
+        checkCallSite("method closure", tenant_id, mc(probe));
+        checkCallSite("host method -> closure", tenant_id, (new HostCaller()).callIt(c, probe));
+        checkCallSite("call_function()", tenant_id, call_function(c, probe));
+        checkCallSite("map", tenant_id, (map c($1), (probe,))[0]);
+        Queue q();
+        background q.push(c(probe));
+        checkCallSite("background", tenant_id, q.get());
+    }
+
+    #! code that the tenant compiled, whose class another Program imported, is the tenant's code (qore#7202)
+    /** The case of code that runs in another Program than the one that compiled it, which the API resolves to the
+        Program that compiled it, cannot be made by Qore code: a closure and a method run in the Program that compiled
+        them wherever they are called (an imported class's methods and closures included), and the code of a Program
+        that has been deleted cannot be called; the frame of the builtin call names the Program that compiled the code
+        in every case here
+    */
+    importedClassTest() {
+        Program host_pgm(PO_MODERN);
+        tenant.callFunction("export_class_to", host_pgm);
+        host_pgm.parse("object sub make_imported() { return new TenantClass(); }", "host-program");
+        object o = host_pgm.callFunction("make_imported");
+        checkCallSite("imported class method", tenant_id, o.m(probe));
+        code c = o.mk();
+        checkCallSite("imported class closure", tenant_id, c(probe));
+    }
+
+    unregisteredTest() {
+        # fails closed: no Program
+        assertEq(-1, CallSiteProbe::unregisteredThread());
+    }
+
+    private checkCallSite(string label, int expected, hash<auto> h) {
+        # the call entered the class's Program, the host's
+        assertEq(host_id, h.current, label + ": current");
+        assertEq(host_id, h.call_context, label + ": call context");
+        assertEq(expected, h.call_site, label + ": call site");
+    }
+}
+
+class HostCaller {
+    hash<auto> callIt(code c, object o) {
+        return c(o);
+    }
+}
