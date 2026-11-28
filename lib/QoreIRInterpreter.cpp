@@ -16424,7 +16424,7 @@ load_local_done:
             case QoreIROpcode::HashKeyStore: {
                 auto* hks_inst = static_cast<QoreIRHashKeyStoreInstruction*>(inst);
                 QoreValue hash_val = getIRValue(values, hks_inst->operands[0]);
-                QoreValue val      = getIRValue(values, hks_inst->operands[1]);
+                QoreValue val = qore_ordinary_assignment_source(getIRValue(values, hks_inst->operands[1]));
                 ValueHolder val_holder(val.refSelf(), xsink);
                 // every error exit of the store returns from this lambda, so that the exception is dispatched to an
                 // enclosing catch block by the common tail below; a false return aborts without an exception
@@ -16608,7 +16608,7 @@ load_local_done:
             case QoreIROpcode::HashKeyStoreDynamic: {
                 auto* hksd_inst = static_cast<QoreIRHashKeyStoreDynamicInstruction*>(inst);
                 QoreValue hash_val = getIRValue(values, hksd_inst->operands[0]);
-                QoreValue val      = getIRValue(values, hksd_inst->operands[1]);
+                QoreValue val = qore_ordinary_assignment_source(getIRValue(values, hksd_inst->operands[1]));
                 QoreValue key_val  = getIRValue(values, hksd_inst->operands[2]);
                 ValueHolder val_holder(val.refSelf(), xsink);
                 // a list is a slice, which is not an lvalue; the store below then does nothing
@@ -16789,7 +16789,7 @@ load_local_done:
             case QoreIROpcode::ListIndexStore: {
                 auto* lis_inst = static_cast<QoreIRListIndexStoreInstruction*>(inst);
                 QoreValue list_val = getIRValue(values, lis_inst->operands[0]);
-                QoreValue val      = getIRValue(values, lis_inst->operands[1]);
+                QoreValue val = qore_ordinary_assignment_source(getIRValue(values, lis_inst->operands[1]));
                 QoreValue idx_val  = getIRValue(values, lis_inst->operands[2]);
                 ValueHolder val_holder(val.refSelf(), xsink);
                 int64_t index = idx_val.getAsBigInt();
@@ -26706,12 +26706,7 @@ static __attribute__((noinline)) QoreValue mergeObjectMembersUnlocked(LValueHelp
             qore_object_private::get(*o)->plusEquals(right.getInternalNode(), object_scan.vl, sdh, xsink);
         }
     }
-    // ValueHolder::release() converts opaque references to ordinary pointers. Transfer the full value instead.
-    QoreValue result;
-    if (!*xsink) {
-        result.swap(*target);
-    }
-    return result;
+    return *xsink ? QoreValue() : target.release();
 }
 
 // Direct compound assignment helpers — avoid allocating temporary AST operator nodes
@@ -27206,8 +27201,6 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_plus_equals_on(LValueHelper& v, Qor
     if (*xsink) {
         return -1;
     }
-    // the value with its reference as the operation gave it: ValueHolder::release() would convert an opaque reference
-    // (the target of an opaque store) to an ordinary pointer, which the value of the operator is not
     result.swap(*rv);
     return 0;
 }
@@ -27276,12 +27269,7 @@ static __attribute__((noinline)) QoreValue removeExternalObjectMembers(LValueHel
         LValueHelper object_scan(*o, xsink, LValueHelper::ObjectScan{});
         removeObjectMembers(object_scan, o, right, xsink);
     }
-    // ValueHolder::release() converts opaque references to ordinary pointers. Transfer the full value instead.
-    QoreValue result;
-    if (!*xsink) {
-        result.swap(*target);
-    }
-    return result;
+    return *xsink ? QoreValue() : target.release();
 }
 
 //! -= on an lvalue that holds a weak reference to an object: the members are removed from the object, as through the

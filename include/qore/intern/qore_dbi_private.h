@@ -329,7 +329,7 @@ struct qore_dbi_private {
             return n.get<QoreHashNode>();
         }
 
-        return res.release().get<QoreHashNode>();
+        return res.releaseAs<QoreHashNode>();
     }
 
     DLLLOCAL QoreValue execSQL(Datasource* ds, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) const {

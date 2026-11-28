@@ -4976,6 +4976,13 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
     assert(!weak_target_view);
     member_lvalue_modified = true;
     assert(!*vl.xsink);
+    // An ordinary assignment creates an edge the collector follows. A value read through @= can
+    // arrive tagged here even when no type conversion is needed.
+    if constexpr (!WeakOrOpaque) {
+        if (n.isOpaque() && mode == AssignmentMode::Normal) [[unlikely]] {
+            n = QoreValue(n.takeNode());
+        }
+    }
     if (n.hasNode() && n.getInternalNode() == &Nothing) {
         n.set(static_cast<AbstractQoreNode*>(nullptr));
     }
