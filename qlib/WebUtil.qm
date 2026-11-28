@@ -2156,6 +2156,21 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             : call_function_args(c, argv);
     }
 
+    #! returns the status of a file to serve in restricted mode by its real path, without following a link
+    /** The status of the path itself is read in the file root confinement (see
+        @ref Qore::hlstat() "hlstat()"): a real path has no links, so a symbolic link there is a file that was
+        replaced after its real path was resolved, and its status has the type of a link
+
+        @param real_path the real path of the file
+
+        @return the status of the path itself, or @ref nothing if it cannot be read
+
+        @since WebUtil 1.9
+    */
+    private *hash<StatInfo> getRealPathStatus(string real_path) {
+        return statServedFile(real_path, True);
+    }
+
     #! returns the real path of the given path if it is under the real path of the file root
     private:internal *string getRealPathUnderRoot(string path) {
         string rp;
@@ -2549,8 +2564,10 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
                 return;
             }
             # a file with more than one link can be a hard link to a file outside of the root; the status is read
-            # again, in the file root confinement, as the one of statPath() can be cached
-            *hash<StatInfo> real_stat = statServedFile(real_path);
+            # again, in the file root confinement, as the one of statPath() can be cached; it is the status of the
+            # path itself: a real path has no links, so a link there is a file replaced after realpath(), which is
+            # answered as a missing file, as the decision to serve it as a template or not was made by its real path
+            *hash<StatInfo> real_stat = getRealPathStatus(real_path);
             if (!real_stat || real_stat.type != "REGULAR" || real_stat.nlink > 1) {
                 return;
             }
