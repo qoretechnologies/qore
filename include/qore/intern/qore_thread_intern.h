@@ -4367,6 +4367,51 @@ public:
 DLLLOCAL const QoreListNode* thread_get_implicit_args();
 DLLLOCAL void thread_set_implicit_args(QoreListNode* argv);
 
+//! the number of empty implicit argument lists that a thread keeps for reuse (see thread_push_single_implicit_arg())
+#define QORE_THREAD_SPARE_IMPLICIT_ARGV 4
+
+//! Sets a list of a single value as the thread's implicit arguments, or none for NOTHING, and returns the old ones
+/** The list is one of the thread's spare lists if it has one (see thread_pop_implicit_args()), so that the code of a
+    map, select, map-select or streaming operator that reads its implicit arguments allocates no list for each element
+    (qore#5694); the values that the code sees, and when the element is released, are those of
+    SingleArgvContextHelper.
+
+    @param val the value of the list, whose reference the list takes over
+    @param canonical true to push the value as the IR interpreter pushes it (qore_list_private::pushCanonical()),
+    false to push it as native code pushes it (qore_list_private::pushIntern())
+    @param xsink for an exception that the push raises
+
+    @return the old implicit arguments, which the thread no longer holds: the caller restores them with
+    thread_pop_implicit_args()
+*/
+DLLLOCAL const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool canonical, ExceptionSink* xsink);
+
+//! Sets a list of two values as the thread's implicit arguments and returns the old ones
+/** The list of a foldl or foldr expression: the accumulator and the element, as the AST interpreter's foldl and foldr
+    set them for each element (ArgvContextHelper); the list is one of the thread's spare lists if it has one, as for
+    thread_push_single_implicit_arg() (qore#5809); the list keeps its declared element type (auto), as the AST
+    interpreter's argument list does (qore#7914), and a NOTHING value is an entry of the list
+
+    @param val0 the first value (the accumulator), whose reference the list takes over
+    @param val1 the second value (the element), whose reference the list takes over
+    @param canonical true to push the values as the IR interpreter pushes them (pushCanonicalRaising()), false to push
+    them as native code pushes them (pushHeld())
+    @param xsink for an exception that a push raises
+
+    @return the old implicit arguments, which the thread no longer holds: the caller restores them with
+    thread_pop_implicit_args()
+*/
+DLLLOCAL const QoreListNode* thread_push_two_implicit_args(QoreValue val0, QoreValue val1, bool canonical,
+        ExceptionSink* xsink);
+
+//! Releases the thread's implicit arguments and restores \a old_argv
+/** The implicit arguments are released as SingleArgvContextHelper releases them: their values are released here, in
+    their order.  A list that the thread holds alone (no code kept a reference to <tt>$argv</tt>) is kept empty as a
+    spare list for thread_push_single_implicit_arg() instead of being freed; a list that code kept stays that code's,
+    with its values (qore#5694).
+*/
+DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink);
+
 DLLLOCAL LocalVarValue* thread_find_lvar(const char* id);
 DLLLOCAL LocalVarValue* thread_try_find_lvar(const char* id);
 DLLLOCAL LocalVarValue* thread_find_lvar(const LocalVar* local);

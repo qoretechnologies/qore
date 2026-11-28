@@ -21185,27 +21185,21 @@ QoreIRValue QoreIRLowering::lowerWithImplicitArgs(QoreIRValue element, QoreIRVal
     }
     QoreIRInstruction* push_argv;
     if (arg1.isValid()) {
-        // the set takes a reference of its own to the list, which the restoration releases
-        QoreIRValue argv = createImplicitArgList(element, arg1, loc);
-        push_argv = builder.createSetImplicitArgv(argv, loc);
+        // the two values are set as the implicit argument list in one of the thread's spare lists, which the
+        // implicit arguments own alone, as the AST interpreter's ArgvContextHelper owns its list, so that the
+        // PopImplicitArg that restores the old arguments releases it, for each element and on an exception (qore#5830);
+        // the list is not allocated and built for each element (qore#5809), and keeps its declared element type
+        // (auto), as the list that createImplicitArgList() builds does (qore#7914; see thread_push_two_implicit_args())
+        push_argv = builder.createSetImplicitArgs(element, arg1, loc);
         push_argv->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
-        // the implicit arguments own the argument list alone, as the AST interpreter's ArgvContextHelper owns it, so
-        // that the PopImplicitArg that restores the old arguments releases it, for each element and on an exception:
-        // with the reference of its slot, the list outlived each element (qore#5830)
-        builder.createReleaseOwnedTemp(argv, loc);
     } else {
         push_argv = builder.createPushImplicitArg(element, loc);
         push_argv->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
     }
     QoreIRValue old_argv = push_argv->result;
-    // restores the arguments: the old arguments that a fold's SetImplicitArgv keeps in its slot are released with
-    // them (see createFoldPopImplicitArg())
+    // restores the arguments; the push borrows the old arguments, which their owner releases (qore#5809)
     auto pop_argv = [&]() {
-        if (arg1.isValid()) {
-            createFoldPopImplicitArg(old_argv, loc);
-        } else {
-            builder.createPopImplicitArg(old_argv, loc);
-        }
+        builder.createPopImplicitArg(old_argv, loc);
     };
 
     // the cleanup block is the handler of the code's instructions on every path, which record a temp scope that no
@@ -23352,15 +23346,6 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
 
         return result_phi->result;
     }
-}
-
-// documented in QoreIRLowering.h
-void QoreIRLowering::createFoldPopImplicitArg(QoreIRValue old_argv, const QoreProgramLocation* loc) {
-    builder.createPopImplicitArg(old_argv, loc);
-    // the IR interpreter's SetImplicitArgv keeps a reference to the arguments that it replaced in its slot (native
-    // code has no slot for them, and its PopImplicitArg releases its reference): it is released once they are
-    // restored, or an inner fold kept an outer fold's argument list after the outer fold's restoration (qore#5830)
-    builder.createReleaseOwnedTemp(old_argv, loc);
 }
 
 QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl, const QoreValue& expr,

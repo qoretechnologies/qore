@@ -373,7 +373,8 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::LoadImplicitArgv, {G::Base}},
     {O::LoadImplicitElement, {G::Base}},
     {O::PushImplicitArg, {G::Base}},
-    {O::SetImplicitArgv, {G::Base}},
+    // with two operands, the values of the implicit argument list of a fold (qore#5809)
+    {O::SetImplicitArgv, {G::Base}, false, -1, 1, 2},
     {O::PopImplicitArg, {G::Base}},
     {O::PushImplicitElement, {G::Base}},
     // with a second operand, the set of a foreach statement's next element (qore#7379)

@@ -283,6 +283,14 @@ void rc_tls_set_call_site_ptr(const QoreProgramLocation** call_site_ptr) {
     rc_get_tls_ref().implRef().call_site_ptr = call_site_ptr;
 }
 
+// documented in RuntimeConfig.h
+int rc_tls_swap_element(int element) {
+    RuntimeConfig::Impl& impl = tl_runtime_config_impl;
+    int old = impl.element;
+    impl.element = element;
+    return old;
+}
+
 RuntimeConfig::Impl* rc_get_tls_impl() {
     // the thread's RuntimeConfig is set up first
     rc_get_tls_ref();

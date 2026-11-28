@@ -8727,6 +8727,10 @@ static bool qore_ir_is_borrowed_list_element_consumer(const QoreIRInstruction& i
             return inst.operands.size() == 1 && inst.operands[0].id == value_id;
         case QoreIROpcode::ListAppend:
             return inst.operands.size() == 2 && inst.operands[1].id == value_id;
+        case QoreIROpcode::SetImplicitArgv:
+            // with two operands, the values of a fold's implicit argument list, which takes references of its own,
+            // like ListAppend (qore#5809)
+            return inst.operands.size() == 2 && (inst.operands[0].id == value_id || inst.operands[1].id == value_id);
         case QoreIROpcode::ListSetValue:
             return inst.operands.size() == 3 && inst.operands[2].id == value_id;
         case QoreIROpcode::HashSetKeyValue:
