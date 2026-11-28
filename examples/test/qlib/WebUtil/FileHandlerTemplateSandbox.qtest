@@ -126,6 +126,7 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         addTestCase("setup code cannot loosen the sandbox in place", \setupLoosensSandboxTest());
         addTestCase("setup code sees the sandbox", \setupSeesSandboxTest());
         addTestCase("the sandbox is set again after the setup", \sandboxSetAgainTest());
+        addTestCase("a file removed after it was found", \removedFileTest());
         set_return_value(main());
     }
 
@@ -872,6 +873,35 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
             } else {
                 assertEq(200, rv.code, rv.body);
                 assertContains(Secret, rv.body, "trusted");
+            }
+        }
+    }
+
+    removedFileTest() {
+        # a file larger than the compression threshold, to be compressed on the fly
+        string content = strmul("REMOVED-7857 ", 200);
+        # each way of opening a served file: on-the-fly compression and a range read with ReadOnlyFile, streaming
+        # with FileInputStream
+        list<hash<auto>> cases = (
+            {"name": "compressed", "headers": {"Accept-Encoding": "gzip"}},
+            {"name": "range", "headers": {"Range": "bytes=0-5"}},
+            {"name": "streamed", "headers": NOTHING},
+        );
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            hash<auto> h = addHandler(NOTHING, restricted);
+            TestFileHandler fh = h.handler;
+            foreach hash<auto> c in (cases) {
+                string path = h.root + DirSep + c.name + ".txt";
+                writeFile(path, content);
+                # the file is removed after it was found and before it is opened
+                fh.headers_hook = sub (string p) {
+                    unlink(p);
+                };
+                hash<auto> rv = request(h.url + "/" + c.name + ".txt", c.headers);
+                fh.headers_hook = NOTHING;
+                assertEq(404, rv.code, sprintf("%s %s: %s", mode, c.name, rv.body));
+                assertNotContains("REMOVED-7857", rv.body, mode + " " + c.name);
             }
         }
     }

@@ -163,6 +163,8 @@ FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
       templates only the request header fields of an allowlist (\c template_headers adds to it), and requires a
       wall time limit on the sandbox manager
     - documented that templates are trusted code (see @ref webutil_template_trust)
+    - fixed @ref WebUtil::FileHandler "FileHandler" to answer a request for a file that is removed after it was found
+      with status 404 when the file is compressed on the fly or a range of it is requested; it answered with 500
 
     @subsection webutil_v1_8_1 WebUtil v1.8.1
     - reads the fields of a request from the \c "headers" key of its header hash, or from the top level of a hash
@@ -1752,6 +1754,9 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
     }
 
     #! opens a file to serve it
+    /** @throw READONLYFILE-OPEN-ERROR the file cannot be opened (in restricted mode also if the file root confinement
+        refuses it)
+    */
     private:internal ReadOnlyFile openServedFile(string path) {
         if (!fs_pgm) {
             return new ReadOnlyFile(path);
@@ -1759,8 +1764,8 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         try {
             return fsCall(ReadOnlyFile sub (string fp) { return new ReadOnlyFile(fp); }, path);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "FILESYSTEM-ACCESS-DENIED" || ex.err == "READONLYFILE-OPEN-ERROR") {
-                throw "FILE-OPEN2-ERROR", "the file cannot be opened";
+            if (ex.err == "FILESYSTEM-ACCESS-DENIED") {
+                throw "READONLYFILE-OPEN-ERROR", "the file cannot be opened";
             }
             rethrow;
         }
@@ -2211,7 +2216,8 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
                 ReadOnlyFile f = openServedFile(path);
                 file_data = f.readBinary(stat_hash.size);
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "FILE-OPEN2-ERROR") {
+                # the file was removed after it was found
+                if (ex.err == "READONLYFILE-OPEN-ERROR") {
                     return;
                 }
                 rethrow;
@@ -2573,7 +2579,8 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         try {
             f = openServedFile(path);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "FILE-OPEN2-ERROR") {
+            # the file was removed after it was found
+            if (ex.err == "READONLYFILE-OPEN-ERROR") {
                 return makeResponse(404, "File not found");
             }
             rethrow;
