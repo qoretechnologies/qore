@@ -11003,6 +11003,7 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
     //   bit  2 = signature literally has the `...` ellipsis (sig->hasVarargs())
     //   bit  3 = callable type-parameter declarations follow parse options
     //   bit  4 = the declared functional domains (i64) follow the parse options (v33)
+    //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED; v55, qore#7899)
     //   bit 15 = format marker: "bits 2+ are meaningful" (new-format qmod)
     //
     // Bits 0 and 2 together let the reader separate two distinct
@@ -11053,6 +11054,14 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
     int64 declared_domain = uvb ? uvb->getDeclaredDomain() : QDOM_DEFAULT;
     if (declared_domain) {
         flags |= 0x0010;
+    }
+    // bit 5: the variant is declared deprecated: a call to it from code parsed against the image gives the same
+    // DEPRECATED warning as a call to the variant parsed from source (qore#7899); written only into images of a
+    // format that has it (v55)
+    if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_DEPRECATED_VARIANT_VERSION) {
+        if (v->getFlags() & QCF_DEPRECATED) {
+            flags |= QORE_AOT_SIG_FLAG_DEPRECATED;
+        }
     }
     writer.writeU16(flags);
 
@@ -20811,6 +20820,7 @@ static bool readAndSetupVariantSignature(
         UserVariantBase* uvb,
         bool& sig_has_ellipsis,
         bool& needs_extra_args_flag,
+        bool& deprecated,
         int& entry_first_line,
         int& entry_last_line,
         QoreParseOptions& variant_parse_options,
@@ -20841,6 +20851,8 @@ static bool readAndSetupVariantSignature(
     //   bit  1 = is_user
     //   bit  2 = signature literally has `...` (sig->hasVarargs())
     //   bit  3 = callable type-parameter declarations follow parse options
+    //   bit  4 = the declared functional domains follow the parse options
+    //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED, returned in deprecated)
     //   bit 15 = new-format marker — bits 2+ are meaningful
     //
     // Pre-marker qmods used bit 0 as the OR of both concepts, and
@@ -20852,6 +20864,8 @@ static bool readAndSetupVariantSignature(
     bool bit0 = (sig_flags & 0x0001) != 0;
     bool bit2 = (sig_flags & 0x0004) != 0;
     bool has_callable_type_params = reader.getHeader().version >= 10 && (sig_flags & 0x0008);
+    deprecated = new_format && reader.getHeader().version >= QORE_AOT_DEPRECATED_VARIANT_VERSION
+        && (sig_flags & QORE_AOT_SIG_FLAG_DEPRECATED) != 0;
     if (new_format) {
         // bit 2 tells us precisely whether the signature had `...`;
         // bit 0 - bit 2 is the QCF_USES_EXTRA_ARGS flag alone.
@@ -21404,6 +21418,7 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
 
             bool sig_has_ellipsis = false;
             bool needs_extra_args_flag = false;
+            bool deprecated = false;
             int entry_first_line = 0;
             int entry_last_line = 0;
             QoreParseOptions variant_parse_options;
@@ -21411,7 +21426,7 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
                 uses_type_table ? &type_table_resolved : nullptr;
             const std::vector<const char*>* tp = uses_type_table ? &type_table_paths : nullptr;
             if (!readAndSetupVariantSignature(reader, type_resolver, pgm, ptr, end,
-                    ufv, sig_has_ellipsis, needs_extra_args_flag, entry_first_line,
+                    ufv, sig_has_ellipsis, needs_extra_args_flag, deprecated, entry_first_line,
                     entry_last_line, variant_parse_options, error, nullptr, tt, tp)
                     || qore_aot_section_overrun(bounds, "FUNCTIONS", error)) {
                 // variant ownership transfers to addPendingVariant or cleanup
@@ -21431,6 +21446,10 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
             // can still route callers passing extra args here.
             if (needs_extra_args_flag) {
                 ufv->setFlag(QCF_USES_EXTRA_ARGS);
+            }
+            // a call to a deprecated variant gives a DEPRECATED warning as with the source (qore#7899)
+            if (deprecated) {
+                ufv->setFlag(QCF_DEPRECATED);
             }
 
             // since v25 the variant flags record whether each variant is exported (a function can have public and
@@ -21609,6 +21628,7 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
 
             bool sig_has_ellipsis = false;
             bool needs_extra_args_flag = false;
+            bool deprecated = false;
             int entry_first_line = 0;
             int entry_last_line = 0;
             QoreParseOptions variant_parse_options;
@@ -21620,7 +21640,7 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
                 uses_type_table ? &type_table_resolved : nullptr;
             const std::vector<const char*>* tp = uses_type_table ? &type_table_paths : nullptr;
             if (!readAndSetupVariantSignature(reader, type_resolver, pgm, ptr, end,
-                    umv, sig_has_ellipsis, needs_extra_args_flag, entry_first_line,
+                    umv, sig_has_ellipsis, needs_extra_args_flag, deprecated, entry_first_line,
                     entry_last_line, variant_parse_options, error, qc, tt, tp)
                     || qore_aot_section_overrun(bounds, "METHODS", error)) {
                 delete mvb;
@@ -21639,6 +21659,10 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
             // rethrow $1.err, ...`).
             if (needs_extra_args_flag) {
                 mvb->setFlag(QCF_USES_EXTRA_ARGS);
+            }
+            // a call to a deprecated method variant gives a DEPRECATED warning as with the source (qore#7899)
+            if (deprecated) {
+                mvb->setFlag(QCF_DEPRECATED);
             }
 
             // Collect BCA (Base Class Constructor Arguments) raw blob data
