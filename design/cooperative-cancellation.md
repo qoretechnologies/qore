@@ -1216,7 +1216,13 @@ because there is nothing left that should observe it, and leaving it set breaks 
 Call sites, each placed immediately after the targeted code returns.  `terminating` sites also
 push a cancellation deferral that is never popped, so a request delivered *while* teardown is
 already running cannot abort it either; the deferral lives in the thread data and dies with it.  A
-pooled worker must stay cancellable for its next task, so its per-task sites clear only.
+pooled worker must stay cancellable for its next task, so its per-task sites clear only.  A request
+addresses the code that runs on the thread when it is made: a request made for a `ThreadPool` or
+async I/O callback worker while it runs no task or item (while it releases the data of its last one
+or waits for the next one) applies to no task, so the worker discards it when its next task or item
+starts; a request made after that is aimed at that task or item and ends with it.  Neither worker
+uses thread cancellation itself: they stop and wake their workers with their stop flags and
+conditions.
 
 | Site | Covers | `terminating` |
 |---|---|---|
@@ -1226,7 +1232,9 @@ pooled worker must stay cancellable for its next task, so its per-task sites cle
 | `q_deregister_reserved_foreign_thread()` | foreign threads keeping a reserved TID | yes |
 | `delete_thread_local_data()` | the initial thread at process exit | yes |
 | `clear_all_program_thread_local_data()` | worker recycling (backstop for both pools) | no |
+| `ThreadPoolThread::worker()`, before `task->run()` | `ThreadPool`: a request made while no task ran | no |
 | `ThreadPoolThread::worker()`, after the task's `handleExceptions()` | `ThreadPool` tasks | no |
+| `QoreCallDispatcher::workerLoop()`, before the dispatch | async I/O: a request made while no item ran | no |
 | `QoreCallDispatcher::workerLoop()`, after the dispatch | async I/O work items | no |
 
 `ThreadEntry::activate()` additionally clears the state on every activation.  A `QTS_RESERVED`
