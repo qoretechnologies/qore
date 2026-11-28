@@ -513,6 +513,12 @@ auto sub vcallargs() {
             mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, the loader calls it");
         assertEq("42", res."first-load"."library-module-ext-dynamic-unrestricted",
             mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, unrestricted caller");
+        # reflection objects bound to the Program of a library loaded first by restricted code: refused to that code
+        # as with the baseline
+        assertEq(res."first-load"."library-module-refl-baseline", res."first-load"."library-module-refl-filesystem",
+            mode + ": reflection objects of a library's Program: as PO_NO_UNCONTROLLED_APIS");
+        assertNRegex("\\b(3|42)\\b", res."first-load"."library-module-refl-filesystem",
+            mode + ": reflection objects of a library's Program: refused");
         foreach string sb in (("trusting", "refusing")) {
             assertEq(res."first-load"."library-module-ext-dynamic-sandboxed-baseline-" + sb,
                 res."first-load"."library-module-ext-dynamic-sandboxed-" + sb,

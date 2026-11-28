@@ -3592,14 +3592,12 @@ std::string qore_uncontrolled_api_denial_note(int64 implied_denied) {
 }
 
 int64 qore_class_uncontrolled_api_refused_classes(const QoreClass& cls) {
-    int64 rv = qore_class_private::get(cls)->getUncontrolledApiImpliedDomain();
-    return rv ? rv & ~qore_uncontrolled_api_library_relief(getProgram()) : 0;
+    return qore_class_private::get(cls)->getUncontrolledApiImpliedDomain();
 }
 
 int64 qore_variant_uncontrolled_api_refused_classes(const QoreExternalVariant& variant) {
-    int64 rv = qore_variant_uncontrolled_api_implied_domain(reinterpret_cast<const AbstractQoreFunctionVariant*>(
+    return qore_variant_uncontrolled_api_implied_domain(reinterpret_cast<const AbstractQoreFunctionVariant*>(
         &variant));
-    return rv ? rv & ~qore_uncontrolled_api_library_relief(getProgram()) : 0;
 }
 
 int64 qore_uncontrolled_api_refused_options(int64 restrictions, int64 enforced) {

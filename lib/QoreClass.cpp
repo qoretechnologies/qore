@@ -4312,8 +4312,9 @@ void qore_class_private::stampForeignBuiltinMethod(MethodVariantBase* variant) c
         return;
     }
     if (BuiltinFunctionVariantBase* b = dynamic_cast<BuiltinFunctionVariantBase*>(variant)) {
+        // at most what the class enforces: intersected when the variant is checked, so that the class's value counts
+        // as set when the check is made (see qore_variant_uncontrolled_api_implied_domain())
         b->own_enforced = true;
-        b->enforced_dom &= enforced_dom;
     }
 }
 

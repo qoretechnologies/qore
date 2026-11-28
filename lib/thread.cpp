@@ -9730,8 +9730,19 @@ int64 qore_uncontrolled_api_library_relief(const QoreProgram* code_pgm) {
     if (!td) {
         return 0;
     }
-    // code compiled in another Program than the one it runs in is that Program's code, not the library's (qore#7202)
-    if (runtime_get_foreign_code_program(td)) {
+    // only the library's own code: the options in effect are those of a call of its code (an override set for its
+    // Program) or, without an override, those of its Program running its code; an override set for anything else
+    // (the restrictions of a reflection caller, of a call across Programs) is not the library's, and its state does
+    // not record the caller (fail closed)
+    const bool own_call = td->runtime_po_state.override_mask
+        ? td->runtime_po_state.override_pgm == code_pgm
+        : runtime_get_program(td) == code_pgm;
+    if (!own_call) {
+        return 0;
+    }
+    // code compiled in another Program than the one it runs in is that Program's code, not the library's
+    // (qore#7202), unless the call is of the library's own code, which keeps the marker of its foreign caller
+    if (runtime_get_foreign_code_program(td) && td->runtime_po_state.override_pgm != code_pgm) {
         return 0;
     }
     int64 relief = qore_program_private::getParseOptions(*code_pgm).getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;

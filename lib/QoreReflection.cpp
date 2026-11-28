@@ -582,10 +582,12 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_reflection_function_impl(Lexical
         dom |= qore_variant_uncontrolled_api_refused_classes(*variant);
     }
     if (!caller.allowsDomain(dom, pgm, &caller_refused)) {
+        const int64 denied = qore_reflection_denied_domains(caller, dom, pgm);
         xsink->raiseException("INVALID-FUNCTION-ACCESS", "%s do not allow access to function '%s(%s)'; "
-            "functional domain: %s", caller_refused ? "parse options" : "the parse options of the Program it was "
+            "functional domain: %s%s", caller_refused ? "parse options" : "the parse options of the Program it was "
             "found in", external.getName(), variant ? variant->getSignatureText() : "...",
-            qore_describe_source_domains(qore_reflection_denied_domains(caller, dom, pgm)).c_str());
+            qore_describe_source_domains(denied).c_str(),
+            qore_uncontrolled_api_denial_note(variant ? denied & ~variant->getDomain() : 0).c_str());
         return QoreValue();
     }
     // Builtins can enter user code or construct Programs as well (for example create_object()), so every call

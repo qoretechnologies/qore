@@ -1440,8 +1440,8 @@ class QoreExternalVariant;
 /** The classes of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the runtime of a class of the
     @ref QDOM_UNCONTROLLED_API domain does not enforce, with those of its parent classes of the domain; 0 for a class
     without the domain.  Code that checks the functional domain of a class itself (reflection) checks these bits as
-    well, as restricting domains.  For the code of a library module that its header trusts with uncontrolled APIs, the
-    classes of its own Program that its caller does not impose are left out, as in the checks of the builtins.
+    well, as restricting domains.  The relief of library code is not applied: code that checks the domains itself for
+    another caller (reflection) refuses library code these classes as well (fail closed).
 
     @since %Qore 3.0
 */
@@ -1451,7 +1451,7 @@ DLLEXPORT int64 qore_class_uncontrolled_api_refused_classes(const QoreClass& cls
 //! addition to its functional domain (QoreExternalVariant::getDomain())
 /** The classes of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the runtime of a builtin variant of the
     @ref QDOM_UNCONTROLLED_API domain does not enforce (for a method: its class's runtime); 0 for a user variant and
-    for a variant without the domain; the relief of library code as for qore_class_uncontrolled_api_refused_classes()
+    for a variant without the domain; without the relief of library code, as qore_class_uncontrolled_api_refused_classes()
 
     @since %Qore 3.0
 */

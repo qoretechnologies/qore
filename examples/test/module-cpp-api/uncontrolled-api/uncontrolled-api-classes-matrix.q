@@ -189,6 +189,23 @@ load_module("UncontrolledApiLibProgram");
             }));
         }
     }
+    # reflection objects bound to the Program of a library module loaded first by restricted code, which the library
+    # hands to that code: the code is refused them as with the baseline restriction
+    foreach hash<auto> i in ({"refl-filesystem": PO_NO_FILESYSTEM, "refl-baseline": PO_NO_UNCONTROLLED_APIS}
+            .pairIterator()) {
+        Program rp(PO_NEW_STYLE | i.value);
+        rp.setExecMode(mode);
+        printf("first-load|library-module-%s|%y\n", i.key, run(auto sub () {
+            rp.parse("%modern\n%requires UncontrolledApiLibRefl\n"
+                "auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
+                "auto sub t() { return (run(auto sub () { "
+                "return uncontrolled_lib_refl_function().getVariants()[0].call(); }), "
+                "run(auto sub () { return uncontrolled_lib_refl_function().call(); }), "
+                "run(auto sub () { return uncontrolled_lib_refl_class().newObject().value(); })); }",
+                "uncontrolled-api-lib-" + i.key);
+            return rp.callFunction("t");
+        }));
+    }
     # a library module that does not declare the domain, loaded first by code with a restriction class or with the
     # baseline restriction: refused as for the baseline
     Program undeclared(PO_NEW_STYLE | PO_NO_NETWORK);

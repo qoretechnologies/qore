@@ -4848,6 +4848,12 @@ int64 qore_variant_uncontrolled_api_implied_domain(const AbstractQoreFunctionVar
         return 0;
     }
     int64 enforced = variant->getUncontrolledApiEnforcedDomains();
+    // a method that another module than the class's added: its own stamp, at most what the class enforces
+    if (enforced >= 0) {
+        if (const QoreClass* cls = variant->getClass()) {
+            enforced &= qore_class_private::get(*cls)->enforced_dom;
+        }
+    }
     if (enforced < 0) {
         // a method of the class's own module: the class decides
         const QoreClass* cls = variant->getClass();
