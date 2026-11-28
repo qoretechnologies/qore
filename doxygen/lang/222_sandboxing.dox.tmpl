@@ -1392,6 +1392,12 @@ authenticate();
     connection may not give the option at all (\c PERMISSION-DENIED)
     (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
 
+    The \c "pop3" data provider of a @ref GoogleRestClient::GmailRestConnection "GmailRestConnection" connects only
+    to Gmail's POP3 server with the connection's credentials for any caller: a \c url constructor option that names
+    another server, a \c token or \c password constructor option that is not the connection's, or a \c username
+    constructor option other than the connection's (if it has one), raises \c DATA-PROVIDER-ERROR, so that code that is given the connection cannot send its OAuth token to a server of its
+    own (<a href="https://github.com/qoretechnologies/qore/issues/7886">issue 7886</a>).
+
     A sandbox's file-system and network policy also applies to the connections that are lent to the code that it
     governs, including the paths and locations that the lending host configured them with (there is no exemption for
     the creator's paths): a host that wants its tenants to use such a connection allows those paths and targets in
