@@ -16069,12 +16069,31 @@ std::atomic<void (*)()> qore_cond_wait_window_hook{nullptr};
 std::atomic<void (*)()> qore_cond_wait_register_hook{nullptr};
 #endif
 
-void QoreThreadList::clearCancel(int tid) {
+void QoreThreadList::clearCancel(int tid, qore_program_id_t scope_pgm_id) {
     // the lock serializes cancel_reason handling against a concurrent cancelThread() call, which
     // would otherwise be able to replace (and deref) the string between our read and our deref
     AutoLocker al(lck);
-    if (tid >= 0 && tid < MAX_QORE_THREADS) {
+    if (tid < 0 || tid >= MAX_QORE_THREADS) {
+        return;
+    }
+    if (!scope_pgm_id) {
         clearCancelIntern(tid);
+        return;
+    }
+    // a clear with a sandbox scope withdraws only its own Program's request
+    ThreadEntry& e = entry[tid];
+    scoped_cancel_requests_t& v = e.cancel_scoped;
+    for (scoped_cancel_requests_t::iterator i = v.begin(), end = v.end(); i != end; ++i) {
+        if (i->pgm_id == scope_pgm_id) {
+            if (i->reason) {
+                i->reason->deref();
+            }
+            v.erase(i);
+            break;
+        }
+    }
+    if (v.empty() && !e.cancel_unscoped.load(std::memory_order_relaxed)) {
+        e.cancel_requested.fetch_and(~QCR_THREAD_CANCEL, std::memory_order_release);
     }
 }
 
@@ -16094,22 +16113,21 @@ bool QoreThreadList::takeCancelRequest(int tid, const ThreadData* td, cancel_sco
         }
         return true;
     }
-    // the requests are evaluated oldest first up to the first that applies; only those found not to apply are dropped
+    // every scoped request is evaluated, whatever the order of the requests: those that do not apply to the current
+    // code are dropped, and the oldest of those that apply is selected; the order of the others is kept
     scoped_cancel_requests_t& v = e.cancel_scoped;
-    scoped_cancel_requests_t::iterator i = v.begin();
-    for (scoped_cancel_requests_t::iterator end = v.end(); i != end; ++i) {
+    scoped_cancel_requests_t::iterator keep = v.begin();
+    for (scoped_cancel_requests_t::iterator i = v.begin(), end = v.end(); i != end; ++i) {
         if (applies(td, i->pgm_id)) {
-            break;
-        }
-        if (i->reason) {
+            *keep++ = *i;
+        } else if (i->reason) {
             i->reason->deref();
-            i->reason = nullptr;
         }
     }
-    i = v.erase(v.begin(), i);
-    if (i != v.end()) {
-        if (reason && i->reason) {
-            *reason = i->reason->stringRefSelf();
+    v.erase(keep, v.end());
+    if (!v.empty()) {
+        if (reason && v.front().reason) {
+            *reason = v.front().reason->stringRefSelf();
         }
         return true;
     }
@@ -16361,7 +16379,8 @@ int qore_cancel_thread(int tid, const char* reason) {
 }
 
 void qore_clear_thread_cancel() {
-    thread_list.clearCancel(q_gettid());
+    // code with a sandbox scope withdraws only the request of its own Program (see QoreThreadList::clearCancel())
+    thread_list.clearCancel(q_gettid(), get_cancel_scope_pgm_id());
 }
 
 int qore_push_cancel_deferral() {

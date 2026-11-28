@@ -708,10 +708,10 @@ public:
     typedef bool (*cancel_scope_applies_t)(const ThreadData* td, qore_program_id_t scope_pgm_id);
 
     //! Selects the pending cancellation request to deliver to the calling thread; acquires the lock internally
-    /** Must be called by the target thread itself.  The unscoped request applies if it is pending; otherwise the
-        scoped requests are evaluated with \a applies, oldest first, up to the first that applies.  The scoped
-        requests found not to apply are dropped; the others are left pending, as are requests made after the lock was
-        released.  @ref QCR_THREAD_CANCEL is cleared if no request is pending any more.
+    /** Must be called by the target thread itself.  The unscoped request applies if it is pending; otherwise every
+        scoped request is evaluated with \a applies, and the oldest that applies is selected.  The scoped requests
+        that do not apply are dropped, whatever the order of the requests; those that apply are left pending, as are
+        requests made after the lock was released.  @ref QCR_THREAD_CANCEL is cleared if no request is pending any more.
 
         @param tid the calling thread's TID
         @param td the calling thread's data, passed to \a applies
@@ -778,7 +778,12 @@ public:
 #endif
 
     //! Clear cancellation for the given thread; acquires lock internally
-    DLLLOCAL void clearCancel(int tid);
+    /** @param tid the thread
+        @param scope_pgm_id 0 to discard every pending request, otherwise only the request scoped to this Program is
+        discarded (a clear made by code with a sandbox scope): the unscoped request and the requests of other Programs
+        stay pending
+    */
+    DLLLOCAL void clearCancel(int tid, qore_program_id_t scope_pgm_id = 0);
 
     //! Gets the name of the active thread with the given ID; returns -1 if there is no such thread; acquires lck
     /** Only defined on platforms with thread names (QORE_HAVE_THREAD_NAME)

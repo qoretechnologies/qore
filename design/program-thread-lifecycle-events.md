@@ -173,6 +173,9 @@ reported by `FINISHED`. Each request is published once, and always before the th
   the lock: it gives it the thread's next claim generation and records the claim (`QoreLifecycleCancelClaim`:
   generation and reason) in the entry. Further requests while one is pending claim nothing; a pending request
   scoped to another Program does not count; a request after `clear_thread_cancel()` claims again.
+  `CANCEL_REQUESTED` is therefore published once per pending episode, with the reason of the first request that
+  applies to the thread's Program; the request finally raised in the thread can be another one, with another
+  reason (an unscoped request is raised before one scoped to the thread's Program, for example).
 - **Publication.** The canceller publishes its claim after it releases the lock, holding a reference to the hub,
   and then removes the claim from the entry (`releaseLifecycleCancelClaim()`), so that the claims of a thread that
   is cancelled many times do not accumulate. The thread publishes the claims made before the hub was set (a

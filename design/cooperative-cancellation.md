@@ -1299,12 +1299,17 @@ replaces its reason if it gives one; a request of another requester never change
 `QCR_THREAD_CANCEL` is set while any slot is pending.  At a cancellation point the target selects
 the request to deliver under the lock (`QoreThreadList::takeCancelRequest()`): the unscoped request
 if there is one (it applies anywhere), otherwise the oldest scoped request that applies to its
-current code; only the scoped requests evaluated before it and found not to apply are dropped, and
-the flag is cleared when no slot is left.  The reason raised is the selected request's own.  A
+current code.  When no unscoped request is pending, every scoped request is evaluated: each one
+that does not apply to the current code is dropped, whatever the order of the requests, and those
+that apply stay pending; the flag is cleared when no slot is left.  The reason raised is the selected request's own.  A
 request made after the lock is released fills its slot and sets the flag again, so it is never
 lost.  With no reason needed (`thread_cancelled()`, `qore_check_cancel(nullptr)`), an unscoped
 request is seen without the lock (`cancel_unscoped`, stored with release before the flag).
-`clear_thread_cancel()` and the clears at the end of a thread or task discard every slot.  If the
+`clear_thread_cancel()` called by code with a sandbox scope (`get_cancel_scope_pgm_id()` is not 0)
+discards only the slot of that `Program`: the unscoped request and the requests of other `Program`s
+stay pending, so sandboxed code cannot withdraw a request that is not its own.  Called by
+unrestricted code, it discards every slot, as do the clears at the end of a thread or task
+(`end_thread_cancellation()`), `ThreadEntry::cleanup()` and `ThreadEntry::activate()`.  If the
 allocation of a request fails, `cancelThread()` throws before it changes anything: the requester
 sees the failure, and a scoped request is never recorded as an unscoped one instead.
 

@@ -1555,6 +1555,12 @@ bool thread_cancelled() [dom=THREAD_INFO;flags=CONSTANT] {
     cancel_thread(). The flag can be set and cleared multiple times during a
     thread's lifetime.
 
+    @note Called by code of a sandboxed @ref Qore::Program "Program" (one whose cancellation requests are scoped to
+    it; see @ref Qore::cancel_thread() "cancel_thread()"), this function discards only the pending request of that
+    \c Program: a request of unrestricted code and the requests of other programs stay pending and are raised at
+    the next cancellation check point of code they apply to.  Called by unrestricted code, it discards every
+    pending request.
+
     @par Security Note
     This function requires the \c THREAD_CONTROL functional domain. Without it
     (e.g., in programs created with @ref Qore::PO_NO_THREAD_CONTROL), the cancellation
