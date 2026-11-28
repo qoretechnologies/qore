@@ -89,7 +89,12 @@ module WebUtil {
     a new @ref Qore::Program "Program" with at least the restricting parse options of the Program that it replaces,
     whatever the code that renders or adds it, and the options of the new Program are locked: the restrictions of a
     template only grow (see
-    @ref WebUtil::StaticTextTemplateBase::getTemplateRestrictions() "getTemplateRestrictions()").
+    @ref WebUtil::StaticTextTemplateBase::getTemplateRestrictions() "getTemplateRestrictions()").  The restrictions
+    that a template name was first compiled with therefore stay with that name for good, also when code with fewer
+    restrictions compiles it later (it fails closed).  A @ref WebUtil::TemplateFileManager "TemplateFileManager" keeps
+    the restrictions of a template that it removes (see @ref WebUtil::TemplateFileManager::purge() "purge()") only if
+    the template was compiled: a name whose template never compiled leaves no record, so that names that fail do not
+    make the record grow.
 
     @subsection webutil_restricted_templates Restricted Templates
 
@@ -101,8 +106,11 @@ module WebUtil {
     - each template @ref Qore::Program "Program" gets the manager right after it is created, before the \c psetup
       code or @ref WebUtil::StaticTemplateManager::setupProgram() "setupProgram()" sets it up; its parse options
       include @ref WebUtil::StaticTextTemplateBase::RestrictedTemplateParseOptions "RestrictedTemplateParseOptions"
-      and are locked (see @ref Qore::Program::lockOptions() "Program::lockOptions()"), so the parse options that the
-      caller gives can only add restrictions, and template code cannot load modules
+      and are locked (see @ref Qore::Program::lockOptions() "Program::lockOptions()"), and the options that give more
+      freedom (see @ref WebUtil::StaticTextTemplateBase::RestrictedTemplateRemovedParseOptions
+      "StaticTextTemplateBase::RestrictedTemplateRemovedParseOptions") are removed, so the parse options that the
+      caller gives can only add restrictions, and template code cannot load modules; the Program is independent of
+      the Program that creates it
     - the manager must have a wall time limit (see @ref Qore::SandboxManager::setWallTimeLimit()
       "SandboxManager::setWallTimeLimit()"), so that a template cannot run forever, and a memory limit (see
       @ref Qore::SandboxManager::setMemoryLimit() "SandboxManager::setMemoryLimit()"); a manager without them is
@@ -126,16 +134,20 @@ module WebUtil {
       \c template_headers option; the URI query parameters of the request are given to the template as they are, as
       data of the application
     - @ref WebUtil::FileHandler "FileHandler" serves and compiles only the files, and lists only the directories,
-      whose real path is under the real path of its file root; a path that leads outside of it through a symbolic
-      link is answered with status 404, whatever it leads to; the files are opened by their real paths in a sandbox
+      whose real path is under the real path of its file root; a request for a path that leads outside of it
+      through a symbolic link, whatever it leads to, is answered as a request for a file that does not exist (with
+      the default target, if any, or by \c unhandledRequest(): status 404 for \c GET); the files are opened by their
+      real paths in a sandbox
       that allows only reads under the file root, which checks the file that is opened, so a path that is changed
       after it was checked cannot lead outside of the root either; the real path of the file root is resolved once,
       when the handler is created: a file root that is a link that is changed later to lead elsewhere (such as a
       \c current link switched to a new release directory) gives status 404 until a new handler is created
-    - a file with more than one link (the \c nlink value of its status) is answered with status 404, as it can be a
-      hard link to a file outside of the root
+    - a file with more than one link (the \c nlink value of its status) is answered in the same way, as it can be a
+      hard link to a file outside of the root; the status is read again for this check (not from the stat cache),
+      and the file that is opened, also for streaming, is checked again
     - whether a file is a template is decided by the extension of its real path, compared in lower case, so that the
-      source of a template is not served as a static file through a link or a name in another case
+      source of a template is not served as a static file through a link or a name in another case; a pre-compressed
+      variant is used only if its real path is the real path of the file with the extension of the variant
     - a template whose setup or compilation fails is not kept, and @ref WebUtil::FileHandler "FileHandler" answers
       the request with status 500; the description of a \c TEMPLATE-ERROR does not contain the source of the
       template, which is in the \c source key of the exception's \c arg, so the client gets it only with an
@@ -473,6 +485,19 @@ public class StaticTextTemplateBase {
             | PO_NO_MODULES | PO_NO_UNCONTROLLED_APIS | PO_NO_GLOBAL_VARS | PO_NO_EMBEDDED_LOGIC
             | PO_NO_LOCALE_CONTROL | PO_NO_DEBUGGING | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS
             | PO_NO_INHERIT_USER_CONSTANTS | PO_NO_INHERIT_PROGRAM_DATA;
+
+        #! the parse options that restricted template Programs never have: the options that give more freedom
+        /** @ref Qore::PO_POSITIVE_OPTIONS "PO_POSITIVE_OPTIONS" (such as
+            @ref Qore::PO_ALLOW_INJECTION "PO_ALLOW_INJECTION", @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER" and
+            @ref Qore::PO_NO_CHILD_PO_RESTRICTIONS "PO_NO_CHILD_PO_RESTRICTIONS") and the other options that allow
+            what is not allowed by default: @ref Qore::PO_ALLOW_STATEMENT_NO_EFFECT "PO_ALLOW_STATEMENT_NO_EFFECT" and
+            @ref Qore::PO_ALLOW_RETURNS "PO_ALLOW_RETURNS"; they are removed from the parse options that the caller
+            gives for restricted templates
+
+            @since WebUtil 1.9
+        */
+        const RestrictedTemplateRemovedParseOptions = PO_POSITIVE_OPTIONS | PO_ALLOW_STATEMENT_NO_EFFECT
+            | PO_ALLOW_RETURNS;
     }
 
     #! creates a template Program with the given parse options; in restricted mode it gets the sandbox manager
@@ -493,6 +518,11 @@ public class StaticTextTemplateBase {
         }
         # a template Program that replaces another one has at least its restrictions
         po |= carried_restrictions;
+        if (template_sandbox) {
+            # the Program is independent, so no options are taken from the Program that creates it: the options
+            # that give more freedom are removed here, so that the caller's options can only add restrictions
+            po &= ~RestrictedTemplateRemovedParseOptions;
+        }
         # a restricted template Program is independent: it inherits nothing from the Program of this module, and its
         # options are locked below, not by the Program that creates it
         Program p(po, exists template_sandbox);
@@ -637,6 +667,9 @@ public class StaticTextTemplateBase {
         if ((p.getParseOptions() & RestrictedTemplateParseOptions) != RestrictedTemplateParseOptions) {
             throw "TEMPLATE-SANDBOX-ERROR", "the setup code of a restricted template Program removed restricted parse "
                 "options";
+        }
+        if (p.getParseOptions() & RestrictedTemplateRemovedParseOptions) {
+            throw "TEMPLATE-SANDBOX-ERROR", "a restricted template Program has parse options that give more freedom";
         }
         p.setSandboxManager(template_sandbox);
     }
@@ -1232,7 +1265,9 @@ hash<auto> h = tm.render(resource_path, path, mtime, ctx);
     /** must be called with the write lock held
     */
     private removeTemplate(string tname, AbstractTemplate t) {
-        if (t instanceof TextTemplateBase) {
+        # the restrictions are kept only for a template that was compiled: a name whose template never compiled
+        # ran no code and leaves no record, so that names that fail do not make the record grow
+        if (t instanceof TextTemplateBase && (!(t instanceof FileTemplate) || cast<FileTemplate>(t).isCompiled())) {
             # the restrictions of the template Programs only grow: a template created again under the same name has
             # at least the restrictions of the one it replaces; if they cannot be read, the template is not created
             # again
@@ -1496,6 +1531,52 @@ hash<HttpResponseInfo> h = tm.render("html/index.qhtml", ctx);
 
     #! override in subclasses to customize the setup of template Programs; this method performs no action
     setupProgram(Program p) {
+    }
+}
+
+#! an input stream that reads a file that is already open
+/** used by FileHandler in restricted mode, which checks the open file before it is streamed
+*/
+class ServedFileInputStream inherits Qore::InputStream {
+    private:internal {
+        #! the file
+        ReadOnlyFile f;
+
+        #! the byte read by peek(), if any
+        *binary peeked;
+    }
+
+    #! creates the object with the given open file
+    constructor(ReadOnlyFile f) {
+        self.f = f;
+    }
+
+    #! reads up to \a limit bytes; returns @ref nothing at the end of the file
+    *binary read(int limit) {
+        if (peeked) {
+            binary rv = peeked;
+            remove peeked;
+            if (limit > 1) {
+                *binary more = f.readBinary(limit - 1);
+                if (more) {
+                    rv += more;
+                }
+            }
+            return rv;
+        }
+        *binary b = f.readBinary(limit);
+        return b ? b : NOTHING;
+    }
+
+    #! returns the next byte without reading it, or -1 at the end of the file
+    int peek() {
+        if (!peeked) {
+            peeked = f.readBinary(1);
+            if (!peeked) {
+                return -1;
+            }
+        }
+        return peeked[0];
     }
 }
 
@@ -1987,19 +2068,25 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
     }
 
     #! opens a stream to serve a file
-    private:internal FileInputStream openServedStream(string path) {
+    /** In restricted mode, the stream reads a file that is opened in the file root confinement and whose status,
+        read from the open file, shows one link only
+
+        @throw FILE-OPEN2-ERROR the file cannot be opened
+    */
+    private:internal InputStream openServedStream(string path) {
         if (!fs_pgm) {
             return new FileInputStream(path, DefaultFileReadTimeout);
         }
+        ReadOnlyFile f;
         try {
-            return fsCall(FileInputStream sub (string fp) { return new FileInputStream(fp, DefaultFileReadTimeout); },
-                path);
+            f = openServedFile(path);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "FILESYSTEM-ACCESS-DENIED") {
+            if (ex.err == "READONLYFILE-OPEN-ERROR") {
                 throw "FILE-OPEN2-ERROR", "the file cannot be opened";
             }
             rethrow;
         }
+        return new ServedFileInputStream(f);
     }
 
     #! returns the status of a file to serve
@@ -2246,9 +2333,10 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             }
         }
 
-        # in restricted mode, a path whose real path is not under the file root is not found, whatever it is
+        # in restricted mode, a path whose real path is not under the file root is not found, whatever it is: the
+        # request is answered as one for a file that does not exist (the default target or unhandledRequest())
         if (real_root && !getRealPathUnderRoot(path)) {
-            return makeResponse(404, "The requested page cannot be found");
+            return;
         }
 
         # add index if the request corresponds to a directory
@@ -2270,7 +2358,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
                 # in restricted mode, a directory is listed only if its real path is under the file root; the listing
                 # runs in the file root confinement (see renderDirectory())
                 if (real_root && !getRealPathUnderRoot(path)) {
-                    return makeResponse(404, "The requested page cannot be found");
+                    return;
                 }
                 return renderDirectory(cx, path);
             }
@@ -2284,9 +2372,14 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         *string ext;
         if (real_root) {
             *string real_path = getRealPathUnderRoot(path);
-            # a file with more than one link can be a hard link to a file outside of the root
-            if (!real_path || stat_hash.nlink > 1) {
-                return makeResponse(404, "The requested page cannot be found");
+            if (!real_path) {
+                return;
+            }
+            # a file with more than one link can be a hard link to a file outside of the root; the status is read
+            # again, in the file root confinement, as the one of statPath() can be cached
+            *hash<StatInfo> real_stat = statServedFile(real_path);
+            if (!real_stat || real_stat.type != "REGULAR" || real_stat.nlink > 1) {
+                return;
             }
             path = tname = real_path;
             # the file is a template if the extension of its real path is a template extension, in any case, so that
@@ -2695,6 +2788,11 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
                 || (real_root && comp_stat.nlink > 1)) {
                 continue;
             }
+            # in restricted mode, a variant is used only if it is the file itself, not a link to another file (such
+            # as a template): its real path is the real path of the file with the extension
+            if (real_root && getRealPathUnderRoot(comp_path) != comp_path) {
+                continue;
+            }
 
             hash<auto> comp_hdr = respHdr + {"Content-Encoding": encoding};
             *string comp_etag;
@@ -2708,7 +2806,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             }
 
             # serve the pre-compressed file
-            FileInputStream stream;
+            InputStream stream;
             try {
                 stream = openServedStream(comp_path);
             } catch (hash<ExceptionInfo> ex) {
