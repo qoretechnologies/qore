@@ -35,6 +35,8 @@ class CleanupFrameTableBudgetTest inherits QUnit::Test {
         const ManyExitsCases = 80;
         #! the environment that selects the call for every function with at least 32 temporaries
         const TableEnv = "QORE_JIT_CLEANUP_PHI_BUDGET=1 ";
+        #! the temporaries of a function of the fixture without filler statements, and of each filler statement
+        const DefaultShape = {"base": 26, "step": 1, "step2": 1};
     }
 
     private {
@@ -203,8 +205,8 @@ for (int pass = 0; pass < 2; ++pass) {
     #! returns the temp-exit-cleanup statistics of a run with QORE_IR_OPT_STATS for each of \a names
     /** @return name: {temps, calls, releases, table}, from the native function whose name has the name as a word
     */
-    private hash<string, hash<auto>> getStats(string out, list<string> names) {
-        hash<string, hash<auto>> rv;
+    private hash<string, hash<auto>> getStats(string out, list<string> names, bool required = True) {
+        hash<string, hash<auto>> rv = {};
         foreach string line in (out.split("\n")) {
             *list<*string> m = line.regexExtract("^IR-OPT-LLVM: temp-exit-cleanup function=([^ ]+) temps=([0-9]+) "
                 "calls=([0-9]+) releases=([0-9]+) table=([01])(?: kept=([a-z-]+))?$");
@@ -235,8 +237,10 @@ for (int pass = 0; pass < 2; ++pass) {
                 rv{name} = h;
             }
         }
-        foreach string name in (names) {
-            assertTrue(exists rv{name}, sprintf("%s: %s", name, out));
+        if (required) {
+            foreach string name in (names) {
+                assertTrue(exists rv{name}, sprintf("%s: %s", name, out));
+            }
         }
         return rv;
     }
@@ -247,19 +251,26 @@ for (int pass = 0; pass < 2; ++pass) {
     }
 
     #! the number of temporaries of a function without filler statements and that of each filler statement
+    /** Measured with the temp-exit-cleanup statistics of QORE_IR_OPT_STATS; a build that prints none (one without
+        qore#7905) gets DefaultShape, so that the cases that do not read the statistics run there too, and
+        temporaries() fails
+    */
     private hash<auto> getShape() {
         if (shape) {
             return shape;
         }
         string probe = writeFixture("probe", fixtureSource({"p0": (0, 0), "p1": (1, 0), "p2": (2, 0)}));
         hash<string, hash<auto>> stats = getStats(run((qore, "--exec-mode=jit", probe), "QORE_IR_OPT_STATS=1 "),
-            ("p0", "p1", "p2"));
-        int step = stats.p1.temps - stats.p0.temps;
-        # each filler statement adds the same number of temporaries
-        assertEq(step, stats.p2.temps - stats.p1.temps);
-        # one, so that every number of temporaries can be made
-        assertEq(1, step);
-        return shape = {"base": stats.p0.temps, "step": step};
+            ("p0", "p1", "p2"), False);
+        if (stats.size() < 3) {
+            return shape = DefaultShape + {"measured": False};
+        }
+        return shape = {
+            "base": stats.p0.temps,
+            "step": stats.p1.temps - stats.p0.temps,
+            "step2": stats.p2.temps - stats.p1.temps,
+            "measured": True,
+        };
     }
 
     #! the functions with few exits and the function with many exits: name: [fillers, cases]
@@ -287,6 +298,12 @@ for (int pass = 0; pass < 2; ++pass) {
     }
 
     temporaries() {
+        hash<auto> s = getShape();
+        # the build prints the statistics
+        assertTrue(s.measured, "temp-exit-cleanup statistics");
+        # each filler statement adds one temporary, so that every number of temporaries can be made
+        assertEq(1, s.step);
+        assertEq(1, s.step2);
         hash<string, hash<auto>> stats = getStats(run((qore, "--exec-mode=jit", getFixture()),
             "QORE_IR_OPT_STATS=1 "), getNames());
         foreach int n in (Sizes) {
@@ -354,22 +371,26 @@ for (int pass = 0; pass < 2; ++pass) {
     }
 
     #! the object of each function references qore_rt_cleanup_run_frame() only when its exits use the call
-    /** A budget of 1 also gives the release of the locals the call (prepareBoxedExitCleanupArray()), so it is checked
-        only for the functions whose exits then use it
+    /** Checked on the qcc -O3 objects alone, without the statistics: the functions of 33 and 60 temporaries and few
+        exits release them inline, and the controls keep the call: the function with many exits (over the budget),
+        and each function compiled without optimization (--big-fn-threshold=1) or with a budget of 1
     */
     aotObjects() {
-        hash<string, list<int>> funcs = getFunctions();
+        # the AOT code of a function can have a temporary more than its JIT code, so the functions of 31 and 32
+        # temporaries, at the threshold, are not checked here
+        hash<string, list<int>> funcs = getFunctions(){"f33", "f60", "many"};
         foreach hash<auto> i in (funcs.pairIterator()) {
             string src = writeFixture("object-" + i.key, fixtureSource({i.key: i.value}, True));
-            list<hash<auto>> controls = ({"name": "default", "env": "", "table": i.key == "many"},);
-            if (i.key != "f31") {
-                controls += {"name": "table", "env": TableEnv, "table": True};
-            }
+            list<hash<auto>> controls = (
+                {"name": "default", "env": "", "args": (), "table": i.key == "many"},
+                {"name": "table", "env": TableEnv, "args": (), "table": True},
+                {"name": "optnone", "env": "", "args": ("--big-fn-threshold=1",), "table": True},
+            );
             foreach hash<auto> control in (controls) {
                 string label = i.key + " " + control.name;
                 string out_dir = dir.path + "/" + i.key + "-" + control.name;
                 mkdir(out_dir);
-                run((qcc, "-O3", "-c", "--output-dir=" + out_dir, src), control.env);
+                run((qcc, "-O3") + control.args + ("-c", "--output-dir=" + out_dir, src), control.env);
                 string object = out_dir + "/object-" + i.key + ".qo";
                 assertTrue(is_file(object), label);
                 string undefined = run(("nm", "-u", object));
