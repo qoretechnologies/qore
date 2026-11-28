@@ -12,9 +12,11 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
 %requires QUnit
 %requires FsUtil
 %requires ../../TestInterpreter.qm
+%requires ExecModeHarness
 
 %exec-class CallSiteProgramAotTest
 
@@ -56,6 +58,19 @@ public namespace CallSiteTenantMod {
     public int sub modProgramId() {
         return CallSiteProbe::report().current;
     }
+
+    #! calls the builtin function through a call reference that it gets from a Program object
+    public hash<auto> sub modViaRef(Program p) {
+        code r = p.getCallReference(\"CallSiteProbe::report\");
+        return r();
+    }
+
+    #! calls the builtin function in a background expression
+    public hash<auto> sub modBackground() {
+        Queue q();
+        background q.push(CallSiteProbe::report());
+        return q.get();
+    }
 }
 ";
 
@@ -68,12 +83,20 @@ const TenantCode = \"%modern
 hash<auto> sub via_module(object o) { return CallSiteTenantMod::modReport(o); }
 code sub module_closure() { return CallSiteTenantMod::modClosure(); }
 int sub module_program_id() { return CallSiteTenantMod::modProgramId(); }
+hash<auto> sub module_via_ref(Program p) { return CallSiteTenantMod::modViaRef(p); }
+hash<auto> sub module_background() { return CallSiteTenantMod::modBackground(); }
+hash<auto> sub via_ref(Program p) { code r = p.getCallReference(\\\"CallSiteProbe::report\\\"); return r(); }
 code sub own_closure() { return hash<auto> sub (object o) { return o.report(); }; }
 \";
 
 sub check(string name, int expected, hash<auto> h, int host) {
     printf(\"%s %s\\n\", name, (h.call_site == expected && h.current == host)
         ? \"ok\" : sprintf(\"FAIL: expected %d, current %d: %y\", expected, host, h));
+}
+
+#! as check(), for a builtin function, which runs in the Program of the code that calls it
+sub check_site(string name, int expected, hash<auto> h) {
+    printf(\"%s %s\\n\", name, h.call_site == expected ? \"ok\" : sprintf(\"FAIL: expected %d: %y\", expected, h));
 }
 
 Program tenant(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
@@ -94,9 +117,20 @@ check(\"tenant-closure\", tenant_id, c(probe), host);
 check(\"module-function\", module_id, tenant.callFunction(\"via_module\", probe), host);
 c = tenant.callFunction(\"module_closure\");
 check(\"module-closure\", module_id, c(probe), host);
+# a call reference that the code gets from another Program's object is not that Program's code
+Program trusted(PO_MODERN);
+trusted.parse(\"%requires callsiteprobe\\n\", \"trusted\");
+check_site(\"module-via-ref\", -1, tenant.callFunction(\"module_via_ref\", trusted));
+check_site(\"tenant-via-ref\", -1, tenant.callFunction(\"via_ref\", trusted));
+# a builtin that a background expression calls is the code of the Program that the expression runs in
+check_site(\"module-background\", module_id, tenant.callFunction(\"module_background\"));
+Queue q();
+background q.push(CallSiteProbe::report());
+check_site(\"host-background\", host, q.get());
 ";
 
-        const Expected = "distinct ok\nhost ok\ntenant-closure ok\nmodule-function ok\nmodule-closure ok\n";
+        const Expected = "distinct ok\nhost ok\ntenant-closure ok\nmodule-function ok\nmodule-closure ok\n"
+            + "module-via-ref ok\ntenant-via-ref ok\nmodule-background ok\nhost-background ok\n";
     }
 
     private {
@@ -159,9 +193,11 @@ check(\"module-closure\", module_id, c(probe), host);
                 + quote(main), \status);
             assertEq(0, status, compile_out);
             assertTrue(is_file(exe), "executable compiled: " + compile_out);
-            string out = run(env(src_dir) + quote(exe), \status);
-            assertEq(0, status, out);
-            assertEq(Expected, out, "the AOT executable " + level);
+            # the warnings of the module loader on stderr are not output of the executable
+            hash<ModeRunResult> r = ExecModeHarness::run_command(env(src_dir) + quote(exe));
+            assertEq(0, r.rc, r.out);
+            assertEq("", r.stderr, "the AOT executable " + level + ": stderr");
+            assertEq(Expected, r.stdout, "the AOT executable " + level);
         }
     }
 

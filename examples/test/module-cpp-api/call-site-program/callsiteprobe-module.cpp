@@ -313,6 +313,8 @@ void callsiteprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     QC_CTORPROBE = new QoreClass("CtorProbe", "CallSiteProbe::CtorProbe");
     QC_CTORPROBE->addConstructor(nullptr, ctorprobe_constructor);
     QC_CTORPROBE->addMethod(nullptr, "seen", ctorprobe_seen, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    // a static method of a class of the module's namespace, which a call reference can name
+    QC_CTORPROBE->addStaticMethod(nullptr, "sreport", s_report, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
     ProbeNs.addSystemClass(QC_CTORPROBE);
 }
 
