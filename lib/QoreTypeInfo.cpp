@@ -5863,6 +5863,29 @@ static bool qore_union_member_keeps_scalar(const QoreTypeInfo* vt, qore_type_t t
     return false;
 }
 
+//! returns true if \a spec is the plain type of a base type other than a container or NOTHING, or a class: the value
+//! types of a union member that keep a value of their base type, or an object of the class or of a subclass, as it is
+//! (qore#7782); \a t is set to the base type
+static bool qore_union_member_plain_spec_type(const QoreTypeSpec& spec, qore_type_t& t) {
+    q_typespec_t ts = spec.getTypeSpec();
+    if (ts != QTS_TYPE && ts != QTS_CLASS) {
+        return false;
+    }
+    t = spec.getType();
+    return t >= 0 && t < 64 && t != NT_NOTHING && t != NT_LIST && t != NT_HASH;
+}
+
+//! returns true if the value type \a spec of a union member keeps the value \a n, of the base type \a vt, which is not
+//! a list or a hash, as it is: a plain type of its base type, or a class of which it is an object (qore#7782)
+static bool qore_union_member_spec_keeps_plain_value(const QoreTypeSpec& spec, const QoreValue& n, qore_type_t vt) {
+    qore_type_t t;
+    if (!qore_union_member_plain_spec_type(spec, t) || t != vt) {
+        return false;
+    }
+    return spec.getTypeSpec() == QTS_TYPE
+        || (vt == NT_OBJECT && n.get<const QoreObject>()->validInstanceOf(*spec.getClass()));
+}
+
 void QoreUnionTypeInfo::initExactMembers(const type_vec_t& value_types) {
     for (const QoreTypeInfo* vt : value_types) {
         if (!hasType(vt) || vt == autoTypeInfo || vt == autoNoNarrowTypeInfo || vt == anyTypeInfo) {
@@ -5877,6 +5900,23 @@ void QoreUnionTypeInfo::initExactMembers(const type_vec_t& value_types) {
             continue;
         }
         if (vt->return_vec.size() != 1) {
+            // a member with several value types (an or-nothing type such as *object, code, data) keeps a value of
+            // each of its plain base types and classes as it is (qore#7782); its containers are not looked at here
+            bool added = false;
+            for (const auto& r : vt->return_vec) {
+                qore_type_t t;
+                if (!qore_union_member_plain_spec_type(r.spec, t)) {
+                    continue;
+                }
+                if (!added) {
+                    exact_members.push_back(vt);
+                    added = true;
+                }
+                union_exact_mask |= (1ull << t);
+                if (qore_union_member_keeps_scalar(vt, t)) {
+                    union_scalar_mask |= (1ull << t);
+                }
+            }
             continue;
         }
         // an enum value is kept by an enum type with qore_type_info_has_enum_spec_for() (qore#6277)
@@ -5906,6 +5946,16 @@ bool QoreUnionTypeInfo::hasExactMember(const QoreValue& n) const {
         if (m == vt || ((m == autoHashTypeInfo || m == hashTypeInfo) && n.getType() == NT_HASH)
                 || ((m == autoListTypeInfo || m == listTypeInfo) && n.getType() == NT_LIST)) {
             return true;
+        }
+        // an object for a plain object member or for a class member of its class or of a parent class, and a value of
+        // a member with several value types (such as a closure or a call reference for code; qore#7782)
+        qore_type_t t = n.getType();
+        if (t != NT_LIST && t != NT_HASH) {
+            for (const auto& r : m->return_vec) {
+                if (qore_union_member_spec_keeps_plain_value(r.spec, n, t)) {
+                    return true;
+                }
+            }
         }
     }
     return false;
