@@ -3104,6 +3104,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the \c "pop3" data provider of a @ref GoogleRestClient::GmailRestConnection "GmailRestConnection", which
+      previously could not be created, can be created and its target is fixed to Gmail's POP3 server with the
+      connection's credentials: a \c url, \c token, \c password or \c username option that would replace them
+      raises \c DATA-PROVIDER-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/7886">issue 7886</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
