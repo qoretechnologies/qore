@@ -224,7 +224,7 @@ ALLOWED = {
 
 #: the number of entries of each list, which only shrinks: when a test is converted, remove its entry and lower the
 #: number
-SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 14}
+SIZES = {"ALLOWED": 41, "PENDING_AOT3": 14, "PENDING": 0}
 
 #: the tests that still run qcc executables with 2>&1, which are to be converted: test -> the number of its flagged
 #: calls; the lists only shrink (test_pending_counts fails when the number of a test's calls changes: when one is
@@ -249,21 +249,8 @@ PENDING_AOT3 = {
 }
 PENDING = {
     # the runs of qcc executables with 2>&1 whose commands are built by concatenation or in a variable, which the check
-    # sees since qore#7818: to be converted like those of #7805 (a test cannot be added here: the lists only shrink)
-    "examples/test/ir/AOTTopLevelSourceLocations.qtest": 1,
-    "examples/test/ir/AOTTryLocalReload.qtest": 1,
-    "examples/test/ir/GenericSpecializationPrograms.qc": 1,
-    "examples/test/ir/IRForeachHeldSource.qtest": 1,
-    "examples/test/ir/IRHandlerReplacedValues.qtest": 1,
-    "examples/test/ir/IRInPlaceListPushTypeError.qtest": 1,
-    "examples/test/ir/IRLocalUnwindOrder.qtest": 1,
-    "examples/test/ir/IRScalarSnapshot.qtest": 1,
-    "examples/test/ir/IRThreadExitUnwind.qtest": 1,
-    "examples/test/ir/JITStaticMethodDirectCalls.qtest": 1,
-    "examples/test/ir/PlainFunctionCallerContexts.qtest": 1,
-    "examples/test/ir/SwitchStringEncoding.qtest": 1,
-    "examples/test/ir/ThrowingTempCleanup.qtest": 1,
-    "examples/test/ir/qcc-test-libqore.qtest": 1,
+    # sees since qore#7818: all of them are converted like those of #7805 (a test cannot be added here: the lists only
+    # shrink)
 }
 
 
