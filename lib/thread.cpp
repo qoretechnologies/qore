@@ -952,6 +952,9 @@ public:
         (qore_check_background_direct_entry(), qore#7087)
     */
     const QoreStackLocation* bg_expr_frame = nullptr;
+    //! the innermost call of a call reference that runs in this thread, recorded while a call reference with sandbox
+    //! provenance can exist (see QoreCallReferenceCallHelper; qore#7028), or nullptr
+    const QoreCallReferenceCallHelper* call_ref_calls = nullptr;
 
     // issue #4285: sandbox policy barrier depth; when non-zero, POLICY resolution
     // (filesystem/network) does not walk out to enclosing caller Programs, so trusted
@@ -8343,6 +8346,107 @@ QoreProgram* qore_builtin_caller_program() {
     return own ? own->getProgram() : nullptr;
 }
 
+//! Collects the managers that \a sm is made of: its members if it is a composition, otherwise itself
+/** @throw std::bad_alloc
+*/
+static void qore_collect_sandbox_leaves(const QoreSandboxManager* sm, std::vector<const QoreSandboxManager*>& leaves) {
+    if (!sm) {
+        return;
+    }
+    if (const auto* members = QoreSandboxComposition::members(sm)) {
+        for (const QoreSandboxManager* member : *members) {
+            leaves.push_back(member);
+        }
+        return;
+    }
+    leaves.push_back(sm);
+}
+
+//! Returns true if the sandbox provenance \a ctx records a sandbox or restrictions that do not govern \a pgm
+/** A manager that \a ctx records must be one that governs \a pgm (its own manager or the sandbox of the code that
+    created it, or one of their members), restrictions require a restricted Program, and the record of sandboxed code
+    without a manager a sandboxed Program; fails closed (true) if the managers cannot be compared for lack of memory
+*/
+static bool qore_provenance_exceeds_program(const QoreSandboxContext& ctx, QoreProgram* pgm) {
+    const QoreSandboxManager* recorded[] = {ctx.manager, ctx.policy_manager, ctx.provenance_manager,
+        ctx.provenance_policy_manager};
+    bool any_manager = false;
+    for (const QoreSandboxManager* sm : recorded) {
+        if (sm) {
+            any_manager = true;
+            break;
+        }
+    }
+    bool restricted = ctx.restricted || static_cast<bool>(ctx.origin_restrictions);
+    if (!any_manager && !restricted && !ctx.origin_sandboxed && !ctx.capturer_sandboxed) {
+        return false;
+    }
+    if (!pgm || !qore_program_private::isSandboxed(pgm)) {
+        return true;
+    }
+    if (restricted && !qore_program_is_restricted(pgm)) {
+        return true;
+    }
+    if (!any_manager) {
+        return false;
+    }
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    QoreSandboxManager* held[4] = {};
+    pp->getSandboxManagerRefs(held[0], held[1]);
+    pp->getSandboxManagerRefs(held[2], held[3], true);
+    bool rv = true;
+    try {
+        std::vector<const QoreSandboxManager*> governing;
+        for (const QoreSandboxManager* sm : held) {
+            qore_collect_sandbox_leaves(sm, governing);
+        }
+        std::vector<const QoreSandboxManager*> leaves;
+        for (const QoreSandboxManager* sm : recorded) {
+            qore_collect_sandbox_leaves(sm, leaves);
+        }
+        rv = false;
+        for (const QoreSandboxManager* sm : leaves) {
+            if (std::find(governing.begin(), governing.end(), sm) == governing.end()) {
+                rv = true;
+                break;
+            }
+        }
+    } catch (std::bad_alloc&) {
+        rv = true;
+    }
+    for (QoreSandboxManager* sm : held) {
+        if (sm) {
+            sm->deref(nullptr);
+        }
+    }
+    return rv;
+}
+
+//! Returns true if a builtin frame whose frame below is \a caller_frame was called through a call reference whose
+//! sandbox provenance does not govern \a pgm, the Program that the frame records (qore#7028)
+/** A call reference records the Program that its call enters, which is not always the Program of the code that made
+    it (Program::getCallReference() records the Program that it is called on): the reference also records the sandbox
+    of the code that made it, and a Program that that sandbox does not govern is not the code that made the call
+*/
+static bool qore_reference_call_exceeds_program(const ThreadData* td, const QoreStackLocation* caller_frame,
+        QoreProgram* pgm) {
+    for (const QoreCallReferenceCallHelper* c = td->call_ref_calls; c; c = c->getPrevious()) {
+        if (c->getCallerFrame() != caller_frame) {
+            continue;
+        }
+        QoreSandboxContext* ctx = qore_get_call_reference_provenance(c->getReference());
+        if (!ctx) {
+            continue;
+        }
+        bool exceeds = qore_provenance_exceeds_program(*ctx, pgm);
+        ctx->deref();
+        if (exceeds) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QoreProgram* qore_get_builtin_call_site_program() {
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -8366,10 +8470,23 @@ QoreProgram* qore_get_builtin_call_site_program() {
     // closed (qore#7028)
     QoreProgram* pgm = own->getProgram();
     const QoreStackLocation* caller = own->getNext();
+    // a builtin frame entered through a call reference whose sandbox provenance does not govern the Program that the
+    // frame records fails closed as well: the reference's Program is not the code that made it (qore#7028)
+    if (td->call_ref_calls && qore_reference_call_exceeds_program(td, caller, pgm)) {
+        return nullptr;
+    }
     for (; caller && caller->getCallType() == CT_BUILTIN; caller = caller->getNext()) {
         if (caller->getProgram() != pgm) {
             return nullptr;
         }
+        if (td->call_ref_calls && qore_reference_call_exceeds_program(td, caller->getNext(), pgm)) {
+            return nullptr;
+        }
+    }
+    // the frame of the expression of a background operator is the first frame of its thread: a builtin that the
+    // expression calls has no caller frame of Qore code, and is the code of the Program that the expression runs in
+    if (caller && caller == td->bg_expr_frame) {
+        return caller->getProgram() == pgm ? pgm : nullptr;
     }
     return qore_frame_called_by_code(caller) ? pgm : nullptr;
 }
@@ -11592,7 +11709,19 @@ QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, c
 }
 
 QoreCallReferenceCallHelper::QoreCallReferenceCallHelper(RuntimeConfig& n_rc, const QoreListNode* args,
-        const QoreParseOptions* creator_po) {
+        const QoreParseOptions* creator_po, const ResolvedCallReferenceNode* n_ref) {
+    // the call of a reference that can have sandbox provenance is recorded with the frame of the code that calls it,
+    // for qore_get_builtin_call_site_program() (qore#7028); while no such reference exists, this one has none
+    if (n_ref && qore_call_reference_provenance_in_use()) {
+        ThreadData* t = thread_data.get();
+        if (t) {
+            td = t;
+            ref = n_ref;
+            caller_frame = t->current_stack_location.load(std::memory_order_relaxed);
+            previous = t->call_ref_calls;
+            t->call_ref_calls = this;
+        }
+    }
     if (!creator_po) {
         return;
     }
@@ -11609,6 +11738,10 @@ QoreCallReferenceCallHelper::~QoreCallReferenceCallHelper() {
         RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(*rc);
         i.call_ref_po = old_po;
         i.call_ref_args = old_args;
+    }
+    if (td) {
+        assert(td->call_ref_calls == this);
+        td->call_ref_calls = previous;
     }
 }
 

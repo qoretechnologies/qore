@@ -1941,18 +1941,40 @@ private:
     such as one in an argument expression, does not.  A path that passes other arguments to the reference's call
     leaves the marker, and the call is then checked against its caller, the stricter check.  The helper restores the
     previous state when the reference's call returns.
+
+    While a call reference with sandbox provenance can exist, the helper also records the call on the thread, with the
+    frame of the code that calls the reference: the frame of a builtin that the reference calls has that frame below
+    it, and qore_get_builtin_call_site_program() does not report a Program that the reference's provenance does not
+    govern (qore#7028)
 */
 class RuntimeConfig;
+class ThreadData;
 
 class QoreCallReferenceCallHelper {
 public:
-    //! marks the next call on the thread of \a rc with the given arguments as the call of a call reference created
-    //! with \a creator_po
-    /** if \a creator_po is nullptr (a reference that its own code calls in place), nothing is marked
+    //! marks the next call on the thread of \a rc with the given arguments as the call of the call reference \a ref
+    //! created with \a creator_po
+    /** if \a creator_po is nullptr (a reference that its own code calls in place), nothing is marked; the call of
+        \a ref is recorded on the thread in either case (see getReference())
     */
     DLLLOCAL QoreCallReferenceCallHelper(RuntimeConfig& rc, const QoreListNode* args,
-            const QoreParseOptions* creator_po);
+            const QoreParseOptions* creator_po, const ResolvedCallReferenceNode* ref);
     DLLLOCAL ~QoreCallReferenceCallHelper();
+
+    //! Returns the call reference that is called, which is valid while the helper exists
+    DLLLOCAL const ResolvedCallReferenceNode* getReference() const {
+        return ref;
+    }
+
+    //! Returns the frame of the code that calls the reference: the frame current when the call was made, or nullptr
+    DLLLOCAL const QoreStackLocation* getCallerFrame() const {
+        return caller_frame;
+    }
+
+    //! Returns the call recorded on the thread before this one, or nullptr
+    DLLLOCAL const QoreCallReferenceCallHelper* getPrevious() const {
+        return previous;
+    }
 
     QoreCallReferenceCallHelper(const QoreCallReferenceCallHelper&) = delete;
     QoreCallReferenceCallHelper& operator=(const QoreCallReferenceCallHelper&) = delete;
@@ -1961,6 +1983,11 @@ private:
     RuntimeConfig* rc = nullptr;
     const QoreParseOptions* old_po = nullptr;
     const QoreListNode* old_args = nullptr;
+    //! the thread that the call is recorded on, or nullptr if it is not recorded
+    ThreadData* td = nullptr;
+    const ResolvedCallReferenceNode* ref = nullptr;
+    const QoreStackLocation* caller_frame = nullptr;
+    const QoreCallReferenceCallHelper* previous = nullptr;
 };
 
 //! Hides the pending call of a call reference while the arguments of that call are evaluated
