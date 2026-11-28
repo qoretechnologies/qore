@@ -133,7 +133,8 @@ protected:
     */
     QoreSandboxContext* detach_ctx = nullptr;
     //! true if code that a sandbox governs created a process-shared value: the value is checked in depth when it is
-    //! published (members, captured values, builtin private data), also when the build is not detached (qore#7745)
+    //! published (members, captured values, builtin private data), also when the build is not detached (qore#7745);
+    //! also for a builder whose provenance records a sandbox or whose code is of a sandboxed Program (qore#7838)
     bool deep_publish = false;
     //! the lock of the build state
     mutable QoreThreadLock l;
