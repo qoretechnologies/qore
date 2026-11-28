@@ -658,17 +658,41 @@ DLLLOCAL bool qore_sandbox_context_is_restricted(const QoreSandboxContext* ctx);
 */
 DLLLOCAL const char* thread_capability_call_refusal(const char* call_name);
 
-//! Returns true if the code that calls this builtin is sandboxed: the Program that its frame records, or the Program
-//! running on the thread; fails closed: true if the builtin's frame is not the innermost one
+//! Returns true if the code that calls this builtin is sandboxed: a Program that takes part in the call, or the
+//! Program running on the thread; fails closed: true if the code that made the call is not known (qore#7907)
+/** The Programs that take part in the call: the Program that the builtin's frame records, and those of the builtins
+    that called it (a builtin that another builtin called in another Program, through Program::callFunction() or
+    call_function() through it, records that Program in its frame, which is not the code that made the call; the
+    outermost builtin frame records the Program of the code that called it), the Program of the expression of a
+    background operator that called them, and the Program that compiled foreign calling code (qore#7202); code further
+    up the stack does not count (qore#6737).  The code that made the call is not known without the builtin's own frame
+    as the innermost one, when the call site is lost, when the sandbox provenance of a call reference or closure that
+    the call entered does not govern a Program of the call, when the thread of a background expression inherited a
+    sandbox that does not govern one, and when the builtin frames were called by a frame of another type (qore#7028)
+*/
 DLLLOCAL bool qore_builtin_caller_is_sandboxed();
 
-//! Returns true if the code that calls this builtin is restricted (qore_program_is_restricted()): the Program that
-//! its frame records, or the Program running on the thread; fails closed: true if the builtin's frame is not the
-//! innermost one (qore#7737)
+//! Returns true if the code that calls this builtin is restricted (qore_program_is_restricted()): a Program that
+//! takes part in the call, as for qore_builtin_caller_is_sandboxed(), or the Program running on the thread, or the
+//! class of the calling code (qore#7737); fails closed: true if the code that made the call is not known (qore#7907)
 DLLLOCAL bool qore_builtin_caller_is_restricted();
 
-//! Returns the Program of the code that calls this builtin, which its frame records, or nullptr if the builtin's frame
-//! is not the innermost one
+//! Returns true if a Program that takes part in the call of this builtin is restricted (qore_program_is_restricted()),
+//! as for qore_builtin_caller_is_sandboxed(), without the Program running on the thread and the class of the calling
+//! code; fails closed: true if the code that made the call is not known (qore#7907); false without thread data (a
+//! call that no Qore thread makes), as qore_builtin_caller_is_restricted()
+DLLLOCAL bool qore_builtin_call_has_restricted_program();
+
+//! Returns the Program of the code that calls this builtin by the rule of the call-site API, or nullptr if it is not
+//! established (qore#7907)
+/** As qore_get_builtin_call_site_program() (qore#7028): the Program that compiled foreign calling code (qore#7202);
+    otherwise the Program that the builtin's frame records if Qore code called the builtin directly, or through
+    builtins that record the same Program, or if the expression of a background operator called it whose thread did
+    not inherit a sandbox that does not govern that Program.  nullptr for a builtin that another builtin called in
+    another Program (Program::callFunction(), or call_function() through it), whose frame records that Program; if
+    the builtin's frame is not the innermost one; if the call site is lost; and if the sandbox provenance of a call
+    reference or closure that the call entered does not govern the Program
+*/
 DLLLOCAL QoreProgram* qore_builtin_caller_program();
 
 //! Returns true if the code that called the method that is calling this builtin is the code of a library module

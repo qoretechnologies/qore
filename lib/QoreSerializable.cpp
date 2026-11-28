@@ -240,11 +240,13 @@ const qore_class_private* qore_serialization_caller_class() {
 bool qore_serialization_calling_code_trusted() {
     // the code that invokes the builtin, also through a call reference or a closure that other code created: not the
     // code of a restricted Program (the code of a trusted, governed, sandbox is trusted; qore#7737)
-    {
-        QoreProgram* invoking_pgm = qore_builtin_caller_program();
-        if (invoking_pgm && qore_program_is_restricted(invoking_pgm)) {
-            return false;
-        }
+    // (each Program that takes part in the builtin call: a builtin that another builtin called in another Program,
+    // through Program::callFunction() or call_function() through it, records that Program, which is not the code that
+    // made the call, so the Programs of the builtins that called it and of the code that called them count as well;
+    // a builtin call whose calling code is not known is not trusted, qore#7907; code that is not a builtin's caller is
+    // judged below)
+    if (qore_innermost_frame_is_builtin() && qore_builtin_call_has_restricted_program()) {
+        return false;
     }
     const qore_class_private* class_ctx = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
         : runtime_get_class();
