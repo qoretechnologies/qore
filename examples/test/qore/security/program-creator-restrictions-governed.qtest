@@ -9,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/program-creator-restrictions"
 %requires QUnit
 %requires FsUtil
+%requires ../../TestInterpreter.qm
 # loaded here first, so that its Program has the options of this unrestricted Program
 %requires PcrCompiler
 
@@ -52,7 +53,29 @@ string sub load_through_module(code load, string path) {
         addTestCase("a trusted (governed) loader loads a module as library code", \governedTest());
         addTestCase("a trusted (governed) loader with restricted code below it loads a restricted module",
             \restrictedBelowTest());
+        addTestCase("a module that the initialization of library code that such a loader loads loads is restricted",
+            \nestedInitTest());
         set_return_value(main());
+    }
+
+    #! code restricted from external processes calls, through module code, a trusted (governed) loader that loads a
+    #! library module, whose initialization loads a module by its path: the nested module is not library code and has
+    #! the restriction, as for the direct case (a child process, which has the fixture directory in its module path,
+    #! so that the modules there are library code)
+    nestedInitTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = get_script_dir() + "program-creator-restrictions";
+        string mod_path = (dir, get_script_dir() + "../../../../qlib", ENV.QORE_MODULE_DIR ?? "").join(PathSep);
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
+            "%s -b %s 2>&1", quote(libdir), quote(libdir), quote(libdir), quote(mod_path), quote(qore_bin),
+            quote(dir + "/PcrNestedInitChild.q")));
+        assertEq("load: loaded\nnested: PARSE-EXCEPTION\n", out);
+    }
+
+    #! quotes a value for the shell
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
     }
 
     #! writes a module that runs an external process; returns its path
