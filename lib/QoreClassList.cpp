@@ -40,14 +40,18 @@
 namespace {
 //! Holds a copy of a class (QoreClass::copy()) until a class list takes it over, and releases it as a class list
 //! releases a class if it is not taken over (the entry cannot be inserted: std::bad_alloc) (qore#7841)
+/** The release runs while the exception unwinds: it allocates nothing, as its sink, made before the copies, is given
+    (the release of the last references to the constants or the values of the class, if another Program released
+    its own meanwhile, uses it)
+*/
 class ClassCopyHolder {
 public:
-    explicit ClassCopyHolder(QoreClass* qc) : qc(qc) {
+    ClassCopyHolder(QoreClass* qc, ExceptionSink& xsink) : qc(qc), xsink(xsink) {
     }
 
     ~ClassCopyHolder() {
         if (qc) {
-            qore_class_private::derefClass(*qc, true, false, true);
+            qore_class_private::derefClass(*qc, true, false, true, &xsink);
         }
     }
 
@@ -65,21 +69,26 @@ public:
 
 private:
     QoreClass* qc;
+    ExceptionSink& xsink;
 };
 }
 
 QoreClassList::QoreClassList(const QoreClassList& old, const QoreParseOptions& po, qore_ns_private* ns)
         : ns_const(false), ns_vars(false) {
-    // the destructor does not run if the constructor throws: the classes copied are released here (qore#7841)
+    // the sink of the release of the copies if the copy fails, made before any copy, so that the release allocates
+    // nothing while the exception unwinds (qore#7841)
+    QORE_CLASS_COPY_FAULT_POINT();
+    ExceptionSink xsink;
+    // the destructor does not run if the constructor throws: the classes copied are released here
     try {
-        copyFrom(old, po);
+        copyFrom(old, po, xsink);
     } catch (...) {
-        deleteAll();
+        deleteAll(&xsink);
         throw;
     }
 }
 
-void QoreClassList::copyFrom(const QoreClassList& old, const QoreParseOptions& po) {
+void QoreClassList::copyFrom(const QoreClassList& old, const QoreParseOptions& po, ExceptionSink& xsink) {
     for (hm_qc_t::const_iterator i = old.hm.begin(), e = old.hm.end(); i != e; ++i) {
         if (!i->second.cls->isSystem()) {
             //printd(5, "QoreClassList::QoreClassList() this: %p c: %p '%s' po & PO_NO_INHERIT_USER_CLASSES: %s
@@ -94,7 +103,7 @@ void QoreClassList::copyFrom(const QoreClassList& old, const QoreParseOptions& p
                 continue;
             }
         }
-        ClassCopyHolder qc(i->second.cls->copy());
+        ClassCopyHolder qc(i->second.cls->copy(), xsink);
         // we cannot update the namespace in the class because classes are immutable; the class always points to the
         // original namespace
         // the list holds the copy once its entry is inserted, also if the rest of the addition fails
@@ -114,11 +123,11 @@ QoreClassList::~QoreClassList() {
     deleteAll();
 }
 
-void QoreClassList::deleteAll() {
+void QoreClassList::deleteAll(ExceptionSink* xsink) {
     for (auto& i : hm) {
         //printd(5, "QoreClassList::deleteAll() this: %p cls: '%s' %p priv: %p ns_const: %d ns_vars: %d\n", this,
         //  i.second.cls->getName(), i.second.cls, qore_class_private::get(*i.second.cls), ns_const, ns_vars);
-        qore_class_private::derefClass(*i.second.cls, i.second.consts, i.second.vars, i.second.data);
+        qore_class_private::derefClass(*i.second.cls, i.second.consts, i.second.vars, i.second.data, xsink);
     }
     hm.clear();
     ns_const = false;
@@ -229,6 +238,9 @@ const QoreClass* QoreClassList::find(const char* name) const {
 }
 
 void QoreClassList::mergeUserPublic(const QoreClassList& old, qore_ns_private* ns) {
+    // the sink of the release of a copy whose entry cannot be inserted, made before any copy (qore#7841)
+    QORE_CLASS_COPY_FAULT_POINT();
+    ExceptionSink xsink;
     for (hm_qc_t::const_iterator i = old.hm.begin(), e = old.hm.end(); i != e; ++i) {
         if (i->second.priv || !qore_class_private::isUserPublic(*i->second.cls)) {
             continue;
@@ -244,7 +256,7 @@ void QoreClassList::mergeUserPublic(const QoreClassList& old, qore_ns_private* n
             continue;
         }
 
-        ClassCopyHolder nc(i->second.cls->copy());
+        ClassCopyHolder nc(i->second.cls->copy(), xsink);
         // we cannot update the namespace in the class because classes are immutable; the class always points to the
         // original namespace; a class added to a list whose values have been released does not share them
         cl_rec_t& rec = insertInternal(*nc, true);
@@ -269,7 +281,7 @@ int QoreClassList::importSystemClasses(const QoreClassList& source, qore_ns_priv
             }
             //printd(5, "QoreClassList::importSystemClasses() this: %p importing %p %s::'%s'\n", this, i->second,
             //  ns->name.c_str(), i->second->getName());
-            ClassCopyHolder qc(i->second.cls->copy());
+            ClassCopyHolder qc(i->second.cls->copy(), *xsink);
             // we cannot update the namespace in the class because classes are immutable; the class always points to the
             // original namespace
             cl_rec_t& rec = insertInternal(*qc, true);

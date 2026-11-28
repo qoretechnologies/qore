@@ -4391,23 +4391,34 @@ public:
 
         @return true if the class was deleted
     */
-    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false) {
+    /** @param xsink if not nullptr, the sink for the exceptions of the release of the last references, which then
+        allocates no sink: a caller that releases a class while an exception unwinds (qore#7841) makes it before
+    */
+    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false, ExceptionSink* xsink = nullptr) {
         if (ns_const && const_refs.ROdereference()) {
             // constants may not be empty when deleting an uninitialized user class
             if (!constlist.empty()) {
-                constlist.deleteAll(nullptr);
+                constlist.deleteAll(xsink);
             }
         }
         // the values are released before the variables, as for deleteClassData(); exceptions raised by the
-        // destructors are reported when each sink goes out of scope, as no caller has a sink here
+        // destructors are reported when each sink goes out of scope, unless the caller gives one
         if (ns_vars && var_refs.ROdereference()) {
             // the key-value data is released with the values, also for a class without static variables
-            ExceptionSink xsink;
-            releaseVarValues(&xsink);
+            if (xsink) {
+                releaseVarValues(xsink);
+            } else {
+                ExceptionSink xsink;
+                releaseVarValues(&xsink);
+            }
         }
         if (ns_data && data_refs.ROdereference() && !vars.empty()) {
-            ExceptionSink xsink;
-            vars.del(&xsink);
+            if (xsink) {
+                vars.del(xsink);
+            } else {
+                ExceptionSink xsink;
+                vars.del(&xsink);
+            }
         }
 
         if (refs.ROdereference()) {
@@ -4453,7 +4464,9 @@ public:
         (\a ns_data) also releases the reference to the values that the wrapper itself still holds, if any (see
         takeWrapperVarRef()); \a ns_vars is a reference that the caller (a class list entry) took over.
     */
-    DLLLOCAL static void derefClass(QoreClass& qc, bool ns_const, bool ns_vars, bool ns_data) {
+    //! Releases a reference to a class wrapper (see refClass()); \a xsink as for deref()
+    DLLLOCAL static void derefClass(QoreClass& qc, bool ns_const, bool ns_vars, bool ns_data,
+            ExceptionSink* xsink = nullptr) {
         qore_class_private* priv = qc.priv;
         if (ns_data && priv->takeWrapperVarRef(qc)) {
             assert(!ns_vars);
@@ -4482,7 +4495,7 @@ public:
             }
         }
 
-        priv->deref(ns_const, ns_vars, ns_data);
+        priv->deref(ns_const, ns_vars, ns_data, false, xsink);
         if (del) {
             delete &qc;
         }

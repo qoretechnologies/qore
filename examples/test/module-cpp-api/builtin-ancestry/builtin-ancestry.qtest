@@ -536,33 +536,56 @@ object sub make_concrete() { return new CopyConcrete(); }", "copy-abstract-targe
     }
 
     #! the copy of the classes of a namespace (the copy of a Program's namespaces) that fails at each of its fault
-    #! points releases the copies made (qore#7841)
+    #! points releases the copies made (qore#7841): the copy of a list, the merge of the public user classes and the
+    #! import of the system classes into a list whose constants and static variable values were released, and the
+    #! copy of a list whose values were released
     copyListFaultTest() {
         Program src(PO_NEW_STYLE);
-        src.parse("public class ListBase { public { int x = 1; static int s = 1; } }
-public class ListImpl inherits ListBase { public { static string t = \"t\"; } }
+        src.parse("public class ListBase { public { int x = 1; static int s = 1; } const C = 1; }
+public class ListImpl inherits ListBase { public { static string t = \"t\"; } const D = 2; }
 public class ListPlain { int m() { return 1; } }", "list-copy-source");
-        *hash<auto> pre = AncestryProbe::copyListFault(src, 0);
+        *hash<auto> pre = AncestryProbe::copyListFault(src, NOTHING, 0, 0);
         if (!pre) {
             testSkip("the libqore fault injection is only available in debug builds");
         }
-        assertFalse(pre.fault);
-        assertEq(3, pre.classes);
-        assertEq(pre.state_before, pre.state_after);
-        int step;
-        for (step = 1; step < MaxCopySteps; ++step) {
-            hash<auto> h = AncestryProbe::copyListFault(src, step);
-            assertEq(h.state_before, h.state_after, sprintf("step %d", step));
-            if (!h.fault) {
-                assertEq(step - 1, h.points);
-                assertEq(3, h.classes);
-                break;
+        # mode: [namespace, the number of classes copied, the minimum number of fault points]
+        hash<string, list<auto>> modes = {
+            # the sink, and for each class: the two entries of the copy of the wrapper and the entry in the list
+            "0": (NOTHING, 3, 1 + 3 * 3),
+            # and the release of the values of the copy (which the list does not share) and of its constants
+            "1": (NOTHING, 3, 1 + 3 * 5),
+            # the system classes of a namespace, with the same points
+            "2": ("Qore::Thread", NOTHING, 1 + 5 * 5),
+            # and the release of the values of a copy of a list whose values were released
+            "3": (NOTHING, 3, 1 + 3 * 4),
+        };
+        foreach string m in (keys modes) {
+            int mode = m.toInt();
+            *string ns = modes{m}[0];
+            *hash<auto> h0 = AncestryProbe::copyListFault(src, ns, mode, 0);
+            string label = sprintf("mode %d", mode);
+            assertFalse(h0.fault, label);
+            assertEq(h0.state_before, h0.state_after, label);
+            if (exists modes{m}[1]) {
+                assertEq(modes{m}[1], h0.classes, label);
+            } else {
+                assertGt(4, h0.classes, label);
             }
-            assertEq(step, h.points);
+            int step;
+            for (step = 1; step < MaxCopySteps; ++step) {
+                hash<auto> h = AncestryProbe::copyListFault(src, ns, mode, step);
+                string sl = sprintf("%s step %d", label, step);
+                assertEq(h.state_before, h.state_after, sl);
+                if (!h.fault) {
+                    assertEq(step - 1, h.points, sl);
+                    assertEq(h0.classes, h.classes, sl);
+                    break;
+                }
+                assertEq(step, h.points, sl);
+            }
+            assertLt(MaxCopySteps, step, label);
+            assertGt(modes{m}[2], step, label);
         }
-        assertLt(MaxCopySteps, step);
-        # each copy has fault points in the copy of the class and when it is added to the list
-        assertGt(6, step);
     }
 
     copyResolveTest() {

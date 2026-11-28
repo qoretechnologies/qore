@@ -45,10 +45,11 @@
     - <tt>AncestryProbe::importReleasedFault(Program target, Program source, string path, int step)</tt>: imports a
       class into a Program whose constants and static variable values are released, with a fault at the numbered
       point \a step, with the libqore debug function \c qore_dbg_class_import_released_fault() (qore#7840)
-    - <tt>AncestryProbe::copyListFault(Program source, int step)</tt>: copies the user classes of the root namespace
-      of \a source as the copy of a namespace does, with a fault (std::bad_alloc) at the numbered point \a step of the
-      copy, with the libqore debug function \c qore_dbg_class_list_copy_fault(), which returns the state of the
-      classes before and after the copy (qore#7841)
+    - <tt>AncestryProbe::copyListFault(Program source, *string ns_path, int mode, int step)</tt>: copies the
+      classes of a namespace of \a source as the copy of a namespace does (in the way that \a mode gives), with a fault
+      (std::bad_alloc) at the numbered point \a step of the copy, with the libqore debug function
+      \c qore_dbg_class_list_copy_fault(), which returns the state of the classes before and after the copy
+      (qore#7841)
     - <tt>AncestryProbe::copyResolve()</tt>: the classes of a scenario are copied and the copies are resolved as the
       copy of a whole namespace does, with the libqore debug function \c qore_dbg_copy_and_resolve_classes(), while
       the parent class of a class is still getting base classes and once it is complete (qore#7704)
@@ -1114,11 +1115,11 @@ QoreValue f_import_released_fault(const QoreListNode* args, RuntimeConfig&, Exce
     return import_released_fault(*target, *source, path->c_str(), step, xsink);
 }
 
-typedef QoreHashNode* (*copy_list_fault_t)(QoreProgram*, int, ExceptionSink*);
+typedef QoreHashNode* (*copy_list_fault_t)(QoreProgram*, const char*, int, int, ExceptionSink*);
 
-//! AncestryProbe::copyListFault(Program source, int step): copies the user classes of the root namespace of \a source
-//! as the copy of a namespace does, with the fault point \a step of the copy armed (qore#7841); returns the hash of
-//! qore_dbg_class_list_copy_fault(), or nothing in a release build
+//! AncestryProbe::copyListFault(Program source, *string ns_path, int mode, int step): copies the classes of a namespace
+//! of \a source as the copy of a namespace does, with the fault point \a step of the copy armed (qore#7841); returns
+//! the hash of qore_dbg_class_list_copy_fault(), or nothing in a release build
 QoreValue f_copy_list_fault(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     copy_list_fault_t copy_list_fault = reinterpret_cast<copy_list_fault_t>(dlsym(RTLD_DEFAULT,
         "qore_dbg_class_list_copy_fault"));
@@ -1129,8 +1130,11 @@ QoreValue f_copy_list_fault(const QoreListNode* args, RuntimeConfig&, ExceptionS
     if (*xsink) {
         return QoreValue();
     }
-    int step = static_cast<int>(HARD_QORE_VALUE_INT(args, 1));
-    return copy_list_fault(*source, step, xsink);
+    QoreValue path = get_param_value(args, 1);
+    const char* ns_path = path.getType() == NT_STRING ? path.get<const QoreStringNode>()->c_str() : nullptr;
+    int mode = static_cast<int>(HARD_QORE_VALUE_INT(args, 2));
+    int step = static_cast<int>(HARD_QORE_VALUE_INT(args, 3));
+    return copy_list_fault(*source, ns_path, mode, step, xsink);
 }
 
 //! AncestryProbe::copyFaultGap(Program target, int step): a builtin class B with managed user data, a system
@@ -1315,7 +1319,8 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
         autoHashOrNothingTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "target", objectTypeInfo, QORE_PARAM_NO_ARG,
         "source", stringTypeInfo, QORE_PARAM_NO_ARG, "path", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step");
     module_ns->addBuiltinVariant("copyListFault", f_copy_list_fault, QCF_NO_FLAGS, QDOM_DEFAULT,
-        autoHashOrNothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "source", bigIntTypeInfo, QORE_PARAM_NO_ARG,
+        autoHashOrNothingTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "source", stringOrNothingTypeInfo,
+        QORE_PARAM_NO_ARG, "ns_path", bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "step");
     module_ns->addBuiltinVariant("copyResolve", f_copy_resolve, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo);
 }
