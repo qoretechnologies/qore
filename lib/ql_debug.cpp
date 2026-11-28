@@ -55,6 +55,7 @@
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QoreAsyncIoLogger.h"
 #include "qore/intern/QC_Http2ClientPollOperationBase.h"
+#include "qore/intern/QC_Http2PollOperationBase.h"
 #include "qore/intern/QC_Http1ClientPollOperationBase.h"
 #include "qore/intern/QuicSession.h"
 #include "qore/intern/SocketSyncPoll.h"
