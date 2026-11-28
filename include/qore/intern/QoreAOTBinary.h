@@ -779,11 +779,20 @@ constexpr uint16_t QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION = QORE_AOT_BATCH_
 //!        (qore#5809)
 //!      - debugger steps record their matching statement end, and source throw and rethrow records can name
 //!        the fallthrough block used when a debugger dismisses the exception (qore#5825, qore#7919)
+//!      - the exit restoration table of a serialized IR function (qore_aot_write_ir_catch_tables()) is followed by the
+//!        exit releases of its iterators: a u32 count and, sorted by position, (u16 block index, u16 instruction
+//!        index, u16 value count, u32 value id for each value) entries, the values that the frame's exit on an
+//!        exception releases before the iterator of a fold whose expression has no handler around it (its accumulator
+//!        and its element, QoreIRIteratorCreateInstruction::exit_release_values), which the IR interpreter that runs a
+//!        module's debug IR releases in the AST interpreter's order (qore#7930)
 //! The shared format version for the changes of the AOT4 batch (see v55 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
 //! First format version whose user variant signatures record that the variant is deprecated (see v55 above,
 //! qore#7899)
 constexpr uint16_t QORE_AOT_DEPRECATED_VARIANT_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+//! First format version whose serialized IR functions record the values that the frame's exit releases before the
+//! iterator of a fold (see v55 above, qore#7930)
+constexpr uint16_t QORE_AOT_EXIT_RELEASE_VALUES_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
 constexpr uint16_t QORE_AOT_BATCH_AL_VERSION = 48;
 //! The shared format version for the changes in batch AM (see v49 above).
@@ -831,7 +840,8 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! closure's signature, and its native code passes the location of the signature to the missing return value helper
 //! of a fast entry (qore#7787).
 //! Old compiled artifacts must be rebuilt (see v55 above): the reader refuses v54 and older images the same way; the
-//! signature of each deprecated user variant of a v55 image records that it is deprecated (qore#7899)
+//! signature of each deprecated user variant of a v55 image records that it is deprecated (qore#7899), and its IR
+//! functions record the exit releases of their iterators (qore#7930)
 constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! First format version whose function variant flags record each variant's public flag (see v25 above).
 constexpr uint16_t QORE_AOT_VARIANT_PUBLIC_VERSION = 25;
@@ -993,6 +1003,7 @@ static_assert(QORE_AOT_HANDLER_ABANDON_RETURN_VERSION == QORE_AOT_BATCH_AOT3_VER
     && QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION == QORE_AOT_BATCH_AOT3_VERSION,
     "the format changes of the AOT3 batch share one format version (v54)");
 static_assert(QORE_AOT_DEPRECATED_VARIANT_VERSION == QORE_AOT_BATCH_AOT4_VERSION
+    && QORE_AOT_EXIT_RELEASE_VALUES_VERSION == QORE_AOT_BATCH_AOT4_VERSION
     && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT4_VERSION
     && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT4_VERSION,
     "the format changes of the AOT4 batch share one format version (v55), which the reader requires");
@@ -5806,10 +5817,13 @@ typedef std::function<QoreValue(const QoreAOTBinaryReader& reader, const uint8_t
 bool serializeIRFunction(QoreAOTBinaryWriter& writer, const QoreIRFunction& func,
     const AOTExprWriteFunc& writeExpr);
 
-//! Writes the catch-exit depths, the catch-cleanup results and the exit restorations of an IR function, after its
-//! blocks (see QORE_AOT_CATCH_TABLES_VERSION, qore#6733, and QORE_AOT_EXIT_RESTORE_VERSION, qore#7379)
-/** Each table is a u32 count and (u16 block index, u16 instruction index, u32 value) entries sorted by position; the
-    index of an instruction is that of the written IR, in which a PushTempMarkPair is two instructions.
+//! Writes the catch-exit depths, the catch-cleanup results, the exit restorations and the exit releases of an IR
+//! function, after its blocks (see QORE_AOT_CATCH_TABLES_VERSION, qore#6733, QORE_AOT_EXIT_RESTORE_VERSION, qore#7379,
+//! and QORE_AOT_EXIT_RELEASE_VALUES_VERSION, qore#7930)
+/** Each of the first three tables is a u32 count and (u16 block index, u16 instruction index, u32 value) entries
+    sorted by position; the exit releases are a u32 count and (u16 block index, u16 instruction index, u16 value count,
+    u32 value id for each value) entries sorted by position.  The index of an instruction is that of the written IR, in
+    which a PushTempMarkPair is two instructions.
 
     @return true on success, false (with the serialization error set) if an instruction is out of the format's range
 */

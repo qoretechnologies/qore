@@ -20825,13 +20825,13 @@ static QoreIRValue qore_ir_observable_release(QoreIRValue v, const QoreTypeInfo*
     return qore_ir_type_may_hold_object(ti) ? v : QoreIRValue();
 }
 
-//! Releases \a values, in their order, and the incoming values of those that are Phis, except \a skip
-/** For the exception cleanup of a functional operator (see QoreIRLowering::emitForeachExceptionCleanup()): native code
-    holds the value of a Phi in the slots of its incoming values, the IR interpreter in the Phi's slot; the path only
-    runs on an exception, so none of them is used again
+//! Returns \a values, in their order, each followed by the incoming values of a Phi (depth first), except \a skip
+/** The values that a functional operator's exception cleanup releases (see qore_ir_create_value_releases()), or that
+    the frame's exit releases before a fold's iterator (QoreIRIteratorCreateInstruction::exit_release_values)
 */
-static void qore_ir_create_value_releases(QoreIRBuilder& builder, const std::vector<QoreIRValue>& values,
-        QoreIRValue skip, const QoreProgramLocation* loc) {
+static std::vector<QoreIRValue> qore_ir_value_release_order(const QoreIRFunction& func,
+        const std::vector<QoreIRValue>& values, QoreIRValue skip) {
+    std::vector<QoreIRValue> order;
     std::unordered_set<uint32_t> visited;
     for (const QoreIRValue& value : values) {
         if (!value.isValid() || value.id == skip.id) {
@@ -20844,8 +20844,8 @@ static void qore_ir_create_value_releases(QoreIRBuilder& builder, const std::vec
             if (!v.isValid() || v.id == skip.id || !visited.insert(v.id).second) {
                 continue;
             }
-            builder.createReleaseOwnedTemp(v, loc);
-            for (const auto& b : builder.getFunction()->blocks) {
+            order.push_back(v);
+            for (const auto& b : func.blocks) {
                 for (const auto& i : b->instructions) {
                     if (i->opcode == QoreIROpcode::Phi && i->result.id == v.id) {
                         for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(i.get())->incoming) {
@@ -20855,6 +20855,19 @@ static void qore_ir_create_value_releases(QoreIRBuilder& builder, const std::vec
                 }
             }
         }
+    }
+    return order;
+}
+
+//! Releases \a values, in their order, and the incoming values of those that are Phis, except \a skip
+/** For the exception cleanup of a functional operator (see QoreIRLowering::emitForeachExceptionCleanup()): native code
+    holds the value of a Phi in the slots of its incoming values, the IR interpreter in the Phi's slot; the path only
+    runs on an exception, so none of them is used again
+*/
+static void qore_ir_create_value_releases(QoreIRBuilder& builder, const std::vector<QoreIRValue>& values,
+        QoreIRValue skip, const QoreProgramLocation* loc) {
+    for (const QoreIRValue& v : qore_ir_value_release_order(*builder.getFunction(), values, skip)) {
+        builder.createReleaseOwnedTemp(v, loc);
     }
 }
 
@@ -23641,6 +23654,13 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
     // IteratorNext
     loop_cleanup.finish(iter_val, input_list, QoreIRValue(), QoreIRValue(), foldl->loc,
         {first_val, accum_val, element_val}, {first_val, accum_val});
+    // with no exception cleanup of its own (no handler of the function encloses it), an exception that the fold's
+    // expression raises leaves the function: the frame's exit releases the argument list, the accumulator and then
+    // the element, before the iterator, as the AST interpreter's fold does (qore#7930); the loop itself is unchanged
+    if (!loop_cleanup.get()) {
+        iter_inst->exit_release_values = qore_ir_value_release_order(*builder.getFunction(),
+            {first_val, accum_val, element_val}, QoreIRValue());
+    }
     qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {exit_block});
 
     // Exit block: return accumulator (via phi from different sources)

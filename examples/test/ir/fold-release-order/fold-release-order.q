@@ -1,0 +1,195 @@
+%modern
+%allow-debugger
+# operators whose body raises an exception, with and without a handler in the function: the order in which their
+# accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
+# (qore#7930).  With the argument "debug", the cases run with a debugger attached, so that the functions of an AOT
+# executable run their debug IR
+
+our list<string> log;
+
+class H {
+    public {
+        string n;
+    }
+
+    constructor(string nn) {
+        n = nn;
+    }
+
+    destructor() {
+        log += "rel " + n;
+    }
+}
+
+#! an iterator whose getValue() creates a new object, so that only the current element is alive
+class It inherits AbstractIterator {
+    public {
+        int i = 0;
+        string p;
+        int max;
+    }
+
+    constructor(string pp, int m = 3) {
+        p = pp;
+        max = m;
+    }
+
+    bool next() {
+        ++i;
+        return i <= max;
+    }
+
+    auto getValue() {
+        return new H(p + i);
+    }
+
+    bool valid() {
+        return i > 0 && i <= max;
+    }
+}
+
+H sub f(H h, string name) { if (h.n == name) { throw "BODY"; } return h; }
+H sub g(string a, string b, string name) { if (b == name) { throw "BODY"; } return new H(a + "+" + b); }
+H sub g2(H a, H b, string name) { if (b.n == name) { throw "BODY"; } return new H(a.n + "+" + b.n); }
+bool sub b(H h, string name) { if (h.n == name) { throw "BODY"; } return True; }
+list<H> sub hl(string p) { return (new H(p + "1"), new H(p + "2"), new H(p + "3")); }
+auto sub ahl(string p) { return hl(p); }
+
+# no handler in the function: the exception leaves it
+sub foldl_it() { auto r = foldl f($2, "a2"), new It("a"); }
+sub foldl_it_ctx() { auto r = foldl ($3 ?? f($2, "b2")), new It("b"); }
+sub foldl_list() { auto r = foldl f($2, "c2"), ahl("c"); }
+sub foldl_tlist() { auto r = foldl f($2, "d2"), hl("d"); }
+sub foldl_acc() { auto r = foldl f(new H($1.n + "+" + $2.n), "e1+e2+e3"), new It("e"); }
+sub foldl_acc_list() { auto r = foldl f(new H($1.n + "+" + $2.n), "x1+x2+x3"), ahl("x"); }
+sub foldl_acc_tlist() { auto r = foldl f(new H($1.n + "+" + $2.n), "y1+y2+y3"), hl("y"); }
+sub foldl_first() { auto r = foldl f($2, "z2"), new It("z", 2); }
+sub foldr_list() { auto r = foldr f($2, "g2"), ahl("g"); }
+sub foldr_acc() { auto r = foldr f(new H($1.n + "+" + $2.n), "h3+h2+h1"), ahl("h"); }
+sub map_it() { list r = map f($1, "i2"), new It("i"); }
+sub map_it_ctx() { list r = map ($2 ?? f($1, "j2")), new It("j"); }
+sub map_list() { list r = map f($1, "k2"), ahl("k"); }
+sub map_new() { list r = map f(new H($1.n + "x"), "l2x"), new It("l"); }
+sub select_it() { list r = select new It("m"), b($1, "m2"); }
+sub map_select_it() { list r = map f($1, "n3"), new It("n"), b($1, "n9"); }
+sub hmap_it() { hash r = map {$1.n: f($1, "o2")}, new It("o"); }
+sub take_it() { list r = (takewhile b($1, "p2"), new It("p")); }
+sub foreach_it() { foreach H h in (new It("q")) { f(h, "q2"); } }
+# a handler in the function
+sub foldl_it_handler() {
+    try {
+        auto r = foldl f($2, "r2"), new It("r");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub foldl_acc_handler() {
+    try {
+        auto r = foldl f(new H($1.n + "+" + $2.n), "s1+s2+s3"), new It("s");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+# the normal path
+sub foldl_it_normal() { auto r = foldl new H($1.n + "+" + $2.n), new It("t"); log += "result " + r.n; }
+# the accumulator and the element given to a call, which raises
+sub foldl_args() { auto r = foldl g2($1, $2, "u3"), new It("u"); }
+string sub foldl_names(It i) { return foldl $1 + "+" + $2, (map $1.n, i); }
+# nested folds: the inner one raises, then the outer one (whose inner fold gives a string)
+sub foldl_nested() { auto r = foldl g($1.n, (foldl g($1.n, $2.n, "v3"), new It("v")).n, "none"), new It("w"); }
+sub foldl_nested_outer() { auto r = foldl g($1.n, foldl_names(new It("aa")), "aa1+aa2+aa3"), new It("ab"); }
+# a fold that raises in the second iteration of a loop
+sub foldl_loop() {
+    for (int i = 0; i < 2; ++i) {
+        string name = i ? "ac13" : "none";
+        auto r = foldl g($1.n, $2.n, name), new It("ac" + i);
+    }
+}
+# a raise after a loop that a fold's statement left with break, and after a fold
+sub foldl_break() { while (True) { auto r = foldl g($1.n, $2.n, "none"), new It("ad"); break; } throw "AFTER"; }
+sub foldl_after() { auto r = foldl g($1.n, $2.n, "none"), new It("ae"); throw "AFTER"; }
+# a handler around the fold that rethrows, and a handler after the fold only
+sub foldl_rethrow() {
+    try {
+        auto r = foldl g($1.n, $2.n, "af3"), new It("af");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+        rethrow;
+    }
+}
+sub foldl_handler_after() {
+    auto r = foldl g($1.n, $2.n, "ag3"), new It("ag");
+    try {
+        log += "not reached";
+    } catch (hash<ExceptionInfo> ex) {
+    }
+}
+# a fold in a destructor
+class D {
+    destructor() {
+        auto r = foldl g($1.n, $2.n, "ah3"), new It("ah");
+    }
+}
+sub foldl_dtor() { { D d(); } }
+# the accumulator with the implicit argument list
+sub foldl_acc_ctx() { auto r = foldl ($3 ?? g($1.n, $2.n, "ai3")), new It("ai"); }
+#! an iterator whose next() raises once it has given two elements
+class NextIt inherits It {
+    constructor(string pp) : It(pp) {
+    }
+
+    bool next() {
+        if (i == 2) {
+            throw "NEXT";
+        }
+        return It::next();
+    }
+}
+# the iterator's next() raises
+sub foldl_next() { auto r = foldl g($1.n, $2.n, "none"), new NextIt("aj"); }
+
+const Cases = (
+    "foldl_it", "foldl_it_ctx", "foldl_list", "foldl_tlist", "foldl_acc", "foldl_acc_list", "foldl_acc_tlist",
+    "foldl_first", "foldr_list", "foldr_acc", "map_it", "map_it_ctx", "map_list", "map_new", "select_it",
+    "map_select_it", "hmap_it", "take_it", "foreach_it", "foldl_it_handler", "foldl_acc_handler", "foldl_it_normal",
+    "foldl_args", "foldl_nested", "foldl_nested_outer", "foldl_loop", "foldl_break", "foldl_after", "foldl_rethrow",
+    "foldl_handler_after", "foldl_dtor", "foldl_acc_ctx", "foldl_next",
+);
+
+#! a debugger that lets the program run: while it is attached, the functions of an AOT executable run their debug IR
+class RunDebugger inherits DebugProgram {
+    onAttach(ProgramControl pgm, reference rs, reference rts) { rs = DebugRun; }
+    onDetach(ProgramControl pgm, reference rs, reference rts) { rs = DebugDetach; }
+    onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) {
+        rs = DebugRun;
+    }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) { rs = DebugRun; }
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {}
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+}
+
+sub main() {
+    # every case runs more than once, so that the functions are compiled with tiered execution
+    for (int i = 0; i < 3; ++i) {
+        foreach string c in (Cases) {
+            log = ();
+            try {
+                call_function(c);
+            } catch (hash<ExceptionInfo> ex) {
+                log += "catch " + ex.err;
+            }
+            printf("%s: %s\n", c, log.join("; "));
+        }
+    }
+}
+
+if (ARGV[0] == "debug") {
+    RunDebugger dbg();
+    ProgramControl pc = ProgramControl::getProgram();
+    dbg.addProgram(pc);
+    on_exit dbg.removeProgram(pc);
+    main();
+} else {
+    main();
+}
