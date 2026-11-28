@@ -66,6 +66,12 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     private:internal {
         #! True if code that may use the file system confined the provider to its root (qore#7806)
         transient bool creator_bound;
+
+        #! The text given for a value that would name the root directory's host path (qore#7954)
+        const HiddenPath = "<path not shown>";
+
+        #! The characters of paths, which an encoding that is compatible with ASCII gives their ASCII bytes
+        const PathChars = "/.-_~+0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     }
 
     #! Creates the object from constructor options
@@ -306,6 +312,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         try {
             return op();
         } catch (hash<ExceptionInfo> ex) {
+            # hideRootValue() raises no error: the error is always raised again
             auto err = hideRootValue(ex.err, real_root);
             auto desc = hideRootValue(ex.desc, real_root);
             auto arg = hideRootValue(ex.arg, real_root);
@@ -335,44 +342,58 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     }
 
     #! Returns the value with the root directory's host paths hidden in its strings, as hideRoot() does (qore#7954)
-    /** Strings, and the strings in hashes and lists, are rewritten; other values are returned as they are
+    /** Strings, and the strings in hashes and lists, are rewritten; a binary value that holds the bytes of a path of
+        the root directory is replaced by the bytes of <tt>"&lt;path not shown&gt;"</tt>; other values (objects, for
+        example) are returned as they are.  A value that cannot be rewritten (a string in a typed hash that cannot take the
+        rewritten value, for example) is replaced by <tt>"&lt;path not shown&gt;"</tt>: the rewriting raises no error.
     */
     private:internal auto hideRootValue(auto v, string real_root) {
-        switch (v.typeCode()) {
-            case NT_STRING:
-                # the rewriting never replaces the error: a text that cannot be rewritten is not given
-                try {
+        try {
+            switch (v.typeCode()) {
+                case NT_STRING:
                     return hideRoot(v, real_root);
-                } catch (hash<ExceptionInfo> ex) {
-                    return "<path not shown>";
-                }
-            case NT_HASH: {
-                # the type of a typed hash is kept: only its string values change
-                foreach string k in (keys v) {
-                    auto val = v{k};
-                    switch (val.typeCode()) {
-                        case NT_STRING:
-                        case NT_HASH:
-                        case NT_LIST:
-                            v{k} = hideRootValue(val, real_root);
-                            break;
+                case NT_BINARY: {
+                    string bytes = binary_to_string(v, "ISO-8859-1");
+                    foreach string dir in (getRootPathBytes(real_root)) {
+                        if (bytes.find(dir) != -1) {
+                            return binary(HiddenPath);
+                        }
                     }
+                    return v;
                 }
-                return v;
-            }
-            case NT_LIST: {
-                for (int i = 0, int e = v.size(); i < e; ++i) {
-                    auto val = v[i];
-                    switch (val.typeCode()) {
-                        case NT_STRING:
-                        case NT_HASH:
-                        case NT_LIST:
-                            v[i] = hideRootValue(val, real_root);
-                            break;
+                case NT_HASH: {
+                    # the type of a typed hash is kept: only its string and binary values change
+                    foreach string k in (keys v) {
+                        auto val = v{k};
+                        switch (val.typeCode()) {
+                            case NT_STRING:
+                            case NT_BINARY:
+                            case NT_HASH:
+                            case NT_LIST:
+                                v{k} = hideRootValue(val, real_root);
+                                break;
+                        }
                     }
+                    return v;
                 }
-                return v;
+                case NT_LIST: {
+                    for (int i = 0, int e = v.size(); i < e; ++i) {
+                        auto val = v[i];
+                        switch (val.typeCode()) {
+                            case NT_STRING:
+                            case NT_BINARY:
+                            case NT_HASH:
+                            case NT_LIST:
+                                v[i] = hideRootValue(val, real_root);
+                                break;
+                        }
+                    }
+                    return v;
+                }
             }
+        } catch (hash<ExceptionInfo> ex) {
+            # the rewriting never replaces the error: a value that cannot be rewritten is not given
+            return HiddenPath;
         }
         return v;
     }
@@ -496,64 +517,109 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         return map $1, rel.split(DirSep), $1.val() && $1 != ".";
     }
 
-    #! Returns the text with the paths under the root directory relative to it, and the root directory as \c "."
-    /** The text is rewritten by its bytes, so that text that is not valid in its encoding is rewritten as well and
-        the rewriting raises no error of its own: the root directory's paths are looked for by their bytes in the
-        text's encoding and by their own bytes (a text whose encoding does not match its bytes); only the ASCII
-        characters of names count as part of a name after the root directory's name, so that it is replaced in any
-        other case.  A text in an encoding that is not ASCII-compatible (UTF-16, UTF-32) is rewritten in UTF-8 and
-        converted back (qore#7954).
+    #! Returns the paths of the root directory (as given and by its real path) by their bytes, as ISO-8859-1 text
+    /** Without a trailing directory separator, the longer ones first, so that a root directory whose name is a prefix
+        of another one is replaced whole
 
-        @throw INVALID-ENCODING a text in an encoding that is not ASCII-compatible is not valid in it
+        @param real_root the real path of the root directory
+        @param enc an encoding whose bytes of the paths are returned as well, if it can hold them
     */
-    private:internal string hideRoot(string text, string real_root) {
-        string enc = text.encoding();
-        if (enc =~ /^(UTF-?16|UTF-?32|UCS-?2|UCS-?4)/i) {
-            return convert_encoding(hideRoot(convert_encoding(text, "UTF-8"), real_root), enc);
-        }
-        # every byte is a character in ISO-8859-1: the bytes are compared and replaced, and no byte is invalid
-        list<string> dirs = ();
+    private:internal list<string> getRootPathBytes(string real_root, *string enc) {
+        # a list, not a hash: the bytes of a path in an encoding such as UTF-16 hold NUL characters
+        list<string> rv = ();
         foreach string dir in ((root, real_root)) {
             if (!dir.val() || dir == DirSep) {
                 continue;
             }
-            # the path's own bytes, and its bytes in the text's encoding, if it has others there
-            push dirs, binary_to_string(binary(dir), "ISO-8859-1");
-            try {
-                push dirs, binary_to_string(binary(convert_encoding(dir, enc)), "ISO-8859-1");
-            } catch (hash<ExceptionInfo> ex) {
-                # the text's encoding cannot hold the path: only its own bytes are looked for
+            list<binary> forms = (binary(dir),);
+            if (enc) {
+                try {
+                    push forms, binary(convert_encoding(dir, enc));
+                } catch (hash<ExceptionInfo> ex) {
+                    # the encoding cannot hold the path: only its own bytes are looked for
+                }
             }
-        }
-        # without a trailing separator, each once; the longer paths first, so that a root directory whose name is a
-        # prefix of another one is replaced whole
-        hash<string, bool> seen;
-        foreach string dir in (dirs) {
-            if (dir.length() > 1 && dir[dir.length() - 1] == DirSep) {
-                dir = dir.substr(0, -1);
-            }
-            seen{dir} = True;
-        }
-        dirs = sort(keys seen, int sub (string l, string r) { return r.length() <=> l.length(); });
-        if (!dirs) {
-            return text;
-        }
-        string bytes = binary_to_string(binary(text), "ISO-8859-1");
-        foreach string dir in (dirs) {
-            bytes = replace(bytes, dir + DirSep, "");
-            # the root directory itself, but not a directory whose name starts with its name
-            int i = 0;
-            while ((i = bytes.find(dir, i)) != -1) {
-                int end = i + dir.length();
-                if (end == bytes.length() || !(bytes[end] =~ /^[a-zA-Z0-9._~+-]$/)) {
-                    splice bytes, i, dir.length(), ".";
-                    ++i;
-                } else {
-                    i = end;
+            foreach binary b in (forms) {
+                string bytes = binary_to_string(b, "ISO-8859-1");
+                if (bytes.length() > 1 && bytes[bytes.length() - 1] == DirSep) {
+                    bytes = bytes.substr(0, -1);
+                }
+                if (bytes.val() && !inlist(bytes, rv)) {
+                    push rv, bytes;
                 }
             }
         }
+        return sort(rv, int sub (string l, string r) { return r.length() <=> l.length(); });
+    }
+
+    #! Returns the text with the paths under the root directory relative to it, and the root directory as \c "."
+    /** For a text in an encoding that is compatible with ASCII for the characters of paths (its directory separator,
+        \c "." and the characters of names have their ASCII bytes), the text is rewritten by its bytes, so that a
+        text that is not valid in its encoding is rewritten as well: the root directory's paths are looked for by
+        their bytes in the text's encoding and by their own bytes (a text whose encoding does not match its bytes);
+        only the ASCII characters of names count as part of a name after the root directory's name, so that it is
+        replaced in any other case.  A text in another encoding (UTF-16, UTF-32, EBCDIC) is rewritten in UTF-8 and
+        converted back.  A text that still holds the bytes of a path of the root directory after the rewriting (a
+        text whose bytes are not in its encoding, or a path of a directory whose name starts with the root
+        directory's name, for example) is replaced by <tt>"&lt;path not shown&gt;"</tt> (qore#7954).
+
+        @throw INVALID-ENCODING a text in an encoding that is not compatible with ASCII is not valid in it; the
+        caller (hideRootValue()) gives <tt>"&lt;path not shown&gt;"</tt> for it
+    */
+    private:internal string hideRoot(string text, string real_root) {
+        string enc = text.encoding();
+        string rv;
+        if (FileDataProviderBase::isAsciiCompatible(enc)) {
+            rv = hideRootBytes(text, real_root, enc);
+        } else {
+            rv = convert_encoding(hideRootBytes(convert_encoding(text, "UTF-8"), real_root, "UTF-8"), enc);
+        }
+        # what is left of a path of the root directory, by its own bytes or in the text's encoding, is not given
+        string bytes = binary_to_string(binary(rv), "ISO-8859-1");
+        foreach string dir in (getRootPathBytes(real_root, enc)) {
+            if (bytes.find(dir) != -1) {
+                return HiddenPath;
+            }
+        }
+        return rv;
+    }
+
+    #! Rewrites the paths of the root directory in a text in an encoding that is compatible with ASCII by its bytes
+    private:internal string hideRootBytes(string text, string real_root, string enc) {
+        list<string> dirs = getRootPathBytes(real_root, enc);
+        if (!dirs) {
+            return text;
+        }
+        # every byte is a character in ISO-8859-1: the bytes are compared and replaced, and no byte is invalid
+        string bytes = binary_to_string(binary(text), "ISO-8859-1");
+        foreach string dir in (dirs) {
+            bytes = replace(bytes, dir + DirSep, "");
+            # the root directory itself, but not a directory whose name starts with its name; the pieces are
+            # joined once, so that the time is linear in the size of the text
+            list<string> pieces = ();
+            int start = 0;
+            int i;
+            while ((i = bytes.find(dir, start)) != -1) {
+                int end = i + dir.length();
+                push pieces, bytes.substr(start, i - start);
+                push pieces, (end == bytes.length() || !(bytes[end] =~ /^[a-zA-Z0-9._~+-]$/)) ? "." : dir;
+                start = end;
+            }
+            if (pieces) {
+                push pieces, bytes.substr(start);
+                bytes = pieces.join("");
+            }
+        }
         return binary_to_string(binary(bytes), enc);
+    }
+
+    #! Returns @ref True if the encoding gives the characters of paths their ASCII bytes
+    private:internal static bool isAsciiCompatible(string enc) {
+        try {
+            return binary(convert_encoding(PathChars, enc)) == binary(PathChars);
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
     }
 
     #! Returns the real path of the root directory

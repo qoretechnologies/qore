@@ -168,11 +168,35 @@ hash<auto> sub chain4(string root, string host_dir, string enc = \"ISO-8859-1\",
     ChainProvider p(root);
     try {
         p.run(sub () {
-            # the text in the encoding, or its UTF-8 bytes labeled with the encoding
-            string text = label_only
-                ? binary_to_string(binary(host_dir + \"/y\"), enc)
-                : convert_encoding(host_dir + \"/y\", enc);
+            # the text in the encoding, or its UTF-8 bytes labeled with the encoding (an even number of them for
+            # UTF-16)
+            string text;
+            if (label_only) {
+                binary b = binary(host_dir + \"/y\");
+                if ((b.size() % 2) && enc =~ /^UTF-16/) {
+                    b += binary(\"z\");
+                }
+                text = binary_to_string(b, enc);
+            } else {
+                text = convert_encoding(host_dir + \"/y\", enc);
+            }
             throw \"TOP-ERROR\", text, {\"a\": text};
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex{\"desc\", \"arg\"};
+    }
+    return {};
+}
+# raises an error with a binary argument, a large description or a path of a directory next to the root directory
+hash<auto> sub chain5(string root, string host_dir, int which) {
+    ChainProvider p(root);
+    try {
+        p.run(sub () {
+            switch (which) {
+                case 1: throw \"TOP-ERROR\", \"binary\", {\"b\": binary(host_dir + \"/x\"), \"c\": binary(\"other\")};
+                case 2: throw \"TOP-ERROR\", (map host_dir + \"/x \" + host_dir + \" \", xrange(20000)).join(\"\");
+                case 3: throw \"TOP-ERROR\", host_dir + \"2/x\";
+            }
         });
     } catch (hash<ExceptionInfo> ex) {
         return ex{\"desc\", \"arg\"};
@@ -274,6 +298,8 @@ hash<auto> sub chain2(string root, string host_dir) {
             $1.size() >= 3 && !($1 =~ /^[0-9]+$/) && $1 != "tmp";
         # a root directory whose name is not ASCII
         mkdir(base + "/röot-é");
+        # a root directory with a name that ISO-8859-1 cannot hold
+        mkdir(base + "/rřoot-€");
         # a root directory given by a symbolic link, whose real path differs
         symlink(root, base + "/root-link");
     }
@@ -562,6 +588,26 @@ hash<auto> sub chain2(string root, string host_dir) {
                 rv = p.callFunction("chain4", uroot, uroot, "UTF-16LE");
                 assertEq("UTF-16LE", rv.desc.encoding(), label + " UTF-16LE");
                 assertEq(binary(convert_encoding("y", "UTF-16LE")), binary(rv.desc), label + " UTF-16LE");
+                assertEq(binary(convert_encoding("y", "UTF-16LE")), binary(rv.arg.a), label + " UTF-16LE");
+                # UTF-8 bytes labeled UTF-16LE: not given
+                rv = p.callFunction("chain4", uroot, uroot, "UTF-16LE", True);
+                assertEq("<path not shown>", rv.desc, label + " mislabeled UTF-16LE");
+                assertEq({"a": "<path not shown>"}, rv.arg, label + " mislabeled UTF-16LE");
+                # a root directory with a name that ISO-8859-1 cannot hold, in a text labeled ISO-8859-1
+                string uroot2 = base + "/rřoot-€";
+                rv = p.callFunction("chain4", uroot2, uroot2, "ISO-8859-1", True);
+                assertEq(binary("y"), binary(rv.desc), label + " mislabeled, not in ISO-8859-1");
+                rv = p.callFunction("chain4", uroot2, uroot2, "UTF-32BE");
+                assertEq(binary(convert_encoding("y", "UTF-32BE")), binary(rv.desc), label + " UTF-32BE");
+                # a binary argument that holds the path
+                rv = p.callFunction("chain5", r, root, 1);
+                assertEq({"b": binary("<path not shown>"), "c": binary("other")}, rv.arg, label + " binary");
+                # a large text, rewritten whole
+                rv = p.callFunction("chain5", r, root, 2);
+                assertEq((map "x . ", xrange(20000)).join(""), rv.desc, label + " large text");
+                # the path of a directory next to the root directory, which names its host directory
+                rv = p.callFunction("chain5", r, root, 3);
+                assertEq("<path not shown>", rv.desc, label + " sibling");
 
                 # code that may read external information gets the exceptions as they were raised
                 Program p2(PO_NEW_STYLE);
@@ -577,6 +623,10 @@ hash<auto> sub chain2(string root, string host_dir) {
                 assertEq((root + "/l.txt", 2), rv.chain[2].arg, label);
                 rv = p2.callFunction("chain4", uroot, uroot);
                 assertEq(uroot + "/y", rv.desc, label + " ISO-8859-1");
+                rv = p2.callFunction("chain5", r, root, 1);
+                assertEq({"b": binary(root + "/x"), "c": binary("other")}, rv.arg, label + " binary");
+                rv = p2.callFunction("chain5", r, root, 3);
+                assertEq(root + "2/x", rv.desc, label + " sibling");
                 rv = p2.callFunction("chain3", r, root, True);
                 assertEq((("TOP-ERROR", binary("top")), ("CHAINED-1", binary(root + "/") + bad_rest)), rv.chain,
                     label + " invalid UTF-8 chained");
@@ -723,6 +773,9 @@ hash<auto> sub chain2(string root, string host_dir) {
         # a name as a component of a path: the names in the text, delimited by other characters
         *list<*string> names = (rv =~ x/([a-zA-Z0-9._-]+)/g);
         assertEq((), (map $1, names, exists $1 && host_names{$1}) ?? (), label + ": host directory names");
+        # a name with other characters is looked for as it is
+        assertEq((), (map $1, keys host_names, !($1 =~ /^[a-zA-Z0-9._-]+$/) && rv.find($1) != -1) ?? (),
+            label + ": other host directory names");
     }
 
     #! makes a request with the given child of the provider and returns the response or the error
