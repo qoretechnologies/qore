@@ -17,6 +17,13 @@ r.parse("%modern
 %requires PcrInit
 *string sub load() { return PcrInit::get_init_result(); }
 string sub call() { return PcrInit::compile_now(); }
+*string sub load_kept() { return PcrInit::get_kept_result(); }
+string sub call_kept() { return PcrInit::compile_kept_now(); }
 ", "restricted");
 printf("init: %s\n", r.callFunction("load"));
 printf("call: %s\n", r.callFunction("call"));
+# with the kept Program if called with an argument (program-creator-restrictions-parse.qtest)
+if (ARGV[0]) {
+    printf("init-kept: %s\n", r.callFunction("load_kept"));
+    printf("call-kept: %s\n", r.callFunction("call_kept"));
+}

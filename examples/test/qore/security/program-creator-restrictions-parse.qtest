@@ -1,0 +1,295 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/program-creator-restrictions"
+%requires QUnit
+# loaded here first, so that its Program has the options of this unrestricted Program
+%requires PcrCache
+# the modules whose provider loaders hold a trusted build capability
+%requires ConnectionProvider
+%requires DatasourceProvider
+%requires DataProvider
+
+%exec-class ProgramCreatorRestrictionsParseTest
+
+#! Tests that code is not parsed for restricted code in a Program that has fewer restrictions than that code (qore#7860)
+/** Module code that restricted code calls parses the code of its caller in a Program that it keeps for all of its
+    callers (Program::parse(), Program::parsePending() with Program::parseCommit(), an Expression of the Program):
+    the parse is refused with \c PROGRAM-ERROR when the Program lacks a functional-domain restriction of the code on
+    the call stack, and the Program keeps its options, so that a trusted caller uses it unrestricted afterwards.  A
+    Program that the restricted code had the module create has its restrictions, and code parsed in it keeps them at
+    run time, whoever calls it.  The code of a trusted build and the initialization of library module code parse as
+    trusted code, and a parse whose calling code cannot be resolved is refused.
+*/
+class ProgramCreatorRestrictionsParseTest inherits QUnit::Test {
+    public {
+        #! the functional domains tested: the restriction, a function and an expression that use it
+        const Domains = {
+            "EXTERNAL_PROCESS": {
+                "mask": PO_NO_EXTERNAL_PROCESS,
+                "func": "if (False) { backquote('true'); }",
+                "expr": "False ? backquote('true') : 'ran'",
+            },
+            "EXTERNAL_INFO": {
+                "mask": PO_NO_EXTERNAL_INFO,
+                "func": "if (False) { gethostname(); }",
+                "expr": "False ? gethostname() : 'ran'",
+            },
+            "FILESYSTEM": {
+                "mask": PO_NO_FILESYSTEM,
+                "func": "if (False) { is_file('/'); }",
+                "expr": "False ? is_file('/') : 'ran'",
+            },
+            "NETWORK": {
+                "mask": PO_NO_NETWORK,
+                "func": "if (False) { new Socket(); }",
+                "expr": "False ? new Socket() : 'ran'",
+            },
+            "PROCESS_CONTROL": {
+                "mask": PO_NO_PROCESS_CONTROL,
+                "func": "if (False) { exit(); }",
+                "expr": "False ? exit() : 'ran'",
+            },
+            "THREAD_CONTROL": {
+                "mask": PO_NO_THREAD_CONTROL,
+                "func": "if (False) { background sleep(0); }",
+                "expr": "False ? (background sleep(0)) : 'ran'",
+            },
+        };
+
+        #! the code of the restricted Programs
+        const TenantSource = "%modern
+%requires PcrCache
+auto sub run(string method, string name, string func, string src) {
+    try {
+        switch (method) {
+            case 'parse': return PcrCache::parse(name, func, src);
+            case 'parse-pending': return PcrCache::parse_pending(name, func, src);
+            case 'expression': return PcrCache::expression(name, src);
+            case 'create': PcrCache::create(name); return 'created';
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    throw 'UNKNOWN-METHOD', method;
+}
+auto sub call(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! the methods of parsing in a kept Program
+        const Methods = ("parse", "parse-pending", "expression");
+    }
+
+    private {
+        #! a counter for unique function names
+        int n = 0;
+
+        #! the counter of the functions of the trusted build
+        static int tb_n = 0;
+    }
+
+    constructor() : QUnit::Test("ProgramCreatorRestrictionsParseTest", "1.0", \ARGV) {
+        foreach string dom in (keys Domains) {
+            addTestCase(sprintf("code is not parsed for code with the %s restriction in a kept Program without it",
+                dom), parseCase(dom, False));
+            addTestCase(sprintf("code is not parsed for sandboxed code with the %s restriction in a kept Program "
+                "without it", dom), parseCase(dom, True));
+        }
+        addTestCase("code parsed for restricted code keeps its restrictions at run time", \runTime());
+        addTestCase("code inside a trusted build parses as trusted code", \trustedBuild());
+        addTestCase("the initialization of library module code parses as library code", \moduleInit());
+        addTestCase("a parse is refused when the restrictions of the calling code cannot be resolved",
+            \failClosed());
+        addTestCase("the trusted build capabilities of the provider loaders cannot be reached", \loaderCapabilities());
+        set_return_value(main());
+    }
+
+    #! returns a restricted Program with the code of the tenants
+    private Program tenant(int mask, bool sandboxed = False) {
+        Program p(PO_NEW_STYLE | mask);
+        if (sandboxed) {
+            # a sandbox that refuses nothing: only the parse options restrict the code
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+        }
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns a new unique function name and its source with the given body
+    private list<string> func(string body) {
+        string name = sprintf("f%d", ++n);
+        return (name, sprintf("auto sub %s() { %s return 'ran'; }", name, body));
+    }
+
+    #! returns the source of a method: a function or an expression
+    private list<string> source(string method, hash<auto> d) {
+        return method == "expression" ? ("", d.expr) : func(d.func);
+    }
+
+    #! code that uses the domain is refused in a kept Program that the restricted code did not have created; a Program
+    #! that it had created has its restrictions: the code is refused when it is parsed, as in a Program of its own
+    private code parseCase(string dom, bool sandboxed) {
+        return sub () {
+            hash<auto> d = Domains{dom};
+            Program restricted = tenant(d.mask, sandboxed);
+            string kept = sprintf("kept-%s-%y", dom, sandboxed);
+            string own = sprintf("own-%s-%y", dom, sandboxed);
+            # the Program kept for all callers, created by trusted code
+            PcrCache::create(kept);
+            # a Program that the restricted code has the module create
+            assertEq("created", restricted.callFunction("run", "create", own, "", ""));
+            hash<string, auto> expected = {};
+            hash<string, auto> actual = {};
+            foreach string method in (Methods) {
+                list<string> s = source(method, d);
+                expected{method} = "PROGRAM-ERROR";
+                actual{method} = restricted.callFunction("run", method, kept, s[0], s[1]);
+                # code without the domain is refused as well: the Program has fewer restrictions than the caller
+                list<string> plain = method == "expression" ? ("", "'ran'") : func("");
+                expected{method + " (plain)"} = "PROGRAM-ERROR";
+                actual{method + " (plain)"} = restricted.callFunction("run", method, kept, plain[0], plain[1]);
+                # the Program that the restricted code had created: the domain error of the parse; other code runs
+                s = source(method, d);
+                expected{method + " (own)"} = dom == "NETWORK" ? "ILLEGAL-CLASS-INSTANTIATION" : "PARSE-EXCEPTION";
+                actual{method + " (own)"} = restricted.callFunction("run", method, own, s[0], s[1]);
+                plain = method == "expression" ? ("", "'ran'") : func("");
+                expected{method + " (own, plain)"} = "ran";
+                actual{method + " (own, plain)"} = restricted.callFunction("run", method, own, plain[0], plain[1]);
+                # the kept Program keeps its options: trusted code uses the domain in it afterwards
+                s = source(method, d);
+                expected{method + " (trusted)"} = "ran";
+                actual{method + " (trusted)"} = method == "expression"
+                    ? PcrCache::expression(kept, s[1])
+                    : PcrCache::parse(kept, s[0], s[1]);
+            }
+            string opt = (new ParseOptions(d.mask)).toStringList()[0];
+            expected."kept restricted" = False;
+            actual."kept restricted" = PcrCache::restricted(kept, opt);
+            expected."own restricted" = True;
+            actual."own restricted" = PcrCache::restricted(own, opt);
+            assertEq(expected, actual);
+        };
+    }
+
+    #! code that restricted code had parsed keeps its restrictions at run time: a dynamic call of a function of an
+    #! excluded domain is refused, also when trusted code calls the code later
+    runTime() {
+        Program restricted = tenant(PO_NO_EXTERNAL_PROCESS);
+        assertEq("created", restricted.callFunction("run", "create", "run-time", "", ""));
+        string src = "auto sub g() { try { call_function('backquote', 'true'); return 'ran'; } catch (hash<ExceptionInfo> "
+            "ex) { return ex.err; } }";
+        assertEq("INVALID-FUNCTION-ACCESS", restricted.callFunction("run", "parse", "run-time", "g", src));
+        # trusted code calls it
+        assertEq("INVALID-FUNCTION-ACCESS", PcrCache::call("run-time", "g"));
+    }
+
+    #! a trusted build that restricted code calls parses as trusted code; the same host code called by the restricted
+    #! code directly does not
+    trustedBuild() {
+        PcrCache::create("trusted-build");
+        code cap = SandboxManager::createTrustedBuildCall(\ProgramCreatorRestrictionsParseTest::buildFixed());
+        foreach bool sandboxed in ((False, True)) {
+            Program restricted = tenant(PO_NO_EXTERNAL_PROCESS, sandboxed);
+            string label = sprintf("sandboxed: %y", sandboxed);
+            assertEq("ran", restricted.callFunction("call", cap), label);
+            assertEq("PROGRAM-ERROR", restricted.callFunction("call", \ProgramCreatorRestrictionsParseTest::buildFixed()),
+                label + " (direct)");
+        }
+    }
+
+    #! parses a fixed function of the host that uses an excluded domain in a kept Program and calls it
+    static auto buildFixed() {
+        string name = sprintf("tb%d", ++tb_n);
+        return PcrCache::parse("trusted-build", name, sprintf("auto sub %s() { if (False) { backquote('true'); } "
+            "return 'ran'; }", name));
+    }
+
+    #! library code that restricted code loads parses code in a Program that it keeps while it is initialized; it does
+    #! not when the restricted code calls it
+    moduleInit() {
+        string dir = get_script_dir() + "program-creator-restrictions";
+        string cmd = sprintf("QORE_MODULE_DIR=%s %s %s/PcrInitChild.q kept 2>&1", (dir, get_script_dir()
+            + "../../../../qlib", ENV.QORE_MODULE_DIR ?? "").join(PathSep), QORE_ARGV[0], dir);
+        assertEq("init: parsed\ncall: PARSE-EXCEPTION\ninit-kept: parsed\ncall-kept: PROGRAM-ERROR\n",
+            backquote(cmd));
+    }
+
+    #! the classes that hold the trusted build capabilities of the provider loaders of ConnectionProvider,
+    #! DatasourceProvider and DataProvider are not exported: code that imports the modules, restricted or not, cannot
+    #! name them, at parse time or at run time
+    loaderCapabilities() {
+        list<string> loaders = (
+            "Priv::PrivProviderProgramLoader",
+            "Priv::DatasourceProviderProgramLoader",
+            "DataProvider::DataProviderEnvironmentProgramLoader",
+        );
+        string src = "%modern
+%requires ConnectionProvider
+%requires DatasourceProvider
+%requires DataProvider
+auto sub load(string cls, string mod) {
+    try {
+        return call_static_method(cls, 'load', mod);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+        foreach int po in ((PO_NO_NETWORK, 0)) {
+            Program p(PO_NEW_STYLE | po);
+            p.parse(src, "loaders");
+            foreach string cls in (loaders) {
+                string label = sprintf("%s, restrictions: %d", cls, po);
+                assertEq("UNKNOWN-CLASS", p.callFunction("load", cls, "ConnectionProvider"), label);
+                Program q(PO_NEW_STYLE | po);
+                q.loadModule("ConnectionProvider");
+                q.loadModule("DatasourceProvider");
+                assertThrows("PARSE-EXCEPTION", \q.parse(), (sprintf("auto sub f() { return %s::load('x'); }", cls),
+                    "loaders"), label + " (parse)");
+            }
+        }
+    }
+
+    #! the parse fails when the restrictions of the calling code cannot be resolved (debug builds)
+    failClosed() {
+%ifdef QoreDebug
+        PcrCache::create("fail-closed");
+        Program restricted = tenant(PO_NO_EXTERNAL_PROCESS);
+        assertEq("created", restricted.callFunction("run", "create", "fail-closed-own", "", ""));
+        foreach string method in (Methods) {
+            list<string> s = method == "expression" ? ("", "'ran'") : func("");
+            call_function("dbg_fail_next_program_creation_restrictions", 1);
+            assertEq("PROGRAM-ERROR", restricted.callFunction("run", method, "fail-closed-own", s[0], s[1]), method);
+            # trusted code as well
+            s = method == "expression" ? ("", "'ran'") : func("");
+            call_function("dbg_fail_next_program_creation_restrictions", 1);
+            assertThrows("PROGRAM-ERROR", sub () {
+                if (method == "expression") {
+                    PcrCache::expression("fail-closed", s[1]);
+                } else {
+                    PcrCache::parse("fail-closed", s[0], s[1]);
+                }
+            }, NOTHING, method + " (trusted)");
+        }
+        # the next parse succeeds
+        list<string> s = func("");
+        assertEq("ran", PcrCache::parse("fail-closed", s[0], s[1]));
+%else
+        testSkip("needs a debug build of the library");
+%endif
+    }
+}
