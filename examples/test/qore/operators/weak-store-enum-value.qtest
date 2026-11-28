@@ -92,10 +92,13 @@ class WeakStoreEnumValueTest inherits QUnit::Test {
                 if (rc || !is_file(exe)) {
                     continue;
                 }
-                # -b must be the first argument of a compiled program
-                string result = backquote(sprintf("%s -b 2>&1", exe), \rc);
-                assertEq(0, rc, sprintf("%s -O%s: exit status (output: %y)", name, opt, result));
-                assertEq(expected(name), result, sprintf("%s -O%s", name, opt));
+                # -b must be the first argument of a compiled program; the module loader's warnings are not output of
+                # the program (qore#7805)
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b", exe), NOTHING,
+                    "QORE_JIT_TIMING=1");
+                assertEq(0, r.rc, sprintf("%s -O%s: exit status (output: %y)", name, opt, r.out));
+                assertEq("", r.stderr, sprintf("%s -O%s: stderr", name, opt));
+                assertEq(expected(name), r.stdout, sprintf("%s -O%s", name, opt));
             }
         }
     }
