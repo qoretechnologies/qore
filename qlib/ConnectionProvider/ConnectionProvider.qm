@@ -215,6 +215,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 
 
     @section connectionprovider_3_1 ConnectionProvider 3.1
+    - the \c "ftppoller" data provider of an @ref ConnectionProvider::FtpConnection "FtpConnection" polls the
+      connection's server and directory with its login: a \c url, \c username or \c password constructor option that
+      names another target raises \c DATA-PROVIDER-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/7874">issue 7874</a>)
     - the @ref FileDataProvider::FileDataProvider "FileDataProvider" that
       @ref ConnectionProvider::FilesystemConnection::getDataProvider() "FilesystemConnection::getDataProvider()"
       returns is rooted at and locked to the connection's directory, and it is read-only if the connection is
