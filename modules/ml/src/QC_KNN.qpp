@@ -159,7 +159,8 @@ knn.fit(training_data, "species");
     @endcode
 
     @throw ML-DATA-ERROR if data is empty or has no numeric fields, or the first record has no target field
-    @throw ML-KNN-ERROR if fitting fails
+    @throw ML-KNN-ERROR if fitting fails, or a class label of a classification model is not a number in the range of
+    a 64-bit integer
 */
 nothing KNN::fit(list<hash<auto>> data, string target_field) {
     // Extract field names from first record, excluding target
@@ -241,7 +242,8 @@ knn.fitMatrix(((1.0, 2.0), (3.0, 4.0), (5.0, 6.0)), (0, 1, 0));
     @endcode
 
     @throw ML-DATA-ERROR if the matrix is empty or malformed
-    @throw ML-KNN-ERROR if fitting fails
+    @throw ML-KNN-ERROR if fitting fails, or a class label of a classification model is not a number in the range of
+    a 64-bit integer
 */
 nothing KNN::fitMatrix(list<auto> matrix, list<auto> target) {
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);

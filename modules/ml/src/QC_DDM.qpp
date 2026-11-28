@@ -77,6 +77,9 @@ qclass DDM [arg=QoreDDM* ddm; ns=Qore::ML; flags=final];
     - \c drift_threshold (float): number of standard deviations above the
       minimum for drift detection (default 3.0). Must be > 0 and greater than
       \c warning_threshold.
+
+    @throw ML-DDM-ERROR \c min_instances is less than 1, or a threshold is not a number greater than 0, or
+    \c warning_threshold is not less than \c drift_threshold
 */
 DDM::constructor(*hash<auto> options) {
     int min_instances = 30;
@@ -101,17 +104,18 @@ DDM::constructor(*hash<auto> options) {
             "min_instances must be >= 1, got %d", min_instances);
         return;
     }
-    if (warning_threshold <= 0) {
+    // a threshold that is not a number is refused (qore#7852)
+    if (!(warning_threshold > 0)) {
         xsink->raiseException("ML-DDM-ERROR",
             "warning_threshold must be > 0, got %f", warning_threshold);
         return;
     }
-    if (drift_threshold <= 0) {
+    if (!(drift_threshold > 0)) {
         xsink->raiseException("ML-DDM-ERROR",
             "drift_threshold must be > 0, got %f", drift_threshold);
         return;
     }
-    if (warning_threshold >= drift_threshold) {
+    if (!(warning_threshold < drift_threshold)) {
         xsink->raiseException("ML-DDM-ERROR",
             "warning_threshold (%f) must be less than drift_threshold (%f)",
             warning_threshold, drift_threshold);
@@ -128,7 +132,8 @@ DDM::copy() {
 }
 
 //! Adds a prediction result to the detector
-/** @param value 0.0 for a correct prediction, 1.0 for an error
+/** @param value 0.0 for a correct prediction, 1.0 for an error; any other value, including one that is not a
+    number, counts as an error
     @return True if concept drift was detected after adding this value
 */
 bool DDM::add(float value) {

@@ -295,7 +295,8 @@ nothing MLPipeline::fitMatrix(list<list<float>> matrix) {
 
     Use this for supervised estimators (LinearRegression, etc.).
 
-    @throw ML-PIPELINE-ERROR pipeline has no steps or step errors
+    @throw ML-PIPELINE-ERROR pipeline has no steps, the number of target values differs from the number of rows
+    (also when the last step does not use the target), or step errors
     @throw ML-DATA-ERROR data format errors
 */
 nothing MLPipeline::fitMatrixWithTarget(list<auto> matrix, list<auto> target) {

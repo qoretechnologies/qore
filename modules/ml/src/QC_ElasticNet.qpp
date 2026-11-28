@@ -29,6 +29,9 @@
 #include "QC_ElasticNet.h"
 #include "QC_SparseMatrix.h"
 
+#include <new>
+#include <stdexcept>
+
 // Extern declarations for hashdecls (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclElasticNetResult;
 extern const TypedHashDecl* hashdeclElasticNetModelInfo;
@@ -400,5 +403,12 @@ nothing ElasticNet::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list<float
     if (*xsink) {
         return QoreValue();
     }
-    enet->fitSparse(X->getMatrix(), target, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        enet->fitSparse(X->getMatrix(), target, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-ELASTICNET-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-ELASTICNET-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }

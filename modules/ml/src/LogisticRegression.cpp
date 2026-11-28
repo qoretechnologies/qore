@@ -64,6 +64,15 @@ VectorXd QoreLogisticRegression::softmax(const VectorXd& z) const {
     return exp_z / sum;
 }
 
+// raises an exception and returns -1 if a class label is not a number, else returns 0
+static int checkLabels(const VectorXd& y, ExceptionSink* xsink) {
+    if (y.hasNaN()) {
+        xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR", "a class label that is not a number is not supported");
+        return -1;
+    }
+    return 0;
+}
+
 void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
     std::lock_guard<std::mutex> lk(mtx);
 
@@ -76,6 +85,9 @@ void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, Exception
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "X has %d rows but y has %d elements; they must match",
             static_cast<int>(X.rows()), static_cast<int>(y.size()));
+        return;
+    }
+    if (checkLabels(y, xsink)) {
         return;
     }
 
@@ -193,6 +205,9 @@ void QoreLogisticRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& 
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "X has %d rows but y has %d elements; they must match",
             static_cast<int>(X.rows()), static_cast<int>(y.size()));
+        return;
+    }
+    if (checkLabels(y, xsink)) {
         return;
     }
 

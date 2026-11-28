@@ -31,6 +31,8 @@
 #include <Eigen/Eigenvalues>
 
 #include <algorithm>
+#include <new>
+#include <utility>
 
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclPCAResult;
@@ -41,112 +43,129 @@ void QorePCA::fitInternal(const MatrixXd& data, ExceptionSink* xsink) {
 }
 
 void QorePCA::doFit(const MatrixXd& data, ExceptionSink* xsink) {
-    int n = static_cast<int>(data.rows());
-    int d = static_cast<int>(data.cols());
+    try {
+        if (data.rows() > INT32_MAX || data.cols() > INT32_MAX) {
+            xsink->raiseException("ML-PCA-ERROR", "the number of rows and columns must each be at most %d", INT32_MAX);
+            return;
+        }
+        int n = static_cast<int>(data.rows());
+        int d = static_cast<int>(data.cols());
 
-    if (n == 0 || d == 0) {
-        xsink->raiseException("ML-PCA-ERROR",
-            "no data provided: at least one sample with one feature is required");
-        return;
-    }
+        if (n == 0 || d == 0) {
+            xsink->raiseException("ML-PCA-ERROR",
+                "no data provided: at least one sample with one feature is required");
+            return;
+        }
 
-    n_features = d;
+        // the new state is computed first and replaces the model's state only when the fit succeeds, so that a
+        // failed fit leaves the previous model as it was
 
-    // Compute mean
-    mean_vec = data.colwise().mean();
+        // Compute mean
+        VectorXd new_mean;
+        new_mean = data.colwise().mean();
 
-    // Center data
-    MatrixXd centered = data.rowwise() - mean_vec.transpose();
+        // Center data
+        MatrixXd centered = data.rowwise() - new_mean.transpose();
 
-    // Optionally scale
-    if (scale) {
-        // Compute standard deviation
-        stddev_vec.resize(d);
-        for (int j = 0; j < d; ++j) {
-            double variance = centered.col(j).squaredNorm() / (n > 1 ? n - 1 : 1);
-            stddev_vec(j) = std::sqrt(variance);
-            if (stddev_vec(j) < 1e-12) {
-                stddev_vec(j) = 1.0;  // avoid division by zero for constant features
+        // Optionally scale
+        VectorXd new_stddev;
+        if (scale) {
+            // Compute standard deviation
+            new_stddev.resize(d);
+            for (int j = 0; j < d; ++j) {
+                double variance = centered.col(j).squaredNorm() / (n > 1 ? n - 1 : 1);
+                new_stddev(j) = std::sqrt(variance);
+                if (new_stddev(j) < 1e-12) {
+                    new_stddev(j) = 1.0;  // avoid division by zero for constant features
+                }
             }
-        }
-        for (int j = 0; j < d; ++j) {
-            centered.col(j) /= stddev_vec(j);
-        }
-    } else {
-        stddev_vec = VectorXd::Ones(d);
-    }
-
-    // Compute covariance matrix (1/(n-1) * X^T * X)
-    MatrixXd cov;
-    if (n > 1) {
-        cov = (centered.transpose() * centered) / (n - 1);
-    } else {
-        cov = centered.transpose() * centered;
-    }
-
-    // Eigendecomposition
-    Eigen::SelfAdjointEigenSolver<MatrixXd> solver(cov);
-    if (solver.info() != Eigen::Success) {
-        xsink->raiseException("ML-PCA-ERROR",
-            "eigendecomposition failed; the covariance matrix may be singular");
-        return;
-    }
-
-    VectorXd eigenvalues = solver.eigenvalues();
-    MatrixXd eigenvectors = solver.eigenvectors();
-
-    // Sort eigenvalues descending (SelfAdjointEigenSolver returns ascending)
-    int total_components = d;
-    std::vector<int> sorted_indices(total_components);
-    for (int i = 0; i < total_components; ++i) {
-        sorted_indices[i] = total_components - 1 - i;
-    }
-
-    // Compute total variance
-    double total_variance = eigenvalues.sum();
-    if (total_variance < 1e-12) {
-        total_variance = 1.0;  // avoid division by zero
-    }
-
-    // Determine number of components to keep
-    int keep = total_components;
-    if (n_components > 0 && n_components < keep) {
-        keep = n_components;
-    }
-
-    // If variance_threshold > 0, determine components by cumulative variance
-    if (variance_threshold > 0.0) {
-        double cumulative = 0.0;
-        int threshold_keep = 0;
-        for (int i = 0; i < total_components; ++i) {
-            cumulative += eigenvalues(sorted_indices[i]) / total_variance;
-            ++threshold_keep;
-            if (cumulative >= variance_threshold) {
-                break;
+            for (int j = 0; j < d; ++j) {
+                centered.col(j) /= new_stddev(j);
             }
-        }
-        if (n_components > 0) {
-            keep = std::min(keep, threshold_keep);
         } else {
-            keep = threshold_keep;
+            new_stddev = VectorXd::Ones(d);
         }
+
+        // Compute covariance matrix (1/(n-1) * X^T * X)
+        MatrixXd cov;
+        if (n > 1) {
+            cov = (centered.transpose() * centered) / (n - 1);
+        } else {
+            cov = centered.transpose() * centered;
+        }
+
+        // Eigendecomposition
+        Eigen::SelfAdjointEigenSolver<MatrixXd> solver(cov);
+        if (solver.info() != Eigen::Success) {
+            xsink->raiseException("ML-PCA-ERROR",
+                "eigendecomposition failed; the covariance matrix may be singular");
+            return;
+        }
+
+        VectorXd eigenvalues = solver.eigenvalues();
+        MatrixXd eigenvectors = solver.eigenvectors();
+
+        // Sort eigenvalues descending (SelfAdjointEigenSolver returns ascending)
+        int total_components = d;
+        std::vector<int> sorted_indices(total_components);
+        for (int i = 0; i < total_components; ++i) {
+            sorted_indices[i] = total_components - 1 - i;
+        }
+
+        // Compute total variance
+        double total_variance = eigenvalues.sum();
+        if (total_variance < 1e-12) {
+            total_variance = 1.0;  // avoid division by zero
+        }
+
+        // Determine number of components to keep
+        int keep = total_components;
+        if (n_components > 0 && n_components < keep) {
+            keep = n_components;
+        }
+
+        // If variance_threshold > 0, determine components by cumulative variance
+        if (variance_threshold > 0.0) {
+            double cumulative = 0.0;
+            int threshold_keep = 0;
+            for (int i = 0; i < total_components; ++i) {
+                cumulative += eigenvalues(sorted_indices[i]) / total_variance;
+                ++threshold_keep;
+                if (cumulative >= variance_threshold) {
+                    break;
+                }
+            }
+            if (n_components > 0) {
+                keep = std::min(keep, threshold_keep);
+            } else {
+                keep = threshold_keep;
+            }
+        }
+
+        if (keep < 1) {
+            keep = 1;
+        }
+
+        // Store top components (rows = components, cols = features)
+        MatrixXd new_components(keep, d);
+        VectorXd new_evr(keep);
+        for (int i = 0; i < keep; ++i) {
+            new_components.row(i) = eigenvectors.col(sorted_indices[i]).transpose();
+            new_evr(i) = eigenvalues(sorted_indices[i]) / total_variance;
+        }
+
+        n_features = d;
+        actual_n_components = keep;
+        mean_vec = std::move(new_mean);
+        stddev_vec = std::move(new_stddev);
+        components = std::move(new_components);
+        explained_variance_ratio_vec = std::move(new_evr);
+        fitted = true;
+    } catch (const std::bad_alloc&) {
+        // the previous model, if any, is unchanged
+        xsink->raiseException("ML-PCA-ERROR", "the covariance matrix of " QLLD " features does not fit in the "
+            "available memory", (int64)data.cols());
     }
-
-    if (keep < 1) {
-        keep = 1;
-    }
-
-    actual_n_components = keep;
-
-    // Store top components (rows = components, cols = features)
-    components.resize(keep, d);
-    explained_variance_ratio_vec.resize(keep);
-    for (int i = 0; i < keep; ++i) {
-        components.row(i) = eigenvectors.col(sorted_indices[i]).transpose();
-        explained_variance_ratio_vec(i) = eigenvalues(sorted_indices[i]) / total_variance;
-    }
-
-    fitted = true;
 }
 
 QoreHashNode* QorePCA::transformInternal(const RowVectorXd& point, ExceptionSink* xsink) {

@@ -540,62 +540,6 @@ private:
     DLLLOCAL void flattenToStrings(const QoreValue& val, std::vector<std::string>& out,
         ExceptionSink* xsink);
 
-    //! Reshape a flat float vector into a nested Qore list based on shape
-    DLLLOCAL QoreValue reshapeOutput(const float* data, const std::vector<int64_t>& shape,
-        size_t& offset);
-
-    //! Reshape a flat double vector into a nested Qore list
-    DLLLOCAL QoreValue reshapeOutput(const double* data, const std::vector<int64_t>& shape,
-        size_t& offset);
-
-    //! Reshape flat float16 data (converted to float)
-    DLLLOCAL QoreValue reshapeOutputFloat16(const Ort::Float16_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat bfloat16 data (converted to float)
-    DLLLOCAL QoreValue reshapeOutputBFloat16(const Ort::BFloat16_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat int32 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputInt32(const int32_t* data, const std::vector<int64_t>& shape,
-        size_t& offset);
-
-    //! Reshape flat int16 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputInt16(const int16_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat int8 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputInt8(const int8_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat uint32 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputUInt32(const uint32_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat uint16 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputUInt16(const uint16_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat uint8 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputUInt8(const uint8_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat int64 data
-    DLLLOCAL QoreValue reshapeOutputInt64(const int64_t* data, const std::vector<int64_t>& shape,
-        size_t& offset);
-
-    //! Reshape flat uint64 data
-    DLLLOCAL QoreValue reshapeOutputUInt64(const uint64_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat bool data
-    DLLLOCAL QoreValue reshapeOutputBool(const bool* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat string data
-    DLLLOCAL QoreValue reshapeOutputString(Ort::Value& tensor, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
     //! Infer shape from Qore data (for dynamic shapes)
     DLLLOCAL std::vector<int64_t> inferShape(const QoreValue& val, const TensorMeta& meta,
         ExceptionSink* xsink);

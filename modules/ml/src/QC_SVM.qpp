@@ -12,6 +12,9 @@
 #include "QC_SVM.h"
 #include "ml_common.h"
 
+#include <new>
+#include <stdexcept>
+
 extern const TypedHashDecl* hashdeclSVMResult;
 
 //! Support Vector Machine for classification
@@ -95,6 +98,9 @@ SVM::copy() {
 //! Trains on hash records with a target field
 /** @param data list of hash records
     @param target_field the target column name
+
+    @throw ML-SVM-ERROR if a class label is not a number (NaN) or is outside the range -9e18 to 9e18 (class
+    labels are predicted as integers)
 */
 nothing SVM::fit(list<hash<auto>> data, string target_field) {
     std::vector<std::string> field_names;
@@ -122,19 +128,36 @@ nothing SVM::fit(list<hash<auto>> data, string target_field) {
     }
     svm->setFieldNames(feature_names);
     svm->setTargetField(target);
-    svm->fit(X, y, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        svm->fit(X, y, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-SVM-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-SVM-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }
 
 //! Trains on a numeric feature matrix and target vector
 /** @param matrix list of row lists
     @param target list of target values
+
+    @throw ML-SVM-ERROR if a class label is not a number (NaN) or is outside the range -9e18 to 9e18 (class
+    labels are predicted as integers)
 */
 nothing SVM::fitMatrix(list<auto> matrix, list<auto> target) {
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     VectorXd y = qoreListToVector(target, xsink);
     if (*xsink) { return QoreValue(); }
-    svm->fit(X, y, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        svm->fit(X, y, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-SVM-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-SVM-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }
 
 //! Predicts for a single record hash

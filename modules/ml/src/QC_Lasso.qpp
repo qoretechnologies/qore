@@ -29,6 +29,9 @@
 #include "QC_Lasso.h"
 #include "QC_SparseMatrix.h"
 
+#include <new>
+#include <stdexcept>
+
 // Extern declarations for hashdecls (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclLassoResult;
 extern const TypedHashDecl* hashdeclLassoModelInfo;
@@ -371,5 +374,12 @@ nothing Lasso::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list<float> y) 
     if (*xsink) {
         return QoreValue();
     }
-    lasso->fitSparse(X->getMatrix(), target, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        lasso->fitSparse(X->getMatrix(), target, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-LASSO-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-LASSO-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }

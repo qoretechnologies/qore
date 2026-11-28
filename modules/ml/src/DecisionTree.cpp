@@ -11,6 +11,34 @@
 #include "QC_DecisionTree.h"
 #include "ml_serialization.h"
 
+#include <limits>
+#include <new>
+#include <stdexcept>
+
+// the class labels of a classification fit are converted to integers: each must be a number in the int range
+// (qore#7852); returns -1 after raising an exception for the first label that is not, else 0
+static int checkClassLabels(const VectorXd& y, const char* err, ExceptionSink* xsink) {
+    for (Eigen::Index i = 0; i < y.size(); ++i) {
+        double v = y(i);
+        if (!(v >= (double)std::numeric_limits<int>::min() && v <= (double)std::numeric_limits<int>::max())) {
+            xsink->raiseException(err, "class label %g in row " QLLD " is not a number in the range of a 32-bit "
+                "integer", v, (int64)i);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+// the training data must have at most INT_MAX rows and columns, which the trees index with int (qore#7852)
+static int checkDataSize(const MatrixXd& X, const char* err, ExceptionSink* xsink) {
+    if (X.rows() > std::numeric_limits<int>::max() || X.cols() > std::numeric_limits<int>::max()) {
+        xsink->raiseException(err, "the training data has " QLLD " rows and " QLLD " columns; at most %d of each are "
+            "supported", (int64)X.rows(), (int64)X.cols(), std::numeric_limits<int>::max());
+        return -1;
+    }
+    return 0;
+}
+
 extern const TypedHashDecl* hashdeclDecisionTreeClassificationResult;
 extern const TypedHashDecl* hashdeclDecisionTreeRegressionResult;
 extern const TypedHashDecl* hashdeclFeatureImportanceInfo;
@@ -39,9 +67,25 @@ void QoreDecisionTree::fit(const MatrixXd& X, const VectorXd& y,
         return;
     }
 
-    n_features = (int)X.cols();
-    tree.fit(X, y, max_depth, min_samples_split, min_samples_leaf,
-        criterion, task, rng);
+    if (checkDataSize(X, "ML-DECISION-TREE-ERROR", xsink)
+        || (task == "classification" && checkClassLabels(y, "ML-DECISION-TREE-ERROR", xsink))) {
+        return;
+    }
+
+    // the tree is fitted aside and replaces the model's tree only when it is complete
+    try {
+        FlatTree new_tree;
+        new_tree.fit(X, y, max_depth, min_samples_split, min_samples_leaf,
+            criterion, task, rng);
+        tree = std::move(new_tree);
+        n_features = (int)X.cols();
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-DECISION-TREE-ERROR", "not enough memory to fit the decision tree");
+        return;
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-DECISION-TREE-ERROR", "not enough memory to fit the decision tree");
+        return;
+    }
     fitted = true;
 }
 
@@ -140,7 +184,7 @@ QoreListNode* QoreDecisionTree::predictClassificationMatrix(const MatrixXd& X,
             "model was configured for '%s', not classification", task.c_str());
         return nullptr;
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-DECISION-TREE-ERROR",
             "input has %d features, expected %d", (int)X.cols(), n_features);
         return nullptr;
@@ -174,7 +218,7 @@ QoreListNode* QoreDecisionTree::predictRegressionMatrix(const MatrixXd& X,
             "model was configured for '%s', not regression", task.c_str());
         return nullptr;
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-DECISION-TREE-ERROR",
             "input has %d features, expected %d", (int)X.cols(), n_features);
         return nullptr;

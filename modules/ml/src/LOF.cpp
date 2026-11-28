@@ -28,6 +28,9 @@
 #include "QC_LOF.h"
 #include "ml_serialization.h"
 
+#include <new>
+#include <stdexcept>
+
 #include <algorithm>
 #include <numeric>
 
@@ -86,6 +89,13 @@ void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink) {
         return;
     }
 
+    // the neighbor search needs distances that are ordered: a value that is not a finite number is refused
+    // (qore#7852)
+    if (!data.allFinite()) {
+        xsink->raiseException("ML-LOF-ERROR", "the data has a value that is not a finite number");
+        return;
+    }
+
     int n = static_cast<int>(data.rows());
     if (n <= k) {
         xsink->raiseException("ML-LOF-ERROR",
@@ -94,53 +104,64 @@ void QoreLOF::fit(const MatrixXd& data, ExceptionSink* xsink) {
         return;
     }
 
-    n_features = static_cast<int>(data.cols());
-    ref_data = data;
+    // the state is built aside and replaces the model's only when the fit succeeds; the memory that the fit needs
+    // grows with the square of the number of rows, so running out of memory raises an exception (qore#7852)
+    std::vector<std::vector<int>> knn_idx;
+    std::vector<double> kd;
+    std::vector<double> lrds;
+    MatrixXd ref;
+    try {
+        // Compute pairwise distances and k-NN for all reference points
+        knn_idx.resize(n);
+        kd.resize(n);
+        VectorXd distances(n);
+        std::vector<int> sel(n);
+        for (int i = 0; i < n; ++i) {
+            if (i % 100 == 0 && qore_check_cancel(xsink, "LOF fit")) {
+                return;
+            }
 
-    // Compute pairwise distances and k-NN for all reference points
-    ref_knn_indices.resize(n);
-    ref_k_distances.resize(n);
+            // Compute distances from point i to all other points; the point itself has the largest finite distance
+            for (int j = 0; j < n; ++j) {
+                distances(j) = i == j ? std::numeric_limits<double>::max() : (data.row(i) - data.row(j)).norm();
+            }
 
-    for (int i = 0; i < n; ++i) {
-        if (i % 100 == 0 && qore_check_cancel(xsink, "LOF fit")) {
-            return;
+            // Find k nearest neighbors; each list keeps only its k neighbors
+            std::iota(sel.begin(), sel.end(), 0);
+            std::partial_sort(sel.begin(), sel.begin() + k, sel.end(),
+                [&distances](int a, int b) { return distances(a) < distances(b); });
+            knn_idx[i].assign(sel.begin(), sel.begin() + k);
+            kd[i] = distances(knn_idx[i].back());
         }
 
-        // Compute distances from point i to all other points
-        VectorXd distances(n);
-        for (int j = 0; j < n; ++j) {
-            if (i == j) {
-                distances(j) = std::numeric_limits<double>::max();
+        // Compute LRD for all reference points
+        lrds.resize(n);
+        for (int i = 0; i < n; ++i) {
+            double sum_reach_dist = 0.0;
+            for (int j_idx : knn_idx[i]) {
+                double actual_dist = (data.row(i) - data.row(j_idx)).norm();
+                sum_reach_dist += std::max(actual_dist, kd[j_idx]);
+            }
+            if (sum_reach_dist < 1e-10) {
+                lrds[i] = std::numeric_limits<double>::max();
             } else {
-                distances(j) = (data.row(i) - data.row(j)).norm();
+                lrds[i] = static_cast<double>(k) / sum_reach_dist;
             }
         }
-
-        // Find k nearest neighbors
-        std::vector<int> indices(n);
-        std::iota(indices.begin(), indices.end(), 0);
-        std::partial_sort(indices.begin(), indices.begin() + k, indices.end(),
-            [&distances](int a, int b) { return distances(a) < distances(b); });
-
-        ref_knn_indices[i].assign(indices.begin(), indices.begin() + k);
-        ref_k_distances[i] = distances(ref_knn_indices[i].back());
+        ref = data;
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-LOF-ERROR", "not enough memory to fit the model to %d rows", n);
+        return;
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-LOF-ERROR", "not enough memory to fit the model to %d rows", n);
+        return;
     }
 
-    // Compute LRD for all reference points
-    ref_lrds.resize(n);
-    for (int i = 0; i < n; ++i) {
-        double sum_reach_dist = 0.0;
-        for (int j_idx : ref_knn_indices[i]) {
-            double actual_dist = (data.row(i) - data.row(j_idx)).norm();
-            sum_reach_dist += std::max(actual_dist, ref_k_distances[j_idx]);
-        }
-        if (sum_reach_dist < 1e-10) {
-            ref_lrds[i] = std::numeric_limits<double>::max();
-        } else {
-            ref_lrds[i] = static_cast<double>(k) / sum_reach_dist;
-        }
-    }
-
+    n_features = static_cast<int>(data.cols());
+    ref_data.swap(ref);
+    ref_knn_indices.swap(knn_idx);
+    ref_k_distances.swap(kd);
+    ref_lrds.swap(lrds);
     fitted = true;
 }
 
@@ -149,6 +170,11 @@ QoreHashNode* QoreLOF::scoreInternal(const RowVectorXd& point, ExceptionSink* xs
         xsink->raiseException("ML-LOF-ERROR",
             "input has %d features but model was trained with %d features",
             static_cast<int>(point.size()), n_features);
+        return nullptr;
+    }
+    // the neighbor search needs distances that are ordered (qore#7852)
+    if (!point.allFinite()) {
+        xsink->raiseException("ML-LOF-ERROR", "the input has a value that is not a finite number");
         return nullptr;
     }
 
@@ -290,6 +316,7 @@ QoreLOF* QoreLOF::deserializeState(const uint8_t* data, size_t len, ExceptionSin
     if (*xsink) { return nullptr; }
 
     if (checkEnd(remaining, "LOF", xsink)
+        || checkFinite(ref_data, "LOF", "the reference data", xsink)
         || checkRange(ref_data.cols(), 1, INT32_MAX, "LOF", "the number of reference columns", xsink)
         || checkSize(n_features, ref_data.cols(), "LOF", "the number of features", xsink)
         || checkSize(ref_k_distances.size(), rows, "LOF", "the number of k-distances", xsink)

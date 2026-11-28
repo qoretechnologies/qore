@@ -29,6 +29,9 @@
 #include "QC_Ridge.h"
 #include "QC_SparseMatrix.h"
 
+#include <new>
+#include <stdexcept>
+
 // Extern declarations for hashdecls (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclRidgeResult;
 extern const TypedHashDecl* hashdeclRidgeModelInfo;
@@ -182,7 +185,14 @@ nothing Ridge::fit(list<hash<auto>> data, string target_field) {
 
     ridge->setFieldNames(feat_names);
     ridge->setTargetField(target);
-    ridge->fit(X, y, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        ridge->fit(X, y, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }
 
 //! Trains the model on a numeric feature matrix and target vector
@@ -201,7 +211,14 @@ nothing Ridge::fitMatrix(list<list<float>> X, list<float> y) {
     if (*xsink) {
         return QoreValue();
     }
-    ridge->fit(mat, target, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        ridge->fit(mat, target, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }
 
 //! Performs a SGD online update with new hash-based data
@@ -401,5 +418,12 @@ nothing Ridge::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list<float> y) 
     if (*xsink) {
         return QoreValue();
     }
-    ridge->fitSparse(X->getMatrix(), target, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        ridge->fitSparse(X->getMatrix(), target, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }

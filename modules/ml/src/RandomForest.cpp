@@ -11,10 +11,38 @@
 #include "QC_RandomForest.h"
 #include "ml_serialization.h"
 
+#include <limits>
+#include <new>
+#include <stdexcept>
+
 #include <algorithm>
 #include <cmath>
 #include <numeric>
 #include <set>
+
+// the class labels of a classification fit are converted to integers: each must be a number in the int range
+// (qore#7852); returns -1 after raising an exception for the first label that is not, else 0
+static int checkClassLabels(const VectorXd& y, const char* err, ExceptionSink* xsink) {
+    for (Eigen::Index i = 0; i < y.size(); ++i) {
+        double v = y(i);
+        if (!(v >= (double)std::numeric_limits<int>::min() && v <= (double)std::numeric_limits<int>::max())) {
+            xsink->raiseException(err, "class label %g in row " QLLD " is not a number in the range of a 32-bit "
+                "integer", v, (int64)i);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+// the training data must have at most INT_MAX rows and columns, which the trees index with int (qore#7852)
+static int checkDataSize(const MatrixXd& X, const char* err, ExceptionSink* xsink) {
+    if (X.rows() > std::numeric_limits<int>::max() || X.cols() > std::numeric_limits<int>::max()) {
+        xsink->raiseException(err, "the training data has " QLLD " rows and " QLLD " columns; at most %d of each are "
+            "supported", (int64)X.rows(), (int64)X.cols(), std::numeric_limits<int>::max());
+        return -1;
+    }
+    return 0;
+}
 
 extern const TypedHashDecl* hashdeclRandomForestClassificationResult;
 extern const TypedHashDecl* hashdeclRandomForestRegressionResult;
@@ -63,53 +91,82 @@ void QoreRandomForest::fit(const MatrixXd& X, const VectorXd& y,
         return;
     }
 
-    n_features = (int)X.cols();
-    int n_samples = (int)X.rows();
-    int max_feat = computeMaxFeatures();
-
-    // Determine classes for classification
-    if (task == "classification") {
-        std::set<double> unique_classes;
-        for (int64_t i = 0; i < y.size(); ++i) {
-            unique_classes.insert(y(i));
-        }
-        classes.assign(unique_classes.begin(), unique_classes.end());
-        n_classes = (int)classes.size();
+    if (checkDataSize(X, "ML-RANDOM-FOREST-ERROR", xsink)
+        || (task == "classification" && checkClassLabels(y, "ML-RANDOM-FOREST-ERROR", xsink))) {
+        return;
     }
 
-    trees.clear();
-    trees.resize(n_trees);
-
-    for (int t = 0; t < n_trees; ++t) {
-        if ((t % 10) == 0 && t > 0) {
-            if (qore_check_cancel(xsink, "training random forest")) {
-                trees.clear();
-                return;
-            }
+    // the trees are fitted aside and replace the model's trees only when all of them are complete
+    try {
+        int new_n_features = (int)X.cols();
+        int n_samples = (int)X.rows();
+        int max_feat;
+        {
+            int old_n_features = n_features;
+            n_features = new_n_features;
+            max_feat = computeMaxFeatures();
+            n_features = old_n_features;
         }
 
-        // Bootstrap sample
-        std::vector<int> sample_indices;
-        if (bootstrap) {
-            sample_indices.resize(n_samples);
-            std::uniform_int_distribution<int> dist(0, n_samples - 1);
-            for (int i = 0; i < n_samples; ++i) {
-                sample_indices[i] = dist(rng);
+        // Determine classes for classification
+        std::vector<double> new_classes;
+        if (task == "classification") {
+            std::set<double> unique_classes;
+            for (int64_t i = 0; i < y.size(); ++i) {
+                unique_classes.insert(y(i));
             }
+            new_classes.assign(unique_classes.begin(), unique_classes.end());
         }
 
-        // Random feature subset
-        std::vector<int> all_features(n_features);
-        std::iota(all_features.begin(), all_features.end(), 0);
-        std::shuffle(all_features.begin(), all_features.end(), rng);
-        std::vector<int> feature_subset(all_features.begin(),
-            all_features.begin() + max_feat);
+        // the trees are added as they are fitted, so that the memory follows the work done
+        std::vector<FlatTree> new_trees;
+        int x_has_nan = X.hasNaN() ? 1 : 0;
 
-        // Fit tree
-        trees[t].fit(X, y, max_depth, min_samples_split, min_samples_leaf,
-            criterion, task, rng,
-            &feature_subset,
-            bootstrap ? &sample_indices : nullptr);
+        for (int t = 0; t < n_trees; ++t) {
+            if ((t % 10) == 0 && t > 0) {
+                if (qore_check_cancel(xsink, "training random forest")) {
+                    trees.clear();
+                    return;
+                }
+            }
+
+            // Bootstrap sample
+            std::vector<int> sample_indices;
+            if (bootstrap) {
+                sample_indices.resize(n_samples);
+                std::uniform_int_distribution<int> dist(0, n_samples - 1);
+                for (int i = 0; i < n_samples; ++i) {
+                    sample_indices[i] = dist(rng);
+                }
+            }
+
+            // Random feature subset
+            std::vector<int> all_features(new_n_features);
+            std::iota(all_features.begin(), all_features.end(), 0);
+            std::shuffle(all_features.begin(), all_features.end(), rng);
+            std::vector<int> feature_subset(all_features.begin(),
+                all_features.begin() + max_feat);
+
+            // Fit tree
+            new_trees.emplace_back();
+            new_trees.back().fit(X, y, max_depth, min_samples_split, min_samples_leaf,
+                criterion, task, rng,
+                &feature_subset,
+                bootstrap ? &sample_indices : nullptr, x_has_nan);
+        }
+
+        n_features = new_n_features;
+        if (task == "classification") {
+            n_classes = (int)new_classes.size();
+            classes = std::move(new_classes);
+        }
+        trees = std::move(new_trees);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-RANDOM-FOREST-ERROR", "not enough memory to fit the random forest");
+        return;
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-RANDOM-FOREST-ERROR", "not enough memory to fit the random forest");
+        return;
     }
 
     fitted = true;
@@ -245,7 +302,7 @@ QoreListNode* QoreRandomForest::predictClassificationMatrix(const MatrixXd& X,
             "model was configured for '%s', not classification", task.c_str());
         return nullptr;
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-RANDOM-FOREST-ERROR",
             "input has %d features, expected %d", (int)X.cols(), n_features);
         return nullptr;
@@ -279,7 +336,7 @@ QoreListNode* QoreRandomForest::predictRegressionMatrix(const MatrixXd& X,
             "model was configured for '%s', not regression", task.c_str());
         return nullptr;
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-RANDOM-FOREST-ERROR",
             "input has %d features, expected %d", (int)X.cols(), n_features);
         return nullptr;

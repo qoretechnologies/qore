@@ -1,0 +1,71 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlInputValuesLinearTest
+
+#! The linear models handle every input value and size, or raise an exception
+/** (qore#7852) LinearRegression, Ridge, LogisticRegression and SVM.
+*/
+class MlInputValuesLinearTest inherits QUnit::Test {
+    #! a feature count whose normal equations cannot be allocated
+    const HugeFeatures = 6000000;
+
+    constructor() : QUnit::Test("ml input values: linear models", "1.0", \ARGV) {
+        addTestCase("LinearRegression raises an error when a sparse fit needs more memory than can be allocated",
+            \linearRegressionMemoryTest());
+        addTestCase("Ridge raises an error when a sparse fit needs more memory than can be allocated",
+            \ridgeMemoryTest());
+        addTestCase("LogisticRegression refuses a class label that is not a number", \logisticNanLabelTest());
+        addTestCase("SVM refuses a class label that is not a number", \svmNanLabelTest());
+        addTestCase("SVM refuses a class label outside the integer range", \svmLabelRangeTest());
+        set_return_value(main());
+    }
+
+    #! a sparse matrix of one row and @ref HugeFeatures columns
+    static ML::SparseMatrix wideSparse() {
+        return new ML::SparseMatrix(1, HugeFeatures, ({"row": 0, "col": 0, "value": 1.0},));
+    }
+
+    linearRegressionMemoryTest() {
+        ML::LinearRegression lr();
+        assertThrows("ML-LINEAR-REGRESSION-ERROR", \lr.fitMatrixSparse(), (wideSparse(), (1.0,)));
+    }
+
+    ridgeMemoryTest() {
+        ML::Ridge ridge();
+        assertThrows("ML-RIDGE-ERROR", \ridge.fitMatrixSparse(), (wideSparse(), (1.0,)));
+    }
+
+    logisticNanLabelTest() {
+        list<list<float>> x = ((0.0, 0.0), (0.1, 0.0), (5.0, 5.0), (5.0, 5.1), (0.0, 0.1));
+        list<float> y = (0.0, 0.0, 1.0, 1.0, @nan@);
+        ML::LogisticRegression lr();
+        assertThrows("ML-LOGISTIC-REGRESSION-ERROR", \lr.fitMatrix(), (x, y));
+        assertFalse(lr.isFitted());
+        assertThrows("ML-LOGISTIC-REGRESSION-ERROR", \lr.fitMatrixSparse(), (new ML::SparseMatrix(x), y), "sparse");
+        assertFalse(lr.isFitted(), "sparse");
+    }
+
+    svmNanLabelTest() {
+        ML::SVM svm({"seed": 1});
+        assertThrows("ML-SVM-ERROR", \svm.fitMatrix(), (((0.0, 0.0), (0.1, 0.1), (5.0, 5.0), (5.1, 5.1),
+            (0.0, 0.0)), (0, 0, 1, 1, @nan@)));
+        assertFalse(svm.isFitted());
+    }
+
+    svmLabelRangeTest() {
+        # class labels are predicted as integers
+        foreach float label in (1e300, -1e300, @inf@) {
+            ML::SVM svm({"seed": 1});
+            assertThrows("ML-SVM-ERROR", \svm.fitMatrix(), (((0.0,), (1.0,)), (0.0, label)), sprintf("%y", label));
+        }
+    }
+}

@@ -423,6 +423,12 @@ void QoreMLPipeline::fitMatrix(const MatrixXd& X, const VectorXd* y, ExceptionSi
         xsink->raiseException("ML-PIPELINE-ERROR", "pipeline has no steps");
         return;
     }
+    // the target is checked before any step is fit, so that a refused fit leaves the steps as they are
+    if (y && y->size() != X.rows()) {
+        xsink->raiseException("ML-PIPELINE-ERROR", "the target has " QLLD " values but the data has " QLLD
+            " rows; they must match", (int64)y->size(), (int64)X.rows());
+        return;
+    }
 
     MatrixXd current = X;
 

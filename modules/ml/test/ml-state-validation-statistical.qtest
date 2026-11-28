@@ -309,6 +309,8 @@ class MlStateValidationStatisticalTest inherits QUnit::Test {
 
     lofRowCountTest() {
         refused("LOF", lofState({"k_distances": dblv(("1", "1"))}), "fewer k-distances than rows");
+        # the fit refuses data that is not finite (qore#7852)
+        refused("LOF", lofState({"ref_data": mat(3, 2, ("0", "0", "nan", "1", "5", "5"))}), "reference data with NaN");
         refused("LOF", lofState({"lrds": dblv(("1", "1", "1", "1"))}), "more densities than rows");
         refused("LOF", lofState({"neighbors": i32(2) + intv((1,)) + intv((0,))}), "fewer neighbor lists than rows");
         refused("LOF", lofState({"neighbors": le(0xffffffff, 4)}), "a neighbor list count beyond the data");

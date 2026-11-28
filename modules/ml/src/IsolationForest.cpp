@@ -28,7 +28,10 @@
 #include "QC_IsolationForest.h"
 #include "ml_serialization.h"
 
+#include <limits>
+#include <new>
 #include <numeric>
+#include <stdexcept>
 
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclIsolationForestResult;
@@ -68,40 +71,57 @@ void QoreIsolationForest::fit(const MatrixXd& data, ExceptionSink* xsink) {
         return;
     }
 
-    n_features = static_cast<int>(data.cols());
-    actual_sample_size = std::min(sample_size, static_cast<int>(data.rows()));
-
-    // Compute max depth if not specified
-    int max_d = max_depth;
-    if (max_d <= 0) {
-        max_d = static_cast<int>(std::ceil(std::log2(static_cast<double>(actual_sample_size))));
-        if (max_d < 1) {
-            max_d = 1;
-        }
+    // the trees index the rows and columns with int (qore#7852)
+    if (data.rows() > std::numeric_limits<int>::max() || data.cols() > std::numeric_limits<int>::max()) {
+        xsink->raiseException("ML-ISOLATION-FOREST-ERROR", "the training data has " QLLD " rows and " QLLD
+            " columns; at most %d of each are supported", (int64)data.rows(), (int64)data.cols(),
+            std::numeric_limits<int>::max());
+        return;
     }
 
-    trees.clear();
-    trees.reserve(n_trees);
+    try {
+        n_features = static_cast<int>(data.cols());
+        actual_sample_size = std::min(sample_size, static_cast<int>(data.rows()));
 
-    // Create index vector for sampling
-    std::vector<int> all_indices(data.rows());
-    std::iota(all_indices.begin(), all_indices.end(), 0);
-
-    for (int t = 0; t < n_trees; ++t) {
-        if (qore_check_cancel(xsink, "IsolationForest fit")) {
-            return;
+        // Compute max depth if not specified
+        int max_d = max_depth;
+        if (max_d <= 0) {
+            max_d = static_cast<int>(std::ceil(std::log2(static_cast<double>(actual_sample_size))));
+            if (max_d < 1) {
+                max_d = 1;
+            }
         }
 
-        // Random subsample without replacement
-        std::vector<int> sample_indices(all_indices);
-        for (int i = static_cast<int>(sample_indices.size()) - 1; i > 0; --i) {
-            std::uniform_int_distribution<int> dist(0, i);
-            int j = dist(rng);
-            std::swap(sample_indices[i], sample_indices[j]);
-        }
-        sample_indices.resize(actual_sample_size);
+        // the trees are added as they are built, so that the memory follows the work done
+        trees.clear();
+        trees.reserve(std::min(n_trees, 1024));
 
-        trees.push_back(buildTree(data, sample_indices));
+        // Create index vector for sampling
+        std::vector<int> all_indices(data.rows());
+        std::iota(all_indices.begin(), all_indices.end(), 0);
+
+        for (int t = 0; t < n_trees; ++t) {
+            if (qore_check_cancel(xsink, "IsolationForest fit")) {
+                return;
+            }
+
+            // Random subsample without replacement
+            std::vector<int> sample_indices(all_indices);
+            for (int i = static_cast<int>(sample_indices.size()) - 1; i > 0; --i) {
+                std::uniform_int_distribution<int> dist(0, i);
+                int j = dist(rng);
+                std::swap(sample_indices[i], sample_indices[j]);
+            }
+            sample_indices.resize(actual_sample_size);
+
+            trees.push_back(buildTree(data, sample_indices));
+        }
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-ISOLATION-FOREST-ERROR", "not enough memory to fit the isolation forest");
+        return;
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-ISOLATION-FOREST-ERROR", "not enough memory to fit the isolation forest");
+        return;
     }
 
     fitted = true;
@@ -110,7 +130,7 @@ void QoreIsolationForest::fit(const MatrixXd& data, ExceptionSink* xsink) {
 IsolationTree QoreIsolationForest::buildTree(const MatrixXd& data,
     const std::vector<int>& indices) {
     IsolationTree tree;
-    tree.nodes.reserve(2 * actual_sample_size);  // rough upper bound
+    tree.nodes.reserve(2 * static_cast<size_t>(actual_sample_size));  // rough upper bound
 
     int max_d = max_depth;
     if (max_d <= 0) {
@@ -141,11 +161,12 @@ int QoreIsolationForest::buildNode(IsolationTree& tree, const MatrixXd& data,
     std::uniform_int_distribution<int> feat_dist(0, n_features - 1);
     int feat = feat_dist(rng);
 
-    // Find min and max for this feature among the subsampled indices
-    double min_val = data(indices[0], feat);
-    double max_val = min_val;
-    for (size_t i = 1; i < indices.size(); ++i) {
-        double v = data(indices[i], feat);
+    // Find min and max for this feature among the subsampled indices; a value that is not a number is not part of
+    // the range (it goes to the right of the split)
+    double min_val = std::numeric_limits<double>::infinity();
+    double max_val = -std::numeric_limits<double>::infinity();
+    for (int idx : indices) {
+        double v = data(idx, feat);
         if (v < min_val) {
             min_val = v;
         }
@@ -154,16 +175,34 @@ int QoreIsolationForest::buildNode(IsolationTree& tree, const MatrixXd& data,
         }
     }
 
-    // If all values are the same, make this an external node
-    if (min_val >= max_val) {
+    // If all values are the same (or not numbers), make this an external node
+    if (!(min_val < max_val)) {
         tree.nodes[node_idx].feature = -1;
         tree.nodes[node_idx].size = static_cast<int>(indices.size());
         return node_idx;
     }
 
     // Choose a random split point between min and max
-    std::uniform_real_distribution<double> split_dist(min_val, max_val);
-    double split = split_dist(rng);
+    double split;
+    if (std::isfinite(max_val - min_val)) {
+        std::uniform_real_distribution<double> split_dist(min_val, max_val);
+        split = split_dist(rng);
+    } else {
+        // the range is not finite: draw from the finite part of the range, with halved bounds so that the width of
+        // the range is finite
+        double lo = std::isfinite(min_val) ? min_val : -std::numeric_limits<double>::max();
+        double hi = std::isfinite(max_val) ? max_val : std::numeric_limits<double>::max();
+        std::uniform_real_distribution<double> unit_dist(0.0, 1.0);
+        double u = unit_dist(rng);
+        split = (lo / 2.0 + u * (hi / 2.0 - lo / 2.0)) * 2.0;
+        split = std::min(std::max(split, lo), hi);
+        // the split must leave a value on each side: min_val < split <= max_val
+        if (!(min_val < split && split <= max_val)) {
+            tree.nodes[node_idx].feature = -1;
+            tree.nodes[node_idx].size = static_cast<int>(indices.size());
+            return node_idx;
+        }
+    }
 
     tree.nodes[node_idx].feature = feat;
     tree.nodes[node_idx].split_value = split;

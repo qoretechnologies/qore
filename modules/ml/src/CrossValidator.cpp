@@ -28,7 +28,9 @@
 #include "QC_CrossValidator.h"
 
 #include <algorithm>
+#include <new>
 #include <numeric>
+#include <stdexcept>
 
 extern const TypedHashDecl* hashdeclCrossValidationFold;
 
@@ -39,49 +41,60 @@ QoreListNode* QoreCrossValidator::split(int n_samples, ExceptionSink* xsink) {
         return nullptr;
     }
 
-    // Create index array
-    std::vector<int> indices(n_samples);
-    std::iota(indices.begin(), indices.end(), 0);
+    // each fold lists every sample: the folds take memory in proportion to n_samples * n_folds (qore#7852)
+    try {
+        // Create index array
+        std::vector<int> indices(n_samples);
+        std::iota(indices.begin(), indices.end(), 0);
 
-    if (do_shuffle) {
-        std::shuffle(indices.begin(), indices.end(), rng);
-    }
-
-    // Compute fold boundaries
-    int base_size = n_samples / n_folds;
-    int remainder = n_samples % n_folds;
-
-    ReferenceHolder<QoreListNode> rv(
-        new QoreListNode(hashdeclCrossValidationFold->getTypeInfo()), xsink);
-
-    int offset = 0;
-    for (int fold = 0; fold < n_folds; ++fold) {
-        int fold_size = base_size + (fold < remainder ? 1 : 0);
-
-        // Test indices for this fold
-        ReferenceHolder<QoreListNode> test_list(new QoreListNode(bigIntTypeInfo), xsink);
-        for (int j = offset; j < offset + fold_size; ++j) {
-            test_list->push(static_cast<int64>(indices[j]), xsink);
+        if (do_shuffle) {
+            std::shuffle(indices.begin(), indices.end(), rng);
         }
 
-        // Train indices = everything except this fold
-        ReferenceHolder<QoreListNode> train_list(new QoreListNode(bigIntTypeInfo), xsink);
-        for (int j = 0; j < n_samples; ++j) {
-            if (j < offset || j >= offset + fold_size) {
-                train_list->push(static_cast<int64>(indices[j]), xsink);
+        // Compute fold boundaries
+        int base_size = n_samples / n_folds;
+        int remainder = n_samples % n_folds;
+
+        ReferenceHolder<QoreListNode> rv(
+            new QoreListNode(hashdeclCrossValidationFold->getTypeInfo()), xsink);
+
+        int offset = 0;
+        for (int fold = 0; fold < n_folds; ++fold) {
+            if (qore_check_cancel(xsink, "CrossValidator split")) {
+                return nullptr;
             }
+            int fold_size = base_size + (fold < remainder ? 1 : 0);
+
+            // Test indices for this fold
+            ReferenceHolder<QoreListNode> test_list(new QoreListNode(bigIntTypeInfo), xsink);
+            for (int j = offset; j < offset + fold_size; ++j) {
+                test_list->push(static_cast<int64>(indices[j]), xsink);
+            }
+
+            // Train indices = everything except this fold
+            ReferenceHolder<QoreListNode> train_list(new QoreListNode(bigIntTypeInfo), xsink);
+            for (int j = 0; j < n_samples; ++j) {
+                if (j < offset || j >= offset + fold_size) {
+                    train_list->push(static_cast<int64>(indices[j]), xsink);
+                }
+            }
+
+            ReferenceHolder<QoreHashNode> fold_hash(
+                new QoreHashNode(hashdeclCrossValidationFold, xsink), xsink);
+            fold_hash->setKeyValue("train_indices", train_list.release(), xsink);
+            fold_hash->setKeyValue("test_indices", test_list.release(), xsink);
+            fold_hash->setKeyValue("fold", static_cast<int64>(fold), xsink);
+
+            rv->push(fold_hash.release(), xsink);
+
+            offset += fold_size;
         }
 
-        ReferenceHolder<QoreHashNode> fold_hash(
-            new QoreHashNode(hashdeclCrossValidationFold, xsink), xsink);
-        fold_hash->setKeyValue("train_indices", train_list.release(), xsink);
-        fold_hash->setKeyValue("test_indices", test_list.release(), xsink);
-        fold_hash->setKeyValue("fold", static_cast<int64>(fold), xsink);
-
-        rv->push(fold_hash.release(), xsink);
-
-        offset += fold_size;
+        return rv.release();
+    } catch (const std::bad_alloc&) {
+    } catch (const std::length_error&) {
     }
-
-    return rv.release();
+    xsink->raiseException("ML-CROSS-VALIDATOR-ERROR", "the %d folds of %d samples do not fit in the available memory",
+        n_folds, n_samples);
+    return nullptr;
 }

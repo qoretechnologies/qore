@@ -55,6 +55,9 @@ qclass PageHinkley [arg=QorePageHinkley* ph; ns=Qore::ML; flags=final];
       reduce false alarms but slow detection of real drift.
     - \c min_instances (int): minimum number of observations before testing
       for drift (default 30). Prevents false alarms during the warm-up period.
+
+    @throw ML-PAGEHINKLEY-ERROR \c delta or \c lambda is not a number greater than 0, or \c min_instances is less
+    than 1
 */
 PageHinkley::constructor(*hash<auto> options) {
     double delta = 0.005;
@@ -74,12 +77,13 @@ PageHinkley::constructor(*hash<auto> options) {
             min_instances = (int)v.getAsBigInt();
         }
     }
-    if (delta <= 0) {
+    // a delta or lambda that is not a number is refused (qore#7852)
+    if (!(delta > 0)) {
         xsink->raiseException("ML-PAGEHINKLEY-ERROR",
             "delta must be greater than 0, got %f", delta);
         return;
     }
-    if (lambda <= 0) {
+    if (!(lambda > 0)) {
         xsink->raiseException("ML-PAGEHINKLEY-ERROR",
             "lambda must be greater than 0, got %f", lambda);
         return;
@@ -100,10 +104,17 @@ PageHinkley::copy() {
 }
 
 //! Adds a new observation to the detector
-/** @param value the numeric observation (e.g., prediction error, metric value)
+/** @param value the numeric observation (e.g., prediction error, metric value); it must be a finite number
     @return True if drift was detected after adding this value
+
+    @throw ML-PAGEHINKLEY-ERROR the value is not a finite number; the detector is unchanged
 */
 bool PageHinkley::add(float value) {
+    // an observation that is not a finite number would make the mean and the sums not a number (qore#7852)
+    if (!std::isfinite(value)) {
+        xsink->raiseException("ML-PAGEHINKLEY-ERROR", "an observation must be a finite number; got %g", value);
+        return false;
+    }
     return ph->add(value);
 }
 

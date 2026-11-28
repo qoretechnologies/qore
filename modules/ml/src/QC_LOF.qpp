@@ -102,7 +102,8 @@ LOF::constructor(*hash<auto> options) {
             "k must be >= 1; got " QLLD, k);
         return;
     }
-    if (threshold <= 0.0) {
+    // a threshold that is not a number is refused (qore#7852)
+    if (!(threshold > 0.0)) {
         xsink->raiseException("ML-LOF-ERROR",
             "threshold must be > 0.0; got %f", threshold);
         return;
@@ -131,7 +132,7 @@ lof.fit(data_records);
     @endcode
 
     @throw ML-DATA-ERROR if data is empty or has no numeric fields
-    @throw ML-LOF-ERROR if fitting fails
+    @throw ML-LOF-ERROR if fitting fails, or the data has a value that is not a finite number
 */
 nothing LOF::fit(list<hash<auto>> data) {
     std::vector<std::string> field_names;
@@ -139,8 +140,11 @@ nothing LOF::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    lof->setFieldNames(field_names);
     lof->fit(matrix, xsink);
+    // a refused fit keeps the model and its field names
+    if (!*xsink) {
+        lof->setFieldNames(field_names);
+    }
 }
 
 //! Trains the model on a numeric matrix
@@ -152,6 +156,7 @@ lof.fitMatrix(((1.0, 2.0), (3.0, 4.0), (5.0, 6.0)));
     @endcode
 
     @throw ML-DATA-ERROR if the matrix is empty or malformed
+    @throw ML-LOF-ERROR if the data has a value that is not a finite number
 */
 nothing LOF::fitMatrix(list<list<float>> matrix) {
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
@@ -175,7 +180,8 @@ nothing LOF::fitMatrix(list<list<float>> matrix) {
 hash<LOFResult> result = lof.score({"x": 10.0, "y": 10.0});
     @endcode
 
-    @throw ML-LOF-ERROR if the model has not been fitted or input dimensions mismatch
+    @throw ML-LOF-ERROR if the model has not been fitted, input dimensions mismatch, or the input has a value that
+    is not a finite number
 */
 hash<LOFResult> LOF::score(hash<auto> record) {
     const std::vector<std::string>& field_names = lof->getFieldNames();
@@ -201,7 +207,8 @@ hash<LOFResult> LOF::score(hash<auto> record) {
 list<hash<LOFResult>> results = lof.scoreMatrix(test_data);
     @endcode
 
-    @throw ML-LOF-ERROR if the model has not been fitted or input dimensions mismatch
+    @throw ML-LOF-ERROR if the model has not been fitted, input dimensions mismatch, or the input has a value that
+    is not a finite number
 */
 list<hash<LOFResult>> LOF::scoreMatrix(list<list<float>> matrix) {
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
