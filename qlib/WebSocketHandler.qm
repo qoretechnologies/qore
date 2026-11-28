@@ -3724,7 +3724,9 @@ handler.setCloseTimeout(2s);
             deferred = True;
             # tell the server that this handler runs its end of the connection (ws_end)
             accept_end();
-            ws_poll_op.setDoneCallback(end);
+            # handed over, so that this frame keeps no reference to it if the end runs before this call returns: it is
+            # released in the thread that runs it (qore#7986)
+            ws_poll_op.setDoneCallback(remove end);
             # If stop() was called during the setup window (before setWsPollOp() wired the poll op),
             # its transport close was skipped; replay it now that the poll op is registered so the
             # connection is torn down instead of lingering until an unrelated timeout.  An error is logged, not
@@ -3798,7 +3800,9 @@ handler.setCloseTimeout(2s);
             deferred = True;
             accept_end();
             stream_proc.setDoneCallback(sub () {
-                submit_end(end);
+                # the end is handed over to the thread that runs it (qore#7986): the stream processor keeps this
+                # callback while it runs, and it runs once
+                submit_end(remove end);
             });
             # If stop() was called during the setup window (before setStreamProcessor() wired the processor), its
             # transport close was skipped; replay it now that the processor is wired.  An error is logged, not

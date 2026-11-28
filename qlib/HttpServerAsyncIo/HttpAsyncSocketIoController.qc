@@ -1484,15 +1484,24 @@ public class HttpAsyncSocketIoController {
         # sent) hands itself over to the thread that calls the callback (qore#7339); the call is created by a static
         # method, as this can run in the destructor (its cancel callbacks), where a closure created here would refer
         # to the object being destroyed, which background refuses
-        code<nothing()> c = AsyncIoController::wrapModuleCleanupWork(
+        *code<nothing()> c = AsyncIoController::wrapModuleCleanupWork(
             HttpAsyncSocketIoController::getSendResultCall(callback, sent));
+        # the call is handed over to the worker that runs it, and given back only if the submission fails, so that it
+        # is released in the worker, not in this thread (qore#7986); the callback itself is also kept by the callers
+        # (the connection's information and the watch of the response's transmission)
+        *code<nothing()> unsubmitted;
         try {
-            submitToHandlerPool(target, c);
+            submitToHandlerPoolOrGiveBack(target, remove c, \unsubmitted);
         } catch (hash<ExceptionInfo> ex) {
             # the handler pool no longer accepts tasks (the controller is stopping); the callback must still be
             # called exactly once
             log(LoggerLevel::DEBUG, "cannot submit a response transmission result to the handler pool: %s: %s",
                 ex.err, ex.desc);
+            c = remove unsubmitted;
+            if (!c) {
+                # a task took the call: it runs there
+                return;
+            }
             # the callback runs in a closure of this module, as on the handler pool: a callable that restricted
             # code created is not scheduled onto another thread itself (qore#7056)
             background c();
@@ -1545,7 +1554,9 @@ public class HttpAsyncSocketIoController {
         destructors that it runs) is in the worker, inside its active count,
         also when the worker ends before this call returns (qore#7792); a
         caller that keeps its own reference to \a body until the call returns
-        (to run it elsewhere if the submission fails) releases it there instead.
+        releases it there instead: a caller that runs it elsewhere if the
+        submission fails gets it back from submitToHandlerPoolOrGiveBack()
+        (qore#7986).
 
         Exceptions raised by \a body are not caught here; callers may add their
         own try/catch inside \a body for dispatch-specific error handling.
@@ -1579,6 +1590,47 @@ public class HttpAsyncSocketIoController {
         # (qore#7792); if the submission fails, the handoff releases it here without running it
         Priv::HttpHandlerHandoff handoff(target, remove body);
         submitHandlerTask(pool, handlerTaskRunner(pool, handoff));
+    }
+
+    #! Submits code to the handler pool with submitToHandlerPool() and hands it over; gives it back if it fails
+    /** For a caller that runs the code elsewhere when the handler pool does not take it (it is stopping), and that
+        must therefore get it back: the code is handed over to the task that runs it, so this call and its caller keep
+        no reference to it, and its release (and the destructors that it runs) is in the worker, inside its active
+        count, also when the worker ends before this call returns (qore#7986).  When the submission raises an
+        exception, \a unsubmitted is set to the code, which has not run, and the exception is raised again; the caller
+        then runs it, once, or releases it.  The code is given back to this call or taken by a task, never both: if
+        no code is given back (only possible with an override of submitToHandlerPool() that raises an exception after
+        its submission), a task took the code, which runs there.
+
+        The caller passes the code with <tt>remove</tt> (ex: <tt>submitToHandlerPoolOrGiveBack(target, remove c,
+        \\unsubmitted)</tt>), so that it keeps no reference of its own.  The code is submitted with
+        submitToHandlerPool(), and so with an override of it, as a closure of this module that runs it.
+
+        @param target the async target whose dispatch hooks should wrap the call
+        @param body the user-code closure to run on a handler-pool thread
+        @param unsubmitted set to \a body when this call raises an exception, unless a task took it; not changed
+        otherwise
+
+        @throw PERMISSION-DENIED \a body, or the class of \a target, whose dispatch hooks run around it, was authored
+        by code restricted from the \c THREAD_CONTROL domain (see
+        @ref Qore::check_thread_callable() "check_thread_callable()")
+        @throw any exception raised by submitToHandlerPool() (e.g. when stopping)
+
+        @since HttpServerAsyncIo 1.0
+    */
+    submitToHandlerPoolOrGiveBack(HttpAsyncTarget target, code<nothing()> body,
+            reference<*code<nothing()>> unsubmitted) {
+        *Priv::HttpHandlerWorkItem item;
+        try {
+            # the code is checked here, as the closure submitted for it is code of this module (qore#7056)
+            check_thread_callable(body, "HttpAsyncSocketIoController::submitToHandlerPoolOrGiveBack()");
+            item = new Priv::HttpHandlerWorkItem(remove body);
+            submitToHandlerPool(target, Priv::HttpHandlerWorkItem::getRunner(item));
+        } catch () {
+            # the code that no task took is given back; one that a task took runs there
+            unsubmitted = exists body ? remove body : (item ? item.take() : NOTHING);
+            rethrow;
+        }
     }
 
     #! Submits the work item of an HTTP/1.1 dispatch to the handler pool; see submitToHandlerPool()
@@ -6693,13 +6745,20 @@ public class HttpAsyncSocketIoController {
         if (!cb) {
             return;
         }
-        runOnHandlerPool(target, sub () {
+        # the call is created by another method, so that this frame keeps no reference to the callback, which is
+        # handed over to the thread that runs it (qore#7986)
+        runOnHandlerPool(target, getSseCloseCall(remove cb, uh));
+    }
+
+    #! Returns the call of the close callback of an SSE stream, which logs an exception that the callback raises
+    private:internal code<nothing()> getSseCloseCall(code<nothing()> cb, string uh) {
+        return sub () {
             try {
                 cb();
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "SSE close callback threw for %s: %s: %s", uh, ex.err, ex.desc);
             }
-        });
+        };
     }
 
     #! Ends the SSE stream of a connection that has been removed, if it has one; see dispatchSseStreamEnd()
@@ -6726,32 +6785,43 @@ public class HttpAsyncSocketIoController {
     private persistentRequestReturned(HttpAsyncTarget target, hash<HttpConnectionInfo> info,
             HttpPersistentRequestEnd pend) {
         pend.requestReturned(target, info, sub (code<nothing()> c) {
-            runOnHandlerPool(target, c);
+            # the code is handed over (qore#7986)
+            runOnHandlerPool(target, remove c);
         });
     }
 
     #! Runs code on a thread of the handler pool, on a thread of its own if the pool does not take it (when it is
     #! stopping), or in the calling thread if no thread can be started
-    /** For code that must run exactly once, such as the end of a stream.
+    /** For code that must run exactly once, such as the end of a stream.  The caller hands the code over
+        (<tt>remove</tt>): a task of the handler pool that runs it releases it, not the calling thread (qore#7986).
     */
     private:internal runOnHandlerPool(*HttpAsyncTarget target, code<nothing()> c) {
         # work of the module cleanup that runs this code on another thread hands itself over to it (qore#7239,
         # qore#7339); code that cannot run on another thread (qore#7056) is then refused here, in the caller, which
-        # passes only code of this module
-        c = AsyncIoController::wrapModuleCleanupWork(c);
+        # passes only code of this module; the code is handed over to the wrapper, so that this frame keeps no
+        # reference to it
+        *code<nothing()> w = AsyncIoController::wrapModuleCleanupWork(remove c);
         if (target) {
+            # the code is handed over to the task that runs it, and given back only if the submission fails
+            # (qore#7986)
+            *code<nothing()> unsubmitted;
             try {
-                submitToHandlerPool(target, c);
+                submitToHandlerPoolOrGiveBack(target, remove w, \unsubmitted);
                 return;
             } catch (hash<ExceptionInfo> ex) {
                 # the pool is stopping: run it on a thread of its own
+                w = remove unsubmitted;
+                if (!w) {
+                    # a task took the code: it runs there
+                    return;
+                }
             }
         }
         try {
-            background c();
+            background w();
         } catch () {
             # no thread can be started (a thread limit): the code must still run, so it runs here
-            c();
+            w();
         }
     }
 
@@ -8016,6 +8086,40 @@ class HttpHandlerHandoff {
             # not expected: the body ends its dispatch without raising an exception
             @assert(False, sprintf("%s: %s", ex.err, ex.desc));
         }
+    }
+}
+
+#! Code that is handed over to the thread that runs it, or given back to its submitter if no thread takes it (qore#7986)
+/** The closure that runs it (getRunner()) refers only to this object: the submitter keeps no reference to the code,
+    so the code is released in the thread that runs it, when it has run (in a task of the handler pool: inside the
+    worker's active count), also when that thread ends before the submission returns.  The code is taken once: by
+    the runner or by the submitter of a submission that failed
+    (HttpAsyncSocketIoController::submitToHandlerPoolOrGiveBack())
+*/
+class HttpHandlerWorkItem {
+    private {
+        *code<nothing()> body;
+    }
+
+    constructor(code<nothing()> body) {
+        self.body = remove body;
+    }
+
+    #! Returns the code and releases this object's reference to it; only the first call returns it
+    *code<nothing()> take() {
+        return remove body;
+    }
+
+    #! Returns a closure that takes the code of the given work item and runs it; it does nothing if the code was taken
+    /** Static, so that the closure refers only to the work item
+    */
+    static code<nothing()> getRunner(HttpHandlerWorkItem item) {
+        return sub () {
+            *code<nothing()> body = item.take();
+            if (body) {
+                body();
+            }
+        };
     }
 }
 
