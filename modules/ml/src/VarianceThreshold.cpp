@@ -166,7 +166,7 @@ QoreListNode* QoreVarianceThreshold::getSupport(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreVarianceThreshold::serializeState() const {
+std::vector<uint8_t> QoreVarianceThreshold::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     MLSerialization::writeScalar(buf, threshold);
     MLSerialization::writeInt32(buf, n_features);

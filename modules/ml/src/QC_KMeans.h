@@ -56,7 +56,6 @@ public:
     }
 
     DLLLOCAL int getK() const { return k; }
-    DLLLOCAL bool isFitted() const override { return fitted; }
 
     DLLLOCAL std::string getAlgorithmName() const override { return "KMeans"; }
 
@@ -83,18 +82,25 @@ public:
     DLLLOCAL QoreListNode* getCentroids(ExceptionSink* xsink);
 
     //! Get inertia (sum of squared distances)
-    DLLLOCAL double getInertia() const { return inertia; }
-
-    //! Store field names for hash-based input
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
-
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
+    DLLLOCAL double getInertia() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return inertia;
+    }
 
     //! Deserialize model state from binary
     DLLLOCAL static QoreKMeans* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     int k;
@@ -110,8 +116,6 @@ private:
     double inertia = 0.0;
     bool fitted = false;
     std::vector<std::string> field_names;
-
-    mutable std::mutex mtx;
 
     //! Initialize centroids using k-means++
     DLLLOCAL void initKMeansPP(const MatrixXd& data);

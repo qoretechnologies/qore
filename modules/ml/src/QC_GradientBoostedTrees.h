@@ -54,28 +54,20 @@ public:
 
     DLLLOCAL QoreHashNode* getFeatureImportances(ExceptionSink* xsink) const;
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "GradientBoostedTrees"; }
-    DLLLOCAL int getActualEstimators() const { return actual_n_estimators; }
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
-    DLLLOCAL void setTargetField(const std::string& name) {
-        target_field = name;
-    }
-    DLLLOCAL const std::string& getTargetField() const {
-        return target_field;
+    DLLLOCAL int getActualEstimators() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return actual_n_estimators;
     }
 
     //! Get all tree data for ONNX export
     DLLLOCAL QoreListNode* getTreesData(ExceptionSink* xsink) const;
 
     //! Get initial prediction (regression / binary classification)
-    DLLLOCAL double getInitialPrediction() const { return initial_prediction; }
+    DLLLOCAL double getInitialPrediction() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return initial_prediction;
+    }
 
     //! Get initial predictions (multiclass)
     DLLLOCAL QoreListNode* getInitialPredictions(ExceptionSink* xsink) const;
@@ -84,20 +76,43 @@ public:
     DLLLOCAL double getLearningRate() const { return learning_rate; }
 
     //! Get number of trees
-    DLLLOCAL int getNumTrees() const { return static_cast<int>(trees.size()); }
+    DLLLOCAL int getNumTrees() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return static_cast<int>(trees.size());
+    }
 
     //! Get number of features
-    DLLLOCAL int getNumFeatures() const { return n_features; }
+    DLLLOCAL int getNumFeatures() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return n_features;
+    }
 
     //! Get number of classes (0 for regression)
-    DLLLOCAL int getNumClasses() const { return n_classes; }
+    DLLLOCAL int getNumClasses() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return n_classes;
+    }
 
     //! Get class labels
     DLLLOCAL QoreListNode* getClasses(ExceptionSink* xsink) const;
 
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreGradientBoostedTrees* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
+
+    DLLLOCAL std::string getTargetFieldLocked() const override {
+        return target_field;
+    }
 
 private:
     int n_estimators;
@@ -121,7 +136,6 @@ private:
     std::vector<std::string> field_names;
     std::string target_field;
     bool fitted = false;
-    mutable std::mutex mtx;
 
     DLLLOCAL QoreHashNode* predictInternal(const RowVectorXd& point,
         ExceptionSink* xsink) const;

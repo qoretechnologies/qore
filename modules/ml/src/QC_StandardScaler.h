@@ -66,17 +66,10 @@ public:
     DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names = nullptr);
 
-    //! Whether the scaler has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "StandardScaler"; }
 
     //! Get model info as a Qore hash
     DLLLOCAL QoreHashNode* getInfo(ExceptionSink* xsink) const;
-
-    //! Store field names for hash-based input
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
 
     //! Transform a single row (hash API helper, no lock, no fitted check)
     DLLLOCAL RowVectorXd transformRow(const RowVectorXd& row, ExceptionSink* xsink) const;
@@ -85,13 +78,10 @@ public:
     DLLLOCAL RowVectorXd inverseTransformRow(const RowVectorXd& row, ExceptionSink* xsink) const;
 
     //! Get number of features
-    DLLLOCAL int getNumFeatures() const { return n_features; }
-
-    //! Get the mean vector (for serialization)
-    DLLLOCAL const VectorXd& getMean() const { return mean_vec; }
-
-    //! Get the std vector (for serialization)
-    DLLLOCAL const VectorXd& getStd() const { return std_vec; }
+    DLLLOCAL int getNumFeatures() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return n_features;
+    }
 
     //! Get the mean vector as a Qore list (thread-safe, checks fitted)
     DLLLOCAL QoreListNode* getMeanAsList(ExceptionSink* xsink) const;
@@ -99,12 +89,20 @@ public:
     //! Get the std vector as a Qore list (thread-safe, checks fitted)
     DLLLOCAL QoreListNode* getStdAsList(ExceptionSink* xsink) const;
 
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QoreStandardScaler* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     bool with_mean;
@@ -117,7 +115,6 @@ private:
 
     std::vector<std::string> field_names;
 
-    mutable std::mutex mtx;
 };
 
 #endif // _QORE_MODULE_ML_QC_STANDARDSCALER_H

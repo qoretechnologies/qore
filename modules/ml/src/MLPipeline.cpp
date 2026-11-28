@@ -87,8 +87,7 @@ bool resolvePipelineStep(const std::string& algorithm, PipelineStepType& type_ou
 
 } // namespace
 
-std::vector<uint8_t> QoreMLPipeline::serializeState() const {
-    std::lock_guard<std::mutex> lk(mtx);
+std::vector<uint8_t> QoreMLPipeline::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     MLSerialization::writeBool(buf, fitted);
     MLSerialization::writeUint32(buf, static_cast<uint32_t>(steps.size()));

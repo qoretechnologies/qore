@@ -240,6 +240,7 @@ void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vect
     }
 
     fitted = true;
+    ML_DBG_HOLD_POINT("fit-field-names");
     if (names) {
         field_names.swap(new_names);
     }
@@ -481,7 +482,7 @@ QoreListNode* QoreKMeans::getCentroids(ExceptionSink* xsink) {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreKMeans::serializeState() const {
+std::vector<uint8_t> QoreKMeans::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, k);

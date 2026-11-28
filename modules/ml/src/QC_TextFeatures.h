@@ -49,17 +49,21 @@ public:
     //! Get the vocabulary terms in index order
     DLLLOCAL QoreListNode* getVocabulary(ExceptionSink* xsink) const;
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "TextFeatures"; }
 
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
-
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreTextFeatures* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     //! Tokenize a text string (whitespace or subword depending on mode)
@@ -79,7 +83,6 @@ private:
     int n_features = 0;     //!< vocabulary size after fitting
     bool fitted = false;
     std::vector<std::string> field_names;   //!< vocabulary terms in index order
-    mutable std::mutex mtx;
 };
 
 #endif

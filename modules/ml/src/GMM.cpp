@@ -642,7 +642,7 @@ double QoreGMM::getLogLikelihood(ExceptionSink* xsink) const {
     return log_likelihood;
 }
 
-std::vector<uint8_t> QoreGMM::serializeState() const {
+std::vector<uint8_t> QoreGMM::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, n_components);

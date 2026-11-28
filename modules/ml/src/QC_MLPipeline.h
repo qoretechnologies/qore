@@ -135,31 +135,34 @@ public:
     //! PredictMatrix: transform + estimator.predictMatrix
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
 
-    //! Whether the pipeline has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     //! Algorithm tag used by the serialization framework
     DLLLOCAL std::string getAlgorithmName() const override { return "MLPipeline"; }
 
     //! Get the number of steps
-    DLLLOCAL int getNumSteps() const { return static_cast<int>(steps.size()); }
+    DLLLOCAL int getNumSteps() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return static_cast<int>(steps.size());
+    }
 
     //! Get step names
     DLLLOCAL QoreListNode* getStepNames(ExceptionSink* xsink) const;
 
-    //! Serialize the pipeline (each step packed by algorithm tag + bytes)
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize a pipeline blob; constructs child QoreObjects via getProgram()
     DLLLOCAL static QoreMLPipeline* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
 
 private:
     std::vector<PipelineStep> steps;
     bool fitted = false;
     //! true if the references to the step objects are held here instead of by the object's steps member
     bool owns_steps = true;
-    mutable std::mutex mtx;
 
     //! Sets the steps internal member of the MLPipeline object to the step objects; must be called with the lock held
     DLLLOCAL int setStepsMember(QoreObject* self, ExceptionSink* xsink);

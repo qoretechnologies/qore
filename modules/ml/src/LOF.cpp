@@ -241,7 +241,7 @@ QoreListNode* QoreLOF::scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) c
     return rv.release();
 }
 
-std::vector<uint8_t> QoreLOF::serializeState() const {
+std::vector<uint8_t> QoreLOF::serializeStateLocked() const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, k);

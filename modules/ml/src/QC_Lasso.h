@@ -68,9 +68,6 @@ public:
     //! Predict for multiple rows
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
 
-    //! Whether the model has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "Lasso"; }
 
     //! Get coefficients as a Qore list
@@ -92,7 +89,10 @@ public:
     DLLLOCAL double getTol() const { return tol; }
 
     //! Get the number of coordinate descent iterations actually executed
-    DLLLOCAL int getIterationsRun() const { return iterations_run; }
+    DLLLOCAL int getIterationsRun() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return iterations_run;
+    }
 
     //! Get feature means used for normalization as a Qore list
     DLLLOCAL QoreListNode* getFeatureMeans(ExceptionSink* xsink) const;
@@ -109,20 +109,24 @@ public:
     //! Get model info (coefficients, intercept, r_squared, n_features, alpha, iterations_run)
     DLLLOCAL QoreHashNode* getModelInfo(ExceptionSink* xsink) const;
 
-    //! Store field names for hash-based input
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
-
-    //! Store the target field name
-    DLLLOCAL void setTargetField(const std::string& name) { target_field = name; }
-    DLLLOCAL const std::string& getTargetField() const { return target_field; }
-
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QoreLasso* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
+
+    DLLLOCAL std::string getTargetFieldLocked() const override {
+        return target_field;
+    }
 
 private:
     double alpha;
@@ -150,9 +154,6 @@ private:
     //! Field names for hash-based API
     std::vector<std::string> field_names;
     std::string target_field;
-
-    //! Mutex protecting fit/predict
-    mutable std::mutex mtx;
 
     //! Soft-thresholding operator for L1 penalty
     DLLLOCAL static double softThreshold(double x, double lambda);

@@ -82,30 +82,34 @@ public:
     //! Score multiple rows (thread-safe after fitting)
     DLLLOCAL QoreListNode* scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const;
 
-    //! Whether the model has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "IsolationForest"; }
 
     //! Getters
     DLLLOCAL int getNumTrees() const { return n_trees; }
     DLLLOCAL int getSampleSize() const { return sample_size; }
     DLLLOCAL double getThreshold() const { return threshold; }
-    DLLLOCAL int getActualSampleSize() const { return actual_sample_size; }
+    DLLLOCAL int getActualSampleSize() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return actual_sample_size;
+    }
 
     //! Get the tree ensemble as a Qore list of lists of hashes
     DLLLOCAL QoreListNode* getTrees(ExceptionSink* xsink) const;
 
-    //! Store field names for hash-based input
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
-
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QoreIsolationForest* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked() const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     int n_trees;
@@ -119,9 +123,6 @@ private:
 
     std::vector<IsolationTree> trees;
     std::vector<std::string> field_names;
-
-    //! Mutex protecting fit() against concurrent fit/score calls
-    mutable std::mutex mtx;
 
     //! Build a single isolation tree from a subsample
     DLLLOCAL IsolationTree buildTree(const MatrixXd& data, const std::vector<int>& indices);
