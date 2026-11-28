@@ -124,6 +124,7 @@ cancellation scopes (see "Cancellation scopes" in design/cooperative-cancellatio
 |---|---|---|---|
 | `QCR_THREAD_CANCEL` | `cancel_thread()` | `clear_thread_cancel()`, an out-of-scope drop | `THREAD-CANCELLED` |
 | `QCR_SANDBOX_LIMIT` | the watchdog | the thread itself, when it has no expired budget left | `SANDBOX-TIMEOUT` |
+| `QCR_SCOPE_CANCEL` | a cancellation scope's deadline (the watchdog) or `CancellationScope::cancel()` | the thread itself, when none of its scopes is requested | `THREAD-CANCELLED` (`arg.source` `"scope"`) |
 
 - The hot path is unchanged: one seq_cst load of the word; waits that registered for a wakeup see any bit.
 - `clear_thread_cancel()` clears only `QCR_THREAD_CANCEL`, so sandboxed code cannot clear a timeout. Catching
@@ -137,7 +138,11 @@ cancellation scopes (see "Cancellation scopes" in design/cooperative-cancellatio
   (`interrupt_flags`, with `QSB_INTR_REQUESTED`), and `checkIOInterrupt()` maps its bits to the exception, so phase 4
   can add the memory over-limit bit to the same word as the issue proposes.
 - Order in `qore_check_cancel()`: the limit bit first (it cannot be cleared and ends the whole call), then a thread
-  cancellation, then a sandbox-wide interrupt.
+  cancellation, then a sandbox-wide interrupt, then the request of the outermost requested cancellation scope (see
+  "Cancellation Scopes" in [cooperative-cancellation.md](cooperative-cancellation.md#cancellation-scopes)): a scope,
+  which sandboxed code can create without `THREAD_CONTROL`, never hides a limit, an interrupt or a host request.
+  `clear_thread_cancel()` does not clear `QCR_SCOPE_CANCEL`; a scope's memory is charged to the memory limit of the
+  call that creates it, and a thread can have at most 1024 scopes.
 - Cancellation deferral in trusted code (`defer_thread_cancel()`, `QoreCancelDeferralHelper`, thread teardown)
   defers `SANDBOX-TIMEOUT` like the other reasons, so trusted cleanup code can finish.  Sandboxed code never runs
   under a deferral (qore#5634): entering a sandboxed Program suspends it, and `defer_thread_cancel()` called by
