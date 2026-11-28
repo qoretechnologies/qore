@@ -212,6 +212,17 @@ class BuildCheckScriptStampsTest(unittest.TestCase):
         self.assertEqual(header_time, self.mtimes(header))
         self.assert_runs()
 
+        # a file that CMake reads: refused until a build has configured the build again, which leaves CMakeCache.txt
+        # as it was (CMake writes it only when the cache changes) and writes the generator's files
+        self.age(5)
+        cache_time = self.mtimes("CMakeCache.txt")
+        path = self.tree / "CMakeLists.txt"
+        path.write_text(path.read_text() + "# a change that leaves the configuration as it was\n")
+        self.assert_refused("CMakeLists.txt")
+        self.build_all()
+        self.assertEqual(cache_time, self.mtimes("CMakeCache.txt"))
+        self.assert_runs()
+
     def test_a_script_change_is_accepted_once_a_build_ran_the_script(self):
         for generator in self.generators():
             with self.subTest(generator=generator):

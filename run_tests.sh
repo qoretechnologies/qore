@@ -707,8 +707,9 @@ fi
 #   new file that git does not know of is not seen.  The times tell what a build has only as far as the build writes
 #   what the tests use again, so these cases are not seen, and QORE_TEST_ALLOW_BUILD_MISMATCH=1 runs one that is
 #   refused wrongly:
-#   - a configure that is not followed by a build hides a change of a CMake file (CMakeCache.txt is written), and a
-#     source of lib/ that a CMake file adds is in no depfile until a build compiles it (see read_libqore_sources());
+#   - a configure that is not followed by a build hides a change of a CMake file (the generator's files are written),
+#     and a source of lib/ that a CMake file adds is in no depfile until a build compiles it (see
+#     read_libqore_sources());
 #   - a CMake file that CMake did not read when it configured the build and that no custom command of the build depends
 #     on or runs is not compared (cmake_read_file(), read_cmake_inputs()): a script that a command touching no stamp
 #     runs without depending on it (a POST_BUILD command), a record that a tool reads, and a new file that the next
@@ -1125,7 +1126,10 @@ $libqore_sources
 # CMAKE_MAKEFILE_DEPENDS list of <build>/CMakeFiles/Makefile.cmake (the Makefile generators) or the inputs of the
 # RERUN_CMAKE statement of the Ninja files (see below), and CMAKE_INPUTS_KNOWN to 1; where neither can be read within
 # the time limit, or the list does not name the tree's CMakeLists.txt, CMAKE_INPUTS_KNOWN is 0, and every CMake file is
-# compared (issue #7900).
+# compared (issue #7900).  It sets CMAKE_CONFIGURE_STAMP to the file that the generator writes whenever CMake
+# configures the build, which a file that CMake read is compared with: CMakeFiles/Makefile.cmake, build.ninja
+# (CMakeFiles/common.ninja with Ninja Multi-Config), or else CMakeCache.txt; CMake writes CMakeCache.txt only when the
+# cache changes, so that a configure after a change of a CMake file leaves it older than the change (issue #7902).
 # In the same read, it sets CMAKE_COMMAND_DEPS to the files of the CMake kinds of the tree (those of the case in
 # build_references()) that a custom command of the build depends on or runs, each with a file that the command writes
 # whenever it runs, as "<file><TAB><written file>" lines, the written file an absolute path (issue #7902):
@@ -1158,6 +1162,7 @@ read_cmake_inputs() {
     CMAKE_INPUTS_KNOWN=0
     CMAKE_INPUTS=""
     CMAKE_COMMAND_DEPS=""
+    CMAKE_CONFIGURE_STAMP=$QORE_BUILD_DIR/CMakeCache.txt
     if [ -f "$QORE_BUILD_DIR/CMakeFiles/Makefile.cmake" ]; then
         set -- "$QORE_BUILD_DIR/CMakeFiles/Makefile.cmake"
         cmake_inputs_kind=make
@@ -1185,6 +1190,8 @@ read_cmake_inputs() {
     else
         return
     fi
+    # the first file is the one that the generator writes whenever CMake configures the build (see above)
+    CMAKE_CONFIGURE_STAMP=$1
     # $(...): backslashes in the program are not taken by the shell, as in `...`.  The program prints "I<TAB><file>"
     # for a file that CMake read, "C<TAB><file><TAB><written file>" for a pair of CMAKE_COMMAND_DEPS, and "K" at the
     # end if the list of the files that CMake read names the tree CMakeLists.txt.
@@ -1668,10 +1675,11 @@ COMMAND_DEPS_EOF
 # files costs little.  Only a file of a kind that a target compiles is compared, and only with what the tests use,
 # never with an object of a helper target that a normal build does not make again (such as one that compiles libqore's
 # sources once more), which would keep a file refused for good:
-# - a CMake file: CMakeCache.txt, which CMake writes when it configures the build again, if CMake read the file when
-#   it configured the build (cmake_read_file()), and the files that the custom commands that depend on it or run it
-#   write whenever they run (their stamps, or else their first outputs; see read_cmake_inputs()); under examples/, only
-#   CMakeCache.txt, and only for one in a directory that CMake has processed;
+# - a CMake file: the file that the generator writes when CMake configures the build again (CMAKE_CONFIGURE_STAMP, see
+#   read_cmake_inputs()), if CMake read the file when it configured the build (cmake_read_file()), and the files that
+#   the custom commands that depend on it or run it write whenever they run (their stamps, or else their first outputs;
+#   see read_cmake_inputs()); under examples/, only that file, and only for one in a directory that CMake has
+#   processed;
 # - a source of a module in qlib (.qm, .qc; not its other files, which the .qmod does not hold): the module's .qmod
 #   (see qlib_module_qmod()), or nothing (it is loaded from its source);
 # - a source of libqore (lib/: C, C++, qpp, bison, flex, assembler and headers): libqore, but nothing for a C or C++
@@ -1694,14 +1702,17 @@ build_references() {
             # only one that CMake has processed (a build directory of its own): a test compiles some fixtures with a
             # CMakeLists.txt of their own when it runs
             if [ -d "$QORE_BUILD_DIR/${1%/*}/CMakeFiles" ]; then
-                add_build_refs "$QORE_BUILD_DIR/CMakeCache.txt"
+                if [ $CMAKE_INPUTS_READ -eq 0 ]; then
+                    read_cmake_inputs
+                fi
+                add_build_refs "$CMAKE_CONFIGURE_STAMP"
             fi
             ;;
         CMakeLists.txt|*/CMakeLists.txt|*.cmake|cmake/*|*.in)
             # only a file that CMake read when it configured the build (see read_cmake_inputs()): not a file of cmake/
             # that only a tool reads, such as cmake/module-api-headers.txt (issue #7900)
             if cmake_read_file "$1"; then
-                add_build_refs "$QORE_BUILD_DIR/CMakeCache.txt"
+                add_build_refs "$CMAKE_CONFIGURE_STAMP"
             fi
             # and the stamps of the custom commands that depend on it or run it: a script that the build runs, such as
             # cmake/QoreWriteAOTLinkConfig.cmake (issue #7902)

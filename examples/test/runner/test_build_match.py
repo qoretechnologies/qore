@@ -1341,10 +1341,31 @@ class BuildCommandScriptTest(BuildMatchFixture):
         self.makefile_inputs(self.script, targets=("CMakeFiles/gen.dir",))
         self.build_make("CMakeFiles/gen.dir", [("gen/out.h", self.script)])
         self.command_outputs("gen/out.h")
-        os.utime(self.build / "CMakeCache.txt", (LATER + 10, LATER + 10))
+        os.utime(self.build / "CMakeFiles/Makefile.cmake", (LATER + 10, LATER + 10))
         self.assert_refused(self.run_runner(), "    cmake/Write.cmake")
         self.command_outputs("gen/out.h", when=LATER + 10)
         self.assert_runs(self.run_runner())
+
+    def test_a_cmake_file_is_compared_with_the_file_that_the_generator_writes_at_each_configure(self):
+        # CMake writes CMakeCache.txt only when the cache changes: a configure after a change of a file that CMake reads
+        # leaves it older than the change, and writes CMakeFiles/Makefile.cmake or build.ninja (issue #7902)
+        self.cmake_files()
+        for kind in ("make", "ninja"):
+            if kind == "make":
+                self.makefile_inputs(self.tree / "cmake/Foo.cmake")
+                generated = self.build / "CMakeFiles/Makefile.cmake"
+            else:
+                generated.unlink()
+                self.ninja_inputs(self.tree / "cmake/Foo.cmake")
+                generated = self.build / "build.ninja"
+            self.assert_refused(self.run_runner(), "    cmake/Foo.cmake")
+            os.utime(generated, (LATER + 10, LATER + 10))
+            self.assert_runs(self.run_runner())
+            # a newer CMakeCache.txt does not count where the generator's file is older
+            os.utime(generated, (BUILD_TIME, BUILD_TIME))
+            os.utime(self.build / "CMakeCache.txt", (LATER + 10, LATER + 10))
+            self.assert_refused(self.run_runner(), "    cmake/Foo.cmake")
+            os.utime(self.build / "CMakeCache.txt", (BUILD_TIME, BUILD_TIME))
 
 
 class BuildMatchSpaceTest(BuildMatchFixture):
