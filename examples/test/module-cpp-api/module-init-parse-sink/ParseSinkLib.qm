@@ -1,0 +1,24 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A library module whose code loads a binary module at run time for the code that calls it (issue #7928); see
+# module-init-parse-sink.qtest
+
+%modern
+
+module ParseSinkLib {
+    version = "1.0";
+    desc = "test library module that loads a binary module at run time";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "MODULES";
+}
+
+#! loads the binary module given, which is initialized in this module's Program, and calls its function whose default
+#! argument constructs an object
+public string sub parse_sink_lib_load(string name) {
+    load_module(name);
+    return sprintf("loaded: %d", call_function("ParseSinkProbe::value"));
+}

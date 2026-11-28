@@ -3264,6 +3264,9 @@
       do not all have the same fields has one value per record in every column (@ref nothing for a missing field)
       instead of misaligning the values of later records
       (<a href="https://github.com/qoretechnologies/qore/issues/7718">issue 7718</a>)
+    - code that reports parse errors to a Program after its parse has ended, such as the initialization of a binary
+      module that code loads at run time, no longer writes into the memory of the parse's caller in release builds,
+      which could crash the process (<a href="https://github.com/qoretechnologies/qore/issues/7928">issue 7928</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
