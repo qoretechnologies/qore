@@ -197,8 +197,13 @@ static QoreParseOptions qore_callable_restrictions_po(const QoreValue v, bool re
             if (recorded_origin && priv->sandbox_provenance) {
                 rv = priv->sandbox_provenance->origin_restrictions;
             }
-            // the Program that created it, which the object keeps alive: also for an object of a builtin class or of
-            // a class that the host imported into it, which records nothing; an object is authored by the code of its
+            // and those recorded for the calls of the builtin methods that its class inherits (qore#7039)
+            if (recorded_origin && priv->builtin_origin) {
+                rv |= priv->builtin_origin->origin_restrictions;
+            }
+            // the Program that created it, which the object keeps alive: also for an object of a class that the host
+            // imported into it, which records nothing (an object of a builtin class records the restrictions of the
+            // code that created it, qore#7039); an object is authored by the code of its
             // class, whichever code creates it: the Program that is current when it is created can be that of a
             // restricted caller for which module code creates it (in a method of an object of a restricted subclass,
             // for example), and an object of a module or builtin class runs only that code (qore#7056)

@@ -1860,9 +1860,11 @@ hash<NetworkSecurityConfigInfo> SandboxManager::getNetworkConfiguration() {
     - of the functional-domain restrictions of the calling code, only those of the file system, the network and
       external information are lent (see isCallerRestricted()); native code is never loaded for the caller through it,
       and a thread started inside the call for a caller with a sandbox keeps that caller's restrictions
-    - an object of a builtin class records no restrictions of the code that created it: a builtin method (or one of a
-      binary module) that checks its caller when it runs, and that the trusted code calls inside the call, judges the
-      trusted code, also for an object that the caller created
+    - an object of a builtin class (also one of a binary module) records the restrictions of the code that created or
+      copied it: a builtin method that checks its caller when it runs, and that the trusted code calls inside the call
+      on an object that the caller created, applies the caller's restrictions, as for an object of a module's class
+      (issue #7039); only the form of a path that the method returns follows the trusted code that gets it (see
+      @ref sandbox_fs_dir_cwd)
 
     @note Objects that the code inside the call creates from data that the caller gave (deserialization, for example)
     are objects of classes that the caller chose, whose code then runs with the lent access: trusted code

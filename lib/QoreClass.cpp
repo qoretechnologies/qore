@@ -6795,6 +6795,30 @@ qore_classid_t QoreClass::getID() const {
    return priv->classID;
 }
 
+bool qore_class_private::isOrHasBuiltinAncestor() const {
+    if (sys) {
+        return true;
+    }
+    signed char state = builtin_ancestor_state.load(std::memory_order_relaxed);
+    if (state >= 0) {
+        return state;
+    }
+    bool rv = false;
+    if (scl) {
+        for (const BCNode* node : *scl) {
+            if (node->sclass && qore_class_private::get(*node->sclass)->isOrHasBuiltinAncestor()) {
+                rv = true;
+                break;
+            }
+        }
+    }
+    // a committed class's hierarchy no longer changes
+    if (committed) {
+        builtin_ancestor_state.store(rv ? 1 : 0, std::memory_order_relaxed);
+    }
+    return rv;
+}
+
 bool QoreClass::isSystem() const {
    return priv->sys;
 }
@@ -15115,9 +15139,18 @@ public:
         qore_dbg_runtime_chosen_variant = false;
 #endif
         provenance.set(self);
-        // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
-        if (provenance.getContext() && qore_sandbox_check_isolation(td, xsink, "calling a method")) {
-            return -1;
+        if (provenance.getContext()) [[unlikely]] {
+            // the receiver frame of a builtin method's call (qore#7039)
+            qore_mark_builtin_receiver_frame(provenance);
+            // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
+            if (qore_sandbox_check_isolation(td, xsink, "calling a method")) {
+                return -1;
+            }
+        }
+        // the restrictions that an object of a class that inherits this builtin class records for its builtin
+        // methods (qore#7039)
+        if (qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
+            builtin_origin.set(self);
         }
 #ifdef QORE_MANAGE_STACK
         if (check_stack(td, xsink)) {
@@ -15193,6 +15226,8 @@ private:
     const QoreProgramLocation* hidden_call_site = nullptr;
     const QoreProgramLocation* loc;
     QoreSandboxProvenanceHelper provenance;
+    //! the builtin origin of the receiver (qore#7039); destroyed before provenance
+    QoreBuiltinOriginFrame builtin_origin;
     CodeEvaluationCallName call_name;
     QoreProgram* pgm = nullptr;
     const AbstractStatement* stmt = nullptr;

@@ -1596,6 +1596,10 @@ public:
         qore_get_provenance_origin_restrictions()
     */
     QoreParseOptions origin_restrictions;
+    //! true for the builtin origin of an object (qore_object_private::builtin_origin, QoreBuiltinOriginFrame): it counts
+    //! only for the builtin code of the call that applied it, not for code that runs after a switch to another Program
+    //! since (the object's own user methods that the builtin method calls back) (qore#7039)
+    bool builtin_origin = false;
     //! The generation of the work of the capturing code, for a continuation (runtime_get_thread_generation()), or 0
     /** The work that the context continues on another thread (a step or a callback of a poll operation, the callback
         of a timer) runs with it: a worker of the async I/O controller does not share one generation between the work
@@ -2052,6 +2056,14 @@ DLLLOCAL const char* qore_msg_detail(const char* text);
 //! Returns true if a host directory that the code running on the thread did not give itself, such as the process's
 //! current directory, is hidden from it: the messages are restricted (qore_msg_restricted()) or the code is restricted
 //! from external information (qore_caller_no_external_info(); qore#7662)
+/** The only predicate with the receiver rule of qore#7662 (qore#7039): it decides the form of a path returned to the
+    code that gets it, which follows that code: the provenance frame that a builtin method's call applied for its
+    receiver (an object that records the restrictions of the code that created it) does not count when it is the
+    innermost one.  Every other check of the caller applies them (the creator rule), also the ones that decide only a
+    form (the locations of a call stack or an exception, the denials of a filesystem policy), which give the restricted
+    form then (fail closed).  A new predicate follows the creator rule unless it is added to the receiver rule here and
+    in the sandboxing manual (sandbox_fs_dir_cwd)
+*/
 DLLLOCAL bool qore_caller_no_host_dirs();
 
 //! Returns \a path relative to the host directory \a base, a directory that the code did not give itself (qore#7662)
@@ -2997,6 +3009,29 @@ DLLLOCAL void qore_mark_serializing_receiver_frame(const QoreSandboxProvenanceHe
     frame is removed when the call returns
 */
 DLLLOCAL bool qore_clear_serializing_receiver_frame(const QoreObject* receiver);
+
+//! Applies the origin that an object records for the calls of its builtin methods (qore_object_private::builtin_origin)
+//! as a provenance frame for the call of a builtin method, recorded as a builtin method's receiver frame (qore#7039)
+class QoreBuiltinOriginFrame {
+public:
+    DLLLOCAL QoreBuiltinOriginFrame() = default;
+
+    //! applies \a self's builtin origin, if it has one; called at most once
+    DLLLOCAL void set(const QoreObject* self);
+
+    QoreBuiltinOriginFrame(const QoreBuiltinOriginFrame&) = delete;
+    QoreBuiltinOriginFrame& operator=(const QoreBuiltinOriginFrame&) = delete;
+
+private:
+    //! the frame, made only for an object with a builtin origin: the call of an object without one, the usual case,
+    //! does not run the frame's destructor (qore#7039)
+    std::optional<QoreSandboxProvenanceHelper> frame;
+};
+
+//! Marks the provenance frame that \a frame applied for the receiver of a call of a builtin method (qore#7039)
+/** The form-only predicate qore_caller_no_host_dirs() does not count such a frame when it is the innermost one
+*/
+DLLLOCAL void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame);
 
 //! Returns true if \a func is a builtin method of Serializable that serializes its receiver (Serializable::serialize(),
 //! Serializable::serializeToData()) (qore#7146)

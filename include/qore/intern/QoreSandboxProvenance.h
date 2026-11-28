@@ -90,17 +90,22 @@ class QoreObject;
     builtin class: the functional-domain restrictions of the creating code are recorded too if the code runs where the
     creating code is not on the stack (see qore_creation_origin_for()) (qore#6520, qore#6844)
     @param spans true if a base class of the object's class has the code of another Program
-    @param capability set to true if the object is a capability (see qore_creation_by_lending_code())
+    @param capability if not nullptr, set to true if the object is a capability (see qore_creation_by_lending_code())
     @param undetached if not nullptr and the creation is detached from trusting sandboxes (see
     qore_sandbox_call_detached()), set to the referenced context that the creation would have recorded without it
     (for the owner of an object, see qore_object_private::setCreatorOwnership(); qore#7745), else left unchanged
+    @param builtin_class true for an object of a builtin class (also one of a binary module): its methods run where
+    the code that creates it is not on the stack, so the restrictions of that code are recorded, and a builtin method
+    that checks its caller when it runs applies them (qore#7039); they are restrictions of the creating code's own, so
+    a detached call does not leave out the context that records them (qore#7745)
 
     In a detached call (qore_sandbox_call_detached()), the trusting managers that governed its caller are left out of
     the context that is returned (nullptr if nothing else is recorded); the context of restricted code, and of code
     with restrictions of its own, is captured as outside of it (qore#7745)
 */
 DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr,
-    bool spans = false, bool* capability = nullptr, QoreSandboxContext** undetached = nullptr);
+    bool spans = false, bool* capability = nullptr, QoreSandboxContext** undetached = nullptr,
+    bool builtin_class = false);
 
 //! Calls code whose creations do not record the trusting sandboxes that govern its caller (qore#7745)
 /** See SandboxManager::callDetached(): refused (\c SANDBOX-CAPABILITY-ERROR) to restricted code and when a sandbox
