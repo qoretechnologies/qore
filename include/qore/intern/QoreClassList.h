@@ -130,6 +130,26 @@ public:
     DLLLOCAL int importSystemClasses(const QoreClassList& source, qore_ns_private* ns, ExceptionSink* xsink);
 
     DLLLOCAL int add(QoreClass* ot);
+
+    //! an entry of the list allocated before the class that it is for is made (see reserve(); qore#7840)
+    typedef hm_qc_t::node_type reserved_t;
+
+    //! allocates an entry for a class that addReserved() adds; can throw std::bad_alloc
+    /** So that a class can be added after it is made without an allocation that could fail and leave it in no
+        container (qore#7840)
+    */
+    DLLLOCAL reserved_t reserve();
+
+    //! adds a class with an entry allocated by reserve(); the class must not be in the list
+    /** Allocates nothing: the entry takes over the reference to the values of the static variables that the class
+        holds (see qore_class_private::takeWrapperVarRef()).  The caller then calls finishAdd() for the class, which
+        can raise an exception (std::bad_alloc) when the class is in the list already.
+    */
+    DLLLOCAL void addReserved(reserved_t&& entry, QoreClass* oc);
+
+    //! finishes adding a class with addReserved(): releases the references of the class that the list does not hold
+    //! if the Program's data has been released (see releaseAdded())
+    DLLLOCAL void finishAdd(QoreClass& oc);
     DLLLOCAL QoreClass* find(const char* name);
     DLLLOCAL const QoreClass* find(const char* name) const;
     //! resolves the copies of the classes of a copied namespace (qore_class_private::resolveCopy())
