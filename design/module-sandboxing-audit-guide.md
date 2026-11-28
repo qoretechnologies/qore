@@ -443,7 +443,10 @@ A Program also keeps the sandbox of the code that created it or added code to it
 with its own manager; `QoreSandboxManagerHelper(QoreProgram*)` returns only its own manager, and
 `qore_program_get_creator_sandbox()` (`_QORE_HAS_PROGRAM_CREATOR_SANDBOX`) returns both managers of the creating code
 (the governing one and the policy one, each referenced or `nullptr`).  A module that decides whether a Program's code
-is sandboxed checks all three.  `examples/test/module-cpp-api/call-site-program/` covers both.
+is sandboxed checks all three.  The teardown of a Program keeps the creator's managers for this function until the
+modules' external data of the Program has been released (they govern no code meanwhile), so a module that asks while
+its data is released gets them; the caller holds a reference to the Program.
+`examples/test/module-cpp-api/call-site-program/` covers both.
 
 #### Process-wide registries
 

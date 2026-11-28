@@ -1404,7 +1404,15 @@ DLLEXPORT QoreProgram* qore_get_builtin_call_site_program();
     managers are never to be installed as the manager of another Program: they add to the sandbox of the code that
     calls the Program, and would govern that Program's code alone.
 
-    @param pgm the Program; nullptr returns nullptr (and sets \a policy to nullptr)
+    In the teardown of the Program (when it is deleted, or cleared at the end of the process), the managers are
+    returned until the data that modules keep in the Program (QoreProgram::setExternalData()) has been released, so a
+    module that asks while its data is released, or on another thread meanwhile, gets them; they govern no code of the
+    Program from the start of its teardown.  After that, and for a Program that has been destroyed, nothing is
+    returned: the caller must hold a reference to \a pgm (a strong or a dependency reference) for the call, which also
+    keeps it from being destroyed.
+
+    @param pgm the Program, which the caller holds a reference to; nullptr returns nullptr (and sets \a policy to
+    nullptr)
     @param policy if not nullptr, set to the policy manager, referenced, or nullptr; the caller must call deref() on
     it if it is not nullptr
 

@@ -7,7 +7,9 @@
     the module function <tt>CallSiteProbe::report()</tt>, return what libqore tells a builtin about the code that
     called it, as does the constructor of the module's class <tt>CallSiteProbe::CtorProbe</tt> (<tt>seen()</tt>);
     <tt>CallSiteProbe::creatorSandbox()</tt> returns what qore_program_get_creator_sandbox() tells of a
-    Program.  This module is built into the build tree and never installed.
+    Program, and <tt>CallSiteProbe::watchTeardown()</tt> and <tt>CallSiteProbe::teardownSeen()</tt> what it tells in
+    the Program's teardown, when the data that modules keep in the Program is released.  This module is built into
+    the build tree and never installed.
 
     Qore Programming Language
 
@@ -34,6 +36,8 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 
+#include <memory>
+#include <mutex>
 #include <system_error>
 #include <thread>
 
@@ -169,6 +173,78 @@ QoreValue f_creator_sandbox(const void* ptr, const QoreListNode* args, RuntimeCo
 #endif
 }
 
+#ifdef _QORE_HAS_PROGRAM_CREATOR_SANDBOX
+//! what the release of a Program's TeardownWatch saw: -1 not run, else a bit mask (1: creator, 2: policy, 4: the
+//! creator restricts or refuses uncontrolled APIs)
+std::mutex teardown_lock;
+int64 teardown_seen = -1;
+
+//! data that a Program keeps for the module, released in the Program's teardown with the data of every module
+class TeardownWatch : public AbstractQoreProgramExternalData {
+public:
+    TeardownWatch(QoreProgram* pgm) : pgm(pgm) {
+    }
+
+    virtual AbstractQoreProgramExternalData* copy(QoreProgram* pgm) const override {
+        // child Programs do not inherit it
+        return nullptr;
+    }
+
+    //! records what qore_program_get_creator_sandbox() gives while the Program releases the data of its modules
+    virtual void doDeref() override {
+        QoreSandboxManager* policy = nullptr;
+        SimpleRefHolder<QoreSandboxManager> creator(qore_program_get_creator_sandbox(pgm, &policy));
+        SimpleRefHolder<QoreSandboxManager> creator_policy(policy);
+        int64 seen = (*creator ? 1 : 0) | (*creator_policy ? 2 : 0)
+            | ((*creator && ((*creator)->restricts() || !(*creator)->getUncontrolledApiPolicy())) ? 4 : 0);
+        {
+            std::lock_guard<std::mutex> guard(teardown_lock);
+            teardown_seen = seen;
+        }
+        delete this;
+    }
+
+private:
+    //! the Program, which runs its teardown when the data is released
+    QoreProgram* pgm;
+};
+#endif
+
+//! sets data in a Program whose release records what qore_program_get_creator_sandbox() gives in its teardown
+QoreValue f_watch_teardown(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef _QORE_HAS_PROGRAM_CREATOR_SANDBOX
+    QoreObject* obj = HARD_QORE_VALUE_OBJECT(args, 0);
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        if (!*xsink) {
+            xsink->raiseException("CALL-SITE-PROBE-ERROR", "the Program object has been deleted");
+        }
+        return QoreValue();
+    }
+    {
+        std::lock_guard<std::mutex> guard(teardown_lock);
+        teardown_seen = -1;
+    }
+    std::unique_ptr<TeardownWatch> data(new TeardownWatch(*pgm));
+    pgm->setExternalData("callsiteprobe-teardown", data.get());
+    data.release();
+#else
+    xsink->raiseException("CALL-SITE-PROBE-ERROR", "the Qore library has no qore_program_get_creator_sandbox()");
+#endif
+    return QoreValue();
+}
+
+//! returns what the last release of the data that watchTeardown() set saw (-1 if it has not been released)
+QoreValue f_teardown_seen(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef _QORE_HAS_PROGRAM_CREATOR_SANDBOX
+    std::lock_guard<std::mutex> guard(teardown_lock);
+    return teardown_seen;
+#else
+    return -1;
+#endif
+}
+
 //! the private data of a CtorProbe object: what its constructor reported
 class CtorProbeData : public AbstractPrivateData {
 public:
@@ -230,6 +306,9 @@ void callsiteprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
         bigIntTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "creatorSandbox", f_creator_sandbox, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo,
         2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", boolTypeInfo, QORE_PARAM_NO_ARG, "no_policy");
+    ProbeNs.addBuiltinVariant(nullptr, "watchTeardown", f_watch_teardown, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo,
+        1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
+    ProbeNs.addBuiltinVariant(nullptr, "teardownSeen", f_teardown_seen, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     // QoreClass has a protected destructor; the namespace takes ownership
     QC_CTORPROBE = new QoreClass("CtorProbe", "CallSiteProbe::CtorProbe");
     QC_CTORPROBE->addConstructor(nullptr, ctorprobe_constructor);

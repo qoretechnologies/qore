@@ -35,6 +35,7 @@ nothing sub add_code(Program p) {
         addTestCase("a Program that sandboxed code created", \createdTest());
         addTestCase("a Program that sandboxed code added code to", \addedTest());
         addTestCase("a Program with a sandbox of its own", \ownTest());
+        addTestCase("the teardown of a Program", \teardownTest());
         set_return_value(main());
     }
 
@@ -75,6 +76,44 @@ nothing sub add_code(Program p) {
         p.setSandboxManager(getFsSandbox());
         p.parse("int sub f() { return 1; }", "own");
         assertEq({"creator": NOTHING, "policy": NOTHING}, CallSiteProbe::creatorSandbox(p, False));
+    }
+
+    #! the creator's sandbox is returned while the Program releases the data of its modules (qore#7028)
+    /** The release of the probe's data records a mask: 1 for the creator's manager, 2 for its policy manager, 4 if
+        the creator's manager restricts or refuses uncontrolled APIs
+    */
+    teardownTest() {
+        # a Program that sandboxed code created, deleted
+        {
+            Program child = getTenant(getFsSandbox()).callFunction("make_child");
+            CallSiteProbe::watchTeardown(child);
+            assertEq(-1, CallSiteProbe::teardownSeen());
+            delete child;
+            assertEq(7, CallSiteProbe::teardownSeen(), "deleted");
+        }
+        # one that its last reference releases
+        {
+            Program child = getTenant(new SandboxManager()).callFunction("make_child");
+            CallSiteProbe::watchTeardown(child);
+            remove child;
+            assertEq(7, CallSiteProbe::teardownSeen(), "released");
+        }
+        # a Program that sandboxed code added code to
+        {
+            Program p(PO_MODERN);
+            getTenant(getFsSandbox()).callFunction("add_code", p);
+            CallSiteProbe::watchTeardown(p);
+            delete p;
+            assertEq(7, CallSiteProbe::teardownSeen(), "added code");
+        }
+        # a Program that trusted code created: nothing
+        {
+            Program p(PO_MODERN);
+            p.parse("int sub f() { return 1; }", "trusted");
+            CallSiteProbe::watchTeardown(p);
+            delete p;
+            assertEq(0, CallSiteProbe::teardownSeen(), "trusted");
+        }
     }
 
     #! a sandbox that restricts the file system to no path and allows uncontrolled APIs
