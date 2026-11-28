@@ -12,12 +12,15 @@ silently loads QUnit, Util and every module it requires from the installed Qore 
 other modules than the tree's.
 
 These tests fail when a %prepend-module-path or %append-module-path directive in a test or in a file of the tests
-(*.qtest and the Qore sources under examples/test and modules/*/test) names a directory that does not exist relative
-to the file, names a directory called qlib other than the repository's (examples/test/qlib holds the modules' tests),
-or uses a variable other than ${SCRIPT_DIR}, whose value the check cannot know.  A directive may name any directory
-that exists (a test's own module directory, for example), not only qlib.  The text of a directive
-that a test writes into a file of its own (in a string, with escaped quotes or a @NAME@ placeholder that the test
-replaces) is not a directive of the file and is not checked.
+(*.qtest and the Qore sources under examples/test and modules/*/test) names a directory that does not exist, names a
+directory called qlib other than the repository's (examples/test/qlib holds the modules' tests), or cannot be
+resolved: it uses a variable other than ${SCRIPT_DIR} (or ${SCRIPT_DIR} in the unquoted %append-module-path, which
+does not expand it), or a relative path, which Qore looks up from the working directory of the process (the unquoted
+%append-module-path resolves only a path beginning with ".." against the file's directory).  A script that a test runs
+in its own directory is listed in RUN_IN_OWN_DIRECTORY.  A directive may name any directory that exists (a test's own
+module directory, for example), not only qlib.  The text of a directive that a test writes into a file of its own (in
+a string, with an escaped quote, newline or tab, or a @NAME@ placeholder that the test replaces) is not a directive of
+the file and is not checked; one in a comment or in a skipped %ifdef block is checked, which can only add errors.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -34,10 +37,17 @@ ROOT = Path(__file__).resolve().parents[3]
 SUFFIXES = (".qtest", ".q", ".qr", ".qm", ".qc", ".qi", ".ql", ".qclass", ".qconst", ".qfd", ".qsd", ".qsm", ".qwf")
 #: a module path directive: at the start of a line, as the scanner accepts it (lib/scanner.lpp)
 DIRECTIVE = re.compile(r"^%(?P<name>prepend-module-path|append-module-path)[ \t]+(?P<arg>[^\n\r]*)$", re.MULTILINE)
-#: a variable reference: ${NAME} or the legacy $NAME
-VARIABLE = re.compile(r"\$\{(?P<braced>[^}]*)\}|\$(?P<bare>[A-Za-z_][A-Za-z0-9_]*)")
-#: a directive in a string that a test writes into another file: an escaped quote or other escape, or a placeholder
-TEMPLATE = re.compile(r"\\|@[A-Za-z_][A-Za-z0-9_]*@")
+#: a directive in a string that a test writes into another file: an escaped quote, newline or tab, or a placeholder
+TEMPLATE = re.compile(r'\\["ntr]|@[A-Za-z_][A-Za-z0-9_]*@')
+#: a variable of the legacy unquoted %append-module-path: $NAME (lib/scanner.lpp scanner_process_path())
+LEGACY_VARIABLE = re.compile(r"\$[A-Za-z0-9_]+")
+
+#: the scripts that a test runs in their own directory, so that a path relative to the working directory is relative
+#: to the script: the reason
+RUN_IN_OWN_DIRECTORY = {
+    "examples/test/qore/misc/module-loader/recursive-load-dir.qr":
+        "recursive-dependency.qtest runs it in its own directory, to load its modules by the process-wide module path",
+}
 
 
 def source_files():
@@ -49,10 +59,77 @@ def source_files():
     return files
 
 
-def check_file(path, qlib=ROOT / "qlib"):
-    """Returns the directives of a file that it checked and a list of errors in them
+def expand(arg, script_dir):
+    """Expands a quoted or %prepend-module-path path as expand_module_path_macros() does (lib/QoreProgram.cpp)
 
-    A directive that names a directory called qlib must name the repository's, given in qlib.
+    Returns the path, or None and the reason when the path cannot be resolved here: a variable other than
+    ${SCRIPT_DIR}.
+    """
+    out = []
+    i = 0
+    n = len(arg)
+    while i < n:
+        if arg.startswith("\\$", i) or arg.startswith("$$", i):
+            out.append("$")
+            i += 2
+            continue
+        if arg.startswith("${", i):
+            j = arg.find("}", i + 2)
+            if j < 0:
+                return None, "an unterminated ${...}"
+            name = arg[i + 2:j]
+            if name != "SCRIPT_DIR":
+                return None, "the variable ${%s}, which this check cannot resolve (only ${SCRIPT_DIR})" % name
+            out.append(str(script_dir))
+            i = j + 1
+            continue
+        out.append(arg[i])
+        i += 1
+    return "".join(out), None
+
+
+def resolve(name, arg, script_dir, own_directory):
+    """Returns the directories that a directive's argument names, as (path, error) pairs
+
+    A path is None when it cannot be resolved, with the reason in error.
+    """
+    if name == "prepend-module-path" or arg.startswith('"'):
+        # the new-style form: one path, quoted (lib/QoreProgram.cpp applyModulePathDirective())
+        if len(arg) >= 2 and arg[0] == '"' and arg[-1] == '"':
+            arg = arg[1:-1]
+        if not arg or '"' in arg:
+            return [(None, "a malformed path")]
+        path, error = expand(arg, script_dir)
+        if error:
+            return [(None, error)]
+        if not Path(path).is_absolute() and not own_directory:
+            # the path is looked up from the working directory of the process, not of the file
+            return [(None, "a relative path, which is relative to the working directory; use \"${SCRIPT_DIR}/...\"")]
+        return [(script_dir / path, None)]
+    # the legacy form of %append-module-path: colon-separated paths, $NAME variables, and a path beginning with ".."
+    # relative to the script's directory (lib/scanner.lpp scanner_process_path())
+    result = []
+    for part in arg.split(":"):
+        if not part:
+            continue
+        if "${" in part:
+            result.append((None, "${...} in an unquoted path, which is not expanded there; quote the path"))
+        elif LEGACY_VARIABLE.search(part):
+            variable = LEGACY_VARIABLE.search(part).group()
+            result.append((None, "the variable %s, which this check cannot resolve" % variable))
+        elif Path(part).is_absolute() or part.startswith("..") or own_directory:
+            result.append((script_dir / part, None))
+        else:
+            result.append((None, "a relative path that does not begin with \"..\", which is relative to the working "
+                                 "directory; use \"${SCRIPT_DIR}/...\""))
+    return result
+
+
+def check_file(path, qlib=ROOT / "qlib", own_directory=False):
+    """Returns the directories that a file's directives name and a list of errors in them
+
+    A directive that names a directory called qlib must name the repository's, given in qlib.  With own_directory, the
+    file runs in its own directory, so that a path relative to the working directory is relative to it.
     """
     checked = []
     errors = []
@@ -61,30 +138,17 @@ def check_file(path, qlib=ROOT / "qlib"):
         arg = match.group("arg").strip()
         if TEMPLATE.search(arg):
             continue
-        where = "%s:%d" % (path, text.count("\n", 0, match.start()) + 1)
-        if len(arg) >= 2 and arg[0] == '"' and arg[-1] == '"':
-            arg = arg[1:-1]
-        if not arg or '"' in arg:
-            errors.append("%s: %%%s has a malformed path: %r" % (where, match.group("name"), match.group("arg")))
-            continue
-        unsupported = sorted({v.group("braced") if v.group("braced") is not None else v.group("bare")
-                              for v in VARIABLE.finditer(arg)} - {"SCRIPT_DIR"})
-        if unsupported:
-            errors.append("%s: %%%s uses a variable other than ${SCRIPT_DIR}, which this check cannot resolve: %s"
-                          % (where, match.group("name"), ", ".join(unsupported)))
-            continue
-        expanded = arg.replace("${SCRIPT_DIR}", str(path.parent))
-        target = Path(expanded)
-        if not target.is_absolute():
-            target = path.parent / target
-        checked.append((where, arg, target))
-        if not target.is_dir():
-            errors.append("%s: %%%s names a directory that does not exist: %s"
-                          % (where, match.group("name"), match.group("arg").strip()))
-        elif target.name == "qlib" and target.resolve() != qlib.resolve():
-            # examples/test/qlib holds the tests of the modules: one level too few reaches it instead of qlib
-            errors.append("%s: %%%s names a qlib directory other than the repository's (%s): %s"
-                          % (where, match.group("name"), qlib, match.group("arg").strip()))
+        where = "%s:%d: %%%s %s" % (path, text.count("\n", 0, match.start()) + 1, match.group("name"), arg)
+        for target, error in resolve(match.group("name"), arg, path.parent, own_directory):
+            if error:
+                errors.append("%s: %s" % (where, error))
+                continue
+            checked.append((where, target))
+            if not target.is_dir():
+                errors.append("%s: names a directory that does not exist" % where)
+            elif target.name == "qlib" and target.resolve() != qlib.resolve():
+                # examples/test/qlib holds the tests of the modules: one level too few reaches it instead of qlib
+                errors.append("%s: names a qlib directory other than the repository's (%s)" % (where, qlib))
     return checked, errors
 
 
@@ -93,7 +157,8 @@ class ModulePathDirectiveTest(unittest.TestCase):
         errors = []
         count = 0
         for path in source_files():
-            checked, found = check_file(path)
+            name = str(path.relative_to(ROOT))
+            checked, found = check_file(path, own_directory=name in RUN_IN_OWN_DIRECTORY)
             count += len(checked)
             errors += [error.replace(str(ROOT) + "/", "") for error in found]
         # the check reads the tests' directives: thousands of tests prepend qlib
@@ -108,35 +173,54 @@ class ModulePathDirectiveTest(unittest.TestCase):
             (base / "qlib").mkdir()
             (base / "a/b/mods").mkdir(parents=True)
             (base / "a/qlib").mkdir()
+            (base / "a/b/m$x").mkdir()
             test = base / "a/b/case.qtest"
             cases = {
                 '%prepend-module-path "${SCRIPT_DIR}/../../qlib"': (1, 0),
                 '%prepend-module-path "${SCRIPT_DIR}/../../qlib" ': (1, 0),
                 '%prepend-module-path ${SCRIPT_DIR}/../../qlib': (1, 0),
                 '%append-module-path "${SCRIPT_DIR}/mods"': (1, 0),
-                '%append-module-path mods': (1, 0),
-                '%append-module-path .': (1, 0),
+                '%append-module-path ../b/mods': (1, 0),
+                '%append-module-path ../b/mods:../../qlib': (2, 0),
                 '%prepend-module-path "' + str(base / "qlib") + '"': (1, 0),
+                '%append-module-path ' + str(base / "qlib"): (1, 0),
+                # the escapes of a quoted path: $$ and \\$ are a $
+                '%prepend-module-path "${SCRIPT_DIR}/m$$x"': (1, 0),
+                '%prepend-module-path "${SCRIPT_DIR}/m\\$x"': (1, 0),
                 # one level too deep or too shallow, a missing directory, and a file that is not a directory
                 '%prepend-module-path "${SCRIPT_DIR}/../../../qlib"': (1, 1),
                 '%prepend-module-path "${SCRIPT_DIR}/qlib"': (1, 1),
                 '%append-module-path "${SCRIPT_DIR}/missing"': (1, 1),
                 '%append-module-path ../../../qlib': (1, 1),
+                '%append-module-path ../b/mods:../missing': (2, 1),
                 '%prepend-module-path "${SCRIPT_DIR}/case.qtest"': (1, 1),
                 # a qlib directory that exists but is not the repository's
                 '%prepend-module-path "${SCRIPT_DIR}/../qlib"': (1, 1),
                 # each directive is checked
                 '%prepend-module-path "${SCRIPT_DIR}/../../qlib"\n%prepend-module-path "${SCRIPT_DIR}/x"': (2, 1),
+                # a path relative to the working directory: quoted, or unquoted without a leading ..
+                '%prepend-module-path "mods"': (0, 1),
+                '%prepend-module-path mods': (0, 1),
+                '%append-module-path "mods"': (0, 1),
+                '%append-module-path mods': (0, 1),
+                '%append-module-path .': (0, 1),
+                # ${SCRIPT_DIR} is not expanded in the unquoted %append-module-path
+                '%append-module-path ${SCRIPT_DIR}/mods': (0, 1),
                 # variables other than ${SCRIPT_DIR} cannot be resolved
                 '%prepend-module-path "${HOME}/qlib"': (0, 1),
                 '%append-module-path $OMQ_DIR/qlib': (0, 1),
                 '%prepend-module-path "${SCRIPT_DIR}/${QORE_VERSION}"': (0, 1),
+                '%prepend-module-path "${SCRIPT_DIR}/${UNCLOSED"': (0, 1),
+                # a bare $NAME in a quoted path is text
+                '%prepend-module-path "${SCRIPT_DIR}/m$x"': (1, 0),
+                '%prepend-module-path "${SCRIPT_DIR}/$X"': (1, 1),
                 # malformed paths
                 '%prepend-module-path ""': (0, 1),
                 '%prepend-module-path "a"b"': (0, 1),
                 # the text of a directive that the test writes into another file, and other text that is not one
                 '    s = "%prepend-module-path \\"${SCRIPT_DIR}/nowhere\\"\\n"': (0, 0),
                 '%prepend-module-path \\"${SCRIPT_DIR}/nowhere\\"': (0, 0),
+                '%append-module-path xxx\\t++$x;': (0, 0),
                 '%append-module-path @DIR@': (0, 0),
                 '%%prepend-module-path "%s"': (0, 0),
                 ' %prepend-module-path "${SCRIPT_DIR}/nowhere"': (0, 0),
@@ -148,6 +232,21 @@ class ModulePathDirectiveTest(unittest.TestCase):
                     found, found_errors = check_file(test, base / "qlib")
                     self.assertEqual(checked, len(found), found)
                     self.assertEqual(errors, len(found_errors), found_errors)
+            # a file that runs in its own directory may name a directory relative to the working directory
+            for text, (checked, errors) in {'%append-module-path .': (1, 0), '%prepend-module-path "mods"': (1, 0),
+                                            '%append-module-path missing': (1, 1)}.items():
+                with self.subTest(text=text, own_directory=True):
+                    test.write_text(text + "\n")
+                    found, found_errors = check_file(test, base / "qlib", own_directory=True)
+                    self.assertEqual(checked, len(found), found)
+                    self.assertEqual(errors, len(found_errors), found_errors)
+
+    def test_own_directory_scripts_exist(self):
+        # each script that runs in its own directory exists, and has a module path directive
+        for name, why in RUN_IN_OWN_DIRECTORY.items():
+            with self.subTest(name=name):
+                self.assertTrue(why)
+                self.assertTrue(DIRECTIVE.search((ROOT / name).read_text()), name)
 
 
 if __name__ == "__main__":
