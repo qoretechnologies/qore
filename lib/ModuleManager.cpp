@@ -7707,8 +7707,14 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
             expected_domains = std::make_unique<QoreAOTModuleExpectedDomainsHelper>(feature,
                 aot_info.declared_domains);
         }
-        return loadBinaryModuleFromDesc(xsink, &dlh, mod_info, path, feature, reexport, pholder.release(),
-            path_pgm, load_opt, preload_guard.get());
+        QoreAbstractModule* m = loadBinaryModuleFromDesc(xsink, &dlh, mod_info, path, feature, reexport,
+            pholder.release(), path_pgm, load_opt, preload_guard.get());
+        // a qmod that requires the module is compiled with the failed %try-module requests of the module too
+        // (qore#6157)
+        if (m && have_aot_info) {
+            m->setUnavailableOptionalModules(aot_info.unavailable_optional_modules);
+        }
+        return m;
     }
 
     // construct a valid C identifier for the error message suggestion
