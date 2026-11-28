@@ -984,6 +984,24 @@ public:
     // own manager, so re-entering sandboxed code (a callback) stays sandboxed.
     unsigned sandbox_policy_barrier = 0;
 
+    //! a file-system confinement of a call on this thread (qore#7821)
+    struct FsConfinement {
+        //! the manager whose file-system policy allows only the directory of the call (referenced)
+        QoreSandboxManager* sm;
+        //! the policy barriers, trusted policy boundaries and module initialization barriers when it was pushed
+        unsigned policy_barriers;
+        unsigned trusted_policy_depth;
+        size_t module_init_barriers;
+    };
+    //! the file-system confinements of the calls on this thread, innermost last (qore#7821)
+    /** Pushed by SandboxManager::callWithFilesystemRoot().  Policy resolution
+        (qore_find_thread_sandbox_policy_manager_ref()) combines each one with the managers that govern the code, but
+        not under a policy barrier, a system-policy capability or a module initialization barrier established inside
+        its call: the code that pushed it does not decide the policy of the trusted code that it calls through them.
+        They are not captured for the work of other threads
+    */
+    std::vector<FsConfinement> fs_confinements;
+
     // the program context helper that was current when each active policy barrier was pushed, innermost last;
     // POLICY resolution under a barrier still walks the caller Programs entered after the innermost barrier was
     // pushed and stops at this helper.  So a callback that re-enters a sandboxed Program inside the barrier
@@ -1015,6 +1033,13 @@ public:
     std::vector<GrantSnapshot> sandbox_policy_barrier_snapshots;
     //! the last order number given to a grant (GrantSnapshot::seq)
     uint64_t grant_seq = 0;
+    //! the order number (from grant_seq) of the innermost module load or initialization in progress on the thread,
+    //! of library code or not, or 0 (see QoreModuleStateInitMarker)
+    /** What is created while it is the innermost, apart from what a method of a lent object that is called later
+        creates, belongs to the module and not to the code that loads it, so it is not lent (see
+        qore_creation_by_lending_code(); qore#7870)
+    */
+    uint64_t module_init_seq = 0;
     //! a method of an object that the host lent runs as a capability (qore#7052)
     /** Set when a call of a method of a lent object enters the Program of the method's code (see
         ProgramThreadCountContextHelper::set()), and removed when the context is left: while it is the innermost grant,
@@ -10466,6 +10491,21 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(const Qor
     }
 }
 
+QoreModuleStateInitMarker::QoreModuleStateInitMarker() : td(thread_data.get()) {
+    if (td) {
+        prev_seq = td->module_init_seq;
+        td->module_init_seq = ++td->grant_seq;
+    }
+}
+
+QoreModuleStateInitMarker::~QoreModuleStateInitMarker() {
+    if (td) {
+        assert(td == thread_data.get());
+        assert(td->module_init_seq > prev_seq);
+        td->module_init_seq = prev_seq;
+    }
+}
+
 QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool active) {
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -10721,7 +10761,50 @@ const QoreProgram* qore_reflection_get_module_application_program(const QoreProg
 }
 
 QoreSandboxManager* qore_find_thread_sandbox_policy_manager_ref() {
-    return find_thread_sandbox_manager_ref_intern(nullptr, true);
+    ReferenceHolder<QoreSandboxManager> base(find_thread_sandbox_manager_ref_intern(nullptr, true), nullptr);
+    ThreadData* td = thread_data.get();
+    if (!td || td->fs_confinements.empty()) {
+        return base.release();
+    }
+    // the confinements of the calls on the thread restrict every policy check made in them (qore#7821), except under
+    // a barrier established inside the call (see ThreadData::fs_confinements)
+    std::vector<QoreSandboxManager*> managers;
+    managers.reserve(td->fs_confinements.size() + 1);
+    managers.push_back(base.operator->());
+    for (const ThreadData::FsConfinement& c : td->fs_confinements) {
+        if (c.policy_barriers == td->sandbox_policy_barrier && c.trusted_policy_depth == td->trusted_policy_depth
+                && c.module_init_barriers == td->module_init_barriers.size()) {
+            managers.push_back(c.sm);
+        }
+    }
+    if (managers.size() == 1) {
+        return base.release();
+    }
+    return QoreSandboxComposition::combine(managers);
+}
+
+int qore_push_fs_confinement(QoreSandboxManager* sm) {
+    assert(sm);
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return -1;
+    }
+    try {
+        td->fs_confinements.push_back({sm, td->sandbox_policy_barrier, td->trusted_policy_depth,
+            td->module_init_barriers.size()});
+    } catch (std::bad_alloc&) {
+        return -1;
+    }
+    sm->ref();
+    return 0;
+}
+
+void qore_pop_fs_confinement() {
+    ThreadData* td = thread_data.get();
+    assert(td && !td->fs_confinements.empty());
+    QoreSandboxManager* sm = td->fs_confinements.back().sm;
+    td->fs_confinements.pop_back();
+    sm->deref(nullptr);
 }
 
 int qore_push_sandbox_policy_barrier() {
@@ -10964,23 +11047,30 @@ QoreParseOptions qore_creation_origin_for(const QoreProgram* code_pgm, bool span
 
 //! returns true if the code that creates an object now is the code of a Program that is not a module's (the host's,
 //! whose objects can be lent), or runs in a method of a lent object (a nested lending) (qore#7052)
-/** Objects that library code creates in its initialization, or for no Program (the shared state of the library), are
-    not lent by anybody: their methods are checked against their callers as before
+/** Objects that module code creates in its initialization (library code or not, see QoreModuleStateInitMarker), or
+    for no Program (the shared state of the library), are not lent by anybody: their methods are checked against
+    their callers as before
 */
 static bool qore_creation_by_lending_code(ThreadData* td, bool& in_lent_method, const QoreProgram*& lent_pgm) {
     in_lent_method = false;
     lent_pgm = nullptr;
     const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
-    // inside a method of a lent object: what it creates is lent as it is, unless a library module is initialized
-    // inside the method (its first load): the state that the initialization creates belongs to nobody
+    // inside a method of a lent object: what it creates is lent as it is, unless a module (library code or not) is
+    // initialized inside the method (its first load): the state that the initialization creates belongs to nobody
     const ThreadData::CapabilityFrame* cf = qore_get_innermost_capability_frame(td);
-    if (cf && (!mib || cf->snapshot.seq > mib->seq)) {
+    if (cf && (!mib || cf->snapshot.seq > mib->seq) && cf->snapshot.seq > td->module_init_seq) {
         in_lent_method = true;
         lent_pgm = cf->code_pgm;
         return true;
     }
     // the initialization of library module code creates the library's state for nobody
     if (mib) {
+        return false;
+    }
+    // and so does that of a module that is not library code (one loaded by its path, or found through a module path
+    // that a Program added), which code that is not restricted loaded: what it creates is the module's state, which
+    // every Program that requires the module reaches, not an object that the loading code gives to anybody (qore#7870)
+    if (td->module_init_seq) {
         return false;
     }
     if (td->current_pgm && !qore_program_is_module_inline(td->current_pgm)) {

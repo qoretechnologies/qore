@@ -1227,6 +1227,27 @@ struct QoreTrustedBuildTag {
     const QoreProgram* creator = nullptr;
 };
 
+//! Marks the creation of a module's own state on the thread while it exists (qore#7870)
+/** What is created while it is the innermost mark, apart from what a method of a lent object that is called later
+    creates, is the module's state, which every Program that requires the module reaches: it is not lent to the code
+    that the loading code gives objects to, whether the module is library code or not (see
+    qore_creation_by_lending_code()).  It needs no allocation: it saves the previous mark and restores it.
+*/
+class QoreModuleStateInitMarker {
+public:
+    DLLLOCAL QoreModuleStateInitMarker();
+    DLLLOCAL ~QoreModuleStateInitMarker();
+
+    QoreModuleStateInitMarker(const QoreModuleStateInitMarker&) = delete;
+    QoreModuleStateInitMarker& operator=(const QoreModuleStateInitMarker&) = delete;
+
+private:
+    //! the thread whose mark this is, or nullptr
+    ThreadData* td = nullptr;
+    //! the mark that was the innermost before, restored by the destructor
+    uint64_t prev_seq = 0;
+};
+
 class QoreModuleInitSandboxBarrierHelper {
 public:
     //! Establishes the barrier for a module that is library code (\a active), or a lift for one that is not
@@ -1239,6 +1260,9 @@ public:
 
         A lift that cannot be recorded makes failed() return true: the load must then fail, since the module would
         be initialized as library code otherwise.
+
+        In either case, the helper marks the module's load and initialization on the thread while it exists (see
+        QoreModuleStateInitMarker, qore#7870)
     */
     DLLLOCAL QoreModuleInitSandboxBarrierHelper(bool active);
 
@@ -1265,6 +1289,9 @@ public:
     }
 
 private:
+    //! the mark of the module's load and initialization (and of a trusted build, whose barrier keeps what it creates
+    //! from being lent already); a member, so that it is removed also if the constructor throws (qore#7870)
+    QoreModuleStateInitMarker init_marker;
     bool pushed = false;
     bool record_failed = false;
     //! true if the barrier of library code could not be recorded for lack of memory (counted on the thread)
@@ -1387,6 +1414,19 @@ DLLLOCAL bool qore_thread_sandbox_governed_by(const QoreSandboxManager* sm);
 
 //! Pushes a sandbox policy barrier on the current thread; returns 0 for OK, -1 for no thread data
 DLLLOCAL int qore_push_sandbox_policy_barrier();
+
+//! Pushes a file-system confinement on the current thread (SandboxManager::callWithFilesystemRoot(), qore#7821)
+/** Every policy check on the thread (qore_find_thread_sandbox_policy_manager_ref()) is also checked against \a sm until
+    the confinement is popped, except under a policy barrier, a system-policy capability or a module initialization
+    barrier established after it was pushed; the work of other threads, including the threads and operations that the
+    code starts, is not confined.  \a sm is referenced while it is pushed.
+
+    @return 0 for OK, -1 for no thread data or no memory (nothing is pushed)
+*/
+DLLLOCAL int qore_push_fs_confinement(QoreSandboxManager* sm);
+
+//! Pops the innermost file-system confinement pushed with qore_push_fs_confinement()
+DLLLOCAL void qore_pop_fs_confinement();
 
 //! Counts a piece of work that the module cleanup has handed over and that has not ended yet (qore#6928)
 /** See QoreModuleCleanupWorkFlag and qore_module_cleanup_drain_work()
