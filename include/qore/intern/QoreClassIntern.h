@@ -4450,11 +4450,10 @@ public:
         @param ns_data true if the holder releases its reference to the static variables (data_refs), i.e. it has
         not deleted its class data with deleteClassData()
         @param in_del true if called from the destructor of the class object
+        @param xsink if not nullptr, the sink for the exceptions of the release of the last references, which then
+        allocates no sink: a caller that releases a class while an exception unwinds (qore#7841) makes it before
 
         @return true if the class was deleted
-    */
-    /** @param xsink if not nullptr, the sink for the exceptions of the release of the last references, which then
-        allocates no sink: a caller that releases a class while an exception unwinds (qore#7841) makes it before
     */
     DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false, ExceptionSink* xsink = nullptr) {
         if (ns_const && const_refs.ROdereference()) {
@@ -4470,16 +4469,16 @@ public:
             if (xsink) {
                 releaseVarValues(xsink);
             } else {
-                ExceptionSink xsink;
-                releaseVarValues(&xsink);
+                ExceptionSink local_xsink;
+                releaseVarValues(&local_xsink);
             }
         }
         if (ns_data && data_refs.ROdereference() && !vars.empty()) {
             if (xsink) {
                 vars.del(xsink);
             } else {
-                ExceptionSink xsink;
-                vars.del(&xsink);
+                ExceptionSink local_xsink;
+                vars.del(&local_xsink);
             }
         }
 
@@ -4524,9 +4523,9 @@ public:
     /** Deletes the wrapper when the last pointer reference is released; see refClass() for the pointer
         reference contract, and deref() for the other arguments.  A holder releasing a Program's references
         (\a ns_data) also releases the reference to the values that the wrapper itself still holds, if any (see
-        takeWrapperVarRef()); \a ns_vars is a reference that the caller (a class list entry) took over.
+        takeWrapperVarRef()); \a ns_vars is a reference that the caller (a class list entry) took over; \a xsink as
+        for deref().
     */
-    //! Releases a reference to a class wrapper (see refClass()); \a xsink as for deref()
     DLLLOCAL static void derefClass(QoreClass& qc, bool ns_const, bool ns_vars, bool ns_data,
             ExceptionSink* xsink = nullptr) {
         qore_class_private* priv = qc.priv;
