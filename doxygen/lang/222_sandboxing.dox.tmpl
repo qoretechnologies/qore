@@ -845,7 +845,7 @@ authenticate();
     cannot change it either.  A module that keeps a
     registry of its own calls
     @ref Qore::SandboxManager::checkProcessWideRegistration() "SandboxManager::checkProcessWideRegistration()" before
-    it changes it (\c qore_check_process_wide_registration() in the C++ API,
+    it changes it (\c qore_check_process_wide_registration() in the C++ API of module API 2.3,
     \c QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION); where the registration is only a side effect of an operation that
     the caller may perform, such as an \c HttpServer setting its logger on the process-wide async I/O controller or
     an \c AsyncSocketIoController created with an autostop flag setting it on that controller, it leaves the

@@ -1745,7 +1745,10 @@ ArrayList l();
     domain, such as @ref no-filesystem "%no-filesystem") is given only to a module that declares that its command
     handler honors the restrictions of the code that issues it; for any other module the directive raises
     \c PARSE-COMMAND-ERROR (see @ref qore_modules).  A program or module compiled with \c qcc records its
-    \c %%module-cmd directives and issues them again when it is loaded.
+    \c %%module-cmd directives and issues them again when it is loaded: those of a compiled module run in the
+    module's own Program, with the sandbox that this Program gets from the code that loads it (the sandbox that the
+    Program of its source module would get), as when its source is parsed there, so a sandboxed Program can load a
+    compiled module with \c %%module-cmd directives whenever it can load the module's source.
 
     A command can also be issued at runtime with @ref Qore::Program::issueModuleCmd() "Program::issueModuleCmd()".
 
