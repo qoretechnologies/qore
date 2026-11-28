@@ -10394,25 +10394,29 @@ QoreParseOptions qore_creation_origin_for(const QoreProgram* code_pgm, bool span
     their callers as before
 */
 static bool qore_creation_by_lending_code(ThreadData* td, bool& in_lent_method, const QoreProgram*& lent_pgm) {
-    in_lent_method = false;
-    lent_pgm = nullptr;
-    const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
+    // the innermost mark of a module's load and initialization, library code or not (QoreModuleStateInitMarker): it
+    // stands for the innermost module initialization barrier too, as every barrier is set by a
+    // QoreModuleInitSandboxBarrierHelper, whose mark is set just before it (qore#7870)
+    const uint64_t init_seq = td->module_init_seq;
+    assert(!qore_get_caller_module_init_barrier(td) || init_seq + 1 >= qore_get_caller_module_init_barrier(td)->seq);
     // inside a method of a lent object: what it creates is lent as it is, unless a module (library code or not) is
     // initialized inside the method (its first load): the state that the initialization creates belongs to nobody
     const ThreadData::CapabilityFrame* cf = qore_get_innermost_capability_frame(td);
-    if (cf && (!mib || cf->snapshot.seq > mib->seq) && cf->snapshot.seq > td->module_init_seq) {
+    if (cf && cf->snapshot.seq > init_seq) {
         in_lent_method = true;
         lent_pgm = cf->code_pgm;
         return true;
     }
-    // the initialization of library module code creates the library's state for nobody
-    if (mib) {
-        return false;
-    }
-    // and so does that of a module that is not library code (one loaded by its path, or found through a module path
-    // that a Program added), which code that is not restricted loaded: what it creates is the module's state, which
-    // every Program that requires the module reaches, not an object that the loading code gives to anybody (qore#7870)
-    if (td->module_init_seq) {
+    // (the outputs are set on each path, so that the lent method's path, which sets them as above, does not store them
+    // twice)
+    in_lent_method = false;
+    lent_pgm = nullptr;
+    // the load and initialization of a module creates the module's state for nobody: library code, and a module that
+    // is not library code (one loaded by its path, or found through a module path that a Program added) that code that
+    // is not restricted loaded: what it creates is the module's state, which every Program that requires the module
+    // reaches, not an object that the loading code gives to anybody (qore#7870); also under the barrier of a trusted
+    // build, whose helper sets the mark as well
+    if (init_seq) {
         return false;
     }
     if (td->current_pgm && !qore_program_is_module_inline(td->current_pgm)) {
