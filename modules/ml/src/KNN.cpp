@@ -63,7 +63,13 @@ double QoreKNN::computeDistance(const RowVectorXd& a, const RowVectorXd& b) cons
 
 void QoreKNN::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names, const std::string* target) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    fitLocked(lk, X, y, xsink, names, target);
+}
+
+void QoreKNN::fitLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
+    assert(&lk.model == this);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-KNN-ERROR",
@@ -321,7 +327,13 @@ QoreHashNode* QoreKNN::predictRegressionLocked(const StateLock& lk, const RowVec
 
 QoreListNode* QoreKNN::predictClassificationMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return predictClassificationMatrixLocked(lk, X, xsink);
+}
+
+QoreListNode* QoreKNN::predictClassificationMatrixLocked(const StateLock& lk, const MatrixXd& X,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-KNN-ERROR", "model has not been fitted");
@@ -355,7 +367,13 @@ QoreListNode* QoreKNN::predictClassificationMatrix(const MatrixXd& X,
 
 QoreListNode* QoreKNN::predictRegressionMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return predictRegressionMatrixLocked(lk, X, xsink);
+}
+
+QoreListNode* QoreKNN::predictRegressionMatrixLocked(const StateLock& lk, const MatrixXd& X,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-KNN-ERROR", "model has not been fitted");

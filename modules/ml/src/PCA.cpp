@@ -215,7 +215,12 @@ QoreHashNode* QorePCA::transformInternalLocked(const StateLock& lk, const RowVec
 }
 
 QoreListNode* QorePCA::transformMatrix(const MatrixXd& data, ExceptionSink* xsink) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return transformMatrixLocked(lk, data, xsink);
+}
+
+QoreListNode* QorePCA::transformMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) {
+    assert(&lk.model == this);
     return doTransformMatrix(data, xsink);
 }
 
@@ -238,7 +243,13 @@ void QorePCA::swapFittedState(FittedState& state) {
 // it: the previous state is kept aside and restored unless both succeed
 QoreListNode* QorePCA::fitTransformInternal(const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return fitTransformInternalLocked(lk, data, xsink, names);
+}
+
+QoreListNode* QorePCA::fitTransformInternalLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names) {
+    assert(&lk.model == this);
     // the field names change with the model, when both the fit and the transform succeed
     std::vector<std::string> new_names;
     if (names) {

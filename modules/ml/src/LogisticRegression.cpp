@@ -67,7 +67,13 @@ VectorXd QoreLogisticRegression::softmax(const VectorXd& z) const {
 
 void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names, const std::string* target) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    fitLocked(lk, X, y, xsink, names, target);
+}
+
+void QoreLogisticRegression::fitLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
+    assert(&lk.model == this);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
@@ -504,7 +510,13 @@ QoreHashNode* QoreLogisticRegression::predictLocked(const StateLock& lk, const R
 
 QoreListNode* QoreLogisticRegression::predictMatrix(const MatrixXd& X,
     ExceptionSink* xsink) const {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return predictMatrixLocked(lk, X, xsink);
+}
+
+QoreListNode* QoreLogisticRegression::predictMatrixLocked(const StateLock& lk, const MatrixXd& X,
+    ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");

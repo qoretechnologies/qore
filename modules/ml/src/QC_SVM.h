@@ -40,7 +40,7 @@ public:
         const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
     DLLLOCAL QoreHashNode* predict(const RowVectorXd& point, ExceptionSink* xsink) const;
 
-    //! predict() with the model's lock held, for a call that maps a record under the same lock
+    //! predict() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL QoreHashNode* predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
 

@@ -38,7 +38,13 @@ QoreLinearRegression::QoreLinearRegression(bool fit_intercept, bool normalize)
 
 void QoreLinearRegression::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names, const std::string* target) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    fitLocked(lk, X, y, xsink, names, target);
+}
+
+void QoreLinearRegression::fitLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
+    assert(&lk.model == this);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-LINEAR-REGRESSION-ERROR",
@@ -251,7 +257,13 @@ QoreHashNode* QoreLinearRegression::predictLocked(const StateLock& lk,
 }
 
 QoreListNode* QoreLinearRegression::predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return predictMatrixLocked(lk, X, xsink);
+}
+
+QoreListNode* QoreLinearRegression::predictMatrixLocked(const StateLock& lk,
+    const MatrixXd& X, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LINEAR-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");

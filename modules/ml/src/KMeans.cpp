@@ -148,7 +148,13 @@ void QoreKMeans::updateCentroids(const MatrixXd& data, const std::vector<int>& a
 }
 
 void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    fitLocked(lk, data, xsink, names);
+}
+
+void QoreKMeans::fitLocked(const StateLock& lk,
+    const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    assert(&lk.model == this);
     int n = static_cast<int>(data.rows());
     if (n == 0) {
         xsink->raiseException("ML-KMEANS-ERROR",
@@ -357,7 +363,12 @@ QoreHashNode* QoreKMeans::predictLocked(const StateLock& lk, const RowVectorXd& 
 }
 
 QoreListNode* QoreKMeans::predictMatrix(const MatrixXd& data, ExceptionSink* xsink) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return predictMatrixLocked(lk, data, xsink);
+}
+
+QoreListNode* QoreKMeans::predictMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
