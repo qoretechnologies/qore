@@ -92,8 +92,7 @@ public class ParseToQoreValueTest inherits QUnit::Test {
         assertEq((("a", "b"), ("c",)), parse_to_qore_value("((a,b),(\"c\",))"));
         auto v = parse_to_qore_value("((1,2),(3,4))");
         assertEq("list<int>", v[0].fullType());
-        # serialize_to_string() round trip (of lists of more than one element: it writes a one-element list without
-        # the trailing comma)
+        # round trips for nested multi-element lists
         foreach auto val in (((1, 2), (3, 4)), (((1, 2), (3, 4)), ((5, 6), (7, 8))), ((1, 2), 3),
                 {"a": ((1, 2), (3, 4))}) {
             assertEq(val, parse_to_qore_value(serialize_to_string(val)), serialize_to_string(val));

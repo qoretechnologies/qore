@@ -2720,6 +2720,9 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - @ref Util::serialize_to_string() "serialize_to_string()" preserves one-element lists on a round trip
+        through @ref Util::parse_to_qore_value() "parse_to_qore_value()"
+        (<a href="https://github.com/qoretechnologies/qore/issues/7901">issue 7901</a>)
       - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads lists of lists, such as <tt>((1,2),(3,4))</tt>
         (<a href="https://github.com/qoretechnologies/qore/issues/7897">issue 7897</a>)
       - @ref Util::get_file_from_http() "get_file_from_http()" and @ref Util::get_file_from_url() "get_file_from_url()"
