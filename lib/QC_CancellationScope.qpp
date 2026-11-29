@@ -90,7 +90,13 @@ try {
     - @ref Qore::clear_thread_cancel() "clear_thread_cancel()" never withdraws the request of a scope
     - a scope that outlives its thread, or the @ref Qore::Thread::ThreadPool "ThreadPool" task that created it, is
       released when the thread or task ends; a scope that the code of a sandboxed %Program creates is released when
-      the call into that %Program returns, so it never bounds the code of its caller
+      the call into that %Program returns, so it never bounds the code of its caller; this also applies to the code
+      of a sandboxed %Program that runs in another %Program, such as a method of its class imported there
+    - during the call into the sandboxed %Program that created it, a scope bounds all the code that the call runs,
+      including host and module code that the sandboxed code calls: its request can be raised there, as a
+      @ref Qore::cancel_thread() "cancel_thread()" request of the sandboxed %Program is raised in any call that
+      originated in it; the reason and the ID of the scope are not given there.  Such a request is bound to the
+      sandboxed %Program, while the request of a scope is bound to the call that created the scope and ends with it
     - the reason and the ID of a scope are given (in the exception's \c arg, its description and
       @ref Qore::thread_cancel_info() "thread_cancel_info()") only where the code of the %Program that created the
       scope runs; other code sees only that a scope was requested and whether by its deadline
