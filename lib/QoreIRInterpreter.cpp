@@ -2854,6 +2854,8 @@ static QORE_INTERN_NOINLINE bool qore_ir_exec_remove_slot_local(IRCallFrame& fra
         }
         frame.local_init_slots[sid] = UINT32_MAX;
     }
+    // raw slot: the remove takes the stored value itself out of the slot; qore_ir_remove_storage_value() follows a
+    // stored reference and ends the real reference of an object, as LocalVarValue::remove() does
     QoreValue res = qore_ir_remove_storage_value(frame.locals_slot_cache.storage(sid),
         frame.locals_slot_cache.isRealSlot(sid), xsink);
     // the slot holds the value of the local, also when it is NOTHING
