@@ -31,13 +31,15 @@
 
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
     body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
-    destructor, before a raise, in a foreach statement, as a return value and a call's argument, over an iterator
-    whose next() raises and with accumulators whose destructors raise, folds whose expression has temporaries (inner
-    sources, temporary receivers, call arguments, a map, the partial results of a map and a select that raise), and
-    logs the release of every object. Its output with the AST interpreter is checked, and it must be the same in
-    every other execution mode and on the IR tier, also with a debugger attached (which holds the frames' return
-    values and dismisses the exception of one fold's statement), as AOT executables compiled with -O0 and -O3, and
-    with a debugger attached to such an executable, whose functions then run their serialized debug IR.
+    destructor, before a raise, in a foreach statement, in two and three maps (with their sources), as a return
+    value and a call's argument, over an iterator whose next() raises before or after the first element, over a weak
+    reference and locals, with accumulators whose destructors raise, in functions whose only handlers are on_error
+    and on_exit, folds whose expression has temporaries (inner sources, temporary receivers, call arguments, a map,
+    the partial results of a map and a select that raise), and logs the release of every object. Its output with the
+    AST interpreter is checked, and it must be the same in every other execution mode and on the IR tier, also with
+    a debugger attached (which holds the frames' return values and dismisses the exception of one fold's statement),
+    as AOT executables compiled with -O0 and -O3, and with a debugger attached to such an executable, whose
+    functions then run their serialized debug IR.
 */
 class FoldReleaseOrderTest inherits QUnit::Test {
     public {
@@ -77,7 +79,7 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "foldl_dtor: rel ah1; rel ah2; rel ah1+ah2; rel ah3; catch BODY",
             "foldl_acc_ctx: rel ai1; rel ai2; rel ai1+ai2; rel ai3; catch BODY",
             "foldl_next: rel aj1; rel aj2; rel aj1+aj2; catch NEXT",
-            "foldl_inner_src: rel ba1; rel ba2; rel iterator ba; rel bb1; rel bb2; rel iterator bb; catch BODY",
+            "foldl_inner_src: rel fa1; rel fa2; rel iterator fa; rel fb1; rel fb2; rel iterator fb; catch BODY",
             "foldl_recv: rel bc1; rel bc2; rel iterator bc; rel bc1+bc2; rel bd1; rel bd2; rel iterator bd; catch BODY",
             "foldl_recv_method: rel tbe2; rel be1; rel be2; rel iterator be; catch BODY",
             "foldl_recv_inner: rel bf1; rel bf2; rel iterator bf; rel bf1+bf2; rel bg1; rel bg2; rel iterator bg;"
@@ -107,6 +109,22 @@ class FoldReleaseOrderTest inherits QUnit::Test {
                 " rel ap2; catch BODY",
             "foldl_ret: rel ar1; rel ar2; catch BODY",
             "foldl_arg: rel as1; rel as2; catch BODY",
+            "foldl_in_maps: rel au1; rel au2; rel au1+au2; rel au3; rel av1; rel aw1; catch BODY",
+            "foldl_in_maps_iters: rel fc1; rel fc2; rel fc1+fc2; rel fc3; rel iterator fc; rel fd1; rel iterator fd;"
+                " rel fe1; rel iterator fe; catch BODY",
+            "foldl_in_maps_lists: rel fg1; rel fg2; rel fg1+fg2; rel fg3; rel iterator fg; rel fh1; rel fh2; rel fh3;"
+                " rel fi1; rel fi2; rel fi3; catch BODY",
+            "foldl_in_maps3: rel fj1; rel fj2; rel fj1+fj2; rel fj3; rel iterator fj; rel fk1; rel iterator fk;"
+                " rel fl1; rel iterator fl; rel fm1; rel iterator fm; catch BODY",
+            "foldl_in_maps_new: rel fn1; rel fn2; rel fn1+fn2; rel fn3; rel iterator fn; rel fofp11;"
+                " rel iterator fofp1; rel fp1; rel iterator fp; catch BODY",
+            "foldl_in_maps_handler: rel fq1; rel fq2; rel fq1+fq2; rel fq3; rel iterator fq; rel fr1; rel iterator fr;"
+                " rel fs1; rel iterator fs; inner catch",
+            "foldl_weak: rel ax2; rel ax1; catch BODY",
+            "foldl_locals: rel ay2; rel ay1; catch BODY",
+            "foldl_before_first: catch NEXT",
+            "foldl_on_error: rel ba1; rel ba2; on_error; catch BODY",
+            "foldl_on_exit: rel bb1; rel bb2; on_exit; catch BODY",
             "foldl_dismiss: rel at1; rel at2; catch DIVISION-BY-ZERO",
         );
 
