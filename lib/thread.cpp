@@ -13496,6 +13496,17 @@ QoreParseOptions runtime_take_call_caller_parse_options(const QoreProgram*& code
     return runtime_take_call_caller_parse_options(thread_data.get(), code_pgm);
 }
 
+QoreParseOptions runtime_get_call_caller_parse_options(const QoreProgram*& code_pgm) {
+    ThreadData* td = thread_data.get();
+    // as runtime_take_call_caller_parse_options(), which a call that follows still takes it for
+    if (td->callback_caller_pgm && td->current_pgm == td->callback_from_pgm) {
+        code_pgm = td->callback_caller_pgm;
+        return qore_program_private::getParseOptions(*td->callback_caller_pgm);
+    }
+    code_pgm = td->current_pgm;
+    return runtime_get_effective_parse_options_for(td, td->current_pgm);
+}
+
 QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm) {
     ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
     assert(td == thread_data.get());

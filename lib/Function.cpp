@@ -1945,17 +1945,53 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
         ExceptionSink* xsink) {
     assert(domain);
     assert(xsink);
-    // the restrictions of the code that makes the access, as for a builtin method of the class whose variant is
-    // found when the call is made (QoreFunction::runtimeFindVariant()); the uncontrolled API domain of a class that
-    // another Program owns is not checked against them, as for a method call of the class, which enters that Program:
-    // its objects that the code holds are capabilities of that Program (qore#7543); a sandbox that governs the code
-    // still refuses it (below)
-    int64 caller_domain = domain;
-    if ((caller_domain & QDOM_UNCONTROLLED_API)
-            && qore_class_private::get(cls)->ownedByOtherProgramForCall(getProgram())) {
-        caller_domain &= ~QDOM_UNCONTROLLED_API;
+    // decided as for a builtin method of the class whose variant is found when the call is made: the call enters the
+    // Program of the class (qore_get_method_pgm_context()), whose parse options it takes for the functional-domain
+    // check of the variant (CodeEvaluationHelper::initImpl(), QoreFunction::runtimeFindVariantImpl()), and a call
+    // that entered it from another Program is also checked against the restrictions of the caller, except for the
+    // uncontrolled API domain of a class that the entered Program owns, whose objects that the caller holds are
+    // capabilities of that Program (qore_get_entered_builtin_method_denied_domains(), qore#7543); a call that enters
+    // no Program is checked against the runtime parse options of the caller.  A sandbox that governs the code refuses
+    // uncontrolled APIs in any case (below)
+    const QoreProgram* code_pgm;
+    QoreParseOptions caller_po = runtime_get_call_caller_parse_options(code_pgm);
+    QoreSourceProgramHolder holder(xsink);
+    QoreProgram* owner = qore_get_method_pgm_context(cls, holder);
+    if (*xsink) {
+        return -1;
     }
-    if (int64 denied = caller_domain ? qore_denied_domains(caller_domain, runtime_get_parse_options()) : 0) {
+    int64 denied;
+    // the Program that the decision is made in: the Program entered, or the current one
+    const QoreProgram* pgm;
+    if (owner) {
+        // the override of a call of module code from another Program, which the options of the entered Program take
+        // (CodeEvaluationHelper::initImpl()): for a sandboxed caller, its restrictions are the module code's too
+        RuntimeParseOptionsOverrideHelper module_po_override;
+        QoreProgram* call_pgm = qore_get_call_program_context();
+        QoreProgram* caller_pgm = (call_pgm && call_pgm != owner) ? call_pgm : getProgram();
+        if (caller_pgm && caller_pgm != owner && qore_program_is_module_inline(owner)) {
+            module_po_override.set(qore_get_module_call_runtime_po_override(owner, caller_po, caller_pgm));
+        }
+        denied = qore_denied_domains(domain, runtime_get_effective_parse_options_for(owner));
+        pgm = owner;
+    } else {
+        denied = qore_denied_domains(domain, runtime_get_parse_options());
+        pgm = getProgram();
+    }
+    // a call that entered another Program is also checked against the restrictions of the caller
+    // (qore_get_runtime_variant_denied_domains())
+    if (pgm && code_pgm != pgm) {
+        int64 caller_domain = domain;
+        if ((caller_domain & QDOM_UNCONTROLLED_API) && qore_class_private::get(cls)->ownedByProgramForCall(pgm)) {
+            caller_domain &= ~QDOM_UNCONTROLLED_API;
+        }
+        if (caller_domain) {
+            denied |= code_pgm
+                ? qore_denied_domains(caller_domain, qore_relieve_module_declared_domains(caller_po, code_pgm))
+                : qore_denied_domains(caller_domain, caller_po);
+        }
+    }
+    if (denied) {
         std::string class_path = cls.getNamespacePath(true);
         if (member) {
             xsink->raiseException("INVALID-FUNCTION-ACCESS", "parse options do not allow access to builtin member "

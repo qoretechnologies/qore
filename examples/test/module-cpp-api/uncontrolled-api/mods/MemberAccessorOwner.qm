@@ -1,0 +1,30 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module whose Program owns the builtin classes that it creates, as a module that imports Java classes with the jni
+# module does (see ../member-accessor-domains.qtest)
+
+%modern
+%requires restrictedbuiltinprobe
+
+module MemberAccessorOwner {
+    version = "1.0";
+    desc = "a module for member-accessor-domains.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace MemberAccessorOwner {
+    #! returns an object of a builtin class of the uncontrolled API domain that the module's Program owns, with the
+    #! member \c field held in external storage
+    public object sub makeField() {
+        return RestrictedBuiltinProbe::makeField(False);
+    }
+
+    #! returns an object of a builtin class that the module's Program owns, with the method \c touch() of the
+    #! uncontrolled API domain
+    public object sub make() {
+        return RestrictedBuiltinProbe::make();
+    }
+}

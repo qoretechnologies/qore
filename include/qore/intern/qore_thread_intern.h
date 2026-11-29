@@ -803,6 +803,10 @@ DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options();
 //! as runtime_take_call_caller_parse_options(), and returns the Program of the code making the call in \a code_pgm
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(const QoreProgram*& code_pgm);
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm);
+//! returns the options and the Program (\a code_pgm) that runtime_take_call_caller_parse_options() would return,
+//! without taking the Program that a callback is called for: for an operation that is decided as a call is but makes
+//! none, such as a member access served by builtin code (qore#8026)
+DLLLOCAL QoreParseOptions runtime_get_call_caller_parse_options(const QoreProgram*& code_pgm);
 
 //! returns the parse options of \a pgm with the active runtime parse options override applied
 /** for a call that has already switched to the Program it runs in; \a pgm is the calling Program

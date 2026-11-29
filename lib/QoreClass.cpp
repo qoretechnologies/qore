@@ -873,18 +873,6 @@ bool qore_class_private::ownedByProgram(const QoreProgram* pgm) const {
     return owner == pgm;
 }
 
-bool qore_class_private::ownedByOtherProgramForCall(const QoreProgram* pgm) const {
-    if (ns_copy || released_spgm_id.load()) {
-        return false;
-    }
-    // as ownedByProgram()
-    const QoreProgram* owner = spgm.load();
-    if (!owner) {
-        owner = ns ? ns->getProgram() : nullptr;
-    }
-    return owner && owner != pgm;
-}
-
 QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgramHolder& holder,
         QoreProgram* explicit_pgm) {
     const qore_class_private* c = qore_class_private::get(cls);

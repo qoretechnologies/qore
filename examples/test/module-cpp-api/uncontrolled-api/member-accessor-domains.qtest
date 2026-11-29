@@ -11,14 +11,32 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/mods"
 %requires uncontrolledprobe
 %requires restrictedbuiltinprobe
 %requires QUnit
+# a module whose Program owns the builtin classes that it creates
+%requires MemberAccessorOwner
 
 %exec-class MemberAccessorDomainTest
 
 #! A Qore class of trusted code that inherits a builtin class whose builtin code serves its members
 class UserFieldProbe inherits UncontrolledProbe::FieldProbe {
+}
+
+#! trusted code that a trusted build runs: accesses a member of an object that the caller gives it
+auto sub build_access(object o, string op) {
+    switch (op) {
+        case "read": return o.field;
+        case "write": o.field = 5; return "written";
+        case "gate": o.dyn = 6; return "written";
+    }
+    throw "UNKNOWN-OP", op;
+}
+
+#! trusted code that a trusted build runs: calls a method of an object that the caller gives it
+auto sub build_call(object o) {
+    return o.value();
 }
 
 #! Tests that the builtin code that serves a member access is decided as a builtin method call of its class (qore#8026)
@@ -27,7 +45,10 @@ class UserFieldProbe inherits UncontrolledProbe::FieldProbe {
     classes of the jni module are.  Code that may not call a builtin method of the class, because a sandbox that
     governs it refuses uncontrolled APIs or because its parse options restrict a functional domain of the class, may
     not run that code through a member access of an object that trusted code handed to it either; trusted code, a
-    sandbox that allows uncontrolled APIs and code without the restriction may.
+    sandbox that allows uncontrolled APIs and code without the restriction may.  As for a method call, the access
+    is also checked against the parse options of the Program that owns the class, the external-information
+    restriction of a host Program lent to a borrower, the isolation of the tenants of a trusted build, and the
+    sandbox of the code that created the object.
 */
 public class MemberAccessorDomainTest inherits QUnit::Test {
     public {
@@ -53,6 +74,35 @@ auto sub write_gated(object o) { return run(auto sub () { o.dyn = 20; return \"w
 auto sub remove_gated(object o) { return run(auto sub () { remove o.dyn; return \"removed\"; }); }
 auto sub delete_field(object o) { return run(auto sub () { delete o.field; return \"deleted\"; }); }
 auto sub delete_gated(object o) { return run(auto sub () { delete o.dyn; return \"deleted\"; }); }
+# a hash slice of the object and a hash merged into it
+auto sub slice_field(object o) { return run(auto sub () { return o{(\"field\",)}.field; }); }
+auto sub merge_field(object o) { return run(auto sub () { o += {\"field\": 7}; return \"written\"; }); }
+";
+
+        #! the code of the Programs of tenants and of a sandbox that create objects
+        const TenantSource = "
+auto sub tcall(code c, softlist<auto> args) { return call_function_args(c, args); }
+object sub mk_field() { return new UncontrolledProbe::FieldProbe(); }
+object sub mk_probe() { return new UncontrolledProbe::Probe(); }
+";
+
+        #! the code of a host Program that calls a builtin function of the external-information domain
+        const HostInfoSource = "
+auto sub host_name(*object o) { return run(auto sub () { return gethostname(); }); }
+auto sub read_field_desc(object o) {
+    try {
+        return o.field;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.desc;
+    }
+}
+";
+
+        #! the code of the Programs that use the classes that a module's Program owns
+        const ModuleOwnerSource = "
+auto sub module_field() { return read_field(MemberAccessorOwner::makeField()); }
+auto sub module_write() { return write_field(MemberAccessorOwner::makeField()); }
+auto sub module_method() { object o = MemberAccessorOwner::make(); return run(auto sub () { return o.touch(); }); }
 ";
 
         #! the code of the sandboxed Programs that names the classes: static variables and typed objects
@@ -75,6 +125,8 @@ auto sub write_typed(UncontrolledProbe::FieldProbe o) { return run(auto sub () {
             "remove_gated": "removed",
             "delete_field": "deleted",
             "delete_gated": "deleted",
+            "slice_field": 1,
+            "merge_field": "written",
         };
 
         #! the functions of Source for a member held in external storage only
@@ -121,6 +173,13 @@ auto sub write_typed(UncontrolledProbe::FieldProbe o) { return run(auto sub () {
             addTestCase(n + "parse options that do not restrict the domain of the class",
                 sub () { mode = m; parseOptionAllowedTest(); });
             addTestCase(n + "a class that a Program owns", sub () { mode = m; ownedClassTest(); });
+            addTestCase(n + "the parse options of the Program that owns the class",
+                sub () { mode = m; ownerOptionsTest(); });
+            addTestCase(n + "a host Program lent to code restricted from external information",
+                sub () { mode = m; lentInfoTest(); });
+            addTestCase(n + "the object of another tenant in a trusted build", sub () { mode = m; isolationTest(); });
+            addTestCase(n + "an object that sandboxed code created", sub () { mode = m; provenanceTest(); });
+            addTestCase(n + "a class that a module's Program owns", sub () { mode = m; moduleOwnerTest(); });
         }
         addTestCase("trusted code", \trustedTest());
         set_return_value(main());
@@ -257,6 +316,148 @@ auto sub write_typed(UncontrolledProbe::FieldProbe o) { return run(auto sub () {
             "PO_NO_UNCONTROLLED_APIS, fs class");
         # no restriction
         checkAllowed(getRestrictedProgram(0), \newFsFieldProbe(), MemberCalls, "unrestricted, fs class");
+    }
+
+    ownerOptionsTest() {
+        # a Program that owns the classes that it creates and that may not access the file system
+        Program b(PO_MODERN | PO_NO_FILESYSTEM);
+        b.setExecMode(mode);
+        b.parse("object sub mk() { return RestrictedBuiltinProbe::make(); }
+object sub mkf(bool fs) { return RestrictedBuiltinProbe::makeField(fs); }", "member-accessor-domains-owner");
+        # a method call of a class of the Program enters it and is checked against its options, also when this code,
+        # which has no restriction, makes it
+        object m = b.callFunction("mk");
+        assertThrows(Refused, "PO_NO_FILESYSTEM", auto sub () { return m.fsTouch(); }, NOTHING,
+            "method of the filesystem domain");
+        assertTrue(m.touch(), "method of the uncontrolled API domain");
+        # so is a member access of a class of both domains
+        object f = b.callFunction("mkf", True);
+        assertThrows(Refused, "PO_NO_FILESYSTEM", auto sub () { return f.field; }, NOTHING, "read");
+        assertThrows(Refused, "PO_NO_FILESYSTEM", sub () { f.field = 2; }, NOTHING, "write");
+        assertThrows(Refused, "PO_NO_FILESYSTEM", sub () { f += {"field": 3}; }, NOTHING, "merge");
+        # the Program's options allow the uncontrolled API domain
+        object g = b.callFunction("mkf", False);
+        assertEq(1, g.field, "uncontrolled class: read");
+        g.field = 2;
+        assertEq(2, g.field, "uncontrolled class: write");
+    }
+
+    lentInfoTest() {
+        # a host Program whose code the borrower calls
+        Program h(PO_MODERN);
+        h.setExecMode(mode);
+        h.parse(Source + HostInfoSource, "member-accessor-domains-host");
+        Program r(PO_MODERN | PO_NO_EXTERNAL_INFO);
+        r.setExecMode(mode);
+        r.parse("auto sub lent(Program h, string f, *object o) { return h.callFunction(f, o); }",
+            "member-accessor-domains-borrower");
+        # a builtin function of the external-information domain that the host's code calls for the borrower is
+        # refused (qore#7678)
+        assertEq(Refused, r.callFunction("lent", h, "host_name"), "lent: a builtin function");
+        # refused by the rule of a lent Program, not by parse options
+        assertRegex("restricted from external information", sprintf("%y", r.callFunction("lent", h,
+            "read_field_desc", new UncontrolledProbe::InfoFieldProbe())), "lent: the rule");
+        foreach string call in (keys MemberCalls) {
+            object o = new UncontrolledProbe::InfoFieldProbe();
+            int calls_before = UncontrolledProbe::SideEffect::fieldCalls();
+            assertEq(Refused, r.callFunction("lent", h, call, o), "lent: " + call);
+            assertEq(calls_before, UncontrolledProbe::SideEffect::fieldCalls(),
+                "lent: " + call + ": no builtin member code ran");
+            assertEq(1, o.field, "lent: " + call + ": the member is unchanged");
+        }
+        # the host Program's code called by this code, which has no restriction
+        assertNeq(Refused, h.callFunction("host_name"), "host: a builtin function");
+        checkAllowed(h, object sub () { return new UncontrolledProbe::InfoFieldProbe(); }, MemberCalls, "host");
+    }
+
+    isolationTest() {
+        Program a = getTenantProgram("a");
+        Program b = getTenantProgram("b");
+        code build = SandboxManager::createTrustedBuildCall(\build_access());
+        code build_method = SandboxManager::createTrustedBuildCall(\build_call());
+        # the objects of tenant b
+        object b_field = b.callFunction("mk_field");
+        object b_probe = b.callFunction("mk_probe");
+        # a method of an object of another tenant that a trusted build that tenant a called calls is refused
+        # (qore#6536)
+        assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("tcall", build_method, (b_probe,)), "method");
+        foreach string op in (("read", "write", "gate")) {
+            int calls_before = UncontrolledProbe::SideEffect::fieldCalls();
+            assertThrows("SANDBOX-ISOLATION-ERROR", "accessing a member", \a.callFunction(),
+                ("tcall", build, (b_field, op)), op);
+            assertEq(calls_before, UncontrolledProbe::SideEffect::fieldCalls(), op + ": no builtin member code ran");
+        }
+        assertEq(1, b_field.field, "the member is unchanged");
+        # the tenant's own object
+        object a_field = a.callFunction("mk_field");
+        assertEq(1, a.callFunction("tcall", build, (a_field, "read")), "own object: read");
+        assertEq("written", a.callFunction("tcall", build, (a_field, "write")), "own object: write");
+        assertEq("written", a.callFunction("tcall", build, (a_field, "gate")), "own object: gate");
+        assertEq(5, a_field.field, "own object: the member was written");
+    }
+
+    provenanceTest() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_MODERN);
+        p.setExecMode(mode);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "member-accessor-domains-provenance");
+        # objects that the sandboxed code creates while its sandbox allows uncontrolled APIs
+        object o = p.callFunction("mk_field");
+        object probe = p.callFunction("mk_probe");
+        assertEq(42, probe.value(), "allowing sandbox: method");
+        assertEq(1, o.field, "allowing sandbox: read");
+        # the sandbox of the code that created an object governs the calls of its methods that this code makes
+        sm.setUncontrolledApiPolicy(False);
+        assertThrows(Refused, \probe.value(), NOTHING, "refusing sandbox: method");
+        int calls_before = UncontrolledProbe::SideEffect::fieldCalls();
+        assertThrows(Refused, auto sub () { return o.field; }, NOTHING, "refusing sandbox: read");
+        assertThrows(Refused, sub () { o.field = 2; }, NOTHING, "refusing sandbox: write");
+        assertThrows(Refused, sub () { o.dyn = 3; }, NOTHING, "refusing sandbox: gate");
+        assertThrows(Refused, auto sub () { return o{("field",)}; }, NOTHING, "refusing sandbox: slice");
+        assertEq(calls_before, UncontrolledProbe::SideEffect::fieldCalls(), "no builtin member code ran");
+        # an object that this code created has no sandbox provenance
+        object h = new UncontrolledProbe::FieldProbe();
+        assertEq(1, h.field, "own object");
+        sm.setUncontrolledApiPolicy(True);
+        assertEq(1, o.field, "allowing sandbox again: read");
+    }
+
+    moduleOwnerTest() {
+        # module code that a sandboxed caller calls runs with the caller's restrictions as well as its own, also when
+        # a method of a class that the module's Program owns runs; so does the builtin code of a member access
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program s(PO_MODERN | PO_NO_UNCONTROLLED_APIS);
+        s.setExecMode(mode);
+        s.setSandboxManager(sm);
+        s.loadModule("MemberAccessorOwner");
+        s.parse(Source + ModuleOwnerSource, "member-accessor-domains-module-sandboxed");
+        assertEq(Refused, s.callFunction("module_method"), "sandboxed caller: method");
+        assertEq(Refused, s.callFunction("module_field"), "sandboxed caller: read");
+        assertEq(Refused, s.callFunction("module_write"), "sandboxed caller: write");
+        # for a caller with the same options that no sandbox governs, the module's class is a capability of the
+        # module's Program (qore#7543)
+        Program u(PO_MODERN | PO_NO_UNCONTROLLED_APIS);
+        u.setExecMode(mode);
+        u.loadModule("MemberAccessorOwner");
+        u.parse(Source + ModuleOwnerSource, "member-accessor-domains-module");
+        assertEq(True, u.callFunction("module_method"), "caller: method");
+        assertEq(1, u.callFunction("module_field"), "caller: read");
+        assertEq("written", u.callFunction("module_write"), "caller: write");
+    }
+
+    #! Returns a Program of a tenant of the given isolation domain whose sandbox allows uncontrolled APIs
+    private Program getTenantProgram(string domain) {
+        SandboxManager m();
+        m.setUncontrolledApiPolicy(True);
+        m.setIsolationDomain(domain);
+        Program p(PO_MODERN);
+        p.setExecMode(mode);
+        p.setSandboxManager(m);
+        p.parse(TenantSource, "member-accessor-domains-tenant-" + domain);
+        return p;
     }
 
     #! creates an object of the class of the uncontrolled-API domain in trusted code

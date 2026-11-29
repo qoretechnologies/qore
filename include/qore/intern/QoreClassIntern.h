@@ -1628,9 +1628,13 @@ typedef std::deque<const QoreMemberInfo*> member_info_list_t;
     member write gate of a class (QoreClass::setMemberWriteGate()) and the accessors of a static variable
     (QoreClass::addBuiltinStaticVarWithAccessors()) are builtin code of the class that registered them, which a member
     access runs as a method call runs a builtin method of the class; the access is decided as such a call is, by the
-    functional domains of that class (\a domain): against the runtime parse options of the code that makes the access,
-    the restriction from external information of a host Program called for a borrower, and a sandbox that governs the
-    code and refuses uncontrolled APIs (as check_sandbox_restricted_builtin() in Function.cpp decides for a method)
+    functional domains of that class (\a domain): against the effective parse options of the Program that a method
+    call of the class enters (qore_get_method_pgm_context(), with the override of a call of module code for a module's
+    Program entered from another one) and, for a Program entered from another one, the restrictions of the
+    code that makes the access, as for such a call (qore#7543); else against the runtime parse options of that code;
+    and against the restriction from external information of a host Program called for a borrower, and a sandbox
+    that governs the code and refuses uncontrolled APIs (as check_sandbox_restricted_builtin() in Function.cpp
+    decides for a method)
 
     @param domain the functional domains of the class; must not be QDOM_DEFAULT (the callers test it first, so that
     the accesses of the classes without domains cost a test)
@@ -6396,14 +6400,6 @@ public:
     DLLLOCAL bool ownedByProgramForCall(const QoreProgram* pgm) const {
         return !released_spgm_id.load() && ownedByProgram(pgm);
     }
-
-    //! Returns true if a Program other than \a pgm owns the class (see ownedByProgram()) and has not released it
-    /** The objects of such a class that the code of \a pgm holds are capabilities of the owner: a method call of the
-        class enters the owner, and the uncontrolled API domain of the class is not checked against the caller's parse
-        options (see ownedByProgramForCall(), qore#7543), while a call in the owner itself is checked against its own;
-        a member access of the class decides as such a call does (qore_check_builtin_member_code_domain(), qore#8026)
-    */
-    DLLLOCAL bool ownedByOtherProgramForCall(const QoreProgram* pgm) const;
 
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const;

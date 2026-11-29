@@ -14,12 +14,13 @@
       <tt>withDefault(SideEffect s = new SideEffect())</tt> (returns 1), the static
       <tt>staticWithDefault(SideEffect s = new SideEffect())</tt> (returns 2), and a destructor
     - the function <tt>call(SideEffect s = new SideEffect())</tt> of the uncontrolled-API domain (returns 3)
-    - the classes \c FieldProbe, of the uncontrolled-API domain, and \c FsFieldProbe, of the filesystem domain, whose
-      builtin code serves member accesses, as the fields of the Java classes of the jni module are (qore#8026): the
-      declared member \c field (int) held in external storage (QoreClass::addBuiltinMemberWithAccessors()), a member
-      write gate for undeclared members (QoreClass::setMemberWriteGate()) and the static variable \c sfield (int) held
-      in external storage (QoreClass::addBuiltinStaticVarWithAccessors()); <tt>SideEffect::fieldCalls()</tt> returns
-      the number of calls of that code, of both classes; the builtin class \c FieldProbeChild inherits \c FieldProbe
+    - the classes \c FieldProbe, of the uncontrolled-API domain, \c FsFieldProbe, of the filesystem domain, and
+      \c InfoFieldProbe, of the external-information domain, whose builtin code serves member accesses, as the
+      fields of the Java classes of the jni module are (qore#8026): the declared member \c field (int) held in
+      external storage (QoreClass::addBuiltinMemberWithAccessors()), a member write gate for undeclared members
+      (QoreClass::setMemberWriteGate()) and the static variable \c sfield (int) held in external storage
+      (QoreClass::addBuiltinStaticVarWithAccessors()); <tt>SideEffect::fieldCalls()</tt> returns the number of calls
+      of that code, of all of these classes; the builtin class \c FieldProbeChild inherits \c FieldProbe
       and so its member, write gate and domain
 
     Qore Programming Language
@@ -60,7 +61,7 @@ std::atomic<int64> field_calls{0};
 qore_classid_t CID_SIDEEFFECT;
 qore_classid_t CID_PROBE;
 
-//! the private data of a FieldProbe or FsFieldProbe object: the external storage of its members
+//! the private data of a FieldProbe, FsFieldProbe or InfoFieldProbe object: the external storage of its members
 class FieldProbeData : public AbstractPrivateData {
 public:
     FieldProbeData() = default;
@@ -79,10 +80,11 @@ struct StaticFieldProbeVar {
     std::atomic<int64> value{2};
 };
 
-//! the storage of FieldProbe::sfield and FsFieldProbe::sfield; live as long as the process, as the classes can be
-//! destroyed after the module's static objects at exit
+//! the storage of FieldProbe::sfield, FsFieldProbe::sfield and InfoFieldProbe::sfield; live as long as the process,
+//! as the classes can be destroyed after the module's static objects at exit
 StaticFieldProbeVar* const uncontrolled_sfield = new StaticFieldProbeVar;
 StaticFieldProbeVar* const fs_sfield = new StaticFieldProbeVar;
+StaticFieldProbeVar* const info_sfield = new StaticFieldProbeVar;
 
 QoreValue field_probe_get(QoreObject* self, AbstractPrivateData* data, const char* member, const void* ptr,
         ExceptionSink* xsink) {
@@ -237,6 +239,8 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     ns->addSystemClass(field_probe_child);
     QoreClass* fs_field_probe = make_field_probe_class("FsFieldProbe", QDOM_FILESYSTEM, fs_sfield);
     ns->addSystemClass(fs_field_probe);
+    QoreClass* info_field_probe = make_field_probe_class("InfoFieldProbe", QDOM_EXTERNAL_INFO, info_sfield);
+    ns->addSystemClass(info_field_probe);
 
     const type_vec_t side_effect_param = {side_effect->getTypeInfo()};
     const name_vec_t side_effect_name = {"s"};
