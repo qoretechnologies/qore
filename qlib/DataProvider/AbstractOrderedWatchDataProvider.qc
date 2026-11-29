@@ -153,7 +153,9 @@ public hashdecl WatchItemBlockedInfo {
     - @ref isNewWatchItem() "isNewWatchItem()": whether an item is beyond the durable cursor
     - @ref fetchWatchItemPayload() "fetchWatchItemPayload()": the item's full payload
     - @ref dispatchWatchItem() "dispatchWatchItem()": raising the event
-    - @ref advanceWatchCursor() "advanceWatchCursor()": persisting and advancing the cursor
+    - @ref advanceWatchCursor() "advanceWatchCursor()": persisting and advancing the cursor (or, with a
+      @ref DataProvider::WatchCheckpointCommit "WatchCheckpointCommit",
+      @ref advanceWatchCursor() "advanceWatchCursor(hash<WatchItemInfo>, WatchCheckpointCommit)")
     - @ref afterWatchItemDispatched() "afterWatchItemDispatched()": the optional post-success action
     - @ref applySupersededAction() "applySupersededAction()": the optional collapse action
     - @ref restoreCheckpoint() "restoreCheckpoint()": cursor restoration
@@ -229,6 +231,8 @@ public class AbstractOrderedWatchDataProvider inherits AbstractWatchDataProvider
     /** @param poll_interval_secs the polling interval in seconds
     */
     constructor(int poll_interval_secs) : AbstractWatchDataProviderBase(poll_interval_secs) {
+        # the checkpoint of an item is committed only while its cursor is advanced (qore#7032)
+        AbstractWatchDataProviderBase::useItemCommits();
     }
 
     #! Returns @ref True if the provider collapses a backlog to the latest item per group
@@ -402,8 +406,14 @@ public class AbstractOrderedWatchDataProvider inherits AbstractWatchDataProvider
             try {
                 auto payload = fetchWatchItemPayload(item);
                 dispatchWatchItem(item, payload, superseded);
-                # persist before advancing: a persistence failure must retry, not skip
-                advanceWatchCursor(item);
+                # persist before advancing: a persistence failure must retry, not skip; the item's commit object is
+                # valid only while its cursor is advanced, once the item was dispatched (qore#7032)
+                {
+                    WatchCheckpointCommit commit(self);
+                    *WatchCheckpointCommit prev = AbstractWatchDataProviderBase::openCommit(commit, True);
+                    on_exit AbstractWatchDataProviderBase::closeCommit(prev);
+                    advanceWatchCursor(item, commit);
+                }
                 afterWatchItemDispatched(item, payload);
             } catch (hash<ExceptionInfo> ex) {
                 ++info.failed;
@@ -561,7 +571,10 @@ public class AbstractOrderedWatchDataProvider inherits AbstractWatchDataProvider
             list<hash<WatchItemInfo>> superseded);
 
     #! Durably advances the cursor to the given item
-    /** Implementations must call
+    /** Implementations must implement this method or
+        @ref advanceWatchCursor() "advanceWatchCursor(hash<WatchItemInfo>, WatchCheckpointCommit)"; the default
+        implementation throws \c WATCH-PROVIDER-ERROR, which stops the cycle at the item, so that a provider that
+        implements neither delivers its first new item again in every cycle.  They must call
         @ref AbstractWatchDataProviderBase::persistCheckpoint() "persistCheckpoint()" <b>before</b>
         mutating the in-memory cursor, so that a persistence failure retries the item instead of
         silently advancing past it.
@@ -569,7 +582,29 @@ public class AbstractOrderedWatchDataProvider inherits AbstractWatchDataProvider
         An exception stops the cycle; the item is dispatched again on the next cycle, which is why
         delivery is at-least-once.
     */
-    abstract private advanceWatchCursor(hash<WatchItemInfo> item);
+    private advanceWatchCursor(hash<WatchItemInfo> item) {
+        throw "WATCH-PROVIDER-ERROR", sprintf("watch provider %y implements neither advanceWatchCursor(hash<WatchItemInfo>) "
+            "nor advanceWatchCursor(hash<WatchItemInfo>, WatchCheckpointCommit)", self.className());
+    }
+
+    #! Durably advances the cursor to the given item, with the object that stores the provider's checkpoint
+    /** Called after the item was dispatched successfully; the default implementation calls
+        @ref advanceWatchCursor() "advanceWatchCursor(hash<WatchItemInfo>)".  A provider that stores its checkpoint with
+        @ref DataProvider::WatchCheckpointCommit "WatchCheckpointCommit" (one whose class sandboxed code declares)
+        implements this method instead: it calls @ref DataProvider::WatchCheckpointCommit::commit() "commit()" once,
+        <b>before</b> it changes its in-memory cursor, so that a persistence failure retries the item; the object is
+        valid only while this call runs, on the polling thread (see
+        @ref AbstractWatchDataProviderBase::watch_checkpoint_commit "watch_checkpoint_commit").
+
+        @param item the item whose cursor is advanced
+        @param commit the object that stores the provider's checkpoint for this item; it must not be given to code that
+        must not store the checkpoint
+
+        @since DataProvider 3.13
+    */
+    private advanceWatchCursor(hash<WatchItemInfo> item, WatchCheckpointCommit commit) {
+        advanceWatchCursor(item);
+    }
 
     #! Returns the item's payload
     /** Called only for items that are actually going to be dispatched, so a collapsed backlog costs

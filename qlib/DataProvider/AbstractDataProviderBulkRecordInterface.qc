@@ -194,10 +194,11 @@ public class AbstractDataProviderBulkRecordInterface {
             case DataProviderShape::DataFrameBlock:
                 return AbstractDataProcessor::bufferColumnsToHashList(rv.toColumnHash());
             case DataProviderShape::RowRecords:
+                # records may have different fields; every column has one value for each record (qore#7933)
                 if (rv.typeCode() == NT_LIST) {
-                    return AbstractDataProcessor::recordsToHashList(rv);
+                    return AbstractDataProcessor::alignedRecordsToHashList(rv);
                 }
-                return AbstractDataProcessor::recordsToHashList((rv,));
+                return AbstractDataProcessor::alignedRecordsToHashList((rv,));
         }
     }
 

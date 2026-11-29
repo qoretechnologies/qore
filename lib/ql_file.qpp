@@ -1068,8 +1068,14 @@ if (umask(mask)) {
     printf("%s: %s\n", path, strerror());
 }
     @endcode
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int umask(softint mask) [flags=NAMED_ARGS;dom=PROCESS] {
+   if (qore_check_process_control("umask", xsink)) {
+      return QoreValue();
+   }
    return umask((int)mask);
 }
 
@@ -1319,17 +1325,24 @@ if (chdir(dir))
 
     @note a path containing a NUL character names no file: -1 is returned and errno() returns \c EINVAL; see
     @ref path_nul_characters
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int chdir(string path) [flags=NAMED_ARGS;dom=PROCESS,FILESYSTEM] {
    if (q_check_path(*path)) {
       return -1;
    }
-   // Check sandbox security restrictions
+   // Check sandbox security restrictions: the filesystem policy first, which decides for the path, then whether the
+   // code may change the working directory of the process at all
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
       if (!smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
          return -1;
       }
+   }
+   if (qore_check_process_control("chdir", xsink)) {
+      return QoreValue();
    }
    return chdir(path->getBuffer());
 }
@@ -1731,7 +1744,11 @@ string realpath = realpath(path);
 
     @param path the path to process
 
-    @return the corresponding absolute path with all relative references removed and all symbolic links resolved (if applicable for the current platform)
+    @return the corresponding absolute path with all relative references removed and all symbolic links resolved (if applicable for the current platform);
+    code restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") gets the result
+    relative to the current directory of the process (ex: \c ".", \c "./sub", \c "../x") for a relative \a path, and
+    for an absolute \a path whose canonical form shares more leading directories with the current directory than
+    \a path does (ex: \c "/proc/self/cwd"); see @ref sandbox_fs_dir_cwd
 
     @throw REALPATH-ERROR if an error occurs calculating the return value then this exception is thrown
     @throw REALPATH-ERROR the path contains a NUL character; see @ref path_nul_characters
@@ -1764,10 +1781,28 @@ string realpath(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
          }
          return QoreValue();
       }
-      return new QoreStringNode(pin.canon.c_str(), path->getEncoding());
+      SimpleRefHolder<QoreStringNode> rv(new QoreStringNode(pin.canon.c_str(), path->getEncoding()));
+      // the form for the caller: no current directory for code restricted from external information (qore#7662)
+      return qore_canonical_path_for_caller(path->c_str(), **rv, xsink) ? QoreValue() : rv.release();
    }
 #endif
    SimpleRefHolder<QoreStringNode> rv(new QoreStringNode(path->getEncoding()));
-   return q_realpath(*path, **rv, xsink) ? 0 : rv.release();
+   {
+      // an error that names the path made absolute (without realpath(3)) names it relative to the current directory
+      // for code restricted from external information (qore#7662)
+      std::string base;
+      if (!q_absolute_path(path->c_str()) && qore_caller_no_host_dirs()) {
+         QoreString cwd;
+         if (!q_getcwd(cwd)) {
+            base = cwd.c_str();
+         }
+      }
+      QoreHostDirBaseMessageScopeHelper msg_scope(std::move(base));
+      if (q_realpath(*path, **rv, xsink)) {
+         return QoreValue();
+      }
+   }
+   // the form for the caller: no current directory for code restricted from external information (qore#7662)
+   return qore_canonical_path_for_caller(path->c_str(), **rv, xsink) ? QoreValue() : rv.release();
 }
 ///@}

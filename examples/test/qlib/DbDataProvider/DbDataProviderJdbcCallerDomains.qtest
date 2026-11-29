@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A jdbc datasource that DbDataProvider creates from a connection string that restricted code gives is judged by the
+# restricted code (qore#7910): the datasource records the functional domains of the code that the library code acted
+# for, and the jni module's jdbc driver limits a connection that code restricted from the filesystem, the network,
+# external processes, uncontrolled APIs or embedded logic chose to its allow-listed client/server drivers (qore#7867),
+# so an embedded database driver that reaches files or runs Java that its SQL defines is refused.  A datasource that
+# trusted code creates, also through DbDataProvider, and lends to restricted code is not.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DbDataProvider
+
+%try-module jni
+%define NoJni
+%endtry
+
+%exec-class DbDataProviderJdbcCallerDomainsTest
+
+class DbDataProviderJdbcCallerDomainsTest inherits QUnit::Test {
+    public {
+        #! the error of a refused connection
+        const Refused = "JNI-SANDBOX-ERROR";
+
+        #! the restrictions of a Qorus mapper that is not sandboxed: PO_LOCKDOWN keeps these domains
+        const MapperOptions = PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS;
+
+        #! a connection string of an embedded database driver, which no driver serves in the test
+        const EmbeddedConn = "jdbc:u/p@h2:mem:qore7910";
+
+        #! the code of the caller Programs
+        const Source = "
+AbstractDatasource sub dbdp_get(string str) {
+    return DbDataProvider::getDatasource(str);
+}
+
+# opens a datasource that other code chose and returns the error, or NOTHING
+*hash<ExceptionInfo> sub use(Datasource ds) {
+    try {
+        ds.open();
+        ds.close();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+";
+    }
+
+    constructor() : Test("DbDataProvider jdbc caller domains", "1.0") {
+        addTestCase("DbDataProvider creates a jdbc datasource for restricted code", \restrictedTest());
+        addTestCase("trusted code and unrestricted callers", \trustedTest());
+        set_return_value(main());
+    }
+
+    #! skips the test without a jni module that judges the domains of the code that library code acts for
+    private skipIfUnsupported() {
+%ifdef NoJni
+        testSkip("the jni module is not available");
+%else
+        if (!get_module_hash().jni.info.jdbc_chooser_caller_domains) {
+            testSkip("the jni module does not judge the domains of the code that library code acts for "
+                "(jdbc_chooser_caller_domains)");
+        }
+%endif
+    }
+
+    #! returns a caller Program with the given parse options
+    private static Program caller(int opts) {
+        Program p(PO_NEW_STYLE | opts);
+        # found in the module path: a library module
+        p.loadModule("DbDataProvider");
+        p.parse(Source, "dbdataprovider-jdbc-caller-domains");
+        return p;
+    }
+
+    #! opens the datasource and returns the exception, or NOTHING
+    private static *hash<ExceptionInfo> open(AbstractDatasource ds) {
+        try {
+            Datasource d = cast<Datasource>(ds);
+            d.open();
+            d.close();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    restrictedTest() {
+        skipIfUnsupported();
+        Program p = caller(MapperOptions);
+        # opened by trusted code: the connection is judged by the code that chose it
+        *hash<ExceptionInfo> ex = open(p.callFunction("dbdp_get", EmbeddedConn));
+        assertEq(Refused, ex.err);
+        assertRegex("'h2' JDBC driver is not on the list", ex.desc ?? "");
+        # the url option that DbDataProvider sets for it
+        ex = open(p.callFunction("dbdp_get", "jdbc:u/p@ignored{url=h2:file:/tmp/qore7910}"));
+        assertEq(Refused, ex.err, "url option");
+    }
+
+    trustedTest() {
+        skipIfUnsupported();
+        # a caller without a restricting option: the connection is attempted, and no driver serves the URL
+        *hash<ExceptionInfo> ex = open(caller(PO_NO_TERMINAL_IO).callFunction("dbdp_get", EmbeddedConn));
+        assertNeq(Refused, ex.err, "unrestricted caller");
+        assertRegex("No suitable driver", ex.desc ?? "", "unrestricted caller");
+
+        # trusted code creates the datasource through DbDataProvider and lends it to restricted code, which opens it
+        ex = caller(MapperOptions).callFunction("use", DbDataProvider::getDatasource(EmbeddedConn));
+        assertNeq(Refused, ex.err, "lent");
+        assertRegex("No suitable driver", ex.desc ?? "", "lent");
+    }
+}

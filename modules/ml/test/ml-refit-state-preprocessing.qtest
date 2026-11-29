@@ -75,6 +75,10 @@ class MlRefitStatePreprocessingTest inherits QUnit::Test {
         assertThrows("ML-DATA-ERROR", \enc.fitMatrix(), (((1.0,), (1.0, 2.0)),), "a refit with rows of two widths");
         assertThrows("ML-DATA-ERROR", \enc.fitTransformMatrix(), (((1.0,), (1.0, 2.0)),),
             "a fit and transform with rows of two widths");
+        # categories that are not integers (qore#7852)
+        assertThrows("ML-ONE-HOT-ENCODER-ERROR", \enc.fitMatrix(), (((1.0,), (@nan@,)),), "a refit with NaN");
+        assertThrows("ML-ONE-HOT-ENCODER-ERROR", \enc.fitTransformMatrix(), (((1.0, 2.0, 0.5),),),
+            "a fit and transform with a fraction");
         assertTrue(enc.isFitted());
         assertEq(((0.0, 1.0, 0.0, 1.0),), enc.transformMatrix(((1.0, 5.0),)));
         assertEq(("feature_0_0", "feature_0_1", "feature_1_2", "feature_1_5"), enc.getOutputFeatureNames());
@@ -108,6 +112,11 @@ class MlRefitStatePreprocessingTest inherits QUnit::Test {
         assertThrows("ML-DATA-ERROR", \pf.fitMatrix(), (((1.0,), (1.0, 2.0)),), "a refit with rows of two widths");
         assertThrows("ML-DATA-ERROR", \pf.fitTransformMatrix(), (((1.0,), (1.0, 2.0)),),
             "a fit and transform with rows of two widths");
+        # terms beyond the limits of the model (qore#7852)
+        list<auto> row = map 1.0, xrange(6000);
+        assertThrows("ML-POLYNOMIAL-FEATURES-ERROR", \pf.fitMatrix(), ((row,),), "a refit beyond the term limits");
+        assertThrows("ML-POLYNOMIAL-FEATURES-ERROR", \pf.fitTransformMatrix(), ((row,),),
+            "a fit and transform beyond the term limits");
         assertTrue(pf.isFitted());
         assertEq(5, pf.getNumOutputFeatures());
         assertEq(((2.0, 3.0, 4.0, 6.0, 9.0),), pf.transformMatrix(((2.0, 3.0),)));
@@ -142,8 +151,7 @@ class MlRefitStatePreprocessingTest inherits QUnit::Test {
     }
 
     oneHotEncoderMemoryTest() {
-        # one column of 40000 categories asks for an output of 40000 x 40000 values, beyond the limit; the
-        # allocation failure is raised as the exception of the statement
+        # one column of 40000 categories asks for an output of 40000 x 40000 values, beyond the limit
         list<string> lines = runLimited("ML::OneHotEncoder enc();\n"
             "enc.fitMatrix(((0.0,), (1.0,)));\n"
             "list<auto> big = map (float($1),), xrange(40000);\n"
@@ -156,6 +164,6 @@ class MlRefitStatePreprocessingTest inherits QUnit::Test {
             "list<auto> r = enc.transformMatrix(((1.0,),))[0];\n"
             "printf(\"%d %g %g\\n\", r.size(), r[0], r[1]);\n"
             "printf(\"%d\\n\", enc.getOutputFeatureNames().size());\n");
-        assertEq(("started", "MEMORY-ALLOCATION-ERROR", "2 0.0 1.0", "2"), lines);
+        assertEq(("started", "ML-ONE-HOT-ENCODER-ERROR", "2 0.0 1.0", "2"), lines);
     }
 }

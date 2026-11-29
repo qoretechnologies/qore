@@ -1820,6 +1820,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_13 DataProvider v3.13
+    - added @ref DataProvider::WatchCheckpointCommit "WatchCheckpointCommit", the capability that the watch base classes
+      pass only to the provider's own step, with which a watch data provider that sandboxed code declares stores its
+      checkpoint through the host's saver (see @ref watch_checkpoint_commit)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7032">issue 7032</a>)
     - @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders display
       names in sentence case in English and without a locale, and keeps the case of a word written with a capital
       after its first letter in sentence case
@@ -1853,6 +1857,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       from records that do not all have the same fields with columns of different lengths, misaligning the values
       of later records; a field that a record lacks is now @ref nothing in that record's row
       (<a href="https://github.com/qoretechnologies/qore/issues/7718">issue 7718</a>)
+    - fixed a bug where a bulk read with @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface"
+      ended at a block of records with no fields, so the records after it were not read
+      (<a href="https://github.com/qoretechnologies/qore/issues/7933">issue 7933</a>)
+    - bulk blocks built from records that do not all have the same fields have one value for each record in every
+      column, also in bulk creates and upserts, the bulk inserter and a list of records submitted to a pipeline;
+      see @ref DataProvider::AbstractDataProcessor::alignedRecordsToHashList() "alignedRecordsToHashList()" and
+      @ref DataProvider::AbstractDataProcessor::appendHashListBlock() "appendHashListBlock()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/7933">issue 7933</a>)
     - fixed @ref DataProvider::HashDataType::getDefaultValue() "HashDataType::getDefaultValue()" to remove the default
       value of the type only when the type refuses it, not when its check fails in the context of the caller
       (<a href="https://github.com/qoretechnologies/qore/issues/7734">issue 7734</a>)
@@ -2033,7 +2045,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       "DataProviderActionCatalog::registerLazyValue()" and
       @ref DataProvider::DataProviderActionCatalog::getLazyValue() "DataProviderActionCatalog::getLazyValue()" to
       build shared values, such as types built from a vendored API description, on first use, with
-      @ref Qore::Thread::LazySharedValue "LazySharedValue"
+      @ref Qore::Thread::LazySharedValue "LazySharedValue"; a value is given only to the code of the module that
+      registered it (<a href="https://github.com/qoretechnologies/qore/issues/6843">issue 6843</a>)
     - the module needs a %Qore with \c register_exit_hook(), \c SandboxManager::createSystemThreadCall(),
       \c SandboxManager::isSandboxed() and module initialization with no sandbox provenance (a module from the module
       path is initialized as library code, also when sandboxed code loads it first, so its registrations and what

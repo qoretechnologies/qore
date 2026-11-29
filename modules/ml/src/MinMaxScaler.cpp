@@ -57,8 +57,32 @@ void QoreMinMaxScaler::computeScaleFactors() {
 
 //! sets the minimum and maximum of each column of @p data
 static void mmComputeDataRange(const MatrixXd& data, VectorXd& data_min, VectorXd& data_max) {
-    data_min = data.colwise().minCoeff();
-    data_max = data.colwise().maxCoeff();
+    if (!data.hasNaN()) {
+        data_min = data.colwise().minCoeff();
+        data_max = data.colwise().maxCoeff();
+        return;
+    }
+    // a value that is not a number is ignored; a column of only such values has a range that is not a number
+    data_min.resize(data.cols());
+    data_max.resize(data.cols());
+    for (Eigen::Index j = 0; j < data.cols(); ++j) {
+        double lo = std::numeric_limits<double>::quiet_NaN();
+        double hi = lo;
+        for (Eigen::Index i = 0; i < data.rows(); ++i) {
+            double v = data(i, j);
+            if (std::isnan(v)) {
+                continue;
+            }
+            if (std::isnan(lo) || v < lo) {
+                lo = v;
+            }
+            if (std::isnan(hi) || v > hi) {
+                hi = v;
+            }
+        }
+        data_min(j) = lo;
+        data_max(j) = hi;
+    }
 }
 
 void QoreMinMaxScaler::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
@@ -185,7 +209,13 @@ MatrixXd QoreMinMaxScaler::inverseTransformLocked(const StateLock& lk,
 
 MatrixXd QoreMinMaxScaler::fitTransform(const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return fitTransformLocked(lk, data, xsink, names);
+}
+
+MatrixXd QoreMinMaxScaler::fitTransformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names) {
+    assert(&lk.model == this);
 
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",

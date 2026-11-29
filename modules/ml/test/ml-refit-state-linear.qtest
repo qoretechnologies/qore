@@ -49,6 +49,10 @@ class MlRefitStateLinearTest inherits QUnit::Test {
     );
     #! records without features, which a fit refuses
     const RefusedRecords = ({"c": 0}, {"c": 1});
+    #! records of three other features with a class label that a fit refuses (qore#7852)
+    const RefusedLabelRecords = (
+        {"x": 0.0, "y": 0.0, "z": 0.0, "c": 0}, {"x": 1.0, "y": 1.0, "z": 1.0, "c": 1e300},
+    );
     #! records of three other features with three classes
     const ThreeClassRecords = (
         {"x": 0.0, "y": 0.0, "z": 0.0, "c": 0}, {"x": 1.0, "y": 1.0, "z": 1.0, "c": 1},
@@ -176,6 +180,7 @@ class MlRefitStateLinearTest inherits QUnit::Test {
         list<auto> before = svm.predictMatrix(Matrix);
         # data without features is refused
         assertThrows("ML-SVM-ERROR", \svm.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-SVM-ERROR", \svm.fit(), (RefusedLabelRecords, "c"));
         assertTrue(svm.isFitted());
         assertEq(("a", "b"), svm.getFieldNames());
         assertEq(before, svm.predictMatrix(Matrix));
@@ -184,6 +189,7 @@ class MlRefitStateLinearTest inherits QUnit::Test {
         # a first fit that fails leaves the model unfitted
         svm = new ML::SVM({"seed": 1});
         assertThrows("ML-SVM-ERROR", \svm.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-SVM-ERROR", \svm.fit(), (RefusedLabelRecords, "c"));
         assertFalse(svm.isFitted());
         assertEq(0, svm.getFieldNames().size());
     }

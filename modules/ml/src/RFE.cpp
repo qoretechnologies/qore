@@ -12,6 +12,7 @@
 #include "ml_serialization.h"
 
 #include <algorithm>
+#include <cmath>
 #include <new>
 #include <numeric>
 #include <set>
@@ -67,6 +68,21 @@ int QoreRFE::computeFitIntern(const MatrixXd& X, const VectorXd& y, FitState& st
         task = "regression";
     }
 
+    // the trees are fit on the index of each class label in the sorted distinct labels, which keeps the partition
+    // and the order of the classes for labels of any magnitude
+    VectorXd y_fit;
+    std::vector<double> class_labels;
+    if (task == "classification") {
+        std::set<double> unique_classes(y.data(), y.data() + y.size());
+        class_labels.assign(unique_classes.begin(), unique_classes.end());
+        y_fit.resize(y.size());
+        for (int64_t i = 0; i < y.size(); ++i) {
+            y_fit(i) = (double)(std::lower_bound(class_labels.begin(), class_labels.end(), y(i))
+                - class_labels.begin());
+        }
+    }
+    const VectorXd& y_tree = task == "classification" ? y_fit : y;
+
     // Iteratively eliminate features
     while (n_active > target_k) {
         // Build reduced matrix with only active features
@@ -89,12 +105,9 @@ int QoreRFE::computeFitIntern(const MatrixXd& X, const VectorXd& y, FitState& st
 
         // Detect classes for classification
         if (task == "classification") {
-            std::set<double> unique_classes;
-            for (int64_t i = 0; i < y.size(); ++i) {
-                unique_classes.insert(y(i));
-            }
-            tree.n_classes = (int)unique_classes.size();
-            tree.classes.assign(unique_classes.begin(), unique_classes.end());
+            tree.n_classes = (int)class_labels.size();
+            tree.classes.resize(class_labels.size());
+            std::iota(tree.classes.begin(), tree.classes.end(), 0.0);
         } else {
             tree.n_classes = 0;
         }
@@ -105,7 +118,7 @@ int QoreRFE::computeFitIntern(const MatrixXd& X, const VectorXd& y, FitState& st
 
         // Fit with moderate depth to get meaningful importances
         std::mt19937 rng(42 + round);
-        tree.fit(X_reduced, y, 5, 2, 1,
+        tree.fit(X_reduced, y_tree, 5, 2, 1,
             task == "classification" ? "gini" : "mse",
             task, rng, nullptr, &sample_indices);
 
@@ -115,12 +128,14 @@ int QoreRFE::computeFitIntern(const MatrixXd& X, const VectorXd& y, FitState& st
         // Determine how many to remove this round
         int n_to_remove = std::min(step, n_active - target_k);
 
-        // Find the n_to_remove features with lowest importance
+        // Find the n_to_remove features with lowest importance; an importance that is not a number is ordered
+        // first
         std::vector<int> sorted_by_importance(n_active);
         std::iota(sorted_by_importance.begin(), sorted_by_importance.end(), 0);
         std::sort(sorted_by_importance.begin(), sorted_by_importance.end(),
             [&importances](int a, int b) {
-                return importances(a) < importances(b);
+                return std::isnan(importances(a)) ? !std::isnan(importances(b))
+                    : (!std::isnan(importances(b)) && importances(a) < importances(b));
             });
 
         ++round;
@@ -189,9 +204,9 @@ MatrixXd QoreRFE::transform(const MatrixXd& X, ExceptionSink* xsink) const {
         xsink->raiseException("ML-RFE-ERROR", "selector has not been fitted");
         return MatrixXd();
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-RFE-ERROR",
-            "input has %d features, expected %d", (int)X.cols(), n_features);
+            "input has " QLLD " features, expected %d", (int64)X.cols(), n_features);
         return MatrixXd();
     }
 

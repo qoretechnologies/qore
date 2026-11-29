@@ -494,13 +494,18 @@ nothing save_thread_data() [dom=THREAD_CONTROL;flags=RUNTIME_NOOP,OWN_PROGRAM_ST
 delete_thread_data("key1", "key2");
     @endcode
 
-    @note Apart from \c HASH-KEY-ERROR, this function does not throw any exceptions, however if an object is deleted
-    from the thread-local data hash, then it could throw an exception in its destructor
+    @note Apart from \c HASH-KEY-ERROR, \c SYSTEM-OBJECT-ERROR and \c SANDBOX-OBJECT-ACCESS-ERROR, this function does
+    not throw any exceptions, however if an object is deleted from the thread-local data hash, then it could throw an
+    exception in its destructor
 
     @see remove_thread_data() for a similar function that does not explicitly destroy objects in the thread-local data
     hash
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
+    @throw SYSTEM-OBJECT-ERROR a system constant object, such as @ref Qore::stdout "stdout", is never deleted, as with
+    the @ref delete "delete operator" (the key and the keys after it are left as they are)
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete an object that its sandbox did not create (the key
+    and the keys after it are left as they are); see @ref sandbox_object_ownership
 */
 nothing delete_thread_data(...) [dom=THREAD_CONTROL;flags=OWN_PROGRAM_STATE] {
     if (num_args(args))
@@ -517,13 +522,18 @@ nothing delete_thread_data(...) [dom=THREAD_CONTROL;flags=OWN_PROGRAM_STATE] {
 delete_thread_data(list_of_keys);
     @endcode
 
-    @note Apart from \c HASH-KEY-ERROR, this function does not throw any exceptions, however if an object is deleted
-    from the thread-local data hash, then it could throw an exception in its destructor
+    @note Apart from \c HASH-KEY-ERROR, \c SYSTEM-OBJECT-ERROR and \c SANDBOX-OBJECT-ACCESS-ERROR, this function does
+    not throw any exceptions, however if an object is deleted from the thread-local data hash, then it could throw an
+    exception in its destructor
 
     @see remove_thread_data() for a similar function that does not explicitly destroy objects in the thread-local data
     hash
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
+    @throw SYSTEM-OBJECT-ERROR a system constant object, such as @ref Qore::stdout "stdout", is never deleted, as with
+    the @ref delete "delete operator" (the key and the keys after it are left as they are)
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete an object that its sandbox did not create (the key
+    and the keys after it are left as they are); see @ref sandbox_object_ownership
 */
 nothing delete_thread_data(list<softstring> key_list) [flags=NAMED_ARGS,OWN_PROGRAM_STATE;dom=THREAD_CONTROL] {
     delete_thread_data_intern(key_list, xsink);
@@ -1439,6 +1449,10 @@ bool active_exception() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
     return value of @ref True means the request was delivered, not that it was necessarily
     honored; an out-of-scope request is dropped by the target thread and has no effect.
 
+    Requests are kept per requester: a request never changes or removes the pending request of another requester,
+    so every pending request is honored at the next cancellation check point of code it applies to, whatever the
+    order of the requests.  A repeat request of the same requester replaces its reason if it gives one.
+
     A thread can be cancelled with the TID returned by the \c background operator as soon as it is returned, also
     if the new thread has not begun running yet: the request is kept and takes effect at the thread's first
     cancellation check point.
@@ -1552,6 +1566,12 @@ bool thread_cancelled() [dom=THREAD_INFO;flags=CONSTANT] {
     @note After clearing, the thread can be cancelled again by another call to
     cancel_thread(). The flag can be set and cleared multiple times during a
     thread's lifetime.
+
+    @note Called by code of a sandboxed @ref Qore::Program "Program" (one whose cancellation requests are scoped to
+    it; see @ref Qore::cancel_thread() "cancel_thread()"), this function discards only the pending request of that
+    \c Program: a request of unrestricted code and the requests of other programs stay pending and are raised at
+    the next cancellation check point of code they apply to.  Called by unrestricted code, it discards every
+    pending request.
 
     @par Security Note
     This function requires the \c THREAD_CONTROL functional domain. Without it
@@ -2717,6 +2737,27 @@ bool qore_test_thread_pool_hold_dispatch(ThreadPool[ThreadPool] pool, bool hold)
 #else
     // only a debug build holds the dispatch
     static_cast<void>(hold);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): waits for the threads that wait for the stop of a thread pool
+/** In a debug build, the call waits until \a count threads that stop or delete a pool with a task cancel callback
+    (ThreadPool::setTaskCancelCallback()) wait for its own thread to run the cancel callbacks of its canceled tasks,
+    or until \a ms has passed (qore#7784)
+
+    Waiting for the stops of a pool controls its threads: code that may not control threads (\c THREAD_CONTROL) cannot
+    reference it
+
+    @return True in a debug build if they wait, False at the timeout or otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_wait_stop_waiters(ThreadPool[ThreadPool] pool, int count, timeout ms) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    return pool->dbgWaitForStopWaiters((int)count, ms);
+#else
+    // only a debug build waits
+    static_cast<void>(count);
+    static_cast<void>(ms);
     return false;
 #endif
 }

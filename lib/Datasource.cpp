@@ -525,11 +525,26 @@ const TypedHashDecl* qore_ds_private::getTypedResultHashDecl(const char* driver_
     return hd;
 }
 
+thread_local const QoreParseOptions* qore_ds_caller_domains_override = nullptr;
+
+QoreDatasourceCallerDomainsHelper::QoreDatasourceCallerDomainsHelper(const QoreParseOptions& domains)
+        : old(qore_ds_caller_domains_override) {
+    qore_ds_caller_domains_override = &domains;
+}
+
+QoreDatasourceCallerDomainsHelper::~QoreDatasourceCallerDomainsHelper() {
+    qore_ds_caller_domains_override = old;
+}
+
 qore_ds_option_setter::qore_ds_option_setter()
         // getCallerRestrictions() needs a thread that Qore knows; C++ code can create or configure a datasource on a
         // thread without Qore thread data, where no Qore code is calling, so nothing restricts it (qore#6142)
         : restrictions(is_valid_qore_thread() ? QoreModuleCommandRestrictions::getCallerRestrictions()
             : QoreModuleCommandRestrictions()),
+        // the domains of the code that library code acts for (qore#7910); empty without Qore thread data; those of a
+        // snapshot while a datasource is created from it (DatasourceCreatorSnapshot::newDatasource())
+        caller_domains(qore_ds_caller_domains_override ? *qore_ds_caller_domains_override
+            : qore_get_caller_restricted_domains()),
         // decides without allocating: nothing that can fail follows the reference to the policy manager
         allows_uncontrolled(qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)),
         policy(qore_find_thread_sandbox_policy_manager_ref()) {
@@ -654,6 +669,16 @@ bool QoreDatasourceConnectChoosers::getRestrictions(size_t i, QoreModuleCommandR
         return false;
     }
     r = s->getRestrictions();
+    return true;
+}
+
+bool QoreDatasourceConnectChoosers::getCallerDomainRestrictions(size_t i, QoreParseOptions& po) const {
+    const qore_ds_option_setter* s = priv ? priv->get(i) : nullptr;
+    assert(s);
+    if (!s) {
+        return false;
+    }
+    po = s->getCallerDomainRestrictions();
     return true;
 }
 

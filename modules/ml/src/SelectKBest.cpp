@@ -17,6 +17,15 @@
 #include <new>
 #include <numeric>
 
+namespace {
+//! orders class labels with the labels that are not numbers last, as one class
+struct LabelLess {
+    bool operator()(double a, double b) const {
+        return std::isnan(b) ? !std::isnan(a) : a < b;
+    }
+};
+}
+
 QoreSelectKBest::QoreSelectKBest(int k, const std::string& score_func)
     : k(k), score_func(score_func) {
 }
@@ -27,7 +36,7 @@ void QoreSelectKBest::computeFClassif(const MatrixXd& X, const VectorXd& y, FitS
     int n = (int)X.rows();
 
     // Collect unique classes and group indices
-    std::map<double, std::vector<int>> groups;
+    std::map<double, std::vector<int>, LabelLess> groups;
     for (int i = 0; i < n; ++i) {
         groups[y(i)].push_back(i);
     }
@@ -86,7 +95,7 @@ void QoreSelectKBest::computeMutualInfo(const MatrixXd& X, const VectorXd& y, Fi
     int n_bins = std::max(2, (int)(1 + std::log2(n)));  // Sturges' rule
 
     // Collect class labels
-    std::map<double, int> class_map;
+    std::map<double, int, LabelLess> class_map;
     int next_label = 0;
     std::vector<int> y_labels(n);
     for (int i = 0; i < n; ++i) {
@@ -114,11 +123,21 @@ void QoreSelectKBest::computeMutualInfo(const MatrixXd& X, const VectorXd& y, Fi
     scores.resize(n_features);
 
     for (int f = 0; f < n_features; ++f) {
-        // Find feature range
-        double fmin = X(0, f), fmax = X(0, f);
-        for (int i = 1; i < n; ++i) {
-            if (X(i, f) < fmin) { fmin = X(i, f); }
-            if (X(i, f) > fmax) { fmax = X(i, f); }
+        // Find the range of the finite values of the feature
+        double fmin = 0, fmax = 0;
+        bool have_range = false;
+        for (int i = 0; i < n; ++i) {
+            double v = X(i, f);
+            if (!std::isfinite(v)) {
+                continue;
+            }
+            if (!have_range) {
+                fmin = fmax = v;
+                have_range = true;
+            } else {
+                if (v < fmin) { fmin = v; }
+                if (v > fmax) { fmax = v; }
+            }
         }
 
         // Bin the feature values
@@ -127,18 +146,26 @@ void QoreSelectKBest::computeMutualInfo(const MatrixXd& X, const VectorXd& y, Fi
             bin_width = 1.0;  // constant feature
         }
 
-        // Joint probability table: p(bin, class)
-        std::vector<std::vector<double>> joint(n_bins, std::vector<double>(n_classes, 0.0));
-        std::vector<double> p_x(n_bins, 0.0);
+        // Joint probability table: p(bin, class); the values that are not numbers have a bin of their own after
+        // the others, and infinite values are in the first or the last bin
+        std::vector<std::vector<double>> joint(n_bins + 1, std::vector<double>(n_classes, 0.0));
+        std::vector<double> p_x(n_bins + 1, 0.0);
 
         for (int i = 0; i < n; ++i) {
-            int bin = std::min((int)((X(i, f) - fmin) / bin_width), n_bins - 1);
+            double v = X(i, f);
+            int bin;
+            if (std::isnan(v)) {
+                bin = n_bins;
+            } else {
+                double pos = (v - fmin) / bin_width;
+                bin = pos >= n_bins - 1 ? n_bins - 1 : (pos > 0 ? (int)pos : 0);
+            }
             joint[bin][y_labels[i]] += 1.0;
             p_x[bin] += 1.0;
         }
 
         // Normalize
-        for (int b = 0; b < n_bins; ++b) {
+        for (int b = 0; b <= n_bins; ++b) {
             p_x[b] /= n;
             for (int c = 0; c < n_classes; ++c) {
                 joint[b][c] /= n;
@@ -147,7 +174,7 @@ void QoreSelectKBest::computeMutualInfo(const MatrixXd& X, const VectorXd& y, Fi
 
         // MI = sum over bins and classes of p(x,y) * log(p(x,y) / (p(x) * p(y)))
         double mi = 0;
-        for (int b = 0; b < n_bins; ++b) {
+        for (int b = 0; b <= n_bins; ++b) {
             for (int c = 0; c < n_classes; ++c) {
                 if (joint[b][c] > 0 && p_x[b] > 0 && p_y[c] > 0) {
                     mi += joint[b][c] * std::log(joint[b][c] / (p_x[b] * p_y[c]));
@@ -163,10 +190,11 @@ void QoreSelectKBest::selectTopK(FitState& st) const {
     std::vector<int> indices(st.n_features);
     std::iota(indices.begin(), indices.end(), 0);
 
-    // Sort by score descending
+    // Sort by score descending; scores that are not numbers (from features with values that are not numbers or
+    // from a single class) are ordered last
     const VectorXd& scores = st.scores;
     std::sort(indices.begin(), indices.end(), [&scores](int a, int b) {
-        return scores(a) > scores(b);
+        return std::isnan(scores(b)) ? !std::isnan(scores(a)) : scores(a) > scores(b);
     });
 
     int actual_k = std::min(k, st.n_features);
@@ -251,9 +279,9 @@ MatrixXd QoreSelectKBest::transform(const MatrixXd& X, ExceptionSink* xsink) con
             "selector has not been fitted");
         return MatrixXd();
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR",
-            "input has %d features, expected %d", (int)X.cols(), n_features);
+            "input has " QLLD " features, expected %d", (int64)X.cols(), n_features);
         return MatrixXd();
     }
 

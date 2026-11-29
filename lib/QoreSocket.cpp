@@ -1341,7 +1341,7 @@ private:
 };
 
 static QoreHashNode* qore_socket_make_sockaddr_output(const struct sockaddr_storage& addr, socklen_t len,
-        const std::string& socketname, const std::string& hostname = std::string()) {
+        const std::string& socketname, const std::string& hostname = std::string(), int v6only = -1) {
     QoreHashNode* h = new QoreHashNode(autoTypeInfo);
     BinaryNode* b = new BinaryNode();
     b->append(&addr, sizeof(addr));
@@ -1352,6 +1352,9 @@ static QoreHashNode* qore_socket_make_sockaddr_output(const struct sockaddr_stor
     }
     if (!hostname.empty()) {
         h->setKeyValue("hostname", new QoreStringNode(hostname), nullptr);
+    }
+    if (v6only >= 0) {
+        h->setKeyValue("v6only", static_cast<int64>(v6only), nullptr);
     }
     return h;
 }
@@ -1384,7 +1387,7 @@ public:
             qore_socket_private* priv = qore_socket_private::get(*sock);
             int rc = action == Action::Peer
                 ? priv->getPeerSockAddr(xsink, addr, len)
-                : priv->getSocketSockAddr(xsink, addr, len);
+                : priv->getSocketSockAddr(xsink, addr, len, &v6only);
             if (rc) {
                 done = true;
                 return nullptr;
@@ -1417,7 +1420,7 @@ public:
     }
 
     DLLLOCAL virtual QoreValue getOutput() const override {
-        return success ? qore_socket_make_sockaddr_output(addr, len, socketname, hostname) : QoreValue();
+        return success ? qore_socket_make_sockaddr_output(addr, len, socketname, hostname, v6only) : QoreValue();
     }
 
     DLLLOCAL virtual const char* getStateImpl() const override {
@@ -1451,6 +1454,7 @@ private:
     socklen_t len = 0;
     std::string socketname;
     std::string hostname;
+    int v6only = -1;
     bool done = false;
     bool success = false;
 };
@@ -4640,8 +4644,14 @@ static QoreHashNode* qore_socket_get_addr_info_from_output(const QoreValue outpu
         hostname = QoreStringDataHelper(hostname_value).c_str();
     }
 
+    int v6only = -1;
+    QoreValue v6only_value = h->getKeyValue("v6only");
+    if (v6only_value.getType() == NT_INT) {
+        v6only = v6only_value.getAsBigInt() ? 1 : 0;
+    }
+
     return qore_socket_private::makeAddrInfo(addr, static_cast<socklen_t>(raw_len), socketname,
-        hostname.empty() ? nullptr : hostname.c_str());
+        hostname.empty() ? nullptr : hostname.c_str(), v6only);
 }
 
 static QoreHashNode* qore_socket_exec_address_info(QoreSocket* s,
@@ -7171,6 +7181,13 @@ QoreDbgCaresQueryOptions qore_dbg_cares_set_query_options(const QoreDbgCaresQuer
 //! qore_dbg_cares_servers_lock
 static QoreDbgCaresLocalTransport qore_dbg_cares_local_transport;
 
+//! the sends of c-ares on a TCP socket whose connection was not made yet (qore#7918)
+static std::atomic<int64> qore_dbg_cares_unconnected_sends{0};
+
+int64 qore_dbg_cares_get_unconnected_sends(bool reset) {
+    return reset ? qore_dbg_cares_unconnected_sends.exchange(0) : qore_dbg_cares_unconnected_sends.load();
+}
+
 QoreDbgCaresLocalTransport qore_dbg_cares_set_local_transport(const QoreDbgCaresLocalTransport& transport) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_servers_lock);
     QoreDbgCaresLocalTransport prev = qore_dbg_cares_local_transport;
@@ -7370,6 +7387,16 @@ static std::string qore_cares_debug_servers(struct ares_options& options, int& o
             // a maximum TTL of 0 disables the query cache
             options.qcache_max_ttl = 0;
             optmask |= ARES_OPT_QUERY_CACHE;
+        }
+        if (opts.udp_max_queries > 0) {
+            // a new UDP socket after this many queries: a lookup's queries in sockets of their own
+            options.udp_max_queries = opts.udp_max_queries;
+            optmask |= ARES_OPT_UDP_MAX_QUERIES;
+        }
+        if (opts.use_vc) {
+            // the queries go over TCP; EDNS, which c-ares sets without flags, is kept
+            options.flags = ARES_FLAG_EDNS | ARES_FLAG_USEVC;
+            optmask |= ARES_OPT_FLAGS;
         }
     }
     return servers;
@@ -7718,6 +7745,19 @@ ares_ssize_t QoreCaresSockets::asendto(ares_socket_t sock, const void* buffer, s
     if (address) {
         return ::sendto(sock, buffer, length, flags, address, address_len);
     }
+#ifdef DEBUG
+    {
+        // a send on a TCP socket that is not writable: its connection is still being made
+        int type = 0;
+        socklen_t tlen = sizeof(type);
+        if (!getsockopt(sock, SOL_SOCKET, SO_TYPE, &type, &tlen) && type == SOCK_STREAM) {
+            struct pollfd p = {sock, POLLOUT, 0};
+            if (::poll(&p, 1, 0) == 0) {
+                ++qore_dbg_cares_unconnected_sends;
+            }
+        }
+    }
+#endif
     return ::send(sock, buffer, length, flags);
 }
 
@@ -7829,6 +7869,65 @@ static inline bool qore_cares_inject_query_loss() {
     }
 #endif
     return false;
+}
+
+//! Processes the sockets that a channel watches, and then its timeouts, once
+/** Each call of ares_process_fd() processes the timeouts of the whole channel after its socket: with a call for each
+    socket, a query whose answer waits in a socket processed later was ended as timed out when the lookup was delayed
+    past its deadline, as when the process ran late under load (qore#7915).  ares_process_fds() reads every socket
+    before it processes the timeouts.
+
+    @param channel the channel
+    @param fds the sockets that the channel watches, with the events it watches them for (SOCK_POLLIN,
+        SOCK_POLLOUT); with none, only the timeouts are processed
+*/
+static void qore_cares_process_fds(ares_channel_t* channel, const std::vector<std::pair<int, int>>& fds) {
+#if ARES_VERSION >= 0x012200
+    // c-ares is given the events of the sockets that are ready: c-ares takes a socket that it is given to write as
+    // connected (process_write()), and a TCP connection still being made would be written to (qore#7918)
+    std::vector<struct pollfd> pfds;
+    pfds.reserve(fds.size());
+    for (auto& [fd, ev] : fds) {
+        pfds.push_back({fd, static_cast<short>(((ev & SOCK_POLLIN) ? POLLIN : 0) | ((ev & SOCK_POLLOUT) ? POLLOUT : 0)),
+            0});
+    }
+    if (!pfds.empty()) {
+        int rc;
+        int tries = 0;
+        while ((rc = ::poll(pfds.data(), pfds.size(), 0)) < 0 && errno == EINTR && ++tries < 10) {
+        }
+        if (rc < 0) {
+            // the readiness is not known: the sockets watched for reading are read, which a socket with nothing to
+            // read or still connecting answers with EAGAIN, so that an answer that waits is not timed out; none is
+            // written
+            for (struct pollfd& p : pfds) {
+                p.revents = p.events & POLLIN;
+            }
+        }
+    }
+    std::vector<ares_fd_events_t> events;
+    events.reserve(pfds.size());
+    for (const struct pollfd& p : pfds) {
+        // an error or a hang-up is reported for the events that c-ares watches, so that it finds the error
+        bool failed = p.revents & (POLLERR | POLLHUP | POLLNVAL);
+        unsigned int flags = (((p.events & POLLIN) && (failed || (p.revents & POLLIN))) ? ARES_FD_EVENT_READ : 0)
+            | (((p.events & POLLOUT) && (failed || (p.revents & POLLOUT))) ? ARES_FD_EVENT_WRITE : 0);
+        if (flags) {
+            events.push_back({static_cast<ares_socket_t>(p.fd), flags});
+        }
+    }
+    ares_process_fds(channel, events.empty() ? nullptr : events.data(), events.size(), ARES_PROCESS_FLAG_NONE);
+#else
+    // c-ares before 1.34 has no ares_process_fds(); the build takes c-ares 1.34.9 or later (see
+    // cmake/third-party-sources.cmake)
+    if (fds.empty()) {
+        ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
+        return;
+    }
+    for (auto& [fd, ev] : fds) {
+        ares_process_fd(channel, (ev & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD, (ev & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD);
+    }
+#endif
 }
 
 //! Processes one poll and restarts an unfinished lookup whose query was lost.
@@ -8255,18 +8354,7 @@ void QoreCaresAddrInfoResolver::startRepeat() {
 void QoreCaresAddrInfoResolver::process(ExceptionSink* xsink) {
     std::vector<std::pair<int, int>> fds;
     getExtraFds(fds);
-    if (fds.empty()) {
-        ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
-    } else {
-        for (auto& [fd, events] : fds) {
-            ares_socket_t rfd = (events & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD;
-            ares_socket_t wfd = (events & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD;
-            ares_process_fd(channel, rfd, wfd);
-            if (done) {
-                break;
-            }
-        }
-    }
+    qore_cares_process_fds(channel, fds);
     advance();
     if (done && status != ARES_SUCCESS) {
         raiseError(xsink);
@@ -9014,19 +9102,7 @@ private:
     DLLLOCAL void process() {
         std::vector<std::pair<int, int>> fds;
         getExtraFds(fds);
-        if (fds.empty()) {
-            ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
-            return;
-        }
-
-        for (auto& [fd, events] : fds) {
-            ares_socket_t rfd = (events & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD;
-            ares_socket_t wfd = (events & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD;
-            ares_process_fd(channel, rfd, wfd);
-            if (done) {
-                break;
-            }
-        }
+        qore_cares_process_fds(channel, fds);
     }
 
     DLLLOCAL void complete(int new_status, struct hostent* he) {
@@ -9557,19 +9633,7 @@ int QoreCaresNameInfoResolver::start(ExceptionSink* xsink) {
 void QoreCaresNameInfoResolver::process() {
     std::vector<std::pair<int, int>> fds;
     getExtraFds(fds);
-    if (fds.empty()) {
-        ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
-        return;
-    }
-
-    for (auto& [fd, events] : fds) {
-        ares_socket_t rfd = (events & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD;
-        ares_socket_t wfd = (events & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD;
-        ares_process_fd(channel, rfd, wfd);
-        if (done) {
-            break;
-        }
-    }
+    qore_cares_process_fds(channel, fds);
 }
 
 void QoreCaresNameInfoResolver::callback(void* arg, int status, int, char* node, char*) {
@@ -10224,6 +10288,7 @@ void SocketConnectInetHappyEyeballsPollState::assignWinner(ExceptionSink* xsink)
 
 #ifdef DEBUG
 std::atomic<bool> qore_dbg_connect_no_immediate_check{false};
+std::atomic<bool> qore_dbg_socket_force_v6only{false};
 std::atomic<bool> qore_dbg_connect_complete_before_immediate_check{false};
 std::atomic<void (*)()> qore_dbg_connect_before_check_attempts{nullptr};
 std::atomic<void (*)()> qore_dbg_connect_after_socket_check{nullptr};
@@ -16516,6 +16581,12 @@ static int qore_socket_bind_inet_resolved_direct(QoreSocket* s, const char* name
             priv->close();
             continue;
         }
+#ifdef DEBUG
+        if (ai.family == AF_INET6 && qore_dbg_socket_force_v6only.load(std::memory_order_relaxed)) {
+            int on = 1;
+            setsockopt(priv->sock, IPPROTO_IPV6, IPV6_V6ONLY, (SETSOCKOPT_ARG_4)&on, sizeof(on));
+        }
+#endif
         int prt = q_get_port_from_addr(reinterpret_cast<const struct sockaddr*>(&ai.addr));
         if (!priv->bindIntern(reinterpret_cast<struct sockaddr*>(&ai.addr), ai.addrlen, prt, reuseaddr,
                 sandbox_manager, nullptr, xsink)) {
