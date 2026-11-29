@@ -3534,18 +3534,17 @@ void LValueHelper::setRegisteredWrite(qore_object_private* obj, const char* mem,
 
 void LValueHelper::releaseRegisteredWrite() {
     assert(registered_write);
-    RegisteredMemberWrite* rw = registered_write;
+    // released however this ends; the walk below raises no C++ exception (qore#7882)
+    std::unique_ptr<RegisteredMemberWrite> rw(registered_write);
     registered_write = nullptr;
     cold_flags &= ~ColdRegisteredWrite;
     // what the objects that host code added hold is marked with no lock of the lvalue held (qore#7882)
     if (rw->mark_children) {
-        std::string what = "the change of member '" + rw->member + "' of";
-        qore_registered_mark_children(rw->graph, what.c_str(), rw->class_name.c_str(), vl.xsink);
+        qore_registered_mark_children(rw->graph, rw->member.c_str(), rw->class_name, vl.xsink);
     }
     rw->temp.discard(vl.xsink);
     rw->temp = QoreValue();
     rw->graph.release(vl.xsink);
-    delete rw;
 }
 
 void LValueHelper::bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti) {
@@ -3608,10 +3607,16 @@ void LValueHelper::finishRegisteredWrite() {
     // marked before it is released; what they hold is marked once it is (releaseRegisteredWrite()), with the locks of
     // those objects, which the thread then waits for; the write is refused only for a value too deep or too large to
     // be walked (fails closed)
+    // this runs in the destructor: an allocation failure refuses the change (fails closed) and raises no C++ exception
     std::string desc;
-    bool ok = rw.governed
-        ? qore_registered_change_passes(*rw.slot, rw.temp, &desc)
-        : !qore_sandbox_collect_registered_top(rw.temp, rw.graph);
+    bool ok;
+    try {
+        ok = rw.governed
+            ? qore_registered_change_passes(*rw.slot, rw.temp, &desc)
+            : !qore_sandbox_collect_registered_top(rw.temp, rw.graph);
+    } catch (...) {
+        ok = false;
+    }
     if (ok) {
         QoreValue old = *rw.slot;
         *rw.slot = rw.temp;
@@ -3635,11 +3640,15 @@ void LValueHelper::finishRegisteredWrite() {
     }
     // refused: the member keeps its value, and the copy, with what the operation changed in it, is released after
     // the lvalue's locks; the object counts and the scan of the object are those of the unchanged member
-    std::string what = "change member '" + rw.member + "' of";
-    if (rw.governed) {
-        rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);
-    } else {
-        rw.obj->raiseRegisteredMarkError(what.c_str(), vl.xsink);
+    try {
+        std::string what = "change member '" + rw.member + "' of";
+        if (rw.governed) {
+            rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);
+        } else {
+            rw.obj->raiseRegisteredMarkError(what.c_str(), vl.xsink);
+        }
+    } catch (...) {
+        vl.xsink->outOfMemory();
     }
     qv = nullptr;
     val = nullptr;
@@ -3663,13 +3672,18 @@ bool LValueHelper::checkRegisteredGateWrite() {
     if (!rw.governed) {
         return false;
     }
-    std::string what = "change member '" + rw.member + "' of";
-    std::string desc;
-    // rw.temp holds the value that the getter gave when the lvalue was bound (see setMemberWriteGateLValue())
-    if (qore_registered_change_passes(rw.temp, *member_lvalue->value, &desc)) {
-        return false;
+    // this runs in the destructor: an allocation failure refuses the change (fails closed) and raises no C++ exception
+    try {
+        std::string desc;
+        // rw.temp holds the value that the getter gave when the lvalue was bound (see setMemberWriteGateLValue())
+        if (qore_registered_change_passes(rw.temp, *member_lvalue->value, &desc)) {
+            return false;
+        }
+        std::string what = "change member '" + rw.member + "' of";
+        rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);
+    } catch (...) {
+        vl.xsink->outOfMemory();
     }
-    rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);
     return true;
 }
 

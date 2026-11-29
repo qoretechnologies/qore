@@ -39958,6 +39958,17 @@ static QoreValue f_dbg_registration_mark_hook(const QoreListNode* params, Runtim
 #endif
 
 #ifdef DEBUG
+//! Sets the code that the marking walk of registered objects of the calling thread runs with each object that it
+//! marked, before it reads what the object holds (qore#7882)
+static QoreValue f_dbg_registration_contents_hook(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_registration_contents_hook(hook ? hook->refRefSelf() : nullptr);
+    return QoreValue();
+}
+#endif
+
+#ifdef DEBUG
 //! Makes the next change of state that can make code restricted in the given Qore thread pause after its first change
 //! of the restriction epoch (qore#7303)
 static QoreValue f_dbg_restriction_change_arm(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -40662,6 +40673,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_registration_mark_hook", f_dbg_registration_mark_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_registration_contents_hook", f_dbg_registration_contents_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_restriction_change_arm", f_dbg_restriction_change_arm, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");

@@ -1359,8 +1359,10 @@ authenticate();
     filters, layouts and queues, a data provider type with the types and fields that it holds, a queue, or an object
     of a Qore class with the objects in its members.  A registration of code that a trusted (governed) sandbox governs
     marks the objects that its check walked and then checks the value again, so that a change made in between is
-    seen; a registration of code that no sandbox governs marks its graph with no check.  A registration whose graph
-    cannot be read in full at the time of the call is refused (fails closed).  The mark is never cleared
+    seen; a registration of code that no sandbox governs marks its graph with no check, each object before what it
+    holds is read.  A registration whose graph cannot be read in full at the time of the call is refused (fails
+    closed).  A reference, or a weak reference to a list or a hash, that code that no sandbox governs registers is not
+    followed: what it designates is not part of the registered value.  The mark is never cleared
     (@ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()"); it is not the mark of a
     @ref sandbox_shared_objects "shared object", which trusted code sets for an object of its own.  The values in a
     registered queue are its data, not part of the registered value: they are not marked.
@@ -1389,8 +1391,10 @@ authenticate();
     scope (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), as for a shared
     object, as long as no code that a sandbox governs has been entered since the scope opened.  What code that no
     sandbox governs adds to a registered object is marked when the change stores it, and what that holds right after
-    the change, waiting for any lock that another thread holds on it; such a change is refused only if what it adds is
-    nested too deeply or holds too many values to be walked.  Using a
+    the change, waiting for any lock that another thread holds on it; such a change is refused only if the lists and
+    hashes of what it adds are nested too deeply or hold too many values.  If what an object that it adds holds cannot
+    be read afterwards, the change stays made and \c SANDBOX-REGISTRATION-ERROR says so; the host code then removes
+    the value.  Using a
     registered object (writing to a registered file, logging, reading from a registered queue) is not a change.  The rule applies to member writes, merges, removals and deletions in every execution mode, also with the
     reflection API and with the C++ member-write API, and to the methods of the builtin classes whose objects can be
     registered; a binary module whose objects can be registered calls \c qore_check_registered_object_change() first in

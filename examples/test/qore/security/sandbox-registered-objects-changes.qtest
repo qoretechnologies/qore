@@ -4,6 +4,7 @@
 
 %modern
 %no-child-restrictions
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -127,6 +128,19 @@ auto sub host_registry_get(string key) {
 sub host_set_v(string key, auto v) {
     HostHolder h = get_app_registry(key);
     h.v = v;
+}
+
+#! a global variable whose merges the tests make
+our HostHolder merge_global;
+
+#! the contents hook of a debug build: code that the marking walk runs with each object that it marked, before it reads
+#! what the object holds
+sub host_set_contents_hook(*code c) {
+%ifdef QoreDebug
+    call_function("dbg_registration_contents_hook", c);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_registration_contents_hook() is only available in debug builds";
+%endif
 }
 
 #! the registration hook of a debug build: code that runs between the walk of a registration and its mark
@@ -327,6 +341,37 @@ string sub make_chain(string key) {
     });
 }
 
+#! a tenant class with a large member before the member that leads to an object that the tenant keeps
+class TBig {
+    public {
+        auto big;
+        auto next;
+    }
+}
+
+#! a chain of n objects of the tenant whose last object it keeps under the key with '-tail' added
+HostHolder sub make_long_chain(string key, int n) {
+    HostHolder head();
+    HostHolder cur = head;
+    for (int i = 0; i < n; ++i) {
+        HostHolder next();
+        cur.v = next;
+        cur = next;
+    }
+    kept{key + '-tail'} = cur;
+    return head;
+}
+
+#! an object of the tenant with a member of more than a million values before the member that leads to an object that
+#! the tenant keeps under the key with '-tail' added
+TBig sub make_big(string key) {
+    TBig b();
+    b.big = range(0, 1000000);
+    b.next = new HostHolder();
+    kept{key + '-tail'} = b.next;
+    return b;
+}
+
 string sub make_kept(string key) {
     return run(sub () { kept{key} = detached(sub () { return host_holder(); }); return 'made'; });
 }
@@ -410,6 +455,13 @@ public namespace %s {
         addTestCase("host code attaches an object whose child another thread locks", \attachLockedChildTest());
         addTestCase("governed code keeps an object that host code attaches", \attachKeptGrandchildTest());
         addTestCase("host code merges into a registered object", \hostMergeTest());
+        addTestCase("host code attaches a chain deeper than the walk's former limit", \deepChainTest());
+        addTestCase("host code attaches an object with more values than the walk's former limit", \largeValueTest());
+        addTestCase("host code attaches a value that holds a reference", \referenceValueTest());
+        addTestCase("host code makes a change whose graph cannot be marked in full", \changeMadeTest());
+        addTestCase("governed code changes a value while host code attaches it", \attachWindowTest());
+        addTestCase("a merge that stores nothing marks nothing", \failedMergeTest());
+        addTestCase("a merge into an object registered meanwhile", \mergeRegisteredMeanwhileTest());
         addTestCase("the file of a registered appender", \fileTest());
         addTestCase("the setters of a registered file appender", \appenderFileTest());
         addTestCase("a lazy value built after the registration", \lazyTest());
@@ -624,12 +676,17 @@ public namespace %s {
         }
         assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { h.v = deep; });
         assertNothing(h.v);
-        # the same for a host registration
+        # a host registration marks the whole graph, with no limit of depth
         string k2 = key("host-mark-failure-reg");
         HostHolder h2();
         h2.v = deep;
-        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { set_app_registry(k2, h2); });
-        assertNothing(get_app_registry(k2));
+        set_app_registry(k2, h2);
+        assertTrue(get_app_registry(k2) == h2);
+        auto inner = deep;
+        while (inner.typeCode() == NT_LIST) {
+            inner = inner[0];
+        }
+        assertTrue(SandboxManager::isRegisteredObject(inner), "the object at the bottom of the value is marked");
     }
 
     #! sets the integer of \a r, an lvalue reached through a reference, with the lock of its container held
@@ -673,6 +730,8 @@ public namespace %s {
         # the host attaches the parent in a thread of its own; the hook runs once the change is made and the parent
         # marked, before what the parent holds is walked (a build that refuses the change instead counts down here)
         Counter marked(1);
+        # the contents hook runs with the child before its contents are read, with the lock that the held thread keeps
+        Counter child_reached(1);
         Counter writer_done(1);
         *hash<ExceptionInfo> err;
         code writer = sub () {
@@ -680,6 +739,12 @@ public namespace %s {
             try {
                 host_set_mark_hook(sub () { marked.dec(); });
                 on_exit host_set_mark_hook();
+                host_set_contents_hook(sub (object o) {
+                    if (o == child && child_reached.getCount()) {
+                        child_reached.dec();
+                    }
+                });
+                on_exit host_set_contents_hook();
                 h.v = parent;
             } catch (hash<ExceptionInfo> ex) {
                 err = ex;
@@ -687,11 +752,17 @@ public namespace %s {
             if (marked.getCount()) {
                 marked.dec();
             }
+            if (child_reached.getCount()) {
+                child_reached.dec();
+            }
         };
         background writer();
         marked.waitForZero();
         assertNothing(err, "the change is not refused for the lock of another thread");
         assertTrue(SandboxManager::isRegisteredObject(parent), "the parent is marked with the change");
+        child_reached.waitForZero();
+        assertNothing(err);
+        assertTrue(SandboxManager::isRegisteredObject(child), "the child is marked before what it holds is read");
         assertFalse(SandboxManager::isRegisteredObject(grand), "the grandchild is not reached yet");
         # the walk waits for the lock of the child, which the held thread keeps
         assertEq(1, writer_done.getCount(), "the change waits for the lock of the child");
@@ -748,6 +819,164 @@ public namespace %s {
         assertTrue(SandboxManager::isRegisteredObject(child2), "object merge: the object merged");
         assertTrue(SandboxManager::isRegisteredObject(grand2), "object merge: what it holds");
         assertFalse(SandboxManager::isRegisteredObject(src), "object merge: the source object is not merged");
+        # the merges that the lvalue makes after it has released its lock: a member, a global variable and a weak
+        # reference to the object
+        HostHolder outer();
+        outer.v = h;
+        HostHolder c3();
+        HostBox g3();
+        c3.v = g3;
+        outer.v += {"v": c3};
+        assertTrue(h.v == c3);
+        assertTrue(SandboxManager::isRegisteredObject(g3), "a merge into a member");
+        merge_global = h;
+        on_exit remove merge_global;
+        HostHolder c4();
+        HostBox g4();
+        c4.v = g4;
+        merge_global += {"v": c4};
+        assertTrue(h.v == c4);
+        assertTrue(SandboxManager::isRegisteredObject(g4), "a merge into a global variable");
+        HostHolder c5();
+        HostBox g5();
+        c5.v = g5;
+        call_function(sub () {
+            auto w := h;
+            w += {"v": c5};
+        });
+        assertTrue(h.v == c5);
+        assertTrue(SandboxManager::isRegisteredObject(g5), "a merge through a weak reference");
+    }
+
+    deepChainTest() {
+        Program p = tenant();
+        string k = key("deep-chain");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        string c = key("deep-chain-value");
+        HostHolder head = p.callFunction("make_long_chain", c, 300);
+        # the whole chain is marked: there is no limit of depth below the object attached
+        h.v = head;
+        assertTrue(h.v == head);
+        assertTrue(SandboxManager::isRegisteredObject(p.getGlobalVariable("kept"){c + "-tail"}), "the last object");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", c + "-tail"));
+    }
+
+    largeValueTest() {
+        Program p = tenant();
+        string k = key("large-value");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        string c = key("large-value-value");
+        object big = p.callFunction("make_big", c);
+        # the object after a member of more than a million values is marked: there is no limit of size
+        h.v = big;
+        assertTrue(h.v == big);
+        assertTrue(SandboxManager::isRegisteredObject(p.getGlobalVariable("kept"){c + "-tail"}), "the last object");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", c + "-tail"));
+    }
+
+    changeMadeTest() {
+%ifndef QoreDebug
+        testSkip("the contents hook is only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("change-made");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        HostHolder parent();
+        HostHolder child();
+        parent.v = child;
+        # what the object attached holds cannot be read when the walk reaches it (the hook says so): the change stays
+        # made, and the error says so
+        host_set_contents_hook(bool sub (object o) { return o == parent; });
+        on_exit host_set_contents_hook();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "was made", sub () { h.v = parent; });
+        host_set_contents_hook();
+        assertTrue(h.v == parent, "the change was made");
+        assertTrue(SandboxManager::isRegisteredObject(parent));
+        assertFalse(SandboxManager::isRegisteredObject(child), "what the object holds was not read");
+        # the next walk that reaches the object reads what it holds
+        string k2 = key("change-made-later");
+        set_app_registry(k2, {"p": parent});
+        assertTrue(SandboxManager::isRegisteredObject(child), "a later walk reads what the object holds");
+    }
+
+    referenceValueTest() {
+        Program p = tenant();
+        string k = key("reference-value");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        int x = 1;
+        # a reference that host code stores is not followed (what it designates is not part of the graph); the rest of
+        # the value is marked
+        HostRefHolder rh();
+        rh.r = \x;
+        HostBox after();
+        HostHolder holder();
+        holder.v = (rh, after);
+        h.v = holder;
+        assertTrue(h.v == holder);
+        assertTrue(SandboxManager::isRegisteredObject(rh));
+        assertTrue(SandboxManager::isRegisteredObject(after), "the rest of the value is marked");
+    }
+
+    attachWindowTest() {
+%ifndef QoreDebug
+        testSkip("the registration hook is only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("attach-window");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        string c = key("attach-window-chain");
+        assertEq("\"made\"", p.callFunction("make_chain", c));
+        HostHolder parent = p.getGlobalVariable("kept"){c};
+        # once the change is made and its first object marked, and before what that holds is walked, the tenant
+        # attaches an object of its own to the last object of the value, which is not marked yet
+        string attached;
+        host_set_mark_hook(sub () { attached = p.callFunction("assign_own_object", c + "-g"); });
+        on_exit host_set_mark_hook();
+        h.v = parent;
+        assertEq("\"changed\"", attached, "the last object is not marked when the tenant attaches to it");
+        HostHolder grand = p.getGlobalVariable("kept"){c + "-g"};
+        assertTrue(SandboxManager::isRegisteredObject(grand));
+        assertTrue(SandboxManager::isRegisteredObject(grand.v), "what the tenant attached is marked");
+    }
+
+    failedMergeTest() {
+        HostHolder dead();
+        HostHolder alias = dead;
+        string k = key("failed-merge");
+        set_app_registry(k, dead);
+        # the object is deleted through another variable, so that the merge's lvalue still holds it
+        delete alias;
+        HostHolder child();
+        HostBox grand();
+        child.v = grand;
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { dead += {"v": child}; });
+        assertFalse(SandboxManager::isRegisteredObject(child), "a merge that stored nothing: the object");
+        assertFalse(SandboxManager::isRegisteredObject(grand), "a merge that stored nothing: what it holds");
+    }
+
+    mergeRegisteredMeanwhileTest() {
+%ifndef QoreDebug
+        testSkip("the registration hook is only available in debug builds");
+%endif
+        HostHolder o();
+        string k = key("merge-meanwhile");
+        HostHolder child();
+        HostBox grand();
+        child.v = grand;
+        # the object is registered after the merge has tested it and before it takes the object's lock (the hook reads
+        # the object from another variable: the merge's lvalue holds the lock of the one that it changes)
+        list<HostHolder> targets = (o,);
+        host_set_mark_hook(sub () { set_app_registry(k, targets[0]); });
+        on_exit host_set_mark_hook();
+        o += {"v": child};
+        assertTrue(SandboxManager::isRegisteredObject(o), "the object was registered before the merge stored");
+        assertTrue(SandboxManager::isRegisteredObject(child), "the object merged");
+        assertTrue(SandboxManager::isRegisteredObject(grand), "what it holds");
     }
 
     overMarkTest() {

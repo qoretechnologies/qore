@@ -596,10 +596,10 @@ Further rules of the generic path:
   that governed code created
 - every registration marks its graph, also a registration of code that no sandbox governs (with no check); for
   governed code the walked objects are marked first and the value is checked again, so that a change made between
-  the walk and the mark is seen (a registration refused then leaves its objects marked); a registration whose graph
-  cannot be read in full now (a lock that the thread holds, a value nested too deeply, an allocation failure) is
-  refused (fails closed); an object whose builtin private data has no rule is marked, and what the private data holds
-  is not reached
+  the walk and the mark is seen (a registration refused then leaves its objects marked); a registration of code that
+  no sandbox governs marks its graph with the marking walk (`QoreRegisteredGraphMarker`, below), each object as it is
+  found, and is refused if the graph cannot be marked in full (fails closed: what an object holds cannot be read
+  now); an object whose builtin private data has no rule is marked, and what the private data holds is not reached
 - the shared and registered state is decided again once the object's lock is held, as the registration's second
   walk takes it too.  What host code adds to a registered object (a member write, the C++ member-write API, a merge)
   is marked in two steps, so that no refusal depends on a lock that another thread holds
@@ -608,11 +608,29 @@ Further rules of the generic path:
   and they are marked before the lock is released, so that a hand-out through the object finds them marked; once the
   lock is released, what they hold is walked with the ordinary blocking locks, each object found marked before what
   it holds is read (mark-first), so that a reference that governed code kept to an object deeper in the value is
-  checked from then on.  The change is refused only if the new value is nested too deeply or holds too many values
-  for the first step; if the second step cannot read part of the graph (a lock that the thread holds itself, an
-  allocation failure), the change stays made and `SANDBOX-REGISTRATION-ERROR` reports it.  A merge into a registered
-  object is made after the lvalue releases its lock (`doPlusEqualsOnLValue()`), so that the second step holds no lock
-  of an object; the contents of a `Queue` are not read by these walks
+  checked from then on.  The second step is the marking walk (`QoreRegisteredGraphMarker`), which a hand-out
+  (`qore_registered_object_hand_out()`) and a registration of host code use too: it has an explicit work list and no
+  limit of depth or size (marking is linear in the size of the graph), and checks the thread's cancellation.  It waits
+  for the locks of the objects that it reads: no thread of the library holds an object's lock while it waits for
+  another one (the lvalue paths release the lock of the object that a path leaves before they take the next one,
+  `qore_object_lock_handoff_helper`), so a lock that the caller holds (the lvalue's own, or the lock of the private
+  data of a builtin class that writes a member of its object with the C++ API) is not part of a cycle; a binary
+  module that calls the C++ member-write API of a registered object must not hold a lock that a thread holding an
+  object's lock can wait for.  The change is refused only for the first step: a new value whose lists and hashes are
+  nested too deeply or hold too many values.  If the second step cannot mark the whole graph, the change stays made
+  and `SANDBOX-REGISTRATION-ERROR` says so ("was made"), and host code removes the value: an object whose contents
+  could not be read (a lock that the thread holds itself, private data whose visitor cannot read it, an allocation
+  failure) keeps `ShareRegisteredPending`, so that the next walk that reaches it reads them, and no object stays
+  marked with what it holds unmarked.  A reference, or a weak reference to a list or a hash, that host code stores in
+  a registered graph (a registration, an attach, a member of an object of the value) is not followed by any walk: the
+  storage that it designates is not part of the graph, and whoever else holds that storage can change it.  Governed
+  code cannot store one (the registration check and the change check refuse "a reference"); host code must not give a
+  registered graph a reference to storage that governed code can reach.  A merge marks only what it stored:
+  the objects that the lists and hashes of the members merged hold, with the object's lock held, and what they hold
+  once it is released; the values for members held in external storage are marked by their setters; a merge into an
+  object that a registration accepted after the merge tested it, and before it took the object's lock, is marked the
+  same way; a merge in an update scope marks nothing, as the other changes made there.  The contents of a `Queue` are
+  not read by these walks
 - a member write gate or member accessor of a builtin class keeps its value outside the object's members: the core
   checks the value that it gets for trusted (governed) code, as a member write, and marks nothing for code that no
   sandbox governs; a gate or an accessor that stores the value in its private data marks it at its store, with the
