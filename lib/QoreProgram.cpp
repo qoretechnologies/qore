@@ -2030,6 +2030,14 @@ int64 qore_program_private_base::setModuleOwnDomainsIntern(int64 n_dom, bool app
         pwo.parse_options &= ~QoreParseOptions(removed);
         noteOwnOptionsChanged();
     }
+    // a module Program created with the restriction inherited from the Program loading it has empty
+    // process-information variables (initProcessInfoVars()); once its declared domains remove the restriction, they
+    // get the values that they have in a Program created without it, as the module's code reads them for every later
+    // caller, not only for the one that loaded it first (qore#6954); code restricted from external information still
+    // gets them empty (withholdProcessInfo())
+    if ((removed & PO_NO_EXTERNAL_INFO) && !restrictsExternalInfo()) {
+        fillProcessInfoVars();
+    }
     // the module's %ifdef directives see the options it has
     for (auto& i : pomaps.pomap) {
         if (i.first && (removed & i.first) == i.first) {
@@ -2048,6 +2056,41 @@ QoreValue qore_program_private_base::getRestrictedProcessInfoValue(const Var* v)
         return new QoreHashNode(autoTypeInfo);
     }
     return new QoreListNode(stringTypeInfo);
+}
+
+QoreValue qore_program_private_base::getProcessInfoValue(const Var* v) const {
+    assert(isProcessInfoVar(v));
+    if (v == env_var) {
+        return ENV ? QoreValue(ENV->copy()) : QoreValue(new QoreHashNode(autoTypeInfo));
+    }
+    // an application that embeds the library without a command line (qore_setup_argv() is not called) has no
+    // ARGV and no QORE_ARGV: the variables, whose type is a list, get an empty list
+    QoreListNode* l = v == argv_var ? ARGV : QORE_ARGV;
+    return l ? QoreValue(l->copy()) : QoreValue(new QoreListNode(stringTypeInfo));
+}
+
+void qore_program_private_base::fillProcessInfoVars() {
+    for (Var* v : {argv_var, qore_argv_var, env_var}) {
+        if (!v) {
+            continue;
+        }
+        ExceptionSink sink;
+        QoreValue old;
+        {
+            LValueHelper lvh(&sink);
+            if (!v->getLValue(lvh, false)) {
+                // the old value is held here, so that the assignment releases none under the variable's lock
+                old = lvh.getReferencedValue();
+                lvh.assign(getProcessInfoValue(v), "<process information>");
+            }
+        }
+        // the old value is released without the variable's lock: its release can run the code of destructors
+        parkProcessInfoValue(old);
+        if (sink) {
+            // no caller can take the exception: it is reported as an exception that nothing handles
+            sink.handleExceptions();
+        }
+    }
 }
 
 bool qore_program_private_base::withholdProcessInfo() const {

@@ -298,6 +298,7 @@ const TypedHashDecl* hashdeclStatInfo,
     * hashdeclHttpContentTypeInfo,
     * hashdeclModuleParseOptionMaskInfo,
     * hashdeclFtpResponseInfo,
+    * hashdeclFtpEntryInfo,
     * hashdeclExtraPollFdInfo,
     * hashdeclSocketPollInfo,
     * hashdeclDatagramInfo,
@@ -2267,6 +2268,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclHttpContentTypeInfo = init_hashdecl_HttpContentTypeInfo(qns);
     hashdeclModuleParseOptionMaskInfo = init_hashdecl_ModuleParseOptionMaskInfo(qns);
     hashdeclFtpResponseInfo = init_hashdecl_FtpResponseInfo(qns);
+    hashdeclFtpEntryInfo = init_hashdecl_FtpEntryInfo(qns);
     preinitAbstractPollableIoObjectClass();
     hashdeclExtraPollFdInfo = init_hashdecl_ExtraPollFdInfo(qns);
     hashdeclSocketPollInfo = init_hashdecl_SocketPollInfo(qns);
