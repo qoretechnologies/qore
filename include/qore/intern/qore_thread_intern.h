@@ -2917,6 +2917,10 @@ DLLLOCAL bool qore_receiver_caller_is_restricted(const QoreObject* receiver);
 */
 DLLLOCAL bool qore_caller_restricts_lent_domain();
 
+//! Returns true if the given parse options restrict a functional domain that the host lends with an object (file
+//! system, network or external information; qore#7052, qore#8007)
+DLLLOCAL bool qore_parse_options_restrict_lent_domain(const QoreParseOptions& po);
+
 //! As qore_receiver_caller_is_restricted(), for any sandboxed code (qore_caller_is_sandboxed()), as the owner rule of
 //! the non-public members of objects (qore#7033) decides; fails closed
 DLLLOCAL bool qore_receiver_caller_is_sandboxed(const QoreObject* receiver);

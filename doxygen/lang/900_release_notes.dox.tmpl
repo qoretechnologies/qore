@@ -442,6 +442,12 @@
     get or place an EDIFACT release in the process-wide registry, or see the locks of standard module classes
     (see @ref sandbox_module_state; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
 
+    @par Subclasses of Restricted Code Do Not Reach the Private State of Lent Objects
+    The code of a class that code restricted from the file system, the network or external information declared, also
+    by parse options only, cannot use the non-public members and methods of an object of a trusted class that the host
+    lent it through inheritance (\c SANDBOX-OBJECT-ACCESS-ERROR; see @ref sandbox_lent_object_private_access;
+    <a href="https://github.com/qoretechnologies/qore/issues/8007">issue 8007</a>).
+
     @par Classes Declared by Sandboxed Code Have No Private Access to Trusted Classes
     A class declared by code that its sandbox restricts cannot use the private declarations, private constructors
     included, of a class declared by trusted code but can override them and call an overridden method's base version;

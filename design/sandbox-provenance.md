@@ -330,6 +330,26 @@ keep the rule of #7146. Reflection needs nothing: its private member access alre
 options restrict a domain (`QoreReflectionCaller::member_access`). Tests:
 examples/test/qore/security/lent-object-format.qtest.
 
+The owner rules of the non-public members and methods of objects (qore#6842, qore#7033, qore#7102) apply to an object
+with lent state for the code of a class that code restricted from a lent domain declared (qore#8007):
+`qore_object_private::sandboxedWriterDeniedIntern()` and `heldReaderDeniedIntern()` answer for a class that sandboxed
+code did not declare with `lentStateDenied()`: the object has `lent_state`, a Program ever restricted a domain
+(`qore_program_restrictions_seen`), the object is not of the class or of a subclass of it (by class ID: the restricted
+code's own object), and the parse options of the class's source Program restrict a lent domain
+(`qore_program_restricts_lent_domain()`; a builtin class is trusted; a released class is judged by the options that its
+Program had then, `released_lent_restricted`). It is a rule of the class, as the sandboxed one, not of the caller walk:
+the host's subclass that restricted code calls keeps its access. A library module that restricted code loads first takes
+that code's restrictions as its own options (`QoreModuleDependencyRestrictionHelper`), so its classes are restricted
+code too for this rule. So the member reads, writes, lvalue operations, slices, whole-object reads and non-public method
+calls of every execution mode refuse it, through the paths that already check sandboxed classes;
+`QoreSerializationCaller::restricts()` does not exempt such a class's private access for an object with lent state
+either, so formatting in its method withholds the state. The gate of these hooks, `qore_sandboxed_code_active()`, reads
+`qore_owner_rules_present`, which `setSandboxedFlag()` and `qore_note_program_parse_options()` (for options that
+restrict a lent domain, before `SyncParseOptions::store()` publishes them) set: one load where no code was ever
+sandboxed or restricted from a lent domain. The rules of sandboxed code only (object ownership at creation, deletion,
+whole-object reads without a class context) keep their own gate, `qore_sandbox_owner_rules_active()`
+(`qore_sandboxed_code_present`). Tests: examples/test/qore/security/lent-object-private-access.qtest.
+
 ## The immediate caller of library code (qore#7302)
 
 The caller walk (`qore_get_caller_domain_restrictions()`, `qore_find_caller_program()`) answers for the nearest

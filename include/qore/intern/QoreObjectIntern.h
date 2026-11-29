@@ -1030,8 +1030,9 @@ public:
     //! Returns true if the code of class \a class_ctx may not write the non-public members of the object (qore#6842)
     /** The code of a class that sandboxed code declared (qore_class_private::isSandboxedCode()) may write a non-public
         member of an object that is not of that class or of a subclass of it only if its sandbox created the object
-        (qore_sandbox_current_code_created()).  Looks up the sandboxes of the thread: must be called without the
-        object's lock
+        (qore_sandbox_current_code_created()); the code of a class that code restricted from a lent domain declared
+        never writes one of an object with lent state (lentStateDeniedIntern(), qore#8007).  Looks up the sandboxes
+        of the thread: must be called without the object's lock
 
         @param class_ctx the class of the writing code, or nullptr (no access to non-public members)
     */
@@ -1043,6 +1044,27 @@ public:
     //! see sandboxedWriterDenied()
     DLLLOCAL bool sandboxedWriterDeniedIntern(const qore_class_private& class_ctx) const;
 
+    //! Returns true if the code of class \a class_ctx, which sandboxed code did not declare, may not use the
+    //! non-public members and methods of the object, which has lent state (qore#8007)
+    /** The owner rule of sandboxed code (sandboxedWriterDeniedIntern()) for an object with lent state (lent_state: an
+        object that trusted code lent, what its methods create, and copies of them): the code of a class that code
+        restricted from a domain that the object is lent for declared (by the parse options of its Program: the file
+        system, the network or external information) does not use the non-public members and methods of the object
+        through inheritance, unless the object is of that class or of a subclass of it (the restricted code's own
+        object).  A builtin class and a class of trusted code are not restricted; the class of a Program that has
+        released it is judged by the options that the Program had then.  Takes no lock but the class's data lock
+        (qore_class_private::dataLock()), so it can be called with the object's lock held
+
+        @param class_ctx the class of the code, which sandboxed code did not declare
+    */
+    DLLLOCAL bool lentStateDeniedIntern(const qore_class_private& class_ctx) const;
+
+    //! Returns true if the object has lent state and lentStateDeniedIntern() refuses the code of class \a class_ctx
+    //! its non-public members and methods (qore#8007)
+    DLLLOCAL bool lentStateDenied(const qore_class_private& class_ctx) const {
+        return lent_state && lentStateDeniedIntern(class_ctx);
+    }
+
     //! Raises \c SANDBOX-OBJECT-ACCESS-ERROR for a write of a non-public member that the sandboxed write rule refuses
     DLLLOCAL void raiseSandboxedMemberWriteError(const char* mem, const qore_class_private* class_ctx,
             ExceptionSink* xsink) const;
@@ -1050,7 +1072,9 @@ public:
     //! Returns true if the code of class \a class_ctx may not read the non-public members of the object (qore#7033)
     /** The rule of writes (sandboxedWriterDenied()) applies to reads as well: the code of a class that sandboxed code
         declared reads a non-public member of an object that is not of that class or of a subclass of it only if its
-        sandbox created the object.  Looks up the sandboxes of the thread: must be called without the object's lock
+        sandbox created the object, and the code of a class that code restricted from a lent domain declared never
+        reads one of an object with lent state (qore#8007).  Looks up the sandboxes of the thread: must be called
+        without the object's lock
 
         @param class_ctx the class of the reading code, or nullptr (no access to non-public members)
     */
@@ -1086,8 +1110,10 @@ public:
     /** The code of a class that sandboxed code declared cannot call a non-public method of an object that its sandbox
         did not create, with the exemptions of the sandboxed write and read rules (sandboxedWriterDenied()): calling a
         method of an object is a read or a change of its state that the method's class does not offer to every caller.
-        A call of a public method, and one while no code in the process is sandboxed, costs a compare and a load and
-        a branch; must be called before the call switches to the method's class context
+        The code of a class that code restricted from a lent domain declared cannot call one of an object with lent
+        state that is not of its class or of a subclass of it (lentStateDeniedIntern(), qore#8007).  A call of a
+        public method, and one while no code in the process is sandboxed or restricted from a lent domain, costs a
+        compare and a load and a branch; must be called before the call switches to the method's class context
 
         @param obj the object of the call
         @param access the access of the method variant called
@@ -1134,7 +1160,7 @@ public:
         without the object's lock
     */
     DLLLOCAL bool callerReadsNonPublicMembers() const {
-        return !qore_sandboxed_code_active() || callerReadsNonPublicMembersIntern();
+        return !qore_sandbox_owner_rules_active() || callerReadsNonPublicMembersIntern();
     }
 
     //! see callerReadsNonPublicMembers()

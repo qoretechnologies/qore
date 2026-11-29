@@ -452,12 +452,19 @@ private:
         assert(!overlays.load(std::memory_order_relaxed) || q_shared_parse_options_write
             || !q_parse_overlay_find(this));
 #endif
+        // the restrictions of a Program's options open their gates before the options are published, so that code
+        // that finds them finds the gates open (qore_program_restrictions_seen, qore_owner_rules_present; qore#8007);
+        // a gate opened for options that cannot be stored only costs a check
+        if (program_options) {
+            qore_note_program_parse_options(po);
+        }
         // the insertion is never under way when the process is copied by fork() (issue #6177)
         qore_note_parse_options_stored(po);
         {
             std::lock_guard<std::mutex> lg(qore_parse_options_values_mutex);
             cur.store(&*values.insert(po).first, std::memory_order_release);
         }
+        // the kinds that the options have had, once they have them
         if (program_options) {
             noteProgramOptions(po);
         }

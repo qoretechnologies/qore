@@ -1570,9 +1570,11 @@ public:
     */
     std::atomic<bool> sandboxed{false};
 
-    //! Sets @ref sandboxed, and records that sandboxed code exists in the process (qore_sandboxed_code_present)
+    //! Sets @ref sandboxed, and records that sandboxed code exists in the process (qore_sandboxed_code_present,
+    //! qore_owner_rules_present)
     DLLLOCAL void setSandboxedFlag() {
         qore_sandboxed_code_present.store(true, std::memory_order_release);
+        qore_owner_rules_present.store(true, std::memory_order_release);
         sandboxed.store(true, std::memory_order_release);
     }
 

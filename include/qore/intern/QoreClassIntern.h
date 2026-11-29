@@ -148,18 +148,43 @@ DLLLOCAL extern std::atomic<int64> qore_param_class_check_steps;
 
 //! True once the code of a Program in the process is sandboxed (qore_program_private::sandboxed was set); never
 //! cleared
-/** Read without ordering by the writes of non-public object members (qore_object_private::checkMemberAccessGetTypeInfo())
-    before anything else of the sandboxed write rule is looked at (qore#6842): a process in which no code is sandboxed
-    pays a load and a branch for a write of a non-public member of another object than self, and nothing for one of
-    self.  Set before the Program's flag, so that code that finds the flag finds this set too.
+/** The gate of the rules that only sandboxed code is subject to (qore_sandbox_owner_rules_active()): the ownership of
+    the objects that sandboxed code creates, the deletion of objects and the reads of whole objects without a class
+    context.  Set before the Program's flag, so that code that finds the flag finds this set too.
 */
 DLLLOCAL extern std::atomic<bool> qore_sandboxed_code_present;
 
-//! Returns true once code in the process is sandboxed (qore_sandboxed_code_present): the gate of the owner rules
+//! True once the code of a Program in the process is sandboxed (as qore_sandboxed_code_present) or the parse options
+//! of a Program restricted a functional domain that a host grant lends (the file system, the network, external
+//! information; qore#8007); never cleared
+/** Read without ordering by the hot paths that the owner rules of the non-public members and methods of objects hook
+    (qore_sandboxed_code_active()) before anything else of the rules is looked at (qore#6842, qore#7033, qore#7102,
+    qore#8007): a process in which no code is sandboxed and no Program ever restricted such a domain pays a load and a
+    branch for an access of a non-public member or method of another object than self, and nothing for one of self.
+    Set before the Program's flag or before its options are published, so that code that finds them finds this set
+    too.
+*/
+DLLLOCAL extern std::atomic<bool> qore_owner_rules_present;
+
+//! Returns true if the parse options of the Program restrict a functional domain that a host grant lends (the file
+//! system, the network or external information; qore#8007)
+DLLLOCAL bool qore_program_restricts_lent_domain(const QoreProgram* pgm);
+
+//! Returns true once code in the process is sandboxed or restricted from a lent domain (qore_owner_rules_present):
+//! the gate of the owner rules of the non-public members and methods of objects
 /** A plain load (relaxed) and a test that is predicted not taken, for the hot paths that the owner rules hook
-    (qore#6842, qore#7033, qore#7102): the code of the rules is in functions of its own (out of line and cold)
+    (qore#6842, qore#7033, qore#7102): the code of the rules is in functions of its own (out of line and cold).  The
+    code of a class that sandboxed code declared, and, for an object with lent state (qore_object_private::lent_state),
+    the code of a class that code restricted from a lent domain declared (qore#8007), are subject to them
 */
 static inline bool qore_sandboxed_code_active() {
+    return __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0);
+}
+
+//! Returns true once code in the process is sandboxed (qore_sandboxed_code_present): the gate of the rules that only
+//! sandboxed code is subject to (the ownership of objects, deletions, the reads of whole objects without a class
+//! context; qore#6842, qore#7033)
+static inline bool qore_sandbox_owner_rules_active() {
     return __builtin_expect(qore_sandboxed_code_present.load(std::memory_order_relaxed), 0);
 }
 
@@ -4066,6 +4091,12 @@ public:
     */
     std::atomic<bool> released_sandboxed{false};
 
+    //! true if the parse options of the source Program restricted a domain that a host grant lends when it released
+    //! the class (qore#8007; see qore_object_private::lentStateDeniedIntern())
+    /** Set with released_spgm_id, under dataLock()
+    */
+    std::atomic<bool> released_lent_restricted{false};
+
     // if the souorce program should be dereference when the class is destroyed
     bool deref_source_program = true;
 
@@ -5838,6 +5869,7 @@ public:
                 std::lock_guard<std::mutex> al(dataLock());
                 released_spgm_id.store(pgm->getProgramId());
                 released_sandboxed.store(qore_program_is_sandboxed(pgm));
+                released_lent_restricted.store(qore_program_restricts_lent_domain(pgm));
                 taken = spgm.compare_exchange_strong(expected, nullptr);
             }
             if (taken) {
@@ -5857,6 +5889,7 @@ public:
                 if (p) {
                     released_spgm_id.store(p->getProgramId());
                     released_sandboxed.store(qore_program_is_sandboxed(p));
+                    released_lent_restricted.store(qore_program_restricts_lent_domain(p));
                     p = spgm.exchange(nullptr);
                 }
             }

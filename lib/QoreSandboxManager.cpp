@@ -2026,6 +2026,8 @@ std::atomic<int> qore_sandbox_interrupt_count{0};
 
 // see QoreClassIntern.h (qore#6842)
 std::atomic<bool> qore_sandboxed_code_present{false};
+// see QoreClassIntern.h (qore#8007)
+std::atomic<bool> qore_owner_rules_present{false};
 
 #ifdef DEBUG
 thread_local void (*qore_sandbox_interrupt_request_hook)(QoreSandboxManager* sm) = nullptr;
