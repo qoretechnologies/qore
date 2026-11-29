@@ -11824,13 +11824,33 @@ bool qore_thread_carries_program_creation() {
     }
     // the records of the objects and call references whose code runs on the thread now
     for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
-        if (frame->getContext()->program_creation.carries()) {
+        const QoreSandboxContext* ctx = frame->getContext();
+        if (ctx->program_creation.carries() || ctx->origin_restrictions) {
             return true;
         }
     }
     // the Programs on the call stack, as the creation of a Program finds them (restricted code that calls code without
     // restrictions of its own); no Program has a restriction to find in a process in which none ever had one
     if (!qore_program_restrictions_seen.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    // only the Programs entered on the thread are on the stack (the common case of code that creates objects): their
+    // own restrictions, as the walk below finds them then
+    if (!td->runtime_po_state.code_pgm && td->foreign_code_entries.empty() && !td->restricted_caller
+            && td->module_init_barriers.empty()) {
+        const QoreParseOptions restricting = qore_restricting_domain_options();
+        auto restricted = [&restricting] (const QoreProgram* pgm) -> bool {
+            return pgm && !qore_program_is_library_module(pgm)
+                && !!(qore_program_private::getParseOptions(*pgm) & restricting);
+        };
+        if (restricted(td->current_pgm) || restricted(td->call_program_context)) {
+            return true;
+        }
+        for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ch; ch = ch->getOldContext()) {
+            if (restricted(ch->getOldProgram())) {
+                return true;
+            }
+        }
         return false;
     }
     // the walk of the creation of a Program that leaves nothing out: it looks nothing up and cannot fail
