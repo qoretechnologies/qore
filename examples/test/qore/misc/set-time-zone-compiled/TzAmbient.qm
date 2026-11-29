@@ -1,0 +1,16 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+
+module TzAmbient {
+    version = "1.0";
+    desc = "date literals in a module with no time zone directive";
+    author = "Qore Technologies, s.r.o.";
+}
+
+public namespace TzAmbient {
+    public list<date> sub dates() {
+        return (1900-01-01, 2026-07-01T12:15:30.123456, 2026-07-01T12:15:30Z,
+            2026-07-01T12:15:30+05:30);
+    }
+}
