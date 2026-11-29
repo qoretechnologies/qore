@@ -3150,6 +3150,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a call of a builtin method, or @ref Qore::Socket::poll() "Socket::poll()" on a @ref Qore::Socket "Socket" object,
+      from another thread or from the destructor of a class inherited after the builtin class, while the object's
+      destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another
+      class (<a href="https://github.com/qoretechnologies/qore/issues/8035">issue 8035</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an

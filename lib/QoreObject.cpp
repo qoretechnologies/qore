@@ -3313,14 +3313,16 @@ AbstractPrivateData* qore_object_private::getReferencedPrivateData(qore_classid_
         return nullptr;
     }
 
-    if (!privateData) {
-        makeObjectIncompatibleException(xsink, theclass->getName());
-        return nullptr;
-    }
-
-    AbstractPrivateData* d = privateData->getReferencedPrivateData(key);
+    AbstractPrivateData* d = privateData ? privateData->getReferencedPrivateData(key) : nullptr;
     if (!d) {
-        makeObjectIncompatibleException(xsink, theclass->getName());
+        // an object whose destructor is running has given up the private data of its builtin base classes (each
+        // builtin base class frees its own as its destructor runs, before the destructors of the classes inherited
+        // before it): the object is being deleted, which is not a class mismatch (qore#8035)
+        if (status != OS_OK) {
+            makeAccessDeletedObjectException(xsink, theclass->getName());
+        } else {
+            makeObjectIncompatibleException(xsink, theclass->getName());
+        }
     }
 
     return d;
