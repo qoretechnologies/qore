@@ -937,6 +937,7 @@ bool QoreSandboxBudgetStack::isBuildOwnSandbox(size_t floor_frames, const QoreSa
 }
 
 void QoreSandboxBudgetStack::enterBuildOwn(int tid, QoreSandboxManager* sm, const void* owner) {
+    assert(sm);
     if (refused_owner) {
         return;
     }
@@ -950,12 +951,13 @@ void QoreSandboxBudgetStack::enterBuildOwn(int tid, QoreSandboxManager* sm, cons
 
 void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const void* owner, bool build_own) {
     assert(!charge_floors.empty());
+    // the sandbox is never null (enter(), enterBuildOwn()): its members are read with the overload for a sandbox, as
+    // the one for a pointer gives none for a null pointer, which made the loops below read the sandbox itself through
+    // a null pointer on that path for GCC's checks once the getters are inlined (qore#7936)
+    assert(sm);
     const BuildFloor& floor = charge_floors.back();
-    const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm);
-    // the sandboxes of the entry, the members of a composition or the sandbox itself, from a pointer that is never null:
-    // the data of an empty composition can be null, which GCC's checks of the loads in the loops below do not tie to a
-    // count of 0 (qore#7936)
-    QoreSandboxManager* const* first = members && !members->empty() ? members->data() : &sm;
+    const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(*sm);
+    QoreSandboxManager* const* first = members ? members->data() : &sm;
     const size_t count = members ? members->size() : 1;
     // code that the caller's code runs (any sandbox, also in a thread that the caller's code started in the build) is
     // a part of the caller's call, as a nested call is: it is charged to the charge of the innermost carrier as well,
