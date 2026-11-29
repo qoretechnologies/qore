@@ -111,6 +111,18 @@
           "source": "The string or binary data for the file",
           "message": "The string or binary data for the file"
         },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.display_name": {
+          "source": "Exclusive",
+          "message": "Exclusive"
+        },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.short_desc": {
+          "source": "Fail if the file exists",
+          "message": "Fail if the file exists"
+        },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.desc": {
+          "source": "Fail if the file exists. If True, the file is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists; otherwise an existing file is replaced",
+          "message": "Fail if the file exists. If True, the file is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists; otherwise an existing file is replaced"
+        },
         "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.bW9kZQ.display_name": {
           "source": "Mode",
           "message": "Mode"
@@ -278,6 +290,18 @@
         "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.bW9kZQ.desc": {
           "source": "The mode for the new file (default `0775`)",
           "message": "The mode for the new file (default `0775`)"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.display_name": {
+          "source": "Exclusive",
+          "message": "Exclusive"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.short_desc": {
+          "source": "Fail if the directory exists",
+          "message": "Fail if the directory exists"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.desc": {
+          "source": "Fail if the directory exists. If True, the directory is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists",
+          "message": "Fail if the directory exists. If True, the directory is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists"
         },
         "app.RmlsZXN5c3RlbQ.action.bW92ZQ.display_name": {
           "source": "Move file",

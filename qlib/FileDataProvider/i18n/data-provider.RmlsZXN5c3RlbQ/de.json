@@ -111,6 +111,18 @@
           "source": "The string or binary data for the file",
           "message": "Die String- oder Binärdaten für die Datei"
         },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.display_name": {
+          "source": "Exclusive",
+          "message": "Exklusiv"
+        },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.short_desc": {
+          "source": "Fail if the file exists",
+          "message": "Fehlschlagen, wenn die Datei existiert"
+        },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.desc": {
+          "source": "Fail if the file exists. If True, the file is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists; otherwise an existing file is replaced",
+          "message": "Fehlschlagen, wenn die Datei existiert. Bei True wird die Datei exklusiv erstellt, und die Anfrage schlägt mit `PATH-EXISTS-ERROR` fehl, wenn sie existiert; andernfalls wird eine vorhandene Datei ersetzt"
+        },
         "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.bW9kZQ.display_name": {
           "source": "Mode",
           "message": "Modus"
@@ -278,6 +290,18 @@
         "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.bW9kZQ.desc": {
           "source": "The mode for the new file (default `0775`)",
           "message": "Der Modus für die neue Datei (Standard `0775`)"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.display_name": {
+          "source": "Exclusive",
+          "message": "Exklusiv"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.short_desc": {
+          "source": "Fail if the directory exists",
+          "message": "Fehlschlagen, wenn das Verzeichnis existiert"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.desc": {
+          "source": "Fail if the directory exists. If True, the directory is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists",
+          "message": "Fehlschlagen, wenn das Verzeichnis existiert. Bei True wird das Verzeichnis exklusiv erstellt, und die Anfrage schlägt mit `PATH-EXISTS-ERROR` fehl, wenn es existiert"
         },
         "app.RmlsZXN5c3RlbQ.action.bW92ZQ.display_name": {
           "source": "Move file",

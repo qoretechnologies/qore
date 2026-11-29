@@ -169,12 +169,14 @@ module FileDataProvider {
             "short_desc": "Create a directory on the server filesystem",
             "desc": "Create a directory on the server filesystem",
             "action_code": DPAT_API,
-            "output_type": FilePathDataType,
+            "output_type": FileMkdirResponseDataType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FileMkdirRequestDataType::Fields{"path", "mode"}, {
                     "preselected": True,
                     "required": True,
                 },
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                FileMkdirRequestDataType::Fields - ("path", "mode")
             ),
         });
 
@@ -243,6 +245,7 @@ module FileDataProvider {
     - @ref FileDataProvider::FileListResponseDataType "FileListResponseDataType"
     - @ref FileDataProvider::FileMkdirDataProvider "FileMkdirDataProvider"
     - @ref FileDataProvider::FileMkdirRequestDataType "FileMkdirRequestDataType"
+    - @ref FileDataProvider::FileMkdirResponseDataType "FileMkdirResponseDataType"
     - @ref FileDataProvider::FileMoveDataProvider "FileMoveDataProvider"
     - @ref FileDataProvider::FileMoveRequestDataType "FileMoveRequestDataType"
     - @ref FileDataProvider::FilePathDataType "FilePathDataType"
@@ -250,6 +253,23 @@ module FileDataProvider {
     - @ref FileDataProvider::FileStatRequestDataType "FileStatRequestDataType"
     - @ref FileDataProvider::FileStatResponseDataType "FileStatResponseDataType"
     - @ref FileDataProvider::FileTargetResponseDataType "FileTargetResponseDataType"
+
+    @section filedataprovider_no_replace Creating, Moving and Copying Without Replacing a File
+
+    The actions that create a path can reserve it: with the options below, an existing file or directory is never
+    replaced, also one created concurrently by another request, a thread or another process; of several concurrent
+    requests for the same absent path, exactly one succeeds, and the others fail with \c PATH-EXISTS-ERROR and change
+    nothing (see <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>):
+
+    |!Action|!Option|!Default|!Effect
+    |\c create|\c exclusive|@ref False|with @ref True, the file is created exclusively (\c O_EXCL) and the request fails with \c PATH-EXISTS-ERROR if it exists; a file that cannot be written then is removed again; without it, an existing file is replaced
+    |\c mkdir|\c exclusive|@ref False|with @ref True, the request fails with \c PATH-EXISTS-ERROR if the directory exists; missing parent directories are created in both cases
+    |\c move|\c overwrite|@ref False|without it, the path is moved with @ref Qore::rename_no_replace() "rename_no_replace()" (see @ref FsUtil::move_path() "move_path()"), which checks the target and renames atomically
+    |\c copy|\c overwrite|@ref False|without it, the target file or directory is created exclusively, and a file that cannot be copied is removed again (see @ref FsUtil::copy_path() "copy_path()")
+
+    The response of \c mkdir has the \c created field, which is @ref True if the request created the directory and
+    @ref False if it existed already (without \c exclusive).  A \c mkdir that cannot create the directory, or that
+    finds a file that is not a directory at the path, fails with \c DIR-CREATE-FAILURE.
 
     @section filedataprovider_root_lock Root Directory and Lock
 
@@ -310,6 +330,11 @@ module FileDataProvider {
     @section filedataprovider_relnotes Release Notes
 
     @subsection filedataprovider_v2_2 FileDataProvider v2.2
+    - the \c create and \c mkdir actions take the \c exclusive option, which fails with \c PATH-EXISTS-ERROR if the
+      path exists, and the \c mkdir response has the \c created field; \c move and \c copy without \c overwrite
+      never replace a target, also one created concurrently, and \c mkdir raises an error when it cannot create the
+      directory (see @ref filedataprovider_no_replace)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
     - the actions refuse code restricted from the file system (\c PERMISSION-DENIED), also when the provider was lent
       to it, unless code that may use the file system confined the provider to a \c root directory with \c lock
       (the data provider of a file connection, for example); see

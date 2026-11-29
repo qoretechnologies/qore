@@ -2440,6 +2440,8 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
       - the \c lock of a root directory holds against symbolic links (see @ref filedataprovider_root_lock)
         (<a href="https://github.com/qoretechnologies/qore/issues/7821">issue 7821</a>)
+      - \c create and \c mkdir take the \c exclusive option, and the \c mkdir response the \c created field (see
+        @ref filedataprovider_no_replace; <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
@@ -2475,6 +2477,7 @@
     - @ref fsutilintro "FsUtil" module
       - @ref FsUtil::remove_tree() and @ref FsUtil::TmpDir can remove entries whose names use a different
         encoding from the process
+      - see @ref fsutil_v1_4 for all changes
 
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module
       - the \c get-file request takes the \c encoding_errors field for text (see @ref encoding_errors)
@@ -3183,6 +3186,10 @@
       @ref Qore::Dir::create() "Dir::create()" failed with \c DIR-CREATE-FAILURE (\c EEXIST) when another thread or
       process created one of the missing directories at the same time; such a directory is no longer an error
       (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+    - @ref FsUtil::move_path() "move_path()", @ref FsUtil::copy_path() "copy_path()" and the \c move and \c copy
+      actions of @ref filedataproviderintro "FileDataProvider" without \c overwrite could replace a target created
+      concurrently after their check; they now never replace a target (see @ref fsutil_v1_4;
+      <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
     - a call of a builtin method, or @ref Qore::Socket::poll() "Socket::poll()" on a @ref Qore::Socket "Socket" object,
       from another thread or from the destructor of a class inherited after the builtin class, while the object's
       destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another
