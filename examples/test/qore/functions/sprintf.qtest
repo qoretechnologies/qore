@@ -175,6 +175,12 @@ auto sub test1(string fmt) { softlist<auto> args = fmt; if (argv) args += argv; 
         # Empty containers
         assertEq("empty_hash: {}\nempty_list: []", sprintf("%Y", ("empty_hash": {}, "empty_list": ())));
 
+        # an empty hash in a list is "{}", as elsewhere (qore#7936: it was formatted as "(null): null")
+        assertEq("- 1\n- {}\n- 2", sprintf("%Y", (1, {}, 2)));
+        assertEq("- {}", sprintf("%Y", ({},)));
+        # a hash of several keys in a list, after an empty one
+        assertEq("- {}\n- a: 1\n  b:\n    - 2\n  c: 3", sprintf("%Y", ({}, {"a": 1, "b": (2,), "c": 3})));
+
         # NOTHING/null
         assertEq("value: null", sprintf("%Y", ("value": NOTHING)));
 

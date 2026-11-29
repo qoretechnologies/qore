@@ -952,7 +952,10 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
     assert(!charge_floors.empty());
     const BuildFloor& floor = charge_floors.back();
     const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm);
-    QoreSandboxManager* const* first = members ? members->data() : &sm;
+    // the sandboxes of the entry, the members of a composition or the sandbox itself, from a pointer that is never null:
+    // the data of an empty composition can be null, which GCC's checks of the loads in the loops below do not tie to a
+    // count of 0 (qore#7936)
+    QoreSandboxManager* const* first = members && !members->empty() ? members->data() : &sm;
     const size_t count = members ? members->size() : 1;
     // code that the caller's code runs (any sandbox, also in a thread that the caller's code started in the build) is
     // a part of the caller's call, as a nested call is: it is charged to the charge of the innermost carrier as well,
