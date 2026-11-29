@@ -3272,6 +3272,7 @@ int qore_class_private::initializeIntern() {
     // initializers are initialized below, after the signature strings are made (qore#7457)
     if (!sys) {
         for (auto& i : vars.member_list) {
+            DeclarationTypeParamScopeHelper type_param_scope(cls, "static variable", i.first);
             if (i.second && i.second->parseResolveDeclaredType() && !err) {
                 err = -1;
             }
@@ -16956,9 +16957,8 @@ int QoreVarInfo::parseInit(const char* name) {
     }
     QoreMemberInfoBaseAccess::init = true;
 
-    // the static variable names only its class's type parameters, also when it is first used in generic code
-    // (qore#7136)
-    DeclarationTypeParamScopeHelper type_param_scope;
+    const qore_class_private* owner = parse_get_class_priv();
+    DeclarationTypeParamScopeHelper type_param_scope(owner ? owner->cls : nullptr, "static variable", name);
 
     int err = 0;
     if (!typeInfo) {
