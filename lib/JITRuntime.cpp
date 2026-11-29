@@ -27478,10 +27478,20 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_aot_target_needs_dispatch(const Qo
     return qore_sandboxed_code_active() && target.method && qore_rt_aot_target_non_public(target);
 }
 
+//! returns the cached metadata of the member that the getter or setter of an AOT call target reads or writes
+/** @param class_ctx the class of the call target, which is the class of the object and the class context of the
+    member lookup; a reference, as it is never null: with a pointer, the inlined lookup
+    (qore_class_private::runtimeGetMemberInfo() called on the class with itself as the class context) keeps the
+    branch for no class context, on which GCC assumes the non-null \c this of the lookup and reads its member map
+    from a null pointer (-Wstringop-overflow, qore#7999)
+
+    @return the member's metadata, or nullptr if the cache is disabled or the class has no accessible member of that
+    name
+*/
 static const QoreAOTObjectMemberDescriptor*
 qore_rt_get_aot_object_member_descriptor(
         QoreAOTCallTarget& target, const char* member_name,
-        const qore_class_private* class_ctx) {
+        const qore_class_private& class_ctx) {
     static constinit QoreEnvFlag cache_member_info_env("QORE_DISABLE_AOT_OBJECT_MEMBER_METADATA_CACHE");
     const bool cache_member_info = !cache_member_info_env.get();
     if (!cache_member_info) {
@@ -27494,12 +27504,12 @@ qore_rt_get_aot_object_member_descriptor(
     }
     std::unique_ptr<QoreAOTObjectMemberDescriptor> resolved(
         new QoreAOTObjectMemberDescriptor);
-    resolved->info = class_ctx->runtimeGetMemberInfo(member_name, class_ctx);
+    resolved->info = class_ctx.runtimeGetMemberInfo(member_name, &class_ctx);
     if (!resolved->info) {
         return nullptr;
     }
     resolved->member_class_ctx =
-        resolved->info->getClassContext(class_ctx);
+        resolved->info->getClassContext(&class_ctx);
     // the key map of a hash is always a hash table that uses the hash given with a key (qore#7194)
     resolved->key_hash = qore_hash_str()(member_name);
     const QoreAOTObjectMemberDescriptor* expected = nullptr;
@@ -27548,11 +27558,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_object_getter_aot(
         return qore_rt_dot_eval_object_method_direct_aot(
             ctx, slot, base_bits, nullptr, 0, xsink);
     }
+    // the class of the object (checked above), whose private data is set while it has objects
     const qore_class_private* class_ctx =
         qore_class_private::get(*target.qc);
+    assert(class_ctx);
     const QoreAOTObjectMemberDescriptor* descriptor =
         qore_rt_get_aot_object_member_descriptor(
-            target, member_name, class_ctx);
+            target, member_name, *class_ctx);
     qore_object_private* object_priv = qore_object_private::get(*object);
     ValueHolder value(qore_rt_get_aot_object_member(object, object_priv,
         target.qc, member_name, descriptor, xsink), xsink);
@@ -27609,11 +27621,13 @@ static T qore_rt_load_object_getter_native_aot(QoreAOTContext* ctx,
             value = fromBits(qore_rt_dot_eval_object_method_direct_aot(
                 ctx, slot, base_bits, nullptr, 0, xsink));
         } else {
+            // the class of the object (checked above), whose private data is set while it has objects
             const qore_class_private* class_ctx =
                 qore_class_private::get(*target.qc);
+            assert(class_ctx);
             const QoreAOTObjectMemberDescriptor* descriptor =
                 qore_rt_get_aot_object_member_descriptor(
-                    target, member_name, class_ctx);
+                    target, member_name, *class_ctx);
             qore_object_private* object_priv =
                 qore_object_private::get(*object);
             ValueHolder member(qore_rt_get_aot_object_member(object,
@@ -27685,11 +27699,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_object_member_set_get_aot(
             ctx, slot, base_bits, args, nargs, xsink);
     }
 
+    // the class of the object (checked above), whose private data is set while it has objects
     const qore_class_private* class_ctx =
         qore_class_private::get(*target.qc);
+    assert(class_ctx);
     const QoreAOTObjectMemberDescriptor* descriptor =
         qore_rt_get_aot_object_member_descriptor(
-            target, member_name, class_ctx);
+            target, member_name, *class_ctx);
     const QoreMemberInfo* member_info =
         descriptor ? descriptor->info : nullptr;
     qore_object_private* object_priv = qore_object_private::get(*object);
@@ -27770,11 +27786,13 @@ static T qore_rt_object_member_set_get_native_aot(QoreAOTContext* ctx,
             fallback = fromBits(qore_rt_dot_eval_object_method_direct_aot(
                 ctx, slot, base_bits, args, nargs, xsink));
         } else {
+            // the class of the object (checked above), whose private data is set while it has objects
             const qore_class_private* class_ctx =
                 qore_class_private::get(*target.qc);
+            assert(class_ctx);
             const QoreAOTObjectMemberDescriptor* descriptor =
                 qore_rt_get_aot_object_member_descriptor(
-                    target, member_name, class_ctx);
+                    target, member_name, *class_ctx);
             const QoreMemberInfo* member_info =
                 descriptor ? descriptor->info : nullptr;
             qore_object_private* object_priv =
@@ -27901,11 +27919,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_object_member_compound_get_aot(
             ctx, slot, base_bits, args, nargs, xsink);
     }
 
+    // the class of the object (checked above), whose private data is set while it has objects
     const qore_class_private* class_ctx =
         qore_class_private::get(*target.qc);
+    assert(class_ctx);
     const QoreAOTObjectMemberDescriptor* descriptor =
         qore_rt_get_aot_object_member_descriptor(
-            target, member_name, class_ctx);
+            target, member_name, *class_ctx);
     const QoreMemberInfo* member_info =
         descriptor ? descriptor->info : nullptr;
     qore_object_private* object_priv = qore_object_private::get(*object);
