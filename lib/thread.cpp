@@ -9931,6 +9931,14 @@ void qore_dbg_fail_next_program_creation_records(int count) {
     dbg_fail_program_creation_records.store(count > 0 ? count : 0);
 }
 
+//! the number of the next checks of the records that leave out the restrictions of a Program that fail as if the
+//! Program could not be looked up (qore#7039)
+static std::atomic<int> dbg_fail_program_creation_checks{0};
+
+void qore_dbg_fail_next_program_creation_checks(int count) {
+    dbg_fail_program_creation_checks.store(count > 0 ? count : 0);
+}
+
 //! returns true if one of the next resolutions counted by \a counter must fail, and counts it
 static bool qore_dbg_take_failure(std::atomic<int>& counter) {
     int count = counter.load();
@@ -11811,8 +11819,18 @@ bool QoreProgramCreationRecord::holds() const {
     if (!set) {
         return false;
     }
-    // nothing left out, or nothing changed since the exemptions held
-    if (!exempt || qore_restriction_epoch() == epoch) {
+    // nothing left out
+    if (!exempt) {
+        return true;
+    }
+#ifdef DEBUG
+    // a check that fails, as if a Program could not be looked up (tests)
+    if (qore_dbg_take_failure(dbg_fail_program_creation_checks)) {
+        return false;
+    }
+#endif
+    // nothing changed since the exemptions held
+    if (qore_restriction_epoch() == epoch) {
         return true;
     }
     // each Program left out must still be one that may lift the restrictions of its children, as when the record was
@@ -11832,6 +11850,15 @@ bool QoreProgramCreationRecord::holds() const {
         }
     }
     return true;
+}
+
+QoreProgramCreationRecord QoreProgramCreationRecord::mergeOrNone(const QoreProgramCreationRecord& a,
+        const QoreParseOptions& a_fallback, const QoreProgramCreationRecord& b, const QoreParseOptions& b_fallback) {
+    try {
+        return merge(a, a_fallback, b, b_fallback);
+    } catch (std::bad_alloc&) {
+        return QoreProgramCreationRecord();
+    }
 }
 
 QoreProgramCreationRecord QoreProgramCreationRecord::merge(const QoreProgramCreationRecord& a,
