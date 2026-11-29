@@ -7563,9 +7563,17 @@ void QoreClass::initializeBuiltin() {
 }
 
 void QoreClass::finalizeBuiltinWithoutRegistration() {
-    // as QoreNamespace::addSystemClass() does, without a namespace (qore#7701)
-    if (!priv->sys) {
-        setSystem();
+    // as QoreNamespace::addSystemClass() does, without a namespace (qore#7701): a system class, without a source
+    // Program; the dependency reference that QoreBuiltinClass(QoreProgram*, ...) took on it (qore#7797) is released,
+    // so that a class that is abandoned does not keep the Program's memory until the module is unloaded: taken before
+    // setSystem() clears the pointer, and released only if setSystem() has not released it itself (qore#7890)
+    QoreProgram* dep_pgm = priv->dep_source_program ? priv->spgm.load(std::memory_order_acquire) : nullptr;
+    setSystem();
+    if (priv->dep_source_program) {
+        priv->dep_source_program = false;
+        if (dep_pgm) {
+            dep_pgm->depDeref();
+        }
     }
     // the signature names the namespace path of the class, from the path that the class was created with
     std::string nspath;
@@ -8588,6 +8596,12 @@ extern "C" DLLEXPORT int64 qore_dbg_class_context_storage_count(const QoreClass*
     qore_class_private::context_storage_list_t tmp;
     return static_cast<int64>(qore_class_private::get(*qc)->runtimeGetContextStorageMembers(
         qore_class_private::get(*ctx), tmp).size());
+}
+
+//! returns the number of dependency references of a Program (qore_program_private::depRef(), qore#7701); debug
+//! builds only, for tests (see dlsym())
+extern "C" DLLEXPORT int64 qore_dbg_program_dep_count(const QoreProgram* pgm) {
+    return static_cast<int64>(qore_program_private::get(*const_cast<QoreProgram*>(pgm))->dc.reference_count());
 }
 
 //! returns true if the data of the class are final (qore#7701); debug builds only, for tests (see dlsym())

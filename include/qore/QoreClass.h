@@ -1193,8 +1193,14 @@ public:
         subclasses that inherited it before it was complete get its members and those of its later ancestors.
         Without this call (or addSystemClass()), such subclasses never get them.
 
+        As addSystemClass() does, the class is made a system class with setSystem(): it has no source Program
+        afterwards.  The dependency reference to the Program that the class was created for, if it was created with
+        QoreBuiltinClass(QoreProgram*, const char*, const char*, int64), is released (an abandoned class is
+        referenced by its subclasses until they are destroyed, and would otherwise keep the memory of the Program
+        until then).
+
         Calling it again, or registering the class with QoreNamespace::addSystemClass() afterwards, does not
-        finalize the class again.
+        finalize the class again (nor release anything again).
 
         @see _QORE_HAS_QORECLASS_FINALIZE_WITHOUT_REGISTRATION
 
