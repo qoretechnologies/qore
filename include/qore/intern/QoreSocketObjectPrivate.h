@@ -641,6 +641,10 @@ public:
     //! when the peer reset the connection
     DLLLOCAL void dbgForceStagedWriteFailure();
 
+    //! Debug-only: the TLS writes wait for the socket to be readable without writing until a TLS read returns data,
+    //! as while the read of a partly received TLS record must be retried first (qore#8065)
+    DLLLOCAL void dbgTlsWriteWaitsRead();
+
     //! Debug-only: returns the number of records that a session of the socket keeps for its streams, by kind
     /** Called via the @c dbg_socket_stream_records() debug builtin in @ref lib/ql_debug.cpp, so tests can show that
         a long-lived session does not keep records for the streams it has finished.

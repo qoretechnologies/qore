@@ -26426,6 +26426,26 @@ static QoreValue f_dbg_force_staged_write_failure(const QoreListNode* params, Ru
     return QoreValue();
 }
 
+//! Debug-only: the TLS writes of a socket wait for it to be readable without writing until a TLS read returns data
+/** As while the read of a partly received TLS record must be retried before any other TLS operation: a write then
+    writes nothing and waits for \c SOCK_POLLIN (qore#8065).  DEBUG builds only.
+*/
+static QoreValue f_dbg_tls_write_waits_read(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(obj
+        ? reinterpret_cast<QoreSocketObject*>(const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET,
+            xsink))
+        : nullptr, xsink);
+    if (*xsink || !sock) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_tls_write_waits_read() requires a Socket argument");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private(sock).dbgTlsWriteWaitsRead();
+    return QoreValue();
+}
+
 //! Debug-only: returns the number of TLS close_notify alerts sent so far (SSL_shutdown() calls on close)
 static QoreValue f_dbg_ssl_close_notify_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_dbg_ssl_close_notify_count.load(std::memory_order_relaxed);
@@ -41799,6 +41819,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_force_staged_write_failure", f_dbg_force_staged_write_failure, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_tls_write_waits_read", f_dbg_tls_write_waits_read, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_ssl_close_notify_count", f_dbg_ssl_close_notify_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fail_http1_header_read_op", f_dbg_fail_http1_header_read_op, QCF_NO_FLAGS,

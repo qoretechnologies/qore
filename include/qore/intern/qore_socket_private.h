@@ -2323,6 +2323,11 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! dbg_force_staged_write_failure()
     std::atomic<bool> dbg_force_staged_write_failure{false};
 
+    //! Debug-only: every TLS write waits for the socket to be readable without writing (\c SOCK_POLLIN), as while the
+    //! read of a partly received TLS record must be retried first, until a TLS read returns data; set with
+    //! dbg_tls_write_waits_read() (qore#8065)
+    std::atomic<bool> dbg_tls_write_waits_read{false};
+
     //! Debug-only: prepares an abortive close if one was requested; returns true if so (close_m held)
     DLLLOCAL bool dbgAbortiveCloseLocked() {
         if (!dbg_abortive_close.load(std::memory_order_acquire)) {
