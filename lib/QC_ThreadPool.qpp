@@ -76,6 +76,11 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
         // they can hold the last reference to the pool, whose destructor must then leave stopping the pool to the
         // manager thread (qore#6253)
         current = this;
+        // a cancellation request made while no task ran on this thread (while the previous task's data was released,
+        // or while the thread waited for this task) applies to no task: it is discarded, so that it cannot cancel this
+        // unrelated task; a request made from here on is aimed at this task and ends with it (see "Thread Cleanup and
+        // Worker Recycling" in design/cooperative-cancellation.md)
+        end_thread_cancellation();
         task->run(xsink).discard(xsink);
         // Handle any exceptions from the task so they don't leak into the next task
         // on this thread.  Without this, a failed task leaves xsink dirty, and the

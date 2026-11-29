@@ -5178,6 +5178,9 @@ protected:
     //! exit_work: the thread is counted in count_pgm, the Program that compiled the code that runs in this context's
     //! Program (see holdForeignCodeProgram())
     static constexpr uint8_t EXIT_FOREIGN_HOLD = 2;
+    //! exit_work: the context entered a sandboxed Program: the cancellation scopes linked while it runs are released
+    //! when it is left (see ThreadData::cancel_scope_call_depth)
+    static constexpr uint8_t EXIT_SCOPE_BARRIER = 4;
 
     //! set() raised an exception; see enterFailed()
     bool failed = false;
