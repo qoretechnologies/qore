@@ -17467,8 +17467,9 @@ int64 q_get_cancel_sandbox_lookup_count() {
 }
 #endif
 
-// the check of qore_check_cancel() for the thread's data
-template <bool check_sandbox>
+// the check of qore_check_cancel() for the thread's data; \a check_limits: also the sandbox call budgets and memory
+// limits (qore_check_cancel_no_limits() leaves them out)
+template <bool check_sandbox, bool check_limits = check_sandbox>
 static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const char* operation) {
     // a cleanup critical section must be able to complete on a cancelled or interrupted thread;
     // the pending request is deliberately left untouched here, so the first cancellation point
@@ -17483,7 +17484,7 @@ static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const
     int tid = td ? td->tid : 0;
     unsigned bits = thread_list.getCancelBits(tid);
     // an expired sandbox call budget first: it cannot be cleared by the thread and ends the whole call
-    if (check_sandbox && (bits & QCR_SANDBOX_LIMIT) && td) {
+    if (check_limits && (bits & QCR_SANDBOX_LIMIT) && td) {
         // code of another tenant entered in a trusted build: it must not run (qore#6536)
         if (td->sandbox_budgets.isIsolationRefused()) {
             if (xsink) {
@@ -17553,12 +17554,12 @@ static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const
     return false;
 }
 
-template <bool check_sandbox>
+template <bool check_sandbox, bool check_limits = check_sandbox>
 static bool qore_check_cancel_impl(ThreadData* td, ExceptionSink* xsink, const char* operation) {
 #ifdef DEBUG
     ++cancel_check_count;
 #endif
-    if (!qore_check_cancel_intern<check_sandbox>(td, xsink, operation)) {
+    if (!qore_check_cancel_intern<check_sandbox, check_limits>(td, xsink, operation)) {
         return false;
     }
     // a cancellation or an interrupt raised in the thread is counted: see qore_get_cancel_raise_count()
@@ -17574,6 +17575,10 @@ bool qore_check_cancel(ExceptionSink* xsink, const char* operation) {
 
 bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operation) {
     return qore_check_cancel_impl<false>(thread_data.get(), &xsink, operation);
+}
+
+bool qore_check_cancel_no_limits(const char* operation) {
+    return qore_check_cancel_impl<true, false>(thread_data.get(), nullptr, operation);
 }
 
 // the inline poll of native code reads the words with 32-bit atomic loads (see "Inline polls of native code" in

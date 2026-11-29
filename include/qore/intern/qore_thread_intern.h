@@ -425,6 +425,13 @@ DLLLOCAL unsigned qore_get_cancel_raise_count();
 //! Checks for an explicit thread cancellation during parsing, respecting scope and cancellation deferral.
 DLLLOCAL bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operation);
 
+//! Returns true if the current thread is cancelled or interrupted, as qore_check_cancel() decides, leaving out the
+//! sandbox call budgets and memory limits of its callers; raises nothing (qore#7882)
+/** For library work that a caller's limits must not stop halfway, such as the walk that marks a registered graph
+    (QoreRegisteredGraphMarker): the work is bounded by limits of its own.
+*/
+DLLLOCAL bool qore_check_cancel_no_limits(const char* operation);
+
 //! Requests the cancellation of the current thread, scoped to a Program, as a cancellation of another thread
 /** Program::cancelThread() refuses the current thread; a debugger callback that ends the thread while it raises
     another exception (the one that the callback was made for) makes the end of the thread stick with it: the next
