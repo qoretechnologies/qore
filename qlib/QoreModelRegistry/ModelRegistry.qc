@@ -64,6 +64,20 @@ public class ModelRegistry {
         AbstractModelRegistryBackend backend;
     }
 
+    private:internal {
+        #! The capability that creates the registry's scratch directories for code restricted from the file system
+        /** The ONNX operations of the registry work in a scratch directory of their own: it is not a path of the
+            caller, so a caller restricted from the file system that uses a registry with a backend that is not on the
+            file system (a database or REST backend) gets one, while FsUtil's temporary directories are in the
+            @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain that it may not call (qore#6980).  The capability
+            is created in the trusted initialization of the module with
+            @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()" and only
+            creates a directory with a fixed prefix in the system's temporary location; without it (the module was
+            loaded first by code that may not create it), the operation is refused for such a caller (fails closed)
+        */
+        static *code scratch_dir = ModelRegistry::initScratchDir();
+    }
+
     #! Creates a new model registry
     /** @param options a hash with the following keys:
         - \c backend (@ref AbstractModelRegistryBackend, optional): pre-constructed backend;
@@ -83,6 +97,42 @@ public class ModelRegistry {
     */
     constructor(hash<auto> options) {
         backend = ModelRegistry::createBackend(options);
+    }
+
+    #! Creates the capability of scratch_dir, in the trusted initialization of the module (qore#6980)
+    /** The method is called by name, so that the module can be loaded by any %Program
+
+        @return the capability, or @ref nothing if it cannot be created
+    */
+    private:internal static *code initScratchDir() {
+        try {
+            return call_static_method("SandboxManager", "createSystemPolicyCall",
+                \ModelRegistry::makeScratchDirIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: the ONNX operations of a caller restricted from the file system are refused
+        }
+    }
+
+    #! The operation of scratch_dir: a scratch directory with the given prefix in the system's temporary location
+    private:internal static FsUtil::TmpDir makeScratchDirIntern(string prefix) {
+        if (prefix !~ /^qore-model-registry-[a-z-]+-$/) {
+            throw "ML-REGISTRY-ERROR", sprintf("invalid scratch directory prefix %y", prefix);
+        }
+        return new FsUtil::TmpDir(prefix, "");
+    }
+
+    #! Returns a scratch directory for an operation of the registry (qore#6980)
+    /** A caller restricted from the file system that no sandbox governs gets it through @ref scratch_dir; any other
+        caller creates it itself, so that the file-system policy of a sandbox that governs it applies
+
+        @param prefix the prefix of the directory's name
+    */
+    private:internal FsUtil::TmpDir makeScratchDir(string prefix) {
+        *code make = scratch_dir;
+        if (make && SandboxManager::isCallerRestricted(DOM_FILESYSTEM) && !SandboxManager::isSandboxed()) {
+            return make(prefix);
+        }
+        return new FsUtil::TmpDir(prefix, "");
     }
 
     #! Construct the backend implied by an options hash
@@ -523,7 +573,7 @@ public class ModelRegistry {
 
         hash<ModelVersionInfo> meta = getVersionManifest(name, version_id);
         string entry_artifact = requireOnnxEntryArtifact(name, meta);
-        FsUtil::TmpDir dir("qore-model-registry-onnx-opt-", "");
+        FsUtil::TmpDir dir = makeScratchDir("qore-model-registry-onnx-opt-");
         string input_path = materializeOnnxPackage(name, meta.version_id, meta, entry_artifact,
             dir.path);
         string output_path = dir.path + DirSep + artifact_name;
@@ -586,7 +636,7 @@ public class ModelRegistry {
 
         hash<ModelVersionInfo> meta = getVersionManifest(name, version_id);
         string entry_artifact = requireOnnxEntryArtifact(name, meta);
-        FsUtil::TmpDir dir("qore-model-registry-onnx-quant-", "");
+        FsUtil::TmpDir dir = makeScratchDir("qore-model-registry-onnx-quant-");
         string input_path = materializeOnnxPackage(name, meta.version_id, meta, entry_artifact,
             dir.path);
         string output_path = dir.path + DirSep + artifact_name;
@@ -655,7 +705,7 @@ public class ModelRegistry {
         hash<ModelVersionInfo> meta = getVersionManifest(name, version_id);
         string selected = resolveOnnxArtifactName(name, meta, artifact_name);
         hash<ModelArtifactInfo> artifact = findArtifactInfo(meta, selected);
-        FsUtil::TmpDir dir("qore-model-registry-onnx-inspect-", "");
+        FsUtil::TmpDir dir = makeScratchDir("qore-model-registry-onnx-inspect-");
         string path = materializeOnnxPackage(name, meta.version_id, meta, selected, dir.path);
         return QoreOnnxTools::OnnxModelTools::inspect(path,
             buildOnnxActionSessionConfig(meta, artifact, session_config));
@@ -677,7 +727,7 @@ public class ModelRegistry {
         hash<ModelVersionInfo> meta = getVersionManifest(name, version_id);
         string selected = resolveOnnxArtifactName(name, meta, artifact_name);
         hash<ModelArtifactInfo> artifact = findArtifactInfo(meta, selected);
-        FsUtil::TmpDir dir("qore-model-registry-onnx-validate-", "");
+        FsUtil::TmpDir dir = makeScratchDir("qore-model-registry-onnx-validate-");
         string path = materializeOnnxPackage(name, meta.version_id, meta, selected, dir.path);
         return QoreOnnxTools::OnnxModelTools::validate(path,
             buildOnnxActionSessionConfig(meta, artifact, session_config));
@@ -699,7 +749,7 @@ public class ModelRegistry {
         hash<ModelVersionInfo> meta = getVersionManifest(name, version_id);
         string selected = resolveOnnxArtifactName(name, meta, artifact_name);
         hash<ModelArtifactInfo> artifact = findArtifactInfo(meta, selected);
-        FsUtil::TmpDir dir("qore-model-registry-onnx-bench-", "");
+        FsUtil::TmpDir dir = makeScratchDir("qore-model-registry-onnx-bench-");
         string path = materializeOnnxPackage(name, meta.version_id, meta, selected, dir.path);
         hash<QoreOnnxTools::OnnxBenchmarkOptions> opts =
             options ?? <QoreOnnxTools::OnnxBenchmarkOptions>{};
@@ -1198,7 +1248,7 @@ public class ModelRegistry {
         hash<ModelArtifactInfo> source_info = findArtifactInfo(source_meta, source_artifact);
         hash<ModelArtifactInfo> candidate_info =
             findArtifactInfo(candidate_meta, candidate_artifact);
-        FsUtil::TmpDir dir("qore-model-registry-onnx-compare-", "");
+        FsUtil::TmpDir dir = makeScratchDir("qore-model-registry-onnx-compare-");
         string source_dir = dir.path + DirSep + "source";
         string candidate_dir = dir.path + DirSep + "candidate";
         mkdir_ex(source_dir, 0700, True);

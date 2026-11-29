@@ -57,15 +57,52 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         *string root;
 
         #! Lock down access to the root?
-        bool lock;
+        bool lock = False;
 
         #! Read only flag
-        bool readonly;
+        bool readonly = False;
     }
 
     private:internal {
         #! True if code that may use the file system confined the provider to its root (qore#7806)
         transient bool creator_bound;
+
+        #! True if no sandbox governed the code that confined the provider to its root (qore#6980)
+        /** Only then do the FsUtil functions of its requests run through @ref fsutil_confined for a caller restricted
+            from the file system: the capability masks the file-system policy of a sandbox, which a sandboxed creator
+            must not be able to lift by confining a provider itself
+        */
+        transient bool creator_unsandboxed = False;
+
+        #! The root directory when code that may use the file system confined the provider (qore#6980)
+        /** With @ref confined_readonly, what the provider's checks and confinement use whenever it is confined by
+            such code (@ref creator_bound): the \c private members \c root, \c lock and \c readonly can be changed
+            by a subclass, also of an object that is lent (qore#8007); see getRootDir(), isRootLocked() and
+            isReadOnly()
+        */
+        transient *string confined_root;
+
+        #! The real path of the root directory when code that may use the file system confined the provider (qore#6980)
+        /** With @ref confined_readonly, the only state of the provider that @ref fsutil_confined trusts: the
+            \c private members of the provider can be changed by a subclass, also of an object that is lent
+            (qore#8007), so the capability confines its operation to this snapshot and never to \c root
+        */
+        transient *string confined_real_root;
+
+        #! The read-only flag of the provider when code that may use the file system confined it (qore#6980)
+        transient bool confined_readonly = False;
+
+        #! The capability that runs the FsUtil functions of a request confined to a root directory (qore#6980)
+        /** FsUtil's path functions are in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain, so code
+            restricted from the file system cannot call them, also through this module.  A provider that code that
+            may use the file system confined to a root directory (the data provider of a lent file connection, see
+            checkCallerFileAccess()) acts on the files under its root for such a caller deliberately: it runs the
+            removal, copy or move through this capability, created in the trusted initialization of the module with
+            @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()", which
+            applies the root confinement itself.  Without it (the module was loaded first by code that may not create
+            it), those requests of a restricted caller are refused (fails closed)
+        */
+        static *code fsutil_confined = FileDataProviderBase::initFsUtilConfined();
 
         #! The text given for a value that would name the root directory's host path (qore#7954)
         const HiddenPath = "<path not shown>";
@@ -130,14 +167,129 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         @return the child provider
     */
     final private FileDataProviderBase createChildProvider(Class cls) {
-        FileDataProviderBase child = cls.newObject(root, lock, readonly);
-        child.creator_bound = creator_bound;
+        # the root and flags that the checks use: a confined provider's snapshot (qore#6980)
+        FileDataProviderBase child = cls.newObject(getRootDir(), isRootLocked(), isReadOnly());
+        # a deserialized provider has none of the transient flags (which are then not set)
+        child.creator_bound = creator_bound ? True : False;
+        child.creator_unsandboxed = creator_unsandboxed ? True : False;
+        child.confined_root = confined_root;
+        child.confined_real_root = confined_real_root;
+        child.confined_readonly = confined_readonly ? True : False;
         return child;
     }
 
     #! Records whether code that may use the file system confined the provider to its root (qore#7806)
     private:internal setCreatorBound() {
         creator_bound = root.val() && lock && !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
+        creator_unsandboxed = creator_bound && !SandboxManager::isSandboxed();
+        if (creator_bound) {
+            # what the checks and the confinement of the provider trust from now on; a root that cannot be resolved
+            # now gives the capability no root (the requests of a restricted caller that need it are then refused)
+            confined_root = normalize_dir(root);
+            confined_real_root = FileDataProviderBase::getRealPath(confined_root);
+            confined_readonly = readonly ? True : False;
+        }
+    }
+
+    #! Returns the root directory of the provider: the one that it had when it was confined (qore#6980)
+    /** For a provider that code that may use the file system confined (@ref creator_bound), the snapshot
+        (@ref confined_root); otherwise \c root
+    */
+    final private *string getRootDir() {
+        return creator_bound ? confined_root : root;
+    }
+
+    #! Returns True if the provider is locked to its root directory (qore#6980): always for a confined provider
+    final private bool isRootLocked() {
+        return creator_bound ? True : (lock ? True : False);
+    }
+
+    #! Returns True if the provider is read-only: the flag that it had when it was confined, if it was (qore#6980)
+    final private bool isReadOnly() {
+        return creator_bound ? confined_readonly : (readonly ? True : False);
+    }
+
+    #! Returns True if the paths of the provider's requests are confined to its root directory ("root" and "lock")
+    final private bool isConfined() {
+        *string r = getRootDir();
+        return r.val() && isRootLocked();
+    }
+
+    #! Creates the capability of fsutil_confined, in the trusted initialization of the module (qore#6980)
+    /** The method is called by name, so that the module can be loaded by any %Program; code that may not create a
+        system-policy call gets none
+
+        @return the capability, or @ref nothing if it cannot be created
+    */
+    private:internal static *code initFsUtilConfined() {
+        try {
+            return call_static_method("SandboxManager", "createSystemPolicyCall",
+                \FileDataProviderBase::fsUtilConfinedIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: the requests of a restricted caller that need it are refused (fails closed)
+        }
+    }
+
+    #! The operation of fsutil_confined: an FsUtil path function, confined to the root directory
+    /** Only the removal, copy and move of the file actions are run; the paths were checked with checkPath()
+
+        @param real_root the real path of the root directory
+        @param readonly True if the provider is read-only
+        @param op the name of the FsUtil function: \c remove_path, \c copy_path or \c move_path
+        @param args its arguments
+    */
+    private:internal static auto fsUtilConfinedIntern(string real_root, bool readonly, string op, list<auto> args) {
+        return SandboxManager::callWithFilesystemRoot(real_root, readonly ? QSEC_READ : QSEC_ALL, auto sub () {
+            return FileDataProviderBase::fsUtilOp(op, args);
+        });
+    }
+
+    #! Runs an FsUtil path function of a file action
+    private:internal static auto fsUtilOp(string op, list<auto> args) {
+        switch (op) {
+            case "remove_path":
+                remove_path(args[0]);
+                return;
+            case "copy_path":
+                return copy_path(args[0], args[1], args[2] ?? False, args[3] ?? False);
+            case "move_path":
+                return move_path(args[0], args[1], args[2] ?? False);
+        }
+        throw "FILE-DATA-PROVIDER-ERROR", sprintf("unsupported file operation %y", op);
+    }
+
+    #! Returns the snapshot of the real root that @ref fsutil_confined confines an operation to, if it is used for the
+    #! calling code (qore#6980)
+    /** The capability masks the file-system policy of a sandbox: it is never used for sandboxed code
+
+        @return the snapshot of the real root (@ref confined_real_root), or @ref nothing if the capability is not
+        used: the provider was not confined by code that may use the file system and that no sandbox governed, the
+        capability does not exist, or the calling code is not restricted from the file system or is sandboxed
+    */
+    private:internal *string getCapabilityRoot() {
+        if (creator_bound && creator_unsandboxed && confined_real_root && fsutil_confined
+                && SandboxManager::isCallerRestricted(DOM_FILESYSTEM) && !SandboxManager::isSandboxed()) {
+            return confined_real_root;
+        }
+    }
+
+    #! Runs an FsUtil path function of a request, confined to the root directory (qore#6980)
+    /** For a caller restricted from the file system that no sandbox governs, the provider of a creator that may use
+        it (and that no sandbox governed) runs it through @ref fsutil_confined, confined to the root directory and with
+        the read-only flag that the provider had when it was confined (@ref confined_real_root,
+        @ref confined_readonly); otherwise it is run with runConfined(), where FsUtil's \c FILESYSTEM domain refuses a
+        restricted caller and the file-system policy of a sandbox applies
+
+        @param op the name of the FsUtil function: \c remove_path, \c copy_path or \c move_path
+        @param args its arguments
+    */
+    final private auto runFsUtilConfined(string op, list<auto> args) {
+        if (*string real_root = getCapabilityRoot()) {
+            *code confined_op = fsutil_confined;
+            bool ro = confined_readonly;
+            return runHidingRoot(real_root, auto sub () { return confined_op(real_root, ro, op, args); });
+        }
+        return runConfined(auto sub () { return FileDataProviderBase::fsUtilOp(op, args); });
     }
 
     #! Check the given path when "lock" and "root" are set
@@ -163,6 +315,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     */
     final private checkPath(reference<string> path) {
         string given = path;
+        string root = getRootDir();
         path = normalize_dir(path, root);
         if (!FileDataProviderBase::isUnder(path, root)) {
             # the host directories only for a caller that could read them itself (qore#7927)
@@ -186,12 +339,18 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         cannot be resolved
     */
     final private removePathConfined(string path) {
+        # the removal of a restricted caller runs through the capability, which confines it to the snapshot of the
+        # root: the path must be under it before anything about it is read (qore#6980)
+        if (*string snapshot = getCapabilityRoot()) {
+            # the path as code restricted from external information may see it: relative to the root (qore#7927)
+            checkRealPath(path, snapshot, getRootRelativePath(path));
+        }
         string real_root = getRealRoot();
         *hash<auto> h = hlstat(path);
         if (h.type == "DIRECTORY") {
             runHidingRoot(real_root, sub () { checkTreeLinks(path, real_root, getRootRelativePath(path)); });
         }
-        runConfined(sub () { remove_path(path); });
+        runFsUtilConfined("remove_path", (path,));
     }
 
     #! Checks that the real path of the given path is under the real path of the root directory
@@ -209,7 +368,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                     given);
             }
             throw "SANDBOX-ERROR", sprintf("%y: attempt to access a path that cannot be resolved in sandbox %y", path,
-                root);
+                getRootDir());
         }
         if (!FileDataProviderBase::isUnder(real, real_root)) {
             if (!SandboxManager::callerMayReadExternalInfo()) {
@@ -217,7 +376,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                     "link", given);
             }
             throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of sandbox %y through a symbolic link",
-                path, root);
+                path, getRootDir());
         }
     }
 
@@ -247,6 +406,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
 
     #! Returns the normalized path under the root directory relative to the root directory (\c "." for the root)
     private:internal string getRootRelativePath(string path) {
+        string root = getRootDir();
         if (path == root || path + DirSep == root) {
             return ".";
         }
@@ -276,7 +436,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         @throw FILESYSTEM-ACCESS-DENIED the operation reached a file outside of the root directory
     */
     final private auto runConfined(code op) {
-        if (!root.val() || !lock) {
+        if (!isConfined()) {
             return op();
         }
         string real_root = getRealRoot();
@@ -285,7 +445,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
             return runHidingRoot(real_root, op);
         }
         return runHidingRoot(real_root, auto sub () {
-            return SandboxManager::callWithFilesystemRoot(real_root, readonly ? QSEC_READ : QSEC_ALL, op);
+            return SandboxManager::callWithFilesystemRoot(real_root, isReadOnly() ? QSEC_READ : QSEC_ALL, op);
         });
     }
 
@@ -404,7 +564,8 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         code that the provider is lent to, when the provider is locked to its root directory (qore#7954)
     */
     final private bool hidesRoot() {
-        return root.val() && lock && !SandboxManager::callerMayReadExternalInfo();
+        # the root and lock of a confined provider: the snapshot (qore#6980, qore#8007)
+        return isConfined() && !SandboxManager::callerMayReadExternalInfo();
     }
 
     #! Returns the path for the response of a request (qore#7954)
@@ -423,6 +584,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
 
     #! Returns the path under the root directory relative to it, or with the root directory's host paths hidden
     private:internal string getHiddenRootPath(string path) {
+        string root = getRootDir();
         if (FileDataProviderBase::isUnder(path, root)) {
             return getRootRelativePath(path);
         }
@@ -527,7 +689,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     private:internal list<string> getRootPathBytes(string real_root, *string enc) {
         # a list, not a hash: the bytes of a path in an encoding such as UTF-16 hold NUL characters
         list<string> rv = ();
-        foreach string dir in ((root, real_root)) {
+        foreach string dir in ((getRootDir(), real_root)) {
             if (!dir.val() || dir == DirSep) {
                 continue;
             }
@@ -628,6 +790,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         @throw SANDBOX-ERROR the root directory cannot be resolved
     */
     private:internal string getRealRoot() {
+        string root = getRootDir();
         *string real_root = FileDataProviderBase::getRealPath(root);
         if (!real_root) {
             # the host directories only for a caller that could read them itself (qore#7927)
@@ -692,7 +855,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
 
     #! Checks if the readonly flag is set
     final private checkReadOnly(string op) {
-        if (readonly) {
+        if (isReadOnly()) {
             throw "READONLY-ERROR", sprintf("the read-only flag is set; cannot perform %y operation", op);
         }
     }
