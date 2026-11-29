@@ -72,6 +72,8 @@ module HttpServerAsyncIo {
     - @ref HttpServerAsyncIo::HttpAsyncTarget "HttpAsyncTarget" - Callback interface for HTTP events, including the
       end of a WebSocket connection or SSE stream that a request left open
       (@ref HttpServerAsyncIo::HttpAsyncTarget::onPersistentRequestEnd() "onPersistentRequestEnd()")
+    - @ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff" - The delay before an accept operation is
+      submitted again after the previous one ended with an error
     - @ref HttpServerAsyncIo::HttpPersistentRequestEnd "HttpPersistentRequestEnd" - Reports the end of such a
       connection to the target of its request
     - @ref HttpServerAsyncIo::HttpAsyncSocketIoController "HttpAsyncSocketIoController" - HTTP-aware I/O controller

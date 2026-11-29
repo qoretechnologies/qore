@@ -983,9 +983,10 @@ try {
             }
         }
 
-        foreach string fmt in ("unix", "dos", "eplf", "refused") {
-            serv.setListFormat(fmt);
-            bool typed = fmt == "unix" || fmt == "dos";
+        foreach string fmt in ("unix", "dos", "eplf", "refused", "mlsd") {
+            serv.setMachineListings(fmt == "mlsd");
+            serv.setListFormat(fmt == "mlsd" ? "refused" : fmt);
+            bool typed = fmt == "unix" || fmt == "dos" || fmt == "mlsd";
             foreach int order in (1, 2) {
                 serv.setListOrder(order);
                 string label = sprintf("%s listing, order %d", fmt, order);
@@ -1021,6 +1022,7 @@ try {
         {
             TmpDir tmp();
             mkdir(tmp.path + DirSep + "sub");
+            serv.setMachineListings(False);
             serv.setListFormat("unix");
             MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {"path": tmp.path});
             assertEq((), poller.getFiles(tmp.path));
