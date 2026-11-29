@@ -100,8 +100,7 @@ class PrimaryStackEnvironmentTest inherits QUnit::Test {
         f.open2(pad_file, O_CREAT | O_WRONLY | O_TRUNC);
         f.write(strmul("x", PadChunkSize));
         f.close();
-        # each variable is "name=value" and a terminating null byte, and a pointer
-        map env_size += $1.key.size() + $1.value.toString().size() + 2 + 8, ENV.pairIterator();
+        env_size = getEnvironmentSize();
 
         addTestCase("an 8 MB stack with a large environment", \defaultStackTest());
         addTestCase("a small stack with a large share of environment", \smallStackTest());
@@ -176,6 +175,20 @@ class PrimaryStackEnvironmentTest inherits QUnit::Test {
             push chunks, large;
         }
         checkStack(kib.toString(), kib * 1024, chunks, True);
+    }
+
+    #! returns the size of the environment that the runs inherit, counted by a shell without reading any value
+    /** Each variable is \c "name=value" and a terminating byte (a newline in the output of \c env), and a pointer;
+        a value with a newline counts one pointer more, which only adds to the margin.
+    */
+    private int getEnvironmentSize() {
+        int rc;
+        string out = trim(backquote("env | wc -c -l", \rc));
+        *list<*string> m = (out =~ x/^([0-9]+)\s+([0-9]+)$/);
+        if (rc || !m) {
+            throw "ENV-SIZE-ERROR", sprintf("cannot count the size of the environment (rc %d): %y", rc, out);
+        }
+        return m[1].toInt() + m[0].toInt() * 8;
     }
 
     #! returns the limit of the arguments and the environment of a process with the given stack size limit
