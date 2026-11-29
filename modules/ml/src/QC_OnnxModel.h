@@ -376,11 +376,16 @@ private:
     /** @param device optional explicit {kind, device_id} hash; NOTHING uses the
             device_binding policy / active provider
         @param out filled with the resolved device when the result is true
+        @param provider_host set to true when the result is false because the active provider is an
+            EP-acceleration provider that manages its own memory (the output resolves to host), else false
         @return true if outputs should be bound to device memory (see \a out);
             false for CPU memory (either policy-selected or host fallback)
+
+        @note no counter is changed here: the resolution is also made to check a device before any output is
+            bound, so the caller counts the provider host resolutions of the outputs that it leaves bound
     */
     DLLLOCAL bool resolveOutputDeviceInfo(const QoreHashNode* device,
-        QoreBufferDeviceInfo& out, ExceptionSink* xsink);
+        QoreBufferDeviceInfo& out, bool& provider_host, ExceptionSink* xsink) const;
 
     //! Returns true if a device-resident input buffer can be bound directly to
     //! the active execution provider (matching device family).
@@ -599,7 +604,11 @@ private:
 
     DLLLOCAL void bindInputUnlocked(const char* name, QoreValue value, ExceptionSink* xsink);
     DLLLOCAL void bindOutputUnlocked(const char* name, ExceptionSink* xsink);
-    DLLLOCAL void bindOutputDeviceUnlocked(const char* name, const QoreHashNode* device,
+    //! Binds one output to the device that the policy or \a device selects; counts nothing
+    /** @return true if the output was bound to host because the active provider is an EP-acceleration provider
+            (a provider host resolution for the caller to count once the output stays bound), else false
+    */
+    DLLLOCAL bool bindOutputDeviceUnlocked(const char* name, const QoreHashNode* device,
         ExceptionSink* xsink);
     DLLLOCAL void bindOutputTensorUnlocked(const char* name, const QoreObject* tensor_obj,
         ExceptionSink* xsink);
