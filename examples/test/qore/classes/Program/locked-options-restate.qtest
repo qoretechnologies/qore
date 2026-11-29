@@ -6,7 +6,9 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/locked-options-restate"
 %requires QUnit
+%requires LockedRestateHook
 
 %exec-class LockedOptionsRestateTest
 
@@ -23,6 +25,8 @@ class LockedOptionsRestateTest inherits QUnit::Test {
         addTestCase("the API restates and adds options", \apiSet());
         addTestCase("the API restates and lifts restrictions", \apiDisable());
         addTestCase("scoped options", \scoped());
+        addTestCase("a scoped restatement keeps no override", \scopedRestateThenTighten());
+        addTestCase("a conflicting change of a locked Program", \conflict());
         addTestCase("an unlocked Program", \unlocked());
         set_return_value(main());
     }
@@ -95,6 +99,41 @@ class LockedOptionsRestateTest inherits QUnit::Test {
         assertThrows("PARSE-EXCEPTION", "parse options have been locked", \q.parse(),
             ("%push-parse-options\n%allow-injection\nint sub scoped2() { return 3; }", "scoped add"));
         assertEq(po, q.getParseOptions(), "refused: unchanged");
+    }
+
+    #! a scoped restatement that is accepted only because it changes nothing records no option of the frame: the
+    #! Program's own options that change while the frame is in effect are the frame's
+    scopedRestateThenTighten() {
+        Program p = locked();
+        # while the file is parsed, the module that it requires has another thread disable weak references in the
+        # Program, a tightening that the lock allows, and waits for it: a change of the Program's own options while
+        # the parsing thread has the scoped options of the file
+        LockedRestateHook::set(sub () {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                p.disableParseOptions(PO_ALLOW_WEAK_REFERENCES);
+            }();
+            done.waitForZero();
+        });
+        on_exit LockedRestateHook::set();
+        string module = get_script_dir() + "/locked-options-restate/LockedRestateTighten.qm";
+        string code = sprintf("%%push-parse-options\n%%allow-weak-references\n%%requires %s\n"
+            "auto sub weak() { hash<auto> h = {}; auto w := h; return w; }", module);
+        # the weak reference operator is refused after the tightening, as in the Program's own options
+        assertThrows("PARSE-EXCEPTION", \p.parse(), (code, "scoped restate then tighten"));
+        assertEq(0, p.getParseOptions() & PO_ALLOW_WEAK_REFERENCES, "the Program has no weak references");
+    }
+
+    #! a change that conflicts with the options in effect (%modern with a compatibility option) is refused, also when
+    #! the options are locked and the change would be one that the lock refuses (debug builds asserted)
+    conflict() {
+        Program p(PO_BROKEN_INT_ASSIGNMENTS | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.lockOptions();
+        int po = p.getParseOptions();
+        assertThrows("OPTIONS-LOCKED", \p.setParseOptions(), PO_MODERN | PO_ALLOW_INJECTION);
+        assertEq(po, p.getParseOptions(), "unchanged");
     }
 
     #! an unlocked Program changes its options as before

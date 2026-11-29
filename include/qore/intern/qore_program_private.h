@@ -2136,13 +2136,17 @@ public:
     //! the options of style and backward compatibility (see checkDisableParseOptions())
     //! returns true if setting (\a set) or disabling \a po leaves the options in effect, \a current, as they are
     /** Such a change, a parse directive or a call that restates an option in effect, is accepted on a Program whose
-        options are locked, as it adds and lifts nothing; any other change is checked against the lock (qore#8070)
+        options are locked, as it adds and lifts nothing; any other change is checked against the lock (qore#8070).
+        The options in effect have the options that they imply already (withImplications()), so a set changes nothing
+        if they have every option that it sets and %modern resets none of them; the test is made on the masks only,
+        as the options given are not validated yet (a conflict of %modern with a compatibility option is refused
+        after it)
 
         @param reset the compatibility options that %modern resets with the change (see getModernResetOptions())
     */
     DLLLOCAL static bool isNoOptionChange(const QoreParseOptions& current, const QoreParseOptions& po, bool set,
             const QoreParseOptions& reset = QoreParseOptions()) {
-        return set ? withImplications((current & ~reset) | po) == current : !(current & po);
+        return set ? (!(po & ~current) && !(current & reset)) : !(current & po);
     }
 
     //! returns true if the lock of the parse options refuses setting (\a set) or disabling \a po, given the options
@@ -5779,13 +5783,16 @@ public:
         // the write lock before po_mutex (see po_mutex); the callers hold it already
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
         std::lock_guard<std::mutex> po_guard(po_mutex);
-        // the options in effect: a change that leaves them as they are is not refused (qore#8070)
-        QoreParseOptions current = frame ? frame->view(pwo.parse_options.loadShared()) : pwo.parse_options.loadShared();
-        if (lockRefuses(po, set, current, reset)) {
-            return true;
+        if (set ? checkSetParseOptions(po) : checkDisableParseOptions(po)) {
+            // the options in effect: a change that leaves them as they are is accepted, but nothing is recorded for
+            // it, neither in the frame (its overlay would keep the options in the frame if the Program's own options
+            // change while it is in effect) nor as options that the code set itself (qore#8070)
+            QoreParseOptions current = frame ? frame->view(pwo.parse_options.loadShared())
+                : pwo.parse_options.loadShared();
+            return !isNoOptionChange(current, po, set, reset);
         }
         if (frame) {
-            QoreParseOptions before = current;
+            QoreParseOptions before = frame->view(pwo.parse_options.loadShared());
             frame->applyChange(before, withImplications(set ? ((before & ~reset) | po) : (before & ~po)), po, set);
             if (!set) {
                 frame->directive_compat &= ~po;
