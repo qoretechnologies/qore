@@ -488,7 +488,7 @@ public class HttpAsyncSocketIoController {
         exists only in a debug build of the library
 
         @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
-        remove it; an exception that it raises is ignored
+        remove it; an exception that it raises is ignored; it is not called when the controller was deleted
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
@@ -512,7 +512,7 @@ public class HttpAsyncSocketIoController {
         build of the library
 
         @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
-        remove it; an exception that it raises is ignored
+        remove it; an exception that it raises is ignored; it is not called when the controller was deleted
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
@@ -1769,7 +1769,10 @@ public class HttpAsyncSocketIoController {
         }
         on_exit {
             Priv::running_dispatch = NOTHING;
-            target.restoreDispatchContext(save);
+            # a target that the request deleted (qore#7996) is no value: it has no context to restore
+            if (target) {
+                target.restoreDispatchContext(save);
+            }
         }
         body();
     }
@@ -1827,7 +1830,10 @@ public class HttpAsyncSocketIoController {
         auto save = target.saveDispatchContext();
         on_exit {
             Priv::running_dispatch = NOTHING;
-            target.restoreDispatchContext(save);
+            # a target that the request deleted (qore#7996) is no value: it has no context to restore
+            if (target) {
+                target.restoreDispatchContext(save);
+            }
         }
         body();
     }
@@ -5844,10 +5850,15 @@ public class HttpAsyncSocketIoController {
 
         The dispatch ends last, after the connection was closed, so that a stop of the request's listener, which waits
         for it, returns only then; the steps do not depend on each other: each one is taken when another raises an
-        exception
+        exception.  A socket, target or Counter that was deleted is no value for its class type (qore#7996), and is
+        not used
+
+        @param canceled set to @ref True once the target's preparation of the request was canceled: if the controller
+        was deleted meanwhile, the end of the dispatch cannot be called here, and the caller, which ends it, does not
+        cancel the preparation again
     */
-    private endAbortedDispatch(string uh, Counter dispatch_counter, Socket sock, HttpAsyncTarget target,
-            hash<HttpConnectionInfo> conn_info, bool close_sock) {
+    private endAbortedDispatch(string uh, *Counter dispatch_counter, *Socket sock, *HttpAsyncTarget target,
+            hash<HttpConnectionInfo> conn_info, bool close_sock, reference<bool> canceled) {
         *hash<ExceptionInfo> ex = Priv::aborting_dispatch;
         # the dispatch that this thread runs, which a drain that the cancel waits for ends (see waitDrain())
         Priv::running_dispatch = dispatch_counter;
@@ -5857,7 +5868,9 @@ public class HttpAsyncSocketIoController {
         } catch () {
         }
         cancelPreparedRequest(uh, target, conn_info);
-        if (close_sock) {
+        # the cancel has run, also if the controller was deleted in it (qore#7996)
+        canceled = True;
+        if (close_sock && sock) {
             try { sock.close(); } catch () {}
         }
     }
@@ -5865,22 +5878,27 @@ public class HttpAsyncSocketIoController {
     #! Ends an HTTP/1.1 dispatch whose task cannot run the request, also when the controller was deleted (qore#7784)
     /** Called by the dispatch's closure: endAbortedDispatch(), and if the controller was deleted (a task of a handler
         pool that outlived it), endOrphanedDispatch(); static, as no method of a deleted controller can be called.
-        Raises no exception
+        A deleted object is no value for a class type (qore#7760): a deleted socket or target (which the target's own
+        code can delete) is not used, and a deleted Counter leaves no count to end (qore#7996).  Raises no exception
     */
     private:internal static endAbortedDispatchOf(*HttpAsyncSocketIoController ctrl, string uh,
-            Counter dispatch_counter, Socket sock, HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info,
+            *Counter dispatch_counter, *Socket sock, *HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info,
             bool close_sock) {
-        # the dispatch is the one that this thread runs until it ends, also if the controller is gone
+        # the dispatch is the one that this thread runs until it ends, also if the controller is gone (no value if
+        # its Counter was deleted, which endOrphanedDispatch() below then does not end)
         Priv::running_dispatch = dispatch_counter;
+        # set when the target's preparation of the request has been canceled, which is not done twice (qore#7996)
+        bool canceled;
         # a deleted controller is no value for its class type: ctrl is then no value, and the dispatch ends below
         if (ctrl) {
             try {
-                ctrl.endAbortedDispatch(uh, dispatch_counter, sock, target, conn_info, close_sock);
+                ctrl.endAbortedDispatch(uh, dispatch_counter, sock, target, conn_info, close_sock, \canceled);
             } catch () {
             }
         }
         if (Priv::running_dispatch === dispatch_counter) {
-            HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, sock, close_sock, target, conn_info);
+            HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, sock, close_sock,
+                canceled ? NOTHING : target, conn_info);
         }
     }
 
@@ -5888,11 +5906,19 @@ public class HttpAsyncSocketIoController {
     #! (qore#7784)
     /** Called by the dispatch's closure: endFailedDispatch(), and if the controller was deleted while the request ran
         (a task of a handler pool that outlived it), endOrphanedDispatch(), unless a drain in this thread ended the
-        dispatch; static, as no method of a deleted controller can be called.  Raises no exception
+        dispatch; static, as no method of a deleted controller can be called.  A deleted object is no value for a
+        class type (qore#7760): a deleted socket or target (which the request's handler can delete) is not used, and a
+        deleted Counter leaves no count to end (qore#7996).  Raises no exception
     */
-    private:internal static endFailedDispatchOf(*HttpAsyncSocketIoController ctrl, string uh, Counter dispatch_counter,
-            Socket sock, HttpAsyncTarget target, *HttpServer::HttpListenerInterface listener, hash<auto> cx,
-            hash<ExceptionInfo> ex, string what, string phase, bool close_sock) {
+    private:internal static endFailedDispatchOf(*HttpAsyncSocketIoController ctrl, string uh,
+            *Counter dispatch_counter, *Socket sock, *HttpAsyncTarget target,
+            *HttpServer::HttpListenerInterface listener, hash<auto> cx, hash<ExceptionInfo> ex, string what,
+            string phase, bool close_sock) {
+        # a deleted Counter (no value) leaves no count to end; the dispatch is no value as the one that this thread
+        # runs, so that the connection is still closed below if the controller is gone (qore#7996)
+        if (!dispatch_counter) {
+            Priv::running_dispatch = NOTHING;
+        }
         # a deleted controller is no value for its class type: ctrl is then no value, and the dispatch ends below
         if (ctrl) {
             try {
@@ -5935,15 +5961,17 @@ public class HttpAsyncSocketIoController {
     /** A task of a handler pool that outlived its controller (the controller was stopped in a task of its own pool,
         and the thread that stops the pool could not be started) runs, or is canceled, after the controller was
         deleted: the methods that end its dispatch cannot be called.  The connection is closed, then the dispatch
-        ends; static and with no lock, it raises no exception
+        ends; static and with no lock, it raises no exception.  A deleted object is no value for a class type
+        (qore#7760): a socket, target or Counter that was deleted is not used (qore#7996)
 
-        @param dispatch_counter the Counter that counts the dispatch
-        @param sock the connection's socket
+        @param dispatch_counter the Counter that counts the dispatch; no value if it was deleted
+        @param sock the connection's socket; no value if it was deleted
         @param close_sock @ref True to close the socket (not the shared UDP socket of an HTTP/3 listener)
-        @param target the target of a request whose handler did not run, whose preparation of the request is canceled
+        @param target the target of a request whose handler did not run, whose preparation of the request is canceled;
+        no value if it was deleted
         @param conn_info the request, with \a target
     */
-    private:internal static endOrphanedDispatch(Counter dispatch_counter, Socket sock, bool close_sock,
+    private:internal static endOrphanedDispatch(*Counter dispatch_counter, *Socket sock, bool close_sock,
             *HttpAsyncTarget target, *hash<HttpConnectionInfo> conn_info) {
         Priv::running_dispatch = NOTHING;
         if (target && conn_info) {
@@ -5952,22 +5980,26 @@ public class HttpAsyncSocketIoController {
             } catch () {
             }
         }
-        if (close_sock) {
+        if (close_sock && sock) {
             try { sock.close(); } catch () {}
         }
-        try {
-            dispatch_counter.dec();
-        } catch (hash<ExceptionInfo> ex) {
-            # not expected: the dispatch is counted until here
-            @assert(False, sprintf("%s: %s", ex.err, ex.desc));
+        # a deleted Counter leaves no count to end
+        if (dispatch_counter) {
+            try {
+                dispatch_counter.dec();
+            } catch (hash<ExceptionInfo> ex) {
+                # not expected: the dispatch is counted until here
+                @assert(False, sprintf("%s: %s", ex.err, ex.desc));
+            }
         }
     }
 
     #! Ends an HTTP/1.1 dispatch whose task could not be submitted to the handler pool: the error is logged, the
     #! target's preparation of the request is canceled and the connection is closed, then the dispatch ends
-    /** As endAbortedDispatch(), in the thread that submitted the task, which runs the dispatch again
+    /** As endAbortedDispatch(), in the thread that submitted the task, which runs the dispatch again; a socket,
+        target or Counter that was deleted (qore#7996) is no value, and is not used
     */
-    private endUnsubmittedDispatch(string uh, Counter dispatch_counter, Socket sock, HttpAsyncTarget target,
+    private endUnsubmittedDispatch(string uh, *Counter dispatch_counter, *Socket sock, *HttpAsyncTarget target,
             hash<HttpConnectionInfo> conn_info, hash<ExceptionInfo> ex, string msg, bool close_sock) {
         # the dispatch that this thread runs, which a drain that the cancel waits for ends (see waitDrain())
         Priv::running_dispatch = dispatch_counter;
@@ -5977,13 +6009,18 @@ public class HttpAsyncSocketIoController {
         } catch () {
         }
         cancelPreparedRequest(uh, target, conn_info);
-        if (close_sock) {
+        if (close_sock && sock) {
             try { sock.close(); } catch () {}
         }
     }
 
     #! Cancels the target's preparation of an HTTP/1.1 request that is not handled; an error is logged
-    private cancelPreparedRequest(string uh, HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info) {
+    /** A target that was deleted (qore#7996) is no value, and has no preparation to cancel
+    */
+    private cancelPreparedRequest(string uh, *HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info) {
+        if (!target) {
+            return;
+        }
         try {
             target.cancelPreparedHttpRequest(conn_info);
         } catch (hash<ExceptionInfo> cancel_ex) {
@@ -6000,9 +6037,11 @@ public class HttpAsyncSocketIoController {
     /** The dispatch ends last, so that a stop of the request's listener, which waits for it, returns only when the
         connection was closed; the steps do not depend on each other.  While they run, the dispatch is the one that
         this thread runs (\c Priv::running_dispatch), so that a drain that onError() waits for ends it (see
-        waitDrain())
+        waitDrain()).  A socket, target or Counter that was deleted (the request's handler can delete them, qore#7996)
+        is no value for its class type: onError() is then not called for a deleted socket or target, a deleted socket
+        is not closed, and a deleted Counter leaves no count to end
     */
-    private endFailedDispatch(string uh, Counter dispatch_counter, Socket sock, HttpAsyncTarget target,
+    private endFailedDispatch(string uh, *Counter dispatch_counter, *Socket sock, *HttpAsyncTarget target,
             *HttpServer::HttpListenerInterface listener, hash<auto> cx, hash<ExceptionInfo> ex, string what,
             string phase, bool close_sock) {
         on_exit endRunningDispatch(uh, dispatch_counter);
@@ -6014,14 +6053,17 @@ public class HttpAsyncSocketIoController {
             dispatchOnError(target, sock, ex, listener, cx, uh, phase);
         } catch () {
         }
-        if (close_sock) {
+        if (close_sock && sock) {
             try { sock.close(); } catch () {}
         }
     }
 
     #! Ends the HTTP/1.1 dispatch that this thread runs, unless a drain in this thread ended it
-    private endRunningDispatch(string uh, Counter dispatch_counter) {
-        if (!Priv::running_dispatch) {
+    /** A Counter that was deleted (qore#7996) is no value: it leaves no count to end
+    */
+    private endRunningDispatch(string uh, *Counter dispatch_counter) {
+        if (!Priv::running_dispatch || !dispatch_counter) {
+            Priv::running_dispatch = NOTHING;
             return;
         }
         # test hook (a debug build of the library only, qore#7784)
@@ -6038,7 +6080,8 @@ public class HttpAsyncSocketIoController {
         } catch () {
             # the controller was deleted: the dispatch does not drain any more
         }
-        if (drain) {
+        # a Counter that the hook or a log appender deleted (a deleted object is no value) has no count to end
+        if (drain && dispatch_counter) {
             try {
                 # ends the count last
                 endDispatch(uh, dispatch_counter);
@@ -6058,7 +6101,9 @@ public class HttpAsyncSocketIoController {
         # not ended yet
         if (Priv::running_dispatch === dispatch_counter) {
             Priv::running_dispatch = NOTHING;
-            dispatch_counter.dec();
+            if (dispatch_counter) {
+                dispatch_counter.dec();
+            }
         }
     }
 
@@ -6778,12 +6823,16 @@ public class HttpAsyncSocketIoController {
         with a \c persistent_request_end; the end of the connection is then reported to the target's
         @ref HttpAsyncTarget::onPersistentRequestEnd() "onPersistentRequestEnd()" on a thread of the handler pool.
 
-        @param target the target that handled the request
+        @param target the target that handled the request; no value if it was deleted (a deleted object is no value
+        for a class type, qore#7760), as the request's handler can do (qore#7996): it is then not notified
         @param info the information that the target was given
         @param pend the request's notifier
     */
-    private persistentRequestReturned(HttpAsyncTarget target, hash<HttpConnectionInfo> info,
+    private persistentRequestReturned(*HttpAsyncTarget target, hash<HttpConnectionInfo> info,
             HttpPersistentRequestEnd pend) {
+        if (!target) {
+            return;
+        }
         pend.requestReturned(target, info, sub (code<nothing()> c) {
             # the code is handed over (qore#7986)
             runOnHandlerPool(target, remove c);
