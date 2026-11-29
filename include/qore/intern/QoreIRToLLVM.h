@@ -1177,14 +1177,10 @@ private:
         }
     }
 
-    //! Releases the iterators that are not positioned from the first fold's on (a fold whose values the frame's exit
-    //! releases before its iterator), last created first, a fold's after its values (see finalizeFoldExitReleases()),
-    //! and clears their cleanup slots
+    //! Releases the iterators that are not positioned, last created first, a fold's after its values (see
+    //! finalizeFoldExitReleases()), and clears their cleanup slots; for a function with a fold whose values the frame's
+    //! exit releases before its iterator (see fold_exit_release_iterators)
     void emitFoldIteratorReleases(llvm::Module& module);
-
-    //! Returns the index in iterator_cleanup_allocas of the first fold's iterator (see fold_exit_release_iterators),
-    //! or the size of iterator_cleanup_allocas if there is none
-    size_t firstFoldIteratorIndex() const;
 
     //! Emits, before each release of the iterator of a fold on an exit, while the iterator is active (its cleanup slot
     //! holds it), the release of the reference that the cleanup slot of each of the fold's exit release values holds,

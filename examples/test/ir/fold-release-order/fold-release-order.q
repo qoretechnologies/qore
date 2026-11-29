@@ -1,5 +1,6 @@
 %modern
 %allow-debugger
+%allow-weak-references
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
 # accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
 # (qore#7930).  With the argument "debug", the cases run with a debugger attached, so that the functions of an AOT
@@ -165,6 +166,42 @@ sub foldl_in_foreach() {
 H sub foldl_ret_inner() { return foldl f($2, "ar2"), new It("ar"); }
 sub foldl_ret() { H h = foldl_ret_inner(); }
 sub foldl_arg() { f((foldl f($2, "as2"), new It("as")), "none"); }
+# two maps around a fold that raises: their iterators are released after the fold's, the inner one first
+sub foldl_in_maps() {
+    list r = map (map (foldl g($1.n, $2.n, "au3"), new It("au")), new It("av", 2)), new It("aw", 2);
+}
+# a weak reference and locals as the fold's values ($1 and $2)
+sub foldl_weak() {
+    H s1 = new H("ax1");
+    H w;
+    w := s1;
+    auto r = foldl f($2, "ax2"), (w, new H("ax2"));
+}
+sub foldl_locals() {
+    H l1 = new H("ay1");
+    H l2 = new H("ay2");
+    auto r = foldl f($2, "ay2"), (l1, l2);
+}
+#! an iterator whose next() raises before it gives an element
+class FirstIt inherits It {
+    constructor(string pp) : It(pp) {
+    }
+
+    bool next() {
+        throw "NEXT";
+    }
+}
+# the iterator raises before the fold gets its first element
+sub foldl_before_first() { auto r = foldl g($1.n, $2.n, "none"), new FirstIt("az"); }
+# the function's only handlers are on_error and on_exit
+sub foldl_on_error() {
+    on_error log += "on_error";
+    auto r = foldl f($2, "ba2"), new It("ba");
+}
+sub foldl_on_exit() {
+    on_exit log += "on_exit";
+    auto r = foldl f($2, "bb2"), new It("bb");
+}
 # a raise in the fold's own frame, which the debugger dismisses
 sub foldl_dismiss() {
     int zero = 0;
@@ -178,7 +215,8 @@ const Cases = (
     "map_select_it", "hmap_it", "take_it", "foreach_it", "foldl_it_handler", "foldl_acc_handler", "foldl_it_normal",
     "foldl_args", "foldl_nested", "foldl_nested_outer", "foldl_loop", "foldl_break", "foldl_after", "foldl_rethrow",
     "foldl_handler_after", "foldl_dtor", "foldl_acc_ctx", "foldl_next", "foldl_dtor_raises",
-    "foldl_acc_dtor_raises", "foldl_in_foreach", "foldl_ret", "foldl_arg", "foldl_dismiss",
+    "foldl_acc_dtor_raises", "foldl_in_foreach", "foldl_ret", "foldl_arg", "foldl_in_maps", "foldl_weak",
+    "foldl_locals", "foldl_before_first", "foldl_on_error", "foldl_on_exit", "foldl_dismiss",
 );
 
 #! a debugger that lets the program run: while it is attached, the functions of an AOT executable run their debug IR

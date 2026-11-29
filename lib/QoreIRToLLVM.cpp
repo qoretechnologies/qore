@@ -8072,15 +8072,15 @@ void QoreIRToLLVM::emitIteratorCleanup(llvm::Module& module, bool skip_positione
     if (iterator_cleanup_allocas.empty()) {
         return;
     }
-    // the iterators from the first fold's on whose values are released before them come first, last created first,
-    // a fold's after its values (see finalizeFoldExitReleases()), as the AST interpreter unwinds nested operators
-    // (a map in a fold's expression before the fold) and as the IR interpreter releases operator iterators
-    // (releaseStatementIterators()); their slots are cleared, so the releases below find none of them.  A fold's
-    // iterator is never a positioned one (see registerPositionedIterator())
-    size_t first_fold = iterator_cleanup_allocas.size();
-    if (!fold_exit_release_iterators.empty()) {
+    // in a function with a fold whose values are released before its iterator, the iterators that are not positioned
+    // are released first, last created first, a fold's after its values (see finalizeFoldExitReleases()), as the AST
+    // interpreter unwinds nested operators (a map in a fold's expression before the fold, a map around a fold after
+    // it) and as the IR interpreter releases operator iterators (releaseStatementIterators()); their slots are
+    // cleared, so the releases below find none of them.  A fold's iterator is never a positioned one (see
+    // registerPositionedIterator())
+    const bool folds = !fold_exit_release_iterators.empty();
+    if (folds) {
         emitFoldIteratorReleases(module);
-        first_fold = firstFoldIteratorIndex();
     }
     // prepareIteratorCleanupArray() switches this to a single runtime call for
     // functions where repeating the sequence at every exit would need one PHI per
@@ -8115,7 +8115,7 @@ void QoreIRToLLVM::emitIteratorCleanup(llvm::Module& module, bool skip_positione
             continue;
         }
         // released above
-        if (i >= first_fold && !positioned_iterator_alloca_set.count(alloca_ptr)) {
+        if (folds && !positioned_iterator_alloca_set.count(alloca_ptr)) {
             continue;
         }
         llvm::Value* iter_ptr = builder->CreateLoad(ptr_type, alloca_ptr);
@@ -8126,20 +8126,10 @@ void QoreIRToLLVM::emitIteratorCleanup(llvm::Module& module, bool skip_positione
 }
 
 // documented in QoreIRToLLVM.h
-size_t QoreIRToLLVM::firstFoldIteratorIndex() const {
-    for (size_t i = 0, e = iterator_cleanup_allocas.size(); i < e; ++i) {
-        if (fold_exit_release_iterators.count(iterator_cleanup_allocas[i])) {
-            return i;
-        }
-    }
-    return iterator_cleanup_allocas.size();
-}
-
-// documented in QoreIRToLLVM.h
 void QoreIRToLLVM::emitFoldIteratorReleases(llvm::Module& module) {
     auto helper = module.getOrInsertFunction("qore_rt_iterator_cleanup",
             llvm::FunctionType::get(void_type, {ptr_type}, false));
-    for (size_t i = iterator_cleanup_allocas.size(), first = firstFoldIteratorIndex(); i > first; --i) {
+    for (size_t i = iterator_cleanup_allocas.size(); i > 0; --i) {
         llvm::Value* alloca_ptr = iterator_cleanup_allocas[i - 1];
         // a foreach statement's iterator is released with the locals or by the release that follows
         if (positioned_iterator_alloca_set.count(alloca_ptr)) {
