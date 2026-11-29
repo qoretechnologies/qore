@@ -524,8 +524,12 @@ object sub mkf(bool fs) { return RestrictedBuiltinProbe::makeField(fs); }", "mem
                 }
                 # the static variable of the class, which module code reaches through reflection, as it cannot name
                 # the class; Reflection::StaticMember::getValue() cannot raise an exception and returns no value for a
-                # refused read (as for every error of the accessor)
+                # refused read (as for every error of the accessor); the static variable of a class that only its
+                # objects hold is released once it is created
                 foreach hash<auto> c in (ModuleStaticCalls.pairIterator()) {
+                    if (source) {
+                        break;
+                    }
                     string label = prefix + c.key;
                     list<auto> r = callModule(restricted, domain, source, c.key);
                     if (c.key == "readStatic") {

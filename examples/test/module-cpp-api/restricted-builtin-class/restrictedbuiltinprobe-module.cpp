@@ -15,12 +15,12 @@
     domain (and of the filesystem domain if \c fs is true) for the calling Program with the member \c field held in
     external storage, whose accessors are decided as its methods are (qore#8026).
     <tt>RestrictedBuiltinProbe::makeDomainField(int domain, bool source = True)</tt> creates a class of the functional
-    domains \c domain for the calling Program (its source Program if \c source is true, else the Program owns it as
-    the Program of its namespace, qore#7540), which it adds to the namespace of that Program (so that its static
-    variable stays), with
-    the member \c field held in external storage, a member write gate and the static variable \c sfield held in
-    external storage, and returns an object of it; <tt>RestrictedBuiltinProbe::domainFieldCalls()</tt> returns the
-    number of calls of the builtin code of these classes (qore#8026).
+    domains \c domain for the calling Program with the member \c field held in external storage, a member write gate
+    and the static variable \c sfield held in external storage, and returns an object of it: if \c source is true,
+    the Program is the source Program of the class, which only its objects hold (as with \c makeField(), so its static
+    variable is released once it is created), else the class is added to the namespace of the Program, which owns it
+    as the Program of its namespace (qore#7540); <tt>RestrictedBuiltinProbe::domainFieldCalls()</tt> returns the number
+    of calls of the builtin code of these classes (qore#8026).
     <tt>RestrictedBuiltinProbe::addStatic(string name)</tt> adds the class
     <tt>RestrictedBuiltinProbe::</tt><em>name</em> to the namespace of the calling Program, which owns it (qore#7540),
     with the static methods \c touch() (\c UNCONTROLLED_API) and \c fsTouch() (\c FILESYSTEM), which return
@@ -191,9 +191,8 @@ void DomainField_sset(const QoreClass& cls, const void* ptr, QoreValue val, Exce
 //! returns an object of a builtin class of the given functional domains created for the calling Program, which owns
 //! it, with the member \c field held in external storage, a member write gate and the static variable \c sfield held
 //! in external storage (qore#8026)
-/** The class is added to the namespace of the calling Program, as a module that imports the classes of a language
-    bridge for a Program does: the static variables of a class that only its objects hold are released with its last
-    holder outside them
+/** The static variables of a class that only its objects hold are released with its last holder outside them, so the
+    static variable of a class created with a source Program is reachable only for one added to a namespace
 */
 QoreValue f_makeDomainField(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 domain = get_param_value(args, 0).getAsBigInt();
@@ -202,9 +201,10 @@ QoreValue f_makeDomainField(const void* ptr, const QoreListNode* args, RuntimeCo
         xsink->raiseException("RESTRICTED-BUILTIN-PROBE-ERROR", "there is no calling Program");
         return QoreValue();
     }
+    bool source = get_param_value(args, 1).getAsBool();
     std::string name = "DomainFieldProbe" + std::to_string(++domain_field_classes);
     std::string path = "RestrictedBuiltinProbe::" + name;
-    QoreClassHolder cls(get_param_value(args, 1).getAsBool()
+    QoreClassHolder cls(source
         ? new QoreBuiltinClass(pgm, name.c_str(), path.c_str(), domain)
         : new QoreBuiltinClass(name.c_str(), path.c_str(), domain));
     QoreClass* c = cls;
@@ -212,6 +212,10 @@ QoreValue f_makeDomainField(const void* ptr, const QoreListNode* args, RuntimeCo
     c->setMemberWriteGate(DomainField_gate);
     c->addBuiltinStaticVarWithAccessors("sfield", Public, bigIntTypeInfo, DomainField_sget, DomainField_sset);
     c->initializeBuiltin();
+    if (source) {
+        // the object holds the class
+        return new QoreObject(c, nullptr, new DomainFieldProbeData);
+    }
     QoreNamespace* ns = pgm->getRootNS()->findCreateNamespacePathAll("RestrictedBuiltinProbe");
     // the namespace takes the class
     ns->addSystemClass(cls.release());
