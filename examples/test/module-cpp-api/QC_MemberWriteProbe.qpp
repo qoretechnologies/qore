@@ -38,6 +38,8 @@ public:
     int64 removes = 0;
     int64 deletes = 0;
     size_t scan_values = 0;
+    //! whether the object of the last assignment was marked as registered while the lock of the storage was held
+    bool marked_at_store = false;
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
@@ -109,6 +111,10 @@ QoreValue member_write_probe(QoreObject* self, AbstractPrivateData* data, const 
         xsink->raiseException("WRITE-GATE-ERROR", "rejected external member write");
         return QoreValue();
     }
+    // an assignment that the gate accepts and does not store
+    if (!strcmp(member, "transient") && operation == QoreMemberWriteOp::Assign) {
+        return QoreValue();
+    }
     ValueHolder old(xsink);
     {
         std::lock_guard<std::mutex> lock(probe->mutex);
@@ -129,6 +135,13 @@ QoreValue member_write_probe(QoreObject* self, AbstractPrivateData* data, const 
                 self->addPrivateDataScan(CID_MEMBERWRITEPROBE);
                 ++probe->scan_values;
                 self->privateDataValueStored(value);
+            }
+            // a store into the private data of an object that a process-wide registration accepted marks what it
+            // stores, at the store and under the lock of the storage (qore#7882)
+            if (!*xsink) {
+                qore_registered_object_hand_out(self, value, xsink);
+                probe->marked_at_store = value.getType() == NT_OBJECT
+                    && qore_object_is_registered(value.get<const QoreObject>());
             }
         } else if (operation == QoreMemberWriteOp::Remove) {
             ++probe->removes;
@@ -174,9 +187,23 @@ auto MemberWriteProbe::memberGate(string member) {
     if (*xsink) {
         return QoreValue();
     }
+    ValueHolder rv(xsink);
+    {
+        std::lock_guard<std::mutex> lock(probe->mutex);
+        ++probe->reads;
+        rv = probe->values ? probe->values->getKeyValue(member->c_str()).refSelf() : QoreValue();
+    }
+    // a value handed out by a registered object is marked (qore#7882)
+    qore_registered_object_hand_out(self, *rv, xsink);
+    return *xsink ? QoreValue() : rv.release();
+}
+
+//! returns whether the object of the last assignment was marked as registered under the lock of the storage
+/** @return True if the object stored by the last assignment was registered when it was stored
+    @throw none */
+bool MemberWriteProbe::markedAtStore() [flags=CONSTANT] {
     std::lock_guard<std::mutex> lock(probe->mutex);
-    ++probe->reads;
-    return probe->values ? probe->values->getKeyValue(member->c_str()).refSelf() : QoreValue();
+    return probe->marked_at_store;
 }
 
 //! returns callback counts in read, assign, remove, delete order

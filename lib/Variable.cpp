@@ -1845,7 +1845,10 @@ LValueHelper::~LValueHelper() {
     ref_pgms.release(vl.xsink);
 
     if (member_lvalue && member_lvalue->write_back && member_lvalue_modified && !*vl.xsink) {
-        // the value that the setter of a member of a registered object gets is checked first (qore#7882)
+        // the value that the setter of a member of a registered object gets is checked first for trusted (governed)
+        // code (qore#7882); what code that no sandbox governs gives a setter is marked by the setter's store, which
+        // marks what it stores in the object under its own lock (qore_registered_object_hand_out()), or by its own
+        // member writes, and nothing is marked here: a value that the setter rejects is not marked
         if (!(cold_flags & ColdRegisteredWrite) || !checkRegisteredGateWrite()) [[likely]] {
             const qore_class_private* cls = qore_class_private::get(*member_lvalue->object->getClass());
             if (member_lvalue->accessor_info) {
@@ -1854,10 +1857,6 @@ LValueHelper::~LValueHelper() {
             } else {
                 cls->evalMemberWriteGate(*member_lvalue->object, member_lvalue->member.c_str(), *member_lvalue->value,
                     QoreMemberWriteOp::Assign, vl.xsink).discard(vl.xsink);
-            }
-            // what host code added is marked once the setter has stored it
-            if ((cold_flags & ColdRegisteredWrite) && !*vl.xsink) {
-                registered_write->graph.mark();
             }
         }
     }
@@ -3660,15 +3659,11 @@ bool LValueHelper::checkRegisteredGateWrite() {
     if (rw.slot || rw.obj != qore_object_private::get(**member_lvalue->object)) {
         return false;
     }
-    std::string what = "change member '" + rw.member + "' of";
-    // the value that the member's setter would get; no lvalue lock is held here
+    // code that no sandbox governs: the setter marks what it stores (see ~LValueHelper())
     if (!rw.governed) {
-        if (qore_sandbox_collect_registered_graph(*member_lvalue->value, rw.graph.objects, false)) {
-            rw.obj->raiseRegisteredMarkError(what.c_str(), vl.xsink);
-            return true;
-        }
         return false;
     }
+    std::string what = "change member '" + rw.member + "' of";
     std::string desc;
     // rw.temp holds the value that the getter gave when the lvalue was bound (see setMemberWriteGateLValue())
     if (qore_registered_change_passes(rw.temp, *member_lvalue->value, &desc)) {

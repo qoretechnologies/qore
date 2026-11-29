@@ -602,6 +602,13 @@ Further rules of the generic path:
   allocation failure), the change stays made and `SANDBOX-REGISTRATION-ERROR` reports it.  A merge into a registered
   object is made after the lvalue releases its lock (`doPlusEqualsOnLValue()`), so that the second step holds no lock
   of an object; the contents of a `Queue` are not read by these walks
+- a member write gate or member accessor of a builtin class keeps its value outside the object's members: the core
+  checks the value that it gets for trusted (governed) code, as a member write, and marks nothing for code that no
+  sandbox governs; a gate or an accessor that stores the value in its private data marks it at its store, with the
+  lock of its storage held (`qore_registered_object_hand_out()`), and one that hands a stored value out marks it
+  there too, so that a value that the gate rejects or does not store is not marked.  No gate or accessor of this
+  repository's builtin classes stores values (the gates and accessors are those of binary modules such as `jni`;
+  the test module `cppapiuser`'s `MemberWriteProbe` shows the pattern)
 - an update scope exempts a change only if no code that any sandbox governs, also trusted (governed) code, was
   entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`); a registered object can open
   one as a shared object can.  Library code that fills a cache of its own object, or freezes it, for its caller (who

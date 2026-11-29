@@ -3750,17 +3750,9 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
                 raiseRegisteredChangeError(what.c_str(), nullptr, xsink);
                 return;
             }
-            if (!registered && qore_sandbox_collect_registered_graph(*holder, graph.objects, false)) {
-                std::string what = "change member '";
-                what += key;
-                what += "' of";
-                raiseRegisteredMarkError(what.c_str(), xsink);
-                return;
-            }
+            // code that no sandbox governs: the setter marks what it stores in the object, under its own lock
+            // (qore_registered_object_hand_out()); a value that it rejects is not marked
             cls->evalMemberAccessorSet(obj, key, *ami, *holder, xsink);
-            if (!*xsink) {
-                graph.mark();
-            }
             return;
         }
     }

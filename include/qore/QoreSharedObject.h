@@ -275,7 +275,10 @@ DLLEXPORT int qore_check_registered_object_change(const QoreObject* obj, QoreReg
 
 //! Marks what a getter of a registered object hands out, if the registration walk does not reach it (qore#7882)
 /** For a builtin getter that hands out a child of \a parent that the private-data visitor of the class does not
-    give, or a method that keeps an object that host code attached only in its private data: if \a parent is
+    give, or a method that keeps an object that host code attached only in its private data, also a member write gate
+    (QoreClass::setMemberWriteGate()) or member accessor (QoreClass::addBuiltinMemberWithAccessors()) that stores the
+    value in its private data, which calls it at its store, with the lock of its storage held (the core marks nothing
+    for a gate or an accessor, so that a value that it rejects or does not store is not marked): if \a parent is
     registered, the objects of \a child (and the graphs that the registration check walks from them) are marked as
     registered; if they cannot all be read now, \c SANDBOX-REGISTRATION-ERROR is raised (fails closed).  Nothing is
     done otherwise.

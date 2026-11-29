@@ -1303,8 +1303,8 @@ private:
     DLLLOCAL QORE_INTERN_NOINLINE int leaveRegisteredWriteForReference();
     //! Releases the write of a member of a registered object after the lvalue's locks (qore#7882)
     DLLLOCAL QORE_INTERN_NOINLINE void releaseRegisteredWrite();
-    //! Checks the value that the write gate or the accessors of a member of a registered object get; returns true if
-    //! it is refused (an exception is raised) (qore#7882)
+    //! Checks the value that the write gate or the accessors of a member of a registered object get for trusted
+    //! (governed) code; returns true if it is refused (an exception is raised) (qore#7882)
     DLLLOCAL QORE_INTERN_NOINLINE bool checkRegisteredGateWrite();
     //! called once, before the root of the lvalue (a variable, a member of self, a static class variable or a
     //! reference) is resolved and locked, when the keys and indices of the path to it have been evaluated (see the

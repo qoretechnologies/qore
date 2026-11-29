@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires cppapiuser
+
+%exec-class SandboxRegisteredGateStoresTest
+
+#! The values that code that no sandbox governs gives the member write gate of a registered object (qore#7882)
+/** A builtin member write gate keeps what it stores in its private data: it marks what it stores as registered, at
+    its store and under its own lock; the core marks nothing for it, so that a value that the gate rejects, or accepts
+    without storing it, stays unmarked, and the code that created it can still change it.
+*/
+
+#! an object of the host
+class HostBox {
+    public {
+        auto v;
+    }
+}
+
+class SandboxRegisteredGateStoresTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+    }
+
+    public {
+        const TenantSource = "
+class TBox {
+    public {
+        auto v;
+    }
+}
+
+our hash<auto> kept;
+
+string sub run(code c) {
+    try {
+        c();
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+#! creates an object of the tenant that it keeps
+TBox sub make(string key) {
+    return kept{key} = new TBox();
+}
+
+#! the tenant attaches an object of its own to the object that it kept
+string sub attach_own(string key) {
+    return run(sub () { kept{key}.v = new TBox(); });
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredGateStoresTest", "1.0", \ARGV) {
+        addTestCase("a value that the gate rejects", \rejectedTest());
+        addTestCase("a value that the gate stores", \storedTest());
+        addTestCase("a value that the gate accepts without storing it", \transientTest());
+        addTestCase("the tenant's value that the gate rejects or stores", \tenantValueTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    private string key(string name) {
+        string k = sprintf("q7882g-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! a probe whose undeclared members its write gate stores, registered by the host
+    private Qore::CppApiTest::MemberWriteProbe registeredProbe(string name) {
+        Qore::CppApiTest::MemberWriteProbe probe();
+        string k = key(name);
+        set_app_registry(k, probe);
+        assertTrue(SandboxManager::isRegisteredObject(probe), name + ": the probe is registered");
+        return probe;
+    }
+
+    private static Program tenant() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    rejectedTest() {
+        Qore::CppApiTest::MemberWriteProbe probe = registeredProbe("rejected");
+        HostBox b();
+        assertThrows("WRITE-GATE-ERROR", sub () { probe.reject = b; });
+        assertFalse(SandboxManager::isRegisteredObject(b), "a rejected value is not marked");
+    }
+
+    storedTest() {
+        Qore::CppApiTest::MemberWriteProbe probe = registeredProbe("stored");
+        HostBox b();
+        probe.dyn = b;
+        assertTrue(SandboxManager::isRegisteredObject(b), "a stored value is marked");
+        assertTrue(probe.markedAtStore(), "the value is marked at the store, under the lock of the storage");
+        # a value handed out by the registered object is marked too
+        HostBox c();
+        Qore::CppApiTest::MemberWriteProbe plain();
+        plain.dyn = c;
+        assertFalse(SandboxManager::isRegisteredObject(c), "a value stored in an object that is not registered");
+        assertFalse(plain.markedAtStore());
+    }
+
+    transientTest() {
+        Qore::CppApiTest::MemberWriteProbe probe = registeredProbe("transient");
+        HostBox b();
+        probe."transient" = b;
+        assertFalse(SandboxManager::isRegisteredObject(b), "a value that the gate does not store is not marked");
+    }
+
+    tenantValueTest() {
+        Program p = tenant();
+        Qore::CppApiTest::MemberWriteProbe probe = registeredProbe("tenant");
+        # the tenant's object that the gate rejects: the tenant can still attach to it
+        object rejected = p.callFunction("make", "rejected");
+        assertThrows("WRITE-GATE-ERROR", sub () { probe.reject = rejected; });
+        assertFalse(SandboxManager::isRegisteredObject(rejected));
+        assertEq("changed", p.callFunction("attach_own", "rejected"));
+        # the tenant's object that the gate stores: it is registered, and its attaches are checked
+        object stored = p.callFunction("make", "stored");
+        probe.dyn = stored;
+        assertTrue(SandboxManager::isRegisteredObject(stored));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_own", "stored"));
+    }
+}
