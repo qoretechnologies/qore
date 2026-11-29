@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - the asynchronous accept operations of a listener socket that is not open
+
+/*  qore#7011: an accept on a listener socket that is not open fails at once; the controller submitted it again for
+    each failure, in a loop that took the workers of the process-wide callback dispatcher from every other operation
+    (a stop of an unrelated server waited for them).  Such an accept is not submitted again: each of the listener's
+    accept operations fails once, and no other result follows.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+
+%exec-class HttpListenerClosedSocketAcceptTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! A target that answers nothing: no connection is accepted
+class NoTarget inherits HttpAsyncTarget {
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return <HttpRequestResultInfo>{};
+    }
+    nothing onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+    nothing onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    nothing onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener,
+            *hash<auto> cx) {
+    }
+    nothing onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    nothing onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+}
+
+#! A controller that counts the results of its accept operations
+class CountingController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
+    public {
+        #! the number of accept results
+        Counter results();
+        #! the error of each accept result, in order
+        Queue errors();
+    }
+
+    constructor(AsyncSocketIoController ctrl) : HttpServerAsyncIo::HttpAsyncSocketIoController(ctrl, NOTHING, {}) {
+    }
+
+    handleAcceptResult(hash<SocketPollResultInfo> result, Socket listener, HttpAsyncTarget target, bool ssl,
+            *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
+            string http_version, string owner) {
+        results.inc();
+        errors.push(result.ex.err ?? "none");
+        HttpServerAsyncIo::HttpAsyncSocketIoController::handleAcceptResult(result, listener, target, ssl, cert, key,
+            http_version, owner);
+    }
+}
+
+class HttpListenerClosedSocketAcceptTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpListenerClosedSocketAccept", "1.0") {
+        addTestCase("the accepts of a listener socket that is not open end", \closedSocketTest());
+        set_return_value(main());
+    }
+
+    closedSocketTest() {
+        AsyncSocketIoController actl();
+        on_exit actl.stop();
+        CountingController ctl(actl);
+        on_exit ctl.stop();
+        # a socket that is not open, as a listener
+        Socket ls();
+        ctl.addListener(ls, new NoTarget(), False, NOTHING, NOTHING, "auto", 0, True, False, 0, NOTHING);
+
+        # each of the listener's accept operations fails once
+        for (int i = 0; i < HttpAsyncSocketIoController::DefaultAcceptOps; ++i) {
+            assertEq("SOCKET-NOT-OPEN", ctl.errors.get(HangGuard), "an accept on a socket that is not open fails");
+        }
+        # no accept is pending: the callbacks are flushed (a loop of accepts would keep the flush from ending), and
+        # no other result follows
+        Queue flushed();
+        background sub () {
+            try {
+                actl.flushCallbacks();
+                flushed.push("flushed");
+            } catch (hash<ExceptionInfo> ex) {
+                flushed.push(ex.err);
+            }
+        }();
+        assertEq("flushed", flushed.get(HangGuard), "the callbacks are flushed");
+        assertEq(HttpAsyncSocketIoController::DefaultAcceptOps, ctl.results.getCount(),
+            "no accept is submitted again");
+    }
+}

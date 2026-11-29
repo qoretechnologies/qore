@@ -3227,7 +3227,10 @@ public class HttpAsyncSocketIoController {
         connection has been accepted (or the accept failed). This method:
         -# Decrements the outstanding accept count for the listener
         -# If the operation was canceled (shutdown in progress), returns immediately
-        -# Replenishes the accept operation pool so the listener stays ready for new connections
+        -# Replenishes the accept operation pool so the listener stays ready for new connections, unless the accept
+           failed because the listener's socket is not open: it can accept no connection then, and an accept that
+           is submitted again fails at once, which would make a loop that takes the callback dispatcher's workers
+           from the other operations of the process (qore#7011)
         -# On accept error, logs the error and returns
         -# On success, retrieves the accepted socket and delegates to @ref handleAcceptComplete()
            for SSL handshake, HTTP/2 negotiation, and connection tracking
@@ -3260,6 +3263,14 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.canceled) {
+            return;
+        }
+
+        # an accept that failed on a listener socket that is not open is not submitted again: it would fail at once,
+        # in a loop (qore#7011)
+        if (result.ex && !listener.isOpen()) {
+            log(LoggerLevel::ERROR, "the listener socket of owner=%s is not open: it accepts no connections: %s: %s",
+                owner, result.ex.err, result.ex.desc);
             return;
         }
 
