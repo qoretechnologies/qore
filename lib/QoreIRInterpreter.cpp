@@ -16310,7 +16310,9 @@ load_local_done:
                         out = v.getAsBigInt();
                     }
                 }
-                setValueSlot(values, hka_inst->result.id, out, xsink);
+                // a value that the NaN-boxed representation cannot hold is a node that the slot owns: it is released
+                // with the slot's cleanup, as for ListGetInt (qore#8036)
+                setOwnedValueSlot(values, cleanup, hka_inst->result.id, out, xsink);
                 ++ip;
                 break;
             }

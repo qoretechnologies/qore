@@ -12554,6 +12554,10 @@ llvm::Value* QoreIRToLLVM::emitAOTIntExpression(const BatchCalleeInfo& info,
             auto to_int = module.getOrInsertFunction("qore_rt_to_int",
                 llvm::FunctionType::get(i64_type, {i64_type}, false));
             value = builder->CreateCall(to_int, {boxed});
+            // the boxed value of a large int is a node of its own: it is released once its int is read (qore#8036)
+            auto decref = module.getOrInsertFunction("qore_rt_decref_nothrow",
+                llvm::FunctionType::get(void_type, {i64_type}, false));
+            builder->CreateCall(decref, {boxed});
         } else if (node.kind >= AOTIntExpressionNodeKind::StringStartsWith
                 && node.kind <= AOTIntExpressionNodeKind::StringRFind) {
             llvm::Value* base = native_args[static_cast<size_t>(node.param)];
@@ -37557,6 +37561,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             values[inst->result.id] = result;
             // Result is now nanboxed (may be NOTHING for missing keys)
             nanboxed_values.insert(inst->result.id);
+            // a large int is a node that the result owns: it is released with the frame's cleanup (qore#8036)
+            trackResultForCleanup(values[inst->result.id], inst->result.id, llvm_func);
             return true;
         }
         case QoreIROpcode::ListIndexAccess: {
