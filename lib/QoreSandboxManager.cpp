@@ -3241,44 +3241,20 @@ public:
     }
 
     //! The walk of the check that also collects the objects that it visits, to mark them as registered (qore#7882)
-    /** The objects are referenced and added to \a collect, which the caller releases.  With \a collect_only, nothing
-        is refused: the walk only collects, as for the objects that host code adds to a registered graph, and does not
-        go into an object that is registered already (its graph was marked when it was).  The values of the private
+    /** The objects are referenced and added to \a collect, which the caller releases.  The values of the private
         data of a Queue are its contents, which are channel data and not part of the graph: they are checked, but not
         collected.
 
         @param collect the objects visited
-        @param collect_only true to collect only, with no check
     */
-    QoreDetachedValueCheck(std::vector<QoreObject*>& collect, bool collect_only, std::string* desc = nullptr)
-            : desc(desc), deep(true), collect(&collect), collect_only(collect_only) {
-    }
-
-    //! The walk of the value that host code attaches to a registered object, with the lock of that object held
-    //! (qore#7882)
-    /** The lists and hashes of the value only, taking no lock: the objects found are collected and not entered, and
-        the call references found are kept in \a deferred; what they hold is marked by QoreRegisteredGraphMarker once
-        the lock is released.  A value nested too deeply or holding too many values makes the walk incomplete, and the
-        change is refused (fails closed)
-    */
-    QoreDetachedValueCheck(std::vector<QoreObject*>& collect, std::vector<QoreValue>* deferred)
-            : desc(nullptr), deep(false), collect(&collect), collect_only(true), deferred(deferred) {
-        assert(deferred);
-    }
-
-    //! Returns true if a walk that only collects could not reach part of the graph now (qore#7882)
-    /** A value nested too deeply or too large, the members of an object or the values of private data or of a closure
-        that cannot be read now (the calling thread holds a lock): the
-        graph cannot be marked in full, and the caller refuses the change (fails closed)
-    */
-    bool incomplete() const {
-        return graph_incomplete;
+    QoreDetachedValueCheck(std::vector<QoreObject*>& collect, std::string* desc = nullptr)
+            : desc(desc), deep(true), collect(&collect) {
     }
 
     //! returns true if the value passes; may throw std::bad_alloc
     bool check(const QoreValue v, size_t depth) {
         if (depth > MaxDepth || ++count > MaxValues) {
-            return failIncomplete("a value that is nested too deeply or holds too many values to be checked");
+            return fail("a value that is nested too deeply or holds too many values to be checked");
         }
         switch (v.getType()) {
             case NT_LIST: {
@@ -3361,33 +3337,15 @@ private:
     size_t count = 0;
     //! the objects visited, referenced, if the walk collects them (qore#7882)
     std::vector<QoreObject*>* collect = nullptr;
-    //! true if the walk only collects the objects that it visits, with no check
-    bool collect_only = false;
     //! more than 0 while the values that are visited are not collected (the contents of a Queue)
     int no_collect = 0;
-    //! set when a walk that only collects could not reach part of the graph; see incomplete()
-    bool graph_incomplete = false;
-    //! the call references found by the walk of a value that host code attaches, referenced, or nullptr
-    std::vector<QoreValue>* deferred = nullptr;
-
-    //! a part of the value that cannot be read now: refused, or, if the walk only collects, recorded as incomplete
-    bool failIncomplete(const char* what) {
-        if (collect_only) {
-            graph_incomplete = true;
-            return true;
-        }
-        return fail(what);
-    }
 
     bool seen(const void* p) {
         return !visited.insert(p).second;
     }
 
-    //! a value that fails: refused, or, if the walk only collects, skipped
+    //! a value that fails: refused
     bool fail(const char* what) {
-        if (collect_only) {
-            return true;
-        }
         if (desc) {
             *desc = what;
         }
@@ -3404,9 +3362,6 @@ private:
     }
 
     bool failObject(const QoreObject* obj, const char* suffix = nullptr) {
-        if (collect_only) {
-            return true;
-        }
         if (desc) {
             *desc = "an object of class '";
             *desc += obj->getClassName();
@@ -3422,25 +3377,16 @@ private:
         if (seen(obj)) {
             return true;
         }
-        if (collect_only) {
-            // an object that is registered already was marked with its graph, unless what it holds is still to be
-            // read (QoreRegisteredGraphMarker); a process constant is never changed
-            const qore_object_private* opriv = qore_object_private::get(*obj);
-            if ((opriv->isRegistered() && !opriv->isRegisteredContentsPending()) || opriv->process_constant) {
-                return true;
-            }
-        }
         collectObject(obj);
         // the provenance of a sandbox (or the restrictions of the code that created it), or the code of a class of a
         // sandboxed Program, which that Program's sandbox governs whoever calls it
-        if (!collect_only && (qore_object_private::get(*obj)->sandbox_provenance || qore_object_program_is_sandboxed(obj)
+        if ((qore_object_private::get(*obj)->sandbox_provenance || qore_object_program_is_sandboxed(obj)
                 || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty())) {
             return failObject(obj);
         }
         // an object that describes a class (a reflection object of a class): the class's code, which a registry that
         // creates objects of it runs for every later user; fails closed for one whose class is not known
-        if (q_sandbox_described_class_t fn = collect_only ? nullptr
-                : sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
+        if (q_sandbox_described_class_t fn = sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
             qore_classid_t cid = sandbox_class_descriptor_cid.load(std::memory_order_relaxed);
             if (obj->getClass()->getClass(cid)) {
                 const QoreClass* described = fn(obj);
@@ -3463,10 +3409,6 @@ private:
         ValueList members;
         PrivateDataList pdl;
         if (qore_object_private::get(*obj)->getMemberValuesForCheck(members.values, &pdl.data, false)) {
-            if (collect_only) {
-                graph_incomplete = true;
-                return true;
-            }
             return failObject(obj, " whose members cannot be read now");
         }
         for (const QoreValue& m : members.values) {
@@ -3498,18 +3440,8 @@ private:
             // an exception of a destructor that a released value runs is not the check's
             ExceptionSink xs;
             ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
-            // the contents of a queue are not part of the graph: a walk that only collects does not read them
-            // (qore#7882)
-            if (collect_only && i.first == CID_QUEUE) {
-                continue;
-            }
             ReferenceHolder<QoreListNode> values(visitor(i.second), &xs);
             if (!values) {
-                // the visitor cannot read the values now: the graph cannot be marked in full
-                if (collect_only) {
-                    graph_incomplete = true;
-                    continue;
-                }
                 return failPrivateData(obj, i.first);
             }
             // the contents of a queue are channel data, not part of the graph: checked, never marked (qore#7882)
@@ -3538,9 +3470,6 @@ private:
     //! \a no_rule: the class declares no rule, so its private data cannot be walked; otherwise its visitor cannot
     //! read the values now
     bool failPrivateData(const QoreObject* obj, qore_classid_t cid, bool no_rule = false) {
-        if (collect_only) {
-            return true;
-        }
         if (no_rule) {
             private_data_not_walked = true;
         }
@@ -3577,13 +3506,6 @@ private:
         if (seen(ref)) {
             return true;
         }
-        // what a call reference holds is read once the lock of the registered object is released (qore#7882)
-        if (deferred) {
-            // the reference is taken once the entry is there, so that a failed allocation leaves none behind
-            deferred->push_back(QoreValue());
-            deferred->back() = v.refSelf();
-            return true;
-        }
         QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
         if (creation) {
             creation->deref();
@@ -3602,7 +3524,7 @@ private:
         if (const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(ref)) {
             ValueList captured;
             if (closure->getCapturedValuesForCheck(captured.values)) {
-                return failIncomplete("a closure whose captured values cannot be read now");
+                return fail("a closure whose captured values cannot be read now");
             }
             for (const QoreValue& c : captured.values) {
                 if (!check(c, depth + 1)) {
@@ -3636,167 +3558,207 @@ private:
 
 #ifdef DEBUG
 //! the code that the marking walk of the thread runs with each object that it marked, before it reads what the object
-//! holds (qore#7882)
+//! holds; True from it makes the contents be taken as unreadable (tests, qore#7882)
 thread_local ResolvedCallReferenceNode* qore_dbg_registration_contents_hook = nullptr;
-//! the step at which the next marking walk of any thread takes its limit as reached (tests, qore#7882)
-std::atomic<int64_t> qore_dbg_marker_limit_step{0};
 #endif
 
-//! The walk that marks the graph of what host code adds to a registered object or registers (qore#7882)
+//! The walk that marks the whole graph of a value before host code stores it in a registered object, or registers it
+//! (qore#7882)
 /** The invariant that it keeps: an object counts as registered and done (ShareRegistered without
-    ShareRegisteredPending) only when every object that it holds is marked itself, done or pending.  So each object is
-    marked with the pending bit as it is found, its contents are read with its own lock (the walk waits for it if
-    another thread holds it: no thread of the library holds an object's lock while it waits for another one, as the
-    lvalue paths release the lock of the object that a path leaves before they take the next one), every object that
-    the contents hold, through lists, hashes, closures and call references, is marked before the pending bit is
-    cleared, and only then are the objects found read in turn.  An object whose contents are left unread keeps the
-    bit and is published to the process-wide set of pending objects, which the next marking walk drains first:
-    - contents that cannot be read now (a lock that the thread holds itself, private data whose visitor cannot read
-      it now, captured values of a closure that cannot be read, an allocation failure, any C++ exception);
-    - a cancellation or an interrupt of the thread, which stop the walk;
-    - the walk's own limits: an object found deeper than MaxDepth objects below the start, or the objects left when
-      the walk has visited MaxValues values (checked before each object is read: the contents of an object, which are
-      in memory already, are walked in full), stay pending; the next walk starts again from them, and the walk does
-      not fail for them (they can be read).
+    ShareRegisteredPending) only when every object that it holds, directly or not, is marked and done too.  Each
+    object found is marked with the pending bit before what it holds is read (mark-first), so that a change that
+    governed code makes to it from then on is checked; its contents are read with its own lock, and every object that
+    they hold, through lists, hashes, closures and call references, is marked and read in turn.  An object that is
+    registered and still pending (being walked by another thread, or left by a walk that failed) is read again.
 
-    The walk is exempt from the sandbox call budget and the memory limit of its caller (qore_check_cancel_no_limits()):
-    a limit of governed code that reaches its end must not leave a registered graph half marked; its own limits bound
-    the work that a caller can make it do.  A reference, or a weak reference to a list or a hash, is not followed: the
+    The walk is not bounded: it ends when the graph is marked, or fails at the first part that it cannot read, and the
+    caller then does not make the change (SANDBOX-REGISTRATION-ERROR):
+    - a lock that the thread holds itself (the members of an object, or a variable that a closure captured);
+    - private data whose visitor cannot read it now;
+    - an allocation failure, or any other C++ exception;
+    - a cancellation or an interrupt of the thread (checked every 4096 objects and values read);
+    - for code that a sandbox governs, its sandbox call budget or memory limit (for code that no sandbox governs, the
+      walk is library work, which the limits of the governed code that called the host code do not stop:
+      qore_check_cancel_no_limits()).
+    The objects that it marked before it failed stay marked, with the pending bit (over-marking: code that a sandbox
+    governs cannot change them, and the next walk that reaches them reads them).
+
+    A reference, or a weak reference to a list or a hash, is not followed, also when a closure captured it: the
     storage that it designates is not part of the graph (see the audit guide).  The private data of a builtin class
     with no rule is not read; the contents of a queue are channel data and not read.  Every node visited is kept
-    referenced until the walk ends, so that an address that the walk saw is not reused for another node meanwhile.
-*/
-class QoreRegisteredGraphMarker {
-public:
-    //! the deepest nesting of objects below the start of the walk whose contents are read
-    static constexpr size_t MaxDepth = 256;
-    //! the most values that a walk visits
-    static constexpr size_t MaxValues = 1000000;
+    referenced until the walk is released, so that an address that it saw is not reused for another node meanwhile.
 
-    QoreRegisteredGraphMarker(bool drain = true) : drain(drain) {
+    The pending bits of the objects that it read are cleared only once the whole graph is marked: until then, another
+    walk that reaches one of them reads it again rather than taking it as done, as this walk could still fail; a walk
+    that fails leaves them set.
+
+    The extra memory that it uses: an entry of the set of visited nodes (about 40 bytes) and a kept reference (16
+    bytes, up to 32 with the growth of the vector) for each object, list, hash and call reference that it visits, an
+    entry of the queue of objects to read (8 bytes, up to 16) while an object waits to be read and of the list of
+    objects read (8 bytes, up to 16), and the values of the object being read (16 bytes each); with \a no_wait (see
+    run()), the values read are kept until the walk is released, 16 bytes each.  So about 100 bytes for each object
+    and 70 for each list or hash, plus 16 bytes for each value read while the thread holds a lock.
+*/
+class QoreRegisteredGraphMarker : public QoreRegisteredMarkWalk {
+public:
+    //! \a governed: the walk is made for code that a sandbox governs, whose limits stop it
+    QoreRegisteredGraphMarker(bool governed) : governed(governed) {
     }
     QoreRegisteredGraphMarker(const QoreRegisteredGraphMarker&) = delete;
     QoreRegisteredGraphMarker& operator=(const QoreRegisteredGraphMarker&) = delete;
 
-    ~QoreRegisteredGraphMarker() {
+    ~QoreRegisteredGraphMarker() override {
         ExceptionSink xs;
         release(&xs);
         // an exception of a destructor that a released value runs is not the walk's
         xs.clear();
     }
 
-    //! Adds a value to walk; a value that cannot be walked in full makes \a owner pending; may throw std::bad_alloc
-    void addValue(const QoreValue v, QoreObject* owner = nullptr) {
-        roots.push_back(Root());
-        roots.back().v = v.refSelf();
-        if (owner) {
-            owner->ref();
-            roots.back().owner = owner;
-        }
+    void addValue(const QoreValue v) override {
+        roots.push_back(QoreValue());
+        roots.back() = v.refSelf();
     }
 
-    //! Adds an object that is marked already, with the pending bit, whose contents are walked; may throw
-    //! std::bad_alloc
-    void addMarkedObject(QoreObject* obj) {
-        keepNode(obj);
-        objects.push_back(Queued());
-        obj->ref();
-        objects.back().obj = obj;
-    }
-
-    //! Walks and marks; returns -1 if objects were left pending because their contents could not be read or the
-    //! walk was stopped, 0 otherwise
-    /** An object that the walk's own limits leave pending does not make it fail: its contents can be read, and the
-        next walk, which every later member write starts while the set of pending objects is not empty, reads them,
-        so that host code is not told to remove a value that is only large; it stays pending until then.
-    */
-    int run(ExceptionSink* xsink) noexcept {
-        // the objects left pending by earlier walks first
-        if (drain && qore_registered_pending_count.load(std::memory_order_acquire)) {
-            qore_registered_pending_drain(xsink);
+    int run(const qore_object_private* locked, bool no_wait) noexcept override {
+        assert(!blocked_obj);
+        this->locked = locked;
+        this->no_wait = no_wait || locked;
+        if (fail.reason != QRMR_NONE) {
+            return -1;
         }
-        QoreObject* current = nullptr;
         try {
-            for (Root& r : roots) {
-                if (stopped) {
-                    break;
-                }
+            // the values given first
+            while (!roots.empty()) {
                 std::vector<QoreValue> one;
-                one.push_back(r.v);
-                if (walkContents(one, 0) && r.owner) {
-                    // what cannot be walked in full is found again through the owner of the slot that holds it
-                    qore_object_private::get(*r.owner)->setRegisteredContentsPending();
-                    unread = true;
-                    left.push_back(r.owner);
-                    r.owner->ref();
+                one.push_back(roots.back());
+                // the reference is kept with the visited nodes
+                keep.push_back(QoreValue());
+                keep.back() = roots.back();
+                roots.pop_back();
+                if (walkContents(one)) {
+                    return -1;
                 }
             }
-            while (!stopped && !objects.empty()) {
-                // a cancellation or an interrupt of the thread, or the walk's size limit, stop the walk: the objects
-                // still queued are marked and stay pending (the caller's sandbox budget and memory limit do not stop
-                // it: see the class)
-                if (!(++steps % 4096) && qore_check_cancel_no_limits("registered object marking")) {
-                    stopped = true;
-                    unread = true;
-                    break;
+            while (!objects.empty()) {
+                if (cancelled()) {
+                    return -1;
                 }
-                if (limitReached()) {
-                    stopped = true;
-                    break;
-                }
-                Queued q = objects.back();
+                // the reference of the queue entry is moved to the visited nodes, with no allocation after the entry
+                // leaves the queue
+                keep.push_back(QoreValue());
+                QoreObject* obj = objects.back();
                 objects.pop_back();
-                current = q.obj;
-                readObject(q.obj, q.depth);
-                // the reference of the queue entry is kept with the visited nodes until the walk ends
-                keep.push_back(QoreValue(q.obj));
-                current = nullptr;
+                keep.back() = QoreValue(obj);
+                int rc = readObject(obj);
+                if (rc < 0) {
+                    return -1;
+                }
+                if (rc > 0) {
+                    // another thread holds the lock of the object: it is queued again, and the caller waits for the
+                    // lock with no lock held
+                    objects.push_back(obj);
+                    obj->ref();
+                    blocked_obj = obj;
+                    obj->ref();
+                    return 1;
+                }
             }
         } catch (...) {
-            // an allocation failure or another exception: the object being read stays pending
-            stopped = true;
-            unread = true;
-            if (current) {
-                qore_object_private::get(*current)->setRegisteredContentsPending();
-                left.push_back(current);
-            }
+            setFailure(QRMR_OUT_OF_MEMORY, nullptr);
+            return -1;
         }
-        // the objects that were marked and not read, or not read in full, stay pending and are published
-        publish();
-        release(xsink);
-        return unread ? -1 : 0;
+        // the whole graph is marked: every object that the walk read is done now, as everything that it holds is
+        // marked and read, by this walk or by another one that cleared its bit; until now they were left pending, so
+        // that another walk does not take one of them as done while this one could still fail
+        for (qore_object_private* opriv : read_objs) {
+            opriv->clearRegisteredContentsPending();
+        }
+        read_objs.clear();
+        return 0;
+    }
+
+    QoreObject* takeBlocked() noexcept override {
+        QoreObject* rv = blocked_obj;
+        blocked_obj = nullptr;
+        return rv;
+    }
+
+    const QoreRegisteredMarkFailure& failure() const override {
+        return fail;
+    }
+
+    void release(ExceptionSink* xsink) noexcept override {
+        for (QoreValue& v : roots) {
+            v.discard(xsink);
+        }
+        roots.clear();
+        for (QoreObject* o : objects) {
+            o->deref(xsink);
+        }
+        objects.clear();
+        for (QoreValue& v : keep) {
+            v.discard(xsink);
+        }
+        keep.clear();
+        for (AbstractPrivateData* pd : keep_pd) {
+            pd->deref(xsink);
+        }
+        keep_pd.clear();
+        if (blocked_obj) {
+            blocked_obj->deref(xsink);
+            blocked_obj = nullptr;
+        }
     }
 
 private:
-    struct Root {
-        QoreValue v;
-        QoreObject* owner = nullptr;
-    };
-    struct Queued {
-        QoreObject* obj = nullptr;
-        size_t depth = 0;
-    };
-    //! the values to walk first
-    std::vector<Root> roots;
+    //! the values to walk first, referenced
+    std::vector<QoreValue> roots;
     //! the objects marked and queued to be read, referenced
-    std::vector<Queued> objects;
-    //! the objects left pending, referenced
-    std::vector<QoreObject*> left;
-    //! the nodes visited, referenced until the walk ends
+    std::vector<QoreObject*> objects;
+    //! the nodes visited, and with \a locked the values read, referenced until the walk is released
     std::vector<QoreValue> keep;
+    //! the private data read with \a locked, referenced until the walk is released
+    std::vector<AbstractPrivateData*> keep_pd;
+    //! the objects read, whose pending bit is cleared once the whole graph is marked (they are referenced in keep)
+    std::vector<qore_object_private*> read_objs;
     std::unordered_set<const void*> visited;
+    //! the object whose lock another thread holds, referenced, see run()
+    QoreObject* blocked_obj = nullptr;
+    //! the object whose write lock the thread holds while the walk runs, or nullptr; see run()
+    const qore_object_private* locked = nullptr;
+    //! true if the thread holds a lock while the walk runs, so that it waits for no lock; see run()
+    bool no_wait = false;
+    QoreRegisteredMarkFailure fail;
     size_t steps = 0;
-    size_t count = 0;
-    //! true once the walk stopped: a cancellation, its limits, an exception
-    bool stopped = false;
-    //! true if an object was left pending because its contents could not be read, or the walk was cancelled or
-    //! failed; not for its own limits
-    bool unread = false;
-    //! true to drain the process-wide set of pending objects first
-    bool drain;
+    //! true for a walk for code that a sandbox governs
+    bool governed;
 
-    void keepNode(const void* p) {
-        visited.insert(p);
+    //! records the first reason why the walk cannot finish
+    void setFailure(QoreRegisteredMarkReason reason, const QoreObject* obj) noexcept {
+        if (fail.reason != QRMR_NONE) {
+            return;
+        }
+        fail.reason = reason;
+        if (obj) {
+            try {
+                fail.class_name = obj->getClassName();
+            } catch (...) {
+            }
+        }
+    }
+
+    //! true if the thread is cancelled or interrupted, or, for governed code, at a limit of its sandbox; checked
+    //! every 4096 steps
+    bool cancelled() {
+        if (++steps % 4096) {
+            return false;
+        }
+        if (governed ? qore_check_cancel(nullptr, "registered object marking")
+                : qore_check_cancel_no_limits("registered object marking")) {
+            setFailure(QRMR_CANCELLED, nullptr);
+            return true;
+        }
+        return false;
     }
 
     //! returns true if the node was visited already; keeps it referenced otherwise
@@ -3805,96 +3767,63 @@ private:
         if (!visited.insert(p).second) {
             return true;
         }
+        // the entry first, so that a failed allocation leaves no reference behind
         keep.push_back(QoreValue());
         keep.back() = v.refSelf();
         return false;
     }
 
-    //! true if the walk's size limit is reached
-    bool limitReached() {
-#ifdef DEBUG
-        int64_t lim = qore_dbg_marker_limit_step.load(std::memory_order_relaxed);
-        if (lim > 0 && count >= static_cast<size_t>(lim)) {
-            qore_dbg_marker_limit_step.store(0, std::memory_order_relaxed);
-            return true;
+    //! a value read that is released when the walk is released if the thread holds a lock (\a no_wait), as its
+    //! release can run a destructor; released now otherwise
+    void releaseRead(QoreValue& v) {
+        if (!v.hasNode()) {
+            return;
         }
-#endif
-        return count > MaxValues;
+        if (no_wait) {
+            keep.push_back(QoreValue());
+            keep.back() = v;
+            v = QoreValue();
+            return;
+        }
+        ExceptionSink xs;
+        v.discard(&xs);
+        v = QoreValue();
+        xs.clear();
     }
 
-    //! publishes the objects left pending and the objects still queued, which are marked with the pending bit
-    void publish() noexcept {
-        for (Queued& q : objects) {
-            qore_object_private::get(*q.obj)->setRegisteredContentsPending();
-            qore_registered_pending_publish(q.obj);
-        }
-        for (QoreObject* o : left) {
-            qore_registered_pending_publish(o);
-        }
-    }
-
-    void release(ExceptionSink* xsink) noexcept {
-        for (Root& r : roots) {
-            r.v.discard(xsink);
-            if (r.owner) {
-                r.owner->deref(xsink);
-            }
-        }
-        roots.clear();
-        for (Queued& q : objects) {
-            q.obj->deref(xsink);
-        }
-        objects.clear();
-        for (QoreObject* o : left) {
-            o->deref(xsink);
-        }
-        left.clear();
-        for (QoreValue& v : keep) {
-            v.discard(xsink);
-        }
-        keep.clear();
-    }
-
-    //! marks an object found at \a depth objects below the start, with the pending bit, and queues it to be read
-    void markObject(const QoreObject* cobj, size_t depth) {
+    //! marks an object, with the pending bit, and queues it to be read; nothing for an object that is registered and
+    //! done, a constant of the whole process, or the object whose lock the thread holds (\a locked: the change of
+    //! its member is what the walk is made for; its other contents are read by the walk that marks it done)
+    void markObject(const QoreObject* cobj) {
         if (!cobj) {
             return;
         }
         QoreObject* obj = const_cast<QoreObject*>(cobj);
         qore_object_private* opriv = qore_object_private::get(*obj);
-        if (opriv->process_constant || (opriv->isRegistered() && !opriv->isRegisteredContentsPending())) {
+        if (opriv->process_constant || (opriv->isRegistered() && !opriv->isRegisteredContentsPending())
+                || opriv == locked) {
             return;
         }
         if (!visited.insert(obj).second) {
             return;
         }
         // queued before it is referenced, so that a failed allocation leaves no reference behind
-        if (depth > MaxDepth) {
-            // the walk's depth limit: marked, and left pending
-            left.push_back(nullptr);
-            obj->ref();
-            left.back() = obj;
-            opriv->setRegisteredContentsPending();
-            return;
-        }
-        objects.push_back(Queued());
+        objects.push_back(nullptr);
         obj->ref();
-        objects.back().obj = obj;
-        objects.back().depth = depth;
+        objects.back() = obj;
         opriv->setRegisteredContentsPending();
     }
 
-    //! Walks values (the contents of an object, or a value to walk first), marking every object found, at \a depth;
-    //! returns true if part of them could not be walked (the caller keeps the object that holds them pending)
-    bool walkContents(const std::vector<QoreValue>& start, size_t depth) {
-        bool failed = false;
-        // the work list of this object's contents: the elements of lists and hashes and the values of closures and
-        // call references; the objects found are marked and queued
+    //! Walks values (the contents of an object, or a value given), marking every object found; returns true if the
+    //! walk cannot finish (see setFailure())
+    bool walkContents(const std::vector<QoreValue>& start) {
+        // the work list of the contents: the elements of lists and hashes and the values of closures and call
+        // references; the objects found are marked and queued
         std::vector<QoreValue> work(start.rbegin(), start.rend());
         while (!work.empty()) {
-            // the contents of one object are walked in full, as they are in memory already; the walk's size limit is
-            // checked before each object is read
-            ++count;
+            if (cancelled()) {
+                return true;
+            }
             QoreValue v = work.back();
             work.pop_back();
             switch (v.getType()) {
@@ -3919,54 +3848,68 @@ private:
                     break;
                 }
                 case NT_OBJECT:
-                    markObject(v.get<const QoreObject>(), depth + 1);
+                    markObject(v.get<const QoreObject>());
                     break;
                 case NT_WEAKREF:
-                    markObject(v.get<const WeakReferenceNode>()->get(), depth + 1);
+                    markObject(v.get<const WeakReferenceNode>()->get());
                     break;
                 case NT_FUNCREF:
                 case NT_RUNTIME_CLOSURE:
-                    if (!seen(v) && walkCallReference(v, work, depth)) {
-                        failed = true;
+                    if (!seen(v) && walkCallReference(v, work)) {
+                        return true;
                     }
                     break;
                 default:
                     break;
             }
         }
-        return failed;
+        return false;
     }
 
-    //! adds what a call reference holds to \a work; returns true if part of it could not be read
-    bool walkCallReference(const QoreValue v, std::vector<QoreValue>& work, size_t depth) {
-        bool failed = false;
+    //! adds what a call reference holds to \a work; returns true if part of it cannot be read
+    bool walkCallReference(const QoreValue v, std::vector<QoreValue>& work) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
         if (const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(ref)) {
-            std::vector<QoreValue> captured;
-            if (closure->getCapturedValuesForCheck(captured)) {
-                failed = true;
+            // the captured values are referenced; each one is moved to the visited nodes, and the ones left are
+            // released if an allocation fails
+            struct CapturedHolder {
+                std::vector<QoreValue> values;
+                ~CapturedHolder() {
+                    ExceptionSink xs;
+                    for (QoreValue& c : values) {
+                        c.discard(&xs);
+                    }
+                    xs.clear();
+                }
+            } captured;
+            // a captured reference is not followed, as a reference is not anywhere else in the walk
+            int rc = closure->getCapturedValuesForCheck(captured.values, true);
+            for (QoreValue& c : captured.values) {
+                keep.push_back(QoreValue());
+                keep.back() = c;
+                c = QoreValue();
+                work.push_back(keep.back());
             }
-            // the captured values are referenced: they are kept with the visited nodes
-            for (QoreValue& c : captured) {
-                keep.push_back(c);
-                work.push_back(c);
+            if (rc) {
+                setFailure(QRMR_CLOSURE_LOCKED, nullptr);
+                return true;
             }
         }
         if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
             work.push_back(QoreValue(const_cast<ResolvedCallReferenceNode*>(bound)));
         }
         if (const RunTimeObjectMethodReferenceNode* mr = dynamic_cast<const RunTimeObjectMethodReferenceNode*>(ref)) {
-            markObject(mr->getObject(), depth + 1);
+            markObject(mr->getObject());
         } else if (const RunTimeResolvedMethodReferenceNode* rmr
                 = dynamic_cast<const RunTimeResolvedMethodReferenceNode*>(ref)) {
-            markObject(rmr->getObject(), depth + 1);
+            markObject(rmr->getObject());
         } else if (const MethodCallReferenceNode* mcr = dynamic_cast<const MethodCallReferenceNode*>(ref)) {
-            markObject(mcr->getObject(), depth + 1);
+            markObject(mcr->getObject());
         } else if (const RunTimePseudoMethodReferenceNode* pmr
                 = dynamic_cast<const RunTimePseudoMethodReferenceNode*>(ref)) {
             work.push_back(pmr->getValue());
         }
-        return failed;
+        return false;
     }
 
     //! returns true if the contents of the object are taken as unreadable now (tests)
@@ -3987,35 +3930,45 @@ private:
         return false;
     }
 
-    //! reads what a marked (pending) object holds, marks every object found, and clears its pending bit if all was
-    //! read
-    void readObject(QoreObject* obj, size_t depth) {
+    //! Reads what a marked (pending) object holds and marks every object found; its pending bit is cleared once the
+    //! whole graph is marked (see run())
+    /** @return 0 if read, -1 if it cannot be read (see setFailure()), 1 if another thread holds its lock and the thread
+        holds the lock of \a locked, so that the walk does not wait for it here
+    */
+    int readObject(QoreObject* obj) {
         qore_object_private* opriv = qore_object_private::get(*obj);
+        // done by another walk since it was queued
+        if (opriv->isRegistered() && !opriv->isRegisteredContentsPending()) {
+            return 0;
+        }
         if (unreadableForTest(obj)) {
-            keepPending(obj);
-            return;
+            setFailure(QRMR_PRIVATE_DATA, obj);
+            return -1;
         }
         std::vector<QoreValue> values;
         std::vector<std::pair<qore_classid_t, AbstractPrivateData*>> pd;
         struct ReadHolder {
+            QoreRegisteredGraphMarker& walk;
             std::vector<QoreValue>& values;
             std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>& pd;
             ~ReadHolder() {
-                ExceptionSink xs;
                 for (QoreValue& v : values) {
-                    v.discard(&xs);
+                    walk.releaseReadNoThrow(v);
                 }
                 for (auto& i : pd) {
-                    i.second->deref(&xs);
+                    walk.releasePrivateDataNoThrow(i.second);
                 }
-                xs.clear();
             }
-        } read_holder{values, pd};
-        if (opriv->getMemberValuesForCheck(values, &pd, false)) {
-            keepPending(obj);
-            return;
+        } read_holder{*this, values, pd};
+        // with a lock held, the walk waits for no lock here (see run())
+        int rc = opriv->getMemberValuesForCheck(values, &pd, no_wait);
+        if (rc) {
+            if (rc == QRMV_BUSY) {
+                return 1;
+            }
+            setFailure(rc == QRMV_SELF_LOCKED ? QRMR_SELF_LOCKED : QRMR_OUT_OF_MEMORY, obj);
+            return -1;
         }
-        bool pending = false;
         std::vector<const AbstractPrivateData*> visited_pd;
         for (const auto& i : pd) {
             // the contents of a queue are channel data, not part of the graph
@@ -4031,34 +3984,48 @@ private:
                 continue;
             }
             visited_pd.push_back(i.second);
-            ExceptionSink xs;
-            ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
             QoreListNode* pd_values = visitor(i.second);
             if (!pd_values) {
-                pending = true;
-                continue;
+                setFailure(QRMR_PRIVATE_DATA, obj);
+                return -1;
             }
             // the list is released with the values read
             values.push_back(QoreValue(pd_values));
         }
-        // every object that the contents hold is marked before the pending bit of the object is cleared
-        if (walkContents(values, depth)) {
-            pending = true;
+        // every object that the contents hold is marked
+        if (walkContents(values)) {
+            return -1;
         }
-        if (pending) {
-            keepPending(obj);
-        } else {
-            opriv->clearRegisteredContentsPending();
+        read_objs.push_back(opriv);
+        return 0;
+    }
+
+public:
+    //! see releaseRead(); raises no C++ exception (an allocation failure releases the value now)
+    void releaseReadNoThrow(QoreValue& v) noexcept {
+        try {
+            releaseRead(v);
+        } catch (...) {
+            ExceptionSink xs;
+            v.discard(&xs);
+            v = QoreValue();
+            xs.clear();
         }
     }
 
-    //! leaves a marked object pending; it is published when the walk ends
-    void keepPending(QoreObject* obj) {
-        unread = true;
-        qore_object_private::get(*obj)->setRegisteredContentsPending();
-        left.push_back(nullptr);
-        obj->ref();
-        left.back() = obj;
+    //! a reference of private data read, released when the walk is released if the thread holds a lock; raises no C++
+    //! exception
+    void releasePrivateDataNoThrow(AbstractPrivateData* pd) noexcept {
+        if (no_wait) {
+            try {
+                keep_pd.push_back(pd);
+                return;
+            } catch (...) {
+            }
+        }
+        ExceptionSink xs;
+        pd->deref(&xs);
+        xs.clear();
     }
 };
 
@@ -4144,7 +4111,7 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
         // a sandboxed Program, which would bring the interrupts and limits of the sandbox to every later user
         // the objects that the walk visits are collected to be marked as registered once it has passed (qore#7882):
         // the mark covers exactly what the check walked
-        std::unique_ptr<QoreDetachedValueCheck> check(collect ? new QoreDetachedValueCheck(*collect, false, desc)
+        std::unique_ptr<QoreDetachedValueCheck> check(collect ? new QoreDetachedValueCheck(*collect, desc)
             : new QoreDetachedValueCheck(desc));
         for (size_t i = 0; i < count; ++i) {
             if (!check->check(values[i], 0)) {
@@ -4165,7 +4132,7 @@ bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool d
 }
 
 void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
-    if (objects.empty() && deferred.empty()) {
+    if (objects.empty()) {
         return;
     }
     ExceptionSink xs;
@@ -4173,23 +4140,11 @@ void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
         o->deref(xsink ? xsink : &xs);
     }
     objects.clear();
-    for (QoreValue& v : deferred) {
-        v.discard(xsink ? xsink : &xs);
-    }
-    deferred.clear();
     // an exception of a destructor that a released object runs is not the caller's when there is no sink
     xs.clear();
 }
 
-void QoreRegisteredObjectList::markPending() {
-    marked = true;
-    for (QoreObject* o : objects) {
-        qore_object_private::get(*o)->setRegisteredContentsPending();
-    }
-}
-
 void QoreRegisteredObjectList::mark() {
-    marked = true;
     for (QoreObject* o : objects) {
         qore_object_private::get(*o)->setRegistered();
     }
@@ -4422,174 +4377,82 @@ bool qore_registered_change_passes(const QoreValue old_value, const QoreValue ne
     return true;
 }
 
-int qore_sandbox_collect_registered_top(const QoreValue v, QoreRegisteredObjectList& graph) {
-    switch (v.getType()) {
-        case NT_OBJECT:
-        case NT_WEAKREF:
-        case NT_LIST:
-        case NT_HASH:
-        case NT_FUNCREF:
-        case NT_RUNTIME_CLOSURE:
-            break;
+QoreRegisteredMarkWalk* qore_registered_mark_walk_new(bool governed) {
+    return new QoreRegisteredGraphMarker(governed);
+}
+
+std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& fail) {
+    switch (fail.reason) {
+        case QRMR_SELF_LOCKED:
+            return "the thread holds the lock of an object of class '" + fail.class_name + "' itself";
+        case QRMR_PRIVATE_DATA:
+            return "the private data of an object of class '" + fail.class_name + "' cannot be read now";
+        case QRMR_CLOSURE_LOCKED:
+            return "the thread holds the lock of a variable that a closure of the value captured";
+        case QRMR_CANCELLED:
+            return "the thread was cancelled or interrupted, or reached a limit of the sandbox of the calling code";
+        case QRMR_BUSY:
+            return "another thread holds the lock of an object of class '" + fail.class_name + "', and the thread "
+                "holds the lock of the change, so that it cannot wait for it";
+        case QRMR_CHANGED:
+            return "another thread changed the member while the thread waited for the lock of an object of the value";
+        case QRMR_OUT_OF_MEMORY:
         default:
-            return 0;
-    }
-    try {
-        // the lists and hashes of the value only, with no lock taken: the thread holds the lock of the registered
-        // object; what the objects found and the call references hold is walked once that lock is released
-        QoreDetachedValueCheck walk(graph.objects, &graph.deferred);
-        walk.check(v, 0);
-        return walk.incomplete() ? -1 : 0;
-    } catch (std::bad_alloc&) {
-        // fails closed
-        return -1;
+            return "out of memory";
     }
 }
 
-int qore_sandbox_mark_registered_children(QoreRegisteredObjectList& graph, ExceptionSink* xsink, QoreObject* owner)
-        noexcept {
-    if (graph.objects.empty() && graph.deferred.empty()) {
-        return 0;
-    }
-#ifdef DEBUG
-    // a test runs code here, once the objects attached are marked and before what they hold is walked
-    if (qore_dbg_registration_mark_hook) {
-        ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registration_mark_hook, xsink);
-        qore_dbg_registration_mark_hook = nullptr;
-        hook->execValue(nullptr, xsink).discard(xsink);
-    }
-#endif
+void qore_registered_raise_mark_error(const QoreRegisteredMarkFailure& fail, const char* what,
+        const char* class_name, ExceptionSink* xsink) noexcept {
     try {
-        QoreRegisteredGraphMarker marker;
-        size_t queued = 0;
-        try {
-            for (QoreObject* o : graph.objects) {
-                marker.addMarkedObject(o);
-                ++queued;
-            }
-            for (const QoreValue& v : graph.deferred) {
-                marker.addValue(v, owner);
-            }
-        } catch (...) {
-            // the objects that could not be queued stay pending, and are published for a later walk; the call
-            // references that could not be queued are found again through the owner of the slot
-            for (size_t i = queued; i < graph.objects.size(); ++i) {
-                qore_object_private::get(*graph.objects[i])->setRegisteredContentsPending();
-                qore_registered_pending_publish(graph.objects[i]);
-            }
-            if (owner && !graph.deferred.empty()) {
-                qore_object_private::get(*owner)->setRegisteredContentsPending();
-                qore_registered_pending_publish(owner);
-            }
-            marker.run(xsink);
-            return -1;
+        std::string desc = qore_registered_mark_failure_desc(fail);
+        if (class_name) {
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s an object of class '%s': the change was "
+                "not made, as a process-wide registration accepted the object, and the objects of the new value "
+                "cannot all be marked as registered: %s", what, class_name, desc.c_str());
+        } else {
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s: the objects of the value cannot all be "
+                "marked as registered: %s", what, desc.c_str());
         }
-        return marker.run(xsink);
     } catch (...) {
-        // an allocation failure before the walk could be set up: the objects stay pending and are published
-        for (QoreObject* o : graph.objects) {
-            qore_object_private::get(*o)->setRegisteredContentsPending();
-            qore_registered_pending_publish(o);
-        }
-        return -1;
+        xsink->outOfMemory();
     }
 }
 
-int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, ExceptionSink* xsink) noexcept {
+int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, bool governed,
+        QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait) noexcept {
     try {
-        QoreRegisteredGraphMarker marker;
+        std::unique_ptr<QoreRegisteredMarkWalk> walk(qore_registered_mark_walk_new(governed));
         for (size_t i = 0; i < count; ++i) {
-            marker.addValue(values[i]);
+            walk->addValue(values[i]);
         }
-        return marker.run(xsink);
+        // with no lock held, the walk waits for the locks that it reads
+        int rc = walk->run(nullptr, no_wait);
+        if (rc > 0) {
+            // the thread holds a lock that it cannot release here: it does not wait for another thread's
+            ReferenceHolder<QoreObject> blocked(walk->takeBlocked(), xsink);
+            fail.reason = QRMR_BUSY;
+            fail.class_name = blocked->getClassName();
+        } else if (rc) {
+            fail = walk->failure();
+        }
+        walk->release(xsink);
+        return rc ? -1 : 0;
     } catch (...) {
-        // fails closed: the caller refuses
+        fail.reason = QRMR_OUT_OF_MEMORY;
         return -1;
     }
 }
 
-namespace {
-//! the process-wide set of registered objects whose contents are still to be read, referenced (qore#7882)
-std::mutex qore_registered_pending_m;
-std::unordered_set<QoreObject*> qore_registered_pending_set;
-}
-
-std::atomic<size_t> qore_registered_pending_count{0};
-
-void qore_registered_pending_publish(QoreObject* obj) {
-    assert(obj);
-    try {
-        std::lock_guard<std::mutex> l(qore_registered_pending_m);
-        if (qore_registered_pending_set.insert(obj).second) {
-            obj->ref();
-            qore_registered_pending_count.store(qore_registered_pending_set.size(), std::memory_order_release);
-        }
-    } catch (...) {
-        // an allocation failure: the object keeps its pending bit; every walk that reaches it reads it as one that is
-        // not registered
+int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed, const char* what,
+        const char* class_name, ExceptionSink* xsink, bool no_wait) noexcept {
+    QoreRegisteredMarkFailure fail;
+    if (qore_sandbox_mark_registered_values(values, count, governed, fail, xsink, no_wait)) {
+        qore_registered_raise_mark_error(fail, what, class_name, xsink);
+        return -1;
     }
+    return 0;
 }
-
-void qore_registered_pending_unpublish(QoreObject* obj) {
-    bool erased;
-    {
-        std::lock_guard<std::mutex> l(qore_registered_pending_m);
-        erased = qore_registered_pending_set.erase(obj);
-        if (erased) {
-            qore_registered_pending_count.store(qore_registered_pending_set.size(), std::memory_order_release);
-        }
-    }
-    if (erased) {
-        // released with no lock held
-        ExceptionSink xs;
-        obj->deref(&xs);
-        xs.clear();
-    }
-}
-
-size_t qore_registered_pending_drain(ExceptionSink* xsink) noexcept {
-    try {
-        std::vector<QoreObject*> objs;
-        struct Holder {
-            std::vector<QoreObject*>& objs;
-            ~Holder() {
-                ExceptionSink xs;
-                for (QoreObject* o : objs) {
-                    o->deref(&xs);
-                }
-                xs.clear();
-            }
-        } holder{objs};
-        {
-            std::lock_guard<std::mutex> l(qore_registered_pending_m);
-            objs.reserve(qore_registered_pending_set.size());
-            for (QoreObject* o : qore_registered_pending_set) {
-                o->ref();
-                objs.push_back(o);
-            }
-        }
-        if (!objs.empty()) {
-            // a walk that does not drain again; it reads each object again and marks what it holds
-            QoreRegisteredGraphMarker marker(false);
-            for (QoreObject* o : objs) {
-                qore_object_private::get(*o)->setRegisteredContentsPending();
-                marker.addMarkedObject(o);
-            }
-            ExceptionSink xs;
-            marker.run(xsink ? xsink : &xs);
-            xs.clear();
-        }
-    } catch (...) {
-        // an allocation failure: the objects stay in the set
-    }
-    return qore_registered_pending_count.load(std::memory_order_acquire);
-}
-
-#ifdef DEBUG
-void qore_dbg_set_marker_limit_step(int64_t step) {
-    qore_dbg_marker_limit_step.store(step, std::memory_order_relaxed);
-}
-#endif
 
 int qore_check_process_wide_registration_of(const char* what, const QoreValue* values, size_t count,
         ExceptionSink* xsink) {
@@ -4607,12 +4470,7 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
             // as it is found, before what it holds is read, so that a change made meanwhile is checked; fails closed
             // if the graph cannot be marked in full (the objects marked stay marked)
             walked.release(xsink);
-            if (qore_sandbox_mark_registered_values(values, count, xsink)) {
-                xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s: the objects of the value cannot all "
-                    "be read now to be marked as registered", what);
-                return -1;
-            }
-            return 0;
+            return qore_registered_mark_before_store(values, count, false, what, nullptr, xsink);
         }
 #ifdef DEBUG
         if (qore_dbg_registration_mark_hook) {
@@ -4687,6 +4545,18 @@ void qore_dbg_run_registration_mark_hook(ExceptionSink* xsink) {
         qore_dbg_registration_mark_hook = nullptr;
         hook->execValue(nullptr, xsink).discard(xsink);
     }
+}
+
+namespace {
+std::atomic<bool> qore_dbg_registered_store_fails{false};
+}
+
+void qore_dbg_set_registered_store_fails() {
+    qore_dbg_registered_store_fails.store(true, std::memory_order_relaxed);
+}
+
+bool qore_dbg_registered_store_fails_once() {
+    return qore_dbg_registered_store_fails.exchange(false, std::memory_order_relaxed);
 }
 
 void qore_dbg_set_registration_contents_hook(ResolvedCallReferenceNode* hook) {

@@ -177,10 +177,15 @@ public:
     //! value-aware registration checks (qore#7745)
     /** The caller releases the values given, also when it fails.
 
-        @return 0 for OK, -1 if a captured variable cannot be read safely now, holds a reference, or an allocation
-        failed (fails closed)
+        @param values the values given, referenced
+        @param skip_references true to leave out a captured variable that holds a reference, whose storage is not part
+        of the closure (the walk that marks a registered graph, which follows no reference, qore#7882); false to fail
+        for one, as the registration checks do, which cannot judge its target
+
+        @return 0 for OK, -1 if a captured variable cannot be read safely now (the thread holds its lock), holds a
+        reference (with \a skip_references false), or an allocation failed (fails closed)
     */
-    DLLLOCAL virtual int getCapturedValuesForCheck(std::vector<QoreValue>& values) const;
+    DLLLOCAL virtual int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false) const;
 
 protected:
     const QoreClosureParseNode* closure;
@@ -463,7 +468,8 @@ public:
     }
 
     //! The captured values, and the object that the closure is bound to (qore#7745)
-    DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values) const override;
+    DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false) const
+            override;
 
     DLLLOCAL virtual QoreObject* refSelfForBackground(ExceptionSink* xsink) const;
 

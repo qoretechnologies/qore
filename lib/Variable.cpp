@@ -1510,7 +1510,7 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
     o.qv = nullptr;
     // the write of a member of a registered object belongs to the new helper (qore#7882)
     o.registered_write = nullptr;
-    o.cold_flags &= ~(ColdRegisteredWrite | ColdVivified | ColdDrainPending);
+    o.cold_flags &= ~(ColdRegisteredWrite | ColdVivified);
     // the retry of the store belongs to the new helper (qore#7391)
     if (o.cold_flags & BindRetrySet) {
         bind_retry = o.bind_retry;
@@ -1847,8 +1847,8 @@ LValueHelper::~LValueHelper() {
     if (member_lvalue && member_lvalue->write_back && member_lvalue_modified && !*vl.xsink) {
         // the value that the setter of a member of a registered object gets is checked first for trusted (governed)
         // code (qore#7882); what code that no sandbox governs gives a setter is marked by the setter's store, which
-        // marks what it stores in the object under its own lock (qore_registered_object_hand_out()), or by its own
-        // member writes, and nothing is marked here: a value that the setter rejects is not marked
+        // marks the graph of what it stores in the object before it stores it (qore_registered_object_mark_store()),
+        // or by its own member writes, and nothing is marked here: a value that the setter rejects is not marked
         if (!(cold_flags & ColdRegisteredWrite) || !checkRegisteredGateWrite()) [[likely]] {
             const qore_class_private* cls = qore_class_private::get(*member_lvalue->object->getClass());
             if (member_lvalue->accessor_info) {
@@ -1969,12 +1969,6 @@ LValueHelper::~LValueHelper() {
         // host code added to it, are released with no lvalue lock held (qore#7882)
         if (cold_flags & ColdRegisteredWrite) {
             releaseRegisteredWrite();
-        }
-        // registered objects whose contents are still to be read, read again with no lock of the lvalue held
-        // (qore#7882)
-        if (cold_flags & ColdDrainPending) {
-            cold_flags &= ~ColdDrainPending;
-            qore_registered_pending_drain(vl.xsink);
         }
     }
 
@@ -3538,23 +3532,32 @@ void LValueHelper::setRegisteredWrite(qore_object_private* obj, const char* mem,
     cold_flags |= ColdRegisteredWrite;
 }
 
+LValueHelper::RegisteredMemberWrite::~RegisteredMemberWrite() {
+    // released with no lock held in releaseRegisteredWrite(); here only if the write ends otherwise
+    if (walk) {
+        ExceptionSink xs;
+        walk->release(&xs);
+        delete walk;
+        xs.clear();
+    }
+}
+
 void LValueHelper::releaseRegisteredWrite() {
     assert(registered_write);
-    // released however this ends; the walk below raises no C++ exception (qore#7882)
+    // released however this ends, with no lock of the lvalue held: the values that the walk kept, the copy and the
+    // member's value when the lvalue was bound (qore#7882)
     std::unique_ptr<RegisteredMemberWrite> rw(registered_write);
     registered_write = nullptr;
     cold_flags &= ~ColdRegisteredWrite;
-    // what the objects that host code added hold is marked with no lock of the lvalue held (qore#7882)
-    if (rw->mark_children) {
-        qore_registered_mark_children(rw->graph, rw->member.c_str(), rw->class_name, vl.xsink, rw->owner);
-    }
-    if (rw->owner) {
-        rw->owner->deref(vl.xsink);
-        rw->owner = nullptr;
+    if (rw->walk) {
+        rw->walk->release(vl.xsink);
+        delete rw->walk;
+        rw->walk = nullptr;
     }
     rw->temp.discard(vl.xsink);
     rw->temp = QoreValue();
-    rw->graph.release(vl.xsink);
+    rw->orig.discard(vl.xsink);
+    rw->orig = QoreValue();
 }
 
 void LValueHelper::bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti) {
@@ -3566,6 +3569,7 @@ void LValueHelper::bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti) 
     // the object's lock held, once the change has been checked (governed code) or its objects collected to be marked
     // (code that no sandbox governs)
     registered_write->temp = slot.refSelf();
+    registered_write->orig = slot.refSelf();
     setValue(registered_write->temp, ti);
 }
 
@@ -3579,6 +3583,12 @@ void LValueHelper::dropRegisteredWriteIntern() {
         }
     }
     registered_write->temp = QoreValue();
+    if (registered_write->orig.hasNode()) {
+        if (AbstractQoreNode* n = registered_write->orig.takeNode()) {
+            tvec.push_back(n);
+        }
+    }
+    registered_write->orig = QoreValue();
     delete registered_write;
     registered_write = nullptr;
     cold_flags &= ~ColdRegisteredWrite;
@@ -3612,20 +3622,21 @@ void LValueHelper::finishRegisteredWrite() {
     }
     // trusted (governed) code: the new value is committed only if it is plain data or registered objects and drops
     // no object or code that the member held; a change that the operation itself refused (an exception) keeps what it
-    // changed before, as an lvalue does, if that passes the check.  Code that no sandbox governs: the objects that the
-    // new value's lists and hashes hold are collected with no lock taken, as the lock of the object is held, and
-    // marked before it is released; what they hold is marked once it is (releaseRegisteredWrite()), with the locks of
-    // those objects, which the thread then waits for; the write is refused only for a value too deep or too large to
-    // be walked (fails closed)
+    // changed before, as an lvalue does, if that passes the check.  Code that no sandbox governs: the whole graph of
+    // the new value is marked first (markRegisteredWrite()), and the change is made only if it can be marked in full
+    // (fails closed; the objects that the walk marked stay marked)
     // this runs in the destructor: an allocation failure refuses the change (fails closed) and raises no C++ exception
     std::string desc;
     bool ok;
     try {
         ok = rw.governed
             ? qore_registered_change_passes(*rw.slot, rw.temp, &desc)
-            : !qore_sandbox_collect_registered_top(rw.temp, rw.graph);
+            : !markRegisteredWrite(rw);
     } catch (...) {
         ok = false;
+        if (!rw.governed) {
+            vl.xsink->outOfMemory();
+        }
     }
     if (ok) {
         QoreValue old = *rw.slot;
@@ -3634,15 +3645,6 @@ void LValueHelper::finishRegisteredWrite() {
         // the lvalue's own storage is now the member
         if (qv == &rw.temp) {
             qv = rw.slot;
-        }
-        // marked with the pending bit: they are done once the walk after the locks has marked what they hold
-        rw.graph.markPending();
-        if (!rw.governed) {
-            rw.mark_children = true;
-            rw.class_name = rw.obj->theclass->getName();
-            // the registered object, which the walk leaves pending if it cannot walk a call reference of the value
-            rw.owner = rw.obj->obj;
-            rw.owner->ref();
         }
         // the value replaced is released after the scan, as any value that a write replaced
         if (old.hasNode()) {
@@ -3654,15 +3656,14 @@ void LValueHelper::finishRegisteredWrite() {
     }
     // refused: the member keeps its value, and the copy, with what the operation changed in it, is released after
     // the lvalue's locks; the object counts and the scan of the object are those of the unchanged member
-    try {
-        std::string what = "change member '" + rw.member + "' of";
-        if (rw.governed) {
+    // (the exception of a change of code that no sandbox governs was raised by markRegisteredWrite())
+    if (rw.governed) {
+        try {
+            std::string what = "change member '" + rw.member + "' of";
             rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);
-        } else {
-            rw.obj->raiseRegisteredMarkError(what.c_str(), vl.xsink);
+        } catch (...) {
+            vl.xsink->outOfMemory();
         }
-    } catch (...) {
-        vl.xsink->outOfMemory();
     }
     qv = nullptr;
     val = nullptr;
@@ -3675,6 +3676,50 @@ void LValueHelper::finishRegisteredWrite() {
         }
     }
     rw.temp = QoreValue();
+}
+
+int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
+    std::string what = "change member '" + rw.member + "' of";
+    if (!rw.walk) {
+        rw.walk = qore_registered_mark_walk_new(false);
+        rw.walk->addValue(rw.temp);
+    }
+    for (;;) {
+        // the thread holds the object's lock: the walk takes no lock that another thread holds
+        int rc = rw.walk->run(rw.obj, true);
+        if (!rc) {
+            return 0;
+        }
+        if (rc < 0) {
+            qore_registered_raise_mark_error(rw.walk->failure(), what.c_str(), rw.obj->theclass->getName(),
+                vl.xsink);
+            return -1;
+        }
+        // another thread holds the lock of an object of the value: the object's lock is released while the thread
+        // waits for it, which no lock of the thread then delays; the member is checked again once the lock is taken
+        // again (qore#7882)
+        ReferenceHolder<QoreObject> blocked(rw.walk->takeBlocked(), vl.xsink);
+        QoreVarRWLock* l = qore_auto_vlock_ops(&vl).getRWL();
+        if (l != static_cast<QoreVarRWLock*>(&rw.obj->rml)) {
+            // the lvalue holds another lock, which it cannot release here
+            QoreRegisteredMarkFailure fail;
+            fail.reason = QRMR_BUSY;
+            fail.class_name = blocked->getClassName();
+            qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
+            return -1;
+        }
+        ReferenceHolder<QoreObject> self(rw.obj->obj, vl.xsink);
+        rw.obj->obj->ref();
+        l->unlock();
+        qore_object_private::get(**blocked)->waitForUnlocked();
+        qore_var_rwlock_ops(l).wrlock();
+        if (rw.obj->status == OS_DELETED || !rw.obj->registeredSlotHolds(rw.member.c_str(), rw.slot, rw.orig)) {
+            QoreRegisteredMarkFailure fail;
+            fail.reason = QRMR_CHANGED;
+            qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
+            return -1;
+        }
+    }
 }
 
 bool LValueHelper::checkRegisteredGateWrite() {

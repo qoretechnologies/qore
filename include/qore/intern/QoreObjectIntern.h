@@ -85,65 +85,103 @@ DLLLOCAL bool qore_registered_value_passes(const QoreValue v, bool attach, std::
 //! dropped, unless \a new_value is itself a registered object (an attach-class change); else sets \a desc
 DLLLOCAL bool qore_registered_change_passes(const QoreValue old_value, const QoreValue new_value, std::string* desc);
 struct QoreRegisteredObjectList;
-//! The number of objects in the process-wide set of registered objects whose contents are still to be read
-//! (qore#7882)
-/** An object is in the set once a marking walk (QoreRegisteredGraphMarker) has ended with its contents unread: what it
-    holds may then be unmarked.  While the set is not empty, the member writes of code that a sandbox governs to an
-    object that is not registered are checked as for a registered object (it may be below a pending object), and the
-    set is drained (its objects read again) once the locks of the write are released, by every marking walk first,
-    and by the checks that find it not empty.  Read with relaxed ordering on the member-write paths.
-*/
-DLLLOCAL extern std::atomic<size_t> qore_registered_pending_count;
-//! Adds a registered object whose contents are still to be read to the process-wide set (referenced) (qore#7882)
-DLLLOCAL void qore_registered_pending_publish(QoreObject* obj);
-//! Removes an object from the process-wide set of registered objects whose contents are still to be read (qore#7882)
-DLLLOCAL void qore_registered_pending_unpublish(QoreObject* obj);
-//! Reads the objects of the process-wide set of registered objects whose contents are still to be read again, with no
-//! lock of an object held; returns the number left in the set (qore#7882)
-DLLLOCAL size_t qore_registered_pending_drain(ExceptionSink* xsink) noexcept;
-//! Marks the graphs of \a values as registered, each object as it is found, before what it holds is read
-//! (QoreRegisteredGraphMarker; qore#7882)
-/** For a registration of code that no sandbox governs and for a hand-out of a registered object: with no lock of an
-    object held, as the walk waits for the locks of the objects that it reads.
 
-    @return -1 if the graphs could not be marked in full (what an object holds could not be read, which the object's
-    ShareRegisteredPending bit records for a later walk), 0 if they were
-*/
-DLLLOCAL int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, ExceptionSink* xsink)
-        noexcept;
-//! Adds the objects of \a v that are not registered yet and that its lists and hashes hold, to \a graph,
-//! referenced, taking no lock (qore#7882)
-/** For a value that host code attaches to a registered object, with that object's lock held: the objects found are
-    marked (QoreRegisteredObjectList::mark()) before the lock is released, and what they hold is walked with
-    qore_sandbox_mark_registered_children() once it is; the call references found are kept in the list for that walk.
+//! the results of qore_object_private::getMemberValuesForCheck() that are not 0 (qore#7882)
+enum : int {
+    QRMV_SELF_LOCKED = -1,
+    QRMV_BUSY = -2,
+    QRMV_NO_MEMORY = -3,
+};
 
-    @return -1 if the value is nested too deeply or holds too many values to be walked (the change is refused, fails
-    closed), 0 if not
-*/
-DLLLOCAL int qore_sandbox_collect_registered_top(const QoreValue v, QoreRegisteredObjectList& graph);
-//! Marks what the objects of \a graph (marked already) and its call references hold, with the thread holding no lock
-//! of an object (qore#7882)
-/** Each object found that is not registered yet is marked as it is found, before what it holds is read with its own
-    lock, which the walk waits for if another thread holds it (QoreRegisteredGraphMarker: no limit of depth or size).
+//! Why a marking walk could not mark the whole graph of a value (qore#7882)
+enum QoreRegisteredMarkReason : int {
+    QRMR_NONE = 0,
+    //! the thread holds the lock of an object of the value itself
+    QRMR_SELF_LOCKED,
+    //! the visitor of the private data of a builtin class cannot read it now
+    QRMR_PRIVATE_DATA,
+    //! the thread holds the lock of a variable that a closure of the value captured
+    QRMR_CLOSURE_LOCKED,
+    //! an allocation failed
+    QRMR_OUT_OF_MEMORY,
+    //! the thread was cancelled or interrupted, or, for code that a sandbox governs, reached a limit of its sandbox
+    QRMR_CANCELLED,
+    //! another thread holds the lock of an object, and the thread holds a lock that it cannot release to wait for it
+    QRMR_BUSY,
+    //! another thread changed the member written while the thread waited for the lock of an object of the value
+    QRMR_CHANGED,
+};
 
-    @return -1 if part of the graph could not be marked (what an object holds could not be read, which the object's
-    ShareRegisteredPending bit records for a later walk), 0 if the graph was marked in full
-*/
-/** @param owner the registered object whose slot holds the call references of \a graph, which is left pending if
-    one of them cannot be walked in full, or nullptr
-*/
-DLLLOCAL int qore_sandbox_mark_registered_children(QoreRegisteredObjectList& graph, ExceptionSink* xsink,
-        QoreObject* owner = nullptr) noexcept;
-//! Marks what the objects of \a graph that a change by code that no sandbox governs added to a registered object of
-//! class \a class_name hold, with no lock held (qore_sandbox_mark_registered_children()); raises
-//! SANDBOX-REGISTRATION-ERROR (the change was made) and returns -1 if they could not all be marked (qore#7882)
-/** @param member the member that the change wrote, or nullptr for a merge
-    @param class_name the name of the class of the registered object
+//! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
+struct QoreRegisteredMarkFailure {
+    QoreRegisteredMarkReason reason = QRMR_NONE;
+    //! the class of the object that could not be read, if any
+    std::string class_name;
+};
 
-    Raises no C++ exception: it is called from destructors
+//! The walk that marks the whole graph of values as registered, each object before it reads what it holds, before
+//! host code stores them in a registered object or registers them (QoreRegisteredGraphMarker; qore#7882)
+/** It is not bounded: it fails at the first part of the graph that it cannot read (see QoreRegisteredMarkReason),
+    and the objects that it marked stay marked (over-marking).  Created with qore_registered_mark_walk_new().
 */
-DLLLOCAL int qore_registered_mark_children(QoreRegisteredObjectList& graph, const char* member,
-        const char* class_name, ExceptionSink* xsink, QoreObject* owner = nullptr) noexcept;
+class QoreRegisteredMarkWalk {
+public:
+    DLLLOCAL virtual ~QoreRegisteredMarkWalk() = default;
+
+    //! Adds a value to walk; may throw std::bad_alloc
+    DLLLOCAL virtual void addValue(const QoreValue v) = 0;
+
+    //! Walks and marks
+    /** @param locked the object whose write lock the thread holds (an lvalue write of a member of it), or nullptr; it
+        is not read (its member's new value is what the walk is made for)
+        @param no_wait true if the thread holds a lock (always with \a locked): the walk takes no lock that another
+        thread holds, and returns 1 for the first object whose lock it would wait for; the caller releases its lock,
+        waits for that object's lock (takeBlocked()) and runs the walk again, or fails; the values that the walk read
+        are then released only with release(), as their release can run a destructor
+
+        @return 0 if the graph is marked, -1 if it cannot be (failure()), 1 if the walk would wait for a lock (see
+        \a no_wait)
+    */
+    DLLLOCAL virtual int run(const qore_object_private* locked, bool no_wait) noexcept = 0;
+
+    //! Returns the object whose lock the walk would wait for, referenced, after run() returned 1
+    DLLLOCAL virtual QoreObject* takeBlocked() noexcept = 0;
+
+    //! The reason why the walk cannot mark the graph, after run() returned -1
+    DLLLOCAL virtual const QoreRegisteredMarkFailure& failure() const = 0;
+
+    //! Releases the values that the walk keeps; the exceptions of the destructors that it runs go to \a xsink
+    DLLLOCAL virtual void release(ExceptionSink* xsink) noexcept = 0;
+};
+
+//! Creates a marking walk; \a governed: for code that a sandbox governs, whose sandbox limits stop it (otherwise
+//! the walk is library work, which only a cancellation or an interrupt of the thread stops); may throw std::bad_alloc
+DLLLOCAL QoreRegisteredMarkWalk* qore_registered_mark_walk_new(bool governed);
+
+//! Returns the description of the reason why a marking walk could not mark a graph
+DLLLOCAL std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& fail);
+
+//! Raises SANDBOX-REGISTRATION-ERROR for a change of an object of class \a class_name (or a registration if it is
+//! nullptr) that was not made because the graph of its value could not be marked; \a what: the change
+DLLLOCAL void qore_registered_raise_mark_error(const QoreRegisteredMarkFailure& fail, const char* what,
+        const char* class_name, ExceptionSink* xsink) noexcept;
+
+//! Marks the graphs of \a values as registered (qore#7882)
+/** With \a no_wait false, the thread holds no lock of an object, and the walk waits for the locks of the objects
+    that it reads; with \a no_wait true, the thread holds a lock that it cannot release (the lock of an lvalue), and
+    an object whose lock another thread holds makes the walk fail (QRMR_BUSY).
+
+    @return 0 if the graphs are marked, -1 if not (\a fail says why; the objects marked stay marked)
+*/
+DLLLOCAL int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, bool governed,
+        QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait = false) noexcept;
+
+//! Marks the graphs of \a values before a change stores them in a registered object of class \a class_name, or a
+//! registration registers them (\a class_name nullptr); see qore_sandbox_mark_registered_values() (qore#7882)
+/** @return 0 if the graphs are marked, -1 with SANDBOX-REGISTRATION-ERROR raised if not (the change is not made)
+*/
+DLLLOCAL int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed,
+        const char* what, const char* class_name, ExceptionSink* xsink, bool no_wait = false) noexcept;
 
 #ifdef DEBUG
 //! Sets the code that the next registration check of the calling thread runs between its walk and its mark (tests)
@@ -154,8 +192,11 @@ DLLLOCAL void qore_dbg_set_registration_contents_hook(ResolvedCallReferenceNode*
 //! Runs the code set with qore_dbg_set_registration_mark_hook(), if any, once: a merge runs it before it takes the
 //! lock of the object that it merges into (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_run_registration_mark_hook(ExceptionSink* xsink);
-//! Makes the next marking walk of any thread take its limit as reached at the given step (DEBUG builds; qore#7882)
-DLLLOCAL void qore_dbg_set_marker_limit_step(int64_t step);
+//! Makes the next store of the C++ member-write API of a registered object by code that no sandbox governs fail after
+//! the walk that marked its value (DEBUG builds; qore#7882)
+DLLLOCAL void qore_dbg_set_registered_store_fails();
+//! Returns true once after qore_dbg_set_registered_store_fails() (DEBUG builds; qore#7882)
+DLLLOCAL bool qore_dbg_registered_store_fails_once();
 #endif
 
 //! the private:internal members of an object, per class, keyed by the class ID of the class that declares them
@@ -493,14 +534,13 @@ public:
     static constexpr uint8_t ShareRegistered = 2;
     //! Set with ShareRegistered on an object whose contents are still to be read (qore#7882)
     /** The marking walk (QoreRegisteredGraphMarker) sets it with the mark of each object that it finds, before it
-        reads what the object holds, and marks every object that the contents hold before it clears it, so that an
-        object without it ("registered and done") holds only marked objects.  An object whose contents the walk leaves
-        unread (a lock that the thread holds itself, private data whose visitor cannot read it now, an allocation
-        failure, a cancellation, the walk's limits) keeps it and is published to the process-wide set
-        (qore_registered_pending_count), which every later marking walk drains first; every walk reads what such an
-        object holds as for an object that is not registered yet.  Code that a sandbox governs cannot change an object
-        with the bit, and while the set is not empty its writes to objects that are not registered are checked as for
-        registered objects (they may be below a pending object)
+        reads what the object holds, and clears it once it has marked and read the whole graph, so that an object
+        without it ("registered and done") holds only objects that are done too.  It is needed for two cases:
+        - another walk that reaches the object while the first one is still running reads it again instead of taking
+          it as done, as the first one may still fail;
+        - a walk that fails (and so the change that it was made for is not made) leaves the objects that it marked and
+          did not read with it (over-marking): the next walk that reaches one of them reads it.
+        Code that a sandbox governs cannot change an object with the bit.
     */
     static constexpr uint8_t ShareRegisteredPending = 4;
 
@@ -566,22 +606,26 @@ public:
     }
 
     //! Marks a registered object as one whose contents are still to be read; see ShareRegisteredPending
-    /** The object is not added to the process-wide set (qore_registered_pending_publish()): a marking walk sets it on
-        each object that it marks, before it reads what the object holds, and publishes the objects that it leaves
-        unread when it ends
-    */
     DLLLOCAL void setRegisteredContentsPending() {
         share_state.fetch_or(ShareRegistered | ShareRegisteredPending, std::memory_order_release);
     }
 
-    //! Clears ShareRegisteredPending once what the object holds was read and marked, and removes the object from the
-    //! process-wide set if it is there
+    //! Clears ShareRegisteredPending once what the object holds was read and marked
     DLLLOCAL void clearRegisteredContentsPending() {
-        uint8_t old = share_state.fetch_and(static_cast<uint8_t>(~ShareRegisteredPending), std::memory_order_acq_rel);
-        if ((old & ShareRegisteredPending) && qore_registered_pending_count.load(std::memory_order_acquire)) {
-            qore_registered_pending_unpublish(obj);
-        }
+        share_state.fetch_and(static_cast<uint8_t>(~ShareRegisteredPending), std::memory_order_acq_rel);
     }
+
+    //! Waits until no thread holds the object's write lock, and returns with no lock of it held (qore#7882)
+    /** For a marking walk that would have waited for the lock with the lock of another object held: the caller
+        releases that lock, waits here, and takes it again
+    */
+    DLLLOCAL void waitForUnlocked() const {
+        QoreSafeVarRWReadLocker sl(const_cast<RSectionLock&>(rml));
+    }
+
+    //! Returns true if the member \a key of the object is still held at \a slot and holds \a value (the same node,
+    //! or the same scalar); called with the object's lock held (qore#7882)
+    DLLLOCAL bool registeredSlotHolds(const char* key, const QoreValue* slot, const QoreValue& value) const;
 
     //! Returns true if the object is registered with what it holds still to be read; see ShareRegisteredPending
     DLLLOCAL bool isRegisteredContentsPending() const {
@@ -609,11 +653,8 @@ public:
     */
     DLLLOCAL int registeredCallerDecision() const;
 
-    //! Raises the SANDBOX-REGISTRATION-ERROR of a change by code that no sandbox governs that is refused because the
-    //! objects that it adds cannot all be read now to be marked as registered (fails closed)
-    DLLLOCAL void raiseRegisteredMarkError(const char* what, ExceptionSink* xsink) const;
-    //! Raises SANDBOX-REGISTRATION-ERROR for a change of code that a sandbox governs that is refused while the contents
-    //! of registered objects are still to be read (qore#7882)
+    //! Raises SANDBOX-REGISTRATION-ERROR for a change of code that a sandbox governs of a registered object whose
+    //! contents are still to be read (ShareRegisteredPending; qore#7882)
     DLLLOCAL void raiseRegisteredPendingError(const char* what, ExceptionSink* xsink) const;
 
 
@@ -622,8 +663,8 @@ public:
 
     //! Checks the change of a member of the object for an lvalue and sets up the lvalue for a registered object
     /** As checkSharedChange(); for an object that is registered, the lvalue then works on a copy of the member that is
-        committed when the value check of its new value passes (trusted, governed, code), or the objects that the new
-        value holds are marked as registered when the lvalue ends (code that no sandbox governs) (qore#7882)
+        committed when the value check of its new value passes (trusted, governed, code), or once the whole graph of
+        the new value is marked as registered (code that no sandbox governs), when the lvalue ends (qore#7882)
     */
     DLLLOCAL int checkSharedLValueChange(const char* mem, LValueHelper& lvh, ExceptionSink* xsink,
             bool for_remove = false) const {
@@ -634,12 +675,12 @@ public:
     }
 
     //! Returns 0 if the calling code can merge \a h into the members of the object, which is shared, 1 if it can and
-    //! is code that no sandbox governs merging into a registered object (whose merge marks what it adds, see
-    //! mergeRegisteredByHost()), or raises an exception and returns -1 (qore#6843, qore#7882)
+    //! is code that no sandbox governs merging into a registered object (whose merge marks what it adds before it
+    //! stores it, see mergeImpl()), or raises an exception and returns -1 (qore#6843, qore#7882)
     DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink) const;
     //! Returns 0 if the calling code can merge the members of another object into the object, 1 if it can and is code
-    //! that no sandbox governs merging into a registered object (mergeRegisteredByHost()), or raises an exception and
-    //! returns -1 (qore#6843, qore#7882)
+    //! that no sandbox governs merging into a registered object (see mergeImpl()), or raises an exception and returns
+    //! -1 (qore#6843, qore#7882)
     DLLLOCAL QORE_INTERN_NOINLINE int checkObjectMergeChange(ExceptionSink* xsink) const;
 
     //! checkSharedLValueChange() for an object marked as shared; a removal (\a for_remove) from a registered object
@@ -837,21 +878,14 @@ public:
 
     template <bool Lexical>
     DLLLOCAL void mergeImpl(qore_object_private& o, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
-            LexicalSemanticPolicy policy, uint8_t checked_state, QoreRegisteredObjectList* graph = nullptr);
+            LexicalSemanticPolicy policy, uint8_t checked_state, bool walk = false);
 
     DLLLOCAL void merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
             LexicalSemanticPolicy policy);
 
     template <bool Lexical>
     DLLLOCAL void mergeImpl(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
-            LexicalSemanticPolicy policy, uint8_t checked_state, QoreRegisteredObjectList* graph = nullptr);
-
-    //! Merges into an object that a process-wide registration accepted with a merge of code that no sandbox governs
-    //! (qore#7882): the objects that the lists and hashes of the members merged hold are marked with the object's lock
-    //! held, and what they hold once the merge is done
-    template <bool Lexical, typename T>
-    DLLLOCAL void mergeRegisteredByHost(T& src, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
-            LexicalSemanticPolicy policy);
+            LexicalSemanticPolicy policy, uint8_t checked_state, bool walk = false);
 
     //! Returns 0 if a change that was decided for an object that was not shared then can be made now that the
     //! object's lock is held, 1 if it can and is a change of code that no sandbox governs of an object that a
@@ -1468,8 +1502,9 @@ public:
         @param try_lock true to take the object's read lock only if it is free now (for a walk made while the
         calling thread holds the lock of another object, so that the order of the locks cannot deadlock; qore#7882)
 
-        @return 0 for OK, -1 if the members cannot be read now: the current thread holds the object's write lock, the
-        lock is not free (\a try_lock), or an allocation failed (the values given so far are in \a values)
+        @return 0 for OK, or a negative value if the members cannot be read now (the values given so far are in
+        \a values): QRMV_SELF_LOCKED: the current thread holds the object's write lock or recursive section;
+        QRMV_BUSY: the lock is not free (\a try_lock); QRMV_NO_MEMORY: an allocation failed
     */
     DLLLOCAL int getMemberValuesForCheck(std::vector<QoreValue>& values,
             std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>* private_data = nullptr,

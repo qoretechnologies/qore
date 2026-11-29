@@ -673,13 +673,20 @@ public namespace %s {
         string k = key("host-mark-failure");
         registerIn(p, k, "host_holder");
         HostHolder h = get_app_registry(k);
-        # a value nested too deeply for the walk: its objects cannot all be marked, so the host's change is refused
+        # a value nested deeply: the walk before the store has no limit of depth, and marks the object at its bottom
         list<auto> deep = (new HostBox(),);
         for (int i = 0; i < 300; ++i) {
             deep = (deep,);
         }
-        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { h.v = deep; });
-        assertNothing(h.v);
+        h.v = deep;
+        {
+            auto bottom = h.v;
+            while (bottom.typeCode() == NT_LIST) {
+                bottom = bottom[0];
+            }
+            assertTrue(SandboxManager::isRegisteredObject(bottom), "the object at the bottom of the value stored");
+        }
+        h.v = NOTHING;
         # a host registration marks the whole graph, with no limit of depth
         string k2 = key("host-mark-failure-reg");
         HostHolder h2();
@@ -731,18 +738,15 @@ public namespace %s {
         }
         assertTrue(call_function("dbg_wait_reference_lvalue_held", 10000), "the child is locked");
 
-        # the host attaches the parent in a thread of its own; the hook runs once the change is made and the parent
-        # marked, before what the parent holds is walked (a build that refuses the change instead counts down here)
-        Counter marked(1);
-        # the contents hook runs with the child before its contents are read, with the lock that the held thread keeps
+        # the host attaches the parent in a thread of its own; the contents hook runs with the child before its
+        # contents are read, with the lock that the held thread keeps (a build that refuses the change instead counts
+        # down here)
         Counter child_reached(1);
         Counter writer_done(1);
         *hash<ExceptionInfo> err;
         code writer = sub () {
             on_exit writer_done.dec();
             try {
-                host_set_mark_hook(sub () { marked.dec(); });
-                on_exit host_set_mark_hook();
                 host_set_contents_hook(sub (object o) {
                     if (o == child && child_reached.getCount()) {
                         child_reached.dec();
@@ -753,23 +757,21 @@ public namespace %s {
             } catch (hash<ExceptionInfo> ex) {
                 err = ex;
             }
-            if (marked.getCount()) {
-                marked.dec();
-            }
             if (child_reached.getCount()) {
                 child_reached.dec();
             }
         };
         background writer();
-        marked.waitForZero();
-        assertNothing(err, "the change is not refused for the lock of another thread");
-        assertTrue(SandboxManager::isRegisteredObject(parent), "the parent is marked with the change");
         child_reached.waitForZero();
-        assertNothing(err);
+        assertNothing(err, "the change is not refused for the lock of another thread");
+        assertTrue(SandboxManager::isRegisteredObject(parent), "the parent is marked before the change is made");
         assertTrue(SandboxManager::isRegisteredObject(child), "the child is marked before what it holds is read");
         assertFalse(SandboxManager::isRegisteredObject(grand), "the grandchild is not reached yet");
-        # the walk waits for the lock of the child, which the held thread keeps
+        # the walk waits for the lock of the child, which the held thread keeps, with the lock of the registered
+        # object released: the change is not made yet
         assertEq(1, writer_done.getCount(), "the change waits for the lock of the child");
+        # (the value is not printed if the assertion fails: printing it would wait for the lock of the child)
+        assertFalse(h.v.typeCode() == NT_OBJECT, "the change is made once the whole value is marked");
 
         call_function("dbg_continue_reference_lvalue", 10000);
         holder_done.waitForZero();
@@ -860,13 +862,8 @@ public namespace %s {
         string c = key("deep-chain-value");
         HostHolder head = p.callFunction("make_long_chain", c, 300);
         HostHolder tail = p.getGlobalVariable("kept"){c + "-tail"};
-        # the walk stops at its depth limit and leaves the object there pending, with no error, as it can be read
+        # the whole chain is marked before the store: the walk has no limit of depth
         h.v = head;
-        bool tail_marked = SandboxManager::isRegisteredObject(tail);
-        # the next member write (here, of an object that is not registered) reads the rest of the chain
-        HostHolder other();
-        other.v = 1;
-        assertFalse(tail_marked, "below the depth limit");
         assertTrue(h.v == head);
         assertTrue(SandboxManager::isRegisteredObject(tail), "the last object");
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", c + "-tail"));
@@ -879,8 +876,8 @@ public namespace %s {
         HostHolder h = get_app_registry(k);
         string c = key("large-value-value");
         object big = p.callFunction("make_big", c);
-        # the object after a member of more than a million values is marked: the walk stops at its size limit once it
-        # has read the object, which holds both members, and leaves the object found pending, with no error
+        # the object after a member of more than a million values is marked before the store: the walk has no limit of
+        # size
         h.v = big;
         assertTrue(h.v == big);
         assertTrue(SandboxManager::isRegisteredObject(p.getGlobalVariable("kept"){c + "-tail"}), "the last object");
@@ -898,8 +895,8 @@ public namespace %s {
         HostHolder parent();
         HostHolder child();
         parent.v = child;
-        # what the object attached holds cannot be read when the walk reaches it (the hook says so): the change stays
-        # made, and the error says so
+        # what the object attached holds cannot be read when the walk reaches it (the hook says so): the change is
+        # not made
         host_set_contents_hook(bool sub (object o) { return o == parent; });
         on_exit host_set_contents_hook();
         *hash<ExceptionInfo> err;
@@ -909,15 +906,15 @@ public namespace %s {
             err = ex;
         }
         host_set_contents_hook();
-        # read before any other member write: a member write reads the pending objects again
-        bool parent_marked = SandboxManager::isRegisteredObject(parent);
-        bool child_marked = SandboxManager::isRegisteredObject(child);
         assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
-        assertRegex("was made", err.desc);
+        assertRegex("was not made.*HostHolder", err.desc);
+        assertNothing(h.v, "the change was not made");
+        # the object found was marked before it was read (over-marking); what it holds was not reached
+        assertTrue(SandboxManager::isRegisteredObject(parent));
+        assertFalse(SandboxManager::isRegisteredObject(child), "what the object holds was not read");
+        # the next store of the object reads what it holds
+        h.v = parent;
         assertTrue(h.v == parent, "the change was made");
-        assertTrue(parent_marked);
-        assertFalse(child_marked, "what the object holds was not read");
-        # the object stays pending, and the next member write reads what it holds
         assertTrue(SandboxManager::isRegisteredObject(child), "a later walk reads what the object holds");
     }
 
@@ -942,7 +939,7 @@ public namespace %s {
 
     attachWindowTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
-            testSkip("the registration hook is only available in debug builds");
+            testSkip("the contents hook is only available in debug builds");
         }
         Program p = tenant();
         string k = key("attach-window");
@@ -951,17 +948,21 @@ public namespace %s {
         string c = key("attach-window-chain");
         assertEq("\"made\"", p.callFunction("make_chain", c));
         HostHolder parent = p.getGlobalVariable("kept"){c};
-        # once the change is made and its first object marked, and before what that holds is walked, the tenant
+        # once the walk before the store has marked the first object of the value, and before it reads it, the tenant
         # attaches an object of its own to the last object of the value, which is not marked yet; the first object is
         # marked with its contents pending, so the tenant cannot change even its data until the walk has read it
         string attached;
         string parent_data;
-        host_set_mark_hook(sub () {
-            attached = p.callFunction("assign_own_object", c + "-g");
-            parent_data = p.callFunction("set_n", c, 5);
+        host_set_contents_hook(bool sub (object o) {
+            if (o == parent && !attached) {
+                attached = p.callFunction("assign_own_object", c + "-g");
+                parent_data = p.callFunction("set_n", c, 5);
+            }
+            return False;
         });
-        on_exit host_set_mark_hook();
+        on_exit host_set_contents_hook();
         h.v = parent;
+        host_set_contents_hook();
         assertEq("\"changed\"", attached, "the last object is not marked when the tenant attaches to it");
         assertEq("error: SANDBOX-REGISTRATION-ERROR", parent_data, "the first object is pending in the window");
         assertEq(0, parent.n);

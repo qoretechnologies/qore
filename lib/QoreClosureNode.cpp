@@ -282,9 +282,10 @@ QoreObject* QoreObjectClosureNode::refSelfForBackground(ExceptionSink* xsink) co
 /** The target of a weak reference to an object, or the list or hash of a weak reference to one, is given.
 
     @return 0 for OK, -1 if the value cannot be read safely now (the current thread holds the variable's write lock)
-    or the variable holds a reference, whose target is not resolved here (fails closed)
+    or the variable holds a reference, whose target is not resolved here (fails closed), unless \a skip_references
+    is true: no value is given for it then
 */
-static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv) {
+static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv, bool skip_references) {
     bool lock = !cvv->frameExclusive();
     if (lock && cvv->rml.hasWriteLock()) {
         return -1;
@@ -292,7 +293,7 @@ static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv
     QoreSafeVarRWReadLocker sl(cvv->rml, lock);
     switch (cvv->val.getType()) {
         case NT_REFERENCE:
-            return -1;
+            return skip_references ? 0 : -1;
         case NT_WEAKREF: {
             QoreObject* obj = cvv->val.get<WeakReferenceNode>()->get();
             if (obj) {
@@ -312,7 +313,7 @@ static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv
     }
 }
 
-int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values) const {
+int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references) const {
     if (!cvec) {
         return 0;
     }
@@ -320,7 +321,7 @@ int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values) c
         for (const ClosureVarValue* cvv : *cvec) {
             // referenced: given to the caller, which releases it
             values.push_back(QoreValue());
-            if (closure_var_value_for_check(cvv, values.back())) {
+            if (closure_var_value_for_check(cvv, values.back(), skip_references)) {
                 return -1;
             }
         }
@@ -330,8 +331,8 @@ int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values) c
     return 0;
 }
 
-int QoreObjectClosureNode::getCapturedValuesForCheck(std::vector<QoreValue>& values) const {
-    if (QoreClosureBase::getCapturedValuesForCheck(values)) {
+int QoreObjectClosureNode::getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references) const {
+    if (QoreClosureBase::getCapturedValuesForCheck(values, skip_references)) {
         return -1;
     }
     if (obj) {

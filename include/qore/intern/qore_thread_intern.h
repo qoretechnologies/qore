@@ -427,8 +427,9 @@ DLLLOCAL bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operati
 
 //! Returns true if the current thread is cancelled or interrupted, as qore_check_cancel() decides, leaving out the
 //! sandbox call budgets and memory limits of its callers; raises nothing (qore#7882)
-/** For library work that a caller's limits must not stop halfway, such as the walk that marks a registered graph
-    (QoreRegisteredGraphMarker): the work is bounded by limits of its own.
+/** For library work that the limits of governed code that called host code must not stop, such as the walk that
+    marks a registered graph for host code before it is stored (QoreRegisteredGraphMarker): its work is bounded by the
+    graph that it marks, and a cancellation or an interrupt of the thread still stops it.
 */
 DLLLOCAL bool qore_check_cancel_no_limits(const char* operation);
 

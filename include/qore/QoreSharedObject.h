@@ -244,9 +244,9 @@ DLLEXPORT bool qore_object_is_registered(const QoreObject* obj);
     (its children, code or callbacks): called first, before the method changes anything.  For an object that is not
     registered it returns 0 at the cost of one atomic load.  For a registered object:
     - code that no sandbox governs: allowed; what it attaches is marked as registered when the method stores it in a
-      member of the object (QoreObject::setMemberValue() and its relatives), once the change has succeeded; a method
-      that keeps an attached object only in its private data marks it with qore_registered_object_hand_out() after
-      the change
+      member of the object (QoreObject::setMemberValue() and its relatives), which mark the whole graph of the value
+      before they store it; a method that keeps an attached object only in its private data marks it with
+      qore_registered_object_mark_store() before it stores it
     - code that a sandbox without an isolation domain governs, trusted (governed) or restricted: for \c QRCK_DATA, the values must be
       plain data (also in lists and hashes) or objects that are registered too; for \c QRCK_ATTACH, each value must
       be an object that is registered too, and a change with no value is refused: such code registers a new value
@@ -273,51 +273,61 @@ DLLEXPORT bool qore_object_is_registered(const QoreObject* obj);
 DLLEXPORT int qore_check_registered_object_change(const QoreObject* obj, QoreRegisteredChangeKind kind,
         const QoreValue* values, size_t count, const char* what, ExceptionSink* xsink);
 
-//! Marks what a getter of a registered object hands out, or what a builtin class stores in its private data, if the
-//! registration walk does not reach it (qore#7882)
-/** For a builtin getter that hands out a child of \a parent that the private-data visitor of the class does not
-    give, or a method that keeps an object that host code attached only in its private data, also a member write gate
-    (QoreClass::setMemberWriteGate()) or member accessor (QoreClass::addBuiltinMemberWithAccessors()) that stores the
-    value in its private data: if \a parent is registered, the objects of \a child (and the graphs that the
-    registration check walks from them) are marked as registered; if they cannot all be read now,
-    \c SANDBOX-REGISTRATION-ERROR is raised (fails closed: the objects that could not be read are left with their
-    contents pending, and code that a sandbox governs is refused their changes until a later walk reads them).
-    Nothing is done otherwise.
+//! Marks what a getter of a registered object hands out, if the registration walk does not reach it (qore#7882)
+/** For a builtin getter that hands out a child of \a parent that the private-data visitor of the class does not give
+    (a value built after the registration, for example): if \a parent is registered, the whole graph of \a child is
+    marked as registered, each object before what it holds is read; if it cannot be marked in full,
+    \c SANDBOX-REGISTRATION-ERROR is raised, and the getter must not hand the value out (fails closed: the objects
+    marked stay marked).  Nothing is done otherwise.  For code that a sandbox governs, the walk stops at the limits of
+    its sandbox.
 
     The walk waits for the locks of the objects that it reads, calls the private-data visitors of their classes,
     reads the values that closures captured, and can release the last reference of an object (which runs its
-    destructor).  Call it with no lock held that such code can wait for: a gate or an accessor that stores the value
-    calls qore_registered_object_mark_top() at its store, with the lock of its storage held, and this function once
-    it has released that lock; the core marks nothing for a gate or an accessor, so that a value that it rejects or
-    does not store is not marked.
+    destructor): call it with no lock held that such code can wait for (not with the lock of the storage that holds
+    the value).  What a builtin class stores in its private data is marked before it is stored, with
+    qore_registered_object_mark_store().
 
     @param parent the object whose getter hands out \a child
     @param child the value handed out
-    @param xsink for the exceptions of destructors that the release of temporary references runs
+    @param xsink for the exception, and for the exceptions of destructors that the release of temporary references
+    runs
 
     @since %Qore 3.0
 */
 DLLEXPORT void qore_registered_object_hand_out(const QoreObject* parent, const QoreValue child,
         ExceptionSink* xsink);
 
-//! Marks the objects that the lists and hashes of a value that a builtin class stores in its private data hold, if
-//! the object is registered, with the lock of the storage held (qore#7882)
-/** For a member write gate or member accessor, or a method, of a builtin class that stores \a value in the private
-    data of \a parent: called at the store, with the lock of the storage held, so that an object that is stored is
-    marked before another thread can read it from the storage.  It takes no lock, runs no Qore code and releases no
-    object.  The objects are marked with their contents still to be read: call qore_registered_object_hand_out() with
-    the same value once the lock is released, which reads them; until then, code that a sandbox governs is refused
-    their changes.  Nothing is done if \a parent is not registered.
+//! Marks the whole graph of a value that a builtin class is about to store in the private data of a registered
+//! object, before it stores it (qore#7882)
+/** For a member write gate (QoreClass::setMemberWriteGate()) or member accessor
+    (QoreClass::addBuiltinMemberWithAccessors()) that stores the value in its private data, or a method that keeps a
+    value that it is given only in its private data: called once the class has decided to store \a value, before it
+    takes the lock of its storage.  If \a parent is registered, the whole graph of \a value is marked as registered,
+    each object before what it holds is read, so that every object that the storage holds once the value is stored is
+    marked; the class stores the value only if this returns 0.  If the graph cannot be marked in full (the thread holds
+    the lock of an object of the value itself, the private data of an object cannot be read now, an allocation
+    failure, a cancellation or an interrupt of the thread, or for code that a sandbox governs, a limit of its sandbox),
+    \c SANDBOX-REGISTRATION-ERROR is raised and -1 returned: the class must not store the value (the objects marked
+    stay marked).  Nothing is done if \a parent is not registered.
 
-    @param parent the object whose private data stores \a value
-    @param value the value stored
+    The walk waits for the locks of the objects that it reads, calls the private-data visitors of their classes, and
+    can release the last reference of an object (which runs its destructor): call it with no lock held that such code
+    can wait for (not with the lock of the storage), so that it never runs with the storage locked.  The core marks
+    nothing for a gate or an accessor, so that a value that it rejects or does not store is not marked.  The only
+    objects that can be marked for a store that is not made are those of a store that fails after this call (an
+    exception of the store itself).
 
-    @return 0 if the objects were marked, -1 if the value is nested too deeply to be walked here or memory could not
-    be allocated (the objects that could be reached are marked; qore_registered_object_hand_out() marks the rest)
+    @param parent the object whose private data will store \a value
+    @param value the value to store
+    @param xsink for the exception, and for the exceptions of destructors that the release of temporary references
+    runs
+
+    @return 0 if the value can be stored (or \a parent is not registered), -1 with an exception raised if not
 
     @since %Qore 3.0
 */
-DLLEXPORT int qore_registered_object_mark_top(const QoreObject* parent, const QoreValue value) noexcept;
+DLLEXPORT int qore_registered_object_mark_store(const QoreObject* parent, const QoreValue value,
+        ExceptionSink* xsink);
 
 //! Marks a process-wide singleton object of a module as a constant of the whole process (qore#6749, qore#7882)
 /** For an object that a binary module creates once, with no Program, and gives to the code of every Program (such as
@@ -332,7 +342,7 @@ DLLEXPORT int qore_registered_object_mark_top(const QoreObject* parent, const Qo
 DLLEXPORT void qore_mark_process_constant_object(QoreObject* obj);
 
 //! defined if qore_object_is_registered(), qore_check_registered_object_change(),
-//! qore_registered_object_hand_out(), qore_registered_object_mark_top() and qore_mark_process_constant_object() are
+//! qore_registered_object_hand_out(), qore_registered_object_mark_store() and qore_mark_process_constant_object() are
 //! available
 #define QORE_HAVE_REGISTERED_OBJECT_CHECK 1
 

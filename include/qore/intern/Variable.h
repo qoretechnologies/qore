@@ -865,14 +865,11 @@ private:
     std::vector<Step> steps;
 };
 
+class QoreRegisteredMarkWalk;
+
 //! Referenced objects to mark as registered, released when it is destroyed (qore#7882)
 struct QoreRegisteredObjectList {
     std::vector<QoreObject*> objects;
-    //! the call references of a value whose objects were collected with the lock of a registered object held, whose
-    //! graphs are walked once it is released (see qore_sandbox_collect_registered_top()), referenced
-    std::vector<QoreValue> deferred;
-    //! set by mark(): the change that collected the objects stored them
-    bool marked = false;
 
     DLLLOCAL QoreRegisteredObjectList() = default;
     DLLLOCAL QoreRegisteredObjectList(const QoreRegisteredObjectList&) = delete;
@@ -884,12 +881,6 @@ struct QoreRegisteredObjectList {
 
     //! Marks the objects as registered and done; takes no lock (for objects whose graphs were walked already)
     DLLLOCAL void mark();
-
-    //! Marks the objects as registered with their contents still to be read (ShareRegisteredPending); takes no lock
-    /** For the objects that host code attaches with the lock of the registered object held: the walk that runs once
-        the lock is released (qore_sandbox_mark_registered_children()) reads them and clears the bit
-    */
-    DLLLOCAL void markPending();
 
     //! Releases the objects; the exceptions of their destructors go to \a xsink, or are discarded if it is nullptr
     DLLLOCAL void release(ExceptionSink* xsink);
@@ -1129,11 +1120,8 @@ private:
         ColdVivified = 32,
         //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
         ColdLockedWork = ColdVivified | ColdRegisteredWrite,
-        //! the process-wide set of registered objects whose contents are still to be read is drained once the locks
-        //! are released (qore#7882)
-        ColdDrainPending = 64,
         //! the work of the destructor after the locks: the bits above, tested with one instruction
-        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite | ColdDrainPending,
+        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
@@ -1244,8 +1232,10 @@ public:
         \a temp holds a reference to it), which ~LValueHelper() commits to \a slot, with the object's lock still held:
         - for trusted (governed) code, only if the new value is plain data or registered objects and drops no object
           or code that the member held (qore_registered_change_passes())
-        - for code that no sandbox governs, once the objects of the new value that are not registered yet have been
-          collected with no lock taken that is not free now; they are marked before the lock is released
+        - for code that no sandbox governs, once the whole graph of the new value is marked as registered
+          (QoreRegisteredMarkWalk): the walk takes no lock that another thread holds while the thread holds the
+          object's lock; for one that it would wait for, the object's lock is released while the thread waits, and
+          the change is then made only if the member still holds the value that the copy was made from
 
         Otherwise the member keeps its value and SANDBOX-REGISTRATION-ERROR is raised (fails closed).  A path that goes
         on to another object leaves the member unchanged (the object is changed, not the reference to it): the write
@@ -1262,28 +1252,30 @@ public:
         //! the copy that the lvalue changes, committed to the member if the change passes; for a member held in
         //! external storage, the value before the write (trusted, governed, code)
         QoreValue temp;
-        //! the objects that code that no sandbox governs adds to the object, marked as registered with the write
-        QoreRegisteredObjectList graph;
+        //! the member's value when the lvalue was bound to it, referenced: the copy was made from it
+        QoreValue orig;
+        //! the walk that marks the graph of the new value of code that no sandbox governs, or nullptr; released once
+        //! the lvalue's locks are released, as the release of what it keeps can run destructors
+        QoreRegisteredMarkWalk* walk = nullptr;
         //! true for trusted (governed) code, false for code that no sandbox governs
         bool governed;
-        //! true once the write of code that no sandbox governs was committed: what the objects of graph hold is marked
-        //! once the lvalue's locks are released (qore#7882)
-        bool mark_children = false;
-        //! the name of the class of the object, for the exception of that walk, set with mark_children (the object
-        //! itself can be released with the lvalue's locks; its class, whose name this is, outlives the statement)
-        const char* class_name = nullptr;
-        //! the registered object, referenced, set with mark_children
-        QoreObject* owner = nullptr;
 
         DLLLOCAL RegisteredMemberWrite(qore_object_private* obj, const char* mem, bool governed)
                 : obj(obj), member(mem ? mem : ""), governed(governed) {
         }
+
+        DLLLOCAL ~RegisteredMemberWrite();
     };
     //! the write of a member of a registered object, or nullptr; see RegisteredMemberWrite
     /** Owned by the helper, which deletes it in its destructor; set only with ColdRegisteredWrite, so that the normal
         path tests no more than the byte of the cold work
     */
     RegisteredMemberWrite* registered_write = nullptr;
+
+    //! Marks the whole graph of the new value of a write of code that no sandbox governs before it is committed, with
+    //! the object's lock held (see RegisteredMemberWrite); raises SANDBOX-REGISTRATION-ERROR and returns -1 if it
+    //! cannot be marked in full; may throw std::bad_alloc
+    DLLLOCAL int markRegisteredWrite(RegisteredMemberWrite& rw);
 
     //! Sets up the write of a member of the registered object \a obj; see RegisteredMemberWrite
     DLLLOCAL void setRegisteredWrite(qore_object_private* obj, const char* mem, bool governed);
@@ -1303,12 +1295,6 @@ public:
     //! Returns true if the write of a member of a registered object is set up (see setRegisteredWrite())
     DLLLOCAL bool hasRegisteredWrite() const {
         return cold_flags & ColdRegisteredWrite;
-    }
-
-    //! Drains the process-wide set of registered objects whose contents are still to be read once the lvalue's locks
-    //! are released (qore#7882)
-    DLLLOCAL void setDrainPending() {
-        cold_flags |= ColdDrainPending;
     }
 
 private:

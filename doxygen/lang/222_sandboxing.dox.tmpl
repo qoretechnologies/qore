@@ -1390,16 +1390,14 @@ authenticate();
     closed if the governing sandbox cannot be resolved.  The code of the object's own class changes it in an update
     scope (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), as for a shared
     object, as long as no code that a sandbox governs has been entered since the scope opened.  What code that no
-    sandbox governs adds to a registered object is marked when the change stores it, and what that holds right after
-    the change, waiting for any lock that another thread holds on it; such a change is refused only if the lists and
-    hashes of what it adds are nested too deeply or hold too many values.  If what an object that it adds holds cannot
-    be read afterwards, the change stays made and \c SANDBOX-REGISTRATION-ERROR says so; the host code then removes
-    the value.  The marking is library work: the sandbox call budget and the memory limit of the code that causes it
-    do not stop it, while a cancellation or an interrupt of the thread does, and its own limits of depth and size
-    bound it.  An object whose contents a marking could not read (a lock that another thread holds across a blocking
-    read, for example) stays pending, and the next marking or member write that finds it reads it; until then, code
-    that a sandbox governs cannot change it, nor change an object below it, nor attach an object to an object that is
-    not registered (fails closed).  Using a registered object (writing to a registered file, logging, reading from a
+    sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any lock
+    that another thread holds on an object of it; if it cannot be marked in full (the thread holds the lock of one
+    of its objects itself, the data of an object cannot be read now, such as a file that another thread reads, memory
+    runs out, or the thread is cancelled or interrupted), the change is not made and \c SANDBOX-REGISTRATION-ERROR
+    says why; the objects marked before stay marked.  The marking is library work: the sandbox call budget and the
+    memory limit of the governed code that called the host code do not stop it, while a cancellation or an interrupt
+    of the thread does; a marking for code that a sandbox governs stops at the limits of its sandbox.  Using a
+    registered object (writing to a registered file, logging, reading from a
     registered queue) is not a change.  The rule applies to member writes, merges, removals and deletions in every
     execution mode, also with the
     reflection API and with the C++ member-write API, and to the methods of the builtin classes whose objects can be
