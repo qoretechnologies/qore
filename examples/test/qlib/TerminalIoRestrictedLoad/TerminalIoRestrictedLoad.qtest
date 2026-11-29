@@ -192,7 +192,12 @@ try {
         string qlib = tmp.path + DirSep + "qlib";
         mirrorSources(realpath(get_script_dir() + "/../../../../qlib"), qlib);
         string child = writeChild(tmp.path, qlib);
-        string env = sprintf("%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", Env, libqore_dir, libqore_dir);
+        # the mirrored sources are library code: they are in the module path of the process, before the compiled
+        # modules; a module directory that code adds at run time is not, and a module from there that restricted code
+        # loads has its restrictions and cannot take the name of a module of the module path (see
+        # program_creator_restrictions)
+        string env = sprintf("%s QORE_MODULE_DIR='%s' LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", Env,
+            (qlib, ENV.QORE_MODULE_DIR ?? "").join(PathSep), libqore_dir, libqore_dir);
 
         list<string> cmds = map sprintf("%s %s --enable-debug %s %s %s", env, qore_bin, child, $1,
             Code{$1} ? sprintf("'%s'", Code{$1}) : "''"), Modules;

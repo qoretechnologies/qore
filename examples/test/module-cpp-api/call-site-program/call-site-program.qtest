@@ -95,6 +95,12 @@ code sub mk_bsr() { return \\CallSiteProbe::CtorProbe::sreport(); }
 code sub mk_bfr() { return \\CallSiteProbe::report(); }
 list<auto> sub call_cb(code cb, code c) { return cb(c); }
 list<auto> sub via_pgm_own_closure_arg(Program p) { return p.callFunction(\"own_closure_arg\"); }
+# references to code of the host that the tenant inherits (its public class and function)
+code sub mk_hsm() { return \\HostInherited::sm(); }
+code sub mk_hfn() { return \\host_inherited_fn(); }
+our object hobj;
+code sub mk_hm() { hobj = new HostInherited(); return \\hobj.m(); }
+hash<auto> sub call_hsm() { return HostInherited::sm(); }
 code sub mk_report_closure() { return hash<auto> sub () { return CallSiteProbe::report(); }; }
 list<auto> sub nest(code c) { list<auto> l = c(); push l, CallSiteProbe::report(); return l; }
 code sub mk_arg_ref() { return \\ident(); }
@@ -174,6 +180,7 @@ code sub mk_closure_background() {
         addTestCase("the arguments of a call of a tenant's reference or closure", \argumentsTest());
         addTestCase("a call of a tenant's reference to a builtin method or static method", \builtinMethodRefTest());
         addTestCase("a call whose record cannot be allocated", \lostRecordTest());
+        addTestCase("a tenant's reference to inherited code of the host", \inheritedCodeRefTest());
         addTestCase("no Qore thread", \unregisteredTest());
         set_return_value(main());
     }
@@ -430,6 +437,28 @@ code sub mk_closure_background() {
         }
     }
 
+    #! a tenant's reference to code of the host that the tenant inherits runs in the host's Program, which the
+    #! tenant's sandbox does not govern: the host's call of it is not the host's call (qore#8010)
+    inheritedCodeRefTest() {
+        foreach Program t in ((tenant, restricted)) {
+            string tl = (t == tenant) ? "governed tenant: " : "restricting tenant: ";
+            code r = t.callFunction("mk_hsm");
+            checkCallSite(tl + "static method reference", -1, r(), False);
+            code hr = hash<auto> sub () { return r(); };
+            checkCallSite(tl + "static method reference in a host closure", -1, hr(), False);
+            checkCallSite(tl + "static method reference through call_function()", -1, call_function(r), False);
+            Queue q();
+            background q.push(r());
+            checkCallSite(tl + "static method reference in a background expression", -1, q.get(), False);
+            r = t.callFunction("mk_hfn");
+            checkCallSite(tl + "function reference", -1, r(), False);
+            r = t.callFunction("mk_hm");
+            checkCallSite(tl + "method reference", -1, r(), False);
+            # the inherited code that the tenant calls directly is the host's code (as without a reference)
+            checkCallSite(tl + "direct call of the inherited code", host_id, t.callFunction("call_hsm"), False);
+        }
+    }
+
     #! a call of a reference or closure with provenance that cannot be recorded fails closed while it runs
     lostRecordTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -485,6 +514,16 @@ code sub mk_closure_background() {
         }
         assertEq(expected, h.call_site, label + ": call site");
     }
+}
+
+#! host code that the tenants inherit (qore#8010)
+public class HostInherited {
+    static hash<auto> sm() { return CallSiteProbe::report(); }
+    hash<auto> m() { return CallSiteProbe::report(); }
+}
+
+public hash<auto> sub host_inherited_fn() {
+    return CallSiteProbe::report();
 }
 
 class HostCaller {

@@ -57,6 +57,7 @@ auto sub own_overload_own(OwnOverload o) { return o.readLine(1); }
 auto sub plain(Plain o) { return o.readLine(False); }
 auto sub builtin(ReadOnlyFile o) { return o.readLine(False); }
 auto sub file_name(ScriptFile o) { return o.getFileName(); }
+auto sub file_name_cast(auto o) { return cast<ScriptFile>(o).getFileName(); }
 auto sub named(ScriptFile o) { return o.readLine(include_eol: False); }
 auto sub self_call(ScriptFile o) { return o.selfRead(); }
 auto sub self_call_copy(ScriptFile o) { ScriptFile c('/dev/null'); return c.selfRead(); }
@@ -119,7 +120,8 @@ foreach bool imported in (True, False) {
         }
         # an object of a subclass: the method is resolved by name and checked when the call is made
         push results, sprintf("%s-subclass=%s", label, call(p, "script_file", new SubScriptFile(ProbePath)));
-        # a call on a deleted object of a copy of the class raises the error of the dispatch by name
+        # a deleted object of a copy of the class is no value for the class type of the function's parameter, which
+        # refuses it in every mode (qore#7779): the first line of the error is given, without the variants tested
         {
             object o = make("ScriptFile");
             {
@@ -130,7 +132,15 @@ foreach bool imported in (True, False) {
                 p.callFunction("file_name", o);
                 push results, label + "-deleted=called";
             } catch (hash<ExceptionInfo> ex) {
-                push results, sprintf("%s-deleted=%s: %s", label, ex.err, ex.desc);
+                push results, sprintf("%s-deleted=%s: %s", label, ex.err, (ex.desc.split("\n"))[0]);
+            }
+            # the method resolved at parse time, called on the deleted object (a cast to the class gives it as it is),
+            # raises the error of the dispatch by name in every mode
+            try {
+                p.callFunction("file_name_cast", o);
+                push results, label + "-deleted-call=called";
+            } catch (hash<ExceptionInfo> ex) {
+                push results, sprintf("%s-deleted-call=%s: %s", label, ex.err, ex.desc);
             }
         }
     }

@@ -1,0 +1,172 @@
+untyped:
+  r: {a: 1} a: null
+  before remove o
+  ~u1
+  after remove o: null
+  never assigned: null
+typed:
+  r: {a: 1, b: 2} h: null is nothing: True
+  list: [1, 2] after: null
+  string: "str" after: null
+  before remove d
+  ~t1
+  after remove d: null
+  removed *D: t2 od: null
+  ~t2
+  after remove rod
+  reassigned: {c: 3}
+scalars:
+  int: 5 after: null
+  float: 1.5 after: null
+  bool: True after: null
+  number: 2.5 after: null
+  softint: 7 after: null
+  *int: 3 after: null
+  *float: 2.5 after: null
+  *bool: True after: null
+  *int statement: 4 after: null plus: 1
+  loop k after: null
+  loop k after: null
+  loop k after: null
+  int loop sum: 30
+containers:
+  list: [0, 1]
+  list after: [9]
+  string: "a0"
+  string after: "z"
+  hash: {k: 0, x: 1}
+  hash after: {y: 2}
+  untyped list: [0, "s", "u"]
+  untyped after: "v"
+  list: [1, 2]
+  list after: [9]
+  string: "a1"
+  string after: "z"
+  hash: {k: 1, x: 1}
+  hash after: {y: 2}
+  untyped list: [1, "s", "u"]
+  untyped after: "v"
+  list: [2, 3]
+  list after: [9]
+  string: "a2"
+  string after: "z"
+  hash: {k: 2, x: 1}
+  hash after: {y: 2}
+  untyped list: [2, "s", "u"]
+  untyped after: "v"
+call args:
+  take c1
+  ~c1
+  call: c1
+  after call e: null
+  takeName c2
+  ~c2
+  method: c2
+  after method e2: null
+  ~c4
+  ~c3
+  two: c3/c4
+  ~c5
+  same local twice: c5/c5
+  after same: null
+  hash arg: 1 after: null
+  take c6
+  ~c6
+  untyped arg: c6
+  closure call: <nothing>
+  take c7
+  ~c7
+  call reference: c7
+  take <nothing>
+  take c8
+  ~c8
+  map: ["<nothing>", "c8"]
+  expression: c9
+  ~c9
+  end of call args
+loops:
+  iteration 0 h: null
+  iteration 1 h: null
+  iteration 2 h: null
+  sum: 6
+  removing L0
+  ~L0
+  removed: null
+  removing L1
+  ~L1
+  removed: null
+  removing L2
+  ~L2
+  removed: null
+  take W0
+  ~W0
+  while 0: W0
+  take W1
+  ~W1
+  while 1: W1
+  take W2
+  ~W2
+  while 2: W2
+  end loop y: W3
+  foreach element: {a: 1} e: null
+  foreach element: {b: 2} e: null
+  take F0
+  foreach object: F0
+  take F1
+  foreach object: F1
+  ~F0
+  ~F1
+  end of loops
+  ~W3
+exceptions:
+  thrower x1
+  ~x1
+  caught THROWER: x1 d: null
+  ~x2
+  caught THROW-D: throw_d d2: null
+  caught BAD-DESTRUCTOR bad: null
+  removed bad2: "Bad"
+  caught BAD-DESTRUCTOR bad2: null
+  thrower x3-0
+  ~x3-0
+  caught THROWER: x3-0 l: null
+  thrower x3-1
+  ~x3-1
+  caught THROWER: x3-1 l: null
+  end of exceptions
+weak:
+  hash: {a: 1} w: null h: {a: 1}
+  object weak removed: wo: null o: w1
+  object weak value: w1 wo2: null
+  after remove r2: w1
+  ~w1
+  after remove o
+  list weak: [1, 2] wl: null l: [1, 2]
+references:
+  untyped param ref: 1 h: {b: 2}
+  ref param: 2 h: {}
+  untyped param value: {k: "v"} h2: {k: "v"}
+  param after remove: null
+  typed param: {k: "v"} h2: {k: "v"}
+  local reference: 3 h3: {d: 4}
+  untyped local reference: 4 h3: {}
+closures:
+  captured before: {a: 1} closure: null
+  captured after: {b: 2} closure: null
+  take cl1
+  ~cl1
+  captured object: cl1
+  closure after: <nothing>
+  set in closure, removed: {y: 2} after: null
+reads after remove:
+  hash param: 1
+  call: 1
+  string size: 9
+  hash param: RUNTIME-OVERLOAD-ERROR
+  call: REFERENCE-CALL-ERROR
+  string size: 0
+no root locals:
+  nested string: "abc" null
+  nested hash: {n: 1} null
+  call outside try: REFERENCE-CALL-ERROR
+done

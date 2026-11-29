@@ -48,6 +48,8 @@ module DebugUtil {
     The %DebugUtil module provides common functionality for implementing debugger utilities
 
     @subsection du_v0_2 v0.2
+    - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning" for the warnings of the runtime about a debugged
+      program (<a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
     - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::Exit" for the end of a program run with its result
       (<a href="https://github.com/qoretechnologies/qore/issues/3401">issue 3401</a>)
     - added string enums: @ref DebugUtil::DebugResponseType, @ref DebugUtil::DebugRunStateName, @ref DebugUtil::DebugFlowName,
@@ -339,6 +341,9 @@ public namespace DebugUtil {
         #! The code of a program run has ended, with the value that Program::run() returns (\c "result"); the thread
         #! does not stop (since %Qore 3.0)
         Exit = "exit",
+        #! A warning of the runtime about a debugged program (\c "err", \c "desc", \c "info"); see
+        #! Qore::DebugProgram::onWarning() (since %Qore 3.0)
+        Warning = "warning",
     }
 
     #! base class for controlling debugging

@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "qore/intern/QoreSandboxMemory.h"
+#include "qore/intern/QoreWatchdog.h"
 
 class QoreSandboxManager;
 class ExceptionSink;
@@ -93,10 +94,10 @@ DLLLOCAL QoreSandboxCallBudget* qore_sandbox_lost_budget(unsigned kinds);
     its threads reaches the limit, and sets the sandbox limit bit of every attached thread; the stack limit is applied
     by each thread from the stack position where it attaches.  See design/sandbox-resource-limits.md.
 
-    The watchdog's deadline map does not hold a reference: the last dereference removes the budget from the map, and
-    the watchdog only acts on a budget that it could reference with tryRef().
+    The watchdog's event map does not hold a reference: the last dereference removes the budget from the map, and
+    the watchdog only acts on a budget that it could reference with tryRef() (see QoreTimedEvent).
 */
-class QoreSandboxCallBudget {
+class QoreSandboxCallBudget : public QoreTimedEvent {
 public:
     //! Creates a budget with one reference; the deadline is now + limit_ms; references the manager
     /** @param manager the manager whose limits the budget enforces
@@ -152,8 +153,29 @@ public:
         return expired.load(std::memory_order_acquire);
     }
 
+    //! References the budget for the watchdog; see QoreTimedEvent
+    DLLLOCAL bool tryRefEvent() override {
+        return tryRef();
+    }
+
+    //! Dereferences the budget for the watchdog; see QoreTimedEvent
+    DLLLOCAL void derefEvent() override {
+        deref();
+    }
+
+    //! Dereferences the budget for the watchdog unless the reference is its last; see QoreTimedEvent
+    DLLLOCAL bool derefEventNotLast() override {
+        return derefNotLast(refs);
+    }
+
+    //! Expires the budget at its deadline, or measures the CPU time of its threads; see QoreTimedEvent
+    DLLLOCAL int64 onEvent(int64 now) override;
+
+    //! Sets the sandbox limit bit of the threads of a budget that onEvent() expired; see QoreTimedEvent
+    DLLLOCAL void fireEvent() override;
+
 private:
-    friend class QoreSandboxWatchdog;
+    friend class QoreSandboxBudgetTimer;
     friend class QoreSandboxBudgetStack;
     friend QoreSandboxCallBudget* qore_sandbox_lost_budget(unsigned kinds);
 
@@ -200,12 +222,9 @@ private:
     std::vector<Attachment> attachments;
     //! the CPU time in nanoseconds that threads used under the budget before they detached; watchdog lock
     int64 cpu_used_ns = 0;
-    //! the budget's entry in the watchdog's event map; valid while scheduled is set (watchdog lock)
-    std::multimap<int64, QoreSandboxCallBudget*>::iterator pos;
-    //! the time of the budget's next event while it is scheduled; guarded by the watchdog lock
-    int64 next_us = 0;
-    //! true while the budget is in the watchdog's event map; guarded by the watchdog lock
-    bool scheduled = false;
+    //! the TIDs of the attached threads when onEvent() expired the budget, for fireEvent(); only used by the
+    //! watchdog thread
+    std::vector<int> fire_tids;
     //! for a static budget marking a call whose limits cannot be enforced: those limits; 0 for any other budget
     unsigned lost_kinds = 0;
 
@@ -573,10 +592,11 @@ DLLLOCAL size_t qore_sandbox_tighten_stack(int64 bytes, size_t& saved);
 //! Restores the current thread's stack limit address saved by qore_sandbox_tighten_stack()
 DLLLOCAL void qore_sandbox_restore_stack(size_t saved);
 
-//! Stops the watchdog thread; called by qore_cleanup()
+//! Stops the watchdog thread (see QoreWatchdog); called by qore_cleanup()
 DLLLOCAL void qore_sandbox_watchdog_stop();
 
-//! Starts the watchdog thread again in a child created with fork() if calls with a deadline are pending
+//! Starts the watchdog thread again in a child created with fork() if timed events (calls with a deadline,
+//! cancellation scopes with a deadline) are pending
 DLLLOCAL void qore_sandbox_watchdog_after_fork();
 
 #endif

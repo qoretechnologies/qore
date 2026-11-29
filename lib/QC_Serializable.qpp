@@ -276,7 +276,8 @@ hashdecl ListSerializationInfo {
 qclass Serializable [
     arg=QoreSerializable* s;
     serializer=reinterpret_cast<q_serializer_t>(Serializable_serializer);
-    deserializer=Serializable_deserializer
+    deserializer=Serializable_deserializer;
+    flags=noQoreValues
 ];
 
 //! The constructor does not perform any action; this class is just used to mark a class as serializable by inheriting this class

@@ -33,18 +33,6 @@ module DatasourceProvider {
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
     license = "MIT";
-    init = sub () {
-        # the trusted build that loads the datasource provider modules of the environment, also for code restricted
-        # from external information (qore#7693); it can only be created by code that no sandbox governs and that may
-        # use the UNCONTROLLED_API domain (the method is called by name, so that any Program can load the module):
-        # without it, the modules are loaded directly, which such code cannot do (fail closed)
-        try {
-            Priv::provider_build = call_static_method("SandboxManager", "createTrustedBuildCall",
-                \Priv::load_provider_intern());
-        } catch (hash<ExceptionInfo> ex) {
-            # no build: the modules are loaded directly (fail closed for restricted callers)
-        }
-    };
 }
 
 /** @mainpage DatasourceProvider Module
@@ -107,6 +95,14 @@ public bool sub get_mod_caller_scoped() {
     restricted code with a policy barrier
     (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()") or a capability
     (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()").
+
+    The modules that the variable names by their module name in the environment that the process started with
+    (\c ENV, which setenv() does not change) are loaded as the host's, also for code with restrictions; a module
+    that it names by its path is loaded by the calling code, with the calling code's restrictions (see
+    @ref program_creator_restrictions).
+    For code that a sandbox or its parse options restrict, a provider module must therefore be configured by its
+    module name and found in a directory of library code in the module path; an entry that is a path is loaded as a
+    module of the calling code, restricted like it.
 
     Datasource provider modules declared in the \c "QORE_DATASOURCE_PROVIDERS" environment variable must
     be separated by the platform-specific @ref Qore::PathSep "PathSep" character as in the following
@@ -206,7 +202,7 @@ string connstr = get_ds_string(str);
             list<string> pl = ENV.QORE_DATASOURCE_PROVIDERS.split(PathSep);
             foreach string mod in (pl) {
                 try {
-                    *string rv = try_get_ds_string($#, mod, str, host);
+                    *string rv = try_get_ds_string(mod, str, host);
                     if (exists rv) {
                         return rv;
                     }
@@ -255,7 +251,7 @@ string connstr = get_ds_string(str);
             list<string> pl = ENV.QORE_DATASOURCE_PROVIDERS.split(PathSep);
             foreach string mod in (pl) {
                 try {
-                    rv += try_get_ds_hash($#, mod, host);
+                    rv += try_get_ds_hash(mod, host);
                 } catch (hash<ExceptionInfo> ex) {
                     # see get_ds_string()
                     if (verbose && SandboxManager::isTerminalIoAllowed()) {
@@ -310,42 +306,100 @@ namespace Priv {
         }
     }
 
-    # the trusted build that loads a module of QORE_DATASOURCE_PROVIDERS (see the module's init); no value if the
-    # module was initialized under a sandbox or by a Program that may not use the UNCONTROLLED_API domain
-    our *code provider_build;
-
-    # loads the module of QORE_DATASOURCE_PROVIDERS at the given index into a Program of its own: called through
-    # provider_build, it builds only from the environment that the process started with (the module's ENV, which
-    # setenv() does not change); the caller gives only the index and the name it read there, which is compared
-    # (qore#7693)
-    Program sub load_provider_intern(int index, string mod) {
-        list<string> mods = ENV.QORE_DATASOURCE_PROVIDERS ? ENV.QORE_DATASOURCE_PROVIDERS.split(PathSep) : ();
-        if (index < 0 || index >= mods.size() || mods[index] != mod) {
-            throw "DATASOURCE-ERROR", sprintf("QORE_DATASOURCE_PROVIDERS has no module %y at index %d", mod, index);
+    # creates the Programs of the datasource provider modules that the host configured with
+    # QORE_DATASOURCE_PROVIDERS (qore#7860)
+    /* A Program that module code creates while restricted code is on the call stack takes the restrictions of that
+       code: the Program is created, and the provider module loaded in it, in a trusted build, as the host's Program.
+       The build does only that: the module is a module name (no path) that QORE_DATASOURCE_PROVIDERS named when the
+       process started, which it checks, and the datasource string is resolved after the build returns, by
+       the caller's code, so that it is governed by the caller's sandbox (the walk of the sandbox of the calling code,
+       through the caller's Programs on the call stack), its interrupts and its limits; the functional-domain checks
+       of the provider's code have the options of the provider's Program, as for any Program of the host.  Without
+       the capability (the module was loaded first by code that may not use the UNCONTROLLED_API domain), the
+       Program is created by the caller's code, and has its restrictions.
+    */
+    class DatasourceProviderProgramLoader {
+        private:internal {
+            #! the module names that the process configured, from the environment that it started with
+            static list<string> modules = DatasourceProviderProgramLoader::initModules();
+            #! the trusted build capability, or nothing if it could not be created
+            static *code build = DatasourceProviderProgramLoader::initBuild();
         }
-        Program p();
-        p.loadModule(mods[index]);
-        return p;
+
+        #! returns a new Program with the datasource provider module loaded
+        static Program load(string mod) {
+            # another entry (a path, for example) is loaded by the caller's code: the Program, and a module that
+            # is not library code, have the restrictions of the caller
+            return (build && inlist(mod, modules))
+                ? call_function(build, mod)
+                : DatasourceProviderProgramLoader::loadIntern(mod);
+        }
+
+        #! returns the module names that the process configured: those of the environment that it started with
+        #! (the module's ENV, which setenv() does not change, also if the module is initialized only after code
+        #! changed the variable; qore#7693); the entries that are not module names (paths, for example) are left
+        #! out: the capability never loads them
+        private:internal static list<string> initModules() {
+            try {
+                *string v = ENV.QORE_DATASOURCE_PROVIDERS;
+                return v ? (select v.split(PathSep), DatasourceProviderProgramLoader::isModuleName($1)) : ();
+            } catch (hash<ExceptionInfo> ex) {
+                # no modules: the capability loads none
+            }
+            return ();
+        }
+
+        #! returns True if the entry is a module name, which the module path resolves, and not a path
+        private:internal static bool isModuleName(string mod) {
+            return mod =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+        }
+
+        #! creates the capability; the method is called by name, so that the module can be loaded by any Program
+        private:internal static *code initBuild() {
+            try {
+                return call_static_method("SandboxManager", "createTrustedBuildCall",
+                    \DatasourceProviderProgramLoader::buildIntern());
+            } catch (hash<ExceptionInfo> ex) {
+                # no capability: the Program is created by the caller's code
+            }
+        }
+
+        #! the callback of the capability: only a module that the process configured when the module was
+        #! initialized
+        private:internal static Program buildIntern(string mod) {
+            if (!inlist(mod, modules)) {
+                throw "DATASOURCE-ERROR", sprintf("%y is not a datasource provider module that the process "
+                    "configured", mod);
+            }
+            # a module that is not library code is never loaded here (the trusted build refuses to load one), nor
+            # used if it is loaded already
+            Program p = DatasourceProviderProgramLoader::loadIntern(mod);
+            if (!(get_module_hash(){mod}.library ?? False)) {
+                throw "DATASOURCE-ERROR", sprintf("%y is not library code", mod);
+            }
+            return p;
+        }
+
+        private:internal static Program loadIntern(string mod) {
+            Program p();
+            p.loadModule(mod);
+            return p;
+        }
     }
 
-    # loads the module at the given index of QORE_DATASOURCE_PROVIDERS in a Program of its own
-    Program sub load_provider_build(int index, string mod) {
-        return provider_build ? call_function(provider_build, index, mod) : load_provider_intern(index, mod);
-    }
-
-    # loads the module at the given index of QORE_DATASOURCE_PROVIDERS in a Program of its own; for code that may not
-    # receive the host's secrets, returns the Program only for a module that resolves names for the calling code, and
-    # gives no error of the other modules, which are the host's (qore#6844)
-    *Program sub load_provider(int index, string mod, string script_path, bool host) {
+    # loads the module in a Program of its own; for code that may not receive the host's secrets, returns the
+    # Program only for a module that resolves names for the calling code, and gives no error of the other modules,
+    # which are the host's (qore#6844)
+    *Program sub load_provider(string mod, string script_path, bool host) {
         if (host) {
-            Program p = load_provider_build(index, mod);
+            Program p = DatasourceProviderProgramLoader::load(mod);
             # we cannot make the following call before the Program::loadModule() call or it will break loading
             # modules from relative paths
             p.setScriptPath(script_path);
             return p;
         }
         try {
-            Program p = load_provider_build(index, mod);
+            Program p = DatasourceProviderProgramLoader::load(mod);
             p.setScriptPath(script_path);
             if (is_caller_scoped(p)) {
                 return p;
@@ -357,16 +411,16 @@ namespace Priv {
 
     # returns the datasource string from the module; for code that may not receive the host's secrets, only from a
     # module that resolves names for the calling code, otherwise NOTHING
-    *string sub try_get_ds_string(int index, string mod, string str, bool host) {
+    *string sub try_get_ds_string(string mod, string str, bool host) {
         # the script path appears in exception locations (issue #6988)
-        *Program p = load_provider(index, mod, sprintf("Qore::DatasourceProvider(%s,%s)", mod, get_ds_desc(str)), host);
+        *Program p = load_provider(mod, sprintf("Qore::DatasourceProvider(%s,%s)", mod, get_ds_desc(str)), host);
         return p ? p.callFunction("get_mod_ds_string", str) : NOTHING;
     }
 
     # returns the datasource strings of the module; for code that may not receive the host's secrets, only those of
     # a module that resolves names for the calling code
-    *hash<string, string> sub try_get_ds_hash(int index, string mod, bool host) {
-        *Program p = load_provider(index, mod, sprintf("Qore::DatasourceProvider(%s)", mod), host);
+    *hash<string, string> sub try_get_ds_hash(string mod, bool host) {
+        *Program p = load_provider(mod, sprintf("Qore::DatasourceProvider(%s)", mod), host);
         return p ? p.callFunction("get_mod_ds_hash") : NOTHING;
     }
 }

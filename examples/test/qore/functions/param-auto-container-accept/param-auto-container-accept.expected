@@ -1,0 +1,170 @@
+== plain
+hash<auto>: hash<auto> {a: 1, b: "x"}
+*hash<auto>: hash<auto> {a: 1, b: "x"}
+int, hash<auto>: 1 hash<auto> {a: 1, b: "x"}
+static method hash<auto>: hash<auto> {a: 1, b: "x"}
+hash<auto!>: hash<auto> {a: 1, b: "x"}
+union<hash<string, int>, hash<auto!>>: RUNTIME-TYPE-ERROR
+closure hash<auto>: hash<auto> {a: 1, b: "x"}
+list<auto>: list<auto> [1, "two"]
+*list<auto>: list<auto> [1, "two"]
+softlist<auto>: list<auto> [1, "two"]
+*softlist<auto>: list<auto> [1, "two"]
+int, list<auto>: 1 list<auto> [1, "two"]
+list<auto!>: list<auto> [1, "two"]
+union<list<int>, list<auto!>>: RUNTIME-TYPE-ERROR
+method list<auto>: list<auto> [1, "two"]
+closure list<auto>: list<auto> [1, "two"]
+== typed
+hash<auto>: hash<string, int> {a: 1}
+*hash<auto>: hash<string, int> {a: 1}
+int, hash<auto>: 1 hash<string, int> {a: 1}
+static method hash<auto>: hash<string, int> {a: 1}
+hash<auto!>: hash<auto> {a: 1}
+union<hash<string, int>, hash<auto!>>: hash<string, int> {a: 1}
+closure hash<auto>: hash<string, int> {a: 1}
+list<auto>: list<int> [1, 2]
+*list<auto>: list<int> [1, 2]
+softlist<auto>: list<int> [1, 2]
+*softlist<auto>: list<int> [1, 2]
+int, list<auto>: 1 list<int> [1, 2]
+list<auto!>: list<auto> [1, 2]
+union<list<int>, list<auto!>>: list<int> [1, 2]
+method list<auto>: list<int> [1, 2]
+closure list<auto>: list<int> [1, 2]
+== hashdecl
+hash<auto>: hash<HD> {a: 1}
+*hash<auto>: hash<HD> {a: 1}
+int, hash<auto>: 1 hash<HD> {a: 1}
+static method hash<auto>: hash<HD> {a: 1}
+hash<auto!>: hash<auto> {a: 1}
+union<hash<string, int>, hash<auto!>>: hash<HD> {a: 1}
+closure hash<auto>: hash<HD> {a: 1}
+list<auto>: list<hash<HD>> [{a: 1}]
+*list<auto>: list<hash<HD>> [{a: 1}]
+softlist<auto>: list<hash<HD>> [{a: 1}]
+*softlist<auto>: list<hash<HD>> [{a: 1}]
+int, list<auto>: 1 list<hash<HD>> [{a: 1}]
+list<auto!>: list<auto> [{a: 1}]
+union<list<int>, list<auto!>>: list<hash<HD>> [{a: 1}]
+method list<auto>: list<hash<HD>> [{a: 1}]
+closure list<auto>: list<hash<HD>> [{a: 1}]
+== empty
+hash<auto>: hash<auto> {}
+*hash<auto>: hash<auto> {}
+int, hash<auto>: 1 hash<auto> {}
+static method hash<auto>: hash<auto> {}
+hash<auto!>: hash<auto> {}
+union<hash<string, int>, hash<auto!>>: hash<string, int> {}
+closure hash<auto>: hash<auto> {}
+list<auto>: list<auto> []
+*list<auto>: list<auto> []
+softlist<auto>: list<auto> []
+*softlist<auto>: list<auto> []
+int, list<auto>: 1 list<auto> []
+list<auto!>: list<auto> []
+union<list<int>, list<auto!>>: list<int> []
+method list<auto>: list<auto> []
+closure list<auto>: list<auto> []
+== live typed
+hash<auto>: hash<string, int> {a: 1}
+*hash<auto>: hash<string, int> {a: 1}
+int, hash<auto>: 1 hash<string, int> {a: 1}
+static method hash<auto>: hash<string, int> {a: 1}
+hash<auto!>: hash<auto> {a: 1}
+union<hash<string, int>, hash<auto!>>: hash<string, int> {a: 1}
+closure hash<auto>: hash<string, int> {a: 1}
+list<auto>: list<int> [1, 2]
+*list<auto>: list<int> [1, 2]
+softlist<auto>: list<int> [1, 2]
+*softlist<auto>: list<int> [1, 2]
+int, list<auto>: 1 list<int> [1, 2]
+list<auto!>: list<auto> [1, 2]
+union<list<int>, list<auto!>>: list<int> [1, 2]
+method list<auto>: list<int> [1, 2]
+closure list<auto>: list<int> [1, 2]
+== freed typed
+hash<auto>: RUNTIME-OVERLOAD-ERROR
+*hash<auto>: no value
+int, hash<auto>: RUNTIME-OVERLOAD-ERROR
+static method hash<auto>: RUNTIME-OVERLOAD-ERROR
+hash<auto!>: RUNTIME-OVERLOAD-ERROR
+union<hash<string, int>, hash<auto!>>: RUNTIME-OVERLOAD-ERROR
+closure hash<auto>: RUNTIME-OVERLOAD-ERROR
+list<auto>: RUNTIME-OVERLOAD-ERROR
+*list<auto>: no value
+softlist<auto>: list<auto> []
+*softlist<auto>: list<auto> []
+int, list<auto>: RUNTIME-OVERLOAD-ERROR
+list<auto!>: RUNTIME-OVERLOAD-ERROR
+union<list<int>, list<auto!>>: RUNTIME-OVERLOAD-ERROR
+method list<auto>: RUNTIME-OVERLOAD-ERROR
+closure list<auto>: RUNTIME-OVERLOAD-ERROR
+== no value
+hash<auto>: RUNTIME-OVERLOAD-ERROR
+*hash<auto>: no value
+int, hash<auto>: RUNTIME-OVERLOAD-ERROR
+static method hash<auto>: RUNTIME-OVERLOAD-ERROR
+hash<auto!>: RUNTIME-OVERLOAD-ERROR
+union<hash<string, int>, hash<auto!>>: RUNTIME-OVERLOAD-ERROR
+closure hash<auto>: RUNTIME-OVERLOAD-ERROR
+list<auto>: RUNTIME-OVERLOAD-ERROR
+*list<auto>: no value
+softlist<auto>: list<auto> []
+*softlist<auto>: no value
+int, list<auto>: RUNTIME-OVERLOAD-ERROR
+list<auto!>: RUNTIME-OVERLOAD-ERROR
+union<list<int>, list<auto!>>: RUNTIME-OVERLOAD-ERROR
+method list<auto>: RUNTIME-OVERLOAD-ERROR
+closure list<auto>: RUNTIME-OVERLOAD-ERROR
+== scalar
+hash<auto>: RUNTIME-OVERLOAD-ERROR
+*hash<auto>: RUNTIME-OVERLOAD-ERROR
+int, hash<auto>: RUNTIME-OVERLOAD-ERROR
+static method hash<auto>: RUNTIME-OVERLOAD-ERROR
+hash<auto!>: RUNTIME-OVERLOAD-ERROR
+union<hash<string, int>, hash<auto!>>: RUNTIME-OVERLOAD-ERROR
+closure hash<auto>: RUNTIME-OVERLOAD-ERROR
+list<auto>: RUNTIME-OVERLOAD-ERROR
+*list<auto>: RUNTIME-OVERLOAD-ERROR
+softlist<auto>: list<auto> ["x"]
+*softlist<auto>: list<auto> ["x"]
+int, list<auto>: RUNTIME-OVERLOAD-ERROR
+list<auto!>: RUNTIME-OVERLOAD-ERROR
+union<list<int>, list<auto!>>: RUNTIME-OVERLOAD-ERROR
+method list<auto>: RUNTIME-OVERLOAD-ERROR
+closure list<auto>: RUNTIME-OVERLOAD-ERROR
+== swapped
+hash<auto>: RUNTIME-OVERLOAD-ERROR
+*hash<auto>: RUNTIME-OVERLOAD-ERROR
+int, hash<auto>: RUNTIME-OVERLOAD-ERROR
+static method hash<auto>: RUNTIME-OVERLOAD-ERROR
+hash<auto!>: RUNTIME-OVERLOAD-ERROR
+union<hash<string, int>, hash<auto!>>: RUNTIME-OVERLOAD-ERROR
+closure hash<auto>: RUNTIME-OVERLOAD-ERROR
+list<auto>: RUNTIME-OVERLOAD-ERROR
+*list<auto>: RUNTIME-OVERLOAD-ERROR
+softlist<auto>: list<auto> [{a: 1}]
+*softlist<auto>: list<auto> [{a: 1}]
+int, list<auto>: RUNTIME-OVERLOAD-ERROR
+list<auto!>: RUNTIME-OVERLOAD-ERROR
+union<list<int>, list<auto!>>: RUNTIME-OVERLOAD-ERROR
+method list<auto>: RUNTIME-OVERLOAD-ERROR
+closure list<auto>: RUNTIME-OVERLOAD-ERROR
+== object
+hash<auto>: RUNTIME-OVERLOAD-ERROR
+*hash<auto>: RUNTIME-OVERLOAD-ERROR
+int, hash<auto>: RUNTIME-OVERLOAD-ERROR
+static method hash<auto>: RUNTIME-OVERLOAD-ERROR
+hash<auto!>: RUNTIME-OVERLOAD-ERROR
+union<hash<string, int>, hash<auto!>>: RUNTIME-OVERLOAD-ERROR
+closure hash<auto>: RUNTIME-OVERLOAD-ERROR
+list<auto>: RUNTIME-OVERLOAD-ERROR
+*list<auto>: RUNTIME-OVERLOAD-ERROR
+softlist<auto>: list<auto> [{<C object>: {}}]
+*softlist<auto>: list<auto> [{<C object>: {}}]
+int, list<auto>: RUNTIME-OVERLOAD-ERROR
+list<auto!>: RUNTIME-OVERLOAD-ERROR
+union<list<int>, list<auto!>>: RUNTIME-OVERLOAD-ERROR
+method list<auto>: RUNTIME-OVERLOAD-ERROR
+closure list<auto>: RUNTIME-OVERLOAD-ERROR
