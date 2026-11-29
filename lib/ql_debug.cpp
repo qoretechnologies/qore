@@ -37764,6 +37764,26 @@ QoreDbgStreamCreditStats qore_dbg_stream_credit_stats;
 std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2] = {{0}, {0}};
 std::atomic<bool> qore_dbg_h2_default_connection_window{false};
 std::atomic<bool> qore_dbg_quic_small_client_stream_window{false};
+std::atomic<int> qore_dbg_h2_client_tls_write_waits_read{0};
+
+//! has the next TLS writes of HTTP/2 client sessions wait for SOCK_POLLIN without writing (qore#8058)
+/** As when the connection's TLS read is incomplete (a partial TLS record): OpenSSL then requires the read to be
+    retried before another operation, and the write waits for the socket to be readable
+
+    @param count the number of TLS writes to refuse; 0 refuses none
+
+    @return the number of writes that the previous setting had still to refuse
+*/
+static QoreValue f_dbg_http2_client_tls_write_waits_read(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 count = HARD_QORE_VALUE_INT(params, 0);
+    if (count < 0 || count > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http2_client_tls_write_waits_read(): invalid count %lld",
+            (long long)count);
+        return QoreValue();
+    }
+    return static_cast<int64>(qore_dbg_h2_client_tls_write_waits_read.exchange(static_cast<int>(count)));
+}
 
 static QoreValue f_dbg_quic_small_client_stream_window(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -42216,6 +42236,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http2_default_connection_window", f_dbg_http2_default_connection_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_http2_client_tls_write_waits_read", f_dbg_http2_client_tls_write_waits_read,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_http2_connection_window_updates", f_dbg_http2_connection_window_updates, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_quic_hold_stream_data", f_dbg_quic_hold_stream_data, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
