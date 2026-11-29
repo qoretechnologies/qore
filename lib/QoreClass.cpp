@@ -7008,9 +7008,46 @@ bool QoreClass::hasMemberWriteGate() const {
     return priv->member_write_gate != nullptr;
 }
 
+const qore_class_private* qore_class_private::getMemberWriteGateClass() const {
+    assert(member_write_gate);
+    if (member_write_gate_classid == classID) {
+        return this;
+    }
+    // the gate is inherited from the base class that registered it; the domains of that class are not those of this
+    // class: the domain of a builtin base class is not added to a builtin subclass, as a builtin method keeps the
+    // domain of its own class
+    const QoreClass* gate_cls = scl ? scl->sml.getClass(member_write_gate_classid) : nullptr;
+    assert(gate_cls);
+    return gate_cls ? qore_class_private::get(*gate_cls) : nullptr;
+}
+
+int qore_class_private::checkExternalMemberCode(const qore_class_private& code_cls,
+        const QoreSandboxProvenanceHelper& provenance, const char* mem, ExceptionSink* xsink) {
+    // the object's code is of another tenant than the trusted build that a tenant called, as for a method call
+    // (qore#6536)
+    if (provenance.getContext() && qore_sandbox_check_isolation(xsink, "accessing a member")) {
+        return -1;
+    }
+    // the functional domains of the class whose builtin code serves the access, as for a builtin method call of the
+    // class (qore#8026)
+    return code_cls.domain ? qore_check_builtin_member_code_domain(code_cls.domain, *code_cls.cls, mem, xsink) : 0;
+}
+
 QoreValue qore_class_private::evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
         QoreMemberWriteOp operation, ExceptionSink* xsink) const {
     assert(member_write_gate);
+    // the gate runs as a builtin method of the class that registered it, with the object's provenance (qore#8026)
+    QoreSandboxProvenanceHelper provenance(self);
+    const qore_class_private* gate_cls = getMemberWriteGateClass();
+    if (!gate_cls) {
+        // fails closed: the class whose domains decide is unknown
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the class of the member write gate of class '%s' cannot "
+            "be found", name.c_str());
+        return QoreValue();
+    }
+    if (checkExternalMemberCode(*gate_cls, provenance, member, xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<AbstractPrivateData> data(self->getReferencedPrivateData(member_write_gate_classid, xsink), xsink);
     if (*xsink) {
         return QoreValue();
@@ -7048,6 +7085,12 @@ QoreValue qore_class_private::evalMemberAccessorGet(QoreObject* self, const char
         ExceptionSink* xsink) const {
     const QoreMemberAccessors* accessors = mi.getAccessors();
     assert(accessors);
+    // the accessor runs as a builtin method of the class that declares the member, with the object's provenance
+    // (qore#8026)
+    QoreSandboxProvenanceHelper provenance(self);
+    if (checkExternalMemberCode(*mi.getClass(), provenance, mem, xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<AbstractPrivateData> data(self->getReferencedPrivateData(accessors->classid, xsink), xsink);
     if (*xsink) {
         return QoreValue();
@@ -7071,6 +7114,11 @@ int qore_class_private::evalMemberAccessorSet(QoreObject* self, const char* mem,
         QoreValue value, ExceptionSink* xsink) const {
     const QoreMemberAccessors* accessors = mi.getAccessors();
     assert(accessors);
+    // as evalMemberAccessorGet() (qore#8026)
+    QoreSandboxProvenanceHelper provenance(self);
+    if (checkExternalMemberCode(*mi.getClass(), provenance, mem, xsink)) {
+        return -1;
+    }
     ReferenceHolder<AbstractPrivateData> data(self->getReferencedPrivateData(accessors->classid, xsink), xsink);
     if (*xsink) {
         return -1;

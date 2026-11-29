@@ -11,7 +11,17 @@
     \c mixedTouch() (both) return @ref True: the uncontrolled API of an object of the class that a Program gives to
     code restricted from it is a capability of that Program, while its other domains are checked against that code
     (qore#7543).  The class <tt>RestrictedBuiltinProbe::StaticProbe</tt>, which no Program owns, has the same
-    \c touch() method.  <tt>RestrictedBuiltinProbe::addStatic(string name)</tt> adds the class
+    \c touch() method.  <tt>RestrictedBuiltinProbe::makeField(bool fs)</tt> creates a class of the uncontrolled API
+    domain (and of the filesystem domain if \c fs is true) for the calling Program with the member \c field held in
+    external storage, whose accessors are decided as its methods are (qore#8026).
+    <tt>RestrictedBuiltinProbe::makeDomainField(int domain, bool source = True)</tt> creates a class of the functional
+    domains \c domain for the calling Program with the member \c field held in external storage, a member write gate
+    and the static variable \c sfield held in external storage, and returns an object of it: if \c source is true,
+    the Program is the source Program of the class, which only its objects hold (as with \c makeField(), so its static
+    variable is released once it is created), else the class is added to the namespace of the Program, which owns it
+    as the Program of its namespace (qore#7540); <tt>RestrictedBuiltinProbe::domainFieldCalls()</tt> returns the number
+    of calls of the builtin code of these classes (qore#8026).
+    <tt>RestrictedBuiltinProbe::addStatic(string name)</tt> adds the class
     <tt>RestrictedBuiltinProbe::</tt><em>name</em> to the namespace of the calling Program, which owns it (qore#7540),
     with the static methods \c touch() (\c UNCONTROLLED_API) and \c fsTouch() (\c FILESYSTEM), which return
     @ref True: a call of a static method of the class, also through a call reference that another Program calls, is
@@ -41,6 +51,7 @@
 */
 #include <qore/Qore.h>
 
+#include <atomic>
 #include <string>
 
 namespace {
@@ -93,6 +104,128 @@ QoreValue f_make(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, E
     return new QoreObject(cls, nullptr, new ProbeData);
 }
 
+//! the private data of the objects of the field classes: the external storage of the member \c field
+class FieldProbeData : public AbstractPrivateData {
+public:
+    std::atomic<int64> field{1};
+};
+
+QoreValue FieldProbe_get(QoreObject* self, AbstractPrivateData* data, const char* member, const void* ptr,
+        ExceptionSink* xsink) {
+    return static_cast<FieldProbeData*>(data)->field.load();
+}
+
+void FieldProbe_set(QoreObject* self, AbstractPrivateData* data, const char* member, const void* ptr,
+        QoreValue value, ExceptionSink* xsink) {
+    static_cast<FieldProbeData*>(data)->field = value.getAsBigInt();
+}
+
+//! returns an object of a builtin class created for the calling Program in the uncontrolled API domain, and also in
+//! the filesystem domain if the argument is true, with the member \c field held in external storage, as a Java class
+//! of the jni module is (qore#8026)
+QoreValue f_makeField(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 domain = QDOM_UNCONTROLLED_API;
+    if (get_param_value(args, 0).getAsBool()) {
+        domain |= QDOM_FILESYSTEM;
+    }
+    QoreClassHolder cls(new QoreBuiltinClass(getProgram(), "FieldProbeClass",
+        "RestrictedBuiltinProbe::FieldProbeClass", domain));
+    QoreClass* c = cls;
+    c->addBuiltinMemberWithAccessors("field", Public, bigIntTypeInfo, FieldProbe_get, FieldProbe_set);
+    c->initializeBuiltin();
+    return new QoreObject(cls, nullptr, new FieldProbeData);
+}
+
+//! the number of calls of the builtin member code of the classes that makeDomainField() creates
+std::atomic<int64> domain_field_calls{0};
+
+//! the number of classes that makeDomainField() created, for their names
+std::atomic<int64> domain_field_classes{0};
+
+//! the external storage of the static variable \c sfield of the classes that makeDomainField() creates; lives as
+//! long as the process, as the classes can be destroyed after the module's static objects at exit
+std::atomic<int64>* const domain_sfield = new std::atomic<int64>(2);
+
+//! the private data of the objects of the classes that makeDomainField() creates
+class DomainFieldProbeData : public FieldProbeData {
+public:
+    //! the last value that the write gate stored
+    std::atomic<int64> gated{0};
+};
+
+QoreValue DomainField_get(QoreObject* self, AbstractPrivateData* data, const char* member, const void* ptr,
+        ExceptionSink* xsink) {
+    ++domain_field_calls;
+    return static_cast<DomainFieldProbeData*>(data)->field.load();
+}
+
+void DomainField_set(QoreObject* self, AbstractPrivateData* data, const char* member, const void* ptr,
+        QoreValue value, ExceptionSink* xsink) {
+    ++domain_field_calls;
+    static_cast<DomainFieldProbeData*>(data)->field = value.getAsBigInt();
+}
+
+QoreValue DomainField_gate(QoreObject* self, AbstractPrivateData* data, const char* member, QoreValue value,
+        QoreMemberWriteOp operation, ExceptionSink* xsink) {
+    ++domain_field_calls;
+    auto* probe = static_cast<DomainFieldProbeData*>(data);
+    if (operation == QoreMemberWriteOp::Assign) {
+        probe->gated = value.getAsBigInt();
+        return QoreValue();
+    }
+    return probe->gated.exchange(0);
+}
+
+QoreValue DomainField_sget(const QoreClass& cls, const void* ptr, ExceptionSink* xsink) {
+    ++domain_field_calls;
+    return domain_sfield->load();
+}
+
+void DomainField_sset(const QoreClass& cls, const void* ptr, QoreValue val, ExceptionSink* xsink) {
+    ++domain_field_calls;
+    // the accessor takes ownership of the value
+    ValueHolder holder(val, xsink);
+    *domain_sfield = holder->getAsBigInt();
+}
+
+//! returns an object of a builtin class of the given functional domains created for the calling Program, which owns
+//! it, with the member \c field held in external storage, a member write gate and the static variable \c sfield held
+//! in external storage (qore#8026)
+/** The static variables of a class that only its objects hold are released with its last holder outside them, so the
+    static variable of a class created with a source Program is reachable only for one added to a namespace
+*/
+QoreValue f_makeDomainField(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 domain = get_param_value(args, 0).getAsBigInt();
+    QoreProgram* pgm = getProgram();
+    if (!pgm) {
+        xsink->raiseException("RESTRICTED-BUILTIN-PROBE-ERROR", "there is no calling Program");
+        return QoreValue();
+    }
+    bool source = get_param_value(args, 1).getAsBool();
+    std::string name = "DomainFieldProbe" + std::to_string(++domain_field_classes);
+    std::string path = "RestrictedBuiltinProbe::" + name;
+    QoreClassHolder cls(source
+        ? new QoreBuiltinClass(pgm, name.c_str(), path.c_str(), domain)
+        : new QoreBuiltinClass(name.c_str(), path.c_str(), domain));
+    QoreClass* c = cls;
+    c->addBuiltinMemberWithAccessors("field", Public, bigIntTypeInfo, DomainField_get, DomainField_set);
+    c->setMemberWriteGate(DomainField_gate);
+    c->addBuiltinStaticVarWithAccessors("sfield", Public, bigIntTypeInfo, DomainField_sget, DomainField_sset);
+    c->initializeBuiltin();
+    if (source) {
+        // the object holds the class
+        return new QoreObject(c, nullptr, new DomainFieldProbeData);
+    }
+    QoreNamespace* ns = pgm->getRootNS()->findCreateNamespacePathAll("RestrictedBuiltinProbe");
+    // the namespace takes the class
+    ns->addSystemClass(cls.release());
+    return new QoreObject(c, nullptr, new DomainFieldProbeData);
+}
+
+QoreValue f_domainFieldCalls(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return domain_field_calls.load();
+}
+
 //! a static method of the class that addStatic() creates, in the UNCONTROLLED_API or the FILESYSTEM domain
 QoreValue OwnedStatic_touch(const QoreMethod& meth, const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -129,6 +262,13 @@ QoreValue f_addStatic(const void* ptr, const QoreListNode* args, RuntimeConfig& 
 
 void restrictedbuiltinprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     ProbeNs.addBuiltinVariant(nullptr, "make", f_make, QCF_NO_FLAGS, QDOM_DEFAULT, objectTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "makeField", f_makeField, QCF_NO_FLAGS, QDOM_DEFAULT, objectTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "fs");
+    ProbeNs.addBuiltinVariant(nullptr, "makeDomainField", f_makeDomainField, QCF_NO_FLAGS, QDOM_DEFAULT,
+        objectTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "domain", boolTypeInfo, QoreSimpleValue(true),
+        "source");
+    ProbeNs.addBuiltinVariant(nullptr, "domainFieldCalls", f_domainFieldCalls, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo);
     // a builtin class of the module, which no Program owns, with a method in the UNCONTROLLED_API domain
     StaticProbeClass = new QoreClass("StaticProbe", "RestrictedBuiltinProbe::StaticProbe");
     StaticProbeClass->addConstructor(nullptr, (q_external_constructor_t)StaticProbe_constructor);

@@ -1942,6 +1942,103 @@ static QORE_INTERN_ALWAYS_INLINE int check_sandbox_uncontrolled_api(const QoreFu
     return check_sandbox_restricted_builtin(func, variant, functionality, xsink);
 }
 
+// returns the domain bits of \a dom that the parse options \a po do not allow (QDOM_DEFAULT if all are allowed)
+static int64 qore_denied_domains(int64 dom, const QoreParseOptions& po);
+
+int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, const char* member,
+        ExceptionSink* xsink) {
+    assert(domain);
+    assert(xsink);
+    // decided as for a builtin method of the class whose variant is found when the call is made: the call enters the
+    // Program of the class (qore_get_method_pgm_context()), whose parse options it takes for the functional-domain
+    // check of the variant (CodeEvaluationHelper::initImpl(), QoreFunction::runtimeFindVariantImpl()), and a call
+    // that entered it from another Program is also checked against the restrictions of the caller, except for the
+    // uncontrolled API domain of a class that the entered Program owns, whose objects that the caller holds are
+    // capabilities of that Program (qore_get_entered_builtin_method_denied_domains(), qore#7543); a call that enters
+    // no Program is checked against the runtime parse options of the caller.  A sandbox that governs the code refuses
+    // uncontrolled APIs in any case (below)
+    const QoreProgram* code_pgm;
+    QoreParseOptions caller_po = runtime_get_call_caller_parse_options(code_pgm);
+    QoreSourceProgramHolder holder(xsink);
+    QoreProgram* owner = qore_get_method_pgm_context(cls, holder);
+    if (*xsink) {
+        return -1;
+    }
+    int64 denied;
+    // the Program that the decision is made in: the Program entered, or the current one
+    const QoreProgram* pgm;
+    if (owner) {
+        if (qore_program_is_module_inline(owner)) {
+            // the override of a call of module code from another Program, which the options of the entered Program
+            // take (CodeEvaluationHelper::initImpl()): for a sandboxed caller, its restrictions are the module code's
+            // too
+            RuntimeParseOptionsOverrideHelper module_po_override;
+            QoreProgram* call_pgm = qore_get_call_program_context();
+            QoreProgram* caller_pgm = (call_pgm && call_pgm != owner) ? call_pgm : getProgram();
+            if (caller_pgm && caller_pgm != owner) {
+                module_po_override.set(qore_get_module_call_runtime_po_override(owner, caller_po, caller_pgm));
+            }
+            denied = qore_denied_domains(domain, runtime_get_effective_parse_options_for(owner));
+        } else {
+            // a Program that is not a module's keeps its own restrictions of the options that module code takes from
+            // its own Program, as when a method call of the class enters it from module code
+            // (CodeEvaluationHelper::initImpl(), qore#8053); suspended whatever the caller is, as module code can also
+            // make the access while the owner is the current Program or the Program context of the call (when C++ code
+            // that module code calls enters the owner with QoreExternalProgramContextHelper, as the reflection module
+            // does for a Class object that names it), and the replacement only ever lifts restrictions of the owner
+            RuntimeModuleOwnAccessSuspendHelper own_access;
+            denied = qore_denied_domains(domain, runtime_get_effective_parse_options_for(owner));
+        }
+        pgm = owner;
+    } else {
+        denied = qore_denied_domains(domain, runtime_get_parse_options());
+        pgm = getProgram();
+    }
+    // a call that entered another Program is also checked against the restrictions of the caller
+    // (qore_get_runtime_variant_denied_domains())
+    if (pgm && code_pgm != pgm) {
+        int64 caller_domain = domain;
+        if ((caller_domain & QDOM_UNCONTROLLED_API) && qore_class_private::get(cls)->ownedByProgramForCall(pgm)) {
+            caller_domain &= ~QDOM_UNCONTROLLED_API;
+        }
+        if (caller_domain) {
+            denied |= code_pgm
+                ? qore_denied_domains(caller_domain, qore_relieve_module_declared_domains(caller_po, code_pgm))
+                : qore_denied_domains(caller_domain, caller_po);
+        }
+    }
+    if (denied) {
+        std::string class_path = cls.getNamespacePath(true);
+        if (member) {
+            xsink->raiseException("INVALID-FUNCTION-ACCESS", "parse options do not allow access to builtin member "
+                "'%s::%s'; functional domain: %s", class_path.c_str(), member,
+                qore_describe_source_domains(denied).c_str());
+        } else {
+            xsink->raiseException("INVALID-FUNCTION-ACCESS", "parse options do not allow access to a builtin static "
+                "variable of class '%s'; functional domain: %s", class_path.c_str(),
+                qore_describe_source_domains(denied).c_str());
+        }
+        return -1;
+    }
+    // as check_sandbox_restricted_builtin() for a builtin method of the class
+    if ((domain & QDOM_EXTERNAL_INFO) && qore_lent_program_refuses_external_info_builtin()) {
+        std::string class_path = cls.getNamespacePath(true);
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code restricted from "
+            "external information cannot access %s%s%s of builtin class '%s'; functional domain: EXTERNAL_INFO",
+            member ? "member '" : "a static variable", member ? member : "", member ? "'" : "", class_path.c_str());
+        return -1;
+    }
+    if ((domain & QDOM_UNCONTROLLED_API)
+            && !qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)) {
+        std::string class_path = cls.getNamespacePath(true);
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the sandbox that governs the calling code does not allow "
+            "access to %s%s%s of uncontrolled API class '%s' (see SandboxManager::setUncontrolledApiPolicy())",
+            member ? "member '" : "a static variable", member ? member : "", member ? "'" : "", class_path.c_str());
+        return -1;
+    }
+    return 0;
+}
+
 #ifdef DEBUG
 thread_local bool qore_dbg_runtime_chosen_variant = false;
 #endif
