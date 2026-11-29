@@ -8812,7 +8812,8 @@ bool qore_caller_is_untrusted() {
 }
 
 static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& restrictions, bool& lock,
-        bool loader_decision, bool lock_state = true);
+        bool loader_decision, bool lock_state = true, QoreProgramCreationExemptionList* exempt = nullptr,
+        bool module_code = false);
 
 bool qore_caller_is_untrusted_module_loader() {
     // code with functional-domain restrictions on the call stack, also below module or library code that loads a
@@ -9962,9 +9963,14 @@ static bool qore_dbg_fail_program_creation_restriction(bool lock_state) {
     @param lock_state false if the caller needs only \a restrictions: \a lock then tells only whether there are any,
     without the restricted state of the calling code (qore_record_program_creation_restrictions(), which records no
     lock; qore#7039)
+    @param exempt if not nullptr, for a record (qore_resolve_program_creation_record()): the Programs whose restrictions
+    \a restrictions leaves out are added to it, also those of the records that it counts (qore#7039)
+    @param module_code for a record of module code (see qore_resolve_program_creation_record()): the restrictions of a
+    Program whose calls of module code pass its restrictions on count also if it may lift the restrictions of its
+    children
 */
 static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& restrictions, bool& lock,
-        bool loader_decision, bool lock_state) {
+        bool loader_decision, bool lock_state, QoreProgramCreationExemptionList* exempt, bool module_code) {
     restrictions = QoreParseOptions();
     lock = false;
     ThreadData* td = thread_data.get();
@@ -9990,7 +9996,12 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
         // qore_program_private_base::restrictForCreator()); a library module's own options are those of the
         // Program that loaded it first, which say nothing about the code that calls it now (see
         // qore_get_caller_domain_restrictions())
-        auto add = [&rv, &rc, &restricting] (const QoreProgram* pgm, const QoreParseOptions& pgm_restrictions) {
+        // (for a record, a Program whose restrictions are left out is recorded with it, so that the record holds only
+        // while that Program still may lift the restrictions of its children: its sandbox can be tightened, or one
+        // added, later; and for a record of module code, the restrictions of a Program whose calls of module code
+        // pass them on count, as for the module code that it calls itself; qore#7039)
+        auto add = [&rv, &rc, &restricting, td, exempt, module_code] (const QoreProgram* pgm,
+                const QoreParseOptions& pgm_restrictions) {
             if (!pgm || rc < 0 || qore_program_is_library_module(pgm)) {
                 return;
             }
@@ -9998,17 +10009,33 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
             if (!dom) {
                 return;
             }
-            if (qore_program_private::getParseOptions(*pgm) & PO_NO_CHILD_PO_RESTRICTIONS) {
+            if ((qore_program_private::getParseOptions(*pgm) & PO_NO_CHILD_PO_RESTRICTIONS)
+                    && !(module_code && runtime_module_call_inherits_caller_restrictions(td, pgm))) {
                 int state = qore_program_restricted_state(pgm);
                 if (state < 0) {
                     rc = -1;
                     return;
                 }
                 if (!state) {
+                    if (exempt) {
+                        exempt->push_back({pgm->getProgramId(), module_code});
+                    }
                     return;
                 }
             }
             rv |= dom;
+        };
+        // the restrictions that a record gives (its own if it holds, otherwise \a fallback); for a record, the
+        // exemptions of a record that holds are added to the new record's
+        auto add_record = [&rv, exempt] (const QoreProgramCreationRecord& rec, const QoreParseOptions& fallback) {
+            if (rec.holds()) {
+                rv |= rec.restrictions;
+                if (exempt && rec.exempt) {
+                    exempt->insert(exempt->end(), rec.exempt->begin(), rec.exempt->end());
+                }
+            } else {
+                rv |= fallback;
+            }
         };
         auto add_pgm = [&add] (const QoreProgram* pgm) {
             if (pgm) {
@@ -10055,12 +10082,7 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
             // code of a Program that may lift the restrictions of its children keeps that in the threads that it
             // starts; qore#7039), otherwise all of its restrictions (fails closed)
             rv |= td->runtime_po_state.caller_restrictions;
-            if (td->thread_program_creation.set) {
-                rv |= td->thread_program_creation.restrictions;
-            } else {
-                rv |= td->thread_caller_restrictions;
-                rv |= td->thread_lent_to_restrictions;
-            }
+            add_record(td->thread_program_creation, td->thread_caller_restrictions | td->thread_lent_to_restrictions);
         }
         // the code of an object or call reference that restricted code created (qore#6520); not that of the code that
         // loads library module code; for an object of a builtin class, the restrictions that a Program that its
@@ -10069,7 +10091,8 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
             if (mib && frame == mib->provenance) {
                 break;
             }
-            rv |= frame->getContext()->getProgramCreationRestrictions();
+            const QoreSandboxContext* ctx = frame->getContext();
+            add_record(ctx->program_creation, ctx->origin_restrictions);
         }
         // the callers that a parse or module load in another Program hid from the walk above, as for a sandboxed
         // caller (see QoreCallerSandboxHelper); not one that called library code whose initialization runs now
@@ -11382,8 +11405,7 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     // a continuation of code in a trusted build stays one, and keeps the restrictions of the code that created it
     in_build = src->in_build;
     origin_restrictions = src->origin_restrictions;
-    program_creation_set = src->program_creation_set;
-    program_creation_restrictions = src->program_creation_restrictions;
+    program_creation = src->program_creation;
     work_gen = src->work_gen;
     isolation = src->isolation;
     if (isolation) {
@@ -11518,10 +11540,10 @@ bool qore_trusted_build_hides_nothing() {
 
 //! The provenance of a creation in a detached call (qore#7745): see qore_capture_sandbox_provenance()
 /** With \a origin, the contexts also record the restrictions for the Programs that the object's methods create
-    (qore#7039)
+    (qore#7039); \a module_code for an object of a module's class (see qore_resolve_program_creation_record())
 */
 static QoreSandboxContext* qore_capture_detached_provenance(const QoreSandboxDetachHelper& detach,
-        QoreParseOptions origin, QoreSandboxContext** undetached) {
+        QoreParseOptions origin, QoreSandboxContext** undetached, bool module_code) {
     // released unless returned or handed over, also when an allocation below fails
     struct ContextHolder {
         QoreSandboxContext* ctx;
@@ -11534,7 +11556,7 @@ static QoreSandboxContext* qore_capture_detached_provenance(const QoreSandboxDet
     full.ctx->origin_restrictions = origin;
     // the restrictions for the Programs that the object's methods create, as outside of a detached call
     if (origin) {
-        qore_record_program_creation_restrictions(*full.ctx);
+        qore_record_program_creation_restrictions(*full.ctx, module_code);
     }
     // restricted code, or code that acts for it (also if that cannot be told: the context is then restricted, see
     // QoreSandboxContext::restricted), and code with restrictions of its own record their provenance as outside of a
@@ -11573,7 +11595,7 @@ static QoreSandboxContext* qore_capture_detached_provenance(const QoreSandboxDet
     if (kept) {
         stripped.ctx = new QoreSandboxContext(false);
         stripped.ctx->origin_restrictions = origin;
-        stripped.ctx->copyProgramCreationRestrictions(*full.ctx);
+        stripped.ctx->program_creation = full.ctx->program_creation;
         for (auto slot : slots) {
             QoreSandboxManager*& sm = stripped.ctx->*slot;
             if (sm && detach.omits(sm)) {
@@ -11716,7 +11738,7 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     if (manager) {
         ThreadData* td = thread_data.get();
         if (td && td->sandbox_detach) {
-            return qore_capture_detached_provenance(*td->sandbox_detach, origin, undetached);
+            return qore_capture_detached_provenance(*td->sandbox_detach, origin, undetached, !!code_pgm);
         }
     }
     std::unique_ptr<QoreSandboxContext> ctx(new QoreSandboxContext(false));
@@ -11724,40 +11746,113 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     // the restrictions for the Programs that the object's methods create, as for its creating code: those of an object
     // of a builtin class, and of a module's class, whose methods run where the creating code is not on the stack
     // (qore#7039)
+    // (an object of a module's class, or one whose class spans Programs, runs module code: see
+    // qore_resolve_program_creation_record())
     if (origin) {
-        qore_record_program_creation_restrictions(*ctx);
+        qore_record_program_creation_restrictions(*ctx, !!code_pgm);
     }
     return ctx.release();
 }
 
-int qore_resolve_program_creation_record(QoreParseOptions& restrictions) {
-    bool lock;
-    // no lock is recorded: the creation of a Program decides it from the restrictions that it finds then
-    return qore_caller_program_creation_restrictions_intern(restrictions, lock, false, false);
+int qore_resolve_program_creation_record(QoreProgramCreationRecord& rec, bool module_code) {
+    try {
+        // the epoch is read before the walk: a change of the restrictions made meanwhile changes it, so the
+        // exemptions are checked again when the record is used (see QoreProgramCreationRecord::holds())
+        int64 epoch = qore_restriction_epoch();
+        QoreParseOptions restrictions;
+        bool lock;
+        QoreProgramCreationExemptionList exempt;
+        // no lock is recorded: the creation of a Program decides it from the restrictions that it finds then
+        if (qore_caller_program_creation_restrictions_intern(restrictions, lock, false, false, &exempt,
+                module_code)) {
+            return -1;
+        }
+        std::shared_ptr<const QoreProgramCreationExemptionList> list;
+        if (!exempt.empty()) {
+            // each Program once
+            std::sort(exempt.begin(), exempt.end(), [] (const QoreProgramCreationExemption& a,
+                    const QoreProgramCreationExemption& b) {
+                return a.id < b.id || (a.id == b.id && a.module_code < b.module_code);
+            });
+            exempt.erase(std::unique(exempt.begin(), exempt.end()), exempt.end());
+            list = std::make_shared<const QoreProgramCreationExemptionList>(std::move(exempt));
+        }
+        // nothing below can throw
+        rec.restrictions = restrictions;
+        rec.set = true;
+        rec.epoch = list ? epoch : 0;
+        rec.exempt = std::move(list);
+        return 0;
+    } catch (std::bad_alloc&) {
+        // not recorded: the restrictions recorded with it count (fails closed)
+        return -1;
+    }
 }
 
-void qore_record_program_creation_restrictions(QoreSandboxContext& ctx) {
-    QoreParseOptions restrictions;
+void qore_record_program_creation_restrictions(QoreSandboxContext& ctx, bool module_code) {
     // not resolved: the origin restrictions count (fails closed)
-    if (qore_resolve_program_creation_record(restrictions)) {
-        return;
-    }
-    ctx.setProgramCreationRestrictions(restrictions);
+    qore_resolve_program_creation_record(ctx.program_creation, module_code);
 }
 
 void QoreProgramCreationRecord::record(const QoreParseOptions& caller, const QoreParseOptions& lent_to) {
-    set = false;
-    restrictions = QoreParseOptions();
+    *this = QoreProgramCreationRecord();
     if (!caller && !lent_to) {
         return;
     }
-    // not resolved: the restrictions of the code count (fails closed)
-    QoreParseOptions rv;
-    if (qore_resolve_program_creation_record(rv)) {
-        return;
+    // a record of module code (a thread or work that module code starts or submits, which runs module code) counts
+    // the restrictions of a Program whose calls of module code pass them on, as the module code does (see
+    // qore_resolve_program_creation_record()); not resolved: the restrictions of the code count (fails closed)
+    ThreadData* td = thread_data.get();
+    qore_resolve_program_creation_record(*this,
+        td && td->current_pgm && qore_program_is_module_inline(td->current_pgm));
+}
+
+bool QoreProgramCreationRecord::holds() const {
+    if (!set) {
+        return false;
     }
-    restrictions = rv;
-    set = true;
+    // nothing left out, or nothing changed since the exemptions held
+    if (!exempt || qore_restriction_epoch() == epoch) {
+        return true;
+    }
+    // each Program left out must still be one that may lift the restrictions of its children, as when the record was
+    // made: not gone, still with PO_NO_CHILD_PO_RESTRICTIONS, not restricted sandboxed code now, and for module code
+    // not sandboxed (see qore_resolve_program_creation_record()); fails closed
+    for (const QoreProgramCreationExemption& e : *exempt) {
+        QoreProgram* pgm = qore_program_private::getReferencedProgram(e.id);
+        if (!pgm) {
+            return false;
+        }
+        bool still = (qore_program_private::getParseOptions(*pgm) & PO_NO_CHILD_PO_RESTRICTIONS)
+            && !qore_program_restricted_state(pgm)
+            && !(e.module_code && qore_program_private::isSandboxed(pgm));
+        pgm->deref();
+        if (!still) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QoreProgramCreationRecord QoreProgramCreationRecord::merge(const QoreProgramCreationRecord& a,
+        const QoreParseOptions& a_fallback, const QoreProgramCreationRecord& b, const QoreParseOptions& b_fallback) {
+    QoreProgramCreationRecord rv;
+    rv.restrictions = (a.set ? a.restrictions : a_fallback) | (b.set ? b.restrictions : b_fallback);
+    rv.set = true;
+    const QoreProgramCreationRecord* ea = a.set && a.exempt ? &a : nullptr;
+    const QoreProgramCreationRecord* eb = b.set && b.exempt ? &b : nullptr;
+    if (ea && eb) {
+        std::shared_ptr<QoreProgramCreationExemptionList> list = std::make_shared<QoreProgramCreationExemptionList>(
+            *ea->exempt);
+        list->insert(list->end(), eb->exempt->begin(), eb->exempt->end());
+        rv.exempt = std::move(list);
+        // the older one: the exemptions of both are known to hold only while neither changed
+        rv.epoch = std::min(ea->epoch, eb->epoch);
+    } else if (ea || eb) {
+        rv.exempt = (ea ? ea : eb)->exempt;
+        rv.epoch = (ea ? ea : eb)->epoch;
+    }
+    return rv;
 }
 
 //! Adds the sandbox managers that \a ctx records to \a managers: the members of a composition, or the manager
@@ -11932,8 +12027,7 @@ QoreSandboxContext* qore_sandbox_owned_creation_context(const QoreSandboxContext
                 return std::find(owner_managers.begin(), owner_managers.end(), sm) != owner_managers.end();
             });
         if (covered && owner->origin_restrictions == creation->origin_restrictions
-                && owner->program_creation_set == creation->program_creation_set
-                && owner->program_creation_restrictions == creation->program_creation_restrictions) {
+                && owner->program_creation == creation->program_creation) {
             owner->ref();
             return const_cast<QoreSandboxContext*>(owner);
         }
@@ -11949,7 +12043,7 @@ QoreSandboxContext* qore_sandbox_owned_creation_context(const QoreSandboxContext
         // keeps the functional-domain restrictions of the creating code (qore#6520), and those for the Programs that
         // the object's builtin methods create (qore#7039), not the owner's
         rv.ctx->origin_restrictions = creation->origin_restrictions;
-        rv.ctx->copyProgramCreationRestrictions(*creation);
+        rv.ctx->program_creation = creation->program_creation;
         if (!covered) {
             // the sandboxes that governed the creating code and that the owner does not name, such as one at the
             // enforcement level of code safety, keep governing the object: each slot takes the stricter of both

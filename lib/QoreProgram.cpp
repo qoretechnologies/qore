@@ -8054,6 +8054,9 @@ int64 qore_register_exit_hook(const ResolvedCallReferenceNode* code, ExceptionSi
             "Program (see SandboxManager::callDetached()): the exit hooks are process-wide");
         return -1;
     }
+    // the options of the code that registers the hook, which it runs with: captured before the lock, as the capture
+    // walks the thread's stack (qore#7039); released after it if the hook is not registered
+    QoreThreadRuntimeParseOptions po = QoreThreadRuntimeParseOptions::capture();
     std::lock_guard<std::mutex> l(exit_hook_lock);
     if (exit_hooks_closed) {
         xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered after the exit hooks have run");
@@ -8068,7 +8071,7 @@ int64 qore_register_exit_hook(const ResolvedCallReferenceNode* code, ExceptionSi
     int64 id = ++exit_hook_seq;
     // taking the references cannot fail, and releasing them takes no lock
     pgm->depRef();
-    exit_hooks.push_back({id, pgm, code->refRefSelf(), QoreThreadRuntimeParseOptions::capture()});
+    exit_hooks.push_back({id, pgm, code->refRefSelf(), po});
     return id;
 }
 

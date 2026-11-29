@@ -13,6 +13,7 @@ class AbstractQoreNode;
 class ResolvedCallReferenceNode;
 class QoreObject;
 class QoreSandboxContext;
+struct QoreProgramCreationRecord;
 
 //! Immutable intersections; the constituent managers remain live, referenced policies.
 class QoreSandboxComposition {
@@ -332,19 +333,29 @@ DLLLOCAL QoreParseOptions qore_program_authored_restrictions_po(const QoreProgra
 //! Returns the functional-domain restrictions of the code that creates an object or call reference now (qore#6520)
 DLLLOCAL QoreParseOptions qore_creation_origin_restrictions();
 //! Records in \a ctx the restrictions that a Program that the code that creates an object now would create takes
-/** For the restrictions that an object of a builtin class records for its builtin methods (qore#7039): if the
-    restrictions of the calling code cannot be resolved, nothing is recorded, and the origin restrictions count (fails
-    closed); see QoreSandboxContext::program_creation_restrictions
+/** For the restrictions that an object records for its methods (qore#7039): if the restrictions of the calling code
+    cannot be resolved, nothing is recorded, and the origin restrictions count (fails closed); see
+    QoreSandboxContext::program_creation
+
+    @param module_code true for an object of a module's class (see qore_resolve_program_creation_record())
 */
-DLLLOCAL void qore_record_program_creation_restrictions(QoreSandboxContext& ctx);
+DLLLOCAL void qore_record_program_creation_restrictions(QoreSandboxContext& ctx, bool module_code = false);
 //! Resolves the restrictions that a Program that the code that runs now would create takes, without its restricted
 //! state (qore_caller_program_creation_restrictions() without the lock; qore#7039)
 /** For the restrictions that an object, a call reference, a thread or continued work records for the Programs that its
-    code creates (qore_record_program_creation_restrictions(), QoreProgramCreationRecord)
+    code creates (qore_record_program_creation_restrictions(), QoreProgramCreationRecord): the Programs whose
+    restrictions are left out, as they may lift the restrictions of their children, are recorded with them, so that
+    the record holds only while they still may (QoreProgramCreationRecord::holds())
 
-    @return 0 if resolved, -1 if not (the restrictions recorded with them must count then: fails closed)
+    @param rec set to the record if resolved; left unchanged otherwise
+    @param module_code true if the record is for module code (the methods of an object of a module's class, a call
+    reference to module code): the restrictions of a Program whose calls of module code pass its restrictions on (a
+    sandboxed Program, see runtime_module_call_inherits_caller_restrictions()) count then, as they would for the module
+    code that it calls itself
+
+    @return 0 if resolved, -1 if not (the restrictions recorded with it must count then: fails closed)
 */
-DLLLOCAL int qore_resolve_program_creation_record(QoreParseOptions& restrictions);
+DLLLOCAL int qore_resolve_program_creation_record(QoreProgramCreationRecord& rec, bool module_code = false);
 //! Captures a runtime call reference without changing the public subclass layout.
 DLLLOCAL void qore_capture_call_reference_provenance(const ResolvedCallReferenceNode* ref);
 DLLLOCAL void qore_release_call_reference_provenance(const ResolvedCallReferenceNode* ref);

@@ -1226,27 +1226,90 @@ private:
     int tid = 0;
 };
 
-//! The restrictions that a Program that the code that started a thread or submitted its work would create takes
-/** Recorded with the restrictions of that code (ThreadData::thread_caller_restrictions and its lent-to restrictions)
-    by record(), as qore_record_program_creation_restrictions() records them for an object: the creation of a Program and the parsing of code in one on the thread
-    count these instead, as they would for that code itself: the restrictions of a Program with
-    PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code do not count, as that code could create
-    such a Program itself; not recorded (\a set false, also when the resolution failed): the restrictions of that
-    code count (fails closed) (qore#7039)
+//! A Program whose restrictions a QoreProgramCreationRecord leaves out (qore#7039)
+struct QoreProgramCreationExemption {
+    //! the ID of the Program
+    qore_program_id_t id;
+    //! true if the record is for module code (the methods of an object of a module's class, a call reference to
+    //! module code): the Program's restrictions are left out only while it is not sandboxed, as module code that a
+    //! sandboxed Program calls runs with them (see runtime_module_call_inherits_caller_restrictions())
+    bool module_code;
+
+    DLLLOCAL bool operator==(const QoreProgramCreationExemption& other) const {
+        return id == other.id && module_code == other.module_code;
+    }
+};
+
+//! The Programs whose restrictions a QoreProgramCreationRecord leaves out; immutable once made
+typedef std::vector<QoreProgramCreationExemption> QoreProgramCreationExemptionList;
+
+//! The restrictions that a Program that the code that runs now would create takes, recorded for code that runs later
+//! where that code is not on the stack (qore#7039)
+/** Recorded for a thread that the code starts, the work that it submits (ThreadData::thread_caller_restrictions and
+    its lent-to restrictions), and the objects and call references that it creates whose code runs where it is not on
+    the stack (QoreSandboxContext::origin_restrictions): the creation of a Program and the parsing of code in one count
+    these instead of those restrictions, as they would for that code itself (see
+    qore_resolve_program_creation_record()).
+
+    The restrictions of a Program with PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code do not
+    count, as that code could create such a Program itself; such a Program is recorded in \a exempt, and the record
+    holds only while each of them still may lift the restrictions of its children (holds()): its sandbox can be
+    tightened, or one added, after the record was made.  A record that does not hold, or that was not made (also when
+    the resolution failed), gives the restrictions recorded with it (fails closed).
+
+    Copies share the list of exemptions, so copying a record does not allocate (and cannot throw).
 */
 struct QoreProgramCreationRecord {
     //! the restrictions, if \a set
     QoreParseOptions restrictions;
     //! true if \a restrictions were recorded
     bool set = false;
+    //! the restriction epoch (qore_restriction_epoch()) when the exemptions were last known to hold, if \a exempt
+    int64 epoch = 0;
+    //! the Programs whose restrictions \a restrictions leaves out, or nullptr if none
+    std::shared_ptr<const QoreProgramCreationExemptionList> exempt;
 
     //! records the restrictions for the code that runs now if \a caller or \a lent_to has any, otherwise nothing
     /** Nothing is to be recorded without them: the restrictions of that code count then, and there are none
     */
     DLLLOCAL void record(const QoreParseOptions& caller, const QoreParseOptions& lent_to);
 
+    //! returns true if the record was made and each of its exemptions still holds; fails closed (false if a Program
+    //! is gone or its state cannot be resolved)
+    DLLLOCAL bool holds() const;
+
+    //! returns the restrictions that the creation of a Program counts for the record: \a restrictions if it holds,
+    //! otherwise \a fallback, the restrictions recorded with it
+    DLLLOCAL QoreParseOptions get(const QoreParseOptions& fallback) const {
+        return holds() ? restrictions : fallback;
+    }
+
+    //! returns a record of the restrictions of both records, each with the restrictions recorded with it if it was
+    //! not made; it holds while both do
+    /** @throw std::bad_alloc if the lists of exemptions cannot be merged
+    */
+    DLLLOCAL static QoreProgramCreationRecord merge(const QoreProgramCreationRecord& a,
+            const QoreParseOptions& a_fallback, const QoreProgramCreationRecord& b,
+            const QoreParseOptions& b_fallback);
+
     DLLLOCAL bool operator==(const QoreProgramCreationRecord& other) const {
-        return set == other.set && (!set || restrictions == other.restrictions);
+        if (set != other.set) {
+            return false;
+        }
+        if (!set) {
+            return true;
+        }
+        if (restrictions != other.restrictions) {
+            return false;
+        }
+        if (exempt == other.exempt) {
+            return true;
+        }
+        return exempt && other.exempt && *exempt == *other.exempt;
+    }
+
+    DLLLOCAL bool operator!=(const QoreProgramCreationRecord& other) const {
+        return !(*this == other);
     }
 };
 
@@ -1637,36 +1700,15 @@ public:
     //! only for the builtin code of the call that applied it, not for code that runs after a switch to another Program
     //! since (the object's own user methods that the builtin method calls back) (qore#7039)
     bool builtin_origin = false;
-    //! true if @ref program_creation_restrictions holds the restrictions for the creation of Programs (qore#7039)
-    bool program_creation_set = false;
     //! The restrictions that a Program that the code that created an object or call reference would create takes
     /** Recorded with the restrictions of that code (@ref origin_restrictions) for the methods of the object (of a
         builtin or a module's class) or the code of the call reference (qore_record_program_creation_restrictions(),
-        qore_capture_call_reference_origin()): the creation of a Program and the parsing of code in one count
-        these instead (qore_caller_program_creation_restrictions()), as they would for that code itself: the
-        restrictions of a Program with PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code do not
-        count, as that code could create such a Program itself (qore#7039)
+        qore_capture_call_reference_origin()): the creation of a Program and the parsing of code in one count these
+        instead while the record holds (QoreProgramCreationRecord::get() with @ref origin_restrictions), as they
+        would for that code itself (qore#7039)
     */
-    QoreParseOptions program_creation_restrictions;
+    QoreProgramCreationRecord program_creation;
 
-    //! Returns the restrictions that the creation of a Program or the parsing of code counts for this context
-    /** @ref program_creation_restrictions if recorded, otherwise @ref origin_restrictions (qore#7039)
-    */
-    DLLLOCAL const QoreParseOptions& getProgramCreationRestrictions() const {
-        return program_creation_set ? program_creation_restrictions : origin_restrictions;
-    }
-
-    //! Sets the restrictions for the creation of Programs (@ref program_creation_restrictions; qore#7039)
-    DLLLOCAL void setProgramCreationRestrictions(const QoreParseOptions& restrictions) {
-        program_creation_restrictions = restrictions;
-        program_creation_set = true;
-    }
-
-    //! Takes the restrictions for the creation of Programs that \a other records, or none (qore#7039)
-    DLLLOCAL void copyProgramCreationRestrictions(const QoreSandboxContext& other) {
-        program_creation_restrictions = other.program_creation_restrictions;
-        program_creation_set = other.program_creation_set;
-    }
     //! The generation of the work of the capturing code, for a continuation (runtime_get_thread_generation()), or 0
     /** The work that the context continues on another thread (a step or a callback of a poll operation, the callback
         of a timer) runs with it: a worker of the async I/O controller does not share one generation between the work

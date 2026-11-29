@@ -56,6 +56,7 @@ int sub capture() {
         addTestCase("work of restricted code creates independent Programs with its restrictions",
             \restricted());
         addTestCase("work of code that may lift restrictions applied in restricted code", \restrictedRunner());
+        addTestCase("work of code that may lift restrictions run after it was sandboxed", \laterSandboxed());
         set_return_value(main());
     }
 
@@ -92,5 +93,33 @@ int sub capture() {
         Program runner(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
         runner.parse(Creator + "bool sub run(int h) { return sb_capture_foreign_call(h, \\taken()); }", "runner");
         assertTrue(runner.callFunction("run", h), "the code of the restricted Program");
+    }
+
+    #! creates an independent Program in the caller's code, parses code that runs an external process in it and runs
+    #! it
+    /** @return \c "escaped" if the code ran, otherwise the code of the exception raised
+    */
+    static string escape() {
+        try {
+            Program p(PO_NEW_STYLE, True);
+            p.parse("string sub f() { return backquote('echo escaped'); }", "escape");
+            return trim(p.callFunction("f"));
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! the capture of a creator that may lift restrictions, applied for code without restrictions of its own after the
+    #! creator was sandboxed: the Programs created take the creator's restrictions (qore#7039)
+    /** The record of the restrictions for the creation of Programs holds only while the creator still may lift the
+        restrictions of its children
+    */
+    laterSandboxed() {
+        Program creator = makeCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        int h = creator.callFunction("capture");
+        on_exit sb_capture_free(h);
+        assertEq("escaped", sb_capture_foreign_call(h, \escape()), "before the creator was sandboxed");
+        creator.setSandboxManager(SandboxManager::createLockdown());
+        assertEq("PARSE-EXCEPTION", sb_capture_foreign_call(h, \escape()), "after the creator was sandboxed");
     }
 }
