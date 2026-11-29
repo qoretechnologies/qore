@@ -33,6 +33,11 @@
     parse command handler below). Module API 2.4 preserves opaque references across value transfers.
     Rebuild modules with the matching headers so that a transfer to a raw node releases its opaque registration.
 
+    For reflection, use the overloads of \c qore_type_get_code_param_types() and \c qore_type_get_type_arguments()
+    that copy types into a caller-supplied vector (issue #6419). The feature macros \c _QORE_HAS_CODE_PARAM_TYPES_BY_REF
+    and \c _QORE_HAS_TYPE_ARGUMENTS_BY_REF identify these overloads. The library still exports the deprecated
+    one-argument forms (issue #6936).
+
     @note Any change to inline code, or to an exported or inline-visible type or function, in the public headers
     (<tt>include/qore</tt>, outside <tt>include/qore/intern</tt>) that a module compiled with the previous headers would
     get wrong increments @ref QORE_MODULE_API_MINOR (or @ref QORE_MODULE_API_MAJOR for an incompatible redesign).
