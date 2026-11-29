@@ -66,6 +66,12 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     private:internal {
         #! True if code that may use the file system confined the provider to its root (qore#7806)
         transient bool creator_bound;
+
+        #! The text given for a value that would name the root directory's host path (qore#7954)
+        const HiddenPath = "<path not shown>";
+
+        #! The characters of paths, which an encoding that is compatible with ASCII gives their ASCII bytes
+        const PathChars = "/.-_~+0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     }
 
     #! Creates the object from constructor options
@@ -287,8 +293,12 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     /** The paths of a request are made absolute in the root directory by checkPath(), so the errors of the file
         system name the root directory; code restricted from external information (see
         @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
-        code that the provider is lent to, gets them relative to it.  The exception is rethrown with its call stack;
-        exceptions chained to it are not changed.
+        code that the provider is lent to, gets them relative to it: in the error codes, the descriptions and the
+        arguments (also the strings in a hash or a list argument) of the exception and of the exceptions chained to
+        it (qore#7954).  The exception is rethrown with its call stack; if a chained exception names the root
+        directory, the exception is raised again here with the chained exceptions rewritten, as a rethrow keeps the
+        chain as it is: only the error codes, descriptions and arguments are kept then, and the call stacks and
+        locations of the exception and of the chained exceptions start here.
 
         @param real_root the real path of the root directory
         @param op the operation
@@ -302,47 +312,314 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         try {
             return op();
         } catch (hash<ExceptionInfo> ex) {
-            auto desc = ex.desc;
-            if (desc.typeCode() == NT_STRING) {
-                desc = hideRoot(desc, real_root);
+            # hideRootValue() raises no error: the error is always raised again
+            auto err = hideRootValue(ex.err, real_root);
+            auto desc = hideRootValue(ex.desc, real_root);
+            auto arg = hideRootValue(ex.arg, real_root);
+            # the chained exceptions, rewritten; raised again only if one of them names the root directory
+            list<hash<auto>> chain = ();
+            bool chain_changed;
+            *hash<auto> next = ex.next;
+            while (next) {
+                hash<auto> e = {
+                    "err": hideRootValue(next.err, real_root),
+                    "desc": hideRootValue(next.desc, real_root),
+                    "arg": hideRootValue(next.arg, real_root),
+                };
+                if (!chain_changed && (e.err !== next.err || e.desc !== next.desc || e.arg !== next.arg)) {
+                    chain_changed = True;
+                }
+                push chain, e;
+                next = next.next;
             }
-            auto arg = ex.arg;
-            if (arg.typeCode() == NT_STRING) {
-                arg = hideRoot(arg, real_root);
+            if (chain_changed) {
+                # its destructor raises the chained exceptions after this one (qore#7954)
+                FileDataProviderChainedExceptions chained(chain);
+                throw err, desc, arg;
             }
-            rethrow ex.err, desc, arg;
+            rethrow err, desc, arg;
         }
     }
 
-    #! Returns the text with the paths under the root directory relative to it, and the root directory as \c "."
-    private:internal string hideRoot(string text, string real_root) {
-        # the longer path first, so that a root directory whose name is a prefix of the other one is replaced whole
-        list<string> dirs = map $1, (root, real_root), $1.val() && $1 != DirSep;
-        if (dirs.size() == 2) {
-            if (dirs[0] == dirs[1]) {
-                dirs = (dirs[0],);
-            } else if (dirs[1].length() > dirs[0].length()) {
-                dirs = (dirs[1], dirs[0]);
+    #! Returns the value with the root directory's host paths hidden in its strings, as hideRoot() does (qore#7954)
+    /** Strings, and the strings in hashes and lists, are rewritten; a binary value that holds the bytes of a path of
+        the root directory is replaced by the bytes of <tt>"&lt;path not shown&gt;"</tt>; other values (objects, for
+        example) are returned as they are.  A value that cannot be rewritten (a string in a typed hash that cannot take the
+        rewritten value, for example) is replaced by <tt>"&lt;path not shown&gt;"</tt>: the rewriting raises no error.
+    */
+    private:internal auto hideRootValue(auto v, string real_root) {
+        try {
+            switch (v.typeCode()) {
+                case NT_STRING:
+                    return hideRoot(v, real_root);
+                case NT_BINARY: {
+                    string bytes = binary_to_string(v, "ISO-8859-1");
+                    foreach string dir in (getRootPathBytes(real_root)) {
+                        if (bytes.find(dir) != -1) {
+                            return binary(HiddenPath);
+                        }
+                    }
+                    return v;
+                }
+                case NT_HASH: {
+                    # the type of a typed hash is kept: only its string and binary values change
+                    foreach string k in (keys v) {
+                        auto val = v{k};
+                        switch (val.typeCode()) {
+                            case NT_STRING:
+                            case NT_BINARY:
+                            case NT_HASH:
+                            case NT_LIST:
+                                v{k} = hideRootValue(val, real_root);
+                                break;
+                        }
+                    }
+                    return v;
+                }
+                case NT_LIST: {
+                    for (int i = 0, int e = v.size(); i < e; ++i) {
+                        auto val = v[i];
+                        switch (val.typeCode()) {
+                            case NT_STRING:
+                            case NT_BINARY:
+                            case NT_HASH:
+                            case NT_LIST:
+                                v[i] = hideRootValue(val, real_root);
+                                break;
+                        }
+                    }
+                    return v;
+                }
             }
+        } catch (hash<ExceptionInfo> ex) {
+            # the rewriting never replaces the error: a value that cannot be rewritten is not given
+            return HiddenPath;
         }
-        foreach string dir in (dirs) {
-            if (dir[dir.length() - 1] == DirSep) {
-                dir = dir.substr(0, -1);
+        return v;
+    }
+
+    #! Returns @ref True if the paths of the responses and errors are given relative to the root directory
+    /** That is for code restricted from external information (see
+        @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
+        code that the provider is lent to, when the provider is locked to its root directory (qore#7954)
+    */
+    final private bool hidesRoot() {
+        return root.val() && lock && !SandboxManager::callerMayReadExternalInfo();
+    }
+
+    #! Returns the path for the response of a request (qore#7954)
+    /** For code restricted from external information, when the provider is locked to its root directory (see
+        hidesRoot()), a path under the root directory is given relative to it (\c "." for the root directory itself);
+        for other code, the path as it is
+
+        @param path a normalized path under the root directory, such as a path that checkPath() checked
+    */
+    final private string getResponsePath(string path) {
+        if (!hidesRoot()) {
+            return path;
+        }
+        return getHiddenRootPath(path);
+    }
+
+    #! Returns the path under the root directory relative to it, or with the root directory's host paths hidden
+    private:internal string getHiddenRootPath(string path) {
+        if (FileDataProviderBase::isUnder(path, root)) {
+            return getRootRelativePath(path);
+        }
+        *string real_root = FileDataProviderBase::getRealPath(root);
+        if (real_root && absolute_path(path) && FileDataProviderBase::isUnder(path, real_root)) {
+            if (path == real_root) {
+                return ".";
             }
-            text = replace(text, dir + DirSep, "");
-            # the root directory itself, but not a directory whose name starts with its name
+            return path.substr(real_root.length() + (real_root[real_root.length() - 1] == DirSep ? 0 : 1));
+        }
+        # the root directory cannot be resolved: only its path as given is hidden
+        return hideRoot(path, exists real_root ? real_root : "");
+    }
+
+    #! Returns the target of a symbolic link in a directory under the root directory for a listing (qore#7954)
+    /** For code restricted from external information, when the provider is locked to its root directory (see
+        hidesRoot()), the target is resolved on disk as the system resolves it (a \c ".." after a symbolic link leads
+        to the parent of its target): a relative target is followed component by component from the real path of the
+        link's directory and given as it is if it does not lead above the root directory on the way; an absolute
+        target is given relative to the link's directory, as a relative target names it, if the real path of the
+        link (the link followed by the system) is under the root directory; any other target, or one that cannot be
+        resolved, has no value (one that leads above the root directory names host directories, and the provider
+        refuses to reach one outside of it); for other code, the target as it is
+
+        @param dir_path the normalized path of the directory that holds the link, under the root directory
+        @param name the name of the link in the directory
+        @param link the target of the link
+    */
+    final private *string getResponseLinkTarget(string dir_path, string name, *string link) {
+        if (!exists link || !hidesRoot()) {
+            return link;
+        }
+        try {
+            *string real_root = FileDataProviderBase::getRealPath(root);
+            *string real_dir = FileDataProviderBase::getRealPath(dir_path);
+            if (!real_root || !real_dir || !FileDataProviderBase::isUnder(real_dir, real_root)) {
+                return;
+            }
+            if (!absolute_path(link)) {
+                # a relative target names no host directory unless it leads above the root directory
+                string current = real_dir;
+                foreach string comp in (link.split(DirSep)) {
+                    if (comp == "..") {
+                        if (current == real_root) {
+                            return;
+                        }
+                        current = dirname(current);
+                    } else if (comp.val() && comp != ".") {
+                        *string real = FileDataProviderBase::getRealPath(current == DirSep ? DirSep + comp
+                            : current + DirSep + comp);
+                        if (!real || !FileDataProviderBase::isUnder(real, real_root)) {
+                            return;
+                        }
+                        current = real;
+                    }
+                }
+                return link;
+            }
+            # the link followed by the system (the confined listing has left out the links that lead outside of
+            # the root directory)
+            string current = realpath(real_dir == DirSep ? DirSep + name : real_dir + DirSep + name);
+            if (!FileDataProviderBase::isUnder(current, real_root)) {
+                return;
+            }
+            # the target relative to the link's directory, from their real paths
+            list<string> dir_names = FileDataProviderBase::getPathNames(getRealRootRelativePath(real_dir,
+                real_root));
+            list<string> target_names = FileDataProviderBase::getPathNames(getRealRootRelativePath(current,
+                real_root));
             int i = 0;
-            while ((i = text.find(dir, i)) != -1) {
-                int end = i + dir.length();
-                if (end == text.length() || !(text[end] =~ /^[[:alnum:]._~+-]$/)) {
-                    splice text, i, dir.length(), ".";
-                    ++i;
-                } else {
-                    i = end;
+            while (i < dir_names.size() && i < target_names.size() && dir_names[i] == target_names[i]) {
+                ++i;
+            }
+            list<string> rel = (map "..", xrange(dir_names.size() - i)) + target_names[i..];
+            return rel ? rel.join(DirSep) : ".";
+        } catch (hash<ExceptionInfo> ex) {
+            # a target that cannot be resolved is not given
+            return;
+        }
+    }
+
+    #! Returns the path under the real path of the root directory relative to it (\c "." for the root)
+    private:internal static string getRealRootRelativePath(string real, string real_root) {
+        if (real == real_root) {
+            return ".";
+        }
+        return real.substr(real_root.length() + (real_root[real_root.length() - 1] == DirSep ? 0 : 1));
+    }
+
+    #! Returns the names of the components of a relative path (none for \c ".")
+    private:internal static list<string> getPathNames(string rel) {
+        return map $1, rel.split(DirSep), $1.val() && $1 != ".";
+    }
+
+    #! Returns the paths of the root directory (as given and by its real path) by their bytes, as ISO-8859-1 text
+    /** Without a trailing directory separator, the longer ones first, so that a root directory whose name is a prefix
+        of another one is replaced whole
+
+        @param real_root the real path of the root directory
+        @param enc an encoding whose bytes of the paths are returned as well, if it can hold them
+    */
+    private:internal list<string> getRootPathBytes(string real_root, *string enc) {
+        # a list, not a hash: the bytes of a path in an encoding such as UTF-16 hold NUL characters
+        list<string> rv = ();
+        foreach string dir in ((root, real_root)) {
+            if (!dir.val() || dir == DirSep) {
+                continue;
+            }
+            list<binary> forms = (binary(dir),);
+            if (enc) {
+                try {
+                    push forms, binary(convert_encoding(dir, enc));
+                } catch (hash<ExceptionInfo> ex) {
+                    # the encoding cannot hold the path: only its own bytes are looked for
+                }
+            }
+            foreach binary b in (forms) {
+                string bytes = binary_to_string(b, "ISO-8859-1");
+                if (bytes.length() > 1 && bytes[bytes.length() - 1] == DirSep) {
+                    bytes = bytes.substr(0, -1);
+                }
+                if (bytes.val() && !inlist(bytes, rv)) {
+                    push rv, bytes;
                 }
             }
         }
-        return text;
+        return sort(rv, int sub (string l, string r) { return r.length() <=> l.length(); });
+    }
+
+    #! Returns the text with the paths under the root directory relative to it, and the root directory as \c "."
+    /** For a text in an encoding that is compatible with ASCII for the characters of paths (its directory separator,
+        \c "." and the characters of names have their ASCII bytes), the text is rewritten by its bytes, so that a
+        text that is not valid in its encoding is rewritten as well: the root directory's paths are looked for by
+        their bytes in the text's encoding and by their own bytes (a text whose encoding does not match its bytes);
+        only the ASCII characters of names count as part of a name after the root directory's name, so that it is
+        replaced in any other case.  A text in another encoding (UTF-16, UTF-32, EBCDIC) is rewritten in UTF-8 and
+        converted back.  A text that still holds the bytes of a path of the root directory after the rewriting (a
+        text whose bytes are not in its encoding, or a path of a directory whose name starts with the root
+        directory's name, for example) is replaced by <tt>"&lt;path not shown&gt;"</tt> (qore#7954).
+
+        @throw INVALID-ENCODING a text in an encoding that is not compatible with ASCII is not valid in it; the
+        caller (hideRootValue()) gives <tt>"&lt;path not shown&gt;"</tt> for it
+    */
+    private:internal string hideRoot(string text, string real_root) {
+        string enc = text.encoding();
+        string rv;
+        if (FileDataProviderBase::isAsciiCompatible(enc)) {
+            rv = hideRootBytes(text, real_root, enc);
+        } else {
+            rv = convert_encoding(hideRootBytes(convert_encoding(text, "UTF-8"), real_root, "UTF-8"), enc);
+        }
+        # what is left of a path of the root directory, by its own bytes or in the text's encoding, is not given
+        string bytes = binary_to_string(binary(rv), "ISO-8859-1");
+        foreach string dir in (getRootPathBytes(real_root, enc)) {
+            if (bytes.find(dir) != -1) {
+                return HiddenPath;
+            }
+        }
+        return rv;
+    }
+
+    #! Rewrites the paths of the root directory in a text in an encoding that is compatible with ASCII by its bytes
+    private:internal string hideRootBytes(string text, string real_root, string enc) {
+        list<string> dirs = getRootPathBytes(real_root, enc);
+        if (!dirs) {
+            return text;
+        }
+        # every byte is a character in ISO-8859-1: the bytes are compared and replaced, and no byte is invalid
+        string bytes = binary_to_string(binary(text), "ISO-8859-1");
+        foreach string dir in (dirs) {
+            bytes = replace(bytes, dir + DirSep, "");
+            # the root directory itself, but not a directory whose name starts with its name; the pieces are
+            # joined once, so that the time is linear in the size of the text
+            list<string> pieces = ();
+            int start = 0;
+            int i;
+            while ((i = bytes.find(dir, start)) != -1) {
+                int end = i + dir.length();
+                push pieces, bytes.substr(start, i - start);
+                push pieces, (end == bytes.length() || !(bytes[end] =~ /^[a-zA-Z0-9._~+-]$/)) ? "." : dir;
+                start = end;
+            }
+            if (pieces) {
+                push pieces, bytes.substr(start);
+                bytes = pieces.join("");
+            }
+        }
+        return binary_to_string(binary(bytes), enc);
+    }
+
+    #! Returns @ref True if the encoding gives the characters of paths their ASCII bytes
+    private:internal static bool isAsciiCompatible(string enc) {
+        try {
+            return binary(convert_encoding(PathChars, enc)) == binary(PathChars);
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
     }
 
     #! Returns the real path of the root directory
@@ -418,6 +695,32 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         if (readonly) {
             throw "READONLY-ERROR", sprintf("the read-only flag is set; cannot perform %y operation", op);
         }
+    }
+}
+
+#! Raises the exceptions of a chain from its destructor, each after the one before it (qore#7954)
+/** Used to raise the chained exceptions of an exception that is raised again with their texts rewritten: the
+    exceptions that a destructor raises while an exception is raised follow it
+*/
+class FileDataProviderChainedExceptions {
+    private:internal {
+        #! the exceptions to raise: \c err, \c desc and \c arg
+        list<hash<auto>> chain;
+    }
+
+    #! Creates the object with the exceptions to raise
+    constructor(list<hash<auto>> chain) {
+        self.chain = chain;
+    }
+
+    #! Raises the first exception, and the others when the object that holds them is destroyed after it
+    destructor() {
+        if (!chain) {
+            return;
+        }
+        hash<auto> e = shift chain;
+        FileDataProviderChainedExceptions rest(chain);
+        throw e.err, e.desc, e.arg;
     }
 }
 }
