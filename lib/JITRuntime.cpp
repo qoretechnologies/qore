@@ -1327,14 +1327,51 @@ static inline __attribute__((always_inline)) bool qore_rt_bits_may_own_reference
     return tag == 0xFFFA || tag == 0xFFFD || (tag >= 0xFFD0 && tag <= 0xFFDF);
 }
 
+//! Releases a value that may own a reference (see qore_rt_bits_may_own_reference())
+/** Not inlined, so that the helpers that call it for the few values that own a reference keep no QoreValue on their
+    stack: their fast path, taken for most values, then has no stack frame and no stack protector check (qore#5759)
+*/
+static __attribute__((noinline)) void qore_rt_discard_bits(uint64_t val, ExceptionSink* xsink) {
+    QoreValue v = fromBits(val);
+    v.discard(xsink);
+}
+
+//! The body of qore_rt_reload_chain_rotate(), which qore_rt_reload_chain_flush() inlines
+static inline __attribute__((always_inline)) void qore_rt_reload_chain_rotate_impl(uint64_t* tracker,
+        uint64_t* deferred, ExceptionSink* xsink) {
+    const uint64_t tracker_bits = *tracker;
+    if (tracker_bits == 0) {
+        // an empty tracker must not pump the deferred slot's reference off the chain
+        return;
+    }
+    const uint64_t old_deferred = *deferred;
+    *tracker = 0;
+    *deferred = tracker_bits;
+    if (qore_rt_bits_may_own_reference(old_deferred)) {
+        qore_rt_discard_bits(old_deferred, xsink);
+    }
+}
+
+//! The body of qore_rt_reload_chain_clear(), which qore_rt_reload_chain_flush() inlines
+static inline __attribute__((always_inline)) void qore_rt_reload_chain_clear_impl(uint64_t* slot,
+        ExceptionSink* xsink) {
+    const uint64_t bits = *slot;
+    if (bits == 0) {
+        return;
+    }
+    *slot = 0;
+    if (qore_rt_bits_may_own_reference(bits)) {
+        qore_rt_discard_bits(bits, xsink);
+    }
+}
+
 // compiled code releases its temporaries with these helpers whatever their values, most of which own no reference
 extern "C" DLLEXPORT void qore_rt_decref(uint64_t val, ExceptionSink* xsink) {
     if (!qore_rt_bits_may_own_reference(val)) {
         assert(!fromBits(val).isReferenceCounted());
         return;
     }
-    QoreValue v = fromBits(val);
-    v.discard(xsink);
+    qore_rt_discard_bits(val, xsink);
 }
 
 extern "C" DLLEXPORT void qore_rt_release_replaced_return(uint64_t* slot, uint64_t expected, uint64_t empty,
@@ -1358,8 +1395,7 @@ extern "C" DLLEXPORT void qore_rt_decref_nothrow(uint64_t val) {
         assert(!fromBits(val).isReferenceCounted());
         return;
     }
-    QoreValue v = fromBits(val);
-    v.discard(nullptr);
+    qore_rt_discard_bits(val, nullptr);
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
@@ -1543,15 +1579,21 @@ extern "C" DLLEXPORT void qore_rt_cleanup_run_frame(uint64_t* frame, const uint6
             }
             continue;
         }
+        uint64_t* slot = qore_rt_frame_slot(frame, entry);
+        uint64_t bits = *slot;
+        // most slots are empty at the exit of the frame: NOTHING (VAL_NOTHING, 0), as the end of the statement or a
+        // return path released and cleared them already, or a null iterator; there is nothing to release or clear
+        // then (qore#5759)
+        if (!bits) {
+            continue;
+        }
         if (tag & QORE_FRAME_ENTRY_ITERATOR) {
-            void** iter_slot = reinterpret_cast<void**>(qore_rt_frame_slot(frame, entry));
+            void** iter_slot = reinterpret_cast<void**>(slot);
             void* iter = *iter_slot;
             *iter_slot = nullptr;
             qore_rt_iterator_cleanup(iter);
             continue;
         }
-        uint64_t* slot = qore_rt_frame_slot(frame, entry);
-        uint64_t bits = *slot;
         *slot = 0;
         if (tag & QORE_FRAME_ENTRY_OBJECT) {
             qore_rt_object_slot_release(bits, xsink);
@@ -1592,16 +1634,7 @@ extern "C" DLLEXPORT void qore_rt_iterator_cleanup_frame(uint64_t* frame, const 
 */
 extern "C" DLLEXPORT void qore_rt_reload_chain_rotate(uint64_t* tracker, uint64_t* deferred,
         ExceptionSink* xsink) {
-    const uint64_t tracker_bits = *tracker;
-    if (tracker_bits == 0) {
-        // an empty tracker must not pump the deferred slot's reference off the chain
-        return;
-    }
-    const uint64_t old_deferred = *deferred;
-    *tracker = 0;
-    *deferred = tracker_bits;
-    QoreValue v = fromBits(old_deferred);
-    v.discard(xsink);
+    qore_rt_reload_chain_rotate_impl(tracker, deferred, xsink);
 }
 
 //! Clear one local reload-chain slot at a temp boundary.
@@ -1609,13 +1642,7 @@ extern "C" DLLEXPORT void qore_rt_reload_chain_rotate(uint64_t* tracker, uint64_
     qore_rt_reload_chain_rotate() for why the test lives here.
 */
 extern "C" DLLEXPORT void qore_rt_reload_chain_clear(uint64_t* slot, ExceptionSink* xsink) {
-    const uint64_t bits = *slot;
-    if (bits == 0) {
-        return;
-    }
-    *slot = 0;
-    QoreValue v = fromBits(bits);
-    v.discard(xsink);
+    qore_rt_reload_chain_clear_impl(slot, xsink);
 }
 
 // documented in JITRuntime.h
@@ -1624,13 +1651,14 @@ extern "C" DLLEXPORT void qore_rt_reload_chain_flush(uint64_t* frame, const uint
     for (int32_t i = 0; i < pairs; ++i) {
         const uint32_t tracker = table[2 * i];
         const uint32_t deferred = table[2 * i + 1];
+        // the inline bodies: a call of an exported helper goes through the PLT (qore#5759)
         if (tracker == QORE_RELOAD_CHAIN_NO_SLOT) {
             assert(deferred != QORE_RELOAD_CHAIN_NO_SLOT);
-            qore_rt_reload_chain_clear(frame + deferred, xsink);
+            qore_rt_reload_chain_clear_impl(frame + deferred, xsink);
         } else if (deferred == QORE_RELOAD_CHAIN_NO_SLOT) {
-            qore_rt_reload_chain_clear(frame + tracker, xsink);
+            qore_rt_reload_chain_clear_impl(frame + tracker, xsink);
         } else {
-            qore_rt_reload_chain_rotate(frame + tracker, frame + deferred, xsink);
+            qore_rt_reload_chain_rotate_impl(frame + tracker, frame + deferred, xsink);
         }
     }
     if (!epochs) {

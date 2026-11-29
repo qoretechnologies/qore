@@ -82,13 +82,15 @@ qore --no-filesystem --no-network script.qr
     The @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN" parse option combines many restrictions for maximum security:
 
     @code{.py}
-# PO_LOCKDOWN includes:
-# - PO_NO_PROCESS_CONTROL
-# - PO_NO_THREAD_CONTROL
-# - PO_NO_TOP_LEVEL_STATEMENTS
-# - PO_NO_GLOBAL_VARS
-# - PO_NO_SUBROUTINE_DEFS
-# - PO_NO_EXTERNAL_ACCESS (which includes PO_NO_FILESYSTEM, PO_NO_NETWORK, etc.)
+# PO_LOCKDOWN is made up of:
+# - PO_NO_EXTERNAL_ACCESS: PO_NO_PROCESS_CONTROL, PO_NO_NETWORK, PO_NO_FILESYSTEM, PO_NO_DATABASE,
+#   PO_NO_EXTERNAL_INFO, PO_NO_EXTERNAL_PROCESS, PO_NO_MODULES and PO_NO_UNCONTROLLED_APIS
+# - PO_NO_THREADS: PO_NO_THREAD_CONTROL, PO_NO_THREAD_CLASSES and PO_NO_THREAD_INFO
+# - PO_NO_IO: PO_NO_GUI, PO_NO_TERMINAL_IO, PO_NO_FILESYSTEM, PO_NO_NETWORK, PO_NO_DATABASE and
+#   PO_NO_UNCONTROLLED_APIS
+# - PO_NO_REFLECTION
+# it does not restrict the definitions that the code makes: add PO_NO_TOP_LEVEL_STATEMENTS, PO_NO_GLOBAL_VARS or
+# PO_NO_SUBROUTINE_DEFS for that
 
 Program p(PO_LOCKDOWN);
     @endcode
@@ -809,8 +811,29 @@ authenticate();
       deserializes data that sandboxed code produced, records itself as the code that chose the connection: it must
       validate those arguments (an allowlist of destinations, for example) or not take them from the caller
 
+    Each entry also records the functional domains that the code that it acted for is restricted from, as
+    @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()" sees them when it chose
+    (qore#7910): the code of a library module has no parse options of its own, so a datasource that a library module
+    (such as DbDataProvider) creates or configures from a value that restricted code gives has the restricted code's
+    domains, and a driver whose connections reach domains that the database domain does not cover (the \c jdbc driver
+    of the \c jni module, whose drivers can reach files, the network and other processes) can limit them.  Using a
+    connection is never choosing it, and a trusted build
+    (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") stops at its caller,
+    so a datasource or pool that trusted code creates for others in one, or at startup, has none of its users' domains;
+    a datasource or pool that library code creates lazily, when restricted code first needs it, has that code's domains
+    for its lifetime.  Library code that creates a datasource for its caller from a configuration that its own creator
+    chose creates it with a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" that the creator's
+    code created with the configuration: the datasource records the calling code's restrictions, sandbox and policy,
+    but the domains of the code that created the snapshot, as using a datasource is not choosing it.  A
+    @ref DbDataProvider::DatasourceConnection "DatasourceConnection" creates its datasources so, from a snapshot of the
+    code that created (or deserialized) the connection: a connection that the host lends to restricted code is the
+    host's choice, and a connection that restricted code created is its own.  Inside a method of a lent object, the
+    domains that a host grant lends (\c FILESYSTEM and \c NETWORK) are not recorded for the code that the object was
+    lent to: a lent object whose methods create a datasource from a value that the borrower gives must validate it.
+
     A binary DBI driver reads the record with \c Datasource::getConnectChoosers() and
-    \c Datasource::addOptionChooser() in the C++ API (\c _QORE_HAS_DATASOURCE_CONNECT_CHOOSERS).
+    \c Datasource::addOptionChooser() in the C++ API (\c _QORE_HAS_DATASOURCE_CONNECT_CHOOSERS), and the domains with
+    \c QoreDatasourceConnectChoosers::getCallerDomainRestrictions() (\c _QORE_HAS_DATASOURCE_CHOOSER_CALLER_DOMAINS).
 
     @subsection sandbox_module_state Module State
 
@@ -1443,20 +1466,23 @@ authenticate();
       that restricted code created runs for that code
     - an object that a method of a lent object creates is lent too if its class is of the module of the method's code
       (the %Program of the class that declares the method: for a method that the lent object's class inherits from a
-      class of another module, that module, not the module of the lent object's class), unless a library module is
-      initialized in the method (its first load): the objects that the initialization creates belong to nobody; an
-      object of another module's class, or of a class that the restricted code supplies (its subclass of a module's
-      class), is not, so a method that creates an object of a class that its caller names (a factory) does not hand
-      out capabilities of other modules' classes; it does hand out those of every class of its own module, with the
-      constructor arguments that the caller gives, and a method that deserializes data creates objects of its own
-      module's classes with the member values that the caller gives, which are lent too
+      class of another module, that module, not the module of the lent object's class), unless a module (library
+      code or not) is initialized in the method (its first load): the objects that the initialization creates
+      belong to nobody; an object of another module's class, or of a class that the restricted code supplies (its
+      subclass of a module's class), is not, so a method that creates an object of a class that its caller names (a
+      factory) does not hand out capabilities of other modules' classes; it does hand out those of every class of
+      its own module, with the constructor arguments that the caller gives, and a method that deserializes data
+      creates objects of its own module's classes with the member values that the caller gives, which are lent too
     - a thread that a method of a lent object starts keeps what was lent for its whole life, also after the method
       returns; code of the restricted code that such a thread runs (a callback that it is given) is still restricted,
       and the objects that the thread creates are not lent
-    - an object that library code creates in its initialization, or with no code of the host on the stack (the
-      library's own shared state), is not lent, and neither is an object that restricted code creates, a copy that it
-      makes of a lent object, or an object that trusted code creates for it under a host grant (a policy barrier or a
-      system-policy capability): the grant does not outlive itself
+    - an object that module code creates in its initialization (the initializers of its constants, of the static
+      members of its classes and its \c init closure), or with no code of the host on the stack (the module's own
+      shared state), is not lent, also when the module is not library code (one loaded by its path, or found
+      through a module path that a %Program added) and the host loaded it: every %Program that requires the module
+      reaches that state; neither is an object that restricted code creates, a copy that it makes of a lent object,
+      or an object that trusted code creates for it under a host grant (a policy barrier or a system-policy
+      capability): the grant does not outlive itself
     - a sandbox that governs the calling code still governs the method's code (its policy, limits and interrupts);
       only the restrictions of the calling code's functional domains are lent: the file-system and network policy of
       the sandbox also applies to the paths and locations that the host configured the object with, so that a host
@@ -1597,6 +1623,12 @@ authenticate();
     as a runtime or data provider option, raises \c PERMISSION-DENIED
     (<a href="https://github.com/qoretechnologies/qore/issues/7499">issue 7499</a>).
 
+    The \c "ftppoller" data provider of an @ref ConnectionProvider::FtpConnection "FtpConnection" polls the
+    connection's server and directory with its login for any caller: a \c url, \c username or \c password
+    constructor option that names another target raises \c DATA-PROVIDER-ERROR, and code restricted from the
+    \c NETWORK domain that is lent the connection may not give these options at all (\c PERMISSION-DENIED)
+    (<a href="https://github.com/qoretechnologies/qore/issues/7874">issue 7874</a>).
+
     The @ref FileDataProvider::FileDataProvider "FileDataProvider" that
     @ref ConnectionProvider::FilesystemConnection::getDataProvider() "FilesystemConnection::getDataProvider()"
     returns has the connection's directory as its root and is locked to it, and it is read-only if the connection is
@@ -1607,10 +1639,24 @@ authenticate();
     connection may not give the option at all (\c PERMISSION-DENIED)
     (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
 
+    The \c "pop3" data provider of a @ref GoogleRestClient::GmailRestConnection "GmailRestConnection" connects only
+    to Gmail's POP3 server with the connection's credentials for any caller: a \c url constructor option that names
+    another server, a \c token or \c password constructor option that is not the connection's, or a \c username
+    constructor option other than the connection's (if it has one), raises \c DATA-PROVIDER-ERROR, so that code that is given the connection cannot send its OAuth token to a server of its
+    own (<a href="https://github.com/qoretechnologies/qore/issues/7886">issue 7886</a>).
+
     A sandbox's file-system and network policy also applies to the connections that are lent to the code that it
     governs, including the paths and locations that the lending host configured them with (there is no exemption for
     the creator's paths): a host that wants its tenants to use such a connection allows those paths and targets in
     the sandbox.
+
+    The \c "discordws" data provider of a @ref DiscordRestClient::DiscordRestConnection "DiscordRestConnection"
+    connects to the connection's gateway with the connection's token for any caller: a \c token constructor option
+    that is not the connection's, a \c wsclient constructor option, or a \c wsclient_options constructor option that
+    names another gateway or sets more than the client's timeouts and retries raises \c DATA-PROVIDER-ERROR, so that
+    code that is given the connection cannot send its token to a server of its own, and a logger that such code gives
+    the data provider does not get the token
+    (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>).
 
     @since %Qore 3.0
 
@@ -2430,6 +2476,36 @@ sm.setFilesystemDefaultPolicy(True);
 sm.addFilesystemAllowedPath("/bin/sh", QSEC_EXECUTE);
     @endcode
 
+    @subsection sandbox_process_control Process Control
+
+    kill() and the functions that act on the whole process - exit(), abort(), fork(), setuid(), seteuid(), setgid(),
+    setegid(), setgroups(), setsid() and close_all_fd() - raise \c PROCESS-ACCESS-DENIED when the code that calls them
+    is restricted:
+    when a sandbox that refuses uncontrolled APIs governs it (the default; see
+    @ref Qore::SandboxManager::setUncontrolledApiPolicy() "SandboxManager::setUncontrolledApiPolicy()"), also when its
+    %Program was parsed with parse options that allow process control, for host code run with
+    @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()" for such a %Program, and for the objects
+    and callbacks created under such a sandbox.  The check is made when the call runs, in every execution mode.  The
+    sandbox is resolved as for a filesystem or network policy check, so a system-policy capability that trusted code
+    created (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") can make
+    these calls for its sandboxed callers.  Trusted code that a trusting sandbox governs (one that allows uncontrolled
+    APIs) keeps them: such a sandbox bounds its limits, interrupts and I/O policies.  The code of a %Program that
+    restricted code created, the threads that restricted code starts and the closures and objects that it creates are
+    restricted as well.  @ref Qore::GetOpt::parse3() "GetOpt::parse3()" and
+    @ref Qore::GetOpt::parseExit() "GetOpt::parseExit()" raise \c GETOPT-ERROR for restricted code instead of ending
+    the process.
+
+    The functions that change settings that every %Program of the process shares are refused to restricted code in
+    the same way, with \c PROCESS-ACCESS-DENIED: the environment (setenv(), unsetenv()), the file mode creation mask
+    (umask()), the working directory (chdir()), the seed of the random number generator (srand()), the library
+    options (qore_set_library_options()) and the HTTP/2 mode of new connections (set_global_http2_mode()).  The
+    process-wide registries refuse every caller that is sandboxed or acts for sandboxed code, also trusted code that a
+    trusting sandbox governs (see @ref sandbox_process_wide_registries), as do the module parse option masks (see
+    @ref module_parse_option_masks).
+
+    system(), exec(), backquote() and the @ref backquote_operator "backquote operator" are governed by the filesystem
+    policy instead, which must allow the program that they run to be executed (see @ref sandbox_fs_shell).
+
     @section sandbox_network Network Security
 
     The network security system controls socket connections and provides SSRF (Server-Side Request Forgery)
@@ -3218,6 +3294,23 @@ assert(sm.limitsRestrict() && !sm.networkRestricts());
     uncontrolled APIs: @ref Qore::SandboxManager::isRestricted() "isRestricted()" for the code that calls it, and
     @ref Qore::SandboxManager::isFromRestrictedProgram() "isFromRestrictedProgram()" for the %Program of the class of an
     object; both are evaluated at each call and fail closed.
+
+    @anchor sandbox_restriction_epoch
+    Library code that checks the same object or code for each request keeps an answer that it is trusted with the
+    restriction epoch of the process (qore#7303):
+    @ref Qore::SandboxManager::isFromRestrictedProgram() "isFromRestrictedProgram(object, reference<int>)" and
+    @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "isCodeFromRestrictedProgram(softlist<code>, reference<int>)"
+    give the epoch at which a trusted answer was made, and
+    @ref Qore::SandboxManager::getRestrictionEpoch() "getRestrictionEpoch()" tells whether it still holds.  The epoch
+    changes before and after every change of state that can make code restricted (a sandbox policy tightened, a
+    sandbox set for or removed from a %Program, the sandbox of the code that creates a %Program or commits code in it
+    attached to it, a %Program marked sandboxed or restricted by the code that it parses, the sandboxes of a %Program
+    released, and the source %Program of a class released), so a kept answer is never used once the code can be
+    restricted; an answer that code is restricted is never kept.  The caller keeps the epoch where the code that it
+    judges cannot write it, and never takes 0 as a kept answer.  As the epoch of the process tells of the changes of
+    state of every %Program, restricted code (@ref Qore::SandboxManager::isRestricted() "isRestricted()") that asks
+    for it gets 0 and no epoch from the checks; the code of a library that restricted code calls gets the epoch, and
+    a library API that gives an epoch to its caller gives it only to trusted code.
 
     %Qore applies the same rule to the relation of classes by injection
     (@ref Qore::Program::importClass() "Program::importClass()" with \c inject set): only the %Program that declares

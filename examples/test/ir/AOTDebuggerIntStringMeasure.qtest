@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # Copyright (c) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
@@ -18,6 +19,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 
 %exec-class AOTDebuggerIntStringMeasureTest
 
@@ -121,8 +123,20 @@ foreach int value in ((-9223372036854775807 - 1, -1000, -1, 0, 1, 999, 1000, 922
         return rv;
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd, reference<int> status) {
-        return backquote(cmd + " 2>&1", \status);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        status = r.rc;
+        return r.out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     private static write(string path, string body) {
@@ -140,9 +154,8 @@ foreach int value in ((-9223372036854775807 - 1, -1000, -1, 0, 1, 999, 1000, 922
     }
 
     private string astBaseline(string src, *string module_dir) {
-        int status;
-        string ast_out = run(env(module_dir) + quote(qore_bin) + " --exec-mode=ast " + quote(src), \status);
-        assertEq(0, status, ast_out);
+        string ast_out = runProgram(env(module_dir) + quote(qore_bin) + " --exec-mode=ast " + quote(src),
+            "AST baseline");
         # the baseline must exercise every shape, including the exception path
         assertRegex("bytes 0: ERR\n", ast_out);
         assertRegex("bytes 123456789012345: ERR\n", ast_out);
@@ -164,8 +177,7 @@ foreach int value in ((-9223372036854775807 - 1, -1000, -1, 0, 1, 999, 1000, 922
                 \status);
             assertEq(0, status, compile_out);
             assertTrue(is_file(exe), "executable compiled: " + compile_out);
-            string out = run(env() + quote(exe), \status);
-            assertEq(0, status, out);
+            string out = runProgram(env() + quote(exe), "AOT executable " + level);
             assertEq(ast_out, out, "AOT executable " + level);
         }
     }
@@ -200,8 +212,7 @@ foreach int value in ((-9223372036854775807 - 1, -1000, -1, 0, 1, 999, 1000, 922
             assertEq(0, status, compile_out);
             assertTrue(is_file(qmod), "module compiled: " + compile_out);
             # only the AOT image can satisfy the module requirement
-            string out = run(env(mod_dir) + quote(qore_bin) + " " + quote(probe), \status);
-            assertEq(0, status, out);
+            string out = runProgram(env(mod_dir) + quote(qore_bin) + " " + quote(probe), "AOT module " + level);
             assertEq(ast_out, out, "AOT module " + level);
         }
     }

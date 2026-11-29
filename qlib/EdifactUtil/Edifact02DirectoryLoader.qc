@@ -59,14 +59,11 @@ public namespace EdifactUtil {
             return joinPath(root, path);
         }
 
+        #! Returns the path of the file or directory with the given name, or NOTHING if there is none
         private *string resolveExistingPath(string dir, string name) {
             string path = resolvePath(dir, name);
-            try {
-                hstat(path);
-                return path;
-            } catch (hash ex) {
-                return NOTHING;
-            }
+            # hstat() returns NOTHING for a path that does not exist
+            return hstat(path) ? path : NOTHING;
         }
 
         private *string findFileByPrefix(string dir, string prefix) {
@@ -86,8 +83,9 @@ public namespace EdifactUtil {
         private hash<string, string> loadRawFiles(string dir, list<string> files) {
             hash<string, string> out = {};
             foreach string name in (files) {
+                # only a file can be read: a directory with the name (EDMD) is not
                 *string path = resolveExistingPath(dir, name);
-                if (!path) {
+                if (!path || !is_file(path)) {
                     path = findFileByPrefix(dir, name);
                 }
                 if (path) {
@@ -531,13 +529,8 @@ public namespace EdifactUtil {
 
         private *string findEdmdDir(string dir) {
             *string p = resolveExistingPath(dir, "EDMD");
-            if (p) {
-                try {
-                    if (hstat(p).type == "DIRECTORY") {
-                        return p;
-                    }
-                } catch (hash ex) {
-                }
+            if (p && is_dir(p)) {
+                return p;
             }
             Dir d();
             d.chdir(dir);
@@ -713,7 +706,9 @@ public namespace EdifactUtil {
             @param release release identifier (ex: "D01B")
             @param opts options:
                 - files: list of file names to read
-                - raw_storage: "contents" (default) or "paths"
+                - raw_storage: "paths" (default: the paths of the files) or "contents" (the contents of the files);
+                  a name that is not that of a file or directory in \a dir is that of the first file whose name is
+                  the name followed by a dot and a suffix (ex: \c EDSD for \c EDSD.99Z); "contents" reads only files
                 - parse: parse elements/composites/segments (default: True)
         */
         EdifactSchema loadFromFlatDir(string dir, string release, *hash<auto> opts) {

@@ -458,6 +458,9 @@ string getToken() {
 }
 ```
 
+Call it directly in the method that gives the secret, not in a helper that the method calls: it reads the frame of the
+method that calls it, so a helper makes it see the method as the caller, which is library code, and it allows everything.
+
 It raises `PERMISSION-DENIED` unless the caller of the method is the owner, is not restricted and not a tenant (a
 governing sandbox with an isolation domain), or is the code of a library module (a module from a trusted module
 directory; a module that restricted code loaded by its own path is not).  The caller is read from the call stack,
@@ -636,6 +639,10 @@ entry's policy manager), and is then checked against the policy managers of the 
 entry without a manager is refused. Do not decide with the restrictions' `isSandboxed()`, which does not follow the
 barrier rule of a policy check. Neither these functions nor the `getPending*()` and `getConfig*()` accessors may be
 called from a driver's statement close or free function, which runs with the datasource's internal lock held.
+A driver whose connections reach domains that the database domain does not cover judges each entry's
+`QoreDatasourceConnectChoosers::getCallerDomainRestrictions(i)` too (qore#7910): the domains of the code that the entry
+acted for, as `qore_caller_restricts_domain()` sees them, because `getRestrictions(i)` gives library module code no parse
+options and so misses a datasource that a library module created from a restricted caller's value.
 
 Through library module code the usual rule holds: a sandbox that governs the caller governs the module code that issues
 the command (`isSandboxed()`), a parse option that restricts the caller or that the module's Program inherited from its

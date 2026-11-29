@@ -370,6 +370,9 @@ ParseOptionMaps::ParseOptionMaps() {
     doMap(PO_NO_THREAD_CLASSES, "PO_NO_THREAD_CLASSES", "THREAD_CLASS");
     doMap(PO_NO_TOP_LEVEL_STATEMENTS, "PO_NO_TOP_LEVEL_STATEMENTS");
     doMap(PO_ALLOW_REPARSE, "PO_ALLOW_REPARSE");
+    doMap(PO_BROKEN_NARROWED_TYPES, "PO_BROKEN_NARROWED_TYPES");
+    doMap(PO_NO_TYPEDEF, "PO_NO_TYPEDEF");
+    doMap(PO_NO_ENUM, "PO_NO_ENUM", "ENUM");
     doMap(PO_NO_INHERIT_SYSTEM_CLASSES, "PO_NO_INHERIT_SYSTEM_CLASSES");
     doMap(PO_NO_INHERIT_USER_CLASSES, "PO_NO_INHERIT_USER_CLASSES");
     doMap(PO_NO_CHILD_PO_RESTRICTIONS, "PO_NO_CHILD_PO_RESTRICTIONS");
@@ -408,7 +411,10 @@ ParseOptionMaps::ParseOptionMaps() {
     doMap(PO_NO_INHERIT_USER_CONSTANTS, "PO_NO_INHERIT_USER_CONSTANTS");
     doMap(PO_BROKEN_LIST_PARSING, "PO_BROKEN_LIST_PARSING");
     doMap(PO_BROKEN_LOGIC_PRECEDENCE, "PO_BROKEN_LOGIC_PRECEDENCE");
+    doMap(PO_BROKEN_INT_ASSIGNMENTS, "PO_BROKEN_INT_ASSIGNMENTS");
+    doMap(PO_BROKEN_OPERATORS, "PO_BROKEN_OPERATORS");
     doMap(PO_BROKEN_LOOP_STATEMENT, "PO_BROKEN_LOOP_STATEMENT");
+    doMap(PO_STRONG_ENCAPSULATION, "PO_STRONG_ENCAPSULATION");
     doMap(PO_BROKEN_REFERENCES, "PO_BROKEN_REFERENCES");
     doMap(PO_NO_UNCONTROLLED_APIS, "PO_NO_UNCONTROLLED_APIS", "UNCONTROLLED_API");
     // 46
@@ -444,7 +450,15 @@ ParseOptionMaps::ParseOptionMaps() {
     // 62
     doMap(PO_BROKEN_LIST_RANGE, "PO_BROKEN_LIST_RANGE");
     // 63
-    doMap(PO_NO_ENUM, "PO_NO_ENUM", "ENUM");
+    doMap(PO_ENABLE_DEBUG, "PO_ENABLE_DEBUG");
+
+#ifdef DEBUG
+    // every bit of the 64-bit parse options has a name, so that a list of the names of the options of a Program
+    // (Program::getParseOptionStringList()) and its parse defines cover all of them (qore#7878)
+    for (unsigned bit = 0; bit < 64; ++bit) {
+        assert(pomap.find(static_cast<int64>(uint64_t(1) << bit)) != pomap.end());
+    }
+#endif
 }
 
 // program serialization magic
@@ -1124,6 +1138,8 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
     // a Program that sandboxed code creates, or C++ code acting for it, is sandboxed (issue #5659); decided here, for
     // every Program wherever it is created, and before the Program is registered and can be found
     if (qore_caller_is_sandboxed()) {
+        // the Program's code is sandboxed, and can be restricted, from now on (qore#7303)
+        QoreRestrictionChangeHelper rch;
         setSandboxedFlag();
         // the Program keeps the sandbox of the code that creates it, which governs its code wherever it runs, also
         // when trusted code calls it without the Program object (see creator_sandbox_manager); before the Program is
@@ -1191,6 +1207,8 @@ void qore_program_private::markSandboxedParse() {
     // the flag is never cleared, so a Program that is sandboxed already needs no lookup; the sandbox of the code that
     // is parsed is attached when the code is committed (see getParseCreatorSandbox())
     if (!sandboxed.load(std::memory_order_acquire) && qore_caller_is_sandboxed()) {
+        // the Program's code is sandboxed from now on (qore#7303)
+        QoreRestrictionChangeHelper rch;
         setSandboxedFlag();
     }
 }
@@ -6451,7 +6469,10 @@ void QoreProgram::parseCmdLineDefines(ExceptionSink& xs, ExceptionSink& ws, int 
         return;
     }
 
+    // the sinks are local to this function: they are cleared on every way out (issue #7928)
+    qore_program_private::ParseSinkScope sink_scope(*priv);
     priv->startParsing(&xs, &ws, wm);
+    sink_scope.arm();
 
     for (std::map<std::string, std::string>::const_iterator it = defmap.begin(); it != defmap.end(); ++it) {
         const char *str = it->first.c_str();

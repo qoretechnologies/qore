@@ -1713,11 +1713,11 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! Protects @ref controller_loggers and the global async I/O controller's logger as servers set and restore it
         static Mutex controller_logger_lck();
 
-        #! The results of getContentEncodingPreferences() by \c Accept-Encoding header value
+        #! The results of getContentEncodingInfo() by \c Accept-Encoding header value
         /** A client sends the same header on every request, so the result is computed once per distinct value; see
             @ref MaxCachedEncodingPreferences
         */
-        static hash<string, hash<string, float>> encoding_preferences_cache();
+        static hash<string, hash<Priv::ContentEncodingInfo>> encoding_preferences_cache();
 
         #! Protects @ref encoding_preferences_cache
         static Mutex encoding_preferences_lck();
@@ -2509,6 +2509,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - \c port: an integer port number if available (note that this key is not present when retrieving information about UNIX sockets)
         - \c family: the network address family (see @ref network_address_family_constants "Network Address Family Constants")
         - \c familystr: a string describing the network address family (ex: "ipv4")
+        - \c v6only: (IPv6 listeners only) @ref True "True" if the listener accepts only IPv6 clients, @ref False "False" if it is a dual-stack listener that also accepts IPv4 clients; see the \c v6only key of the @ref socket_info_hash "socket information hash"
         - \c proto: the protocol used; either \c "http" or \c "https" for secure listeners
         - \c id: the listener ID
         - \c bind: the bind specification used
@@ -3184,9 +3185,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @ref HttpServerAsyncIo::HttpAsyncTarget::saveDispatchContext() "saveDispatchContext()" raises an exception is
         not answered, its HTTP/1.1 connection is closed, and the stop waits only until it is closed (qore#7769); a
         request that is still queued in the server's handler pool when the server stops is run by the server's stop,
-        except when the server is stopped in one of its own requests and the thread that stops its handler pool cannot
-        be started (a thread limit): the pool then cancels the requests still queued when it is destroyed, and a stop
-        of their listener that runs then waits for them without end (qore#7784)
+        or, when the server is stopped in one of its own requests and the thread that stops its handler pool cannot be
+        started (a thread limit), by the pool, which then keeps running until its queued requests have run; a request
+        whose queued task the pool cancels is not answered, its connection is closed, and the stop does not wait for
+        it (qore#7784)
 
         @note Stops of listeners that wait for each other (a request of listener A stops listener B while a request of
         B stops A, or a cycle of more listeners) wait forever: each stop waits for the requests of its listener
@@ -4143,14 +4145,15 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         self.maskfunc = maskfunc;
     }
 
-    #! Returns supported encodings in decreasing quality order, by ContentEncodingPreference on ties
+    #! Returns the content encodings of a response that an \c Accept-Encoding header value accepts
     /** The result depends only on the header value and every request of a client carries the same one, so it is
-        computed once per distinct value (see @ref encoding_preferences_cache)
+        computed once per distinct value (see @ref encoding_preferences_cache), with what each request takes from it
+        (qore#5759)
     */
-    private static hash<string, float> getContentEncodingPreferences(*string header) {
+    private static hash<Priv::ContentEncodingInfo> getContentEncodingInfo(*string header) {
         string key = header ?? "";
         if (key.size() > MaxCachedEncodingHeaderLength) {
-            return computeContentEncodingPreferences(header);
+            return computeContentEncodingInfo(header);
         }
         {
             encoding_preferences_lck.lock();
@@ -4159,7 +4162,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
                 return encoding_preferences_cache{key};
             }
         }
-        hash<string, float> rv = computeContentEncodingPreferences(header);
+        hash<Priv::ContentEncodingInfo> rv = computeContentEncodingInfo(header);
         {
             encoding_preferences_lck.lock();
             on_exit encoding_preferences_lck.unlock();
@@ -4171,7 +4174,32 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         return rv;
     }
 
-    #! Computes the result of getContentEncodingPreferences() for a header value
+    #! Computes the result of getContentEncodingInfo() for a header value
+    private static hash<Priv::ContentEncodingInfo> computeContentEncodingInfo(*string header) {
+        hash<string, float> preferences = computeContentEncodingPreferences(header);
+        hash<Priv::ContentEncodingInfo> rv = <Priv::ContentEncodingInfo>{
+            "identity_acceptable": (preferences.identity ?? 1.0) > 0.0,
+        };
+        # the encodings in the order of preference up to identity, with a weight above zero
+        hash<string, bool> acceptable;
+        foreach string encoding in (keys preferences) {
+            if (preferences{encoding} <= 0.0) {
+                continue;
+            }
+            if (encoding == "identity") {
+                break;
+            }
+            if (!rv.encoding) {
+                rv.encoding = encoding;
+            }
+            acceptable{encoding} = True;
+        }
+        rv.acceptable = acceptable;
+        rv.weights = map {$1: preferences{$1}}, keys acceptable;
+        return rv;
+    }
+
+    #! Returns supported encodings in decreasing quality order, by ContentEncodingPreference on ties
     private static hash<string, float> computeContentEncodingPreferences(*string header) {
         hash<string, float> weights;
         foreach string item in ((header ?? "").split(",")) {
@@ -5895,24 +5923,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         # Protocol header parsers expose encoding names but discard their q-values. Select
         # once from the original header so HTTP/1, HTTP/2, and HTTP/3 all honor exclusions.
-        hash<string, float> preferences = getContentEncodingPreferences(http_get_field(hdr, "accept-encoding"));
-        cx."identity-acceptable" = (preferences.identity ?? 1.0) > 0.0;
-        hash<string, bool> acceptable;
-        foreach string encoding in (keys preferences) {
-            if (preferences{encoding} <= 0.0) {
-                continue;
-            }
-            if (encoding == "identity") {
-                break;
-            }
-            if (!cx.encoding) {
-                cx.encoding = encoding;
-            }
-            acceptable{encoding} = True;
+        hash<Priv::ContentEncodingInfo> encoding_info = getContentEncodingInfo(http_get_field(hdr,
+            "accept-encoding"));
+        cx."identity-acceptable" = encoding_info.identity_acceptable;
+        if (!cx.encoding && encoding_info.encoding) {
+            cx.encoding = encoding_info.encoding;
         }
-        cx."header-info"."accept-encoding" = acceptable;
+        cx."header-info"."accept-encoding" = encoding_info.acceptable;
         # the weight of each acceptable encoding, and the levels for a handler that compresses its own stream
-        cx."header-info"."accept-encoding-weights" = map {$1: preferences{$1}}, keys acceptable;
+        cx."header-info"."accept-encoding-weights" = encoding_info.weights;
         cx."compression-levels" = compression_levels;
 
         # the effective maximum request body size of the listener, read once per request so a change made with
@@ -5997,7 +6016,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 return;
             } else {
                 hi = handlers.findHandler(hdr, \score, False, \root_path);
-                if (score < 3) {
+                # the dynamic handlers are searched only if there are any: a server without them does not take their
+                # lock and pass the references of the call for each request (qore#5759); a dynamic handler that is
+                # set while this request runs serves the requests that read it as set
+                if (score < 3 && dhandlers.handlers) {
                     *HandlerInfo dhi = dhandlers.findHandler(hdr, \score, \dhh, \root_path);
                     if (dhi)
                         hi = dhi;
@@ -14460,6 +14482,20 @@ class Http1HandlerSocket inherits Qore::Socket {
 
 #! Private namespace
 namespace Priv {
+#! the content encodings of a response that an \c Accept-Encoding header value accepts; see
+#! HttpServer::getContentEncodingInfo()
+hashdecl ContentEncodingInfo {
+    #! @ref True if the identity encoding is acceptable (\c cx."identity-acceptable")
+    bool identity_acceptable;
+    #! the most preferred acceptable encoding other than identity, if any (\c cx.encoding)
+    *string encoding;
+    #! the acceptable encodings preferred to identity, in the order of preference
+    #! (\c cx."header-info"."accept-encoding")
+    *hash<string, bool> acceptable;
+    #! the weight of each encoding of \c acceptable (\c cx."header-info"."accept-encoding-weights")
+    *hash<auto> weights;
+}
+
 #! a running server's logger set on the global async I/O controller; see HttpServer::setControllerLogger()
 hashdecl ControllerLoggerInfo {
     #! the server's unique hash
@@ -14658,7 +14694,9 @@ class HttpHandlerList {
         # find a handler for the request
         HandlerInfo rv;
 
-        foreach HandlerInfo hi in (handlers.iterator()) {
+        # the values of the hash, in its order: a list is cheaper to make than the iterator object of the hash, and
+        # this runs for each request whose path is no key of the tree map (qore#5759)
+        foreach HandlerInfo hi in (handlers.values()) {
             int scr = hi.matchRequest(hdr, score);
             #printf("findHandler() path: %s ct: %y %y score: %d (regex: %y)\n", hdr.path, hdr."content-type", hi.name,
             #    scr, hi.isregex);

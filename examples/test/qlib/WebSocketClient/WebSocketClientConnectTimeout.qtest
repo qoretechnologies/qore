@@ -153,16 +153,16 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
     testTimeout() {
         foreach string scheme in (Schemes) {
             # the connect timeout (30 s by default) is longer than the timeout: there is one attempt
-            date start = now_us();
+            int start = clock_get_monotonic_us();
             WebSocketClient ws = getClient(scheme, {"timeout": 1000});
             hash<ExceptionInfo> err = checkTimeout(scheme, connect(ws), "connect");
             assertNRegex("attempt before", err.desc, scheme + ": no earlier attempt");
             assertFalse(exists err.arg.last_attempt_error, scheme + ": no earlier attempt in the argument");
-            # the timeout, not the connect timeout of 30 s, ended it
-            date elapsed = now_us() - start;
-            assertGe(900ms, elapsed, scheme + ": the connect waited for its timeout");
-            assertLt(20s, elapsed, sprintf("%s: the connect ended at its timeout: %y: %y %y", scheme, elapsed, err.desc,
-                err.arg));
+            # the timeout, not the connect timeout of 30 s, ended it, as the description that checkTimeout() checks says
+            # (no upper bound on the time: qore#6535); the monotonic clock, which a step of the wall clock does not
+            # move, shows that the connect waited for its timeout
+            int elapsed_us = clock_get_monotonic_us() - start;
+            assertGe(900000, elapsed_us, scheme + ": the connect waited for its timeout");
             assertFalse(ws.isOpen(), scheme + ": the client is not connected");
         }
     }
@@ -334,10 +334,10 @@ string sub setHook() {
             # three attempts of 200 ms fit in the timeout: the connect fails with the error of the last attempt
             WebSocketClient ws = getClient(scheme, {"timeout": 10000, "connect_timeout": 200,
                 "max_request_retries": 2});
-            date start = now_us();
+            int start = clock_get_monotonic_us();
             *hash<ExceptionInfo> err = connect(ws);
-            # each attempt waited for its connect timeout: the three attempts ran
-            assertGe(550ms, now_us() - start, scheme + ": three attempts of 200 ms ran");
+            # each attempt waited for its connect timeout: the three attempts ran (the monotonic clock: qore#6535)
+            assertGe(550000, clock_get_monotonic_us() - start, scheme + ": three attempts of 200 ms ran");
             if (!err) {
                 fail(scheme + ": the connect did not fail");
                 continue;

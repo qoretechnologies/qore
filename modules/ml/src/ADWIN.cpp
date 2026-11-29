@@ -11,7 +11,9 @@
 #include "QC_ADWIN.h"
 #include "ml_serialization.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 QoreADWIN::QoreADWIN(double delta) : delta(delta) {
 }
@@ -48,11 +50,11 @@ bool QoreADWIN::add(double value) {
                 if (merge_idx + 1 < (int)buckets.size()) {
                     Bucket& a = buckets[merge_idx];
                     Bucket& b = buckets[merge_idx + 1];
-                    int n_a = a.count;
-                    int n_b = b.count;
+                    int64_t n_a = a.count;
+                    int64_t n_b = b.count;
                     double mean_a = a.total / n_a;
                     double mean_b = b.total / n_b;
-                    int n_new = n_a + n_b;
+                    int64_t n_new = n_a + n_b;
                     double total_new = a.total + b.total;
                     // Combined variance: var(A+B) = var(A) + var(B) + nA*nB/(nA+nB) * (meanA-meanB)^2
                     double var_new = a.variance + b.variance
@@ -80,12 +82,12 @@ void QoreADWIN::shrinkWindow() {
     while (buckets.size() > 1) {
         // Compute stats for the oldest bucket (window 0) vs rest (window 1)
         const Bucket& oldest = buckets.front();
-        int n0 = oldest.count;
+        int64_t n0 = oldest.count;
         double sum0 = oldest.total;
         double var0 = oldest.variance;
         double mean0 = sum0 / n0;
 
-        int n1 = window_count - n0;
+        int64_t n1 = window_count - n0;
         double sum1 = window_sum - sum0;
         double var1 = window_var - var0
             - (double)n0 * n1 / window_count * (mean0 - sum1 / n1) * (mean0 - sum1 / n1);
@@ -103,12 +105,12 @@ void QoreADWIN::shrinkWindow() {
             // Recompute window_var from remaining buckets
             window_var = 0;
             double running_sum = 0;
-            int running_count = 0;
+            int64_t running_count = 0;
             for (size_t i = 1; i < buckets.size(); ++i) {
                 double bucket_mean = buckets[i].total / buckets[i].count;
                 if (running_count > 0) {
                     double old_mean = running_sum / running_count;
-                    int new_count = running_count + buckets[i].count;
+                    int64_t new_count = running_count + buckets[i].count;
                     window_var += buckets[i].variance
                         + (double)running_count * buckets[i].count / new_count
                         * (old_mean - bucket_mean) * (old_mean - bucket_mean);
@@ -127,12 +129,12 @@ void QoreADWIN::shrinkWindow() {
     }
 }
 
-bool QoreADWIN::testCut(int n0, double mean0, double var0,
-    int n1, double mean1, double var1) const {
+bool QoreADWIN::testCut(int64_t n0, double mean0, double var0,
+    int64_t n1, double mean1, double var1) const {
     // ADWIN cut test: |mean0 - mean1| >= epsilon_cut
     // epsilon_cut = sqrt((2/m) * variance * ln(2/delta')) + (2/(3m)) * ln(2/delta')
     // where m = 1/(1/n0 + 1/n1), delta' = delta / ln(n)
-    int n = n0 + n1;
+    int64_t n = n0 + n1;
     if (n < 2) {
         return false;
     }
@@ -161,7 +163,7 @@ double QoreADWIN::getMean() const {
     return window_sum / window_count;
 }
 
-int QoreADWIN::getWidth() const {
+int64_t QoreADWIN::getWidth() const {
     std::lock_guard<std::mutex> lk(mtx);
     return window_count;
 }
@@ -179,55 +181,84 @@ void QoreADWIN::reset() {
 // --- Serialization ---
 
 std::vector<uint8_t> QoreADWIN::serializeState() const {
+    std::lock_guard<std::mutex> lk(mtx);
     std::vector<uint8_t> buf;
     MLSerialization::writeScalar(buf, delta);
     MLSerialization::writeBool(buf, drift);
-    MLSerialization::writeScalar(buf, (double)total);
+    // the counts are 64-bit (qore#7852)
+    MLSerialization::writeInt64(buf, total);
     MLSerialization::writeScalar(buf, window_sum);
     MLSerialization::writeScalar(buf, window_var);
-    MLSerialization::writeInt32(buf, window_count);
-    MLSerialization::writeInt32(buf, (int32_t)buckets.size());
+    MLSerialization::writeInt64(buf, window_count);
+    MLSerialization::writeInt64(buf, (int64_t)buckets.size());
     for (const auto& b : buckets) {
         MLSerialization::writeScalar(buf, b.total);
         MLSerialization::writeScalar(buf, b.variance);
-        MLSerialization::writeInt32(buf, b.count);
+        MLSerialization::writeInt64(buf, b.count);
     }
     return buf;
 }
 
 QoreADWIN* QoreADWIN::deserializeState(const uint8_t* data, size_t len,
     ExceptionSink* xsink) {
+    using namespace MLSerialization;
     const uint8_t* ptr = data;
     size_t remaining = len;
 
-    double d = MLSerialization::readScalar(ptr, remaining, xsink);
+    double d = readScalar(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
-    bool dr = MLSerialization::readBool(ptr, remaining, xsink);
+    bool dr = readBool(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
-    double tot = MLSerialization::readScalar(ptr, remaining, xsink);
+    int64_t tot = readInt64(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
-    double ws = MLSerialization::readScalar(ptr, remaining, xsink);
+    double ws = readScalar(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
-    double wv = MLSerialization::readScalar(ptr, remaining, xsink);
+    double wv = readScalar(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
-    int wc = MLSerialization::readInt32(ptr, remaining, xsink);
+    int64_t wc = readInt64(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
-    int nb = MLSerialization::readInt32(ptr, remaining, xsink);
+    int64_t nb = readInt64(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
+
+    // the state must satisfy the invariants that the constructor and add() establish (qore#7852): delta is in
+    // (0, 1), the sums are finite, the window holds at most every observation, and each bucket (24 bytes in the
+    // state) holds at least one observation, the buckets together the whole window
+    if (!(d > 0 && d < 1.0)) {
+        stateError(xsink, "ADWIN", "delta is %g but must be greater than 0 and less than 1", d);
+        return nullptr;
+    }
+    if (checkFinite(ws, "ADWIN", "the window sum", xsink)
+        || checkFinite(wv, "ADWIN", "the window variance", xsink)
+        || checkRange(tot, 0, INT64_MAX, "ADWIN", "the number of observations", xsink)
+        || checkRange(wc, 0, tot, "ADWIN", "the window size", xsink)
+        || checkRange(nb, 0, std::min<int64_t>(wc, remaining / 24), "ADWIN", "the number of buckets", xsink)) {
+        return nullptr;
+    }
     std::deque<Bucket> bkts;
-    for (int i = 0; i < nb; ++i) {
-        double bt = MLSerialization::readScalar(ptr, remaining, xsink);
+    int64_t counted = 0;
+    for (int64_t i = 0; i < nb; ++i) {
+        double bt = readScalar(ptr, remaining, xsink);
         if (*xsink) { return nullptr; }
-        double bv = MLSerialization::readScalar(ptr, remaining, xsink);
+        double bv = readScalar(ptr, remaining, xsink);
         if (*xsink) { return nullptr; }
-        int bc = MLSerialization::readInt32(ptr, remaining, xsink);
+        int64_t bc = readInt64(ptr, remaining, xsink);
         if (*xsink) { return nullptr; }
+        if (checkFinite(bt, "ADWIN", "a bucket sum", xsink)
+            || checkFinite(bv, "ADWIN", "a bucket variance", xsink)
+            || checkRange(bc, 1, wc - counted, "ADWIN", "a bucket size", xsink)) {
+            return nullptr;
+        }
+        counted += bc;
         bkts.push_back(Bucket{bt, bv, bc});
+    }
+    if (checkEnd(remaining, "ADWIN", xsink)
+        || checkSize(counted, wc, "ADWIN", "the number of observations in the buckets", xsink)) {
+        return nullptr;
     }
 
     auto* adwin = new QoreADWIN(d);
     adwin->drift = dr;
-    adwin->total = (int64_t)tot;
+    adwin->total = tot;
     adwin->window_sum = ws;
     adwin->window_var = wv;
     adwin->window_count = wc;

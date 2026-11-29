@@ -26,6 +26,7 @@
 #include "QC_JsonSaxParser.h"
 
 #include <cerrno>
+#include <cstdarg>
 #include <ctype.h>
 #include <cmath>
 
@@ -124,6 +125,23 @@ JsonSaxParser::JsonSaxParser(ExceptionSink* xsink) {
 JsonSaxParser::~JsonSaxParser() {
 }
 
+void JsonSaxParser::raiseParseError(ParseState& state, const char* fmt, ...) {
+    if (*state.xsink) {
+        return;
+    }
+    SimpleRefHolder<QoreStringNode> desc(new QoreStringNode);
+    va_list args;
+    while (true) {
+        va_start(args, fmt);
+        int rc = desc->vsprintf(fmt, args);
+        va_end(args);
+        if (!rc) {
+            break;
+        }
+    }
+    state.xsink->raiseException("JSON-SAX-PARSE-ERROR", desc.release());
+}
+
 bool JsonSaxParser::checkSandboxLimits(ParseState& state) {
     // Fast path: no sandbox = no restrictions
     if (!state.smh) {
@@ -132,7 +150,7 @@ bool JsonSaxParser::checkSandboxLimits(ParseState& state) {
 
     // Check depth limit (allow up to JSON_MAX_NESTING_DEPTH, reject anything above)
     if (state.depth > JSON_MAX_NESTING_DEPTH) {
-        state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+        raiseParseError(state,
             "maximum nesting depth (%d) exceeded at line %d, column %d",
             JSON_MAX_NESTING_DEPTH, state.line_number, state.column);
         return false;
@@ -205,6 +223,9 @@ bool JsonSaxParser::cmpRestToken(ParseState& state, const char* tok) {
         ++tok;
     }
     int next = peek(state);
+    if (*state.xsink) {
+        return false;
+    }
     if (next == -1 || next == ',' || next == ']' || next == '}') {
         return true;
     }
@@ -245,7 +266,7 @@ QoreStringNode* JsonSaxParser::parseString(ParseState& state) {
         return nullptr;
     }
     if (open_ch != '"') {
-        state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+        raiseParseError(state,
             "unexpected text at line %d, column %d while parsing JSON string",
             state.line_number, state.column);
         return nullptr;
@@ -259,7 +280,7 @@ QoreStringNode* JsonSaxParser::parseString(ParseState& state) {
             return nullptr;
         }
         if (ch == -1) {
-            state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+            raiseParseError(state,
                 "premature end of input at line %d while parsing JSON string", state.line_number);
             return nullptr;
         }
@@ -282,7 +303,7 @@ QoreStringNode* JsonSaxParser::parseString(ParseState& state) {
                 return nullptr;
             }
             if (esc == -1) {
-                state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+                raiseParseError(state,
                     "premature end of input at line %d while parsing JSON string",
                     state.line_number);
                 return nullptr;
@@ -318,7 +339,7 @@ QoreStringNode* JsonSaxParser::parseString(ParseState& state) {
                                 return (unsigned)-1;
                             }
                             if (hx == -1 || !isxdigit((unsigned char)hx)) {
-                                state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+                                raiseParseError(state,
                                     "invalid unicode escape at line %d, column %d",
                                     state.line_number, state.column);
                                 return (unsigned)-1;
@@ -341,7 +362,7 @@ QoreStringNode* JsonSaxParser::parseString(ParseState& state) {
                             return nullptr;
                         }
                         if (c1 != '\\' || c2 != 'u') {
-                            state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+                            raiseParseError(state,
                                 "invalid JSON string: unpaired high surrogate \\u%04X at line %d, column %d",
                                 code, state.line_number, state.column);
                             return nullptr;
@@ -351,14 +372,14 @@ QoreStringNode* JsonSaxParser::parseString(ParseState& state) {
                             return nullptr;
                         }
                         if (low < 0xDC00 || low > 0xDFFF) {
-                            state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+                            raiseParseError(state,
                                 "invalid JSON string: high surrogate \\u%04X followed by \\u%04X, which is not "
                                 "a low surrogate, at line %d, column %d", code, low, state.line_number, state.column);
                             return nullptr;
                         }
                         code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
                     } else if (code >= 0xDC00 && code <= 0xDFFF) {
-                        state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+                        raiseParseError(state,
                             "invalid JSON string: unpaired low surrogate \\u%04X at line %d, column %d",
                             code, state.line_number, state.column);
                         return nullptr;
@@ -369,7 +390,7 @@ QoreStringNode* JsonSaxParser::parseString(ParseState& state) {
                     break;
                 }
                 default:
-                    state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+                    raiseParseError(state,
                         "invalid escape sequence at line %d, column %d",
                         state.line_number, state.column);
                     return nullptr;
@@ -378,7 +399,7 @@ QoreStringNode* JsonSaxParser::parseString(ParseState& state) {
         }
 
         if (ch >= 0 && ch <= 0x1F) {
-            state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+            raiseParseError(state,
                 "invalid control character 0x%02x in JSON string at line %d, column %d",
                 ch, state.line_number, state.column);
             return nullptr;
@@ -397,7 +418,7 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
         return false;
     }
     if (ch == '.') {
-        state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+        raiseParseError(state,
             "invalid number at line %d, column %d", state.line_number, state.column);
         return false;
     }
@@ -407,14 +428,14 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
         get(state);
         ch = peek(state);
         if (ch == -1 || !isdigit((unsigned char)ch)) {
-            state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+            raiseParseError(state,
                 "invalid number at line %d, column %d", state.line_number, state.column);
             return false;
         }
     }
 
     if (!isdigit((unsigned char)ch)) {
-        state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+        raiseParseError(state,
             "invalid number at line %d, column %d", state.line_number, state.column);
         return false;
     }
@@ -425,7 +446,7 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
         numstr.concat((char)ch);
         int next_ch = peek(state);
         if (next_ch != -1 && isdigit((unsigned char)next_ch)) {
-            state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+            raiseParseError(state,
                 "invalid number at line %d, column %d", state.line_number, state.column);
             return false;
         }
@@ -447,7 +468,7 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
         if (ch == '.') {
             // a number has one fraction, which precedes its exponent (RFC 8259 section 6)
             if (has_dot || has_e) {
-                state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+                raiseParseError(state,
                     "unexpected '.' in number at line %d, column %d", state.line_number, state.column);
                 return false;
             }
@@ -456,7 +477,7 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
             get(state);
             ch = peek(state);
             if (ch == -1 || !isdigit((unsigned char)ch)) {
-                state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+                raiseParseError(state,
                     "invalid number at line %d, column %d", state.line_number, state.column);
                 return false;
             }
@@ -475,7 +496,7 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
             break;
         } else if (ch == 'e' || ch == 'E') {
             if (has_e) {
-                state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+                raiseParseError(state,
                     "unexpected second exponent marker '%c' at line %d, column %d",
                     ch, state.line_number, state.column);
                 return false;
@@ -490,7 +511,7 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
             }
             ch = peek(state);
             if (ch == -1 || !isdigit((unsigned char)ch)) {
-                state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+                raiseParseError(state,
                     "invalid number at line %d, column %d", state.line_number, state.column);
                 return false;
             }
@@ -500,7 +521,7 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
             }
             continue;
         } else if (!isdigit((unsigned char)ch)) {
-            state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+            raiseParseError(state,
                 "unexpected character '%c' in number at line %d, column %d",
                 ch, state.line_number, state.column);
             return false;
@@ -556,7 +577,7 @@ bool JsonSaxParser::parseObject(ParseState& state) {
             break;
         }
         if (ch != '"') {
-            state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+            raiseParseError(state,
                 "unexpected text at line %d, column %d while parsing JSON object (expecting '\"' for key)",
                 state.line_number, state.column);
             return false;
@@ -576,7 +597,7 @@ bool JsonSaxParser::parseObject(ParseState& state) {
         skipWhitespace(state);
         ch = peek(state);
         if (ch != ':') {
-            state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+            raiseParseError(state,
                 "unexpected text at line %d, column %d while parsing JSON object (expecting ':')",
                 state.line_number, state.column);
             return false;
@@ -598,7 +619,7 @@ bool JsonSaxParser::parseObject(ParseState& state) {
         }
 
         if (ch != ',') {
-            state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+            raiseParseError(state,
                 "unexpected text at line %d, column %d while parsing JSON object (expecting ',' or '}')",
                 state.line_number, state.column);
             return false;
@@ -608,7 +629,7 @@ bool JsonSaxParser::parseObject(ParseState& state) {
         skipWhitespace(state);
     }
 
-    state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+    raiseParseError(state,
         "premature end of input at line %d while parsing JSON object", state.line_number);
     return false;
 }
@@ -662,7 +683,7 @@ bool JsonSaxParser::parseArray(ParseState& state) {
         }
 
         if (ch != ',') {
-            state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+            raiseParseError(state,
                 "unexpected text at line %d, column %d while parsing JSON array (expecting ',' or ']')",
                 state.line_number, state.column);
             return false;
@@ -672,7 +693,7 @@ bool JsonSaxParser::parseArray(ParseState& state) {
         skipWhitespace(state);
     }
 
-    state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+    raiseParseError(state,
         "premature end of input at line %d while parsing JSON array", state.line_number);
     return false;
 }
@@ -691,7 +712,7 @@ bool JsonSaxParser::parseValue(ParseState& state) {
         return false;
     }
     if (ch == -1) {
-        state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+        raiseParseError(state,
             "premature end of input at line %d while parsing JSON value", state.line_number);
         return false;
     }
@@ -742,7 +763,7 @@ bool JsonSaxParser::parseValue(ParseState& state) {
     if (*state.xsink) {
         return false;
     }
-    state.xsink->raiseException("JSON-SAX-PARSE-ERROR",
+    raiseParseError(state,
         "invalid input at line %d, column %d; unable to parse JSON value",
         state.line_number, state.column);
     return false;
@@ -792,8 +813,7 @@ int JsonSaxParser::parse(const QoreStringNode* json_str, ResolvedCallReferenceNo
         return -1;
     }
     if (peek(state) != -1) {
-        xsink->raiseException("JSON-SAX-PARSE-ERROR",
-            "extra text after JSON data at line %d, column %d", state.line_number, state.column);
+        raiseParseError(state, "extra text after JSON data at line %d, column %d", state.line_number, state.column);
         return -1;
     }
 
@@ -803,6 +823,10 @@ int JsonSaxParser::parse(const QoreStringNode* json_str, ResolvedCallReferenceNo
 int JsonSaxParser::parseStream(QoreObject* stream, ResolvedCallReferenceNode* callback,
     const QoreEncoding* encoding, ExceptionSink* xsink) {
     JsonStreamReadHandler read_handler(stream, encoding ? encoding : QCS_UTF8);
+    // the conversion of text in another encoding is opened before the stream is read
+    if (read_handler.init("parseStream", xsink)) {
+        return -1;
+    }
     JsonStreamReader reader(&read_handler);
 
     ParseState state;
@@ -835,8 +859,7 @@ int JsonSaxParser::parseStream(QoreObject* stream, ResolvedCallReferenceNode* ca
         return -1;
     }
     if (peek(state) != -1) {
-        xsink->raiseException("JSON-SAX-PARSE-ERROR",
-            "extra text after JSON data at line %d, column %d", state.line_number, state.column);
+        raiseParseError(state, "extra text after JSON data at line %d, column %d", state.line_number, state.column);
         return -1;
     }
 
@@ -959,7 +982,6 @@ JsonSaxParser::constructor() {
     @throw INVALID-ENCODING the JSON text in another encoding than UTF-8 is not valid in its encoding (it is
     converted to UTF-8 to be parsed), or a string or key of the JSON text is not valid UTF-8: the description has the
     line and column after its closing quote and the byte offset in its value of the first invalid byte sequence
-    (since json 3.0)
     @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
 */
 nothing JsonSaxParser::parse(string json_str, code callback) {
@@ -975,14 +997,30 @@ nothing JsonSaxParser::parse(string json_str, code callback) {
     parser.parseStream(fis, sub(hash<auto> e) { process_event(e); });
     @endcode
 
+    Text in another encoding than UTF-8 is converted to UTF-8 as it is read, once, with the state of the conversion
+    kept from one read to the next: a character cut off by the end of a read is converted with the next read, a byte
+    order mark at the start of text in UTF-16 or UTF-32 is removed (in the generic \c "UTF-16" encoding, or another
+    Unicode encoding without a byte order such as \c "UTF-32", it gives the byte order of the text, which is
+    big-endian without one), and the text of a stateful encoding (ex: \c "ISO-2022-JP", \c "UTF-7") is decoded in
+    the shift state left by the text before it; every encoding that @ref Qore::convert_encoding() "convert_encoding()"
+    converts to UTF-8 is supported, and the memory used does not depend on the size of the stream.
+
     @param is the input stream to read from (must support read() method)
     @param callback the callback code to execute for each SAX event
     @param encoding optional character encoding (default: UTF-8)
 
-    @throw JSON-SAX-PARSE-ERROR if there is a parsing error
-    @throw INVALID-ENCODING a string or key of the JSON text read in UTF-8 is not valid UTF-8; the description has
-    the line and column after its closing quote and the byte offset in its value of the first invalid byte sequence
-    (since json 3.0)
+    @throw JSON-SAX-PARSE-ERROR if there is a parsing error, or the stream raised an exception, which follows it; an
+    error reading the text (\c INVALID-ENCODING, \c ENCODING-CONVERSION-ERROR) is raised alone
+    @throw INVALID-ENCODING the text read in another encoding than UTF-8 is not valid in its encoding (a byte
+    sequence that is not a character of the encoding, or a character or shift sequence cut off by the end of the
+    stream): it is raised when the first such sequence is read, without reading the rest of the stream, and the
+    description has its byte offset in the bytes read from the stream (counting a byte order mark), ex:
+    <tt>"JsonSaxParser::parseStream(): the JSON text is not valid Shift_JIS: invalid byte sequence at byte offset
+    1234"</tt>; a string or key of the JSON text read in UTF-8 is not valid UTF-8: the description has the line and
+    column after its closing quote and the byte offset in its value of the first invalid byte sequence
+    @throw ENCODING-CONVERSION-ERROR \a encoding cannot be converted to UTF-8 (raised before the stream is read), or
+    the text has a byte sequence that has the form of a character of the encoding but is not defined in it (ex:
+    \c 0x81 in \c "Windows-1252"); the description has its byte offset in the stream
     @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
 */
 nothing JsonSaxParser::parseStream(Qore::InputStream[InputStream] is, code callback, *string encoding) {
