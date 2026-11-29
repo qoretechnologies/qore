@@ -3068,6 +3068,22 @@ add_executable(qore-user-signature-link-test examples/test/ir/user_signature_lin
 target_include_directories(qore-user-signature-link-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-user-signature-link-test PRIVATE libqore)
+add_executable(qore-dl-error-test examples/test/qore/misc/dl-error/dl_error_one_line.cpp)
+target_include_directories(qore-dl-error-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+# qore#8039: a binary module that the dynamic loader cannot load, as the library that it needs is in a directory that
+# the loader does not search (no run path, not next to the module, not in the library path of the tests); see
+# examples/test/qore/misc/dl-error/dl-error-one-line.qtest.  Neither is installed
+add_library(qore-dl-error-dep SHARED examples/test/qore/misc/dl-error/dl_error_dep.cpp)
+set_target_properties(qore-dl-error-dep PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/dl-error-test-dep
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/dl-error-test-dep)
+add_library(qore-dl-error-probe MODULE examples/test/qore/misc/dl-error/dl_error_probe_module.cpp)
+target_link_libraries(qore-dl-error-probe PRIVATE qore-dl-error-dep)
+set_target_properties(qore-dl-error-probe PROPERTIES
+    PREFIX "" OUTPUT_NAME QoreDlErrorProbe SUFFIX ".qmod"
+    SKIP_BUILD_RPATH TRUE
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/dl-error-test)
 add_executable(qore-aot-ir-instruction-test examples/test/ir/aot_ir_instruction_validation.cpp)
 target_include_directories(qore-aot-ir-instruction-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)

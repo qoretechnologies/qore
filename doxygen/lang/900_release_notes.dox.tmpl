@@ -3182,6 +3182,9 @@
       callback is cleared by a disconnect while the message is being delivered: the callback is read once before it
       is called, instead of being called as \c NOTHING, which raised \c REFERENCE-CALL-ERROR in the I/O worker
       (<a href="https://github.com/qoretechnologies/qore/issues/8041">issue 8041</a>)
+    - on macOS, the error of a binary module that the dynamic loader refuses, and the warning of a source module loaded
+      instead, are given on one line: dyld's message continued on indented lines
+      (<a href="https://github.com/qoretechnologies/qore/issues/8039">issue 8039</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
