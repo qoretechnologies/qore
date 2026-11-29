@@ -1515,6 +1515,12 @@
     connection's: code that polled another directory with it uses a connection to that directory
     (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
 
+    @par Library APIs Refuse the Files of Code Restricted from the File System
+    The HttpServer, WebUtil and UrlDownloader APIs that remove, create or read a file at a path that their caller gives
+    raise \c PERMISSION-DENIED for code restricted from the file system, also for a lent object (see
+    @ref Util::check_caller_file_access(); <a href="https://github.com/qoretechnologies/qore/issues/6980">issue
+    6980</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
 
     @par Direct Module Requirements in the Module Hash
