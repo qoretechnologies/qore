@@ -890,7 +890,9 @@ const PO_NO_EMBEDDED_LOGIC = PO_NO_EMBEDDED_LOGIC;
 const PO_NO_EXTERNAL_ACCESS = PO_NO_EXTERNAL_ACCESS;
 
 //! Disallows access to functionality that provides information about the computing environment
-/**
+/** With a sandbox, this option is the boundary for the host's secrets, such as the connections of the host and their
+    credentials: the other restrictions of functional domains do not hide them
+
     @see @ref no-external-info "%no-external-info"
 */
 const PO_NO_EXTERNAL_INFO = PO_NO_EXTERNAL_INFO;

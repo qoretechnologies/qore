@@ -1286,7 +1286,10 @@ DLLEXPORT bool qore_caller_may_read_external_info();
     qore_caller_may_read_external_info(); sandboxed callers are refused regardless.
     For sandboxed code that is not restricted from external information, the refusal protects only what such code
     cannot reach otherwise: it reads the host's environment itself, reaches a metadata endpoint if its network policy
-    allows it, and reads a file-backed Kerberos store if its file system policy allows it
+    allows it, and reads a file-backed Kerberos store if its file system policy allows it.
+    A sandbox or a restriction from @ref QDOM_EXTERNAL_INFO is the boundary for the host's secrets: code restricted
+    only from other functional domains (ex: PO_NO_FILESYSTEM, PO_NO_NETWORK) may receive them, and this returns true
+    for it
 
     @since %Qore 3.0
 */
