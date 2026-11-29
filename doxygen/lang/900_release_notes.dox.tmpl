@@ -1535,8 +1535,8 @@
 
     @par Library APIs Refuse the Files of Code Restricted from the File System
     Code restricted from the file system can no longer call FsUtil's path functions or create the file iterators,
-    writers and appenders of CsvUtil, FixedLengthUtil and Logger, and library APIs that use a file at a path that it
-    gives raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
+    writers and appenders of CsvUtil, FixedLengthUtil and Logger, and library APIs and schema loaders that use a file
+    that it names raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
