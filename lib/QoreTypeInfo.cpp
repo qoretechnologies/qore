@@ -528,12 +528,14 @@ qore_type_t QoreAcceptSpec::getFastType(const QoreTypeSpec& spec) {
     switch (spec.getTypeSpec()) {
         case QTS_TYPE:
             return spec.getRuntimeBaseType();
-        // the spec's type is the type of the container's values: only auto (or auto!) accepts every value as it is
+        // the spec's type is the type of the container's values: auto accepts every value as it is; not auto!, as a
+        // union with such a member keeps a value as it is only through an exact member (hasExactMember()), which
+        // auto! is not, so that the fast path would not give the result of the full acceptance there (a soft list
+        // spec always has a map, so it never has a fast type)
         case QTS_COMPLEXHASH:
-            return is_auto_vti(spec.getComplexHash()) ? NT_HASH : static_cast<qore_type_t>(-1);
+            return spec.getComplexHash() == autoTypeInfo ? NT_HASH : static_cast<qore_type_t>(-1);
         case QTS_COMPLEXLIST:
-        case QTS_COMPLEXSOFTLIST:
-            return is_auto_vti(spec.getComplexList()) ? NT_LIST : static_cast<qore_type_t>(-1);
+            return spec.getComplexList() == autoTypeInfo ? NT_LIST : static_cast<qore_type_t>(-1);
         default:
             return -1;
     }

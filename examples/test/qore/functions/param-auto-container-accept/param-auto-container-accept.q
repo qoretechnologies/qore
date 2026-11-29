@@ -3,10 +3,11 @@
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
-# the parameters of type hash<auto>, list<auto> and softlist<auto> (and their or-nothing types) take every hash or
-# list as it is, which the fast path of parameters accepts now (qore#7936); a hash or list freed under a weak reference
-# is no value for them (qore#7760), other values are converted (softlist<auto>) or refused as before; in every mode,
-# through calls of one and of two parameters, a method and a closure; see ../param-auto-container-accept.qtest
+# the parameters of type hash<auto> and list<auto> (and their or-nothing types) take every hash or list as it is,
+# which the fast path of parameters accepts now (qore#7936); a hash or list freed under a weak reference is no value
+# for them (qore#7760), other values are refused as before; softlist<auto>, hash<auto!>, list<auto!> and unions with
+# such members keep the full acceptance (conversions, the union's exact member); in every mode, through calls of one
+# and of two parameters, a method and a closure; see ../param-auto-container-accept.qtest
 
 %modern
 %allow-weak-references
@@ -54,6 +55,23 @@ string sub pnsl(*softlist<auto> l) {
     return desc(l);
 }
 
+string sub pnnh(hash<auto!> h) {
+    return desc(h);
+}
+
+string sub pnnl(list<auto!> l) {
+    return desc(l);
+}
+
+# a union whose first member converts a plain hash, and a member of auto! values
+string sub puh(union<hash<string, int>, hash<auto!>> h) {
+    return desc(h);
+}
+
+string sub pul(union<list<int>, list<auto!>> l) {
+    return desc(l);
+}
+
 # a parameter of the fast path with another one before it
 string sub p2h(int i, hash<auto> h) {
     return sprintf("%d %s", i, desc(h));
@@ -78,6 +96,8 @@ sub test_values(string kind, auto h, auto l) {
     call("*hash<auto>", string sub () { return pnh(h); });
     call("int, hash<auto>", string sub () { return p2h(1, h); });
     call("static method hash<auto>", string sub () { return C::h(h); });
+    call("hash<auto!>", string sub () { return pnnh(h); });
+    call("union<hash<string, int>, hash<auto!>>", string sub () { return puh(h); });
     code ch = string sub (hash<auto> x) { return desc(x); };
     call("closure hash<auto>", string sub () { return ch(h); });
     call("list<auto>", string sub () { return pl(l); });
@@ -85,6 +105,8 @@ sub test_values(string kind, auto h, auto l) {
     call("softlist<auto>", string sub () { return psl(l); });
     call("*softlist<auto>", string sub () { return pnsl(l); });
     call("int, list<auto>", string sub () { return p2l(1, l); });
+    call("list<auto!>", string sub () { return pnnl(l); });
+    call("union<list<int>, list<auto!>>", string sub () { return pul(l); });
     C c();
     call("method list<auto>", string sub () { return c.l(l); });
     code cl = string sub (list<auto> x) { return desc(x); };

@@ -2254,8 +2254,8 @@ public:
         @return true when the context is ready
     */
     DLLLOCAL bool ensureAOTContext(const char* name, ExceptionSink* xsink) const {
-        // the context is set once and kept: the check of each call is inline, without the frame of the
-        // materialization (qore#7936)
+        // the context, once materialized, stays until the function is registered again: the check of each call is
+        // inline, without the frame of the materialization (qore#7936)
         return cached_aot_ctx.load(std::memory_order_acquire) || materializeAOTContext(name, xsink);
     }
 
