@@ -118,6 +118,10 @@ public class SendCloudDataProvider inherits SendCloudDataProviderBase {
             if (sc_creds && child instanceof SendCloudDataProviderBase) {
                 cast<SendCloudDataProviderBase>(child).setSendCloudCredentials(sc_creds);
             }
+            # the child shares the credentials: it has the owner of this provider (qore#7945)
+            if (child instanceof SendCloudDataProviderBase) {
+                giveSecretOwnerTo(cast<SendCloudDataProviderBase>(child));
+            }
             return cast<AbstractDataProvider>(child);
         }
     }
