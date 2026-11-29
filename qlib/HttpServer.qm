@@ -2510,10 +2510,18 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     hash<string, hash<auto>> getListeners() {
         hash<string, hash<auto>> rv = {};
         foreach hash<auto> i in (listeners.pairIterator()) {
-            # a listener that was deleted while its stop runs is no value (qore#7760), and is left out (qore#8017)
+            # a listener that was deleted while its stop runs is no value (qore#7760), and is left out (qore#8017),
+            # also one that another thread deletes after the test
             *HttpListener l = i.value;
-            if (l) {
+            if (!l) {
+                continue;
+            }
+            try {
                 rv{i.key} = l.getInfo();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
             }
         }
         return rv;
@@ -3229,11 +3237,19 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         {
             lm.enter();
             on_exit lm.exit();
-            # a listener that was deleted is no value (qore#7760), and has no handlers left (qore#8017)
+            # a listener that was deleted is no value (qore#7760), and has no handlers left (qore#8017), also one that
+            # a request deletes after the test
             foreach auto v in (listeners.iterator()) {
                 *HttpListener l = v;
-                if (l) {
+                if (!l) {
+                    continue;
+                }
+                try {
                     handlers += l.getDedicatedSocketHandlers();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
                 }
             }
         }
@@ -4908,7 +4924,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             on_exit fast_routes_lock.unlock();
             targets = alt_svc_targets.values();
         }
-        # a listener that was deleted while its stop runs is no value (qore#7760), and is left out (qore#8017)
+        # a listener that was deleted while its stop runs is no value (qore#7760), and is left out (qore#8017), also
+        # one that another thread deletes after the test (see applyAltSvcToFastRoutes())
         foreach auto v in (targets) {
             *HttpListener l = v;
             if (l) {
@@ -4921,12 +4938,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** The sockets accepted from the listener, also those that are open, use it.  A listener whose socket is being
         stopped is ignored.
     */
-    private applyAltSvcToFastRoutes(HttpListener l) {
-        *string value = listener_alt_svc{string(l.getID())};
+    private applyAltSvcToFastRoutes(*HttpListener l) {
+        # a listener deleted by another thread (qore#8017) raises OBJECT-ALREADY-DELETED here too
         try {
+            *string value = listener_alt_svc{string(l.getID())};
             l.setHttpFastExtraHeaders(value ? {"Alt-Svc": value} : NOTHING);
         } catch (hash<ExceptionInfo> ex) {
-            # a listener that is being stopped
+            # a listener that is being stopped, or that was deleted
         }
     }
 
