@@ -1662,7 +1662,8 @@ struct AOTCompiledFunc {
     //! Owned full function IR for source-stripped debugging and handler IR lifetime.
     std::unique_ptr<QoreIRFunction> debug_ir;
     //! The IR that the native code was lowered from, when it is not debug_ir (see aotLowerUnrewrittenDebugIR())
-    /** The slot map refers to its instructions (QoreIRLValuePathInstruction slots), so it is kept with the function.
+    /** The slot map refers to its instructions and to the local variables owned by its background helpers.
+        Keep the graph alive through serialization.
     */
     std::unique_ptr<QoreIRFunction> native_ir;
     //! the source file of the function's code (the file of its first location; see aotIRFunctionSourceFile())
@@ -26690,7 +26691,9 @@ bool QoreAOT::compile(QoreProgram* pgm,
             if (QoreIRVerifier::verify(*ir_func, verify_error)) {
                 // The top-level debug graph must still reach the statements after a dismissed throw.
                 // Generate the LLVM body from the same terminating throw as ordinary native code.
-                std::unique_ptr<QoreIRFunction> separate_native;
+                // Slot identities can refer to locals owned by either graph's background helpers.
+                // Keep the two graphs under one owner through slot-map serialization.
+                auto& separate_native = ir_func->native_throw_body;
                 if (ir_func->has_throw_dismissal) {
                     separate_native = std::make_unique<QoreIRFunction>("_toplevel");
                     separate_native->emit_debug_statements = ir_func->emit_debug_statements;
@@ -26816,6 +26819,9 @@ bool QoreAOT::compile(QoreProgram* pgm,
                             ir_func = nullptr;
                         }
                     }
+                    // If there is no serializable debug IR, keep the graph for its slot identities alone.
+                    cf.native_ir.reset(ir_func);
+                    ir_func = nullptr;
                     const size_t owner_index = compiled_funcs.size();
                     compiled_funcs.push_back(std::move(cf));
                     ++compiled_count;
