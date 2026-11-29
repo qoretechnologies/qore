@@ -1492,6 +1492,16 @@ conn.checkSandboxAccess(True);
         return !creator_proof || !exists caller || caller != creator_proof.getOwnerProgramId();
     }
 
+    #! Returns the program id of the code that created the connection, if known (qore#7864)
+    /** For the classes of the connection's own module family that hand the secrets of a client that they create for a
+        restricted borrower to the creator (see isRestrictedBorrower())
+
+        @since %ConnectionProvider 3.1
+    */
+    final private:hierarchy *int getCreatorProgramId() {
+        return creator_proof ? creator_proof.getOwnerProgramId() : NOTHING;
+    }
+
     #! Returns the functional domains that the code that is lent the connection is confined for
     /** The domains that its clients use (see getConnectionDomainsImpl()), and \c FILESYSTEM if its members can name
         files that its module code reads (see getFilePathOptions() and canUseFilePathsImpl())

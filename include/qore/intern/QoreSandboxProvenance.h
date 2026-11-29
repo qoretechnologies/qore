@@ -311,6 +311,22 @@ DLLLOCAL QoreParseOptions qore_callable_origin_restrictions_po(const QoreValue v
 DLLLOCAL QoreValue qore_sandbox_call_governed(const ResolvedCallReferenceNode* factory, QoreProgram* governed,
     const QoreListNode* args, ExceptionSink* xsink);
 
+//! Implements SandboxManager::callGovernedComposed() (qore#7962)
+/** As qore_sandbox_call_governed(), except that the sandbox of the call is the composition of the sandbox that
+    governs the calling code (for each purpose: the managers that a policy check and the governance of the calling
+    code use, with the same barrier rules) and the sandbox of \a governed: never weaker than either.  The calling code
+    may be governed by a restricting sandbox; its functional domains must not be restricted.  Refused, before
+    \a factory is called, if the composition has members of different isolation domains
+
+    @param factory the host code to call
+    @param governed the Program whose sandbox is composed with the calling code's (referenced by the caller for the
+    call)
+    @param args the arguments for \a factory
+    @param xsink for exceptions: SANDBOX-CALL-GOVERNED-ERROR if the call is refused, or those of \a factory
+*/
+DLLLOCAL QoreValue qore_sandbox_call_governed_composed(const ResolvedCallReferenceNode* factory,
+    QoreProgram* governed, const QoreListNode* args, ExceptionSink* xsink);
+
 //! Returns the restrictions of the code that authored a callable value or object as parse options (qore#7056)
 /** As qore_callable_origin_restrictions_po(), without the restrictions that module or builtin code recorded when it
     created the value for the code that called it: the restrictions of a closure, function or method of a Program that
@@ -366,6 +382,7 @@ public:
 private:
     const QoreSandboxProvenanceHelper* old_boundary;
     unsigned old_depth;
+    const QoreSandboxContext* old_context;
     QoreSandboxPolicyBarrierHelper barrier;
 };
 

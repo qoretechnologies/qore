@@ -417,7 +417,8 @@ save_thread_data(h);
     can save data in it; nothing can be saved while the values saved by those destructors are freed then (this
     function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
     release is repeated while data is left, and data saved during its last repetition is not saved (without an
-    exception)
+    exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
+    family had been released before (since %Qore 3.0; issue #7398)
 
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
     are freed
@@ -452,7 +453,8 @@ save_thread_data("key1", value);
     can save data in it; nothing can be saved while the values saved by those destructors are freed then (this
     function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
     release is repeated while data is left, and data saved during its last repetition is not saved (without an
-    exception)
+    exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
+    family had been released before (since %Qore 3.0; issue #7398)
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data

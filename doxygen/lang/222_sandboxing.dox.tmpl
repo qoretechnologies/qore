@@ -1104,7 +1104,12 @@ authenticate();
     \c qore_transfer_object_to_caller()); the transfer is one-way, and only to sandboxed code at the enforcement level
     of tenant isolation.  The bound of the rule: an object that the code of a trusted class creates directly in a
     method of an object that a sandbox owns, while it serves that sandbox, is that sandbox's, also if the method stores
-    it in a static member or a global variable, where other code can reach it.
+    it in a static member or a global variable, where other code can reach it.  A copy (\c copy()) keeps the
+    provenance and the owner of the object that it copies, also when trusted code makes it for the sandboxed code that
+    it serves: a copy of an object that a sandbox does not own, such as a per-caller copy of a shared object, is owned
+    by no sandbox and cannot be transferred, so that copying never gives a sandbox an object of another owner; to give
+    the caller an object of its own, the trusted code creates a new object while it serves the caller and transfers
+    it, or creates it in a method of an object that the caller owns.
 
     The rule does not apply to:
     - a write of a member of \c self, or of an object of the writing code's class or of a subclass of it, whose behavior
@@ -1231,6 +1236,17 @@ authenticate();
 
     Code that a @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()" call runs acts for the
     application of the governed %Program, as before.
+
+    Host code that a sandbox may already govern (host code that a sandboxed caller calls) applies the sandbox of a
+    %Program to an operation with
+    @ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()" (qore#7962): the call
+    is governed by the composition of the sandbox that governs the calling code and the sandbox of the %Program, so
+    every policy and limit of both applies, and the code of the call acts for the calling code's application where a
+    sandbox governs the calling code (else for the governed %Program's).  It is never weaker than either sandbox, so it
+    needs no trust: it replaces deciding from @ref Qore::SandboxManager::isSandboxed() "SandboxManager::isSandboxed()"
+    whether a call must be governed, which a policy barrier or a system-policy capability can make true while no
+    policy applies.  In a system-policy capability, a sandbox that a governed call applies governs the policy of the
+    call, while the policy of the code that called the capability stays masked.
 
     @since %Qore 3.0
 
@@ -2887,7 +2903,11 @@ socket) and connects to the checked addresses only
     that it does not trust, such as the code of a tenant: the isolation of tenants from each other and from the host
     relies on this rule.  The modules check what they can for code that is trusted with them (the \c jni module, for
     example, makes a call from Java into %Qore for code that a sandbox governs only in the %Program of that code), but
-    this does not make the runtimes safe for code that is not trusted.
+    this does not make the runtimes safe for code that is not trusted.  Likewise, such a sandbox is no boundary for
+    the internals of an object that the host lends to the code it governs: that code may read the object's members,
+    \c private:internal members included, with the \c reflection module.  So when a class refuses to give sandboxed
+    callers the credentials it holds, that refusal protects them only from code restricted by parse options or
+    governed by a sandbox that refuses uncontrolled APIs.
 
     A refused call runs no code: the refusal comes once the variant of the call is known and before any of its
     default arguments is evaluated.  The rule applies to builtin code (implemented in C++, such as the Java and Python
