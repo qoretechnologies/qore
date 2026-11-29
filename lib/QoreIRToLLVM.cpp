@@ -4649,24 +4649,25 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
         return false;
     }
     // qore_rt_iterator_cleanup_frame() walks the table forwards, matching the order of the inline sequence it
-    // replaces
-    for (size_t i = 0; i < count; ++i) {
-        if (i && !(i % 100)
+    // replaces: the iterators last created first (see emitIteratorCleanup())
+    for (size_t i = count; i > 0; --i) {
+        if (i != count && !((count - i) % 100)
                 && qore_check_cancel(nullptr, "JIT iterator cleanup slot registration")) {
             // nothing reads the table yet: the inline form stays
             iterator_cleanup_table.clear();
             return false;
         }
-        if (!isCleanupFrameSlotCandidate(iterator_cleanup_allocas[i])) {
+        if (!isCleanupFrameSlotCandidate(iterator_cleanup_allocas[i - 1])) {
             iterator_cleanup_table.clear();
             return false;
         }
-        iterator_cleanup_table.add(iterator_cleanup_allocas[i], 0);
+        iterator_cleanup_table.add(iterator_cleanup_allocas[i - 1], 0);
     }
     // the iterators that an exception exit releases with the statement temporaries: those without a place among the
     // locals, which the release of the locals releases (see positionIterators())
     if (!positioned_iterator_allocas.empty()) {
-        for (llvm::Value* alloca_ptr : iterator_cleanup_allocas) {
+        for (size_t i = count; i > 0; --i) {
+            llvm::Value* alloca_ptr = iterator_cleanup_allocas[i - 1];
             if (!positioned_iterator_alloca_set.count(alloca_ptr)) {
                 iterator_cleanup_unpositioned_table.add(alloca_ptr, 0);
             }
@@ -8102,11 +8103,14 @@ void QoreIRToLLVM::emitIteratorCleanup(llvm::Module& module, bool skip_positione
     if (iterator_cleanup_allocas.empty()) {
         return;
     }
-    // in a function with a fold whose values or temporaries are released before its iterator, the iterators that are
-    // not positioned are released first, last created first, a fold's after its values and the temporaries of its
-    // expression (see finalizeFoldExitReleases()), as the AST interpreter unwinds nested operators (a map in a fold's
-    // expression before the fold, a map around a fold after it) and as the IR interpreter releases operator iterators
-    // (releaseStatementIterators()); their slots are cleared, so the releases below find none of them.  A fold's
+    // the iterators are released last created first, as the AST interpreter unwinds nested operators (a map in a
+    // fold's expression before the fold, a map around a fold after it) and nested foreach statements, and as the IR
+    // interpreter releases operator iterators (releaseStatementIterators()), in every function (qore#8006): an
+    // exit that releases them all here (the error return, the C++ unwind's landing pad, the deoptimization block, a
+    // return) released them in the order of their creation in a function without a fold.  In a function with a fold
+    // whose values or temporaries are released before its iterator, the iterators that are not positioned are
+    // released first, a fold's after its values and the temporaries of its expression (see
+    // finalizeFoldExitReleases()); their slots are cleared, so the releases below find none of them.  A fold's
     // iterator is never a positioned one (see registerPositionedIterator())
     const bool folds = !fold_exit_release_iterators.empty();
     if (folds) {
@@ -8139,8 +8143,8 @@ void QoreIRToLLVM::emitIteratorCleanup(llvm::Module& module, bool skip_positione
     }
     auto helper = module.getOrInsertFunction("qore_rt_iterator_cleanup",
             llvm::FunctionType::get(void_type, {ptr_type}, false));
-    for (size_t i = 0, e = iterator_cleanup_allocas.size(); i < e; ++i) {
-        llvm::Value* alloca_ptr = iterator_cleanup_allocas[i];
+    for (size_t i = iterator_cleanup_allocas.size(); i > 0; --i) {
+        llvm::Value* alloca_ptr = iterator_cleanup_allocas[i - 1];
         bool positioned = positioned_iterator_alloca_set.count(alloca_ptr);
         if (skip_positioned && positioned) {
             continue;

@@ -3,9 +3,9 @@
 %allow-weak-references
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
 # accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
-# (qore#7930, qore#7976, qore#7974).  With the argument "debug", the cases run with a debugger attached, so that the
-# functions of an AOT executable run their debug IR, the frames hold the values of their returns, and the debugger
-# dismisses the DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the function goes on after it)
+# (qore#7930, qore#7976, qore#7974, qore#8006).  With the argument "debug", the cases run with a debugger attached, so
+# that the functions of an AOT executable run their debug IR, the frames hold the values of their returns, and the
+# debugger dismisses the DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the function goes on after it)
 
 our list<string> log;
 
@@ -505,6 +505,232 @@ sub pf_normal_sel() {
     auto r = foldl g($1.n, $2.n, "none"), (select new It("sf"), b($1, "none"));
     log += "result " + r.n;
 }
+# select, map-select and hash map-select whose body or predicate reads $2 (the implicit arguments, which makes
+# the operator push its element as the argument list) and raises, with and without a handler in the function,
+# over iterators and typed lists, nested, and with elements whose destructors print: the element is released
+# before the partial result and the source, as the AST interpreter unwinds the operator, also when the Phi of a
+# predicate (($2 ?? $1).n) gave it (qore#8006)
+class PH {
+    public {
+        string n;
+    }
+    constructor(string nn) {
+        n = nn;
+    }
+    destructor() {
+        printf("  dtor %s\n", n);
+        log += "rel " + n;
+    }
+}
+class PIt inherits It {
+    constructor(string pp, int m = 3) : It(pp, m) {
+    }
+    auto getValue() {
+        return new PH(p + i);
+    }
+}
+PH sub pf(PH h, string name) { if (h.n == name) { throw "BODY"; } return h; }
+
+sub sx_sel() { list r = select new It("sa", 4), ($2 ?? f($1, "sa3")).n != ""; }
+sub sx_sel_list() { list r = select hl("sb"), ($2 ?? f($1, "sb2")).n != ""; }
+sub sx_sel_lit() { list r = select new LIt("sq", 4), ($2 ?? f($1, "sq3")).n != ""; }
+sub sx_msel_body() { list r = map ($2 ?? f($1, "sc3")), new It("sc", 4), b($1, "none"); }
+sub sx_msel_pred() { list r = map $1, new It("sd", 4), ($2 ?? f($1, "sd3")).n != ""; }
+sub sx_msel_both() { list r = map ($2 ?? f($1, "se3")), new It("se", 4), ($2 ?? $1).n != ""; }
+sub sx_msel_new() { list r = map ($2 ?? f(new H($1.n + "x"), "sf2x")), new It("sf"), ($2 ?? $1).n != ""; }
+sub sx_msel_list() { list r = map ($2 ?? f($1, "sr2")), hl("sr"), ($2 ?? $1).n != ""; }
+sub sx_sel_print() { list r = select new PIt("ta", 4), ($2 ?? pf($1, "ta3")).n != ""; }
+sub sx_msel_print() { list r = map ($2 ?? pf($1, "tb3")), new PIt("tb", 4), ($2 ?? $1).n != ""; }
+sub sx_sel_h() {
+    try {
+        list r = select new It("ua", 4), ($2 ?? f($1, "ua3")).n != "";
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub sx_msel_body_h() {
+    try {
+        list r = map ($2 ?? f($1, "ub3")), new It("ub", 4), b($1, "none");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub sx_msel_pred_h() {
+    try {
+        list r = map $1, new It("uc", 4), ($2 ?? f($1, "uc3")).n != "";
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub sx_msel_print_h() {
+    try {
+        list r = map ($2 ?? pf($1, "ud3")), new PIt("ud", 4), ($2 ?? $1).n != "";
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+# nested operators
+sub sx_sel_nested() {
+    list r = select new LIt("sg", 2), (select new LIt("sh" + $1.n, 3), ($2 ?? f($1, "shsg22")).n != "").size() > 0;
+}
+sub sx_msel_nested() {
+    list r = map (map ($2 ?? f($1, "sjsi22")), new LIt("sj" + $1.n, 3), ($2 ?? $1).n != ""), new LIt("si", 2),
+        ($2 ?? $1).n != "";
+}
+sub sx_sel_in_map() {
+    list r = map (select new LIt("sl" + $1.n, 3), ($2 ?? f($1, "slsk22")).n != ""), new LIt("sk", 2);
+}
+sub sx_msel_in_sel() {
+    list r = select new LIt("ve", 2), (map ($2 ?? f($1, "vfve22")), new LIt("vf" + $1.n, 3), ($2 ?? $1).n != "").size();
+}
+sub sx_nested_h() {
+    try {
+        list r = map (select new LIt("vh" + $1.n, 3), ($2 ?? f($1, "vhvg22")).n != ""), new LIt("vg", 2);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+# two or more operators in a function without a fold, whose exits release the iterators last created first
+# (qore#8006)
+sub sx_two_maps() { list r = map (map f($1, "snsm22"), new LIt("sn" + $1.n, 2)), new LIt("sm", 2); }
+sub sx_map_sel() { list r = map (select new LIt("sp" + $1.n, 2), b($1, "spso22")), new LIt("so", 2); }
+sub sx_three() {
+    list r = map (map (select new LIt("wc" + $1.n, 2), b($1, "wcwbwa121")), new LIt("wb" + $1.n, 2)),
+        new LIt("wa", 2);
+}
+sub sx_two_maps_list() { list r = map (map f($1, "wd2"), new LIt("wd", 3)), hl("we"); }
+sub sx_two_maps_bi() {
+    list r = map (map (1 / ($1.n == "wgwf22" ? 0 : 1)), new LIt("wg" + $1.n, 2)), new LIt("wf", 2);
+}
+#! an iterator whose next() raises after its first element when its prefix is \a r
+class XNIt inherits LIt {
+    public {
+        string r;
+    }
+    constructor(string pp, string rr) : LIt(pp, 2) {
+        r = rr;
+    }
+    bool next() {
+        if (i == 1 && p == r) {
+            throw "NEXT";
+        }
+        return It::next();
+    }
+}
+sub sx_next3() {
+    list r = map (map (map $1.n, new XNIt("xa" + $1.n, "xaxbxc12")), new LIt("xb" + $1.n, 2)), new LIt("xc", 2);
+}
+sub sx_next_sel() {
+    list r = map (map (select new XNIt("xd" + $1.n, "xdxexf12"), $1.n != ""), new LIt("xe" + $1.n, 2)),
+        new LIt("xf", 2);
+}
+sub sx_msel_pred_only() { list r = map f($1, "ya3"), new It("ya", 4), ($2 ?? $1).n != ""; }
+sub sx_msel_tlist_h() {
+    try {
+        list r = map ($2 ?? f($1, "yb2")), hl("yb"), ($2 ?? $1).n != "";
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub sx_hmsel() { hash r = map {$1.n: f($1, "yc3")}, new It("yc", 4), ($2 ?? $1).n != ""; }
+sub sx_hmsel2() { hash r = map {$1.n: ($2 ?? f($1, "yd3"))}, new It("yd", 4), ($2 ?? $1).n != ""; }
+sub sx_hmsel_h() {
+    try {
+        hash r = map {$1.n: ($2 ?? f($1, "ye3"))}, new It("ye", 4), ($2 ?? $1).n != "";
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub sx_hmsel_tlist() { hash r = map {$1.n: ($2 ?? f($1, "yf2"))}, hl("yf"), ($2 ?? $1).n != ""; }
+sub sx_hmsel_tlist_h() {
+    try {
+        hash r = map {$1.n: ($2 ?? f($1, "yg2"))}, hl("yg"), ($2 ?? $1).n != "";
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub sx_msel_recv() { list r = map ($2 ?? $1).raise("yh3"), new It("yh", 4), ($2 ?? $1).n != ""; }
+sub sx_msel_pred_raise() { list r = map ($2 ?? $1), new It("yi", 4), ($2 ?? $1).raise("yi3") != ""; }
+sub sx_msel_lit() { list r = map ($2 ?? f($1, "yj3")), new LIt("yj", 4), ($2 ?? $1).n != ""; }
+
+#! an object whose constructor raises when its name is \a r
+class XC {
+    constructor(string n, string r) {
+        if (n == r) {
+            throw "CTOR";
+        }
+    }
+}
+sub sx_ctor() { list r = map (map new XC($1.n, "zbza12"), new LIt("zb" + $1.n, 2)), new LIt("za", 2); }
+sub sx_ctor3() {
+    list r = map (map (map new XC($1.n, "zezdzc121"), new LIt("ze" + $1.n, 2)), new LIt("zd" + $1.n, 2)),
+        new LIt("zc", 2);
+}
+sub sx_ctor_sel() {
+    list r = map (select new LIt("zg" + $1.n, 2), exists new XC($1.n, "zgzf12")), new LIt("zf", 2);
+}
+sub sx_bi() {
+    list r = map (map ($1.n == "zizh12" ? 1 / ($1.n.size() - $1.n.size()) : 1), new LIt("zi" + $1.n, 2)),
+        new LIt("zh", 2);
+}
+#! an iterator whose elements are iterators (LIt, or IIt with depth > 1), whose releases are logged
+class IIt inherits LIt {
+    public {
+        int depth;
+    }
+    constructor(string pp, int d) : LIt(pp, 2) {
+        depth = d;
+    }
+    auto getValue() {
+        return depth > 1 ? new IIt(p + i, depth - 1) : new LIt(p + i, 2);
+    }
+}
+sub sx_iters() { list r = map (map (map f($1, "ua112"), $1), $1), new IIt("ua", 2); }
+sub sx_iters_bi() {
+    list r = map (map (map ($1.n == "ub112" ? 1 / ($1.n.size() - $1.n.size()) : 1), $1), $1), new IIt("ub", 2);
+}
+sub sx_iters_sel() { list r = map (select (map $1, $1), b($1, "uc112")), new IIt("uc", 2); }
+# a borrowed Phi in a select and a map with a handler, in a fold's expression, a chain of Phis and a ?: operator
+# (qore#8006)
+sub sx_v_sel_h() {
+    try {
+        list r = select new It("va", 4), ($2 ?? $1).raise("va3") != "";
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub sx_v_sel_n_h() {
+    try {
+        list r = select new It("vb", 4), ($2 ?? $1).n != "" && b($1, "vb3");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub sx_v_map_h() {
+    try {
+        list r = map ($2 ?? $1).raise("vc3"), new It("vc", 4);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub sx_v_map_n_h() {
+    try {
+        list r = map ($2 ?? $1).n + f($1, "vd3").n, new It("vd", 4);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub sx_v_fold() { auto r = foldl ($3 ?? $2).n + f($2, "ve3").n, new It("ve", 4); }
+sub sx_v_chain() { list r = map ($2 ?? f($1, "vg3")), new It("vg", 4), (($2 ?? $1) ?? $1).n != ""; }
+sub sx_v_ternary() { list r = map ($2 ?? f($1, "vh3")), new It("vh", 4), ($2 ? $2 : $1).n != ""; }
+sub sx_v_ternary_h() {
+    try {
+        list r = map ($2 ?? f($1, "vi3")), new It("vi", 4), ($2 ? $2 : $1).n != "";
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub sx_v_foreach() { foreach H h in (new It("vj", 4)) { auto x = ($2 ?? h).n + f(h, "vj3").n; } }
 # a raise in the fold's own frame, which the debugger dismisses
 sub foldl_dismiss() {
     int zero = 0;
@@ -532,6 +758,14 @@ const Cases = (
     "pf_map_fold_dismiss", "pf_local", "pf_local_assigned", "pf_nested", "pf_nested_outer", "pf_in_map",
     "pf_map_handler", "pf_stage_handler", "pf_sel_handler", "pf_first_handler", "pf_two_maps_handler", "pf_normal",
     "pf_normal_first", "pf_normal_add", "pf_normal_two_maps", "pf_normal_sel_map", "pf_normal_local", "pf_normal_sel",
+    "sx_sel", "sx_sel_list", "sx_sel_lit", "sx_msel_body", "sx_msel_pred", "sx_msel_both", "sx_msel_new",
+    "sx_msel_list", "sx_sel_print", "sx_msel_print", "sx_sel_h", "sx_msel_body_h", "sx_msel_pred_h", "sx_msel_print_h",
+    "sx_sel_nested", "sx_msel_nested", "sx_sel_in_map", "sx_msel_in_sel", "sx_nested_h", "sx_two_maps", "sx_map_sel",
+    "sx_three", "sx_two_maps_list", "sx_two_maps_bi", "sx_next3", "sx_next_sel", "sx_msel_pred_only", "sx_msel_tlist_h",
+    "sx_hmsel", "sx_hmsel2", "sx_hmsel_h", "sx_hmsel_tlist", "sx_hmsel_tlist_h", "sx_msel_recv", "sx_msel_pred_raise",
+    "sx_msel_lit", "sx_ctor", "sx_ctor3", "sx_ctor_sel", "sx_bi", "sx_iters", "sx_iters_bi", "sx_iters_sel",
+    "sx_v_sel_h", "sx_v_sel_n_h", "sx_v_map_h", "sx_v_map_n_h", "sx_v_fold", "sx_v_chain", "sx_v_ternary",
+    "sx_v_ternary_h", "sx_v_foreach",
     "foldl_dismiss",
 );
 

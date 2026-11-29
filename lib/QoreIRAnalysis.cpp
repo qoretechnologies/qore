@@ -787,11 +787,61 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
     // operand of: the AST interpreter's operator holds the element (ValueOptionalRefHolder) and releases it when the
     // exception unwinds the operator, after the temporaries of the expression that raised (qore#5670)
     std::vector<uint8_t> loop_elements(groups.size(), 0);
+    // the elements of functional operators that their code gets as the implicit argument at run time (an operator
+    // over a list reads them from it, PushImplicitArg), which the operator holds as it holds an iterator's
+    std::vector<uint8_t> elements(groups.size(), 0);
+    // the values of the implicit arguments, which the code borrows from the argument list
+    std::vector<uint8_t> implicit_args(groups.size(), 0);
+    bool phis = false;
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
             if (inst->opcode == QoreIROpcode::IteratorNext && inst->result.isValid()
                     && inst->result.id < loop_elements.size()) {
                 loop_elements[inst->result.id] = 1;
+                elements[inst->result.id] = 1;
+            } else if (inst->opcode == QoreIROpcode::PushImplicitArg && !inst->operands.empty()
+                    && inst->operands[0].isValid() && inst->operands[0].id < elements.size()) {
+                elements[inst->operands[0].id] = 1;
+            } else if (inst->opcode == QoreIROpcode::LoadImplicitArg && inst->result.isValid()
+                    && inst->result.id < implicit_args.size()) {
+                implicit_args[inst->result.id] = 1;
+            } else if (inst->opcode == QoreIROpcode::Phi) {
+                phis = true;
+            }
+        }
+    }
+    // a Phi that gives an element or an implicit argument, and at least one element (($2 ?? $1).n), is the element
+    // too: the AST interpreter's ?? and ?: operators give the value that they choose as their operand gives it, which
+    // the operator and the argument list hold, so a member read holds no receiver of its own, and the element is
+    // released when the exception unwinds the operator, before its partial result and its source, as a loop element
+    // is; given the class of a receiver, the frame released it after them (qore#8006)
+    for (bool changed = phis; changed;) {
+        changed = false;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                if (inst->opcode != QoreIROpcode::Phi || !inst->result.isValid()
+                        || inst->result.id >= elements.size() || elements[inst->result.id]) {
+                    continue;
+                }
+                bool element = false;
+                bool borrowed = true;
+                for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(inst.get())->incoming) {
+                    if (!inc.value.isValid() || inc.value.id >= elements.size()) {
+                        borrowed = false;
+                        break;
+                    }
+                    if (elements[inc.value.id]) {
+                        element = true;
+                    } else if (!implicit_args[inc.value.id]) {
+                        borrowed = false;
+                        break;
+                    }
+                }
+                if (element && borrowed) {
+                    elements[inst->result.id] = 1;
+                    loop_elements[inst->result.id] = 1;
+                    changed = true;
+                }
             }
         }
     }
