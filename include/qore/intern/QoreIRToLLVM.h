@@ -58,6 +58,7 @@ class FunctionEntry;
 
 class QoreIRFunction;
 struct QoreJITObjectLayout;
+struct QoreValueLayout;
 class QoreCallTargetCheckCache;
 class QoreIRBasicBlock;
 class QoreIRBlockReachability;
@@ -1230,6 +1231,10 @@ private:
     //! (giveFallbackArgCleanupCopies()): the fast path empties them, the fallback leaves them as the runtime does,
     //! and the release of a slot tests it inline, so that LLVM removes the release from the fast path (qore#7850)
     std::unordered_set<llvm::Value*> fallback_given_cleanup_slots;
+    //! Argument cleanup arrays that a call gives to qore_rt_clear_given_arg_cleanups() (emitArgCleanupClearIntern()):
+    //! the addresses of their slots escape the function on the fast path too, so the cold fallback of the call is
+    //! given the slots themselves (see giveFallbackArgCleanupCopies())
+    std::unordered_set<llvm::Value*> runtime_cleared_arg_cleanups;
     //! Cleanup allocas that the call that uses their value clears when it returns (the slots of the reads of foreach
     //! variables that keep the object of a weak reference for a call, qore#6594): they hold a value only between the
     //! read and the call, so only an exception edge or an exit releases them, not the end of the statement
@@ -1889,6 +1894,11 @@ private:
         stores and its release on the fast path too (qore#7850).  Returns @a arg_cleanups itself for an array that
         buildArgCleanupArray() did not make or makes only when a read through a reference holds its value (it may be
         null).  The release of a copied slot tests it inline (fallback_given_cleanup_slots, emitCleanupSlotRelease()).
+        Returns @a arg_cleanups itself too for an array that the fast path of the call gives to
+        qore_rt_clear_given_arg_cleanups() (runtime_cleared_arg_cleanups; the fast path is emitted first): the
+        addresses of its slots escape on the fast path too, so the copies would not let LLVM promote the slots or fold
+        the tests of their releases, and the tests would only add two blocks for each release, which counts against
+        getBigFunctionThreshold() and can keep the exit cleanup calls (inlineExitCleanupCalls(), big-fn).
 
         @param copied_slots [out] each slot and its copy, which restoreFallbackArgCleanupCopies() copies back after
         the call
@@ -2354,6 +2364,31 @@ private:
     //! returns an i1 that is true if \a value is a weakly shared list or hash (the test of emitWeakShareCheck(), without
     //! the reference count), which a store may have copied (qore#7342)
     llvm::Value* emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value);
+    //! returns an i1 that is false if \a value is a deleted object or a list or hash freed under a weak reference (the
+    //! test of qore_rt_value_is_live(), qore#7760), made inline with the layout of the libqore that runs the code
+    //! (qore#7850; see emitWithValueLayout())
+    llvm::Value* emitValueIsLiveTest(llvm::Module& module, llvm::Function* func, llvm::Value* value);
+    //! emits a test that reads fields of nodes inline (QoreValueLayout): \a inline_test emits it with the offsets of
+    //! valueLayoutField(), \a helper with the runtime helper that makes the same test; returns its result of type
+    //! \a type
+    /** JIT code takes the layout of the running libqore as constants, or the helper if it is not known.  AOT code
+        reads it from \c qore_rt_value_layout, which the libqore that runs it fills, and takes the helper when that
+        libqore does not have the table or does not know the layout (qore#7850): the private data of lists, hashes and objects is not covered by the AOT
+        runtime identity, so their offsets are never compiled into AOT code.
+    */
+    llvm::Value* emitWithValueLayout(llvm::Module& module, llvm::Function* func, llvm::Type* type,
+            const std::function<llvm::Value*(const QoreValueLayout&)>& inline_test,
+            const std::function<llvm::Value*()>& helper);
+    //! returns an i32 field of QoreValueLayout at \a field_offset: \a jit_value in JIT code, an invariant load of
+    //! \c qore_rt_value_layout in AOT code
+    llvm::Value* valueLayoutField(llvm::Module& module, size_t field_offset, uint32_t jit_value);
+    //! returns the address of \c qore_rt_value_layout in AOT code (a weak external symbol), or of a private table of an
+    //! unknown layout (all 0) with a libqore that does not have it: an invariant load of a private pointer that a
+    //! constructor of the code sets when the image is loaded, which gives a dereferenceable table, so that the loads
+    //! of its fields are taken out of loops
+    llvm::Value* valueLayoutTable(llvm::Module& module);
+    //! returns the 11-bit type of the node \a node as an i32, read inline with the layout \a l (see valueLayoutField())
+    llvm::Value* emitNodeTypeInline(llvm::Module& module, llvm::Value* node, const QoreValueLayout& l);
     //! stores \a value in the local cache of \a key, which a store to the runtime stack gave the local, or reloads the
     //! local from the runtime stack if the store may have copied it (a weakly shared container, qore#7342)
     void retainOrReloadLocalCacheValue(const void* key, llvm::Value* value, llvm::Module& module,
