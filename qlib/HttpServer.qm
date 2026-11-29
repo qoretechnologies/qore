@@ -467,6 +467,11 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - a persistent session gets only the requests of its connection that are routed to its own handler: the other
+      requests are handled by their own handlers, and the persistence that another handler sets on the session's
+      connection is ended after its request (see
+      @ref HttpServer::AbstractHttpRequestHandler::setPersistent() "AbstractHttpRequestHandler::setPersistent()";
+      <a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>)
     - a request holds its server until its response has been handed to the server's I/O: a server that the program
       releases while requests run is destroyed after the last of them, in its thread, and all of them are answered
       (see @ref httpserver_lifetime;
@@ -1811,6 +1816,62 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
             hi = defaultHandler;
         }
         return hi;
+    }
+
+    #! Ends the persistence that the given handler set on the calling thread: its close notification runs
+    private:internal static endPersistence(HttpServer::AbstractHttpRequestHandler handler) {
+        HttpPersistentHandlerInfo phi();
+        phi.assign(NOTHING, handler);
+        phi.clear();
+    }
+
+    #! Returns the handler that a request of the given listener is routed to (qore#7011)
+    /** The handlers of the listener if it has any, else those of the server (permanent, then dynamic), then the
+        default handler of the listener or of the server; a listener that serves only its own handlers never gets
+        those of the server
+
+        @param listener the listener of the request
+        @param hdr the request header, whose \c path is decoded and has no leading \c "/"
+        @param error set to the status code of the response to a request that no handler serves: 404 for a listener
+        with handlers, none of which serves it, 503 for a listener that serves only its own handlers and has none;
+        0 otherwise
+        @param dhh set to the helper that counts the request of a dynamic handler
+        @param root_path set to the root path of the handler, if any
+
+        @return the handler of the request, or @ref nothing if none serves it
+    */
+    *HandlerInfo routeRequest(HttpListener listener, hash<auto> hdr, reference<int> error,
+            reference<DynamicHandlerHelper> dhh, reference<string> root_path) {
+        error = 0;
+        int score = 0;
+        *HandlerInfo hi;
+        if (listener.hasHandlers()) {
+            hi = listener.findHandler(hdr, \score, True, \root_path);
+            if (!hi) {
+                # read once: a handler that is removed meanwhile clears it
+                hi = listener.defaultHandler;
+                if (!hi) {
+                    error = 404;
+                }
+            }
+            return hi;
+        }
+        if (listener.ownHandlersOnly()) {
+            # a listener that serves only its own handlers has none now: not those of the server (qore#7690)
+            error = 503;
+            return;
+        }
+        hi = handlers.findHandler(hdr, \score, False, \root_path);
+        # the dynamic handlers are searched only if there are any: a server without them does not take their lock and
+        # pass the references of the call for each request (qore#5759); a dynamic handler that is set while this
+        # request runs serves the requests that read it as set
+        if (score < 3 && dhandlers.handlers) {
+            *HandlerInfo dhi = dhandlers.findHandler(hdr, \score, \dhh, \root_path);
+            if (dhi) {
+                hi = dhi;
+            }
+        }
+        return hi ?? defaultHandler;
     }
     #! @endcond
 
@@ -5979,72 +6040,34 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # True if the handler runs the code of other objects, which can be of a sandboxed Program (qore#7305)
         bool hosts_code;
 
-        if (phi.handler) {
-            handler = phi.handler;
-            handler_socket_view = handler.needsHandlerSocketView();
-        } else {
-            # find a handler for the request
-            *HandlerInfo hi;
-            int score = 0;
+        # find a handler for the request; a request on the connection of a persistent session is routed as any other:
+        # it is in the session only if it is routed to the session's handler (qore#7011)
+        {
+            int error;
             string root_path;
-            if (listener.hasHandlers()) {
-                hi = listener.findHandler(hdr, \score, True, \root_path);
-                if (!hi) {
-                    # read once: a handler that is removed meanwhile clears it
-                    hi = listener.defaultHandler;
-                    if (!hi) {
-                        if (async_response_out) {
-                            # Capture the 404 response for the async I/O controller to send
-                            async_response_out = buildAsyncErrorResponse(404, "Not found", cx,
-                                listener, s, !is_multiplexed);
-                        } else {
-                            sendRequestError(listener, \cx, s, 404, "Not found", NOTHING, NOTHING,
-                                cx."response-encoding", head);
-                        }
-                        return;
-                    }
-                }
-            } else if (listener.ownHandlersOnly()) {
-                # a listener that serves only its own handlers has none now: not those of the server (qore#7690)
+            *HandlerInfo hi = routeRequest(listener, hdr, \error, \dhh, \root_path);
+            if (error) {
+                string msg = error == 404 ? "Not found" : "Service Unavailable";
                 if (async_response_out) {
-                    async_response_out = buildAsyncErrorResponse(503, "Service Unavailable", cx,
-                        listener, s, !is_multiplexed);
+                    # Capture the error response for the async I/O controller to send
+                    async_response_out = buildAsyncErrorResponse(error, msg, cx, listener, s, !is_multiplexed);
                 } else {
-                    sendRequestError(listener, \cx, s, 503, "Service Unavailable", NOTHING, NOTHING,
-                        cx."response-encoding", head);
+                    sendRequestError(listener, \cx, s, error, msg, NOTHING, NOTHING, cx."response-encoding", head);
                 }
                 return;
-            } else {
-                hi = handlers.findHandler(hdr, \score, False, \root_path);
-                # the dynamic handlers are searched only if there are any: a server without them does not take their
-                # lock and pass the references of the call for each request (qore#5759); a dynamic handler that is
-                # set while this request runs serves the requests that read it as set
-                if (score < 3 && dhandlers.handlers) {
-                    *HandlerInfo dhi = dhandlers.findHandler(hdr, \score, \dhh, \root_path);
-                    if (dhi)
-                        hi = dhi;
-                }
             }
-
             if (hi) {
                 handler = hi.obj;
                 handler_socket_view = hi.handler_socket_view;
                 hosts_code = hi.hosts_code;
                 cx.handler_name = hi.name;
-                if (root_path)
+                if (root_path) {
                     cx.root_path = root_path;
+                }
             }
         }
 
         try {
-            # never on a listener that serves only its own handlers (qore#7690)
-            if (!handler && defaultHandler && !listener.ownHandlersOnly()) {
-                handler = defaultHandler.obj;
-                handler_socket_view = defaultHandler.handler_socket_view;
-                hosts_code = defaultHandler.hosts_code;
-                cx.handler_name = defaultHandler.name;
-            }
-
             # the handler of an HTTP/1.x request that is declared by sandboxed code, or that asked for it, gets a
             # socket that acts on the connection for the request only; another handler gets the connection's socket,
             # which code that is sandboxed cannot use (qore#7305)
@@ -6375,6 +6398,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                 cx.persistent = True;
                             }
                         }
+                    } else if (handler != phi.handler) {
+                        # a request on the persistent session of another handler: this handler's persistence is not
+                        # granted, as the connection's session is that of the other handler (qore#7011)
+                        if (handler.isPersistent()) {
+                            log("cid %d: handler %y cannot make the connection persistent: it has the persistent "
+                                "session of another handler", cx.id, cx.handler_name);
+                            HttpServer::endPersistence(handler);
+                        }
                     } else if (!handler.isPersistent()) {
                         phi.clear();
                     } else if (!cx.persistent && !rv.close) {
@@ -6502,9 +6533,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # is after handler.handleRequest()).  Without this cleanup, the
             # SqlUtilPersistentDataHelper and its DB transaction leak in
             # thread-local data and are never rolled back.
-            if (handler && handler.isPersistent() && !phi.handler) {
-                phi.assign(dhh, handler);
-                phi.clear();
+            # the persistence of a handler whose request was on the persistent session of another handler is never
+            # granted either (qore#7011)
+            if (handler && handler.isPersistent()) {
+                if (!phi.handler) {
+                    phi.assign(dhh, handler);
+                    phi.clear();
+                } else if (handler != phi.handler) {
+                    HttpServer::endPersistence(handler);
+                }
             }
 
             # a response that the handler sent through the socket of its HTTP/1.x request, or a part of it: the server
@@ -8157,12 +8194,12 @@ class HttpPersistentHandlerInfo {
 }
 
 #! Keeps the thread context of each handler apart on the thread of a dedicated persistent connection (issue #6847)
-/** The thread runs the requests of its connection one after the other.  When the session's handler ends its
-    persistence while the connection stays dedicated, or in the requests drained after its persistence ended, a request
-    of the connection can be for another handler, of another tenant.  The values that the server keeps for the handlers
-    in its own thread-local data (the user thread context, and the listener key that the loop removes when it ends)
-    are switched with the handler: each handler sees only the values that it left there, and never those of another
-    handler.  Values that a handler keeps in the thread-local data of another Program are not covered.
+/** The thread runs the requests of its connection one after the other, each by the handler that it is routed to
+    (qore#7011): a request of the connection can be for another handler than the session's, of another tenant.  The
+    values that the server keeps for the handlers in its own thread-local data (the user thread context, and the
+    listener key that the loop removes when it ends) are switched with the handler: each handler sees only the values
+    that it left there, and never those of another handler.  Values that a handler keeps in the thread-local data of
+    another Program are not covered.
 
     Used only by the thread of the connection.
 */
@@ -11129,6 +11166,23 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
     }
 
+    #! Returns @ref True "True" if the server routes the given request to the given handler (qore#7011)
+    /** @param server the server, or @ref nothing if it is gone (then @ref False "False" is returned)
+        @param hdr the request header, whose \c path is decoded and has no leading \c "/"
+        @param handler the handler
+    */
+    private:internal bool routesToHandler(*HttpServer server, hash<auto> hdr,
+            HttpServer::AbstractHttpRequestHandler handler) {
+        if (!server) {
+            return False;
+        }
+        int error;
+        string root_path;
+        DynamicHandlerHelper dhh;
+        *HandlerInfo hi = server.routeRequest(self, hdr, \error, \dhh, \root_path);
+        return hi && hi.obj == handler;
+    }
+
     #! Handles persistent connections via a dedicated handler pool thread
     /** This method is called when a handler opts into persistence.  It enters a loop reading
         subsequent requests from a Queue (populated by the I/O controller) and processes them
@@ -11279,6 +11333,28 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 bool is_multiplexed = (conn_info.header_info.http2 ?? False)
                     || (conn_info.header_info.http3 ?? False);
 
+                # Reset context for new request; whether its INFO messages are logged is decided for each request
+                cx = cx_listener;
+                request_helper.log_info = isLogInfoEnabled();
+
+                # Context setup — mirrors processNativeRequest()
+                setupRequestHead(\req_hdr, \cx, conn_info.header_info);
+                cx += {
+                    "orig_path": req_hdr.path,
+                    "masked_path": maskRequestPath(cx.raw_path),
+                };
+                if (req_hdr.path =~ /^\//) {
+                    splice req_hdr.path, 0, 1;
+                }
+                if (auto auth = http_get_field(req_hdr, "authorization")) {
+                    cx.auth = auth;
+                }
+                setupRequestContentType(\req_hdr, conn_info.header_info);
+                cx.hdr = req_hdr;
+                cx.char_encoding = s.getEncoding();
+                cx."response-encoding" = conn_info.header_info."accept-charset";
+                cx.close = conn_info.header_info.close;
+
                 # Check for a handler-defined end-of-session signal — the
                 # client is explicitly ending the persistent session (e.g.,
                 # before clearing its client-side persistent flag).  The
@@ -11288,11 +11364,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 # block will call phi.clear() → persistentClosed() →
                 # release any handler-held context.
                 # a handler of restricted code gets the header fields of the request without its credentials, as
-                # its other methods do (qore#7303)
-                if (phi.handler
+                # its other methods do (qore#7303); it gets them as they were received
+                # only a request that is routed to the session's handler is in the session: the handler is neither
+                # asked about nor given the requests of the connection for other handlers (qore#7011)
+                if (phi.handler && routesToHandler(server_hold, req_hdr, phi.handler)
                         && phi.handler.isPersistentSessionEndRequest(phi.handler.handlerCodeIsRestricted()
-                            ? phi.handler.withholdCredentialsForDispatch({}, req_hdr).hdr
-                            : req_hdr)) {
+                            ? phi.handler.withholdCredentialsForDispatch({}, conn_info.hdr).hdr
+                            : conn_info.hdr)) {
                     log("cid %d: received end-persistent signal, terminating "
                         "persistent session", cx.id);
                     hash<auto> end_cx = cx_listener;
@@ -11324,28 +11402,6 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     }
                     return;
                 }
-
-                # Reset context for new request; whether its INFO messages are logged is decided for each request
-                cx = cx_listener;
-                request_helper.log_info = isLogInfoEnabled();
-
-                # Context setup — mirrors processNativeRequest()
-                setupRequestHead(\req_hdr, \cx, conn_info.header_info);
-                cx += {
-                    "orig_path": req_hdr.path,
-                    "masked_path": maskRequestPath(cx.raw_path),
-                };
-                if (req_hdr.path =~ /^\//) {
-                    splice req_hdr.path, 0, 1;
-                }
-                if (auto auth = http_get_field(req_hdr, "authorization")) {
-                    cx.auth = auth;
-                }
-                setupRequestContentType(\req_hdr, conn_info.header_info);
-                cx.hdr = req_hdr;
-                cx.char_encoding = s.getEncoding();
-                cx."response-encoding" = conn_info.header_info."accept-charset";
-                cx.close = conn_info.header_info.close;
 
                 # Log the request; the message is built only if it is logged
                 if (request_helper.log_info) {

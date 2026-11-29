@@ -388,7 +388,9 @@ class PersistentStreamHandler inherits AbstractHttpRequestHandler {
             return makeResponse(thdr, 200, "ended");
         } else if (path =~ /\/simple$/) {
             return makeResponse(thdr, 200, "simple-ok");
-        } else if (path =~ /\/no-enc-stream/) {
+        } else if (path =~ /\/ds-stream$/) {
+            # not "no-enc-stream": the server routes a path with it to the handler of that name, also on the
+            # connection of a persistent session of this handler (qore#7011)
             # DataStream-style: send_callback with no_content_encoding
             return <HttpResponseInfo>{
                 "code": 200,
@@ -1729,7 +1731,7 @@ class HttpServerStreamCallbackTest inherits QUnit::Test {
         assertEq(tid1, resp2."x-thread-id", "normal-stream thread affinity");
 
         # 3. No-encoding stream (send_callback / DataStream-style)
-        hash<auto> resp3 = hc.send(NOTHING, "GET", "/persist-stream/no-enc-stream");
+        hash<auto> resp3 = hc.send(NOTHING, "GET", "/persist-stream/ds-stream");
         assertEq(200, resp3.status_code, "no-enc-stream should return 200");
         assertEq("ds-1-ds-2-ds-3", resp3.body, "no-enc-stream body");
         assertEq(tid1, resp3."x-thread-id", "no-enc-stream thread affinity");
@@ -1810,7 +1812,7 @@ class HttpServerStreamCallbackTest inherits QUnit::Test {
             assertEq(tid, r1."x-thread-id", sprintf("interleaved: normal-stream %d thread", i));
 
             # No-encoding stream
-            hash<auto> r2 = hc.send(NOTHING, "GET", "/persist-stream/no-enc-stream");
+            hash<auto> r2 = hc.send(NOTHING, "GET", "/persist-stream/ds-stream");
             assertEq(200, r2.status_code, sprintf("interleaved: no-enc-stream %d", i));
             assertEq("ds-1-ds-2-ds-3", r2.body, sprintf("interleaved: no-enc-stream %d body", i));
             assertEq(tid, r2."x-thread-id", sprintf("interleaved: no-enc-stream %d thread", i));

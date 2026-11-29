@@ -5933,8 +5933,10 @@ public class AbstractHttpRequestHandler {
         header to decide when a persistent session ends; that protocol is
         owned entirely by the handler.  When a dedicated persistent
         connection is active, the server calls this method for each request
-        so the handler can recognise its own end-of-session signal (e.g. a
-        custom request header).  When this returns @ref True the server
+        on the connection that is routed to this handler (never for the
+        requests that are routed to other handlers) so the handler can
+        recognise its own end-of-session signal (e.g. a custom request
+        header).  When this returns @ref True the server
         sends a 200 OK response, exits the dedicated persistent loop, and
         runs the normal persistent-session cleanup (@ref persistentClosed()).
 
@@ -5966,6 +5968,15 @@ public class AbstractHttpRequestHandler {
         The thread that processed the initial request continues to handle all subsequent
         requests on that connection until \c setPersistent(False) is called, at which
         point the connection returns to async I/O handling.
+
+        @par Requests for Other Handlers
+        A persistent session gets only the requests of its connection that are routed to its own handler.  Each
+        request on the connection is routed by the server as any other request: a request that is routed to another
+        handler is handled by that handler, on the session's thread with that handler's own thread context, and the
+        session continues; this handler does not see it (and is not asked whether it ends the session; see
+        isPersistentSessionEndRequest()).  The persistence that another handler sets in such a request is not
+        granted: the server ends it after the request, and calls the close notification of that handler (see
+        notifyClosed()).
 
         @param p if @ref True "True", enables persistent mode; if @ref False "False", disables it
     */
