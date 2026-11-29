@@ -1840,6 +1840,12 @@ bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& err
                         return false;
                     }
                 }
+                // and the temporaries of a fold's expression, which the exit releases before them (qore#7976)
+                for (const QoreIRValue& v : create->exit_release_temps) {
+                    if (v.isValid() && !releasedMaybe(v.id)) {
+                        return false;
+                    }
+                }
             } else if (const auto* path = qore_ir_inst_cast<const QoreIRLValuePathInstruction*>(&inst)) {
                 for (const LVPathStep& step : path->path) {
                     use(step.operand_idx);

@@ -1895,6 +1895,9 @@ struct IRActiveIterator {
     //! the values that the frame's exit on an exception releases before the iterator, or nullptr (a fold's
     //! accumulator and element: QoreIRIteratorCreateInstruction::exit_release_values, qore#7930)
     const std::vector<QoreIRValue>* exit_release_values = nullptr;
+    //! the temporaries of a fold's expression, which the frame's exit releases before the exit_release_values, or
+    //! nullptr (QoreIRIteratorCreateInstruction::exit_release_temps, qore#7976)
+    const std::vector<QoreIRValue>* exit_release_temps = nullptr;
 };
 
 //! Restores the implicit arguments and elements open at \a inst that the frame's exit restores at the point \a when,
@@ -2745,43 +2748,83 @@ static bool hasCleanupEntry(const IRCleanupSlots& cleanup, uint32_t id) {
     The AST interpreter's fold releases its argument list, the accumulator and then the element, before its functional
     iterator: the values of a fold's loop that the iterator gives (IRActiveIterator::exit_release_values) are released
     before it, as ReleaseOwnedTemp releases a temporary, so that the temporaries' release finds no entry for them
-    (qore#7930); a value that a weak-reference load holds (weak_load_temp_slots) is left to the release of the
-    temporaries, which ends its weak-load entry too, as ReleaseOwnedTemp leaves it (a frame goes on running after a
-    dismissal)
+    (qore#7930).  The temporaries of the fold's expression (IRActiveIterator::exit_release_temps: the source of an
+    inner fold, a temporary that a method is called on), which the AST interpreter releases while the exception
+    unwinds the expression, are released before them, in the order in which the frame's exit releases the temporaries
+    of a statement (qore_ir_order_exception_release() with \a release_groups, qore#7976).  A value that a
+    weak-reference load holds (weak_load_temp_slots) is left to the release of the temporaries, which ends its
+    weak-load entry too, as ReleaseOwnedTemp leaves it (a frame goes on running after a dismissal)
 */
 static __attribute__((noinline, cold)) void releaseStatementIterators(IRCallFrame& f, bool foreach, uint64_t first,
-        IRValueSlots& values, ExceptionSink* xsink) {
+        IRValueSlots& values, const std::vector<uint32_t>& release_groups, ExceptionSink* xsink) {
     std::unordered_map<FunctionalOperatorInterface*, IRActiveIterator>& iters = f.active_iterators;
-    std::vector<std::tuple<uint64_t, FunctionalOperatorInterface*, const std::vector<QoreIRValue>*>> released;
+    std::vector<std::pair<uint64_t, FunctionalOperatorInterface*>> released;
     for (const auto& entry : iters) {
         if (entry.second.foreach == foreach && entry.second.seq >= first) {
-            released.emplace_back(entry.second.seq, entry.first, entry.second.exit_release_values);
+            released.emplace_back(entry.second.seq, entry.first);
         }
     }
     std::sort(released.begin(), released.end(), [](const auto& a, const auto& b) {
-        return std::get<0>(a) > std::get<0>(b);
+        return a.first > b.first;
     });
-    for (auto& [seq, iter, exit_values] : released) {
-        if (exit_values) {
-            for (const QoreIRValue& v : *exit_values) {
-                uint32_t id = v.id;
-                // as ReleaseOwnedTemp releases it
-                if (id >= values.size() || !values[id].needsRef() || !hasCleanupEntry(f.cleanup, id)
-                        || f.weak_load_temp_slots.count(id)
-                        || (id < f.borrowed_temp_remaining.size() && f.borrowed_temp_remaining[id] > 0)) {
-                    continue;
+    // returns true if the frame holds a reference to the value in its slot that ReleaseOwnedTemp would release here
+    auto releasable = [&](uint32_t id) -> bool {
+        return id < values.size() && values[id].needsRef() && hasCleanupEntry(f.cleanup, id)
+            && !f.weak_load_temp_slots.count(id)
+            && !(id < f.borrowed_temp_remaining.size() && f.borrowed_temp_remaining[id] > 0);
+    };
+    // releases the value in the slot \a id as ReleaseOwnedTemp does; a destructor's exception is added to the one that
+    // is raised
+    auto release = [&](uint32_t id) {
+        qore_ir_remove_released_temp(f.cleanup, f.temp_cleanup_marks, id);
+        QoreValue rv = values[id];
+        values[id] = QoreValue();
+        // the reference of a return that the frame holds for the value is released with it, as ReleaseOwnedTemp
+        // releases it (#5992)
+        f.locals_slot_cache.releaseHeldReturn(rv, xsink);
+        rv.discard(xsink);
+    };
+    std::vector<uint32_t> temp_ids;
+    std::vector<size_t> order;
+    for (auto& [seq, iter] : released) {
+        auto i = iters.find(iter);
+        assert(i != iters.end());
+        const std::vector<QoreIRValue>* exit_temps = i->second.exit_release_temps;
+        const std::vector<QoreIRValue>* exit_values = i->second.exit_release_values;
+        if (exit_temps) {
+            // the temporaries of each temp scope, which an invalid value ends, the scopes last opened first
+            for (auto start = exit_temps->begin(), end = exit_temps->end(); start != end;) {
+                auto scope_end = std::find_if(start, end, [](const QoreIRValue& v) { return !v.isValid(); });
+                // without the memory to order them, the temporaries are left to the frame's cleanup, which releases
+                // them all the same
+                try {
+                    temp_ids.clear();
+                    for (auto v = start; v != scope_end; ++v) {
+                        if (releasable(v->id)) {
+                            temp_ids.push_back(v->id);
+                        }
+                    }
+                    qore_ir_order_exception_release(release_groups, temp_ids.data(), temp_ids.size(), order);
+                } catch (const std::bad_alloc&) {
+                    order.clear();
                 }
-                qore_ir_remove_released_temp(f.cleanup, f.temp_cleanup_marks, id);
-                QoreValue rv = values[id];
-                values[id] = QoreValue();
-                // the reference of a return that the frame holds for the value is released with it, as ReleaseOwnedTemp
-                // releases it (#5992)
-                f.locals_slot_cache.releaseHeldReturn(rv, xsink);
-                // a destructor's exception is added to the one that is raised
-                rv.discard(xsink);
+                for (size_t k : order) {
+                    // a release can run a destructor, which leaves the frame's slots as they are
+                    if (releasable(temp_ids[k])) {
+                        release(temp_ids[k]);
+                    }
+                }
+                start = scope_end == end ? end : scope_end + 1;
             }
         }
-        iters.erase(iter);
+        if (exit_values) {
+            for (const QoreIRValue& v : *exit_values) {
+                if (releasable(v.id)) {
+                    release(v.id);
+                }
+            }
+        }
+        iters.erase(i);
         delete iter;
     }
 }
@@ -10848,8 +10891,10 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_dismiss_call(Qore
             restoreOpenImplicitContexts(dc.func, dc.inst, values, QoreIRExceptionExitRestore::AfterHandlers,
                 dc.xsink, entry);
             if (!f.active_iterators.empty()) {
-                releaseStatementIterators(f, false, e->first_iterator, values, dc.xsink);
-                releaseStatementIterators(f, true, e->first_iterator, values, dc.xsink);
+                releaseStatementIterators(f, false, e->first_iterator, values,
+                    dc.func.interpreter_exception_release_groups, dc.xsink);
+                releaseStatementIterators(f, true, e->first_iterator, values,
+                    dc.func.interpreter_exception_release_groups, dc.xsink);
             }
             if (f.temp_cleanup_marks.size() > e->mark_depth) {
                 qore_ir_dismiss_release_temps(dc, e->mark_depth);
@@ -12706,7 +12751,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         active_iterators[iter] = IRActiveIterator{it != func.interpreter_iterator_slot_boundary.end()
             ? it->second : 0, iterator_seq++,
             !create_inst || create_inst->restore_on_exception_exit == QoreIRExceptionExitRestore::None,
-            create && !create->exit_release_values.empty() ? &create->exit_release_values : nullptr};
+            create && !create->exit_release_values.empty() ? &create->exit_release_values : nullptr,
+            create && !create->exit_release_temps.empty() ? &create->exit_release_temps : nullptr};
     };
     auto& on_block_exit_handlers = frame.on_block_exit_handlers;
     // Catch exception stack for rethrow support
@@ -13962,7 +14008,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             restoreOpenImplicitContexts(func, exit_inst, values, QoreIRExceptionExitRestore::BeforeHandlers, xsink);
         }
         if (!frame.active_iterators.empty()) {
-            releaseStatementIterators(frame, false, 0, values, xsink);
+            releaseStatementIterators(frame, false, 0, values, func.interpreter_exception_release_groups, xsink);
         }
         dbgReportEnclosing(allow_resume, true);
         while (!scope_stack.empty()) {

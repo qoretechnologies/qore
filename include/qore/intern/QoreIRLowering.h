@@ -813,17 +813,23 @@ private:
         the containers they refer to; see design/lvalue-loads-in-ir.md.  With \a containers_only, as for those
         statements, the scope is used only if a temp besides the value can be or hold a container, so that the
         value of a string or scalar expression stays directly available to the statement's optimizations.
+
+        @param scoped if not null, set to true if the expression was lowered in a temp scope of its own
     */
     QoreIRValue lowerExpressionInTempScope(const QoreValue& expr, const QoreProgramLocation* loc,
-        std::string& error, bool containers_only = false);
+        std::string& error, bool containers_only = false, bool* scoped = nullptr);
     //! Lowers an expression that a functional operator evaluates for an element, as a statement of its own
     /** The temporaries of an element are released when its value has been computed, before the next element, as in
         the AST interpreter (qore#6288): the expression is lowered with lowerExpressionInTempScope() when it can create
         a temporary besides its value whose release a destructor can observe (a call's or a construction's value, an
         object-holding read of a variable that other code can change), and directly otherwise, so that a loop of plain
         reads keeps its optimizations.
+
+        @param scoped if not null, set to true if the expression was lowered in a temp scope of its own (as the AST
+        interpreter evaluates it in a QoreStatementTempScope of the element)
     */
-    QoreIRValue lowerElementExpression(const QoreValue& expr, const QoreProgramLocation* loc, std::string& error);
+    QoreIRValue lowerElementExpression(const QoreValue& expr, const QoreProgramLocation* loc, std::string& error,
+        bool* scoped = nullptr);
     QoreIRBasicBlock* getCurrentExceptionTarget() const;
     QoreIRBasicBlock* getGuardExceptionTarget() const;
     //! Gives an instruction that can raise an exception the active handler

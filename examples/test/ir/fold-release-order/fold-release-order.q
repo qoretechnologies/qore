@@ -3,8 +3,8 @@
 %allow-weak-references
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
 # accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
-# (qore#7930).  With the argument "debug", the cases run with a debugger attached, so that the functions of an AOT
-# executable run their debug IR, the frames hold the values of their returns, and the debugger dismisses the
+# (qore#7930, qore#7976).  With the argument "debug", the cases run with a debugger attached, so that the functions of
+# an AOT executable run their debug IR, the frames hold the values of their returns, and the debugger dismisses the
 # DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the function goes on after it)
 
 our list<string> log;
@@ -23,6 +23,14 @@ class H {
         if (n =~ /throw/) {
             throw "DTOR";
         }
+    }
+
+    #! returns the name, or raises an exception if it is \a name: a method called on a temporary
+    string raise(string name) {
+        if (n == name) {
+            throw "BODY";
+        }
+        return n;
     }
 }
 
@@ -152,6 +160,89 @@ class NextIt inherits It {
 }
 # the iterator's next() raises
 sub foldl_next() { auto r = foldl g($1.n, $2.n, "none"), new NextIt("aj"); }
+#! an iterator whose release is logged: the source of a fold that is a temporary of the statement
+class LIt inherits It {
+    constructor(string pp, int m = 2) : It(pp, m) {
+    }
+
+    destructor() {
+        log += "rel iterator " + p;
+    }
+}
+# the temporaries of a fold's expression, which the AST interpreter releases before the fold's accumulator and
+# element when the expression raises with no handler in the function (qore#7976): the source of an inner fold
+sub foldl_inner_src() { auto r = foldl g($1.n, (foldl g($1.n, $2.n, "fa2"), new LIt("fa")).n, "none"), new LIt("fb"); }
+# the value of an inner fold, a temporary receiver, when the outer fold's call raises
+sub foldl_recv() {
+    auto r = foldl g($1.n, (foldl g($1.n, $2.n, "none"), new LIt("ga")).n, "ga1+ga2"), new LIt("gb");
+}
+# a temporary whose method raises
+sub foldl_recv_method() { auto r = foldl g($1.n, new H("t" + $2.n).raise("tgc2"), "none"), new LIt("gc"); }
+# the value of an inner fold whose method raises
+sub foldl_recv_inner() {
+    auto r = foldl g($1.n, (foldl g($1.n, $2.n, "none"), new LIt("bf")).raise("bf1+bf2"), "none"), new LIt("bg");
+}
+# temporaries in the arguments of a call that a method of one of them interrupts
+sub foldl_call_temps() {
+    auto r = foldl g(new H("a" + $2.n).n, new H("b" + $2.n).raise("bbh2"), "none"), new LIt("bh");
+}
+# folds nested three deep, the innermost raising
+sub foldl_nested3() {
+    auto r = foldl g($1.n, (foldl g($1.n, (foldl g($1.n, $2.n, "bk2"), new LIt("bk")).n, "none"), new LIt("bj")).n,
+        "none"), new LIt("bi");
+}
+# an inner fold that raises in the second iteration of a loop
+sub foldl_inner_loop() {
+    for (int i = 0; i < 2; ++i) {
+        auto r = foldl g($1.n, (foldl g($1.n, $2.n, i ? "bl12" : "none"), new LIt("bl" + i)).n, "none"),
+            new LIt("bm" + i);
+    }
+}
+# a handler in the function
+sub foldl_inner_handler() {
+    try {
+        auto r = foldl g($1.n, (foldl g($1.n, $2.n, "bn2"), new LIt("bn")).n, "none"), new LIt("bo");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub foldl_recv_handler() {
+    try {
+        auto r = foldl g($1.n, new H("t" + $2.n).raise("tbp2"), "none"), new LIt("bp");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+# a map in a fold's expression whose temporary raises
+sub foldl_map_recv() {
+    auto r = foldl g($1.n, (map new H("t" + $1.n).raise("tbq2"), new LIt("bq")).join(","), "none"), new LIt("br");
+}
+# the normal path
+sub foldl_inner_normal() {
+    auto r = foldl g($1.n, (foldl g($1.n, $2.n, "none"), new LIt("bs")).n, "none"), new LIt("bt");
+    log += "result " + r.n;
+}
+# a map and a select in a fold's expression that raise: their partial results, temporaries of the fold's expression,
+# are released before the fold's values (qore#7976)
+sub foldl_map_part() {
+    auto r = foldl g($1.n, sprintf("%d", (map f($1, "cu2"), new LIt("cu")).size()), "none"), new LIt("cv");
+}
+sub foldl_select_part() {
+    auto r = foldl g($1.n, sprintf("%d", (select new LIt("cw"), b($1, "cw2")).size()), "none"), new LIt("cx");
+}
+sub foldl_map_part_nested() {
+    auto r = foldl g($1.n, sprintf("%d", (map f($1, "ecy2"), (map new H("e" + $1.n), new LIt("cy"))).size()),
+        "none"), new LIt("cz");
+}
+sub foldl_map_list() {
+    auto r = foldl g($1.n, sprintf("%d", (map f($1, "da2"), hl("da")).size()), "none"), new LIt("db");
+}
+sub foldl_select_list() {
+    auto r = foldl g($1.n, sprintf("%d", (select hl("dc"), b($1, "dc2")).size()), "none"), new LIt("dd");
+}
+sub foldl_map_new() {
+    auto r = foldl g($1.n, sprintf("%d", (map f(new H("n" + $1), "n2"), (1, 2, 3)).size()), "none"), new LIt("de");
+}
 # the accumulator's destructor raises while the exception leaves the function
 sub foldl_dtor_raises() { auto r = foldl f($2, "throw2"), new It("throw"); }
 sub foldl_acc_dtor_raises() { auto r = foldl f(new H($2.n + "throw"), "ao2throw"), new It("ao"); }
@@ -169,6 +260,29 @@ sub foldl_arg() { f((foldl f($2, "as2"), new It("as")), "none"); }
 # two maps around a fold that raises: their iterators are released after the fold's, the inner one first
 sub foldl_in_maps() {
     list r = map (map (foldl g($1.n, $2.n, "au3"), new It("au")), new It("av", 2)), new It("aw", 2);
+}
+# the sources of operators around a fold that raises, temporaries of the statement, released with their operators'
+# iterators, innermost first (qore#7930, qore#7976): iterators, lists, three maps, values of an outer map's expression
+# and a handler in the function
+sub foldl_in_maps_iters() {
+    list r = map (map (foldl g($1.n, $2.n, "fc3"), new LIt("fc", 3)), new LIt("fd", 2)), new LIt("fe", 2);
+}
+sub foldl_in_maps_lists() {
+    list r = map (map (foldl g($1.n, $2.n, "fg3"), new LIt("fg", 3)), hl("fh")), hl("fi");
+}
+sub foldl_in_maps3() {
+    list r = map (map (map (foldl g($1.n, $2.n, "fj3"), new LIt("fj", 3)), new LIt("fk", 2)), new LIt("fl", 2)),
+        new LIt("fm", 2);
+}
+sub foldl_in_maps_new() {
+    list r = map (map (foldl g($1.n, $2.n, "fn3"), new LIt("fn", 3)), new LIt("fo" + $1.n, 1)), new LIt("fp", 1);
+}
+sub foldl_in_maps_handler() {
+    try {
+        list r = map (map (foldl g($1.n, $2.n, "fq3"), new LIt("fq", 3)), new LIt("fr", 2)), new LIt("fs", 2);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
 }
 # three operators around a fold that raises (two maps and a select)
 sub foldl_in_three() {
@@ -218,10 +332,14 @@ const Cases = (
     "foldl_first", "foldr_list", "foldr_acc", "map_it", "map_it_ctx", "map_list", "map_new", "select_it",
     "map_select_it", "hmap_it", "take_it", "foreach_it", "foldl_it_handler", "foldl_acc_handler", "foldl_it_normal",
     "foldl_args", "foldl_nested", "foldl_nested_outer", "foldl_loop", "foldl_break", "foldl_after", "foldl_rethrow",
-    "foldl_handler_after", "foldl_dtor", "foldl_acc_ctx", "foldl_next", "foldl_dtor_raises",
-    "foldl_acc_dtor_raises", "foldl_in_foreach", "foldl_ret", "foldl_arg", "foldl_in_maps", "foldl_in_three",
-    "foldl_weak",
-    "foldl_locals", "foldl_before_first", "foldl_on_error", "foldl_on_exit", "foldl_dismiss",
+    "foldl_handler_after", "foldl_dtor", "foldl_acc_ctx", "foldl_next", "foldl_inner_src", "foldl_recv",
+    "foldl_recv_method", "foldl_recv_inner", "foldl_call_temps", "foldl_nested3", "foldl_inner_loop",
+    "foldl_inner_handler", "foldl_recv_handler", "foldl_map_recv", "foldl_inner_normal", "foldl_map_part",
+    "foldl_select_part", "foldl_map_part_nested", "foldl_map_list", "foldl_select_list", "foldl_map_new",
+    "foldl_dtor_raises", "foldl_acc_dtor_raises", "foldl_in_foreach", "foldl_ret", "foldl_arg", "foldl_in_maps",
+    "foldl_in_three", "foldl_in_maps_iters", "foldl_in_maps_lists", "foldl_in_maps3", "foldl_in_maps_new",
+    "foldl_in_maps_handler", "foldl_weak", "foldl_locals", "foldl_before_first", "foldl_on_error", "foldl_on_exit",
+    "foldl_dismiss",
 );
 
 #! a debugger that lets the program run: while it is attached, the functions of an AOT executable run their debug IR

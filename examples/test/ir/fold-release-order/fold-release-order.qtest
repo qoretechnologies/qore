@@ -24,15 +24,22 @@
     expression that the element is given to (f($2)) leaves it in its slot, as the AST interpreter's argument list keeps
     it while the call runs (QoreIRIteratorCreateInstruction::exit_release_values).
 
-    fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose body
-    raises, with and without a handler in the function, nested folds, folds in a loop, in a destructor, before a raise,
-    in a foreach statement, in two and three operators, as a return value and a call's argument, over an iterator whose
-    next() raises before or after the first element, over a weak reference and locals, with accumulators whose
-    destructors raise and in functions whose only handlers are on_error and on_exit, and logs the release of every
-    object. Its output with the AST interpreter is checked, and it must be the same in every other execution mode and on
-    the IR tier, also with a debugger attached (which holds the frames' return values and dismisses the exception of one
-    fold's statement), as AOT executables compiled with -O0 and -O3, and with a debugger attached to such an executable,
-    whose functions then run their serialized debug IR.
+    issue #7976: the temporaries of a fold's expression (the source of an inner fold, a temporary that a method is
+    called on) are released before the fold's accumulator and element, as the AST interpreter releases them while the
+    exception unwinds the expression (QoreIRIteratorCreateInstruction::exit_release_temps); the compiled modes released
+    them after them, with the statement's temporaries.
+
+    fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
+    body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
+    destructor, before a raise, in a foreach statement, in two and three operators (two and three maps with their
+    sources), as a return value and a call's argument, over an iterator whose next() raises before or after the
+    first element, over a weak reference and locals, with accumulators whose destructors raise, in functions whose
+    only handlers are on_error and on_exit, folds whose expression has temporaries (inner sources, temporary
+    receivers, call arguments, a map, the partial results of a map and a select that raise), and logs the release of
+    every object. Its output with the AST interpreter is checked, and it must be the same in every other execution
+    mode and on the IR tier, also with a debugger attached (which holds the frames' return values and dismisses the
+    exception of one fold's statement), as AOT executables compiled with -O0 and -O3, and with a debugger attached
+    to such an executable, whose functions then run their serialized debug IR.
 */
 class FoldReleaseOrderTest inherits QUnit::Test {
     public {
@@ -72,6 +79,30 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "foldl_dtor: rel ah1; rel ah2; rel ah1+ah2; rel ah3; catch BODY",
             "foldl_acc_ctx: rel ai1; rel ai2; rel ai1+ai2; rel ai3; catch BODY",
             "foldl_next: rel aj1; rel aj2; rel aj1+aj2; catch NEXT",
+            "foldl_inner_src: rel fa1; rel fa2; rel iterator fa; rel fb1; rel fb2; rel iterator fb; catch BODY",
+            "foldl_recv: rel ga1; rel ga2; rel iterator ga; rel ga1+ga2; rel gb1; rel gb2; rel iterator gb; catch BODY",
+            "foldl_recv_method: rel tgc2; rel gc1; rel gc2; rel iterator gc; catch BODY",
+            "foldl_recv_inner: rel bf1; rel bf2; rel iterator bf; rel bf1+bf2; rel bg1; rel bg2; rel iterator bg;"
+                " catch BODY",
+            "foldl_call_temps: rel bbh2; rel abh2; rel bh1; rel bh2; rel iterator bh; catch BODY",
+            "foldl_nested3: rel bk1; rel bk2; rel iterator bk; rel bj1; rel bj2; rel iterator bj; rel bi1; rel bi2;"
+                " rel iterator bi; catch BODY",
+            "foldl_inner_loop: rel bl01; rel bl02; rel iterator bl0; rel bl01+bl02; rel bm01; rel bm02;"
+                " rel iterator bm0; rel bm01+bl01+bl02; rel bl11; rel bl12; rel iterator bl1; rel bm11; rel bm12;"
+                " rel iterator bm1; catch BODY",
+            "foldl_inner_handler: rel bn1; rel bn2; rel iterator bn; rel bo1; rel bo2; rel iterator bo; inner catch",
+            "foldl_recv_handler: rel tbp2; rel bp1; rel bp2; rel iterator bp; inner catch",
+            "foldl_map_recv: rel tbq1; rel bq1; rel tbq2; rel bq2; rel iterator bq; rel br1; rel br2;"
+                " rel iterator br; catch BODY",
+            "foldl_inner_normal: rel bs1; rel bs2; rel iterator bs; rel bs1+bs2; rel bt1; rel bt2; rel iterator bt;"
+                " result bt1+bs1+bs2; rel bt1+bs1+bs2",
+            "foldl_map_part: rel cu2; rel cu1; rel iterator cu; rel cv1; rel cv2; rel iterator cv; catch BODY",
+            "foldl_select_part: rel cw2; rel cw1; rel iterator cw; rel cx1; rel cx2; rel iterator cx; catch BODY",
+            "foldl_map_part_nested: rel cy1; rel cy2; rel ecy2; rel ecy1; rel iterator cy; rel cz1; rel cz2;"
+                " rel iterator cz; catch BODY",
+            "foldl_map_list: rel da1; rel da2; rel da3; rel db1; rel db2; rel iterator db; catch BODY",
+            "foldl_select_list: rel dc1; rel dc2; rel dc3; rel dd1; rel dd2; rel iterator dd; catch BODY",
+            "foldl_map_new: rel n2; rel n1; rel de1; rel de2; rel iterator de; catch BODY",
             "foldl_dtor_raises: rel throw1; rel throw2; catch BODY, DTOR, DTOR",
             "foldl_acc_dtor_raises: rel ao2throw; rel ao1; rel ao2; catch BODY, DTOR",
             "foldl_in_foreach: rel aq1; rel aq2; rel aq1+aq2; rel aq3; rel aq1+aq2+aq3; rel ap1; rel aq1; rel aq2;"
@@ -80,6 +111,16 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "foldl_arg: rel as1; rel as2; catch BODY",
             "foldl_in_maps: rel au1; rel au2; rel au1+au2; rel au3; rel av1; rel aw1; catch BODY",
             "foldl_in_three: rel bc1; rel bc2; rel bc1+bc2; rel bc3; rel bd1; rel be1; catch BODY",
+            "foldl_in_maps_iters: rel fc1; rel fc2; rel fc1+fc2; rel fc3; rel iterator fc; rel fd1; rel iterator fd;"
+                " rel fe1; rel iterator fe; catch BODY",
+            "foldl_in_maps_lists: rel fg1; rel fg2; rel fg1+fg2; rel fg3; rel iterator fg; rel fh1; rel fh2; rel fh3;"
+                " rel fi1; rel fi2; rel fi3; catch BODY",
+            "foldl_in_maps3: rel fj1; rel fj2; rel fj1+fj2; rel fj3; rel iterator fj; rel fk1; rel iterator fk;"
+                " rel fl1; rel iterator fl; rel fm1; rel iterator fm; catch BODY",
+            "foldl_in_maps_new: rel fn1; rel fn2; rel fn1+fn2; rel fn3; rel iterator fn; rel fofp11;"
+                " rel iterator fofp1; rel fp1; rel iterator fp; catch BODY",
+            "foldl_in_maps_handler: rel fq1; rel fq2; rel fq1+fq2; rel fq3; rel iterator fq; rel fr1; rel iterator fr;"
+                " rel fs1; rel iterator fs; inner catch",
             "foldl_weak: rel ax2; rel ax1; catch BODY",
             "foldl_locals: rel ay2; rel ay1; catch BODY",
             "foldl_before_first: catch NEXT",

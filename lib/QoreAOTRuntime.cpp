@@ -7981,10 +7981,17 @@ static bool qore_aot_check_ir_value_ids(const QoreIRFunction& func, std::string&
                     }
                 }
             }
-            // the values that the frame's exit releases before an iterator (qore#7930)
+            // the values that the frame's exit releases before an iterator (qore#7930), and the temporaries of a
+            // fold's expression, which it releases before them (qore#7976)
             if (const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(inst.get())) {
                 for (const QoreIRValue& v : create->exit_release_values) {
                     if (!checkRequiredId(v.id, *inst, "an exit-released")) {
+                        return false;
+                    }
+                }
+                // an invalid value (id 0) separates their temp scopes
+                for (const QoreIRValue& v : create->exit_release_temps) {
+                    if (v.id && !checkRequiredId(v.id, *inst, "an exit-released temporary")) {
                         return false;
                     }
                 }
@@ -8130,7 +8137,8 @@ bool qore_aot_read_ir_catch_tables(const uint8_t*& ptr, const uint8_t* end, Qore
     }
     std::unordered_set<const QoreIRInstruction*> released;
     for (uint32_t i = 0; i < count; ++i) {
-        // a u16 block, a u16 instruction and a u16 value count, then the values
+        // a u16 block, a u16 instruction and a u16 value count, then the values, and a u16 count of the temporaries
+        // of a fold's expression, then the temporaries (qore#7976)
         if (!need(6, "exit release", "entry")) {
             return false;
         }
@@ -8147,16 +8155,28 @@ bool qore_aot_read_ir_catch_tables(const uint8_t*& ptr, const uint8_t* end, Qore
             error = "an entry of the exit release table is not an iterator that the frame's exit releases";
             return false;
         }
-        if (!released.insert(create).second || !nvalues) {
-            error = "the exit release table gives an iterator twice or with no values";
+        if (!released.insert(create).second) {
+            error = "the exit release table gives an iterator twice";
             return false;
         }
-        if (!need(static_cast<size_t>(nvalues) * 4, "exit release", "values")) {
+        if (!need(static_cast<size_t>(nvalues) * 4 + 2, "exit release", "values")) {
             return false;
         }
         create->exit_release_values.reserve(nvalues);
         for (uint16_t v = 0; v < nvalues; ++v) {
             create->exit_release_values.push_back(QoreIRValue(QoreAOTBinaryReader::readU32(ptr)));
+        }
+        uint16_t ntemps = QoreAOTBinaryReader::readU16(ptr);
+        if (!nvalues && !ntemps) {
+            error = "the exit release table gives an iterator with no values";
+            return false;
+        }
+        if (!need(static_cast<size_t>(ntemps) * 4, "exit release", "temporaries")) {
+            return false;
+        }
+        create->exit_release_temps.reserve(ntemps);
+        for (uint16_t v = 0; v < ntemps; ++v) {
+            create->exit_release_temps.push_back(QoreIRValue(QoreAOTBinaryReader::readU32(ptr)));
         }
     }
     // the releases of the exception cleanup of functional operators (see QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION,

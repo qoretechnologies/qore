@@ -784,7 +784,10 @@ constexpr uint16_t QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION = QORE_AOT_BATCH_
 //!        index, u16 value count, u32 value id for each value) entries, the values that the frame's exit on an
 //!        exception releases before the iterator of a fold whose expression has no handler around it (its accumulator
 //!        and its element, QoreIRIteratorCreateInstruction::exit_release_values), which the IR interpreter that runs a
-//!        module's debug IR releases in the AST interpreter's order (qore#7930)
+//!        module's debug IR releases in the AST interpreter's order (qore#7930); each entry's values are followed by a
+//!        u16 count and the u32 value ids of the temporaries of the fold's expression, which the exit releases before
+//!        them (QoreIRIteratorCreateInstruction::exit_release_temps, qore#7976), in which a value id 0 separates their
+//!        temp scopes; an entry has values or temporaries
 //!      - the exit release table of a serialized IR function is followed by its exception cleanup releases: a u32
 //!        count and, sorted by position, (u16 block index, u16 instruction index, u32 value 1) entries, the
 //!        ReleaseOwnedTemp instructions of the exception cleanup of a functional operator
@@ -797,7 +800,8 @@ constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
 //! qore#7899)
 constexpr uint16_t QORE_AOT_DEPRECATED_VARIANT_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! First format version whose serialized IR functions record the values that the frame's exit releases before the
-//! iterator of a fold (see v55 above, qore#7930)
+//! iterator of a fold, and the temporaries of the fold's expression released before them (see v55 above, qore#7930,
+//! qore#7976)
 constexpr uint16_t QORE_AOT_EXIT_RELEASE_VALUES_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! First format version whose serialized IR functions record the releases of the exception cleanup of their
 //! functional operators (see v55 above, qore#7975)
@@ -5831,8 +5835,9 @@ bool serializeIRFunction(QoreAOTBinaryWriter& writer, const QoreIRFunction& func
 //! and QORE_AOT_EXIT_RELEASE_VALUES_VERSION, qore#7930)
 /** Each of the first three tables is a u32 count and (u16 block index, u16 instruction index, u32 value) entries
     sorted by position; the exit releases are a u32 count and (u16 block index, u16 instruction index, u16 value count,
-    u32 value id for each value) entries sorted by position.  The index of an instruction is that of the written IR, in
-    which a PushTempMarkPair is two instructions.
+    u32 value id for each value, u16 temporary count, u32 value id for each temporary of the fold's expression)
+    entries sorted by position.  The index of an instruction is that of the written IR, in which a PushTempMarkPair is
+    two instructions.
 
     @return true on success, false (with the serialization error set) if an instruction is out of the format's range
 */
