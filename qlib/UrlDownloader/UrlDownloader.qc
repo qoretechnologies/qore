@@ -58,6 +58,10 @@ public class UrlDownloader {
         *SSLCertificate client_cert;
         *SSLPrivateKey client_key;
 
+        #! True if the code that created the downloader is restricted from the file system (qore#6980): its downloads
+        #! cannot write files (the \c output and \c output_dir options, or the default output file)
+        bool creator_fs_restricted;
+
         #! the connection managers by proxy URL ("" for none)
         hash<string, HttpClientConnectionManager> mgrs = {};
 
@@ -79,6 +83,11 @@ public class UrlDownloader {
 
         @throw DOWNLOAD-ERROR an option is invalid
         @throw DOWNLOAD-IO-ERROR the client certificate or key cannot be read
+        @throw PERMISSION-DENIED the \c client_cert option is given and the calling code is restricted from the
+        @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see @ref Util::check_creator_file_access())
+        @note The paths of the options are the creator's: a downloader whose creator is restricted from the file system
+        writes no files (only the \c "-" output to a stream), also for the code that it is lent to, and the
+        downloader of a creator that may use the file system writes its files for any code that it is lent to
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" the first
         time it downloads from a target (and for each proxy), so the code that downloads must be allowed to create
         one: code restricted from the \c NETWORK functional domain is refused.  The client is caller-scoped: it has no
@@ -100,7 +109,10 @@ public class UrlDownloader {
         if (self.opts.client_key && !self.opts.client_cert) {
             throw "DOWNLOAD-ERROR", "a client key requires a client certificate";
         }
+        # the paths of the options are the creator's (qore#6980)
+        creator_fs_restricted = SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
         if (self.opts.client_cert) {
+            check_creator_file_access("the client_cert and client_key options");
             try {
                 string cert_pem = ReadOnlyFile::readTextFile(self.opts.client_cert);
                 client_cert = new SSLCertificate(cert_pem);
@@ -140,7 +152,10 @@ public class UrlDownloader {
         @return the result of the download
 
         @throw DOWNLOAD-* one of the error codes in @ref UrlDownloadErrors, with a @ref UrlDownloadResult hash as
-        the exception argument, whose \c cause key has the original exception
+        the exception argument, whose \c cause key has the original exception: \c PERMISSION-DENIED for an output
+        file of a downloader whose creator is restricted from the file system, and for a local file (a \c file://
+        URL) that the calling code may not read, also when a connection name gives it (the URL of a connection that
+        the caller names is the caller's input)
     */
     hash<UrlDownloadResult> download(string url, *UrlDownloadListener listener, *OutputStream output) {
         hash<UrlDownloadResult> res(<UrlDownloadResult>{"url": url});
@@ -276,6 +291,12 @@ public class UrlDownloader {
         if (opts.output == "-" && !output) {
             throw "DOWNLOAD-ERROR", "no output stream given for output \"-\"";
         }
+        # any other output is a file that the download writes: refused to a downloader whose creator is restricted
+        # from the file system (qore#6980), before any file is looked at
+        if (opts.output != "-" && creator_fs_restricted) {
+            throw "PERMISSION-DENIED", "the output file of the download cannot be used: the code that created the "
+                "downloader is restricted from the FILESYSTEM functional domain; use the \"-\" output with a stream";
+        }
         # a named output file that exists is not downloaded at all
         if (opts.output && opts.output != "-" && !opts.clobber && is_file(opts.output)) {
             throw "DOWNLOAD-FILE-EXISTS", sprintf("%y already exists", opts.output);
@@ -341,11 +362,13 @@ public class UrlDownloader {
         } catch (hash<ExceptionInfo> ex) {
             # a location such as data://... has no path
         }
+        # the location is the caller's input, also for a downloader that the host lent: refused to a caller restricted
+        # from a domain of its scheme's handler before anything about it is read (qore#6980)
+        FileLocationHandler::checkCallerLocation(url);
+        InputStream is = FileLocationHandler::getBinaryStreamFromLocation(url);
         if (scheme == "file" && path) {
             res.total = hstat(substitute_env_vars(path)).size;
         }
-
-        InputStream is = FileLocationHandler::getBinaryStreamFromLocation(url);
         if (opts.output == "-") {
             target.setStream(output);
         } else {

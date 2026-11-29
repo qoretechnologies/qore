@@ -902,6 +902,10 @@ public:
     std::vector<QoreObject*> owned_constant_objects;
     QoreNamespace* QoreNS = nullptr;
 
+    //! returns true if the library can define \a name in this Program depending on where its code is loaded: the define
+    //! of a parse option, of a library option (Qore::Option) or \c QoreDebug (qore#5810, qore#6351)
+    DLLLOCAL bool libraryMayDefine(const char* name) const;
+
     // when true, parse errors and warnings are also captured as structured diagnostics (machine-readable
     // form for tooling / AI coding assistants); see Program::setParseDiagnosticsCollected()
     bool collect_diagnostics = false;
@@ -1720,8 +1724,8 @@ public:
 
     //! the defines in dmap that were not set by the Program's host: defined in its source with %define, or with
     //! Program::define() by code that is not trusted (see qore_caller_is_untrusted())
-    /** They do not shape library code that code that is not trusted loads (see inheritParseDefines()); guarded like
-        dmap
+    /** A conditional on one of them in an AOT module makes the module depend on where it is loaded (see
+        parseIsDefined()); guarded like dmap
     */
     std::set<std::string> source_defines;
     //! the names of the built-in defines, which are fixed for the library (qore#6351)
@@ -7261,14 +7265,19 @@ public:
 
     DLLLOCAL static bool parseIsDefined(QoreProgram* pgm, const char* name) {
         // a conditional on a define that is neither built in (fixed for the library) nor set by the code itself can
-        // take another branch where the code is loaded than where it is compiled (a parse option, a define of the
-        // loading code): an AOT module records it (qore#6351)
+        // take another branch where the code is loaded than where it is compiled: a parse option, a library option, or
+        // a define that the host set on the Program; an AOT module records it (qore#6351).  A module's Program gets no
+        // defines of the loading code (qore#5810), so a define that the library never sets and that the Program does
+        // not have is not defined where the module is loaded either: a conditional on it takes the same branch (the
+        // loading code re-restricts a module through its parse options only)
         qore_program_private* pp = pgm->priv;
+        bool defined = pp->isDefined(name);
         if (pp->builtin_defines.find(name) == pp->builtin_defines.end()
-                && pp->source_defines.find(name) == pp->source_defines.end()) {
+                && pp->source_defines.find(name) == pp->source_defines.end()
+                && (defined || pp->libraryMayDefine(name))) {
             pp->load_dependent_parse = true;
         }
-        return pp->isDefined(name);
+        return defined;
     }
 
     //! records that the parse depends on the environment where the code is loaded (an included file found through an
@@ -7326,33 +7335,9 @@ public:
         return pgm->priv->getSourceParseFunctionImportRecords();
     }
 
-    //! Copies all defines from `parent` into `child`.
-    /** Used by user-module loading to make the calling Program's host-application
-        defines (e.g. `HasQorusLocalRestHelper` in Qorus) visible during the module's
-        own source parse, so `%ifdef`/`%ifndef` directives in the module evaluate
-        against the same view as the caller.  Without this, host-side parse defines
-        do not propagate to the per-module Program created in loadUserModuleFromPath
-        et al., and conditional `%requires` blocks fire unintentionally.
-
-        Existing defines in `child` (typically platform/builtin values like
-        `QoreVersionString`, `Unix`, etc., set by `qore_program_private_base::newProgram()`)
-        are overwritten with the parent's value.  Since the parent's platform values
-        match the child's, this is idempotent for those entries; user-set entries
-        propagate as intended.
-     */
-    //! with \a host_only, only the defines that the parent's host set (see source_defines)
-    DLLLOCAL static void inheritParseDefines(QoreProgram& child, QoreProgram& parent, bool host_only = false) {
-        for (const auto& i : parent.priv->dmap) {
-            if (host_only && parent.priv->source_defines.find(i.first) != parent.priv->source_defines.end()) {
-                continue;
-            }
-            QoreValue val = i.second.refSelf();
-            child.priv->setDefine(i.first.c_str(), val, child.priv->parseSink);
-        }
-    }
-
     //! Copies parent's reexport-marked imported classes & hashdecls into `child`.
-    /** Symmetric to \ref inheritParseDefines for symbol resolution.
+    /** A module's Program inherits no defines of the requiring Program (qore#5810); it inherits these imports for
+        symbol resolution.
 
         Called by ModuleManager's child-Program creation paths
         (\ref loadSeparatedModule / \ref loadUserModuleFromPath /
@@ -7386,7 +7371,7 @@ public:
     //! Copies parent's %prepend-module-path / %append-module-path lists into `child`, deduped.
     /** Called by ModuleManager's child-Program creation paths
         (\ref loadSeparatedModule / \ref loadUserModuleFromPath /
-        \ref loadUserModuleFromSource), alongside \ref inheritParseDefines and
+        \ref loadUserModuleFromSource), alongside
         \ref inheritParseImports, right after the module's own Program is
         constructed and before its own source is parsed.
 
