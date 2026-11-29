@@ -2212,11 +2212,10 @@
     see @ref cancel_scopes (<a href="https://github.com/qoretechnologies/qore/issues/7941">issue 7941</a>).
 
     @par C++ API: Cancellable Waits in Binary Modules
-    \c qore_cancellable_poll() and the \c QoreCancelWakeupHelper class let a binary module's waits end when the
-    thread is @ref thread_cancellation "cancelled" or its %Program is @ref sandbox_interrupt "interrupted", and
-    \c qore_cancel_scope_enter() (\c QoreCancelScopeHelper) bounds a module's own code with a
-    @ref cancel_scopes "cancellation scope"; see
-    @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
+    \c qore_cancellable_poll() and \c QoreCancelWakeupHelper end a binary module's waits when the thread is
+    @ref thread_cancellation "cancelled" or its %Program is @ref sandbox_interrupt "interrupted", and
+    \c qore_cancel_scope_enter() (\c QoreCancelScopeHelper) bounds module code with a cancellation scope; see
+    @ref cancel_scopes and @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
 
     @par C++ API: Declarations Report Their Program
     \c TypedHashDecl::getProgram() and \c QoreEnumDecl::getProgram() return the %Program that owns a declaration, and
