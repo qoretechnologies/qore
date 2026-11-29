@@ -695,9 +695,9 @@ public namespace %s {
     }
 
     attachLockedChildTest() {
-%ifndef QoreDebug
-        testSkip("the lvalue hold and the registration hook are only available in debug builds");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the lvalue hold and the registration hook are only available in debug builds");
+        }
         Program p = tenant();
         string k = key("attach-locked");
         registerIn(p, k, "host_holder");
