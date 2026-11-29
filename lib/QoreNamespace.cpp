@@ -280,6 +280,7 @@ const TypedHashDecl* hashdeclStatInfo,
     * hashdeclExceptionInfo,
     * hashdeclStatementInfo,
     * hashdeclStepInTargetInfo,
+    * hashdeclJumpTargetInfo,
     * hashdeclNetIfInfo,
     * hashdeclScanStatsInfo,
     * hashdeclScanWaitInfo,
@@ -2244,6 +2245,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclExceptionInfo = init_hashdecl_ExceptionInfo(qns);
     hashdeclStatementInfo = init_hashdecl_StatementInfo(qns);
     hashdeclStepInTargetInfo = init_hashdecl_StepInTargetInfo(qns);
+    hashdeclJumpTargetInfo = init_hashdecl_JumpTargetInfo(qns);
     hashdeclNetIfInfo = init_hashdecl_NetIfInfo(qns);
     hashdeclScanStatsInfo = init_hashdecl_ScanStatsInfo(qns);
     hashdeclScanWaitInfo = init_hashdecl_ScanWaitInfo(qns);

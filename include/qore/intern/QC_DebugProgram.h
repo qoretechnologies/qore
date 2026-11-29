@@ -36,6 +36,7 @@
 DLLEXPORT extern qore_classid_t CID_DEBUGPROGRAM;
 DLLLOCAL extern QoreClass* QC_DEBUGPROGRAM;
 DLLLOCAL QoreClass *initDebugProgramClass(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_JumpTargetInfo(QoreNamespace& ns);
 
 #include <qore/QoreDebugProgram.h>
 #include <qore/ReferenceArgumentHelper.h>

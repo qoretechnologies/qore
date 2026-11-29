@@ -1588,6 +1588,11 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Debuggers Can Move a Thread to Another Statement
+    @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" moves a thread that a debugger stopped to
+    another statement of its current function (set next statement), which DebugProgramControl offers as
+    \c thread/jump and \c qdbg as \c jump (see @ref debugger_jump).
+
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
