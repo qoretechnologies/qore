@@ -291,12 +291,15 @@ QORE_INTERN_ALWAYS_INLINE int QoreExtractOperatorNode::extractOn(LValueHelper& v
         }
     }
 
-    if (*xsink)
-        return -1;
-
-    // return value only if used and no exception occured
-    if (ref_rv)
-        result = rv.release();
+    // the value is returned only if it is used and no exception occurred; otherwise the values removed are released
+    // with the lock of the lvalue released, as their destruction can run code that reads it (qore#8034)
+    if (*xsink || !ref_rv) {
+        if (rv) {
+            val.saveTemp(QoreValue(rv.release()));
+        }
+        return *xsink ? -1 : 0;
+    }
+    result = rv.release();
     return 0;
 }
 

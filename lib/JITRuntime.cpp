@@ -22596,12 +22596,14 @@ static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLV
             }
         }
     }
+    // the values removed that are not returned are released with the lock of the lvalue released, as their
+    // destruction can run code that reads it (qore#8034)
     if (*xsink) {
-        res.discard(xsink);
+        lvh.saveTemp(res);
         return -1;
     }
     if (!inst->ref_rv) {
-        res.discard(xsink);
+        lvh.saveTemp(res);
         return 0;
     }
     rv = toBits(res);
