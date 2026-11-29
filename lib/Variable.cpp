@@ -2578,6 +2578,25 @@ QoreHashNode* LValueHelper::getWeakRemovalHash() {
     return h;
 }
 
+void LValueHelper::saveTempNode(QoreValue& val) {
+    // the vector grows before the node is taken from the value: a value that cannot be saved (std::bad_alloc) is
+    // released here, with the lock held, as it would otherwise have no owner; the exception is passed on (qore#8081)
+    try {
+#ifdef DEBUG
+        // as if the vector could not grow (qore#8034)
+        if (qore_dbg_lvalue_temp_save_fails()) {
+            throw std::bad_alloc();
+        }
+#endif
+        tvec.push_back(nullptr);
+    } catch (...) {
+        val.discard(vl.xsink);
+        throw;
+    }
+    // save for dereferencing later
+    tvec.back() = val.takeNode();
+}
+
 void LValueHelper::saveTemp(QoreValue val) {
     if (val.isEnum()) {
         val.discard(nullptr);
@@ -2586,15 +2605,7 @@ void LValueHelper::saveTemp(QoreValue val) {
     if (!val.isReferenceCounted()) {
         return;
     }
-#ifdef DEBUG
-    // the node is taken from the value before the vector grows: a failure leaves it with no owner (qore#8034)
-    if (qore_dbg_lvalue_temp_save_fails()) {
-        val.takeNode();
-        throw std::bad_alloc();
-    }
-#endif
-    // save for dereferencing later
-    tvec.push_back(val.takeNode());
+    saveTempNode(val);
 }
 
 void LValueHelper::saveTempRef(QoreValue& val) {
@@ -2605,8 +2616,7 @@ void LValueHelper::saveTempRef(QoreValue& val) {
     if (!val.isReferenceCounted()) {
         return;
     }
-    // save for dereferencing later
-    tvec.push_back(val.takeNode());
+    saveTempNode(val);
 }
 
 static int var_type_err(const QoreTypeInfo* typeInfo, const char* type, ExceptionSink* xsink) {

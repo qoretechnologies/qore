@@ -1855,6 +1855,10 @@ public:
 
     DLLLOCAL void saveTemp(QoreValue n);
 
+    //! Saves the node of a reference-counted value to release after the lock; the value is released if it cannot be
+    //! saved, and the exception is passed on (qore#8081)
+    DLLLOCAL void saveTempNode(QoreValue& val);
+
     //! Returns the list of the weak reference that the lvalue holds, with a reference that the helper holds until it
     //! is destroyed, or a new empty list that cannot be changed if the list was freed (qore#7198)
     DLLLOCAL __attribute__((cold)) QoreListNode* lockWeakList();

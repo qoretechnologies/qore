@@ -3162,6 +3162,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - an @ref assignment_operator assignment or other update of an lvalue now releases the value it was holding if
+      memory runs out while saving that value for later release
+      (<a href="https://github.com/qoretechnologies/qore/issues/8081">issue 8081</a>)
     - when the result of the @ref extract "extract operator" is unused, Qore now releases removed values after
       unlocking the lvalue, preventing a deadlock if a destructor reads that lvalue
       (<a href="https://github.com/qoretechnologies/qore/issues/8034">issue 8034</a>)
