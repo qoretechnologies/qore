@@ -3506,7 +3506,8 @@ private:
             q_private_data_values_t visitor = nullptr;
             int rule = private_data_rule(i.first, visitor);
             if (!rule) {
-                if (!failPrivateData(obj, i.first)) {
+                // the private data of a class that declares no rule cannot be walked: refused (qore#7882)
+                if (!failPrivateData(obj, i.first, true)) {
                     return false;
                 }
                 continue;
@@ -3559,20 +3560,42 @@ private:
         return true;
     }
 
-    bool failPrivateData(const QoreObject* obj, qore_classid_t cid) {
+    //! \a no_rule: the class declares no rule, so its private data cannot be walked; otherwise its visitor cannot
+    //! read the values now
+    bool failPrivateData(const QoreObject* obj, qore_classid_t cid, bool no_rule = false) {
         if (collect_only) {
             return true;
+        }
+        if (no_rule) {
+            private_data_not_walked = true;
         }
         if (desc) {
             const QoreClass* pc = obj->getClass()->getClass(cid);
             *desc = "an object of class '";
             *desc += obj->getClassName();
-            *desc += "' with data of builtin class '";
-            *desc += pc ? pc->getName() : "<unknown>";
-            *desc += "' that cannot be checked";
+            if (no_rule) {
+                *desc += "' (builtin class '";
+                *desc += pc ? pc->getName() : "<unknown>";
+                *desc += "')";
+            } else {
+                *desc += "' with data of builtin class '";
+                *desc += pc ? pc->getName() : "<unknown>";
+                *desc += "' that cannot be checked";
+            }
         }
         return false;
     }
+
+public:
+    //! Returns true if the value was refused for the private data of a builtin class that declares no rule
+    //! (qore#7882)
+    bool privateDataNotWalked() const {
+        return private_data_not_walked;
+    }
+
+private:
+    //! set when the value is refused for the private data of a builtin class that declares no rule
+    bool private_data_not_walked = false;
 
     bool checkCallReference(const QoreValue v, size_t depth) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
@@ -3688,7 +3711,9 @@ bool qore_caller_under_isolation_domain() {
 }
 
 //! The decision of the process-wide registration checks (qore#7745): 0 allowed, 1 refused to restricted code, 2
-//! refused under an isolation domain, 3 a value refused (\a desc set), 4 the sandboxes cannot be resolved
+//! refused under an isolation domain, 3 a value refused (\a desc set), 4 the sandboxes cannot be resolved, 5 a value
+//! refused for the private data of a builtin class that declares no rule, which cannot be walked (\a desc set;
+//! qore#7882)
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
         std::vector<QoreObject*>* collect, bool* governed) {
     assert(values || !count);
@@ -3718,7 +3743,7 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
             : new QoreDetachedValueCheck(desc));
         for (size_t i = 0; i < count; ++i) {
             if (!check->check(values[i], 0)) {
-                return 3;
+                return check->privateDataNotWalked() ? 5 : 3;
             }
         }
     } catch (std::bad_alloc&) {
@@ -4134,6 +4159,11 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
                 "records the provenance of a sandbox or runs the code of a sandboxed Program, or that cannot be "
                 "checked: a process-wide registry is shared by the code of every Program in the process; create the "
                 "value in SandboxManager::callDetached()", what, desc.c_str());
+            return -1;
+        case 5:
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s: its "
+                "private data cannot be walked, so the registration check cannot see what it holds; a process-wide "
+                "registry is shared by the code of every Program in the process", what, desc.c_str());
             return -1;
         default:
             xsink->outOfMemory();

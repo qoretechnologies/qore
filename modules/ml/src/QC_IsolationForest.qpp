@@ -60,7 +60,8 @@ printf("Anomaly score: %f, is anomaly: %y\n", result.anomaly_score, result.is_an
     @endcode
 
 */
-qclass IsolationForest [arg=QoreIsolationForest* iforest; ns=Qore::ML; vparent=AbstractMLAnomalyDetector];
+qclass IsolationForest [arg=QoreIsolationForest* iforest; ns=Qore::ML; vparent=AbstractMLAnomalyDetector;
+    flags=noQoreValues];
 
 //! Creates an IsolationForest with the given options
 /** @param options a hash with the following optional keys:

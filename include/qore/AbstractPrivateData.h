@@ -187,11 +187,14 @@ class QoreListNode;
 */
 typedef QoreListNode* (*q_private_data_values_t)(AbstractPrivateData* pd);
 
-//! Declares that the private data of the objects of a builtin class holds no Qore value, object or code (qore#7745)
-/** The value-aware registration checks (qore_check_process_wide_registration_of()) refuse an object that holds
-    private data of a builtin class unless the class declares this or registers a visitor
-    (qore_class_set_private_data_visitor()), as they cannot see what such data holds: declare it only for a class whose
-    private data has been read and holds no Qore value, object or code.  qpp declares it with the class flag
+//! Declares that the private data of the objects of a builtin class holds no Qore objects, closures or call references
+//! (scalar values only) (qore#7745)
+/** The value-aware registration checks (qore_check_process_wide_registration_of()) refuse, for code that a sandbox
+    governs, an object that holds private data of a builtin class unless the class declares this or registers a
+    visitor (qore_class_set_private_data_visitor()), as they cannot walk such data: declare it only for a class whose
+    private data type has been read and holds no Qore objects, closures or call references (scalar values only: plain
+    strings, binary data and numbers, and C++ state), also not in an option or a cache, and no reference to another
+    object (a stream's underlying stream, a transform's callback).  qpp declares it with the class flag
     \c noQoreValues.
 
     @since %Qore 3.0

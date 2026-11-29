@@ -447,15 +447,26 @@ reference (`RunTimeObjectMethodReferenceNode`, `RunTimeResolvedMethodReferenceNo
 value of a pseudo-method reference (`RunTimePseudoMethodReferenceNode`) and the private data of builtin classes.  It cannot see into private data, so the private data of a builtin class is
 judged by the rule that the class declares, and refused without one (fails closed, also for a class added later):
 
-- a builtin class whose private data holds no Qore value, object or code (only data such as strings, numbers, C++
-  state) declares it with the qpp class flag `noQoreValues` (`qore_class_set_private_data_value_free()`); declare it
-  only after reading the private data: a class that wraps another object (a stream over a stream, a `File` or a
-  `Socket`) holds one
+- a builtin class whose private data holds no Qore objects, closures or call references (scalar values only: plain
+  strings, binary data and numbers, and C++ state) declares it with the qpp class flag `noQoreValues`
+  (`qore_class_set_private_data_value_free()`); declare it only after reading the private data type, not its API: a
+  class that holds such a value only in an option or a cache holds one, and a class that keeps a reference to
+  another object (a stream over a stream, a transform's callback, a `File` or a `Socket` with its event queue) holds
+  one
 - a builtin class whose private data holds Qore values may register a visitor with the qpp class property
   `values_visitor=<function>` (`qore_class_set_private_data_visitor()`): it gives the values under the class's own
   lock, and nullptr if they cannot be read safely now, and each value is checked
-- the private data of any other class makes its object refused to code that a sandbox governs;
+- the private data of any other class makes its object refused to code that a sandbox governs, with an exception
+  that names the class and says that its private data cannot be walked;
   `examples/test/runner/test_private_data_rules.py` lists those classes
+
+The gap (qore#7882): a class whose private data holds Qore values and has no visitor (among them `Socket`,
+`Datasource`, `DatasourcePool`, `HTTPClient`, `ThreadPool`, `Channel`, `Future`/`Promise`, the iterators, `Program`
+and the reflection classes) cannot be registered by code that a sandbox governs.  A registration of code that no
+sandbox governs accepts such an object as before: it marks the object, and does not reach what its private data
+holds, so a change of that data by governed code that kept a reference to it is not checked.  Adding visitors to these
+classes closes the gap for both: governed registrations can then accept them, and host registrations mark what they
+hold.
 
 The reflection classes Type, Class and PseudoClass are value-free: their private data holds a type or a class and its
 Program.  A Class object is judged by the class that it describes (the class descriptor); a Type object can name a

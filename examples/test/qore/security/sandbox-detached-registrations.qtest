@@ -1395,7 +1395,7 @@ string sub check_no_value() {
         assertEq("registered", p.callFunction("logger_member"));
         assertEq("Logger", get_app_registry("q7745-logger-member").v.className());
         # an object with a socket, whose private data has no visitor: refused, naming the class
-        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*builtin class 'Socket' that cannot be checked",
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*class 'Socket'.*its private data cannot be walked",
             p.callFunction("socket_member"));
         remove current_sm;
         assertNothing(get_app_registry("q7848-socket-member"));
