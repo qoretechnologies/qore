@@ -3,9 +3,10 @@
 %allow-weak-references
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
 # accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
-# (qore#7930, qore#7976, qore#7974, qore#8006).  With the argument "debug", the cases run with a debugger attached, so
-# that the functions of an AOT executable run their debug IR, the frames hold the values of their returns, and the
-# debugger dismisses the DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the function goes on after it)
+# (qore#7930, qore#7976, qore#7974, qore#8006, qore#8050).  With the argument "debug", the cases run with a debugger
+# attached, so that the functions of an AOT executable run their debug IR, the frames hold the values of their
+# returns, and the debugger dismisses the DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the function
+# goes on after it)
 
 our list<string> log;
 
@@ -731,6 +732,97 @@ sub sx_v_ternary_h() {
     }
 }
 sub sx_v_foreach() { foreach H h in (new It("vj", 4)) { auto x = ($2 ?? h).n + f(h, "vj3").n; } }
+# folds whose expression gives the accumulator and the element through Phis (($3 ?? $1).n, ($3 ?? $2).n) and
+# raises, with and without a handler: the accumulator is released before the element (qore#8050)
+sub fx_it() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "ka3"), new It("ka", 4); }
+sub fx_elem() { auto r = foldl g($1.n, ($3 ?? $2).n, "kb3"), new It("kb", 4); }
+sub fx_first() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "kc2"), new It("kc", 4); }
+sub fx_chain() { auto r = foldl g((($3 ?? $1) ?? $2).n, (($3 ?? $2) ?? $1).n, "kd3"), new It("kd", 4); }
+sub fx_list() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "ke3"), ahl("ke"); }
+sub fx_tlist() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "kf3"), hl("kf"); }
+sub fx_lit() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "kg3"), new LIt("kg", 4); }
+sub fx_nested() {
+    auto r = foldl g(($3 ?? $1).n, (foldl g(($3 ?? $1).n, ($3 ?? $2).n, "kh3"), new LIt("kh", 4)).n, "none"),
+        new LIt("ki", 3);
+}
+sub fx_inner_call() { auto r = foldl g(($3 ?? $1).n, g("x", "kj", "kj").n, "none"), new LIt("kj", 3); }
+sub fx_ctx() { auto r = foldl ($3 ?? g($1.n, "kk2", "kk2")), new LIt("kk", 3); }
+sub fx_sel() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "kl3"), (select new It("kl", 4), b($1, "none")); }
+sub fx_h() {
+    try {
+        auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "la3"), new It("la", 4);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub fx_first_h() {
+    try {
+        auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "lb2"), new It("lb", 4);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub fx_list_h() {
+    try {
+        auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "lc3"), ahl("lc");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub fx_chain_h() {
+    try {
+        auto r = foldl g((($3 ?? $1) ?? $2).n, (($3 ?? $2) ?? $1).n, "ld3"), new It("ld", 4);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub fx_nested_h() {
+    try {
+        auto r = foldl g(($3 ?? $1).n, (foldl g(($3 ?? $1).n, ($3 ?? $2).n, "le3"), new LIt("le", 4)).n, "none"),
+            new LIt("lf", 3);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+# with a handler, the element whose last use is the fold's implicit argument list, which then holds it alone
+sub fx_inner_call_h() {
+    try {
+        auto r = foldl g(($3 ?? $1).n, g("x", "lg", "lg").n, "none"), new LIt("lg", 3);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub fx_ctx_h() {
+    try {
+        auto r = foldl ($3 ?? g($1.n, "lh2", "lh2")), new LIt("lh", 3);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub fx_foldr_h() {
+    try {
+        auto r = foldr g(($3 ?? $1).n, ($3 ?? $2).n, "li1"), ahl("li");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub fx_sel_h() {
+    try {
+        auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "lj3"), (select new It("lj", 4), b($1, "none"));
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+# Phis that can give either value, the first of them holding the element
+H sub ge(string e, string a, string name) { if (e == name) { throw "BODY"; } return new H(a + "+" + e); }
+sub fx_either() { auto r = foldl ge((($3 ?? $2) ?? $1).n, (($3 ?? $1) ?? $2).n, "lk2"), new It("lk", 4); }
+sub fx_either_h() {
+    try {
+        auto r = foldl ge((($3 ?? $2) ?? $1).n, (($3 ?? $1) ?? $2).n, "ll2"), new It("ll", 4);
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
 # a raise in the fold's own frame, which the debugger dismisses
 sub foldl_dismiss() {
     int zero = 0;
@@ -766,6 +858,9 @@ const Cases = (
     "sx_msel_lit", "sx_ctor", "sx_ctor3", "sx_ctor_sel", "sx_bi", "sx_iters", "sx_iters_bi", "sx_iters_sel",
     "sx_v_sel_h", "sx_v_sel_n_h", "sx_v_map_h", "sx_v_map_n_h", "sx_v_fold", "sx_v_chain", "sx_v_ternary",
     "sx_v_ternary_h", "sx_v_foreach",
+    "fx_it", "fx_elem", "fx_first", "fx_chain", "fx_list", "fx_tlist", "fx_lit", "fx_nested", "fx_inner_call", "fx_ctx",
+    "fx_sel", "fx_h", "fx_first_h", "fx_list_h", "fx_chain_h", "fx_nested_h", "fx_inner_call_h", "fx_ctx_h",
+    "fx_foldr_h", "fx_sel_h", "fx_either", "fx_either_h",
     "foldl_dismiss",
 );
 

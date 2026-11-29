@@ -49,6 +49,17 @@
     constructor, a builtin operator and an iterator's next(); the sx_v_* cases chains of Phis, a ?: operator, a
     select and a map with a handler and a fold's expression.
 
+    issue #8050: a fold whose expression gave its accumulator and its element through Phis
+    (<tt>($3 ?? $1).n</tt>, <tt>($3 ?? $2).n</tt>) and raised released the accumulator after the element: the
+    fold's exit lists and exception cleanup released the accumulator's and the element's slots, and the Phis, which
+    the AST interpreter holds no reference of its own to, were released with the statement's temporaries after them;
+    with a handler, the IR interpreter's implicit argument list of the fold, which can hold the only reference to the
+    element, was released before the accumulator.  The Phis are now released with the accumulator and the element,
+    and the fold's implicit-context cleanup releases the accumulator first.  The fx_* cases run such folds over
+    iterators, lists, typed lists and a select, with and without a handler, nested, the first element as the
+    accumulator, chains of Phis, Phis that can give either value, a raise in another call of the expression and a
+    foldr with a handler.
+
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
     body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
     destructor, before a raise, in a foreach statement, in two and three operators (two and three maps with their
@@ -276,6 +287,30 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "sx_iters_bi: rel ub111; rel ub112; rel iterator ub11; rel iterator ub1; rel iterator ub;"
                 " catch DIVISION-BY-ZERO",
             "sx_iters_sel: rel iterator uc11; rel iterator uc1; rel iterator uc; catch RUNTIME-OVERLOAD-ERROR",
+            "fx_it: rel ka1; rel ka2; rel ka1+ka2; rel ka3; catch BODY",
+            "fx_elem: rel kb1; rel kb2; rel kb1+kb2; rel kb3; catch BODY",
+            "fx_first: rel kc1; rel kc2; catch BODY",
+            "fx_chain: rel kd1; rel kd2; rel kd1+kd2; rel kd3; catch BODY",
+            "fx_list: rel ke1+ke2; rel ke1; rel ke2; rel ke3; catch BODY",
+            "fx_tlist: rel kf1+kf2; rel kf1; rel kf2; rel kf3; catch BODY",
+            "fx_lit: rel kg1; rel kg2; rel kg1+kg2; rel kg3; rel iterator kg; catch BODY",
+            "fx_nested: rel kh1; rel kh2; rel kh1+kh2; rel kh3; rel iterator kh; rel ki1; rel ki2; rel iterator ki;"
+                " catch BODY",
+            "fx_inner_call: rel kj1; rel kj2; rel iterator kj; catch BODY",
+            "fx_ctx: rel kk1; rel kk2; rel iterator kk; catch BODY",
+            "fx_sel: rel kl1; rel kl2; rel kl1+kl2; rel kl3; catch BODY",
+            "fx_h: rel la1; rel la2; rel la1+la2; rel la3; inner catch",
+            "fx_first_h: rel lb1; rel lb2; inner catch",
+            "fx_list_h: rel lc1+lc2; rel lc1; rel lc2; rel lc3; inner catch",
+            "fx_chain_h: rel ld1; rel ld2; rel ld1+ld2; rel ld3; inner catch",
+            "fx_nested_h: rel le1; rel le2; rel le1+le2; rel le3; rel iterator le; rel lf1; rel lf2;"
+                " rel iterator lf; inner catch",
+            "fx_inner_call_h: rel lg1; rel lg2; rel iterator lg; inner catch",
+            "fx_ctx_h: rel lh1; rel lh2; rel iterator lh; inner catch",
+            "fx_foldr_h: rel li3+li2; rel li1; rel li2; rel li3; inner catch",
+            "fx_sel_h: rel lj1; rel lj2; rel lj1+lj2; rel lj3; inner catch",
+            "fx_either: rel lk1; rel lk2; catch BODY",
+            "fx_either_h: rel ll1; rel ll2; inner catch",
         );
 
         #! the line of the case that the debugger dismisses with a debugger attached (the "debug" argument)
