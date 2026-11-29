@@ -1391,12 +1391,18 @@ private:
     static std::atomic<int> jit_opt_level;
 
     //! Internal compilation logic (assumes compile_mutex is held)
+    /** @param over_llvm_budget if not null, set to true when the compile failed because the lowered code of the whole
+        function is over QORE_JIT_MAX_LLVM_INSTRUCTIONS (not for a split function, qore#7994)
+    */
     bool compileFunctionInternal(const QoreIRFunction& func, std::string& error,
-            void* deopt_counter, const std::string* symbol_name = nullptr);
+            void* deopt_counter, const std::string* symbol_name = nullptr, bool* over_llvm_budget = nullptr);
+    /** @param over_llvm_budget if not null, set to true when the compile failed because the lowered code of the batch
+        is over QORE_JIT_MAX_LLVM_INSTRUCTIONS (qore#7994)
+    */
     bool compileFunctionBatchInternal(const QoreIRFunction& root_func, std::string& error,
             void* root_deopt_counter,
             const std::vector<BatchCallee>& callees,
-            QoreIRFunction* rewrite_root = nullptr);
+            QoreIRFunction* rewrite_root = nullptr, bool* over_llvm_budget = nullptr);
 
     //! Checks whether a function's standard entry is already compiled or was defined by a batch module
     /** A function compiled into another function's batch module without being published there (an internal

@@ -5104,18 +5104,29 @@ static size_t getObeTableBudget() {
 // documented in QoreIRToLLVM.h
 bool QoreIRToLLVM::shouldUseObeTables(const QoreIRFunction& func) const {
     size_t handlers = 0;
+    // the shared locals that the calls of outlined helpers release and reload (see recordHelperSite())
+    size_t helper_site_locals = 0;
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
-            if (inst && inst->opcode == QoreIROpcode::OnBlockExit) {
+            if (!inst) {
+                continue;
+            }
+            if (inst->opcode == QoreIROpcode::OnBlockExit) {
                 ++handlers;
+            } else if (inst->opcode == QoreIROpcode::CallAOTHelper) {
+                helper_site_locals
+                    += static_cast<const QoreIRCallAOTHelperInstruction*>(inst.get())->written_shared_locals.size();
             }
         }
     }
-    if (!handlers) {
+    if (!handlers && !helper_site_locals) {
         return false;
     }
-    // about 18 instructions for each local at each of about two places for each handler
-    return handlers * 2 * 18 * (static_cast<size_t>(func.total_local_count) + 1) > getObeTableBudget();
+    // about 18 instructions for each local at each of about two places for each handler, and for each local that
+    // the call of a helper releases before it and reloads after it (qore#7994: the call sites of a coordinator, with
+    // no handler, made it grow with the product of its calls and their locals)
+    return (handlers * 2 * (static_cast<size_t>(func.total_local_count) + 1) + helper_site_locals) * 18
+        > getObeTableBudget();
 }
 
 // documented in QoreIRToLLVM.h

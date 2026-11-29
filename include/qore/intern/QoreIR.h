@@ -5391,6 +5391,14 @@ public:
         them as pre-instantiated locals
     */
     std::vector<LocalVar*> jit_entry_runtime_locals;
+    //! the body locals that the wrapper of the native code of a function split before its JIT compilation
+    //! instantiates: the published IR's ast_visible_body_locals, copied to the private copy that the split transforms
+    //! (qore#7994)
+    /** qore_jit_split_function() takes the coordinator's entry locals from it, so that the locals that the split code
+        reads on the runtime stack are instantiated by exactly one of the two whatever the private copy's own
+        classification of its locals is (the private copy is optimized apart from the published IR)
+    */
+    std::vector<LocalVar*> jit_wrapper_body_locals;
     //! the count of the on_block_exit handlers lowered for this function; numbers their names deterministically
     uint32_t handler_name_seq = 0;
     //! Source QoreFunction this IR was lowered from.

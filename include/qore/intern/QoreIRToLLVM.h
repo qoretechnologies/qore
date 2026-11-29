@@ -2607,8 +2607,10 @@ private:
     std::map<std::vector<uint32_t>, llvm::GlobalVariable*> obe_tables;
 
     //! Returns true if the places that run the pending handlers of \a func use the table-driven helpers
-    /** True if the estimated size of the inline code (handlers x 2 x 18 x (locals + 1) instructions) is over
-        QORE_JIT_OBE_TABLE_BUDGET (default 8192; 0 for every function that has handlers)
+    /** True if the estimated size of the inline code is over QORE_JIT_OBE_TABLE_BUDGET (default 8192; 0 for every
+        function that has handlers or calls of outlined helpers): handlers x 2 x 18 x (locals + 1) instructions, plus
+        18 for each shared local that a call of an outlined helper releases and reloads (the call sites of a
+        coordinator, qore#7994), which then use the tables too (see finalizeHandlerSites())
     */
     bool shouldUseObeTables(const QoreIRFunction& func) const;
     //! Returns the index of the record of the local in obe_entries, adding it if it has none

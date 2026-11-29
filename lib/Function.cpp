@@ -9753,7 +9753,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
 
                 // a function that is split is compiled alone (qore#6379): folded into a batch, it would be compiled
                 // whole
-                if (jit_split_candidate(*callee_ir)) {
+                if (jit_split_candidate(*callee_ir) || uvb->isJITSplitNext()) {
                     continue;
                 }
 
@@ -9788,6 +9788,31 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
     return callees;
 }
 
+// documented in Function.h
+bool UserVariantBase::retryJITCompilationSplit(size_t instructions) const {
+    // released for a split once at most: the compile of a variant released for a split is the split's, which does not
+    // report the LLVM budget (only the compile of a whole function does), or the variant fails before its compile
+    // (attemptJITCompilation()), so a variant marked so never comes back here
+    assert(!jit_split_next.load(std::memory_order_acquire));
+    if (!statements || jit_split_next.load(std::memory_order_acquire) || !QoreJIT::getSplitMinIRInstructions()) {
+        return false;
+    }
+    const size_t split_max = static_cast<size_t>(QoreJIT::getMaxSplitIRInstructions());
+    if (split_max && instructions > split_max) {
+        return false;
+    }
+    // the flag before the release of the claim: the thread whose compare-exchange takes the claim next sees it.  The
+    // claim is released only if this compile still holds it: a function that the batch of another function promoted
+    // meanwhile (state 2, registerPrecompiledFunction()) is not released, and its flag is taken back
+    jit_split_next.store(true, std::memory_order_release);
+    int expected = 1;
+    if (!jit_compile_state.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) {
+        jit_split_next.store(false, std::memory_order_release);
+        return false;
+    }
+    return true;
+}
+
 void UserVariantBase::attemptJITCompilation() const {
     // One acquire load for the whole function: the published body never changes.
     QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
@@ -9820,7 +9845,10 @@ void UserVariantBase::attemptJITCompilation() const {
     // the split when it is compiled (QoreJIT::compileFunctionInternal()).  By default the functions that the budgets
     // below keep on the IR tier are split: those over the IR budget, and those over the handler budget (qore#6104)
     std::shared_ptr<QoreIRFunction> split_ir;
-    if (statements && jit_split_candidate(*ir)) {
+    // released for a split by a compile over QORE_JIT_MAX_LLVM_INSTRUCTIONS (retryJITCompilationSplit(), qore#7994): the
+    // flag was set before the claim was released, so the compare-exchange above sees it
+    const bool split_next = jit_split_next.load(std::memory_order_acquire);
+    if (statements && (split_next || jit_split_candidate(*ir))) {
         // without loop-invariant code motion, which hoists values that a region cannot take in, as for the
         // candidates of the outlining of qcc; lowered as the body that native code is compiled from (ir is the
         // native body of a function with a throw-dismissal fallthrough), so that the copy has no native body of its
@@ -9828,6 +9856,18 @@ void UserVariantBase::attemptJITCompilation() const {
         split_ir.reset(lowerIRFunction(ir->getDisplayName().c_str(), ir->name, nullptr, nullptr, false, false,
             /*native_throw_terminates=*/ir->native_throw_terminates, /*enable_licm=*/false));
         assert(!split_ir || !split_ir->native_throw_body);
+        if (split_ir) {
+            // the body locals that the wrapper of the native code instantiates: those of the published IR's list,
+            // whose body is the one that the calls of the native code read (see evalTiered()), not the native body's
+            // (qore#7994)
+            split_ir->jit_wrapper_body_locals = cached_ir.load(std::memory_order_acquire)->ast_visible_body_locals;
+        }
+    }
+    if (split_next && !split_ir) {
+        // the function was released for a split, which cannot be lowered: it is not compiled whole again
+        jit_compile_failed.store(true, std::memory_order_release);
+        jit_compile_state.store(2, std::memory_order_release);
+        return;
     }
     if (split_ir) {
         const AbstractQoreFunctionVariant* split_variant = dynamic_cast<const AbstractQoreFunctionVariant*>(this);
@@ -9837,7 +9877,8 @@ void UserVariantBase::attemptJITCompilation() const {
             return;
         }
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-            fprintf(stderr, "[BG-JIT] splitting '%s' (%zu IR instructions)\n", ir->name.c_str(), instruction_count);
+            fprintf(stderr, "[BG-JIT] splitting '%s' (%zu IR instructions%s)\n", ir->name.c_str(), instruction_count,
+                split_next ? "; over the LLVM budget whole" : "");
         }
         QoreJIT::instance().enqueueBgCompile(split_variant, ir, getDeoptCounterPtr(), nullptr, std::move(split_ir),
             std::function<void()>(), true);

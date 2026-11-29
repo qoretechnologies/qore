@@ -1848,10 +1848,29 @@ protected:
     mutable std::atomic<QoreAOTContext*> cached_aot_ctx{nullptr};
     mutable std::once_flag ir_lower_once;
     //! JIT compilation state: 0=not started, 1=submitted, 2=done (success or failure)
+    /** A compile whose lowered code is over QORE_JIT_MAX_LLVM_INSTRUCTIONS goes back from 1 to 0 once, with
+        jit_split_next set, instead of to 2 (see retryJITCompilationSplit(), qore#7994)
+    */
     mutable std::atomic<int> jit_compile_state{0};
+    //! the next promotion attempt splits the function (attemptJITCompilation()): its whole native compilation was over
+    //! QORE_JIT_MAX_LLVM_INSTRUCTIONS (qore#7994); set by the thread that held the claim before it released it
+    mutable std::atomic<bool> jit_split_next{false};
     mutable std::atomic_bool ir_lower_failed{false};
     //! True when native JIT compilation is permanently unavailable for this variant
     mutable std::atomic<bool> jit_compile_failed{false};
+
+    //! Releases the claim of a compile whose lowered code was over QORE_JIT_MAX_LLVM_INSTRUCTIONS for a split at the
+    //! next promotion attempt (qore#7994)
+    /** Called by the thread that holds the claim (jit_compile_state 1), after the compile of the whole function, or
+        of the batch of which it is the root, failed on that budget only.  Returns false, changing nothing, when the
+        function cannot be split (the split is disabled, or the function is over QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS),
+        or when the compile no longer holds the claim (another function's batch promoted it); the caller then fails
+        the variant as before.  Otherwise it sets jit_split_next and only then releases the claim (state 0, with a
+        compare-exchange), so the thread that claims it next sees the flag.  A variant is released at most once
+        (asserted): the compile of a variant released for a split is the split's, which reports no such failure.
+        @param instructions the size of the IR that was compiled
+    */
+    DLLLOCAL bool retryJITCompilationSplit(size_t instructions) const;
     bool is_closure = false;  //!< true for closure variants
     //! true for a closure parsed in a member default of a generic hashdecl, which names the type parameters of the
     //! hashdecl and runs with an instantiation of it as the receiver; a call of it with such a receiver runs the IR
@@ -2372,6 +2391,11 @@ public:
     */
     DLLLOCAL const QoreIRFunction* getCachedIR() const {
         return cached_ir.load(std::memory_order_acquire);
+    }
+
+    //! Returns true if the next promotion attempt splits the function (see jit_split_next, qore#7994)
+    DLLLOCAL bool isJITSplitNext() const {
+        return jit_split_next.load(std::memory_order_acquire);
     }
 
     //! Set cached IR for a variant reconstructed from AOT binary.
