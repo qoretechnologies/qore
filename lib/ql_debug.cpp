@@ -39994,7 +39994,9 @@ static QoreValue f_dbg_registration_walk_busy(const QoreListNode* params, Runtim
 //! given index of the first closure that it reads as held by another thread (qore#7882)
 static QoreValue f_dbg_registration_closure_busy(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    qore_dbg_set_closure_capture_busy((int)get_param_value(params, 0).getAsBigInt());
+    const ResolvedCallReferenceNode* code = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_closure_capture_busy((int)get_param_value(params, 0).getAsBigInt(),
+        code ? code->refRefSelf() : nullptr);
     return QoreValue();
 }
 
@@ -40738,7 +40740,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "file", codeTypeInfo,
         QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_registration_closure_busy", f_dbg_registration_closure_busy, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "index");
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "index", codeOrNothingTypeInfo,
+        QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_registration_walk_busy", f_dbg_registration_walk_busy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_registered_write_wait_hook", f_dbg_registered_write_wait_hook, QCF_NO_FLAGS,

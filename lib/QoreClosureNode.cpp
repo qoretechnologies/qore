@@ -334,9 +334,17 @@ static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv
 //! the index of the captured variable whose lock the next walk of the thread that runs with a lock held takes as held
 //! by another thread, -2 for the last one, or -1 (tests, qore#7882)
 static thread_local int qore_dbg_closure_capture_busy_index = -1;
+//! the code run when the captured variable is taken as busy, before the walk stops (tests, qore#7882)
+static thread_local ResolvedCallReferenceNode* qore_dbg_closure_capture_busy_code = nullptr;
 
-void qore_dbg_set_closure_capture_busy(int index) {
+void qore_dbg_set_closure_capture_busy(int index, ResolvedCallReferenceNode* code) {
     qore_dbg_closure_capture_busy_index = index;
+    if (qore_dbg_closure_capture_busy_code) {
+        ExceptionSink xs;
+        qore_dbg_closure_capture_busy_code->deref(&xs);
+        xs.clear();
+    }
+    qore_dbg_closure_capture_busy_code = code;
 }
 #endif
 
@@ -354,6 +362,14 @@ int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values, b
             if (busy && (qore_dbg_closure_capture_busy_index == static_cast<int>(values.size()) - 1
                     || (qore_dbg_closure_capture_busy_index == -2 && values.size() == cvec->size()))) {
                 qore_dbg_closure_capture_busy_index = -1;
+                // a test changes the captured variables read before here, as another thread could do meanwhile
+                if (qore_dbg_closure_capture_busy_code) {
+                    ExceptionSink xs;
+                    ReferenceHolder<ResolvedCallReferenceNode> code(qore_dbg_closure_capture_busy_code, &xs);
+                    qore_dbg_closure_capture_busy_code = nullptr;
+                    code->execValue(nullptr, &xs).discard(&xs);
+                    xs.clear();
+                }
                 rc = -2;
             } else
 #endif

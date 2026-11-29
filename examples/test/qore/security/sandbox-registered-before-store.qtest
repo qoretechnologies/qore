@@ -693,10 +693,8 @@ int sub decision_of(code c) {
         parent.v = reader;
         # the last captured variable of the closure is taken as held by another thread, once the ones before it, which
         # hold the only references of objects whose destructors read the holder, were read; the setter changes them
-        # while the write waits: the values read before are released once the holder's lock is released
-        call_function("dbg_registration_closure_busy", -2);
-        call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { setter(3); }); });
-        on_exit call_function("dbg_registered_write_wait_hook");
+        # then, as another thread could: the values read before are released once the holder's lock is released
+        call_function("dbg_registration_closure_busy", -2, sub () { setter(3); });
         h.v = parent;
         assertTrue(h.v == parent, "the assignment is made");
         assertEq(0, dtor_read, "the destructor read the holder");

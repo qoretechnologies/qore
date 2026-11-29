@@ -210,7 +210,7 @@ class File;
 DLLLOCAL void qore_dbg_file_with_io_lock(File* f, const ResolvedCallReferenceNode* code, ExceptionSink* xsink);
 //! Makes the next walk of the thread that runs with a lock held take the lock of the captured variable at \a index of
 //! the first closure that it reads as held by another thread (DEBUG builds; qore#7882)
-DLLLOCAL void qore_dbg_set_closure_capture_busy(int index);
+DLLLOCAL void qore_dbg_set_closure_capture_busy(int index, ResolvedCallReferenceNode* code = nullptr);
 //! Returns true once after qore_dbg_set_registration_walk_busy_once() (DEBUG builds; qore#7882)
 DLLLOCAL bool qore_dbg_registration_walk_busy_once();
 //! Sets the code that an lvalue write of a registered object runs with the object's lock released while it waits for
