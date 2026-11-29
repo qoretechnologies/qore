@@ -11367,17 +11367,17 @@ QoreIRValue QoreIRLowering::lowerIntMutationOperand(const QoreValue& lvalue, con
 
 // documented in QoreIRLowering.h
 QoreIRValue QoreIRLowering::lowerElementExpression(const QoreValue& expr, const QoreProgramLocation* loc,
-        std::string& error) {
+        std::string& error, bool* scoped) {
     // only a temporary whose release can be observed (a destructor) needs the scope; the others hold references only,
     // and a scope would hide the expression's value from the loop's optimizations
     if (!expressionMayCreateIntermediateObservableTemp(expr)) {
         return lowerExpression(expr, error);
     }
-    return lowerExpressionInTempScope(expr, loc, error);
+    return lowerExpressionInTempScope(expr, loc, error, false, scoped);
 }
 
 QoreIRValue QoreIRLowering::lowerExpressionInTempScope(const QoreValue& expr, const QoreProgramLocation* loc,
-        std::string& error, bool containers_only) {
+        std::string& error, bool containers_only, bool* scoped) {
     // The temps of an expression are released by the temp scope of the statement, which ends only after the code
     // that uses the expression's value: the rest of the statement, and for a foreach or switch statement, its body.
     // A temp that refers to a container that this code changes - a load of the variable holding it, or of a
@@ -11401,6 +11401,9 @@ QoreIRValue QoreIRLowering::lowerExpressionInTempScope(const QoreValue& expr, co
     QoreIRInstruction* keep = builder.createDiscardTempsKeep(value, loc);
     if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
         keep->exception_target = handler;
+    }
+    if (scoped) {
+        *scoped = true;
     }
     return keep->result;
 }
@@ -19534,6 +19537,18 @@ QoreIRValue QoreIRLowering::lowerFunctionCall(const QoreValue& expr, std::string
                     {matched->result, match_end},
                 };
                 result = builder.createPhi(incoming)->result;
+                // the arguments are released when the call returns, as those of a call that is not guarded are
+                // (qore#5638): the guard and the two calls use them more than once, so no call consumes them; a
+                // temporary, or a value that a read of a variable gave a reference of its own to, is released here
+                // (a value borrowed from a variable has no cleanup), see design/temporary-lifetime.md (qore#5731)
+                size_t nargs = qore_ir_get_call_arg_count(call->getParseArgs(), call->getArgs());
+                for (size_t i = 0; i < nargs && i < operands.size(); ++i) {
+                    QoreValue arg_expr = qore_ir_get_call_arg(call->getParseArgs(), call->getArgs(), i);
+                    if ((arg_expr.getType() == NT_VARREF || qore_ir_expr_is_temporary(arg_expr))
+                            && !isImmediateCleanupFreeType(getExprTypeInfo(arg_expr))) {
+                        builder.createReleaseOwnedTemp(operands[i], call->loc);
+                    }
+                }
             } else {
                 auto* inst = builder.createCallDirect(func, call->getVariant(),
                         call->getProgram(), expr, operands, call->loc);
@@ -20825,13 +20840,13 @@ static QoreIRValue qore_ir_observable_release(QoreIRValue v, const QoreTypeInfo*
     return qore_ir_type_may_hold_object(ti) ? v : QoreIRValue();
 }
 
-//! Releases \a values, in their order, and the incoming values of those that are Phis, except \a skip
-/** For the exception cleanup of a functional operator (see QoreIRLowering::emitForeachExceptionCleanup()): native code
-    holds the value of a Phi in the slots of its incoming values, the IR interpreter in the Phi's slot; the path only
-    runs on an exception, so none of them is used again
+//! Returns \a values, in their order, each followed by the incoming values of a Phi (depth first), except \a skip
+/** The values that a functional operator's exception cleanup releases (see qore_ir_create_value_releases()), or that
+    the frame's exit releases before a fold's iterator (QoreIRIteratorCreateInstruction::exit_release_values)
 */
-static void qore_ir_create_value_releases(QoreIRBuilder& builder, const std::vector<QoreIRValue>& values,
-        QoreIRValue skip, const QoreProgramLocation* loc) {
+static std::vector<QoreIRValue> qore_ir_value_release_order(const QoreIRFunction& func,
+        const std::vector<QoreIRValue>& values, QoreIRValue skip) {
+    std::vector<QoreIRValue> order;
     std::unordered_set<uint32_t> visited;
     for (const QoreIRValue& value : values) {
         if (!value.isValid() || value.id == skip.id) {
@@ -20844,8 +20859,8 @@ static void qore_ir_create_value_releases(QoreIRBuilder& builder, const std::vec
             if (!v.isValid() || v.id == skip.id || !visited.insert(v.id).second) {
                 continue;
             }
-            builder.createReleaseOwnedTemp(v, loc);
-            for (const auto& b : builder.getFunction()->blocks) {
+            order.push_back(v);
+            for (const auto& b : func.blocks) {
                 for (const auto& i : b->instructions) {
                     if (i->opcode == QoreIROpcode::Phi && i->result.id == v.id) {
                         for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(i.get())->incoming) {
@@ -20855,6 +20870,68 @@ static void qore_ir_create_value_releases(QoreIRBuilder& builder, const std::vec
                 }
             }
         }
+    }
+    return order;
+}
+
+//! Returns the values that the instructions of the body of a fold's loop define, by temp scope, except \a skip
+/** The body is \a body_block and the blocks from \a body_block_count on (those that the lowering of the fold's
+    expression created); the values whose release cannot be observed (qore_ir_value_may_be_observable()) and the
+    iterators of inner operators, which are not values, are left out.  These are the temporaries of the fold's
+    expression that the frame's exit on an exception releases before the fold's argument list
+    (QoreIRIteratorCreateInstruction::exit_release_temps, qore#7976).
+
+    The values of each temp scope of the body (the scope that the instruction that defines them records) are given in
+    their order, the scopes last opened first, separated by an invalid value: the AST interpreter releases the
+    temporaries of an inner scope (the element of an inner map) when the exception unwinds it, before those of the
+    scopes around it, and orders the temporaries of each scope as the frame's exit orders them.
+*/
+static std::vector<QoreIRValue> qore_ir_fold_body_temps(const QoreIRFunction& func,
+        const QoreIRBasicBlock* body_block, size_t body_block_count, const std::vector<QoreIRValue>& skip) {
+    // the values of each scope, in the order of the scopes' first values
+    std::vector<std::pair<uint32_t, std::vector<QoreIRValue>>> scopes;
+    auto add_block = [&](const QoreIRBasicBlock* b) {
+        for (const auto& inst : b->instructions) {
+            if (!inst->result.isValid() || qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(inst.get())
+                    || std::any_of(skip.begin(), skip.end(),
+                        [&inst](const QoreIRValue& v) { return v.id == inst->result.id; })
+                    || !qore_ir_value_may_be_observable(func, inst->result, nullptr)) {
+                continue;
+            }
+            auto i = std::find_if(scopes.begin(), scopes.end(),
+                [&inst](const auto& scope) { return scope.first == inst->temp_scope_id; });
+            if (i == scopes.end()) {
+                scopes.emplace_back(inst->temp_scope_id, std::vector<QoreIRValue>());
+                i = scopes.end() - 1;
+            }
+            i->second.push_back(inst->result);
+        }
+    };
+    add_block(body_block);
+    for (size_t i = body_block_count; i < func.blocks.size(); ++i) {
+        if (func.blocks[i].get() != body_block) {
+            add_block(func.blocks[i].get());
+        }
+    }
+    std::vector<QoreIRValue> temps;
+    for (auto i = scopes.rbegin(), e = scopes.rend(); i != e; ++i) {
+        if (!temps.empty()) {
+            temps.push_back(QoreIRValue());
+        }
+        temps.insert(temps.end(), i->second.begin(), i->second.end());
+    }
+    return temps;
+}
+
+//! Releases \a values, in their order, and the incoming values of those that are Phis, except \a skip
+/** For the exception cleanup of a functional operator (see QoreIRLowering::emitForeachExceptionCleanup()): native code
+    holds the value of a Phi in the slots of its incoming values, the IR interpreter in the Phi's slot; the path only
+    runs on an exception, so none of them is used again
+*/
+static void qore_ir_create_value_releases(QoreIRBuilder& builder, const std::vector<QoreIRValue>& values,
+        QoreIRValue skip, const QoreProgramLocation* loc) {
+    for (const QoreIRValue& v : qore_ir_value_release_order(*builder.getFunction(), values, skip)) {
+        builder.createReleaseOwnedTemp(v, loc);
     }
 }
 
@@ -23603,9 +23680,12 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
     // are the accumulator and the element (the virtual implicit context; see qore_ir_body_needs_implicit_context(),
     // lowerWithImplicitArgs(); qore#5691)
     QoreIRValue fold_result;
+    // true if the expression has a temp scope of its own, as the AST interpreter's fold evaluates it in a
+    // QoreStatementTempScope of the element
+    bool element_scoped = false;
     if (qore_ir_body_needs_implicit_context(foldl->getLeft(), 2)) {
         fold_result = lowerWithImplicitArgs(accum_val, element_val, QoreIRValue(), foldl->loc, nullptr, error,
-            [&]() { return lowerElementExpression(foldl->getLeft(), foldl->loc, error); });
+            [&]() { return lowerElementExpression(foldl->getLeft(), foldl->loc, error, &element_scoped); });
     } else {
         VirtualImplicitContext saved = virtual_implicit;
         virtual_implicit.arg0 = accum_val;
@@ -23613,7 +23693,7 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
         virtual_implicit.element = QoreIRValue();
         virtual_implicit.active = true;
         virtual_implicit.runtime = false;
-        fold_result = lowerElementExpression(foldl->getLeft(), foldl->loc, error);
+        fold_result = lowerElementExpression(foldl->getLeft(), foldl->loc, error, &element_scoped);
         virtual_implicit = saved;
     }
     if (!fold_result.isValid()) {
@@ -23635,12 +23715,32 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
     accum_phi->operands.push_back(first_val);
     accum_phi->operands.push_back(fold_result);
     body_scope.end();
+    // the temporaries of the fold's expression, which the AST interpreter releases while an exception unwinds the
+    // expression (the source of an inner fold, a temporary that a method is called on), before the fold's argument
+    // list, when it evaluates the expression in a temp scope of the element (qore#7976); taken before the exception
+    // paths of the loop are added (see below)
+    std::vector<QoreIRValue> exit_release_temps;
+    if (!loop_cleanup.get() && element_scoped) {
+        exit_release_temps = qore_ir_fold_body_temps(*builder.getFunction(), body_block, body_block_count,
+            {first_val, accum_val, element_val, fold_result});
+    }
     // the AST interpreter's argument list holds the accumulator and then the element: the first element, the
     // initial accumulator, is in the slot of its own IteratorNext, a later accumulator is the value of the fold's
     // expression (a Phi, whose incoming values are released too), and the element is in the slot of the loop's
     // IteratorNext
     loop_cleanup.finish(iter_val, input_list, QoreIRValue(), QoreIRValue(), foldl->loc,
         {first_val, accum_val, element_val}, {first_val, accum_val});
+    // with no exception cleanup of its own (no handler of the function encloses it), an exception that the fold's
+    // expression raises leaves the function: the frame's exit releases the argument list, the accumulator and then
+    // the element, before the iterator, as the AST interpreter's fold does (qore#7930); the loop itself is unchanged
+    if (!loop_cleanup.get()) {
+        iter_inst->exit_release_values = qore_ir_value_release_order(*builder.getFunction(),
+            {first_val, accum_val, element_val}, QoreIRValue());
+        // the temporaries of the fold's expression are released before them (qore#7976)
+        if (!iter_inst->exit_release_values.empty()) {
+            iter_inst->exit_release_temps = std::move(exit_release_temps);
+        }
+    }
     qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {exit_block});
 
     // Exit block: return accumulator (via phi from different sources)

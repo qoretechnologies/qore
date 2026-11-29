@@ -170,8 +170,11 @@ DLLLOCAL bool qore_serialization_calling_code_trusted();
 /** The code of a class that trusted code declared gets the state of the objects of the classes that it has private
     access to (its own hierarchy); for any other object, the state is withheld if restricted code is in the chain of
     callers (qore_caller_is_restricted(), which fails closed; qore#7737), so that trusted code that formats or
-    serializes a value for a restricted caller does not give it the state of another class's object.  The trusted
-    APIs give all state.
+    serializes a value for a restricted caller does not give it the state of another class's object; the lent state of
+    an object (qore_object_private::lent_state: an object that trusted code lent, qore#7052, what its methods create
+    and copies of them) is withheld as well from code restricted from a domain that the object is lent for
+    (qore_caller_restricts_lent_domain(), qore#7983).  The
+    trusted APIs give all state.
 */
 class QoreSerializationCaller {
 public:
@@ -186,26 +189,37 @@ public:
 #endif
     }
 
-    //! for a trusted API: all state is given
+    //! for a trusted API: all state is given, except the lent state of objects to code restricted from a lent domain,
+    //! which can call the trusted APIs (qore#7983); that is decided at once, in the frame of the API's builtin
     DLLLOCAL explicit QoreSerializationCaller(bool unrestricted) : class_ctx_known(true), unrestricted(unrestricted) {
+        if (unrestricted) {
+            lentRestricted();
+        }
     }
 
     //! returns true if the non-public declarations of class \a decl are withheld from the calling code
     /** The code of a class that trusted code declared gets the \c private:internal declarations of its own class and
         the \c private declarations of the classes that it has private access to (its parent and child classes), not
         those of other classes, such as the sibling base classes of an object's class; any other code does not get them
-        if sandboxed code is in the chain of callers
+        if sandboxed code is in the chain of callers, nor, for an object that trusted code lent, if the calling code is
+        restricted from a domain that the object is lent for (qore#7983)
 
         @param decl the class that declares the member or static variable
         @param internal true for a \c private:internal declaration
+        @param obj the object whose state is read or set, or nullptr for the static variables of a class and for the
+        checks of a class made before an object exists
     */
-    DLLLOCAL bool restricts(const qore_class_private& decl, bool internal);
+    DLLLOCAL bool restricts(const qore_class_private& decl, bool internal, const QoreObject* obj);
 
     //! returns true if the non-public declarations of \a decl are withheld: \a decl is protected (it was declared by
     //! trusted code and does not inherit Qore::SandboxSerializable) and restricts() is true
-    DLLLOCAL bool withholds(const qore_class_private& decl, bool internal);
+    DLLLOCAL bool withholds(const qore_class_private& decl, bool internal, const QoreObject* obj);
 
-    //! returns true if all state is given (a trusted API)
+    //! returns true if the calling code is restricted from a domain that a lent object is lent for, decided once
+    //! (qore_caller_restricts_lent_domain(), qore#7983)
+    DLLLOCAL bool lentRestricted();
+
+    //! returns true if all state is given (a trusted API; see restricts() for the lent state of objects)
     DLLLOCAL bool isUnrestricted() const {
         return unrestricted;
     }
@@ -255,6 +269,8 @@ private:
     const QoreObject* receiver = nullptr;
     //! qore_receiver_caller_is_restricted(), when it is needed: -1 = not known yet
     int8_t chain_sandboxed = -1;
+    //! qore_caller_restricts_lent_domain(), when it is needed: -1 = not known yet
+    int8_t lent_restricted = -1;
     //! true for a trusted API
     bool unrestricted = false;
     //! true if the code that called a builtin method that serializes its receiver is trusted code
@@ -499,12 +515,16 @@ protected:
 
     //! Raises DESERIALIZATION-ERROR if the hierarchy of \a cls has a non-transient non-public member of a protected
     //! class that is withheld from the calling code (qore#7146); returns -1 if an exception was raised
+    /** @param obj the object created for the data, if it exists (see QoreSerializationCaller::restricts())
+    */
     DLLLOCAL static int checkDeserializationRefused(QoreInternalDeserializationContext& context, const QoreClass& cls,
-            ExceptionSink* xsink);
+            const QoreObject* obj, ExceptionSink* xsink);
 
     //! Raises SERIALIZATION-ERROR for a non-public member or static variable of class \a cls with a value that is
     //! withheld from the calling code (qore#7146)
-    DLLLOCAL static void raiseWithheldError(const QoreClass& cls, const char* kind, const char* name,
+    /** @param lent true if the state is withheld as that of an object that trusted code lent (qore#7983)
+    */
+    DLLLOCAL static void raiseWithheldError(const QoreClass& cls, const char* kind, const char* name, bool lent,
             ExceptionSink* xsink);
 
     DLLLOCAL static int deserializeStaticClassVars(ExceptionSink* xsink, const QoreHashNode& svars,

@@ -33,6 +33,11 @@
     parse command handler below). Module API 2.4 preserves opaque references across value transfers.
     Rebuild modules with the matching headers so that a transfer to a raw node releases its opaque registration.
 
+    For reflection, use the overloads of \c qore_type_get_code_param_types() and \c qore_type_get_type_arguments()
+    that copy types into a caller-supplied vector (issue #6419). The feature macros \c _QORE_HAS_CODE_PARAM_TYPES_BY_REF
+    and \c _QORE_HAS_TYPE_ARGUMENTS_BY_REF identify these overloads. The library still exports the deprecated
+    one-argument forms (issue #6936).
+
     @note Any change to inline code, or to an exported or inline-visible type or function, in the public headers
     (<tt>include/qore</tt>, outside <tt>include/qore/intern</tt>) that a module compiled with the previous headers would
     get wrong increments @ref QORE_MODULE_API_MINOR (or @ref QORE_MODULE_API_MAJOR for an incompatible redesign).
@@ -293,7 +298,11 @@ static int my_set_option(Datasource* ds, const char* opt, const QoreValue val, E
     barrier such as \c SandboxManager::callWithSystemPolicy() or a capability) allows uncontrolled APIs, so every
     entry that restricts the connection has a policy manager, and a restricted connection is checked against the
     policy managers of the entries that restrict it.  An empty record (\c size() == 0) is never a permission:
-    \c QoreDatasourceConnectChoosers::allowsUncontrolledApis() reports it as restricted.  Call them as
+    \c QoreDatasourceConnectChoosers::allowsUncontrolledApis() reports it as restricted.  A driver whose
+    connections reach domains that the database domain does not cover (files, the network or processes that its own
+    code reaches) also reads \c QoreDatasourceConnectChoosers::getCallerDomainRestrictions() for each entry
+    (\c _QORE_HAS_DATASOURCE_CHOOSER_CALLER_DOMAINS, qore#7910): the domains of the code that the entry acted for,
+    which, unlike \c getRestrictions(), counts the restricted caller of library module code.  Call them as
     \c Datasource::getConnectOptions() is called: from the open function, or while the thread holds the connection
     (also for the driver's own reconnect):
 

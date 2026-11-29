@@ -1137,8 +1137,12 @@ table.dropCommit();
 
         @note Each statement of getDropSql() is committed on its own, and a failed statement is rolled back: a
         partitioned table whose driver drops each partition in its own statement (as PostgreSQL does) is dropped one
-        partition per transaction, and so within the database's lock limits however many partitions it has.  Use
-        @ref drop() to execute without any transaction management.
+        partition per transaction, and so within the database's lock limits however many partitions it has.  A
+        failure leaves the statements committed before it applied: with transactional DDL, what was dropped before
+        the failure stays dropped, and a new drop finishes it.  On PostgreSQL, the drop of a partitioned table that
+        an object outside it (such as a view or a foreign key of another table) depends on fails before any partition
+        is dropped, unless the \c cascade or \c force option is given.  Use @ref drop() to execute without any
+        transaction management, in the caller's transaction.
     */
     dropCommit(*hash<auto> opt) {
         on_error ds.rollback();
@@ -9669,10 +9673,11 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         };
     }
 
-    private code<int(hash<auto>)> getUpsertSelectFirst(Columns cols, hash<auto> example_row, *hash<auto> opt) {
+    private code<int(hash<auto>)> getUpsertSelectFirst(Columns cols, hash<auto> example_row, *hash<auto> opt,
+            *hash<string, string> compare_sql) {
         #printf("getUpsertSelectFirst() %s: %y\n", name, cols.keys());
         list<string> updc();
-        string select_sql = getUpsertSelectSql(example_row, cols, \updc, opt);
+        string select_sql = getUpsertSelectSql(example_row, cols, \updc, opt, compare_sql);
         string insert_sql = getUpsertInsertSql(example_row);
         # nothing to update: an existing row is unchanged (issue #6683)
         *string update_sql = updc ? getUpsertUpdateSql(example_row, cols, \updc, opt) : NOTHING;
@@ -9680,8 +9685,16 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         # the names of the columns in the row read, which a driver may give in another case than the table's
         # description (ex: MySQL) (issue #6674)
         *hash<string, string> dkeys;
+        *hash<string, string> input_keys;
+        if (compare_sql) {
+            dkeys = map {$1: sprintf("stored%d", $#)}, updc;
+            input_keys = map {$1: sprintf("input%d", $#)}, compare_sql.keys();
+        }
         return int sub (hash<auto> row) {
             list<auto> args = row.(cols.keys()).values();
+            if (compare_sql) {
+                args = row{compare_sql.keys()}.values() + args;
+            }
             #printf("select_sql: %s args: %y\n", select_sql, args);
             *hash dbrow = ds.vselectRow(select_sql, args);
             if (!dbrow) {
@@ -9694,7 +9707,10 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             if (!dkeys) {
                 dkeys = getResultColumnKeys(dbrow, updc, "a select-first upsert");
             }
-            if ((map {$1: dbrow{dkeys{$1}}}, updc) == row{updc})
+            # A driver may ask the same query to return converted input values alongside the stored columns.
+            hash<auto> expected = compare_sql ? (map {$1: input_keys{$1} ? dbrow{input_keys{$1}} : row{$1}}, updc)
+                : row{updc};
+            if ((map {$1: dbrow{dkeys{$1}}}, updc) == expected)
                 return UR_Unchanged;
 
             #printf("dbrow: %y row{%y}: %y\n", dbrow, updc, row{updc});
@@ -9891,7 +9907,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
     }
 
     private string getUpsertSelectSql(hash<auto> row, Columns cols, reference<list<string>> updc,
-            *hash<auto> opt) {
+            *hash<auto> opt, *hash<string, string> compare_sql) {
         if (cols.size() != row.size()) {
             # make list of columns not in unique key, without the columns that are not updated (issue #6683)
             *hash<string, bool> suh = map {$1: True}, opt.omit_update;
@@ -9899,11 +9915,14 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         }
         # a row with only key columns, or whose other columns are all omitted from the update, has nothing to compare
         # or update: the key columns are selected to find the row (issue #6683)
-        return sprintf("select %s from %s where %s",
-                        (foldl $1 + ", " + $2, getColumnSqlNames(updc ? updc : cols.keys())),
-                        getSqlName(),
-                        getUpsertKeyConditions(cols, row)
-            );
+        list<auto> projections = getColumnSqlNames(updc ? updc : cols.keys());
+        if (compare_sql) {
+            # Positional aliases keep the additional columns distinct even when the table has names like "input0".
+            projections = (map sprintf("%s as stored%d", $1, $#), projections)
+                + (map sprintf("%s as input%d", $1, $#), compare_sql.values());
+        }
+        return sprintf("select %s from %s where %s", projections.join(", "), getSqlName(),
+            getUpsertKeyConditions(cols, row));
     }
 
     private string getUpsertInsertSql(hash<auto> row) {

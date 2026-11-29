@@ -38,6 +38,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/qore_dl_error.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -5558,25 +5559,21 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
         mpgm->setScriptPath(modulePath.c_str());
-        // Inherit user-set parse defines from the parent so module-source
-        // %ifdef/%ifndef directives evaluate against the caller's view (see
-        // qore_program_private::inheritParseDefines for rationale).  Also
-        // inherit reexport-marked symbol imports and the parent's
-        // %prepend-module-path / %append-module-path lists (see
-        // qore_program_private::inheritModulePathLists), so the module's own
-        // nested %requires(reexport) dependencies resolve against the same
-        // module search surface the importer established.
+        // The module's Program has its own defines only (Qore's builtin defines and those that the module sets): not
+        // those of the requiring Program, as when the module is loaded from its AOT .qmod (qore#5810).  It inherits
+        // the reexport-marked symbol imports and the parent's %prepend-module-path / %append-module-path lists (see
+        // qore_program_private::inheritModulePathLists), so the module's own nested %requires(reexport) dependencies
+        // resolve against the same module search surface the importer established.
         if (trusted) {
             qore_program_private::get(*mpgm)->library_module = true;
             // the closures that its initialization creates can run as deferred module initialization (qore#6337)
             qore_module_init_set_program(mpgm);
         }
         if (p) {
-            // library code loaded by code that is not trusted takes only the defines that that code's host set, and
-            // does not resolve its own dependencies, optional dependencies and child modules through that code's
-            // own module directories; a library module's own Program has only library code's own
+            // library code loaded by code that is not trusted does not resolve its own dependencies, optional
+            // dependencies and child modules through that code's module paths; a library module's own Program has only
+            // library code's own
             const bool from_untrusted = untrusted_loader && !qore_program_private::get(*p)->library_module;
-            qore_program_private::inheritParseDefines(*mpgm, *p, from_untrusted);
             // only trusted code can mark imports for re-export (see Program::importClass())
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
             // library code that code that is not trusted loads takes only the directories that the host added, not
@@ -6934,25 +6931,21 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
         mpgm->setScriptPath(path);
-        // Inherit user-set parse defines from the parent so module-source
-        // %ifdef/%ifndef directives evaluate against the caller's view (see
-        // qore_program_private::inheritParseDefines for rationale).  Also
-        // inherit reexport-marked symbol imports and the parent's
-        // %prepend-module-path / %append-module-path lists (see
-        // qore_program_private::inheritModulePathLists), so the module's own
-        // nested %requires(reexport) dependencies resolve against the same
-        // module search surface the importer established.
+        // The module's Program has its own defines only (Qore's builtin defines and those that the module sets): not
+        // those of the requiring Program, as when the module is loaded from its AOT .qmod (qore#5810).  It inherits
+        // the reexport-marked symbol imports and the parent's %prepend-module-path / %append-module-path lists (see
+        // qore_program_private::inheritModulePathLists), so the module's own nested %requires(reexport) dependencies
+        // resolve against the same module search surface the importer established.
         if (trusted) {
             qore_program_private::get(*mpgm)->library_module = true;
             // the closures that its initialization creates can run as deferred module initialization (qore#6337)
             qore_module_init_set_program(mpgm);
         }
         if (p) {
-            // library code loaded by code that is not trusted takes only the defines that that code's host set, and
-            // does not resolve its own dependencies, optional dependencies and child modules through that code's
-            // own module directories; a library module's own Program has only library code's own
+            // library code loaded by code that is not trusted does not resolve its own dependencies, optional
+            // dependencies and child modules through that code's module paths; a library module's own Program has only
+            // library code's own
             const bool from_untrusted = untrusted_loader && !qore_program_private::get(*p)->library_module;
-            qore_program_private::inheritParseDefines(*mpgm, *p, from_untrusted);
             // only trusted code can mark imports for re-export (see Program::importClass())
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
             // library code that code that is not trusted loads takes only the directories that the host added, not
@@ -7111,16 +7104,12 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
         mpgm->setScriptPath(path);
-        // Inherit user-set parse defines from the parent so module-source
-        // %ifdef/%ifndef directives evaluate against the caller's view (see
-        // qore_program_private::inheritParseDefines for rationale).  Also
-        // inherit reexport-marked symbol imports and the parent's
-        // %prepend-module-path / %append-module-path lists (see
-        // qore_program_private::inheritModulePathLists), so the module's own
-        // nested %requires(reexport) dependencies resolve against the same
-        // module search surface the importer established.
+        // The module's Program has its own defines only (Qore's builtin defines and those that the module sets): not
+        // those of the requiring Program, as when the module is loaded from its AOT .qmod (qore#5810).  It inherits
+        // the reexport-marked symbol imports and the parent's %prepend-module-path / %append-module-path lists (see
+        // qore_program_private::inheritModulePathLists), so the module's own nested %requires(reexport) dependencies
+        // resolve against the same module search surface the importer established.
         if (p) {
-            qore_program_private::inheritParseDefines(*mpgm, *p);
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
             qore_program_private::inheritModulePathLists(*mpgm, *p);
         }
@@ -7753,10 +7742,13 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     int dlopen_flags = have_aot_info ? QORE_DLOPEN_NOW_FLAGS : QORE_DLOPEN_FLAGS;
     void* ptr = dlopen(open_path, dlopen_flags);
     if (!ptr) {
+        // on one line: dyld continues its message on indented lines, which made the error, and the
+        // BINARY-MODULE-SOURCE-FALLBACK warning made from it, a message of several lines (qore#8039)
+        std::string dl_error = qore_dl_error_one_line(dlerror());
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", qore_msg_path_node(path),
             have_aot_info ? "error resolving symbols in qore AOT module '%s': %s"
                 : "error loading qore module '%s': %s",
-            qore_msg_path(path).c_str(), qore_msg_detail(dlerror()));
+            qore_msg_path(path).c_str(), qore_msg_detail(dl_error.c_str()));
         return nullptr;
     }
 
@@ -9272,7 +9264,9 @@ QoreHashNode* ModuleManager::getModuleHash() {
 }
 
 QoreHashNode* QoreModuleManager::getModuleHash() {
-    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO);
+    // the paths of the modules are external information, also for the code of a host Program called for a borrower
+    // restricted from it (qore#7693)
+    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
     QoreHashNode* h = new QoreHashNode(hashTypeInfo);
     qore_hash_private* ph = qore_hash_private::get(*h);
     AutoLocker al(mutex);
@@ -9288,7 +9282,9 @@ QoreListNode* ModuleManager::getModuleList() {
 }
 
 QoreListNode* QoreModuleManager::getModuleList() {
-    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO);
+    // the paths of the modules are external information, also for the code of a host Program called for a borrower
+    // restricted from it (qore#7693)
+    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
     QoreListNode* l = new QoreListNode(hashTypeInfo);
     AutoLocker al(mutex);
     for (module_map_t::const_iterator i = map.begin(); i != map.end(); ++i) {

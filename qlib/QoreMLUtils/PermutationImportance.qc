@@ -111,8 +111,8 @@ public class PermutationImportance {
         list<float> y_pred_base = predictor(X);
         float baseline_score = scorer(y, y_pred_base);
 
-        # Seed the RNG for reproducibility
-        srand(seed > 0 ? seed : now_us().toInt());
+        # a generator of its own, seeded for reproducibility
+        MLRandom rng(seed);
 
         # For each feature, shuffle and measure score drop
         hash<auto> importances();
@@ -122,7 +122,7 @@ public class PermutationImportance {
 
             for (int r = 0; r < n_repeats; ++r) {
                 # Create shuffled copy of X with column j permuted
-                list<list<float>> X_perm = shuffleColumn(X, j, n_samples);
+                list<list<float>> X_perm = shuffleColumn(X, j, n_samples, rng);
                 list<float> y_pred_perm = predictor(X_perm);
                 float perm_score = scorer(y, y_pred_perm);
                 push score_drops, baseline_score - perm_score;
@@ -141,13 +141,13 @@ public class PermutationImportance {
     }
 
     #! Shuffles column j of matrix X using Fisher-Yates
-    private static list<list<float>> shuffleColumn(list<list<float>> X, int j, int n_samples) {
+    private static list<list<float>> shuffleColumn(list<list<float>> X, int j, int n_samples, MLRandom rng) {
         # Deep copy the column values
         list<float> col_values = map $1[j], X;
 
-        # Fisher-Yates shuffle using Qore's built-in RNG
+        # Fisher-Yates shuffle
         for (int i = n_samples - 1; i > 0; --i) {
-            int swap_idx = rand() % (i + 1);
+            int swap_idx = rng.next(i + 1);
             if (swap_idx != i) {
                 float tmp = col_values[i];
                 col_values[i] = col_values[swap_idx];

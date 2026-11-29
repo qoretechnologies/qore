@@ -49,6 +49,8 @@ qclass ADWIN [arg=QoreADWIN* adwin; ns=Qore::ML; flags=final];
     - \c delta (float): confidence parameter (default 0.002). Smaller values
       make the detector less sensitive (fewer false alarms but slower to detect
       real drift). Range: 0.0001 (very conservative) to 0.1 (very sensitive).
+
+    @throw ML-ADWIN-ERROR \c delta is not a number greater than 0 and less than 1
 */
 ADWIN::constructor(*hash<auto> options) {
     double delta = 0.002;
@@ -58,7 +60,8 @@ ADWIN::constructor(*hash<auto> options) {
             delta = v.getAsFloat();
         }
     }
-    if (delta <= 0 || delta >= 1.0) {
+    // a delta that is not a number is refused (qore#7852)
+    if (!(delta > 0 && delta < 1.0)) {
         xsink->raiseException("ML-ADWIN-ERROR",
             "delta must be between 0 and 1 (exclusive), got %f", delta);
         return;
@@ -74,10 +77,17 @@ ADWIN::copy() {
 }
 
 //! Adds a new observation to the window
-/** @param value the numeric observation (e.g., prediction error, metric value)
+/** @param value the numeric observation (e.g., prediction error, metric value); it must be a finite number
     @return True if concept drift was detected after adding this value
+
+    @throw ML-ADWIN-ERROR the value is not a finite number; the window is unchanged
 */
 bool ADWIN::add(float value) {
+    // an observation that is not a finite number would make the sums of the window not a number (qore#7852)
+    if (!std::isfinite(value)) {
+        xsink->raiseException("ML-ADWIN-ERROR", "an observation must be a finite number; got %g", value);
+        return false;
+    }
     return adwin->add(value);
 }
 

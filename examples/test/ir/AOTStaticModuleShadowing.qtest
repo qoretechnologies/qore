@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # test-platform: macos - .qo modules statically linked into a C++ host by the system linker, the module path trust
 
 # Copyright 2026 Qore Technologies, s.r.o.
@@ -10,6 +11,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 %requires Util
 
@@ -180,8 +182,10 @@ public string sub value() {
         return "'" + replace(value, "'", "'\\''") + "'";
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
     }
 
     private static write(string path, string contents) {
@@ -279,8 +283,10 @@ public string sub value() {
         string host = getHost();
         hash<auto> rv;
         foreach string mode in (static_only ? ("static",) : ("static", "file")) {
-            string out = trim(run(sprintf("%s QORE_MODULE_DIR=%s %s %s %s %s 2>&1; echo \"exit: $?\"", env, lib_dir,
-                host, mode, scenario, qmod_dir)));
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("%s QORE_MODULE_DIR=%s %s %s %s %s", env, lib_dir, host, mode, scenario, qmod_dir), NOTHING,
+                "QORE_JIT_TIMING=1");
+            string out = trim(r.out + sprintf("exit: %d\n", r.rc));
             # the host ended normally, also its cleanup
             assertRegex("\nexit: 0$", out, mode + ": " + out);
             rv{mode} = out;

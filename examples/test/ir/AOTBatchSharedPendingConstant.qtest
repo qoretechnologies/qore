@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -9,6 +10,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class AOTBatchSharedPendingConstantTest
@@ -127,8 +129,18 @@ int sub main() {
         f.write(source);
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     testSharedPendingConstantGraph() {
@@ -155,7 +167,7 @@ int sub main() {
         assertEq(-1, compile_out.find("AOT-PENDING-CONSTANT"),
             "compilation did not expose a pending constant: " + compile_out);
 
-        string run_out = run(sprintf("%s %s", env, exe));
+        string run_out = runProgram(sprintf("%s %s", env, exe), "the executable");
         assertEq("Tag Key|States\n", run_out,
             "all linked constant initializers resolved in dependency order: " + run_out);
     }

@@ -29,6 +29,9 @@
 #include "QC_LogisticRegression.h"
 #include "QC_SparseMatrix.h"
 
+#include <new>
+#include <stdexcept>
+
 extern const TypedHashDecl* hashdeclLogisticRegressionResult;
 
 //! The LogisticRegression class implements logistic regression for binary and multiclass classification
@@ -64,7 +67,7 @@ qclass LogisticRegression [arg=QoreLogisticRegression* lr; ns=Qore::ML; vparent=
 //! Creates a LogisticRegression with the given options
 /** @param options a hash with the following optional keys:
     - \c learning_rate (float, default 0.01): step size for online SGD updates via <tt>update()</tt>
-    - \c max_iterations (int, default 100): maximum number of L-BFGS iterations
+    - \c max_iterations (int, default 100): maximum number of L-BFGS iterations; 1 to 2147483647
     - \c tolerance (float, default 1e-4): convergence tolerance for L-BFGS gradient norm
     - \c regularization (float, default 1.0): regularization strength (only used when penalty is "l2")
     - \c penalty (string, default "l2"): regularization type; "l2" or "none"
@@ -118,9 +121,9 @@ LogisticRegression::constructor(*hash<auto> options) {
             "learning_rate must be > 0; got %f", learning_rate);
         return;
     }
-    if (max_iterations < 1) {
+    if (max_iterations < 1 || max_iterations > INT32_MAX) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
-            "max_iterations must be >= 1; got " QLLD, max_iterations);
+            "max_iterations must be 1 to 2147483647; got " QLLD, max_iterations);
         return;
     }
     if (tolerance < 0.0) {
@@ -163,7 +166,7 @@ clf.fit(training_data, "species");
     @endcode
 
     @throw ML-DATA-ERROR if data is empty or has no numeric fields, or the first record has no target field
-    @throw ML-LOGISTIC-REGRESSION-ERROR if fitting fails
+    @throw ML-LOGISTIC-REGRESSION-ERROR if fitting fails or a class label is not a number (NaN)
 */
 nothing LogisticRegression::fit(list<hash<auto>> data, string target_field) {
     // Extract field names from first record, excluding target
@@ -229,9 +232,7 @@ nothing LogisticRegression::fit(list<hash<auto>> data, string target_field) {
         y(i) = target_v.getAsFloat();
     }
 
-    lr->setFieldNames(feat_names);
-    lr->setTargetField(target);
-    lr->fit(X, y, xsink);
+    lr->fit(X, y, xsink, &feat_names, &target);
 }
 
 //! Trains the model on a numeric feature matrix and target vector
@@ -244,7 +245,7 @@ clf.fitMatrix(((5.1, 3.5), (7.0, 3.2), (6.3, 3.3)), (0, 1, 2));
     @endcode
 
     @throw ML-DATA-ERROR if the matrix is empty or malformed
-    @throw ML-LOGISTIC-REGRESSION-ERROR if fitting fails
+    @throw ML-LOGISTIC-REGRESSION-ERROR if fitting fails or a class label is not a number (NaN)
 */
 nothing LogisticRegression::fitMatrix(list<auto> matrix, list<auto> target) {
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
@@ -272,40 +273,16 @@ clf.update(new_labeled_data, 0.01);  # refine with new examples
     @throw ML-DATA-ERROR data format errors
 */
 nothing LogisticRegression::update(list<hash<auto>> data, float learning_rate) {
-    const std::vector<std::string>& feat_names = lr->getFieldNames();
-    const std::string& target_name = lr->getTargetField();
-    if (feat_names.empty() || target_name.empty()) {
-        xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
-            "model was fitted with fitMatrix(); use updateMatrix() or fit() with hash records first");
+    // the records are mapped with the field names and the target of the fit that they update, under one
+    // lock (qore#7895)
+    QoreMLModel::StateLock lk(*lr);
+    MatrixXd X;
+    VectorXd y;
+    if (lr->getRecordMatrix(lk, data, X, y, "ML-LOGISTIC-REGRESSION-ERROR",
+            "model was fitted with fitMatrix(); use updateMatrix() or fit() with hash records first", xsink)) {
         return QoreValue();
     }
-
-    if (!data || data->empty()) {
-        xsink->raiseException("ML-DATA-ERROR", "empty data list provided");
-        return QoreValue();
-    }
-
-    size_t n_rows = data->size();
-    size_t n_cols = feat_names.size();
-    MatrixXd X(n_rows, n_cols);
-    VectorXd y(n_rows);
-
-    for (size_t i = 0; i < n_rows; ++i) {
-        QoreValue row_val = data->retrieveEntry(i);
-        if (row_val.getType() != NT_HASH) {
-            xsink->raiseException("ML-DATA-ERROR", "data element %zu is not a hash", i);
-            return QoreValue();
-        }
-        const QoreHashNode* row = row_val.get<const QoreHashNode>();
-        for (size_t j = 0; j < n_cols; ++j) {
-            QoreValue v = mlRecordField(row, feat_names[j]);
-            X(i, j) = v.getAsFloat();
-        }
-        QoreValue target_v = mlRecordField(row, target_name);
-        y(i) = target_v.getAsFloat();
-    }
-
-    lr->update(X, y, learning_rate, xsink);
+    lr->updateLocked(lk, X, y, learning_rate, xsink);
 }
 
 //! Performs a SGD online update with a numeric matrix and target vector
@@ -347,17 +324,14 @@ printf("Class: %f, Probability: %f\n", result.predicted_class, result.max_probab
     @throw ML-LOGISTIC-REGRESSION-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<LogisticRegressionResult> LogisticRegression::predict(hash<auto> record) {
-    const std::vector<std::string>& feat_names = lr->getFieldNames();
-    if (feat_names.empty()) {
-        xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
-            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*lr);
+    RowVectorXd point;
+    if (lr->getRecordRow(lk, record, point, "ML-LOGISTIC-REGRESSION-ERROR",
+            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, feat_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return lr->predict(point, xsink);
+    return lr->predictLocked(lk, point, xsink);
 }
 
 //! Predicts classes for multiple rows in matrix form
@@ -437,8 +411,7 @@ bool LogisticRegression::isBinary() [flags=CONSTANT] {
     @param y a list of class labels
 
     @note Feature normalization is not applied when fitting with sparse data.
-
-    @throw ML-LOGISTIC-REGRESSION-ERROR if fitting fails
+    @throw ML-LOGISTIC-REGRESSION-ERROR if fitting fails or a class label is not a number (NaN)
     @throw ML-DATA-ERROR if the target vector is malformed
 */
 nothing LogisticRegression::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list<float> y) {
@@ -446,5 +419,14 @@ nothing LogisticRegression::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, li
     if (*xsink) {
         return QoreValue();
     }
-    lr->fitSparse(X->getMatrix(), target, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        lr->fitSparse(X->getMatrix(), target, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
+            "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
+            "not enough memory to fit the model to data of this size");
+    }
 }

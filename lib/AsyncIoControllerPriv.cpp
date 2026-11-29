@@ -4032,12 +4032,18 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             item_po.caller_domain_restrictions = async_item.sandbox_ctx->caller_restrictions;
             item_po.lent_to_domain_restrictions = async_item.sandbox_ctx->lent_to_restrictions;
         }
+        // and as part of the lent Program call that submitted the operation, if any (qore#7693): the options hold
+        // references to its Programs while they are installed
+        const bool submitter_lent = async_item.sandbox_ctx && async_item.sandbox_ctx->lent;
+        if (submitter_lent) {
+            item_po.setLentCall(async_item.sandbox_ctx->lent_target, async_item.sandbox_ctx->lent_borrower);
+        }
         // the item is work of the code that submitted the operation or added the timer, whose generation its context
         // carries, or else work of its own: a worker does not share one generation between the work of different
         // callers (qore#7010)
         QoreWorkGenerationHelper work_gen_helper(async_item.sandbox_ctx && async_item.sandbox_ctx->work_gen
             ? async_item.sandbox_ctx->work_gen : qore_new_work_generation());
-        QoreThreadRuntimeParseOptionsHelper item_po_helper((async_item.pgm || submitter_restrictions)
+        QoreThreadRuntimeParseOptionsHelper item_po_helper((async_item.pgm || submitter_restrictions || submitter_lent)
             ? &item_po : nullptr);
         // a callback that is not run in a Program (a timer's) runs with the options of the code that registered it,
         // which for module code running for a sandboxed caller include the caller's restrictions (qore#6208)
@@ -8666,7 +8672,9 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
     // so that adding a timer allocates nothing and takes no references for it
     AsyncIoRuntimeOptions timer_po;
     if (!QoreThreadRuntimeParseOptions::currentRestrictsNothing()) {
-        timer_po = std::make_shared<const QoreThreadRuntimeParseOptions>(QoreThreadRuntimeParseOptions::capture());
+        // a one-shot timer runs as part of the lent Program call that adds it, if any (qore#7693)
+        timer_po = std::make_shared<const QoreThreadRuntimeParseOptions>(
+            QoreThreadRuntimeParseOptions::captureWithLentCall());
     }
     // the application that module code adds the timer for, if it runs for one with restrictions
     qore_program_id_t app_pgm_id = 0;
@@ -10651,7 +10659,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     new QoreHashNode(hashdeclTimerEventInfo, xsink), xsink);
                 if (!*xsink) {
                     timer_hash->setKeyValue("id", te.id, xsink);
-                    if (te.udata.hasNode()) {
+                    // any user data, also a value without a node (an integer, a float, a boolean); only a timer
+                    // added without data has no udata key
+                    if (!te.udata.isNothing()) {
                         timer_hash->setKeyValue("udata", te.udata.refSelf(), xsink);
                     }
                     args = new QoreListNode(autoTypeInfo);

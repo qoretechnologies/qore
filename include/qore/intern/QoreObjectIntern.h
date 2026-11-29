@@ -344,6 +344,12 @@ public:
     //! enters as a grant (see ProgramThreadCountContextHelper::set() and ThreadData::CapabilityFrame); read only when
     //! a call enters another Program, never by calls within one
     bool capability_origin = false;
+    //! true if the object's state is lent state (qore#7983): an object of module code that code not restricted from a
+    //! domain that a host grant lends created (a lent object, an object that such an object's method creates, also of
+    //! another module's class, or one created under a host grant), or a copy of such an object; the non-public state
+    //! of a class that trusted code declared is not formatted, serialized or set by deserialization for code
+    //! restricted from such a domain (see QoreSerializationCaller::restricts()); never read by calls
+    bool lent_state = false;
     cdmap_t* cdmap = nullptr;
 
     // used for garbage collection

@@ -1662,7 +1662,8 @@ struct AOTCompiledFunc {
     //! Owned full function IR for source-stripped debugging and handler IR lifetime.
     std::unique_ptr<QoreIRFunction> debug_ir;
     //! The IR that the native code was lowered from, when it is not debug_ir (see aotLowerUnrewrittenDebugIR())
-    /** The slot map refers to its instructions (QoreIRLValuePathInstruction slots), so it is kept with the function.
+    /** The slot map refers to its instructions and to the local variables owned by its background helpers.
+        Keep the graph alive through serialization.
     */
     std::unique_ptr<QoreIRFunction> native_ir;
     //! the source file of the function's code (the file of its first location; see aotIRFunctionSourceFile())
@@ -20936,10 +20937,13 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                 const LVarSet* vlist = const_cast<UserClosureFunction*>(ucf)->getVList();
                 if (qoreAOTPrepareClosureIRLocalSlots(serialized_ir.get(), sig, vlist)) {
                     qoreAOTPruneClosureIRBodyLocals(serialized_ir.get(), sig, vlist);
-                    // pair the background helper parameters of both lowerings by position
+                    // The serialized IR starts with the terminating body's slots. Debugger-only paths can
+                    // append more locals, including their own background helper parameters.
+                    const QoreIRFunction& serialized_native = serialized_ir->nativeBody();
+                    // pair the background helper parameters of both native lowerings by position
                     std::vector<const LocalVar*> native_params, serialized_params;
                     qoreAOTCollectBackgroundHelperParams(*ir_func, native_params);
-                    qoreAOTCollectBackgroundHelperParams(*serialized_ir, serialized_params);
+                    qoreAOTCollectBackgroundHelperParams(serialized_native, serialized_params);
                     assert(native_params.size() == serialized_params.size()
                         && "the native closure body and its serialized IR have different background helper parameters");
                     // native variable -> serialized variable: the helper parameters by position, any other variable
@@ -20955,7 +20959,7 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                                 "differ");
                         translation.emplace(nlv, slv);
                     }
-                    assert(ir_func->local_var_slots.size() == serialized_ir->local_var_slots.size()
+                    assert(ir_func->local_var_slots.size() == serialized_native.local_var_slots.size()
                         && "the native closure body and its serialized IR have different local slot tables");
                     for (const auto& [lv, slot_id] : ir_func->local_var_slots) {
                         auto t = translation.find(lv);
@@ -27052,7 +27056,9 @@ bool QoreAOT::compile(QoreProgram* pgm,
             if (QoreIRVerifier::verify(*ir_func, verify_error)) {
                 // The top-level debug graph must still reach the statements after a dismissed throw.
                 // Generate the LLVM body from the same terminating throw as ordinary native code.
-                std::unique_ptr<QoreIRFunction> separate_native;
+                // Slot identities can refer to locals owned by either graph's background helpers.
+                // Keep the two graphs under one owner through slot-map serialization.
+                auto& separate_native = ir_func->native_throw_body;
                 if (ir_func->has_throw_dismissal) {
                     separate_native = std::make_unique<QoreIRFunction>("_toplevel");
                     separate_native->emit_debug_statements = ir_func->emit_debug_statements;
@@ -27178,6 +27184,9 @@ bool QoreAOT::compile(QoreProgram* pgm,
                             ir_func = nullptr;
                         }
                     }
+                    // If there is no serializable debug IR, keep the graph for its slot identities alone.
+                    cf.native_ir.reset(ir_func);
+                    ir_func = nullptr;
                     const size_t owner_index = compiled_funcs.size();
                     compiled_funcs.push_back(std::move(cf));
                     ++compiled_count;

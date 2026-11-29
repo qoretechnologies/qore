@@ -31,6 +31,7 @@
 
 #include "qore/intern/QoreAOTBinary.h"
 #include "qore/intern/QoreIR.h"
+#include "qore/intern/QoreIRAnalysis.h"
 
 #include "qore/intern/QoreJITIncludes.h"
 #include <qore/QoreRegexInterface.h>
@@ -13074,13 +13075,9 @@ bool qoreAOTWriteDefaultArgValuePayload(QoreAOTBinaryWriter& writer, const QoreV
         param_name, error, parent_locals);
 }
 
-//! Lower a closure variant to IR for serialization
-/** Follows the same pattern as buildContextForVariant() in QoreAOTRuntime.cpp.
-    @param variant the closure variant to lower
-    @param error_out optional detailed error destination
-    @return heap-allocated IR function, or nullptr on failure (caller owns)
-*/
-QoreIRFunction* lowerClosureForSerialization(const UserClosureVariant* variant, std::string* error_out) {
+//! Lowers a closure with terminating throws, or with debugger continuations using the native slot layout.
+static QoreIRFunction* lowerAOTClosureIR(const UserClosureVariant* variant, std::string* error_out,
+        std::unique_ptr<QoreIRFunction> native_ir = nullptr) {
     StatementBlock* sb = const_cast<UserClosureVariant*>(variant)->getStatementBlock();
     if (!sb) {
         if (error_out) {
@@ -13090,6 +13087,16 @@ QoreIRFunction* lowerClosureForSerialization(const UserClosureVariant* variant, 
     }
 
     auto* ir = new QoreIRFunction("<closure>");
+
+    ir->native_throw_terminates = !native_ir;
+    if (native_ir) {
+        // The runtime binds the native closure's slots by index to the serialized IR. Keep the native slots
+        // as a prefix before lowering any debugger-only paths, including the handlers in those paths.
+        ir->local_var_slots = native_ir->local_var_slots;
+        ir->max_local_slot_id = native_ir->max_local_slot_id;
+        // The native graph owns the synthetic parameters of its background helpers in that prefix.
+        ir->native_throw_body = std::move(native_ir);
+    }
 
     // Record pre-instantiated locals from signature
     const UserSignature* sig = const_cast<UserClosureVariant*>(variant)->getUserSignature();
@@ -13266,16 +13273,11 @@ bool qoreAOTClosureOwnsLocal(const QoreIRFunction* closure_ir, const LocalVar* l
     if (closure_ir->pre_instantiated_locals.count(var_ptr)) {
         return true;
     }
-    // a parameter of a background helper of the closure is the helper's own variable, not a capture
-    bool helper_param = false;
-    qoreAOTForEachBackgroundHelperParam(*closure_ir, [lv, &helper_param](const LocalVar* param) {
-        if (param == lv) {
-            helper_param = true;
-            return false;
-        }
-        return true;
-    });
-    if (helper_param) {
+    // Each lowering owns its own background helper parameters. Both sets can have slots in the image.
+    auto other_param = [lv](const LocalVar* param) { return param != lv; };
+    if (!qoreAOTForEachBackgroundHelperParam(*closure_ir, other_param)
+            || (closure_ir->native_throw_body
+                && !qoreAOTForEachBackgroundHelperParam(*closure_ir->native_throw_body, other_param))) {
         return true;
     }
     for (const LocalVar* body_lv : closure_ir->all_body_locals) {
@@ -13367,6 +13369,25 @@ bool qoreAOTPrepareClosureIRLocalSlots(QoreIRFunction* closure_ir, const UserSig
         closure_ir->computeSlotIdsAndEmbed();
     }
     return true;
+}
+
+//! Returns the closure IR for the image, including the continuation of a throw that the debugger dismisses.
+QoreIRFunction* lowerClosureForSerialization(const UserClosureVariant* variant, std::string* error_out) {
+    std::unique_ptr<QoreIRFunction> native(lowerAOTClosureIR(variant, error_out));
+    if (!native || !native->needs_separate_debug_ir) {
+        return native.release();
+    }
+    // The capture used only by an on_exit handler can have no slot until native lowering finishes. On the
+    // dismissal path the same handler is also lowered inline, where it can get a slot before argv (#5825).
+    // UserClosureVariant::parseInit records the owning closure together with its lexical captures.
+    auto* owner = const_cast<UserClosureFunction*>(static_cast<const UserClosureFunction*>(variant->getSourceFunction()));
+    if (!qoreAOTPrepareClosureIRLocalSlots(native.get(), variant->getUserSignature(), owner->getVList())) {
+        if (error_out) {
+            *error_out = "cancelled while preparing native closure slots";
+        }
+        return nullptr;
+    }
+    return lowerAOTClosureIR(variant, error_out, std::move(native));
 }
 
 bool qoreAOTWriteClosureCaptures(QoreAOTBinaryWriter& writer, const LVarSet* vlist,
@@ -16787,7 +16808,8 @@ bool qore_aot_write_ir_catch_tables(QoreAOTBinaryWriter& writer, const QoreIRFun
         uint32_t written = 0;
         for (const auto& inst : func.blocks[b]->instructions) {
             if (func.catch_exit_depths.count(inst.get()) || func.catch_cleanup_results.count(inst.get())
-                    || inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None) {
+                    || inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None
+                    || qore_ir_is_exception_only_release(*inst)) {
                 if (written > UINT16_MAX) {
                     qoreAOTSetExprSerializationError("the IR of function '" + func.name + "' has a catch cleanup "
                         "beyond the instructions that a block can have in the AOT format");
@@ -16833,7 +16855,70 @@ bool qore_aot_write_ir_catch_tables(QoreAOTBinaryWriter& writer, const QoreIRFun
             }
         }
     }
-    return writeTable(exit_restores);
+    if (!writeTable(exit_restores)) {
+        return false;
+    }
+    // the values that the frame's exit releases before the iterator of a fold
+    // (QoreIRIteratorCreateInstruction::exit_release_values), which the IR interpreter that runs a module's debug IR
+    // releases as the IR that it was made from does (qore#7930); only an iterator that the exit releases has them
+    if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION) {
+        // and the temporaries of a fold's expression, which it releases before them (qore#7976)
+        std::vector<std::tuple<uint16_t, uint16_t, const QoreIRIteratorCreateInstruction*>> releases;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(inst.get());
+                if (!create || (create->exit_release_values.empty() && create->exit_release_temps.empty())) {
+                    continue;
+                }
+                // the reader takes them only for an iterator that the exit releases before the handlers
+                if (create->restore_on_exception_exit != QoreIRExceptionExitRestore::BeforeHandlers) {
+                    qoreAOTSetExprSerializationError("the IR of function '" + func.name + "' has exit releases for "
+                        "an iterator that the frame's exit does not release before the handlers");
+                    return false;
+                }
+                auto p = pos.find(inst.get());
+                if (p == pos.end()) {
+                    continue;
+                }
+                if (create->exit_release_values.size() > UINT16_MAX || create->exit_release_temps.size() > UINT16_MAX) {
+                    qoreAOTSetExprSerializationError("the IR of function '" + func.name + "' has an iterator with "
+                        "more exit releases than the AOT format can record");
+                    return false;
+                }
+                releases.emplace_back(p->second.first, p->second.second, create);
+            }
+        }
+        std::sort(releases.begin(), releases.end());
+        writer.writeU32(static_cast<uint32_t>(releases.size()));
+        for (const auto& [block, inst, create] : releases) {
+            writer.writeU16(block);
+            writer.writeU16(inst);
+            for (const std::vector<QoreIRValue>* values : {&create->exit_release_values, &create->exit_release_temps}) {
+                writer.writeU16(static_cast<uint16_t>(values->size()));
+                for (const QoreIRValue& v : *values) {
+                    writer.writeU32(v.id);
+                }
+            }
+        }
+    }
+    // the releases of the exception cleanup of a functional operator (QoreIRInstruction::exception_cleanup_release),
+    // which are no uses of the values that they release for the IR interpreter's analysis: a Phi then takes over the
+    // first element of a fold over an iterator and each accumulator, as in the IR that the debug IR was made from,
+    // which releases the first element when the next accumulator replaces it (qore#7975)
+    if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION) {
+        std::unordered_map<const QoreIRInstruction*, uint32_t> cleanup_releases;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                if (qore_ir_is_exception_only_release(*inst)) {
+                    cleanup_releases.emplace(inst.get(), 1);
+                }
+            }
+        }
+        if (!writeTable(cleanup_releases)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // ---- Namespace Deserialization (Phase 4) ----

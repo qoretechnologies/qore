@@ -301,6 +301,7 @@ const TypedHashDecl* hashdeclStatInfo,
     * hashdeclHttpContentTypeInfo,
     * hashdeclModuleParseOptionMaskInfo,
     * hashdeclFtpResponseInfo,
+    * hashdeclFtpEntryInfo,
     * hashdeclExtraPollFdInfo,
     * hashdeclSocketPollInfo,
     * hashdeclDatagramInfo,
@@ -2271,6 +2272,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclHttpContentTypeInfo = init_hashdecl_HttpContentTypeInfo(qns);
     hashdeclModuleParseOptionMaskInfo = init_hashdecl_ModuleParseOptionMaskInfo(qns);
     hashdeclFtpResponseInfo = init_hashdecl_FtpResponseInfo(qns);
+    hashdeclFtpEntryInfo = init_hashdecl_FtpEntryInfo(qns);
     preinitAbstractPollableIoObjectClass();
     hashdeclExtraPollFdInfo = init_hashdecl_ExtraPollFdInfo(qns);
     hashdeclSocketPollInfo = init_hashdecl_SocketPollInfo(qns);
@@ -2510,6 +2512,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     sqlns->addSystemClass(initAbstractSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initAbstractDatasourceClass(*sqlns));
     sqlns->addSystemClass(initDatasourceClass(*sqlns));
+    sqlns->addSystemClass(initDatasourceCreatorSnapshotClass(*sqlns));
     sqlns->addSystemClass(initDatasourcePoolClass(*sqlns));
     sqlns->addSystemClass(initSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initSqlMutationDeclarationClass(*sqlns));

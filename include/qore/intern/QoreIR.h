@@ -4228,6 +4228,28 @@ public:
     FunctionalOperator* iterator_func;  //!< Optional functional operator for lazy evaluation
     //! Interpreter-only: a plain source borrow ends here, at the adjacent ReleasePlainLocalRead.
     bool interpreter_ends_source_borrow = false;
+    //! Values that the frame's exit on an exception releases, in this order, before the iterator while it is active
+    //! (restore_on_exception_exit is QoreIRExceptionExitRestore::BeforeHandlers): the accumulator of a fold (its Phi
+    //! and the Phi's incoming values) and then its element, as the AST interpreter's fold releases its argument list
+    //! before its functional iterator when the exception unwinds it (qore#7930)
+    /** They are not operands: the loop defines them after this instruction, so the exit releases the reference that
+        the frame holds in their slots, if any, as ReleaseOwnedTemp releases a temporary.  Only a fold with no
+        exception cleanup of its own has them: with a handler of the function around it, its cleanup releases them.
+    */
+    std::vector<QoreIRValue> exit_release_values;
+    //! The temporaries of a fold's expression, which the frame's exit on an exception releases before the
+    //! exit_release_values, while the iterator is active: the values that the instructions of the fold's body define,
+    //! in their order, when the expression has a temp scope of its own (QoreIRLowering::lowerElementExpression()), as
+    //! the AST interpreter's fold releases the temporaries of the element (the source of an inner fold, a temporary
+    //! that a method is called on) while the exception unwinds its expression, before its argument list (qore#7976)
+    /** The values of each temp scope of the body are given in their order, the scopes last opened first, separated
+        by an invalid value (id 0), as the AST interpreter releases the temporaries of an inner scope first.  They are
+        released as the exit_release_values are, the values of each scope in the order that
+        qore_ir_order_exception_release() gives for them in this order, as the frame's exit orders the temporaries of a
+        statement; a value whose slot holds no reference of the frame is left out.  Only a fold with no exception cleanup of its own has them, as the
+        exit_release_values.
+    */
+    std::vector<QoreIRValue> exit_release_temps;
 };
 
 //! Advances iterator and branches based on done status

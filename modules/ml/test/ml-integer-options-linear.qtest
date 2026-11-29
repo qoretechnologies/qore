@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlIntegerOptionsLinearTest
+
+#! The integer options of the linear models are checked against the range that the models support
+/** (qore#7853) Lasso, ElasticNet, LogisticRegression and SVM: a value outside the range is refused, not truncated.
+*/
+class MlIntegerOptionsLinearTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml integer options: linear models", "1.0", \ARGV) {
+        addTestCase("Lasso refuses max_iter beyond the range of a 32-bit iteration count", \lassoTest());
+        addTestCase("ElasticNet refuses max_iter beyond the range of a 32-bit iteration count", \elasticNetTest());
+        addTestCase("LogisticRegression refuses max_iterations beyond the range of a 32-bit iteration count",
+            \logisticRegressionTest());
+        addTestCase("SVM refuses max_iter beyond the range of a 32-bit iteration count", \svmMaxIterTest());
+        addTestCase("SVM refuses a seed beyond the range of a 32-bit unsigned seed", \svmSeedTest());
+        set_return_value(main());
+    }
+
+    lassoTest() {
+        foreach int v in (0x100000002, -0xfffffffe, 0x80000000) {
+            assertThrows("ML-LASSO-ERROR", sub () { new ML::Lasso({"max_iter": v}); }, NOTHING, sprintf("%d", v));
+        }
+        assertEq(True, exists new ML::Lasso({"max_iter": 2147483647}));
+    }
+
+    elasticNetTest() {
+        foreach int v in (0x100000002, -0xfffffffe, 0x80000000) {
+            assertThrows("ML-ELASTICNET-ERROR", sub () { new ML::ElasticNet({"max_iter": v}); }, NOTHING,
+                sprintf("%d", v));
+        }
+        assertEq(True, exists new ML::ElasticNet({"max_iter": 2147483647}));
+    }
+
+    logisticRegressionTest() {
+        foreach int v in (0x100000002, 0x100000000, 0x80000000) {
+            assertThrows("ML-LOGISTIC-REGRESSION-ERROR", sub () { new ML::LogisticRegression({"max_iterations": v}); },
+                NOTHING, sprintf("%d", v));
+        }
+        assertEq(True, exists new ML::LogisticRegression({"max_iterations": 2147483647}));
+    }
+
+    svmMaxIterTest() {
+        foreach int v in (0x100000002, -0xfffffffe, 0x80000000, -0x80000001) {
+            assertThrows("ML-SVM-ERROR", sub () { new ML::SVM({"max_iter": v}); }, NOTHING, sprintf("%d", v));
+        }
+        assertEq(True, exists new ML::SVM({"max_iter": 2147483647}));
+        assertEq(True, exists new ML::SVM({"max_iter": -2147483648}));
+    }
+
+    svmSeedTest() {
+        foreach int v in (0x100000002, 0x100000000, -1, -0xfffffffe) {
+            assertThrows("ML-SVM-ERROR", sub () { new ML::SVM({"seed": v}); }, NOTHING, sprintf("%d", v));
+        }
+        assertEq(True, exists new ML::SVM({"seed": 4294967295}));
+    }
+}

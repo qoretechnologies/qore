@@ -284,6 +284,43 @@ public class QdbgScriptTest inherits QUnit::Test {
             "total: 10",
             "Thread 2 ended",
         ));
+
+        # hit conditions for the first hits (#5568): a logpoint that logs only its first two hits, and a breakpoint
+        # that stops only at its first hit
+        res = runQdbg(LoopProgram, (
+            "break create target.q 4",
+            "break log 1 first i={i}",
+            "break hitcondition 1 <=2",
+            "break create target.q 4",
+            "break hitcondition 2 < 2",
+            # negative: an operator without a number and a reversed operator are refused
+            "break hitcondition 2 <",
+            "break hitcondition 2 =<3",
+            "break list",
+            "go run",
+            "thread local i",
+            "go run",
+            "quit",
+        ));
+        assertEq(0, res.rc);
+        assertInOrder(res.out, (
+            "Paused at the start of the program",
+            "Breakpoint 1 created",
+            "Breakpoint 2 created",
+            "BREAKPOINT-HIT-CONDITION-ERROR",
+            "BREAKPOINT-HIT-CONDITION-ERROR",
+            # the invalid values did not change the hit condition
+            "hitcondition: <=2", "log: first i={i}", "hitcondition: < 2",
+            "first i=0",
+            "Paused at breakpoint 2 at ", "integer i = 0",
+            "first i=1",
+            "total: 10",
+            "Thread 2 ended",
+        ));
+        # the logpoint logs only its first two hits, and the breakpoint stops the thread once
+        assertEq(2, (select res.out.split("\n"), $1 =~ /first i=[0-9]/).size(), res.out);
+        assertEq(1, (select res.out.split("\n"), $1 =~ /^Paused at breakpoint 2 /).size(), res.out);
+        assertNRegex("first i=[2-4]", res.out);
     }
 
     featureTest() {

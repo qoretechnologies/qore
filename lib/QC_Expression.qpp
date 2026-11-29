@@ -45,6 +45,8 @@ qclass Expression [arg=QoreExpression* e];
     @param source The source to the expression
     @param label the label for the expression
 
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the Program is not
+    (see @ref sandbox_lent_program_information); checked first
     @throw PROGRAM-ERROR code with functional-domain restrictions that the Program does not have is on the call stack,
     or its restrictions could not be resolved (see @ref program_creator_restrictions)
     @throw PARSE-EXCEPTION the source of the expression cannot be parsed; a parse directive at the start of a line
@@ -71,6 +73,10 @@ Expression::constructor(Program[QoreProgram] program, string source, string labe
 
 //! Evaluates the expression and returns any return value
 /** @return The return value of the expression after evaluation
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
 */
 auto Expression::eval() {
     return e->eval(xsink);

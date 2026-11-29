@@ -177,7 +177,9 @@ public string sub use() { %s return 'ran'; }
             Program restricted = tenant(d.value.mask);
             Program host(PO_NEW_STYLE);
             list<string> m = module(d.value.use);
-            expected{d.key} = d.value.err;
+            # code restricted from external information is refused first because it would load a module into a
+            # Program that is not (qore#7693), before the module's restrictions are checked
+            expected{d.key} = d.key == "EXTERNAL_INFO" ? "SANDBOX-ACCESS-ERROR" : d.value.err;
             actual{d.key} = restricted.callFunction("load_in", host, m[1]);
             # the same module source loaded by trusted code
             m = module(d.value.use);
@@ -254,6 +256,19 @@ public string sub use() { %s return 'ran'; }
         foreach string order in (("tenant-first", "host-first")) {
             assertEq(order + ": False\n", runChild("PcrEnvRuntimeChild.q", (order,), NOTHING, True), order);
         }
+        # the variables are set to library modules that the process did not start with before the provider modules
+        # are first loaded (by the child's setup code: code restricted from external information cannot change the
+        # environment, qore#8013): the loaders take the names from the environment that the process started with for
+        # restricted code, and only the host's own data provider lookup reads the variable as it is now (qore#7693,
+        # qore#7860)
+        assertEq("data provider: False\nconnection provider: False\ndatasource provider: False\n"
+            "configured: True\nhost: True\n",
+            runChild("PcrEnvSetenvChild.q", ("setenv",), {"QORE_DATA_PROVIDERS": "PcrDpReg"}, True));
+        # a module that the process started with, by its name, that is not library code is not loaded for
+        # restricted code
+        assertEq("non-library: False\n", runChild("PcrEnvSetenvChild.q", ("nonlib",),
+            {"QORE_DATA_PROVIDERS": "PcrCpRuntime", "QORE_CONNECTION_PROVIDERS": "PcrCpRuntime",
+            "QORE_DATASOURCE_PROVIDERS": "PcrCpRuntime"}, True));
     }
 
     #! code restricted only by its parse options loads a module of its own by its path in a Program of trusted code,

@@ -1814,12 +1814,13 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         @param msg_queue Queue that will receive typed frame hashes
         @param initial_body optional body bytes already consumed by the caller,
                fed to the decoder ahead of everything still buffered
+        @param max_message_size maximum incoming message size in bytes (0 uses the 16 MiB default)
 
         @throw HTTPCLIENT-STREAMING-NOT-SUPPORTED if the protocol does not
                support frame-state streaming (H1 uses a dedicated C++ codec)
 
     */
-    installFrameState(Queue msg_queue, *data initial_body) {
+    installFrameState(Queue msg_queue, *data initial_body, int max_message_size = 0) {
         throw "HTTPCLIENT-STREAMING-NOT-SUPPORTED",
             "frame-state streaming is not supported by " + conn.getProtocol();
     }

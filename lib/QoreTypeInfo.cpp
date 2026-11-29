@@ -6005,6 +6005,11 @@ bool QoreUnionTypeInfo::hasExactMember(const QoreValue& n) const {
         // a member with several value types (such as a closure or a call reference for code; qore#7782)
         qore_type_t t = n.getType();
         if (t != NT_LIST && t != NT_HASH) {
+            // a typed callable member (code<...>) keeps only a closure or a call reference of a compatible signature;
+            // it refuses the others, as its own check does when it is assigned (qore#6660)
+            if (m->isComplexCode() && !static_cast<const QoreComplexCodeTypeInfo*>(m)->acceptsCallable(n)) {
+                continue;
+            }
             for (const auto& r : m->return_vec) {
                 if (qore_union_member_spec_keeps_plain_value(r.spec, n, t)) {
                     return true;
