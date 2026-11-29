@@ -70,7 +70,7 @@ public class FileMkdirDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
-        if (root.val() && lock) {
+        if (isConfined()) {
             checkPath(\req.path);
         }
         checkReadOnly("mkdir");

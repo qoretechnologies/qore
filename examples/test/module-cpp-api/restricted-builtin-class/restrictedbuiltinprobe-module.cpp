@@ -14,6 +14,11 @@
     \c touch() method.  <tt>RestrictedBuiltinProbe::makeField(bool fs)</tt> creates a class of the uncontrolled API
     domain (and of the filesystem domain if \c fs is true) for the calling Program with the member \c field held in
     external storage, whose accessors are decided as its methods are (qore#8026).
+    <tt>RestrictedBuiltinProbe::addStatic(string name)</tt> adds the class
+    <tt>RestrictedBuiltinProbe::</tt><em>name</em> to the namespace of the calling Program, which owns it (qore#7540),
+    with the static methods \c touch() (\c UNCONTROLLED_API) and \c fsTouch() (\c FILESYSTEM), which return
+    @ref True: a call of a static method of the class, also through a call reference that another Program calls, is
+    decided against the options of that Program (qore#8053).
 
     Qore Programming Language
 
@@ -40,6 +45,7 @@
 #include <qore/Qore.h>
 
 #include <atomic>
+#include <string>
 
 namespace {
 //! the namespace of the module, copied into each Program that loads it
@@ -123,6 +129,40 @@ QoreValue f_makeField(const void* ptr, const QoreListNode* args, RuntimeConfig& 
     return new QoreObject(cls, nullptr, new FieldProbeData);
 }
 
+//! a static method of the class that addStatic() creates, in the UNCONTROLLED_API or the FILESYSTEM domain
+QoreValue OwnedStatic_touch(const QoreMethod& meth, const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return true;
+}
+
+//! adds a builtin class with static methods to the namespace of the calling Program, which owns it (qore#8053)
+QoreValue f_addStatic(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreStringNode* name = get_param_value(args, 0).get<const QoreStringNode>();
+    QoreProgram* pgm = getProgram();
+    if (!pgm) {
+        xsink->raiseException("RESTRICTED-BUILTIN-PROBE-ERROR", "there is no calling Program");
+        return QoreValue();
+    }
+    QoreNamespace* ns = pgm->getRootNS()->findCreateNamespacePathAll("RestrictedBuiltinProbe");
+    if (ns->findLocalClass(name->c_str())) {
+        xsink->raiseException("RESTRICTED-BUILTIN-PROBE-ERROR", "class %s exists already", name->c_str());
+        return QoreValue();
+    }
+    std::string path = "RestrictedBuiltinProbe::";
+    path += name->c_str();
+    // no source Program: the class is owned by the Program of the namespace that it is added to (qore#7540); the
+    // holder deletes the class if it is not added to the namespace
+    QoreClassHolder cls(new QoreBuiltinClass(name->c_str(), path.c_str()));
+    QoreClass* c = cls;
+    c->addStaticMethod(nullptr, "touch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API,
+        boolTypeInfo);
+    c->addStaticMethod(nullptr, "fsTouch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_FILESYSTEM, boolTypeInfo);
+    c->initializeBuiltin();
+    // the namespace takes the class, which the Program of the namespace owns
+    ns->addSystemClass(cls.release());
+    return QoreValue();
+}
+
 void restrictedbuiltinprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     ProbeNs.addBuiltinVariant(nullptr, "make", f_make, QCF_NO_FLAGS, QDOM_DEFAULT, objectTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "makeField", f_makeField, QCF_NO_FLAGS, QDOM_DEFAULT, objectTypeInfo, 1,
@@ -133,6 +173,8 @@ void restrictedbuiltinprobe_module_init(QoreModuleInitContext& ctx, ExceptionSin
     StaticProbeClass->addMethod(nullptr, "touch", (q_external_method_t)ProbeClass_touch, Public, QCF_NO_FLAGS,
         QDOM_UNCONTROLLED_API, boolTypeInfo);
     ProbeNs.addSystemClass(StaticProbeClass);
+    ProbeNs.addBuiltinVariant(nullptr, "addStatic", f_addStatic, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 1,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "name");
 }
 
 void restrictedbuiltinprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

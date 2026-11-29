@@ -12,8 +12,8 @@
 sub main() {
     string mod = ARGV[0];
     string ns = ARGV[1];
-    # PO_NO_GUI: the modules with a conditional on it take its branch (DdCfN, DdCgO), as do those with a conditional
-    # on DD_HOST_DEFINE (DdHd)
+    # PO_NO_GUI: the modules with a conditional on it take its branch (DdCfN, DdCgO); DD_HOST_DEFINE does not reach a
+    # module's Program (qore#5810), so DdHd does not take its branch
     Program p(PO_NEW_STYLE | PO_NO_LOCALE_CONTROL | PO_NO_GUI);
     p.define("DD_HOST_DEFINE", True);
     try {
