@@ -1547,6 +1547,10 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
+    @par Machine-readable FTP listings
+    @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
+    @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.
+
     @par Data-Only Serialization
     The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
     \c SERIALIZATION-ERROR before any code of its class runs, so the data never represents an object (see
@@ -2477,6 +2481,7 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - takes entry types from @ref ftppollerentries "machine-readable listings" when the server advertises MLST
       - uses the \c start_thread capability of the code that a host runs
         (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope")
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
@@ -3178,6 +3183,21 @@
       from another thread or from the destructor of a class inherited after the builtin class, while the object's
       destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another
       class (<a href="https://github.com/qoretechnologies/qore/issues/8035">issue 8035</a>)
+    - a @ref WebSocketClient::WebSocketClient "WebSocketClient" no longer loses a received message when its delivery
+      callback is cleared by a disconnect while the message is being delivered: the callback is read once before it
+      is called, instead of being called as \c NOTHING, which raised \c REFERENCE-CALL-ERROR in the I/O worker
+      (<a href="https://github.com/qoretechnologies/qore/issues/8041">issue 8041</a>)
+    - on macOS, the error of a binary module that the dynamic loader refuses, and the warning of a source module loaded
+      instead, are given on one line: dyld's message continued on indented lines
+      (<a href="https://github.com/qoretechnologies/qore/issues/8039">issue 8039</a>)
+    - the deregistration hooks of a @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"
+      (@ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl() "deregisterConnectionImpl()") no longer
+      see the connection that ended in getConnectionIds() and sendAll(); a stop still waits for them
+      (<a href="https://github.com/qoretechnologies/qore/issues/8042">issue 8042</a>)
+    - an accept error that recurs at once on an open listener (as \c EMFILE does) is no longer retried at once in a
+      loop that keeps a worker of the callback dispatcher busy: the second error in a row is retried after a growing
+      delay (@ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff";
+      <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
