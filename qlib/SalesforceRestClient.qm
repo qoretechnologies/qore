@@ -1257,6 +1257,9 @@ sfrest.logout();
     /** @return a hash of OAuth2 options
     */
     hash<auto> getOAuth2Options() {
+        # the caller of this override is the one that is checked, as the base class's getter would see this override,
+        # which is library code, as its caller (qore#7864)
+        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         return RestClient::getOAuth2Options() + {
             "instance_url": instance_url,
             "id_service_url": id_service_url,

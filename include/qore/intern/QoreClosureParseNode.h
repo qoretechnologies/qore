@@ -177,6 +177,12 @@ private:
     const qore_class_private* static_class = nullptr;
     qore_class_private* parse_qc = nullptr;
     qore_ns_private* parse_ns = nullptr;
+    // A deferred body must resolve types in the same shared declaration as its signature.
+    struct SharedDeclaration {
+        const char* kind;
+        std::string name;
+    };
+    std::unique_ptr<SharedDeclaration> deferred_shared_decl;
     //! true while the parse initialization of the closure is deferred (see parseInitDeferred())
     /** Read without a lock by exec() and execNamed(), which can run in other threads than the commit that
         initializes the closure (issue #6243); cleared (release) once the initialization has finished.

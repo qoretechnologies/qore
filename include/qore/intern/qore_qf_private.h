@@ -180,6 +180,17 @@ struct qore_qf_private {
         descriptor (see clearFifoEndRead())
     */
     mutable bool fifo_end_read = false;
+#ifdef DARWIN
+    //! whether read() waits for the descriptor to be readable before it reads it (qore#8008): 1 if it does, 0 if not,
+    //! -1 until the first read of the descriptor has found out (see needsReadWait())
+    /** A blocking read(2) of a named pipe or a socket on Darwin can miss the end of the input and wait for ever: when
+        the last writer closes while the read is about to sleep, soreceive() has dropped the socket lock to update the
+        sender and rechecks only for data before it sleeps.  select(2) checks and registers under the lock that the
+        close takes, so it sees the end (qore#7998).  Regular files, anonymous pipes and devices do not take this path
+        and are read at once.  Reset whenever the descriptor changes (see resetReadWait())
+    */
+    mutable signed char read_wait = -1;
+#endif
     //! keeps the shift state of text in a stateful encoding between reads of characters; protected by the lock
     QoreStatefulTextDecoder decoder;
 
@@ -273,6 +284,7 @@ struct qore_qf_private {
         cwd_base.clear();
         decoder.reset();
         clearFifoEndRead();
+        resetReadWait();
 
         int rc;
         if (is_open) {
@@ -324,6 +336,8 @@ struct qore_qf_private {
         // the descriptor now refers to the other file
         clearFifoEndRead();
         int rc = dup2(file.fd, fd);
+        // the descriptor may refer to another kind of file now, also after an error (dup2() may have closed it)
+        resetReadWait();
         if (rc == -1) {
             xsink->raiseErrnoException("FILE-REDIRECT-ERROR", errno, "error in dup2()");
             return -1;
@@ -368,6 +382,7 @@ struct qore_qf_private {
             charset = cs;
         is_open = true;
         decoder.reset();
+        resetReadWait();
         return 0;
     }
 
@@ -629,7 +644,8 @@ struct qore_qf_private {
     //! reads up to @p bs bytes; the lock must be held
     /** Waits for data when the descriptor is nonblocking and has none (see qore_fd_wait_ready()): the file's reads
         are blocking, also when another holder of its open file description (an embedded runtime, a parent process)
-        has set \c O_NONBLOCK on it.
+        has set \c O_NONBLOCK on it.  On Darwin, a named pipe or a socket is read once it is readable (see
+        read_wait), so that the read cannot miss the end of the input.
 
         @param buf the buffer for the data
         @param bs the size of the buffer
@@ -642,6 +658,17 @@ struct qore_qf_private {
     DLLLOCAL ssize_t read(void* buf, size_t bs, ExceptionSink* xsink) const {
         // must be called with the lock held
         assert(m.trylock());
+
+#ifdef DARWIN
+        // a named pipe or a socket is read once it is readable, so that the read sees the end of the input
+        // (see read_wait)
+        if (read_wait && needsReadWait() && bs) {
+            int ready = waitReadable(xsink);
+            if (ready <= 0) {
+                return ready;
+            }
+        }
+#endif
 
         ssize_t rc;
         while (true) {
@@ -695,6 +722,50 @@ struct qore_qf_private {
         }
 #endif
     }
+
+    //! forgets whether read() waits for the descriptor (see read_wait); call when the descriptor changes
+    DLLLOCAL void resetReadWait() const {
+#ifdef DARWIN
+        read_wait = -1;
+#endif
+    }
+
+#ifdef DARWIN
+    //! returns true if read() waits for the descriptor to be readable before it reads it (see read_wait); the lock
+    //! must be held
+    /** The kind of the descriptor is found out at the first read after it changed (see classifyReadWait()); read()
+        checks the flag for zero first, so that a read of a regular file costs only that check
+    */
+    DLLLOCAL bool needsReadWait() const {
+        if (read_wait < 0) {
+            return classifyReadWait();
+        }
+        return read_wait > 0;
+    }
+
+    //! finds out with fstat(2) whether read() waits for the descriptor (see read_wait) and returns the result; the
+    //! lock must be held
+    /** Out of line, so that the reads of a regular file do not pay for it.  If fstat(2) fails, false is returned and
+        the descriptor is checked again at the next read, whose error the read reports
+    */
+    DLLLOCAL __attribute__((noinline)) bool classifyReadWait() const;
+
+    //! waits until a read of the descriptor, a named pipe or a socket, returns at once (see read_wait); the lock must
+    //! be held
+    /** Waits as readData() does: with select(2) for a named pipe, which reports its end, and with the thread's
+        cancellation and its Program's interruption if @p xsink is given (see qore_fd_wait_ready()).  At the end of a
+        named pipe that a read has returned (see fifo_end_read), the end is returned again unless the pipe has data at
+        once, as readData() does; a nonblocking descriptor is then read at once, as the read tells the end from a new
+        writer.
+
+        @param xsink for the exception raised when the thread is cancelled or its Program is interrupted while waiting;
+        if nullptr, the wait cannot be cancelled
+
+        @return 1 if the descriptor can be read, 0 if the end of the pipe is returned again, -1 for an error, with
+        \c errno set, or with an exception raised in @p xsink
+    */
+    DLLLOCAL __attribute__((noinline)) int waitReadable(ExceptionSink* xsink) const;
+#endif
 
 #ifdef DARWIN
     //! Returns 1 if a read with a wait at the end of a named pipe returns now, 0 if it returns the end, -1 for an error

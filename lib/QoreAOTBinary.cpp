@@ -13075,13 +13075,9 @@ bool qoreAOTWriteDefaultArgValuePayload(QoreAOTBinaryWriter& writer, const QoreV
         param_name, error, parent_locals);
 }
 
-//! Lower a closure variant to IR for serialization
-/** Follows the same pattern as buildContextForVariant() in QoreAOTRuntime.cpp.
-    @param variant the closure variant to lower
-    @param error_out optional detailed error destination
-    @return heap-allocated IR function, or nullptr on failure (caller owns)
-*/
-QoreIRFunction* lowerClosureForSerialization(const UserClosureVariant* variant, std::string* error_out) {
+//! Lowers a closure with terminating throws, or with debugger continuations using the native slot layout.
+static QoreIRFunction* lowerAOTClosureIR(const UserClosureVariant* variant, std::string* error_out,
+        std::unique_ptr<QoreIRFunction> native_ir = nullptr) {
     StatementBlock* sb = const_cast<UserClosureVariant*>(variant)->getStatementBlock();
     if (!sb) {
         if (error_out) {
@@ -13091,6 +13087,16 @@ QoreIRFunction* lowerClosureForSerialization(const UserClosureVariant* variant, 
     }
 
     auto* ir = new QoreIRFunction("<closure>");
+
+    ir->native_throw_terminates = !native_ir;
+    if (native_ir) {
+        // The runtime binds the native closure's slots by index to the serialized IR. Keep the native slots
+        // as a prefix before lowering any debugger-only paths, including the handlers in those paths.
+        ir->local_var_slots = native_ir->local_var_slots;
+        ir->max_local_slot_id = native_ir->max_local_slot_id;
+        // The native graph owns the synthetic parameters of its background helpers in that prefix.
+        ir->native_throw_body = std::move(native_ir);
+    }
 
     // Record pre-instantiated locals from signature
     const UserSignature* sig = const_cast<UserClosureVariant*>(variant)->getUserSignature();
@@ -13267,16 +13273,11 @@ bool qoreAOTClosureOwnsLocal(const QoreIRFunction* closure_ir, const LocalVar* l
     if (closure_ir->pre_instantiated_locals.count(var_ptr)) {
         return true;
     }
-    // a parameter of a background helper of the closure is the helper's own variable, not a capture
-    bool helper_param = false;
-    qoreAOTForEachBackgroundHelperParam(*closure_ir, [lv, &helper_param](const LocalVar* param) {
-        if (param == lv) {
-            helper_param = true;
-            return false;
-        }
-        return true;
-    });
-    if (helper_param) {
+    // Each lowering owns its own background helper parameters. Both sets can have slots in the image.
+    auto other_param = [lv](const LocalVar* param) { return param != lv; };
+    if (!qoreAOTForEachBackgroundHelperParam(*closure_ir, other_param)
+            || (closure_ir->native_throw_body
+                && !qoreAOTForEachBackgroundHelperParam(*closure_ir->native_throw_body, other_param))) {
         return true;
     }
     for (const LocalVar* body_lv : closure_ir->all_body_locals) {
@@ -13368,6 +13369,25 @@ bool qoreAOTPrepareClosureIRLocalSlots(QoreIRFunction* closure_ir, const UserSig
         closure_ir->computeSlotIdsAndEmbed();
     }
     return true;
+}
+
+//! Returns the closure IR for the image, including the continuation of a throw that the debugger dismisses.
+QoreIRFunction* lowerClosureForSerialization(const UserClosureVariant* variant, std::string* error_out) {
+    std::unique_ptr<QoreIRFunction> native(lowerAOTClosureIR(variant, error_out));
+    if (!native || !native->needs_separate_debug_ir) {
+        return native.release();
+    }
+    // The capture used only by an on_exit handler can have no slot until native lowering finishes. On the
+    // dismissal path the same handler is also lowered inline, where it can get a slot before argv (#5825).
+    // UserClosureVariant::parseInit records the owning closure together with its lexical captures.
+    auto* owner = const_cast<UserClosureFunction*>(static_cast<const UserClosureFunction*>(variant->getSourceFunction()));
+    if (!qoreAOTPrepareClosureIRLocalSlots(native.get(), variant->getUserSignature(), owner->getVList())) {
+        if (error_out) {
+            *error_out = "cancelled while preparing native closure slots";
+        }
+        return nullptr;
+    }
+    return lowerAOTClosureIR(variant, error_out, std::move(native));
 }
 
 bool qoreAOTWriteClosureCaptures(QoreAOTBinaryWriter& writer, const LVarSet* vlist,
@@ -23497,13 +23517,23 @@ void applyModulePathListsToProgram(QoreProgram* pgm,
         }
         return false;
     };
+    // the compiled directives of code whose Program is not trusted are that code's choice, as
+    // applyModulePathDirective() records them when they are parsed (qore#7908); a directory is marked before it is
+    // added, so that it is never searched unmarked
+    const bool tenant = !pp->library_module && qore_program_code_is_untrusted(pgm);
     for (const std::string& p : prepended) {
         if (!has(pp->prepended_module_paths, p)) {
+            if (tenant) {
+                pp->tenant_module_paths.insert(p);
+            }
             pp->prepended_module_paths.push_back(p);
         }
     }
     for (const std::string& p : appended) {
         if (!has(pp->appended_module_paths, p)) {
+            if (tenant) {
+                pp->tenant_module_paths.insert(p);
+            }
             pp->appended_module_paths.push_back(p);
         }
     }

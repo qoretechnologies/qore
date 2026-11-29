@@ -2736,6 +2736,13 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         #! connection hash
         hash<string, WebSocketConnection> ch;
 
+        #! the connections that have ended, from their removal from ch until their end is marked (qore#8042)
+        /** A connection is removed from ch before its deregistration hooks run, so that getConnectionIds() and
+            sendAll() called from them do not include it; a stop that waits for the connections to end still waits
+            for the ones whose hooks are running (see getConnectionsOf()).  Protected by rwl.
+        */
+        hash<string, WebSocketConnection> ending;
+
         #! the deadline that startClosingConnections() returned last, with close_deadline_us; see
         #! waitForConnectionsClosed()
         *date close_deadline;
@@ -3976,6 +3983,22 @@ handler.setCloseTimeout(2s);
         } catch (hash<ExceptionInfo> ex) {
             logError("exception closing WebSocket stream: %s", get_exception_string(ex));
         }
+        # the connection is removed before the hooks run: getConnectionIds() and sendAll() called from them do not
+        # include a connection that has ended, as for a ServerSentEventHandler (qore#8042); a stop that waits for the
+        # connections to end still waits for it until its end is marked (see getConnectionsOf())
+        {
+            rwl.writeLock();
+            on_exit rwl.writeUnlock();
+            remove ch{cid};
+            ending{cid} = wsc;
+            # Safety net: clean up any pending extension data for this connection
+            remove pending_extensions{cid};
+        }
+        on_exit {
+            rwl.writeLock();
+            on_exit rwl.writeUnlock();
+            remove ending{cid};
+        }
         try {
             deregisterConnectionImpl(wsc);
             wsc.connectionClosed();
@@ -3984,11 +4007,6 @@ handler.setCloseTimeout(2s);
         }
         # a stop that waits for the connection to end (see startClosingConnections()) can go on
         wsc.markEnded();
-        rwl.writeLock();
-        on_exit rwl.writeUnlock();
-        remove ch{cid};
-        # Safety net: clean up any pending extension data for this connection
-        remove pending_extensions{cid};
     }
 
     #! called when a connection is established; the default implementation creates a WebSocketConnection object
@@ -4233,6 +4251,12 @@ handler.setCloseTimeout(2s);
         rwl.readLock();
         on_exit rwl.readUnlock();
         foreach WebSocketConnection wsc in (ch.iterator()) {
+            if (!exists lid || wsc.getListenerId() == lid) {
+                rv += wsc;
+            }
+        }
+        # the connections that have ended and whose end has not been marked: a stop waits for their hooks (qore#8042)
+        foreach WebSocketConnection wsc in (ending.iterator()) {
             if (!exists lid || wsc.getListenerId() == lid) {
                 rv += wsc;
             }

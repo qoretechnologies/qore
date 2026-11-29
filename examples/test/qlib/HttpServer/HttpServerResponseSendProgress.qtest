@@ -148,9 +148,14 @@ class HttpServerResponseSendProgressTest inherits QUnit::Test {
         Socket client();
         client.connect("127.0.0.1:" + port);
         on_exit client.close();
+        int idle_entries = call_function("dbg_http_idle_entries");
         client.send("GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n");
         assertEq(200, client.readHTTPHeader(60s).status_code);
         assertEq("ok", client.recv(2, 60s));
+        # the server sets the idle deadline after the last byte of the response, which the client can read before
+        # then: the clock is moved once the deadline is set, so that it is set from the clock before the move
+        assertTrue(call_function("dbg_http_wait_idle_entries", idle_entries + 1, 60s),
+            "the connection starts its idle time after the response");
         # the connection waits for the next request: its ttl passes
         call_function("dbg_http_idle_clock_offset", 120s);
         client.send("GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");

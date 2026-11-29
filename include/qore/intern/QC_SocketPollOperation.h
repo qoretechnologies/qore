@@ -69,6 +69,14 @@ DLLLOCAL int64 qore_http_idle_clock_ms();
 #ifdef DEBUG
 //! Debug-only: sets the offset in milliseconds that qore_http_idle_clock_ms() adds to the monotonic clock (qore#7855)
 DLLLOCAL void qore_dbg_set_http_idle_clock_offset(int64 offset_ms);
+//! Debug-only: the number of times an HTTP/1 connection started its keep-alive idle time after a response
+/** Counted when the fused send-and-read-header operation has sent the last byte of a response and set the idle
+    deadline (enterIdle()), so that a test moves the idle clock (qore_dbg_set_http_idle_clock_offset()) only once the
+    deadline is set from the clock before the move (qore#7855)
+*/
+DLLLOCAL int64 qore_dbg_http_idle_entries();
+//! Debug-only: waits until qore_dbg_http_idle_entries() is at least \a count; false if \a timeout_ms passed first
+DLLLOCAL bool qore_dbg_wait_http_idle_entries(int64 count, int64 timeout_ms);
 #endif
 
 //! Creates the target TLS handshake of an HTTP operation, using credentials private to that operation.
