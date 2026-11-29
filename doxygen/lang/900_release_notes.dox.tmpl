@@ -3178,6 +3178,10 @@
       from another thread or from the destructor of a class inherited after the builtin class, while the object's
       destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another
       class (<a href="https://github.com/qoretechnologies/qore/issues/8035">issue 8035</a>)
+    - a @ref WebSocketClient::WebSocketClient "WebSocketClient" no longer loses a received message when its delivery
+      callback is cleared by a disconnect while the message is being delivered: the callback is read once before it
+      is called, instead of being called as \c NOTHING, which raised \c REFERENCE-CALL-ERROR in the I/O worker
+      (<a href="https://github.com/qoretechnologies/qore/issues/8041">issue 8041</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
