@@ -1745,10 +1745,16 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     one with a name of its own is the restricted Program's own, which no other Program gets (another restricted
     Program that requires a module of that name from a directory of its own included), whatever code requests the
     name: a parse directive of the Program (\c %requires, \c %try-module), trusted code that loads the module into the
-    Program, or a module that one of them loads.  Library code that trusted code loads for a restricted Program is
-    loaded as for the Program's own code: it does not search the Program's module directories for its own
-    dependencies.  A module directory that the trusted code itself added, and that the restricted Programs that it
-    creates inherit, stays its choice, and a module that trusted code requests by its path is its own choice.
+    Program, or a module that one of them loads.  The same holds for a module that a parse directive of the
+    restricted Program's source requests by its path (\c %requires or \c %try-module with a path): it is never
+    library code and is the Program's own.  Library code that trusted code loads for a restricted Program is loaded
+    as for the Program's own code: it does not search the directories that the Program's code added for its own
+    dependencies, while those that the host added stay available to it.  A module directory that the trusted code
+    itself added, and that the restricted Programs that it creates inherit, stays its choice, and a module that
+    trusted code loads into a restricted Program by its path (Program::loadModule()) is its own choice.  Directories
+    are recorded by the spelling that the directive gives: a restricted Program that adds a directory of library code
+    to its own module path no longer gets library modules found there by name.  The directories that a compiled
+    script or module restores for a restricted Program are recorded as the parse directives that they come from.
     @par
     The rule applies to the call stack of the code that creates the Program or parses the code: source that a module
     takes from restricted code and compiles later, outside the call of that code (from a queue, a timer, a thread of

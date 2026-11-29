@@ -7475,9 +7475,14 @@ public:
         same fix for the source/interpreted module-loading path.  See
         design/qore-module-structure.md, "Module Search Path".
 
+        @param host_dirs_only true for library code that code that is not trusted loads (or that trusted code loads
+        for a restricted target Program): only the directories that the code of a Program that is not trusted did
+        not add (see tenant_module_paths) are inherited, so that the names that the library code requests are never
+        searched in that code's directories, while those that the host added stay available to it (qore#7908)
+
         @since %Qore 3.0
      */
-    DLLLOCAL static void inheritModulePathLists(QoreProgram& child, QoreProgram& parent);
+    DLLLOCAL static void inheritModulePathLists(QoreProgram& child, QoreProgram& parent, bool host_dirs_only = false);
 
     //! Returns the module search-path lists that resolve modules for \a pgm in this thread
     /** These are the lists of \a pgm, with the directories of the AOT modules whose dependencies this thread is

@@ -23432,13 +23432,23 @@ void applyModulePathListsToProgram(QoreProgram* pgm,
         }
         return false;
     };
+    // the compiled directives of code whose Program is not trusted are that code's choice, as
+    // applyModulePathDirective() records them when they are parsed (qore#7908); a directory is marked before it is
+    // added, so that it is never searched unmarked
+    const bool tenant = !pp->library_module && qore_program_code_is_untrusted(pgm);
     for (const std::string& p : prepended) {
         if (!has(pp->prepended_module_paths, p)) {
+            if (tenant) {
+                pp->tenant_module_paths.insert(p);
+            }
             pp->prepended_module_paths.push_back(p);
         }
     }
     for (const std::string& p : appended) {
         if (!has(pp->appended_module_paths, p)) {
+            if (tenant) {
+                pp->tenant_module_paths.insert(p);
+            }
             pp->appended_module_paths.push_back(p);
         }
     }

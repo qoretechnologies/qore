@@ -4090,15 +4090,25 @@ void qore_program_private::getEffectiveModulePathLists(const QoreProgram* pgm, s
     }
 }
 
-void qore_program_private::inheritModulePathLists(QoreProgram& child, QoreProgram& parent) {
+void qore_program_private::inheritModulePathLists(QoreProgram& child, QoreProgram& parent, bool host_dirs_only) {
     // the lists that resolve modules for the parent in this thread, so that a source module loaded as a dependency
     // of an AOT module finds its own dependencies with the AOT module's directories too
     std::vector<std::string> prepended, appended;
     getEffectiveModulePathLists(&parent, prepended, appended);
-    // the directories that code that is not trusted added stay its choice in the module's Program (qore#7908);
-    // marked before they are added
-    child.priv->tenant_module_paths.insert(parent.priv->tenant_module_paths.begin(),
-        parent.priv->tenant_module_paths.end());
+    const std::set<std::string>& tenant = parent.priv->tenant_module_paths;
+    if (host_dirs_only) {
+        // library code that code that is not trusted loads never searches the directories that that code added
+        // (qore#7908)
+        auto is_tenant = [&tenant] (const std::string& dir) -> bool {
+            return tenant.find(dir) != tenant.end();
+        };
+        prepended.erase(std::remove_if(prepended.begin(), prepended.end(), is_tenant), prepended.end());
+        appended.erase(std::remove_if(appended.begin(), appended.end(), is_tenant), appended.end());
+    } else {
+        // the directories that code that is not trusted added stay its choice in the module's Program (qore#7908);
+        // marked before they are added
+        child.priv->tenant_module_paths.insert(tenant.begin(), tenant.end());
+    }
     qore_append_unique_module_paths(child.priv->prepended_module_paths, prepended);
     qore_append_unique_module_paths(child.priv->appended_module_paths, appended);
 }

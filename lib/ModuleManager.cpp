@@ -307,6 +307,41 @@ static void qore_report_missing_module_fallbacks(QoreModuleLoadWarningFrame& fra
 //! The innermost module load in progress in this thread that can receive the warnings of the module loader, if any
 static thread_local QoreModuleLoadWarningFrame* qore_module_load_warning_frame = nullptr;
 
+//! The Program whose parse directive (\c %requires, \c %try-module) the innermost module load of this thread through
+//! QoreModuleManager::parseLoadModule() is for, or nullptr for another load (qore#7908)
+static thread_local const QoreProgram* qore_directive_load_pgm = nullptr;
+
+//! Sets the Program whose parse directive the module load of this thread is for, for the duration of its scope
+class QoreDirectiveLoadHelper {
+public:
+    //! \a pgm is the Program whose parse directive the load is for, or nullptr for another load
+    DLLLOCAL QoreDirectiveLoadHelper(const QoreProgram* pgm) : previous(qore_directive_load_pgm) {
+        qore_directive_load_pgm = pgm;
+    }
+
+    DLLLOCAL ~QoreDirectiveLoadHelper() {
+        qore_directive_load_pgm = previous;
+    }
+
+    QoreDirectiveLoadHelper(const QoreDirectiveLoadHelper&) = delete;
+    QoreDirectiveLoadHelper& operator=(const QoreDirectiveLoadHelper&) = delete;
+
+private:
+    const QoreProgram* previous;
+};
+
+//! returns true if the module path that the module loader loads now is the choice of code that is not trusted: a path
+//! that a parse directive of the source of a restricted target Program of a parse or module load in another Program
+//! gives, while that Program is current (qore#7908)
+/** The directive is the target's own code, whatever code parses it; trusted code that loads a module by its path into
+    the target (Program::loadModule()) chose the path itself.  Fails closed (see
+    qore_switch_target_is_untrusted_module_loader())
+*/
+static bool qore_module_path_is_target_directive_choice() {
+    return qore_directive_load_pgm && qore_directive_load_pgm == getProgram()
+        && qore_switch_target_is_untrusted_module_loader();
+}
+
 //! Adds a frame for the warnings of the module loader for the duration of its scope
 /** See qore_report_module_load_warning()
 */
@@ -4875,6 +4910,11 @@ bool QoreModuleManager::isTrustedModulePath(const char* path, std::string* load_
     if (!path || !*path) {
         return false;
     }
+    // a path that a parse directive of a restricted target Program gives is that Program's choice, never library
+    // code, wherever it points (qore#7908)
+    if (!found_in && qore_module_path_is_target_directive_choice()) {
+        return false;
+    }
     auto within = [] (const char* name, size_t nlen, const std::string& dir) -> bool {
         return !dir.empty() && nlen > dir.size() + 1 && !strncmp(name, dir.c_str(), dir.size())
             && name[dir.size()] == '/';
@@ -5028,9 +5068,11 @@ int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path
     // search for a name in a directory that code that is not trusted added to the module path (never a directory of
     // library code, see isTrustedModulePath()) is that code's choice: such a module cannot replace the library module
     // of the name either, and one with a name of its own is that code's own, used only by the target Program, as
-    // for a load by that code itself (qore#7908); a module loaded by its path is the trusted loader's
-    const bool target_choice = !untrusted && kind == QSL_LOAD && found_in && found_in->tenant_path
-        && qore_switch_target_is_untrusted_module_loader();
+    // for a load by that code itself (qore#7908); so is a module that a parse directive of the target's source
+    // requests by its path; a module that trusted code loads into the target by its path is the trusted loader's
+    const bool target_choice = !untrusted && kind == QSL_LOAD
+        && (found_in ? found_in->tenant_path && qore_switch_target_is_untrusted_module_loader()
+            : qore_module_path_is_target_directive_choice());
     if (!untrusted && !target_choice) {
         return 0;
     }
@@ -5532,14 +5574,14 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
         if (p) {
             // library code loaded by code that is not trusted takes only the defines that that code's host set, and
             // does not resolve its own dependencies, optional dependencies and child modules through that code's
-            // module paths; a library module's own Program has only library code's own
+            // own module directories; a library module's own Program has only library code's own
             const bool from_untrusted = untrusted_loader && !qore_program_private::get(*p)->library_module;
             qore_program_private::inheritParseDefines(*mpgm, *p, from_untrusted);
             // only trusted code can mark imports for re-export (see Program::importClass())
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
-            if (!from_untrusted) {
-                qore_program_private::inheritModulePathLists(*mpgm, *p);
-            }
+            // library code that code that is not trusted loads takes only the directories that the host added, not
+            // those that that code added (qore#7908)
+            qore_program_private::inheritModulePathLists(*mpgm, *p, from_untrusted);
         }
     }
     // A source module has its own Program, so inherit the caller's sandbox manager explicitly.  This makes module
@@ -6078,6 +6120,8 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
         // the warnings of the module loader for this load are reported by the parse action of pgm (see
         // qore_report_module_load_warning())
         QoreModuleLoadWarningFrameHelper mlwfh(pgm, loc);
+        // a directive (a request with a location) is the code of pgm; any other request is not (qore#7908)
+        QoreDirectiveLoadHelper dlh(loc ? pgm : nullptr);
         OptLocker ol(&mutex);
         // Load module; handle reexport flag separately to ensure correct module context
         mod = loadModuleIntern(xsink, wsink, str.c_str(), pgm, false, mo, mo == MOD_OP_NONE ? nullptr : &iv);
@@ -6906,14 +6950,14 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
         if (p) {
             // library code loaded by code that is not trusted takes only the defines that that code's host set, and
             // does not resolve its own dependencies, optional dependencies and child modules through that code's
-            // module paths; a library module's own Program has only library code's own
+            // own module directories; a library module's own Program has only library code's own
             const bool from_untrusted = untrusted_loader && !qore_program_private::get(*p)->library_module;
             qore_program_private::inheritParseDefines(*mpgm, *p, from_untrusted);
             // only trusted code can mark imports for re-export (see Program::importClass())
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
-            if (!from_untrusted) {
-                qore_program_private::inheritModulePathLists(*mpgm, *p);
-            }
+            // library code that code that is not trusted loads takes only the directories that the host added, not
+            // those that that code added (qore#7908)
+            qore_program_private::inheritModulePathLists(*mpgm, *p, from_untrusted);
         }
     }
     // See loadSeparatedModule(): source-module constant initialization must inherit the caller's sandbox.
