@@ -10485,6 +10485,172 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         return ctrl.getSessionToken(sock_key);
     }
 
+    #! Ends the initial request of a persistent session of a multiplexed (HTTP/2, HTTP/3) connection
+    /** Called by processNativeRequest() when the request's handler is persistent after its request; sends the
+        response and releases the session (see the comment below)
+
+        @param request_helper the request lifecycle helper
+        @param s the socket
+        @param header_info the header information of the request
+        @param async_response the response of the request (reference: its references to framework objects are
+        dropped here, so that their destructors run before persistence is checked again)
+        @param cx the context of the request
+        @param phi the persistent handler info of the request
+
+        @return the result of the request for the controller
+    */
+    private:internal hash<HttpServerAsyncIo::HttpRequestResultInfo> endMultiplexedPersistentRequest(
+            RequestHelper request_helper, Socket s, hash<auto> header_info,
+            reference<hash<HttpAsyncResponseInfo>> async_response, hash<auto> cx, HttpPersistentHandlerInfo phi) {
+        # Stream-scoped persistent sessions (issue #5351): multiplexed
+        # transports (HTTP/2, HTTP/3) no longer support a connection-scoped
+        # multi-request persistent session with a parked dedicated handler
+        # thread.  On a pooled/multiplexed connection the connection-close
+        # that ends an HTTP/1.x session never arrives, so such a session
+        # could only be released by a best-effort end-of-session request;
+        # if that was lost the dedicated thread stayed parked forever and
+        # its thread-local resources (e.g. an open DB transaction) leaked.
+        #
+        # A persistent session on a multiplexed transport must instead be a
+        # single bidirectional streaming request: the handler opts into
+        # body streaming, holds its thread-local resource for the lifetime
+        # of that one stream, and reads framed messages from the stream's
+        # data queue until the peer half-closes (END_STREAM) or the stream
+        # is reset / the connection closes — all transport-deterministic and
+        # reliably delivered.  That path runs entirely within the handler's
+        # request dispatch and does NOT reach here.
+        #
+        # Here we therefore only send the initial response (inline for
+        # thread-affine streaming responses, mirroring the non-persistent
+        # multiplexed path below) and release the thread.  The one-shot
+        # streamed-SELECT case clears its own persistence via the
+        # RestStreamRequest destructor once the response refs are dropped;
+        # any handler still reporting persistent afterwards requested an
+        # unsupported connection-scoped session and is torn down here so it
+        # cannot leak.
+        if (async_response.code) {
+            if (async_response.send_callback || async_response.input_stream) {
+                sendMultiplexedStreamingResponseInline(s, header_info,
+                    async_response);
+            } else {
+                sendMultiplexedResponse(s, header_info, async_response);
+            }
+        }
+        # the response has been sent (qore#7011)
+        request_helper.endUngrantedPersistence();
+        # Drop response refs so any framework objects captured by
+        # send_callback / input_stream (e.g. RestStreamRequest) are
+        # destroyed and run their destructors before the persistence
+        # re-check below — the destructor is what clears persistence for a
+        # one-shot streamed SELECT (isPersistent() returns False once
+        # send_done is set).
+        remove async_response.send_callback;
+        remove async_response.input_stream;
+        if (header_info.body_streaming) {
+            cleanupMultiplexedBodyStream(s, header_info);
+        }
+        if (phi.handler.isPersistent()) {
+            log("cid %d: connection-scoped persistent session is not "
+                "supported on multiplexed transports (HTTP/2, HTTP/3); "
+                "releasing — use a single bidirectional streaming request "
+                "instead", cx.id);
+            # Tear down the handler's thread-local context now so the
+            # would-be session cannot leak (mirrors the on_exit teardown of
+            # the H1 dedicated loop).
+            phi.clear();
+            removeUserThreadContext();
+            remove_thread_data("svc_listener");
+        } else {
+            log("cid %d: persistence released during initial response "
+                "(multiplexed)", cx.id);
+        }
+        return <HttpServerAsyncIo::HttpRequestResultInfo>{};
+    }
+
+    #! Enters queued persistent mode for the initial request of a persistent session of an HTTP/1.x connection
+    /** Called by processNativeRequest() when the request's handler is persistent after its request: sends the
+        response, then handles the later requests of the connection in this thread until the session ends (see
+        handleQueuedPersistentConnection())
+
+        @param request_helper the request lifecycle helper
+        @param s the socket
+        @param header_info the header information of the request
+        @param async_response the response of the request (reference: its references to framework objects are
+        dropped here, so that their destructors run before persistence is checked again)
+        @param cx the context of the request (reference)
+        @param phi the persistent handler info of the request
+        @param info peer info for logging
+        @param hdr the request header
+        @param sock_key the internal key of the connection
+        @param server_hold the caller's hold of the server (reference: it is released here while the session waits)
+
+        @return the result of the request for the controller
+    */
+    private:internal hash<HttpServerAsyncIo::HttpRequestResultInfo> enterQueuedPersistentMode(
+            RequestHelper request_helper, Socket s, hash<auto> header_info,
+            reference<hash<HttpAsyncResponseInfo>> async_response, reference<hash<auto>> cx,
+            HttpPersistentHandlerInfo phi, hash<auto> info, hash<auto> hdr, string sock_key,
+            reference<*HttpServer> server_hold) {
+        # For HTTP/1.x, keep this handler thread dedicated for thread
+        # affinity, but hand subsequent socket reads back to async I/O.  The
+        # controller routes matching requests to the Queue below.
+        log("cid %d: handler opted into persistence for %s %s, entering queued persistent mode",
+            cx.id, hdr.method, cx.masked_path);
+        if (async_response.code) {
+            sendResponseSync(s, async_response);
+        }
+        # the response has been sent (qore#7011)
+        request_helper.endUngrantedPersistence();
+        # See endMultiplexedPersistentRequest(): drop response refs so the underlying
+        # framework objects (e.g. RestStreamRequest) can run their destructors
+        # before the persistent queue loop is entered, releasing handler
+        # persistence whose only condition was the in-flight stream.
+        remove async_response.send_callback;
+        remove async_response.input_stream;
+        if (!phi.handler.isPersistent()) {
+            log("cid %d: persistence released during initial response, "
+                "skipping queued persistent mode", cx.id);
+            return <HttpServerAsyncIo::HttpRequestResultInfo>{};
+        }
+        if (cx.close || !s.isOpen()) {
+            # the response was sent, and the connection closes after it
+            return s.isOpen()
+                ? <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True}
+                : <HttpServerAsyncIo::HttpRequestResultInfo>{};
+        }
+
+        Queue pq();
+        # the queue is registered for its handler, which alone can close the session through its listener object
+        # (qore#6921)
+        code register_fn = header_info.register_persistent_queue;
+        # Both explicit session termination and exception cleanup can deregister this queue. Bind
+        # cleanup to its identity so a delayed exit cannot remove a new session on the same socket.
+        code<nothing(string)> deregister_fn = sub (string key) {
+            header_info.deregister_persistent_queue(key, pq);
+        };
+        register_fn(sock_key, pq, NOTHING, phi.handler);
+        on_exit deregister_fn(sock_key);
+        # this thread stays with the connection until persistence ends: it leaves the handler pool, so that it
+        # does not count against max_handler_threads for that time (qore#5758)
+        serv.detachHandlerThread();
+        if (!cx.close && s.isOpen()) {
+            serv.returnConnectionToAsyncIo(s, cx, self);
+        }
+        # the session's thread does not hold the server while the session waits for its next request, which can
+        # take as long as the session lasts: each request of the session holds it (see processNativeRequest());
+        # a release here destroys a server that the program released while this request ran, whose stop closed
+        # the session
+        remove server_hold;
+        if (!serv) {
+            return <HttpServerAsyncIo::HttpRequestResultInfo>{};
+        }
+        # Continue handling queued requests on this thread until persistence ends
+        handleQueuedPersistentConnection(request_helper, pq, s, \cx, phi, info,
+            deregister_fn, sock_key);
+        # Persistent handler managed the socket lifecycle; return empty result
+        return <HttpServerAsyncIo::HttpRequestResultInfo>{};
+    }
+
     #! Processes an HTTP request natively for async I/O
     /** This method performs context setup, calls handleRequest() with async response capture,
         and translates the result to HttpRequestResultInfo for the controller to send.
@@ -10671,129 +10837,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # Manage persistent handler state after request processing
         if (is_multiplexed && phi.handler && phi.handler.isPersistent()
                 && !request_helper.isDedicated()) {
-            # Stream-scoped persistent sessions (issue #5351): multiplexed
-            # transports (HTTP/2, HTTP/3) no longer support a connection-scoped
-            # multi-request persistent session with a parked dedicated handler
-            # thread.  On a pooled/multiplexed connection the connection-close
-            # that ends an HTTP/1.x session never arrives, so such a session
-            # could only be released by a best-effort end-of-session request;
-            # if that was lost the dedicated thread stayed parked forever and
-            # its thread-local resources (e.g. an open DB transaction) leaked.
-            #
-            # A persistent session on a multiplexed transport must instead be a
-            # single bidirectional streaming request: the handler opts into
-            # body streaming, holds its thread-local resource for the lifetime
-            # of that one stream, and reads framed messages from the stream's
-            # data queue until the peer half-closes (END_STREAM) or the stream
-            # is reset / the connection closes — all transport-deterministic and
-            # reliably delivered.  That path runs entirely within the handler's
-            # request dispatch and does NOT reach here.
-            #
-            # Here we therefore only send the initial response (inline for
-            # thread-affine streaming responses, mirroring the non-persistent
-            # multiplexed path below) and release the thread.  The one-shot
-            # streamed-SELECT case clears its own persistence via the
-            # RestStreamRequest destructor once the response refs are dropped;
-            # any handler still reporting persistent afterwards requested an
-            # unsupported connection-scoped session and is torn down here so it
-            # cannot leak.
-            if (async_response.code) {
-                if (async_response.send_callback || async_response.input_stream) {
-                    sendMultiplexedStreamingResponseInline(s, header_info,
-                        async_response);
-                } else {
-                    sendMultiplexedResponse(s, header_info, async_response);
-                }
-            }
-            # the response has been sent (qore#7011)
-            request_helper.endUngrantedPersistence();
-            # Drop response refs so any framework objects captured by
-            # send_callback / input_stream (e.g. RestStreamRequest) are
-            # destroyed and run their destructors before the persistence
-            # re-check below — the destructor is what clears persistence for a
-            # one-shot streamed SELECT (isPersistent() returns False once
-            # send_done is set).
-            remove async_response.send_callback;
-            remove async_response.input_stream;
-            if (header_info.body_streaming) {
-                cleanupMultiplexedBodyStream(s, header_info);
-            }
-            if (phi.handler.isPersistent()) {
-                log("cid %d: connection-scoped persistent session is not "
-                    "supported on multiplexed transports (HTTP/2, HTTP/3); "
-                    "releasing — use a single bidirectional streaming request "
-                    "instead", cx.id);
-                # Tear down the handler's thread-local context now so the
-                # would-be session cannot leak (mirrors the on_exit teardown of
-                # the H1 dedicated loop).
-                phi.clear();
-                removeUserThreadContext();
-                remove_thread_data("svc_listener");
-            } else {
-                log("cid %d: persistence released during initial response "
-                    "(multiplexed)", cx.id);
-            }
-            return <HttpServerAsyncIo::HttpRequestResultInfo>{};
+            return endMultiplexedPersistentRequest(request_helper, s, header_info, \async_response, cx, phi);
         } else if (!is_multiplexed && phi.handler && phi.handler.isPersistent()
                 && !request_helper.isDedicated()) {
-            # For HTTP/1.x, keep this handler thread dedicated for thread
-            # affinity, but hand subsequent socket reads back to async I/O.  The
-            # controller routes matching requests to the Queue below.
-            log("cid %d: handler opted into persistence for %s %s, entering queued persistent mode",
-                cx.id, hdr.method, cx.masked_path);
-            if (async_response.code) {
-                sendResponseSync(s, async_response);
-            }
-            # the response has been sent (qore#7011)
-            request_helper.endUngrantedPersistence();
-            # See multiplexed branch above: drop response refs so the underlying
-            # framework objects (e.g. RestStreamRequest) can run their destructors
-            # before the persistent queue loop is entered, releasing handler
-            # persistence whose only condition was the in-flight stream.
-            remove async_response.send_callback;
-            remove async_response.input_stream;
-            if (!phi.handler.isPersistent()) {
-                log("cid %d: persistence released during initial response, "
-                    "skipping queued persistent mode", cx.id);
-                return <HttpServerAsyncIo::HttpRequestResultInfo>{};
-            }
-            if (cx.close || !s.isOpen()) {
-                # the response was sent, and the connection closes after it
-                return s.isOpen()
-                    ? <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True}
-                    : <HttpServerAsyncIo::HttpRequestResultInfo>{};
-            }
-
-            Queue pq();
-            # the queue is registered for its handler, which alone can close the session through its listener object
-            # (qore#6921)
-            code register_fn = header_info.register_persistent_queue;
-            # Both explicit session termination and exception cleanup can deregister this queue. Bind
-            # cleanup to its identity so a delayed exit cannot remove a new session on the same socket.
-            code<nothing(string)> deregister_fn = sub (string key) {
-                header_info.deregister_persistent_queue(key, pq);
-            };
-            register_fn(sock_key, pq, NOTHING, phi.handler);
-            on_exit deregister_fn(sock_key);
-            # this thread stays with the connection until persistence ends: it leaves the handler pool, so that it
-            # does not count against max_handler_threads for that time (qore#5758)
-            serv.detachHandlerThread();
-            if (!cx.close && s.isOpen()) {
-                serv.returnConnectionToAsyncIo(s, cx, self);
-            }
-            # the session's thread does not hold the server while the session waits for its next request, which can
-            # take as long as the session lasts: each request of the session holds it (see processNativeRequest());
-            # a release here destroys a server that the program released while this request ran, whose stop closed
-            # the session
-            remove server_hold;
-            if (!serv) {
-                return <HttpServerAsyncIo::HttpRequestResultInfo>{};
-            }
-            # Continue handling queued requests on this thread until persistence ends
-            handleQueuedPersistentConnection(request_helper, pq, s, \cx, phi, info,
-                deregister_fn, sock_key);
-            # Persistent handler managed the socket lifecycle; return empty result
-            return <HttpServerAsyncIo::HttpRequestResultInfo>{};
+            return enterQueuedPersistentMode(request_helper, s, header_info, \async_response, \cx, phi, info, hdr,
+                sock_key, \server_hold);
         }
 
         # If handler consumed the response (e.g., WebSocket/SSE upgrade sent the 101
