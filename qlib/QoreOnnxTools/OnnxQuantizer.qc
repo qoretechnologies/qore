@@ -125,6 +125,19 @@ public hashdecl OnnxQuantizationResult {
     use the same quantized artifacts accepted by other ONNX tooling.
 */
 public class OnnxQuantizer {
+    private:internal {
+        #! The capability that writes the quantizer's script for code restricted from the file system (qore#6980)
+        /** The script is a scratch file of the module with a fixed content, not a path of the caller: a caller
+            restricted from the file system (also through a @ref QoreModelRegistry::ModelRegistry "ModelRegistry")
+            gets it, while FsUtil's temporary files are in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional
+            domain that it may not call.  The capability is created in the trusted initialization of the module with
+            @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()"; without it
+            (the module was loaded first by code that may not create it), the quantization is refused for such a
+            caller (fails closed)
+        */
+        static *code temp_script = OnnxQuantizer::initTempScript();
+    }
+
     private {
         const DependencyCheckCode =
             "import onnxruntime, onnxruntime.quantization\n"
@@ -407,7 +420,32 @@ public class OnnxQuantizer {
         push cmd, value;
     }
 
-    private static string writeTempScript() {
+    #! Creates the capability of temp_script, in the trusted initialization of the module (qore#6980)
+    /** The method is called by name, so that the module can be loaded by any %Program
+
+        @return the capability, or @ref nothing if it cannot be created
+    */
+    private:internal static *code initTempScript() {
+        try {
+            return call_static_method("SandboxManager", "createSystemPolicyCall",
+                \OnnxQuantizer::writeTempScriptIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: the quantization of a caller restricted from the file system is refused
+        }
+    }
+
+    #! Writes the quantizer's script to a temporary file; a caller restricted from the file system that no sandbox
+    #! governs gets it through @ref temp_script (qore#6980)
+    private:internal static string writeTempScript() {
+        *code write = temp_script;
+        if (write && SandboxManager::isCallerRestricted(DOM_FILESYSTEM) && !SandboxManager::isSandboxed()) {
+            return write();
+        }
+        return OnnxQuantizer::writeTempScriptIntern();
+    }
+
+    #! The operation of temp_script: writes the script with its fixed content to a temporary file
+    private:internal static string writeTempScriptIntern() {
         hash<FsUtil::TmpFileHash> tmp = FsUtil::make_tmp_file("qore-onnx-quantize-", ".py");
         tmp.file.write(makePythonScript());
         tmp.file.close();

@@ -315,8 +315,13 @@ public class FileKeyProvider inherits StaticKeyProvider {
     /** @param path path to a file containing exactly 32 bytes of key material
         @param provider_id provider identifier; defaults to "file"
         @param key_id key identifier; defaults to "current"
+
+        @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+            from the file system cannot create the object; an object that unrestricted code created works for the
+            code that it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
-    constructor(string path, string provider_id = "file", string key_id = "current")
+    constructor(string path, string provider_id = "file", string key_id = "current") [dom=FILESYSTEM]
             : StaticKeyProvider(File::readBinaryFile(path), provider_id, key_id) {
         self.paths = {key_id: path};
     }
@@ -326,8 +331,13 @@ public class FileKeyProvider inherits StaticKeyProvider {
         exactly 32 bytes of key material
         @param current_key_id the generation used to wrap new DEKs
         @param provider_id provider identifier; defaults to "file"
+
+        @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+            from the file system cannot create the object; an object that unrestricted code created works for the
+            code that it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
-    constructor(hash<string, string> key_files, string current_key_id, string provider_id = "file")
+    constructor(hash<string, string> key_files, string current_key_id, string provider_id = "file") [dom=FILESYSTEM]
             : StaticKeyProvider(FileKeyProvider::readKeyFiles(key_files), current_key_id, provider_id) {
         self.paths = key_files;
     }
