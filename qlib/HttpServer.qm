@@ -7443,12 +7443,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         refs.target @= asyncTarget;
         return sub (code<nothing()> c) {
             # work of the module cleanup that leaves the end to another thread hands itself over to it (qore#7239)
-            c = AsyncIoController::wrapModuleCleanupWork(c);
+            # the code is handed over to the wrapper, so that this frame keeps no reference to it
+            *code<nothing()> w = AsyncIoController::wrapModuleCleanupWork(remove c);
             *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = refs.ctrl;
             *HttpServerAsyncIo::HttpAsyncTarget target = refs.target;
             if (ctrl && target) {
+                # the code is handed over to the task that runs it, and given back only if the submission fails, so
+                # that it is released in the worker, not in this thread (qore#7986)
+                *code<nothing()> unsubmitted;
                 try {
-                    ctrl.submitToHandlerPool(target, c);
+                    ctrl.submitToHandlerPoolOrGiveBack(target, remove w, \unsubmitted);
                     return;
                 } catch (hash<ExceptionInfo> ex) {
                     # code that may not be run in another thread is refused, never run elsewhere (qore#7056)
@@ -7456,16 +7460,21 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         rethrow;
                     }
                     # the pool is stopping or refuses the task: run it on a thread of its own
+                    w = remove unsubmitted;
+                    if (!w) {
+                        # a task took the code: it runs there
+                        return;
+                    }
                 }
             }
             try {
-                background c();
+                background w();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "PERMISSION-DENIED") {
                     rethrow;
                 }
                 # no thread can be started (a thread limit): the end must still run, so it runs here
-                c();
+                w();
             }
         };
     }
