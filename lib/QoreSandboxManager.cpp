@@ -2833,10 +2833,12 @@ int qore_program_private::pendCreatorSandbox(QoreParseCreatorSandbox& pcs, Excep
     return 0;
 }
 
-void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink) {
+void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator) {
     QoreSandboxManager* sm;
     QoreSandboxManager* creator_sm;
     QoreSandboxManager* creator_policy;
+    QoreSandboxManager* old_retired_sm = nullptr;
+    QoreSandboxManager* old_retired_policy = nullptr;
     // a sandboxed Program whose managers are gone is restricted (qore#7303)
     QoreRestrictionChangeHelper rch;
     {
@@ -2845,14 +2847,60 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink) {
         creator_sm = creator_sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_policy = creator_policy_manager.exchange(nullptr, std::memory_order_acq_rel);
         any_sandbox_manager.store(false, std::memory_order_release);
+        // the managers that an earlier teardown kept are released in any case; they are replaced if this one keeps
+        // the creator's (qore#7028)
+        old_retired_sm = retired_creator_sandbox;
+        old_retired_policy = retired_creator_policy;
+        if (keep_creator) {
+            retired_creator_sandbox = creator_sm;
+            retired_creator_policy = creator_policy;
+            creator_sm = nullptr;
+            creator_policy = nullptr;
+        } else {
+            retired_creator_sandbox = nullptr;
+            retired_creator_policy = nullptr;
+        }
     }
     // outside the lock: a release can destroy a manager
-    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy}) {
+    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy, old_retired_sm, old_retired_policy}) {
         if (m) {
             m->deref(xsink);
         }
     }
     dropPendingCreatorSandbox();
+}
+
+void qore_program_private::releaseRetiredCreatorSandbox(ExceptionSink* xsink) {
+    QoreSandboxManager* sm;
+    QoreSandboxManager* policy;
+    {
+        AutoLocker al(sm_lock);
+        sm = retired_creator_sandbox;
+        policy = retired_creator_policy;
+        retired_creator_sandbox = nullptr;
+        retired_creator_policy = nullptr;
+    }
+    // outside the lock: a release can destroy a manager
+    for (QoreSandboxManager* m : {sm, policy}) {
+        if (m) {
+            m->deref(xsink);
+        }
+    }
+}
+
+void qore_program_private::getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
+    getCreatorSandboxRefs(creator, policy);
+    if (creator || policy) {
+        return;
+    }
+    // in the teardown, the managers that it kept: the live ones are released then (qore#7028)
+    AutoLocker al(sm_lock);
+    if (retired_creator_sandbox && retired_creator_sandbox->optRef()) {
+        creator = retired_creator_sandbox;
+    }
+    if (retired_creator_policy && retired_creator_policy->optRef()) {
+        policy = retired_creator_policy;
+    }
 }
 
 bool qore_program_private::pendingCreatorSandboxIsRestricted() const {
@@ -3190,6 +3238,21 @@ QoreSandboxManagerHelper::QoreSandboxManagerHelper(QoreProgram* pgm) {
     } else {
         ptr = nullptr;
     }
+}
+
+QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram* pgm, QoreSandboxManager** policy) {
+    QoreSandboxManager* creator = nullptr;
+    QoreSandboxManager* creator_policy = nullptr;
+    if (pgm) {
+        // both managers, read together under the Program's lock (qore#7028)
+        qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getKeptCreatorSandboxRefs(creator, creator_policy);
+    }
+    if (policy) {
+        *policy = creator_policy;
+    } else if (creator_policy) {
+        creator_policy->deref();
+    }
+    return creator;
 }
 
 QoreSandboxManagerHelper::~QoreSandboxManagerHelper() {
