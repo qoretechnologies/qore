@@ -2750,6 +2750,47 @@ bool qore_test_thread_pool_hold_dispatch(ThreadPool[ThreadPool] pool, bool hold)
 #endif
 }
 
+//! Test support (not documented as API): makes the worker starts of a thread pool fail
+/** In a debug build, the next \a count worker starts of the pool fail (\c THREAD-CREATION-FAILURE), as a thread or
+    stack limit does, so that the handling of a failed start can be tested (qore#8063); 0 ends the failures
+
+    Making the starts of a pool's workers fail controls its threads: code that may not control threads
+    (\c THREAD_CONTROL) cannot reference it
+
+    @return True in a debug build, False otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_fail_worker_starts(ThreadPool[ThreadPool] pool, int count) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    pool->dbgFailWorkerStarts((int)count);
+    return true;
+#else
+    // only a debug build makes the starts fail
+    static_cast<void>(count);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): waits for worker starts of a thread pool to fail
+/** In a debug build, the call waits until \a count worker starts of the pool have failed since
+    qore_test_thread_pool_fail_worker_starts() was called, or until \a ms has passed; the failures have then been
+    reported (qore#8063)
+
+    Waiting for the worker starts of a pool controls its threads: code that may not control threads
+    (\c THREAD_CONTROL) cannot reference it
+
+    @return True in a debug build if they failed, False at the timeout or otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_wait_worker_start_failures(ThreadPool[ThreadPool] pool, int count, timeout ms) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    return pool->dbgWaitWorkerStartFailures((int)count, ms);
+#else
+    // only a debug build waits
+    static_cast<void>(count);
+    static_cast<void>(ms);
+    return false;
+#endif
+}
+
 //! Test support (not documented as API): waits for the threads that wait for the stop of a thread pool
 /** In a debug build, the call waits until \a count threads that stop or delete a pool with a task cancel callback
     (ThreadPool::setTaskCancelCallback()) wait for its own thread to run the cancel callbacks of its canceled tasks,
