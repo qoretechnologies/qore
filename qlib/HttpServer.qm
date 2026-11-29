@@ -468,8 +468,8 @@ log("started listener on %s", lh.desc);
 
     @section http1_7 HttpServer 1.7
     - a persistent session gets only the requests of its connection that are routed to its own handler: the other
-      requests are handled by their own handlers, and the persistence that another handler sets on the session's
-      connection is ended after its request (see
+      requests are handled by their own handlers on threads of their own, never on the session's thread, and the
+      persistence that the server does not grant is ended once its response has been sent (see
       @ref HttpServer::AbstractHttpRequestHandler::setPersistent() "AbstractHttpRequestHandler::setPersistent()";
       <a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>)
     - a request holds its server until its response has been handed to the server's I/O: a server that the program
@@ -1818,11 +1818,54 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
         return hi;
     }
 
-    #! Ends the persistence that the given handler set on the calling thread: its close notification runs
-    private:internal static endPersistence(HttpServer::AbstractHttpRequestHandler handler) {
-        HttpPersistentHandlerInfo phi();
-        phi.assign(NOTHING, handler);
-        phi.clear();
+    #! Returns the calls of the server that its listeners use internally (qore#7011)
+    /** Given to each listener once, when it is created (see HttpListener::setServerCalls()); the calls are static
+        and take the server as their first argument, so that they do not hold it
+    */
+    private:internal static hash<auto> getListenerServerCalls() {
+        return {
+            "route": \HttpServer::routeRequestFor(),
+            "submit": \HttpServer::submitToHandlerPoolFor(),
+        };
+    }
+
+    #! Returns the handler that the given server routes a request of the given listener to; see routeRequest()
+    private:internal static *HandlerInfo routeRequestFor(HttpServer server, HttpListener listener, hash<auto> hdr,
+            reference<int> error, reference<DynamicHandlerHelper> dhh, reference<string> root_path) {
+        return server.routeRequest(listener, hdr, \error, \dhh, \root_path);
+    }
+
+    #! Runs the given code on a thread of the handler pool of the given server, or else on a thread of its own
+    /** @return @ref True "True" if the code runs on another thread, @ref False "False" if no thread could be started
+        for it (it is not run then); unlike getHandlerPoolSubmitter(), the code is never run in the calling thread
+
+        @throw PERMISSION-DENIED the code may not be run in another thread (qore#7056)
+    */
+    private:internal static bool submitToHandlerPoolFor(HttpServer server, code<nothing()> c) {
+        # work of the module cleanup that leaves the end to another thread hands itself over to it (qore#7239)
+        c = AsyncIoController::wrapModuleCleanupWork(c);
+        *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = server.asyncIo;
+        *HttpServerAsyncIo::HttpAsyncTarget target = server.asyncTarget;
+        if (ctrl && target) {
+            try {
+                ctrl.submitToHandlerPool(target, c);
+                return True;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PERMISSION-DENIED") {
+                    rethrow;
+                }
+                # the pool is stopping or refuses the task: it runs on a thread of its own
+            }
+        }
+        try {
+            background c();
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "PERMISSION-DENIED") {
+                rethrow;
+            }
+        }
+        return False;
     }
 
     #! Returns the handler that a request of the given listener is routed to (qore#7011)
@@ -1840,7 +1883,7 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
 
         @return the handler of the request, or @ref nothing if none serves it
     */
-    *HandlerInfo routeRequest(HttpListener listener, hash<auto> hdr, reference<int> error,
+    private:internal *HandlerInfo routeRequest(HttpListener listener, hash<auto> hdr, reference<int> error,
             reference<DynamicHandlerHelper> dhh, reference<string> root_path) {
         error = 0;
         int score = 0;
@@ -2493,6 +2536,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             listener_opts.additional_info = opts.additional_info;
         }
         HttpListener http_listener = getListener(self, lid, listener_opts);
+        http_listener.setServerCalls(HttpServer::getListenerServerCalls());
         # its requests share the QUIC socket of its sessions: their handlers get a socket of their own (qore#6953)
         http_listener.setQuicListener();
         # Increment listener counter; decremented by HttpListener::listenerStopped()
@@ -5042,6 +5086,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             HttpListener l;
             try {
                 l = getListener(self, id, info);
+                l.setServerCalls(HttpServer::getListenerServerCalls());
             } catch (hash<ExceptionInfo> ex) {
                 c.done();
                 rethrow;
@@ -6040,6 +6085,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # True if the handler runs the code of other objects, which can be of a sandboxed Program (qore#7305)
         bool hosts_code;
 
+        # on the thread of a persistent session, the context has no handler's user thread context until the handler
+        # of the request is known: the responses that the server sends before then do not carry the session's
+        # (qore#7011)
+        if (thread_contexts) {
+            remove cx.uctx;
+        }
+
         # find a handler for the request; a request on the connection of a persistent session is routed as any other:
         # it is in the session only if it is routed to the session's handler (qore#7011)
         {
@@ -6065,6 +6117,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     cx.root_path = root_path;
                 }
             }
+        }
+
+        # persistence that the handler set on this thread and that the server does not grant (another handler has the
+        # session of the connection, or it was set in a request whose main call did not run: an error response of
+        # preprocessRequest(), authenticateRequest() or handleExpectHeader(), or an exception) is ended by the
+        # caller, in this thread, once the response has been sent (RequestHelper::endUngrantedPersistence();
+        # qore#7011)
+        on_exit if (handler && handler != phi.handler && handler.isPersistent()) {
+            request_helper.ungranted = handler;
         }
 
         try {
@@ -6390,21 +6451,21 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         }
                     }
 
-                    # manage persistent handler info, if applicable
-                    if (!phi.handler) {
+                    # manage persistent handler info, if applicable; on the connection of a persistent session,
+                    # only the session's handler can have the session: the persistence of another handler is not
+                    # granted, also when the session's handler has none between its requests; it is ended once the
+                    # response has been sent (qore#7011)
+                    if (handler != phi.handler && ((phi.owner && handler != phi.owner) || phi.handler)) {
+                        if (handler.isPersistent()) {
+                            log("cid %d: handler %y cannot make the connection persistent: it has the persistent "
+                                "session of another handler", cx.id, cx.handler_name);
+                        }
+                    } else if (!phi.handler) {
                         if (handler.isPersistent()) {
                             phi.assign(dhh, handler);
                             if (!cx.persistent && !rv.close) {
                                 cx.persistent = True;
                             }
-                        }
-                    } else if (handler != phi.handler) {
-                        # a request on the persistent session of another handler: this handler's persistence is not
-                        # granted, as the connection's session is that of the other handler (qore#7011)
-                        if (handler.isPersistent()) {
-                            log("cid %d: handler %y cannot make the connection persistent: it has the persistent "
-                                "session of another handler", cx.id, cx.handler_name);
-                            HttpServer::endPersistence(handler);
                         }
                     } else if (!handler.isPersistent()) {
                         phi.clear();
@@ -6525,24 +6586,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             cx.close = True;
             remove cx.persistent;
 
-            # Clean up leaked persistent state when the handler became persistent
-            # during a failed request.  handler.setPersistent() is called in
-            # RestStreamRequest::constructor() BEFORE stream data is read, so if
-            # stream I/O fails (e.g., HTTP2-STREAM-TIMEOUT), the handler is
-            # persistent but phi.handler was never set (phi.assign() at line 2806
-            # is after handler.handleRequest()).  Without this cleanup, the
-            # SqlUtilPersistentDataHelper and its DB transaction leak in
-            # thread-local data and are never rolled back.
-            # the persistence of a handler whose request was on the persistent session of another handler is never
-            # granted either (qore#7011)
-            if (handler && handler.isPersistent()) {
-                if (!phi.handler) {
-                    phi.assign(dhh, handler);
-                    phi.clear();
-                } else if (handler != phi.handler) {
-                    HttpServer::endPersistence(handler);
-                }
-            }
+            # Leaked persistent state when the handler became persistent during a failed request:
+            # handler.setPersistent() is called in RestStreamRequest::constructor() BEFORE stream data is read, so
+            # if stream I/O fails (e.g., HTTP2-STREAM-TIMEOUT), the handler is persistent but phi.handler was never
+            # set.  It is not granted, and is ended (with the SqlUtilPersistentDataHelper and its DB transaction) in
+            # this thread once the error response has been sent, as any persistence that is not granted (see the
+            # on_exit after the routing above; qore#7011)
 
             # a response that the handler sent through the socket of its HTTP/1.x request, or a part of it: the server
             # sends no error response after it, and closes the connection (qore#7305)
@@ -8156,6 +8205,11 @@ class HttpPersistentHandlerInfo {
     public {
         *DynamicHandlerHelper dhh;
         *HttpServer::AbstractHttpRequestHandler handler;
+        #! the handler that the session loop of the connection was made for, the only one that can have its session
+        /** Set for the life of the loop (see HttpListener::handleQueuedPersistentConnection()); never cleared by
+            clear(), so that no other handler takes the session while its handler has no persistence (qore#7011)
+        */
+        *HttpServer::AbstractHttpRequestHandler owner;
     }
 
     destructor() {
@@ -8194,12 +8248,12 @@ class HttpPersistentHandlerInfo {
 }
 
 #! Keeps the thread context of each handler apart on the thread of a dedicated persistent connection (issue #6847)
-/** The thread runs the requests of its connection one after the other, each by the handler that it is routed to
-    (qore#7011): a request of the connection can be for another handler than the session's, of another tenant.  The
-    values that the server keeps for the handlers in its own thread-local data (the user thread context, and the
-    listener key that the loop removes when it ends) are switched with the handler: each handler sees only the values
-    that it left there, and never those of another handler.  Values that a handler keeps in the thread-local data of
-    another Program are not covered.
+/** The thread runs the requests of its connection that are routed to the session's handler one after the other; a
+    request for another handler, which can be of another tenant, runs on a thread of its own, never on this one
+    (qore#7011), so that the thread resources of the session (which are kept for the thread, not for a Program) and
+    its thread-local data are never reached by another handler's code.  The values that the server keeps for the
+    handlers in its own thread-local data (the user thread context, and the listener key that the loop removes when
+    it ends) are kept for the session's handler; a request that no handler serves runs without them.
 
     Used only by the thread of the connection.
 */
@@ -8289,6 +8343,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         HttpServer serv;
         #! private request-handling method from the server
         code<nothing(...)> handleRequest;
+        #! the internal calls of the server (see setServerCalls(); qore#7011)
+        *hash<auto> server_calls;
         Sequence ss;
 
         #*SSLCertificate cert;
@@ -10385,11 +10441,16 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         on_exit {
             # the request is current until the end, also when the release of its server below raises an exception
             on_exit Priv::current_request = prev_request;
+            on_exit remove server_hold;
             # the socket of an HTTP/1.x request that its handler got ends on every path (qore#7305)
-            if (request_helper.h1_view) {
+            on_exit if (request_helper.h1_view) {
                 request_helper.endHandlerSocket();
             }
-            remove server_hold;
+            # the persistence that the server did not grant to the handler of the request is ended in this thread
+            # (qore#7011): here, when the request's thread is done with it, for a response that the async I/O
+            # controller sends (only an error response can have such persistence without a session), and after the
+            # send for a response that this thread sends (see below)
+            request_helper.endUngrantedPersistence();
         }
 
         # test hook (a debug build of the library only): the request has started (see dbgSetRequestHook())
@@ -10561,6 +10622,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     sendMultiplexedResponse(s, header_info, async_response);
                 }
             }
+            # the response has been sent (qore#7011)
+            request_helper.endUngrantedPersistence();
             # Drop response refs so any framework objects captured by
             # send_callback / input_stream (e.g. RestStreamRequest) are
             # destroyed and run their destructors before the persistence
@@ -10598,6 +10661,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             if (async_response.code) {
                 sendResponseSync(s, async_response);
             }
+            # the response has been sent (qore#7011)
+            request_helper.endUngrantedPersistence();
             # See multiplexed branch above: drop response refs so the underlying
             # framework objects (e.g. RestStreamRequest) can run their destructors
             # before the persistent queue loop is entered, releasing handler
@@ -11166,21 +11231,255 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
     }
 
+    #! Gives the listener the internal calls of its server (qore#7011)
+    /** Called by the server once, when it creates the listener, before the listener is started
+
+        @throw HTTPLISTENER-SERVER-CALLS-ERROR the calls were given already
+    */
+    setServerCalls(hash<auto> calls) {
+        if (server_calls) {
+            throw "HTTPLISTENER-SERVER-CALLS-ERROR", "the calls of the listener's server were given already";
+        }
+        server_calls = calls;
+    }
+
     #! Returns @ref True "True" if the server routes the given request to the given handler (qore#7011)
     /** @param server the server, or @ref nothing if it is gone (then @ref False "False" is returned)
         @param hdr the request header, whose \c path is decoded and has no leading \c "/"
         @param handler the handler
     */
     private:internal bool routesToHandler(*HttpServer server, hash<auto> hdr,
-            HttpServer::AbstractHttpRequestHandler handler) {
-        if (!server) {
+            *HttpServer::AbstractHttpRequestHandler handler) {
+        if (!server || !handler || !server_calls) {
             return False;
         }
         int error;
         string root_path;
         DynamicHandlerHelper dhh;
-        *HandlerInfo hi = server.routeRequest(self, hdr, \error, \dhh, \root_path);
+        *HandlerInfo hi = server_calls.route(server, self, hdr, \error, \dhh, \root_path);
         return hi && hi.obj == handler;
+    }
+
+    #! Sets up the context of a request that was queued for a persistent session; returns the request's header
+    /** Mirrors processNativeRequest(); \a cx is reset to the given template first
+
+        @param cx the context of the request (reference, reset and set up here)
+        @param cx_listener the context template of the listener
+        @param conn_info the request's queue entry information
+        @param s the socket of the connection
+
+        @return the header of the request, whose \c path is decoded and has no leading \c "/"
+    */
+    private:internal hash<auto> setupQueuedRequest(reference<hash<auto>> cx, hash<auto> cx_listener,
+            hash<auto> conn_info, Socket s) {
+        hash<auto> req_hdr = conn_info.hdr;
+        # whether the request's INFO messages are logged is decided for each request
+        cx = cx_listener;
+        setupRequestHead(\req_hdr, \cx, conn_info.header_info);
+        cx += {
+            "orig_path": req_hdr.path,
+            "masked_path": maskRequestPath(cx.raw_path),
+        };
+        if (req_hdr.path =~ /^\//) {
+            splice req_hdr.path, 0, 1;
+        }
+        if (auto auth = http_get_field(req_hdr, "authorization")) {
+            cx.auth = auth;
+        }
+        setupRequestContentType(\req_hdr, conn_info.header_info);
+        cx.hdr = req_hdr;
+        cx.char_encoding = s.getEncoding();
+        cx."response-encoding" = conn_info.header_info."accept-charset";
+        cx.close = conn_info.header_info.close;
+        return req_hdr;
+    }
+
+    #! Logs a request that was queued for a persistent session, if the request's INFO messages are logged
+    private:internal logQueuedRequest(RequestHelper request_helper, Socket s, hash<auto> cx, hash<auto> req_hdr,
+            hash<auto> conn_info, string tag) {
+        request_helper.log_info = isLogInfoEnabled();
+        if (!request_helper.log_info) {
+            return;
+        }
+        string http_ver = req_hdr.http_version =~ /^HTTP\//
+            ? req_hdr.http_version : "HTTP/" + req_hdr.http_version;
+        string lstr = sprintf("cid %d src %y: %s %s %s (agent: %y", cx.id, cx."peer-info".address_desc,
+            req_hdr.method, cx.masked_path, http_ver, http_get_field(req_hdr, "user-agent"));
+        if (req_hdr."_qore_orig_content_type") {
+            lstr += sprintf(" Content-Type: %y", req_hdr."_qore_orig_content_type");
+        }
+        if (ssl) {
+            lstr += getSslLogSuffix(s, conn_info.header_info);
+        }
+        lstr += sprintf(" [%s])", tag);
+        log("%s", lstr);
+    }
+
+    #! Handles a request that was queued for a persistent session in the calling thread and sends its response
+    /** The persistence that the server did not grant to the request's handler is ended in the calling thread once
+        the response has been sent (qore#7011)
+
+        @param request_helper the request lifecycle helper
+        @param s the socket
+        @param cx the context of the request (reference)
+        @param req_hdr the header of the request
+        @param conn_info the request's queue entry information
+        @param phi the persistent handler info of the session
+        @param info peer info for logging
+        @param thread_contexts the thread contexts of the session's thread, @ref nothing on another thread
+    */
+    private:internal runQueuedRequest(RequestHelper request_helper, Socket s, reference<hash<auto>> cx,
+            hash<auto> req_hdr, hash<auto> conn_info, HttpPersistentHandlerInfo phi, hash<auto> info,
+            *HttpHandlerThreadContexts thread_contexts) {
+        bool is_multiplexed = (conn_info.header_info.http2 ?? False) || (conn_info.header_info.http3 ?? False);
+        # the persistence that the server did not grant is ended after the response has been sent, also when an
+        # exception is raised
+        on_exit request_helper.endUngrantedPersistence();
+
+        cx.uctx = get_thread_data("uctx");
+        # the socket that the request's handler gets, made from the server's own header information (qore#6953), or
+        # for an HTTP/1.x request, one that acts on the connection's socket for the request only (qore#7305)
+        # (made when the handler is known; see HttpServer::handleRequest())
+        request_helper.handler_sock = (quic || conn_info.header_info.http2)
+            ? http_handler_socket(s, conn_info.header_info, request_helper)
+            : NOTHING;
+        if (conn_info.header_info.body_streaming) {
+            conn_info.header_info.sock = s;
+        }
+        cx."header-info" = HttpListener::getHandlerHeaderInfo(conn_info.header_info, request_helper.handler_sock);
+
+        if (get_remote_certs) {
+            if (conn_info.header_info.http3) {
+                cx."client-cert" = s.getQuicPeerCertificate(conn_info.header_info.session_id);
+            } else {
+                cx."client-cert" = s.getRemoteCertificate();
+            }
+        }
+
+        hash<HttpAsyncResponseInfo> async_response = <HttpAsyncResponseInfo>{};
+        handleRequest(request_helper, self, s, \cx, req_hdr, req_hdr.method == "HEAD", phi, info,
+            \async_response, thread_contexts);
+
+        # If handler took over the socket (dedicated), we're done
+        if (request_helper.isDedicated()) {
+            return;
+        }
+
+        # Send response.  For send_callback responses, drive the callback inline on the current thread to preserve
+        # thread affinity for thread-local resources (e.g. DSP reservations).
+        if (async_response && async_response.code) {
+            if (is_multiplexed) {
+                if (async_response.send_callback || async_response.input_stream) {
+                    sendMultiplexedStreamingResponseInline(s, conn_info.header_info, async_response);
+                } else {
+                    sendMultiplexedResponse(s, conn_info.header_info, async_response);
+                }
+            } else {
+                sendResponseSync(s, async_response);
+                # a response that closes the connection (such as an error response of the server, which announces
+                # it in its Connection field) closes it: the caller closes it after the response (qore#7011)
+                if (async_response.close) {
+                    cx.close = True;
+                }
+            }
+        }
+        # Drop response refs so any framework objects captured by the send_callback / input_stream (e.g.
+        # RestStreamRequest) can run their destructors before the persistence re-check of the caller.  See the
+        # matching block in the initial-response path for rationale.
+        if (async_response) {
+            remove async_response.send_callback;
+            remove async_response.input_stream;
+        }
+
+        # For body_streaming requests where the handler returned early (e.g., error before reading all client data),
+        # clean up the dispatched stream now that the handler is done.  The response has already been queued via
+        # sendMultiplexedResponse() which uses nghttp2's internal state, not our streams map.
+        if (is_multiplexed && conn_info.header_info.body_streaming) {
+            cleanupMultiplexedBodyStream(s, conn_info.header_info);
+        }
+    }
+
+    #! Handles a request of a persistent session's connection for another handler than the session's (qore#7011)
+    /** The request runs on a thread of the handler pool (or on a thread of its own), as a request without a
+        session does: its handler's code never runs on the session's thread, whose thread resources and thread-local
+        data are the session's.  The request starts without the user thread context of its thread and leaves none;
+        the thread resources that it leaves are released on its thread when it ends.  The calling thread waits until
+        the request has been handled and its response sent, so that the requests of the connection are answered in
+        their order.  An exception of the request is raised again in the calling thread.
+
+        If no thread can be started, the request is answered with a 503 (Service Unavailable) response and the
+        connection is closed after it.
+
+        @param request_helper the request lifecycle helper
+        @param s the socket
+        @param cx the context of the request (reference; the context of the request when it has been handled)
+        @param req_hdr the header of the request
+        @param conn_info the request's queue entry information
+        @param phi the persistent handler info of the session
+        @param info peer info for logging
+    */
+    private:internal runOtherHandlerRequest(RequestHelper request_helper, Socket s, reference<hash<auto>> cx,
+            hash<auto> req_hdr, hash<auto> conn_info, HttpPersistentHandlerInfo phi, hash<auto> info) {
+        # the context of the request carries no user thread context of the session
+        hash<auto> rcx = cx - "uctx";
+        # the result of the request: its context, or the exception that it raised
+        Queue done();
+        code<nothing()> run = sub () {
+            hash<auto> result;
+            # the result is given on every path
+            on_exit done.push(result);
+            try {
+                # a stop of the listener that runs in this thread does not wait for this request (see stop())
+                *Priv::RequestHelper prev_request = Priv::current_request;
+                Priv::current_request = request_helper;
+                on_exit Priv::current_request = prev_request;
+                # the request starts with none of the values that the server keeps for handlers in the thread's
+                # thread-local data, and leaves none of its own: those of the thread are put back afterwards
+                hash<auto> prior = remove_thread_data(HttpHandlerThreadContexts::Keys);
+                on_exit {
+                    remove_thread_data(HttpHandlerThreadContexts::Keys);
+                    *hash<auto> keep = map {$1.key: $1.value}, prior.pairIterator(), exists $1.value;
+                    if (keep) {
+                        save_thread_data(keep);
+                    }
+                }
+                # the thread resources that the request leaves on the thread are released on the thread when it
+                # ends (after its persistence that the server did not grant)
+                mark_thread_resources();
+                on_exit {
+                    try {
+                        throw_thread_resource_exceptions_to_mark();
+                    } catch (hash<ExceptionInfo> ex) {
+                        logError("cid %d: the release of the thread resources of a request for %y raised an "
+                            "exception: %s: %s", rcx.id, rcx.handler_name ?? "<no handler>", ex.err, ex.desc);
+                    }
+                }
+                hash<auto> wcx = rcx;
+                runQueuedRequest(request_helper, s, \wcx, req_hdr, conn_info, phi, info);
+                result.cx = wcx;
+            } catch (hash<ExceptionInfo> ex) {
+                result.ex = ex;
+            }
+        };
+        *HttpServer server = serv;
+        if (!server || !server_calls || !server_calls.submit(server, run)) {
+            logError("cid %d: no thread can be started for a request for another handler than the persistent "
+                "session's; it is refused and the connection is closed", cx.id);
+            hash<HttpAsyncResponseInfo> err_resp = <HttpAsyncResponseInfo>{
+                "code": 503,
+                "hdr": {"Content-Type": "text/plain"},
+                "body": "Service Unavailable",
+                "cx": cx + {"close": True},
+            };
+            sendResponseSync(s, err_resp);
+            cx.close = True;
+            return;
+        }
+        hash<auto> result = done.get();
+        if (result.ex) {
+            throw result.ex.err, result.ex.desc, result.ex.arg;
+        }
+        cx = result.cx;
     }
 
     #! Handles persistent connections via a dedicated handler pool thread
@@ -11205,6 +11504,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @assert(phi.handler.isPersistent(), "handler must be persistent when entering "
             "queued persistent mode");
         log("cid %d: entering queued persistent loop", cx.id);
+        # the handler of the session is the only one that can have the session of this loop (qore#7011)
+        phi.owner = phi.handler;
 
         # Static listener context template; each request of the session gets its session token, as the first one
         # did in processNativeRequest() (qore#7251)
@@ -11324,36 +11625,28 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     return;
                 }
 
+                # the request is resumed, and the socket of its HTTP/1.x request ended, on every path, also when an
+                # exception is raised before it is handled (qore#7011)
+                on_exit {
+                    # the socket of an HTTP/1.x request that its handler got ends on every path (qore#7305)
+                    if (request_helper.h1_view) {
+                        request_helper.endHandlerSocket();
+                    }
+                    resumeQueuedPersistentEntry(entry);
+                }
+
                 # the request holds the server until it ends (see processNativeRequest())
                 *HttpServer server_hold = serv;
 
                 # Extract request data from queue entry
                 hash<auto> conn_info = entry.conn_info;
-                hash<auto> req_hdr = conn_info.hdr;
                 bool is_multiplexed = (conn_info.header_info.http2 ?? False)
                     || (conn_info.header_info.http3 ?? False);
+                hash<auto> req_hdr = setupQueuedRequest(\cx, cx_listener, conn_info, s);
 
-                # Reset context for new request; whether its INFO messages are logged is decided for each request
-                cx = cx_listener;
-                request_helper.log_info = isLogInfoEnabled();
-
-                # Context setup — mirrors processNativeRequest()
-                setupRequestHead(\req_hdr, \cx, conn_info.header_info);
-                cx += {
-                    "orig_path": req_hdr.path,
-                    "masked_path": maskRequestPath(cx.raw_path),
-                };
-                if (req_hdr.path =~ /^\//) {
-                    splice req_hdr.path, 0, 1;
-                }
-                if (auto auth = http_get_field(req_hdr, "authorization")) {
-                    cx.auth = auth;
-                }
-                setupRequestContentType(\req_hdr, conn_info.header_info);
-                cx.hdr = req_hdr;
-                cx.char_encoding = s.getEncoding();
-                cx."response-encoding" = conn_info.header_info."accept-charset";
-                cx.close = conn_info.header_info.close;
+                # only a request that is routed to the session's handler is in the session: the handler is neither
+                # asked about nor given the requests of the connection for other handlers (qore#7011)
+                bool own = routesToHandler(server_hold, req_hdr, phi.owner);
 
                 # Check for a handler-defined end-of-session signal — the
                 # client is explicitly ending the persistent session (e.g.,
@@ -11365,11 +11658,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 # release any handler-held context.
                 # a handler of restricted code gets the header fields of the request without its credentials, as
                 # its other methods do (qore#7303); it gets them as they were received
-                # only a request that is routed to the session's handler is in the session: the handler is neither
-                # asked about nor given the requests of the connection for other handlers (qore#7011)
-                if (phi.handler && routesToHandler(server_hold, req_hdr, phi.handler)
-                        && phi.handler.isPersistentSessionEndRequest(phi.handler.handlerCodeIsRestricted()
-                            ? phi.handler.withholdCredentialsForDispatch({}, conn_info.hdr).hdr
+                if (own && phi.owner.isPersistentSessionEndRequest(phi.owner.handlerCodeIsRestricted()
+                            ? phi.owner.withholdCredentialsForDispatch({}, conn_info.hdr).hdr
                             : conn_info.hdr)) {
                     log("cid %d: received end-persistent signal, terminating "
                         "persistent session", cx.id);
@@ -11403,101 +11693,23 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     return;
                 }
 
-                # Log the request; the message is built only if it is logged
-                if (request_helper.log_info) {
-                    string http_ver = req_hdr.http_version =~ /^HTTP\//
-                        ? req_hdr.http_version : "HTTP/" + req_hdr.http_version;
-                    string lstr = sprintf("cid %d src %y: %s %s %s (agent: %y", cx.id,
-                        cx."peer-info".address_desc, req_hdr.method, cx.masked_path,
-                        http_ver, http_get_field(req_hdr, "user-agent"));
-                    if (req_hdr."_qore_orig_content_type") {
-                        lstr += sprintf(" Content-Type: %y", req_hdr."_qore_orig_content_type");
-                    }
-                    if (ssl) {
-                        lstr += getSslLogSuffix(s, conn_info.header_info);
-                    }
-                    lstr += is_multiplexed ? " [persistent-mux]" : " [persistent-h1]";
-                    lstr += ")";
-                    log("%s", lstr);
-                }
+                logQueuedRequest(request_helper, s, cx, req_hdr, conn_info,
+                    is_multiplexed ? "persistent-mux" : "persistent-h1");
 
-                cx.uctx = get_thread_data("uctx");
-                # the socket that the request's handler gets, made from the server's own header information
-                # (qore#6953), or for an HTTP/1.x request, one that acts on the connection's socket for the request
-                # only (qore#7305)
-                # (made when the handler is known; see HttpServer::handleRequest())
-                request_helper.handler_sock = (quic || conn_info.header_info.http2)
-                    ? http_handler_socket(s, conn_info.header_info, request_helper)
-                    : NOTHING;
-                if (conn_info.header_info.body_streaming) {
-                    conn_info.header_info.sock = s;
+                if (own) {
+                    # the thread context of the session's handler is the thread's again after the request
+                    on_exit thread_contexts.restore(phi.handler);
+                    runQueuedRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, thread_contexts);
+                } else {
+                    # a request for another handler runs on a thread of its own, never on the session's thread, whose
+                    # thread resources (such as an open transaction) are the session's; this thread waits for it,
+                    # so the requests of the connection are answered in order (qore#7011)
+                    runOtherHandlerRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info);
                 }
-                cx."header-info" = HttpListener::getHandlerHeaderInfo(conn_info.header_info,
-                    request_helper.handler_sock);
-
-                if (get_remote_certs) {
-                    if (conn_info.header_info.http3) {
-                        cx."client-cert" = s.getQuicPeerCertificate(
-                            conn_info.header_info.session_id);
-                    } else {
-                        cx."client-cert" = s.getRemoteCertificate();
-                    }
-                }
-
-                # Process request
-                hash<HttpAsyncResponseInfo> async_response = <HttpAsyncResponseInfo>{};
-                # Ensure h2op is resumed even if handleRequest() or response
-                # sending throws — otherwise the connection is stuck.
-                on_exit {
-                    # the socket of an HTTP/1.x request that its handler got ends on every path (qore#7305)
-                    if (request_helper.h1_view) {
-                        request_helper.endHandlerSocket();
-                    }
-                    resumeQueuedPersistentEntry(entry);
-                }
-                # the thread context of the session's handler is the thread's again after the request
-                on_exit thread_contexts.restore(phi.handler);
-                handleRequest(request_helper, self, s, \cx, req_hdr,
-                    req_hdr.method == "HEAD", phi, info, \async_response, thread_contexts);
 
                 # If handler took over the socket (dedicated), we're done
                 if (request_helper.isDedicated()) {
                     return;
-                }
-
-                # Send response.  For send_callback
-                # responses, drive the callback inline on the current
-                # (dedicated) thread to preserve thread affinity for
-                # thread-local resources (e.g. DSP reservations).
-                if (async_response && async_response.code) {
-                    if (is_multiplexed) {
-                        if (async_response.send_callback || async_response.input_stream) {
-                            sendMultiplexedStreamingResponseInline(s,
-                                conn_info.header_info, async_response);
-                        } else {
-                            sendMultiplexedResponse(s, conn_info.header_info,
-                                async_response);
-                        }
-                    } else {
-                        sendResponseSync(s, async_response);
-                    }
-                }
-                # Drop response refs so any framework objects captured by the
-                # send_callback / input_stream (e.g. RestStreamRequest) can run
-                # their destructors before the persistence re-check below.  See
-                # the matching block in the initial-response path for rationale.
-                if (async_response) {
-                    remove async_response.send_callback;
-                    remove async_response.input_stream;
-                }
-
-                # For body_streaming requests where the handler returned early
-                # (e.g., error before reading all client data), clean up the
-                # dispatched stream now that the handler is done.  The response
-                # has already been queued via sendMultiplexedResponse() which
-                # uses nghttp2's internal state, not our streams map.
-                if (is_multiplexed && conn_info.header_info.body_streaming) {
-                    cleanupMultiplexedBodyStream(s, conn_info.header_info);
                 }
 
                 # the request has been answered: the checks below see the thread context of the session's handler
@@ -11609,79 +11821,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 break;
             }
 
-            # the request holds the server until it ends (see processNativeRequest())
-            *HttpServer server_hold = serv;
-
-            log("cid %d: processing orphaned request from persistent queue race window",
-                cx.id);
-
-            # Context setup — mirrors the persistent loop processing
-            hash<auto> conn_info = entry.conn_info;
-            hash<auto> req_hdr = conn_info.hdr;
-
-            cx = cx_listener;
-            # whether the request's INFO messages are logged is decided for each request
-            request_helper.log_info = isLogInfoEnabled();
-            setupRequestHead(\req_hdr, \cx, conn_info.header_info);
-            cx += {
-                "orig_path": req_hdr.path,
-                "masked_path": maskRequestPath(cx.raw_path),
-            };
-            if (req_hdr.path =~ /^\//) {
-                splice req_hdr.path, 0, 1;
-            }
-            if (auto auth = http_get_field(req_hdr, "authorization")) {
-                cx.auth = auth;
-            }
-            setupRequestContentType(\req_hdr, conn_info.header_info);
-            cx.hdr = req_hdr;
-            cx.char_encoding = s.getEncoding();
-            cx."response-encoding" = conn_info.header_info."accept-charset";
-            cx.close = conn_info.header_info.close;
-
-            # Log the request; the message is built only if it is logged
-            if (request_helper.log_info) {
-                string http_ver = req_hdr.http_version =~ /^HTTP\//
-                    ? req_hdr.http_version : "HTTP/" + req_hdr.http_version;
-                string lstr = sprintf("cid %d src %y: %s %s %s (agent: %y",
-                    cx.id, cx."peer-info".address_desc, req_hdr.method,
-                    cx.masked_path, http_ver, http_get_field(req_hdr, "user-agent"));
-                if (req_hdr."_qore_orig_content_type") {
-                    lstr += sprintf(" Content-Type: %y",
-                        req_hdr."_qore_orig_content_type");
-                }
-                if (ssl) {
-                    lstr += getSslLogSuffix(s, conn_info.header_info);
-                }
-                lstr += " [orphaned-persistent-drain]";
-                lstr += ")";
-                log("%s", lstr);
-            }
-
-            cx.uctx = get_thread_data("uctx");
-            # the socket that the request's handler gets, made from the server's own header information (qore#6953),
-            # or for an HTTP/1.x request, one that acts on the connection's socket for the request only (qore#7305)
-            # (made when the handler is known; see HttpServer::handleRequest())
-            request_helper.handler_sock = (quic || conn_info.header_info.http2)
-                ? http_handler_socket(s, conn_info.header_info, request_helper)
-                : NOTHING;
-            if (conn_info.header_info.body_streaming) {
-                conn_info.header_info.sock = s;
-            }
-            cx."header-info" = HttpListener::getHandlerHeaderInfo(conn_info.header_info,
-                request_helper.handler_sock);
-
-            if (get_remote_certs) {
-                if (conn_info.header_info.http3) {
-                    cx."client-cert" = s.getQuicPeerCertificate(
-                        conn_info.header_info.session_id);
-                } else {
-                    cx."client-cert" = s.getRemoteCertificate();
-                }
-            }
-
-            # Process request
-            hash<HttpAsyncResponseInfo> async_response = <HttpAsyncResponseInfo>{};
+            # the request is resumed, and the socket of its HTTP/1.x request ended, on every path (qore#7011)
             on_exit {
                 # the socket of an HTTP/1.x request that its handler got ends on every path (qore#7305)
                 if (request_helper.h1_view) {
@@ -11689,40 +11829,30 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 }
                 resumeQueuedPersistentEntry(entry);
             }
-            # the thread context of the session's handler is the thread's again after the request
-            on_exit thread_contexts.restore(phi.handler);
+
+            # the request holds the server until it ends (see processNativeRequest())
+            *HttpServer server_hold = serv;
+
+            log("cid %d: processing orphaned request from persistent queue race window",
+                cx.id);
 
             try {
-                handleRequest(request_helper, self, s, \cx, req_hdr,
-                    req_hdr.method == "HEAD", phi, info, \async_response, thread_contexts);
+                # Context setup — mirrors the persistent loop processing
+                hash<auto> conn_info = entry.conn_info;
+                hash<auto> req_hdr = setupQueuedRequest(\cx, cx_listener, conn_info, s);
+                logQueuedRequest(request_helper, s, cx, req_hdr, conn_info, "orphaned-persistent-drain");
+
+                # a request for another handler than the session's runs on a thread of its own (qore#7011)
+                if (routesToHandler(server_hold, req_hdr, phi.owner)) {
+                    # the thread context of the session's handler is the thread's again after the request
+                    on_exit thread_contexts.restore(phi.handler);
+                    runQueuedRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, thread_contexts);
+                } else {
+                    runOtherHandlerRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info);
+                }
 
                 if (request_helper.isDedicated()) {
                     return;
-                }
-
-                bool is_multiplexed = (conn_info.header_info.http2 ?? False)
-                    || (conn_info.header_info.http3 ?? False);
-                if (async_response && async_response.code) {
-                    if (is_multiplexed) {
-                        if (async_response.send_callback
-                                || async_response.input_stream) {
-                            sendMultiplexedStreamingResponseInline(s,
-                                conn_info.header_info, async_response);
-                        } else {
-                            sendMultiplexedResponse(s, conn_info.header_info,
-                                async_response);
-                        }
-                    } else {
-                        sendResponseSync(s, async_response);
-                    }
-                }
-                if (async_response) {
-                    remove async_response.send_callback;
-                    remove async_response.input_stream;
-                }
-
-                if (is_multiplexed && conn_info.header_info.body_streaming) {
-                    cleanupMultiplexedBodyStream(s, conn_info.header_info);
                 }
             } catch (hash<ExceptionInfo> ex) {
                 string etxt = !serverDebug()
@@ -15757,6 +15887,12 @@ class RequestHelper {
             change it
         */
         *Socket handler_sock;
+
+        #! The handler whose persistence on the request's thread the server did not grant (qore#7011)
+        /** Set when HttpServer::handleRequest() returns; the persistence is ended in the same thread once the response
+            has been sent (see endUngrantedPersistence())
+        */
+        *HttpServer::AbstractHttpRequestHandler ungranted;
     }
 
     private {
@@ -15795,6 +15931,19 @@ class RequestHelper {
         }
     }
 
+
+    #! Ends the persistence that the server did not grant to the handler of the request, if any (qore#7011)
+    /** Called in the thread of the request once its response has been sent: the handler's close notification runs
+        (see AbstractHttpRequestHandler::notifyClosed()), and the thread is no longer persistent for the handler
+    */
+    endUngrantedPersistence() {
+        *HttpServer::AbstractHttpRequestHandler handler = remove ungranted;
+        if (handler) {
+            HttpPersistentHandlerInfo phi();
+            phi.assign(NOTHING, handler);
+            phi.clear();
+        }
+    }
 
     #! Ends the socket of the current HTTP/1.x request (see HandlerSocketState::endHandlerSocket())
     /** @return the state of the response that the handler sent through the socket of the current request, also

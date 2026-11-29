@@ -3132,7 +3132,7 @@
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
     - @ref httpserverintro "HttpServer" module: a persistent session gets only the requests of its connection that are
-      routed to its own handler; the other requests go to their own handlers (see
+      routed to its own handler; the other requests go to their own handlers, on threads of their own (see
       @ref HttpServer::AbstractHttpRequestHandler::setPersistent() "AbstractHttpRequestHandler::setPersistent()")
       (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>)
     - an appender whose @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" object was deleted no longer

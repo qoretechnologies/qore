@@ -5972,11 +5972,21 @@ public class AbstractHttpRequestHandler {
         @par Requests for Other Handlers
         A persistent session gets only the requests of its connection that are routed to its own handler.  Each
         request on the connection is routed by the server as any other request: a request that is routed to another
-        handler is handled by that handler, on the session's thread with that handler's own thread context, and the
+        handler is handled by that handler on a thread of its own, as a request without a session is, and the
         session continues; this handler does not see it (and is not asked whether it ends the session; see
-        isPersistentSessionEndRequest()).  The persistence that another handler sets in such a request is not
-        granted: the server ends it after the request, and calls the close notification of that handler (see
-        notifyClosed()).
+        isPersistentSessionEndRequest()), and the other handler's code never runs on the session's thread, whose
+        thread resources (such as an open transaction) and thread-local data are this handler's.  The session's
+        thread waits for the request, so the requests of the connection are answered in their order.
+
+        @par Persistence That Is Not Granted
+        Only the handler for which the session was made can have the session of its connection, also between its
+        persistent requests when it keeps the connection dedicated (see keepPersistentConnectionDedicated()).  The
+        persistence that another handler sets in a request on the connection is not granted, nor is persistence set
+        in a request that the handler's main call does not answer (such as an error response of
+        authenticateRequest() or preprocessRequest()): the server ends it in the request's thread once the response
+        has been sent, and calls the close notification of the handler (see notifyClosed()).  When the resources of
+        a thread on which a handler is persistent are released, the handler's close notification for the thread is
+        called as well.
 
         @param p if @ref True "True", enables persistent mode; if @ref False "False", disables it
     */
@@ -6233,7 +6243,7 @@ public class AbstractHttpRequestHandler {
         remove_thread_data(NotificationThreadKey);
     }
 
-    #! clears the per-thread persistence of every handler that set persistence on the calling thread
+    #! ends the per-thread persistence of every handler that set persistence on the calling thread
     /** The thread resource of the persistence makes the same cleanup when the thread's resources are released, so
         that the thread appears persistent to none of these handlers when it runs other work
     */
@@ -6269,9 +6279,10 @@ public class AbstractHttpRequestHandler {
         }
     }
 
-    #! clears the per-thread persistence of the given handlers on the calling thread
-    /** A handler whose Program or object has been deleted meanwhile is skipped; any other error is raised after all
-        handlers have been processed
+    #! ends the per-thread persistence of the given handlers on the calling thread
+    /** The close notification of each handler for the thread runs (see persistentClosed()), and its persistence on the
+        thread is cleared.  A handler whose Program or object has been deleted meanwhile is skipped; any other error is
+        raised after all handlers have been processed
     */
     private:internal static persistenceThreadCleanup(PersistentThreadHandlers handlers) {
         # the thread-local data no longer refers to these handlers
@@ -6282,7 +6293,10 @@ public class AbstractHttpRequestHandler {
         list<AbstractHttpRequestHandler> l = handlers.take();
         for (int i = 0; i < l.size(); ++i) {
             try {
-                l[i].clearPersistentThread();
+                # the handler's close notification for the thread runs, so that what it keeps for the persistence is
+                # released; the persistence is cleared also when the notification raises an exception (qore#7011)
+                on_exit l[i].clearPersistentThread();
+                l[i].persistentClosed();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "PROGRAM-ERROR" || ex.err == "OBJECT-ALREADY-DELETED") {
                     continue;
