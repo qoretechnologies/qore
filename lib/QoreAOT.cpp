@@ -20575,10 +20575,13 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                 const LVarSet* vlist = const_cast<UserClosureFunction*>(ucf)->getVList();
                 if (qoreAOTPrepareClosureIRLocalSlots(serialized_ir.get(), sig, vlist)) {
                     qoreAOTPruneClosureIRBodyLocals(serialized_ir.get(), sig, vlist);
-                    // pair the background helper parameters of both lowerings by position
+                    // The serialized IR starts with the terminating body's slots. Debugger-only paths can
+                    // append more locals, including their own background helper parameters.
+                    const QoreIRFunction& serialized_native = serialized_ir->nativeBody();
+                    // pair the background helper parameters of both native lowerings by position
                     std::vector<const LocalVar*> native_params, serialized_params;
                     qoreAOTCollectBackgroundHelperParams(*ir_func, native_params);
-                    qoreAOTCollectBackgroundHelperParams(*serialized_ir, serialized_params);
+                    qoreAOTCollectBackgroundHelperParams(serialized_native, serialized_params);
                     assert(native_params.size() == serialized_params.size()
                         && "the native closure body and its serialized IR have different background helper parameters");
                     // native variable -> serialized variable: the helper parameters by position, any other variable
@@ -20594,7 +20597,7 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                                 "differ");
                         translation.emplace(nlv, slv);
                     }
-                    assert(ir_func->local_var_slots.size() == serialized_ir->local_var_slots.size()
+                    assert(ir_func->local_var_slots.size() == serialized_native.local_var_slots.size()
                         && "the native closure body and its serialized IR have different local slot tables");
                     for (const auto& [lv, slot_id] : ir_func->local_var_slots) {
                         auto t = translation.find(lv);
