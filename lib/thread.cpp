@@ -1087,10 +1087,16 @@ public:
         size_t depth;
         //! the lent-to restrictions in effect before (thread_lent_to_restrictions)
         QoreParseOptions lent_to;
+        //! the restrictions for the creation of Programs in effect before (thread_program_creation)
+        QoreProgramCreationRecord program_creation;
     };
     //! the lent-to restrictions of the code that submitted the work that an active QoreSandboxCaptureHelper runs, with
     //! the generation of thread_caller_restrictions (see QoreSandboxContext::lent_to_restrictions; qore#6844)
     QoreParseOptions thread_lent_to_restrictions;
+    //! the restrictions that a Program that the code that started the thread or submitted the work that it runs would
+    //! create takes, recorded with thread_caller_restrictions and set and restored with them: the creation of a
+    //! Program counts these instead of those two if they are recorded (qore#7039)
+    QoreProgramCreationRecord thread_program_creation;
     std::vector<CaptureSavedRestrictions> capture_saved_caller_restrictions;
     //! the number of active QoreSandboxCaptureHelper objects on the thread; a helper whose entry could not be saved
     //! (std::bad_alloc) has none at its depth: it added the capture's restrictions to those in effect instead of
@@ -10044,10 +10050,17 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
                 add_pgm(td->call_program_context);
             }
             // the restrictions of a sandboxed caller that module code runs with, and those of the code that started
-            // the thread or submitted the work that it runs, when module code started it (qore#6337, qore#6844)
+            // the thread or submitted the work that it runs, when module code started it (qore#6337, qore#6844):
+            // those that a Program that that code would create takes, if recorded, as for that code itself (the
+            // code of a Program that may lift the restrictions of its children keeps that in the threads that it
+            // starts; qore#7039), otherwise all of its restrictions (fails closed)
             rv |= td->runtime_po_state.caller_restrictions;
-            rv |= td->thread_caller_restrictions;
-            rv |= td->thread_lent_to_restrictions;
+            if (td->thread_program_creation.set) {
+                rv |= td->thread_program_creation.restrictions;
+            } else {
+                rv |= td->thread_caller_restrictions;
+                rv |= td->thread_lent_to_restrictions;
+            }
         }
         // the code of an object or call reference that restricted code created (qore#6520); not that of the code that
         // loads library module code; for an object of a builtin class, the restrictions that a Program that its
@@ -11378,6 +11391,7 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     }
     caller_restrictions = src->caller_restrictions;
     lent_to_restrictions = src->lent_to_restrictions;
+    caller_program_creation = src->caller_program_creation;
     // the steps of the operation are still raised for its submitter (qore#7232)
     origin_sandboxed = src->origin_sandboxed;
     origin_pgm_id = src->origin_pgm_id;
@@ -11503,11 +11517,11 @@ bool qore_trusted_build_hides_nothing() {
 }
 
 //! The provenance of a creation in a detached call (qore#7745): see qore_capture_sandbox_provenance()
-/** @param builtin_class_origin true if \a origin is that of the code that creates an object of a builtin class: the
-    contexts then record the restrictions for the Programs that its builtin methods create (qore#7039)
+/** With \a origin, the contexts also record the restrictions for the Programs that the object's methods create
+    (qore#7039)
 */
 static QoreSandboxContext* qore_capture_detached_provenance(const QoreSandboxDetachHelper& detach,
-        QoreParseOptions origin, QoreSandboxContext** undetached, bool builtin_class_origin) {
+        QoreParseOptions origin, QoreSandboxContext** undetached) {
     // released unless returned or handed over, also when an allocation below fails
     struct ContextHolder {
         QoreSandboxContext* ctx;
@@ -11518,8 +11532,8 @@ static QoreSandboxContext* qore_capture_detached_provenance(const QoreSandboxDet
         }
     } full{new QoreSandboxContext(false)};
     full.ctx->origin_restrictions = origin;
-    // the restrictions for the Programs that the object's builtin methods create, as outside of a detached call
-    if (builtin_class_origin) {
+    // the restrictions for the Programs that the object's methods create, as outside of a detached call
+    if (origin) {
         qore_record_program_creation_restrictions(*full.ctx);
     }
     // restricted code, or code that acts for it (also if that cannot be told: the context is then restricted, see
@@ -11662,10 +11676,8 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     QoreParseOptions origin = code_pgm ? qore_creation_origin_for(code_pgm, spans) : QoreParseOptions();
     // (builtin_class is set only once a Program ever had a restriction, see qore_program_restrictions_seen: an object
     // that unrestricted code creates in a process with no restricted code costs nothing more)
-    bool builtin_class_origin = false;
     if (builtin_class && !origin) {
         origin = qore_creation_origin_restrictions();
-        builtin_class_origin = !!origin;
     }
     // an object of module code that code without restrictions creates is a capability: its methods can do what they
     // do for whoever it is lent to; a sandbox that governed the creating code still governs it (qore#7052)
@@ -11704,27 +11716,48 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     if (manager) {
         ThreadData* td = thread_data.get();
         if (td && td->sandbox_detach) {
-            return qore_capture_detached_provenance(*td->sandbox_detach, origin, undetached, builtin_class_origin);
+            return qore_capture_detached_provenance(*td->sandbox_detach, origin, undetached);
         }
     }
     std::unique_ptr<QoreSandboxContext> ctx(new QoreSandboxContext(false));
     ctx->origin_restrictions = origin;
-    // the restrictions for the Programs that the object's builtin methods create, as for its creating code (qore#7039)
-    if (builtin_class_origin) {
+    // the restrictions for the Programs that the object's methods create, as for its creating code: those of an object
+    // of a builtin class, and of a module's class, whose methods run where the creating code is not on the stack
+    // (qore#7039)
+    if (origin) {
         qore_record_program_creation_restrictions(*ctx);
     }
     return ctx.release();
 }
 
+int qore_resolve_program_creation_record(QoreParseOptions& restrictions) {
+    bool lock;
+    // no lock is recorded: the creation of a Program decides it from the restrictions that it finds then
+    return qore_caller_program_creation_restrictions_intern(restrictions, lock, false, false);
+}
+
 void qore_record_program_creation_restrictions(QoreSandboxContext& ctx) {
     QoreParseOptions restrictions;
-    bool lock;
-    // not resolved: the origin restrictions count (fails closed); no lock is recorded: the creation of a Program
-    // decides it from the restrictions that it finds then
-    if (qore_caller_program_creation_restrictions_intern(restrictions, lock, false, false)) {
+    // not resolved: the origin restrictions count (fails closed)
+    if (qore_resolve_program_creation_record(restrictions)) {
         return;
     }
     ctx.setProgramCreationRestrictions(restrictions);
+}
+
+void QoreProgramCreationRecord::record(const QoreParseOptions& caller, const QoreParseOptions& lent_to) {
+    set = false;
+    restrictions = QoreParseOptions();
+    if (!caller && !lent_to) {
+        return;
+    }
+    // not resolved: the restrictions of the code count (fails closed)
+    QoreParseOptions rv;
+    if (qore_resolve_program_creation_record(rv)) {
+        return;
+    }
+    restrictions = rv;
+    set = true;
 }
 
 //! Adds the sandbox managers that \a ctx records to \a managers: the members of a composition, or the manager
@@ -12357,6 +12390,10 @@ void QoreInheritedSandboxHelper::reset() {
 }
 
 QoreSandboxCapture::QoreSandboxCapture() : ctx(new QoreSandboxContext) {
+    // the work that QoreSandboxCaptureHelper runs for the capturing code creates Programs that take what a Program that
+    // that code would create takes (qore#7039); recorded here, as only this helper applies the caller restrictions of
+    // the context in place of the thread's (the other contexts that record them do not need it)
+    ctx->caller_program_creation.record(ctx->caller_restrictions, ctx->lent_to_restrictions);
 }
 
 QoreSandboxCapture::QoreSandboxCapture(const QoreSandboxCapture& other) : ctx(other.ctx) {
@@ -12389,8 +12426,10 @@ bool QoreSandboxCapture::sameSandbox(const QoreSandboxCapture& other) const {
         && QoreSandboxComposition::same(ctx->provenance_manager, other.ctx->provenance_manager)
         && QoreSandboxComposition::same(ctx->provenance_policy_manager, other.ctx->provenance_policy_manager)
         && ctx->program_ids == other.ctx->program_ids
-        // the work of one capture runs with its caller restrictions under the other (qore#6844)
-        && ctx->caller_restrictions == other.ctx->caller_restrictions;
+        // the work of one capture runs with its caller restrictions under the other (qore#6844), and with the
+        // restrictions for the Programs that it creates (qore#7039)
+        && ctx->caller_restrictions == other.ctx->caller_restrictions
+        && ctx->caller_program_creation == other.ctx->caller_program_creation;
 }
 
 QoreSandboxCaptureHelper::QoreSandboxCaptureHelper(const QoreSandboxCapture& capture) {
@@ -12401,13 +12440,17 @@ QoreSandboxCaptureHelper::QoreSandboxCaptureHelper(const QoreSandboxCapture& cap
         size_t depth = ++td->capture_depth;
         try {
             td->capture_saved_caller_restrictions.push_back({td->thread_caller_restrictions,
-                td->thread_caller_restrictions_gen, depth, td->thread_lent_to_restrictions});
+                td->thread_caller_restrictions_gen, depth, td->thread_lent_to_restrictions,
+                td->thread_program_creation});
             td->thread_caller_restrictions = capture.ctx->caller_restrictions;
             td->thread_lent_to_restrictions = capture.ctx->lent_to_restrictions;
+            td->thread_program_creation = capture.ctx->caller_program_creation;
         } catch (std::bad_alloc&) {
-            // not saved: the restrictions of the capture are added to those in effect (fail closed)
+            // not saved: the restrictions of the capture are added to those in effect (fail closed), and the creation
+            // of Programs counts all of them (qore#7039)
             td->thread_caller_restrictions |= capture.ctx->caller_restrictions;
             td->thread_lent_to_restrictions |= capture.ctx->lent_to_restrictions;
+            td->thread_program_creation = QoreProgramCreationRecord();
         }
         td->thread_caller_restrictions_gen = ++td->restriction_gen;
         // an unsandboxed submitter's work runs as on a thread it started: governed by the Programs it enters only
@@ -12545,10 +12588,16 @@ QoreSubmitterRestrictionsHelper::QoreSubmitterRestrictionsHelper(const QoreParse
     }
     old_restrictions = td->thread_caller_restrictions;
     old_lent_to = td->thread_lent_to_restrictions;
+    old_program_creation = td->thread_program_creation;
     old_gen = td->thread_caller_restrictions_gen;
     td->thread_caller_restrictions |= restrictions;
     // the release is never less restricted than the thread's own code, also for the checks that do not lend
     td->thread_lent_to_restrictions |= lent_to | restrictions;
+    // and the Programs that it creates take all of the submitter's restrictions, which record nothing for them, in
+    // addition to those recorded for the thread's own code (fails closed; qore#7039)
+    if (td->thread_program_creation.set) {
+        td->thread_program_creation.restrictions |= lent_to | restrictions;
+    }
     td->thread_caller_restrictions_gen = ++td->restriction_gen;
     active = true;
 }
@@ -12558,6 +12607,7 @@ QoreSubmitterRestrictionsHelper::~QoreSubmitterRestrictionsHelper() {
         ThreadData* td = thread_data.get();
         td->thread_caller_restrictions = old_restrictions;
         td->thread_lent_to_restrictions = old_lent_to;
+        td->thread_program_creation = old_program_creation;
         td->thread_caller_restrictions_gen = old_gen;
     }
 }
@@ -12574,6 +12624,7 @@ QoreSandboxCaptureHelper::~QoreSandboxCaptureHelper() {
             td->thread_caller_restrictions = td->capture_saved_caller_restrictions.back().restrictions;
             td->thread_caller_restrictions_gen = td->capture_saved_caller_restrictions.back().gen;
             td->thread_lent_to_restrictions = td->capture_saved_caller_restrictions.back().lent_to;
+            td->thread_program_creation = td->capture_saved_caller_restrictions.back().program_creation;
             td->capture_saved_caller_restrictions.pop_back();
         }
         --td->capture_depth;
@@ -14051,6 +14102,10 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
     // and as the checks that a lent object's method does not lend see them: a thread that such a method starts runs
     // for the borrower there (qore#6844)
     rv.lent_to_domain_restrictions = qore_get_lent_to_restrictions(td);
+    // the restrictions that a Program that that code would create takes, which the creation of Programs on the thread
+    // counts instead: code that may lift the restrictions of its children keeps that in the threads that it starts and
+    // the callbacks that it registers (qore#7039)
+    rv.program_creation.record(rv.caller_domain_restrictions, rv.lent_to_domain_restrictions);
     // the work that runs with the options continues the work of the capturing code (qore#7010)
     rv.work_gen = td->work_gen;
     rv.refPrograms();
@@ -14082,6 +14137,9 @@ QoreThreadRuntimeParseOptionsHelper::QoreThreadRuntimeParseOptionsHelper(const Q
     // and as the checks that a lent object's method does not lend see them (qore#6844)
     old_lent_to_restrictions = td->thread_lent_to_restrictions;
     td->thread_lent_to_restrictions = o->lent_to_domain_restrictions;
+    // and the restrictions for the Programs that the code creates (qore#7039)
+    old_program_creation = td->thread_program_creation;
+    td->thread_program_creation = o->program_creation;
     // the generation of the work: that of the capturing code, a new one for work of its own (qore#7010)
     old_work_gen = td->work_gen;
     if (o->work_gen) {
@@ -14096,6 +14154,7 @@ void QoreThreadRuntimeParseOptionsHelper::restoreCallerRestrictions() {
     td->thread_caller_restrictions = old_caller_restrictions;
     td->thread_caller_restrictions_gen = old_caller_restrictions_gen;
     td->thread_lent_to_restrictions = old_lent_to_restrictions;
+    td->thread_program_creation = old_program_creation;
     td->work_gen = old_work_gen;
 }
 

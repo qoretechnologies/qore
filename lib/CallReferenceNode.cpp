@@ -87,16 +87,36 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
     if (!origin) {
         return;
     }
+    // and the restrictions that a Program that the creating code would create takes, which the creation of a Program
+    // and the parsing of code in the reference's calls count instead: code that may lift the restrictions of its
+    // children keeps that in the call references that it creates (qore#7039); resolved before the registry is locked,
+    // as it walks the thread's stack; not resolved: the origin restrictions count (fails closed)
+    QoreParseOptions creation;
+    const bool creation_set = !qore_resolve_program_creation_record(creation);
+    // allocated before the registry is locked as well; used only if the reference has no context yet
+    std::unique_ptr<QoreSandboxContext> context(new QoreSandboxContext(false));
     auto& registry = call_reference_provenance_registry();
     std::unique_lock<std::shared_mutex> lock(registry.mutex);
     auto i = registry.contexts.find(ref);
     if (i != registry.contexts.end()) {
         // the sandbox provenance that the reference's construction captured; not yet applied by any call
-        i->second->origin_restrictions |= origin;
+        QoreSandboxContext& existing = *i->second;
+        // the restrictions for the creation of Programs that it counts, with those of the creating code: if they
+        // could not be resolved, the origin restrictions that it adds count (fails closed); as merged for a copy of
+        // an object (see qore_object_private::setCopyProvenance())
+        if (existing.program_creation_set) {
+            existing.setProgramCreationRestrictions(existing.getProgramCreationRestrictions()
+                | (creation_set ? creation : origin));
+        } else if (creation_set) {
+            existing.setProgramCreationRestrictions(existing.origin_restrictions | creation);
+        }
+        existing.origin_restrictions |= origin;
         return;
     }
-    std::unique_ptr<QoreSandboxContext> context(new QoreSandboxContext(false));
     context->origin_restrictions = origin;
+    if (creation_set) {
+        context->setProgramCreationRestrictions(creation);
+    }
     context->reference = true;
     registry.contexts.emplace(ref, context.get());
     context.release();

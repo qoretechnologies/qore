@@ -1226,6 +1226,30 @@ private:
     int tid = 0;
 };
 
+//! The restrictions that a Program that the code that started a thread or submitted its work would create takes
+/** Recorded with the restrictions of that code (ThreadData::thread_caller_restrictions and its lent-to restrictions)
+    by record(), as qore_record_program_creation_restrictions() records them for an object: the creation of a Program and the parsing of code in one on the thread
+    count these instead, as they would for that code itself: the restrictions of a Program with
+    PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code do not count, as that code could create
+    such a Program itself; not recorded (\a set false, also when the resolution failed): the restrictions of that
+    code count (fails closed) (qore#7039)
+*/
+struct QoreProgramCreationRecord {
+    //! the restrictions, if \a set
+    QoreParseOptions restrictions;
+    //! true if \a restrictions were recorded
+    bool set = false;
+
+    //! records the restrictions for the code that runs now if \a caller or \a lent_to has any, otherwise nothing
+    /** Nothing is to be recorded without them: the restrictions of that code count then, and there are none
+    */
+    DLLLOCAL void record(const QoreParseOptions& caller, const QoreParseOptions& lent_to);
+
+    DLLLOCAL bool operator==(const QoreProgramCreationRecord& other) const {
+        return set == other.set && (!set || restrictions == other.restrictions);
+    }
+};
+
 //! Adds the functional-domain restrictions of the code that submitted work to those of the code that started the
 //! thread while the work's references are released (qore#6844)
 /** For a release that runs on a thread of other code (a drain or a cancellation by the code that calls it): the
@@ -1245,6 +1269,8 @@ public:
 private:
     QoreParseOptions old_restrictions;
     QoreParseOptions old_lent_to;
+    //! the restrictions for the creation of Programs in effect before (ThreadData::thread_program_creation)
+    QoreProgramCreationRecord old_program_creation;
     uint64_t old_gen = 0;
     bool active = false;
 };
@@ -1613,9 +1639,10 @@ public:
     bool builtin_origin = false;
     //! true if @ref program_creation_restrictions holds the restrictions for the creation of Programs (qore#7039)
     bool program_creation_set = false;
-    //! The restrictions that a Program that the code that created an object of a builtin class would create takes
-    /** Recorded with the restrictions of that code (@ref origin_restrictions) for the object's builtin methods
-        (qore_record_program_creation_restrictions()): the creation of a Program and the parsing of code in one count
+    //! The restrictions that a Program that the code that created an object or call reference would create takes
+    /** Recorded with the restrictions of that code (@ref origin_restrictions) for the methods of the object (of a
+        builtin or a module's class) or the code of the call reference (qore_record_program_creation_restrictions(),
+        qore_capture_call_reference_origin()): the creation of a Program and the parsing of code in one count
         these instead (qore_caller_program_creation_restrictions()), as they would for that code itself: the
         restrictions of a Program with PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code do not
         count, as that code could create such a Program itself (qore#7039)
@@ -1664,6 +1691,10 @@ public:
     //! lent object's method lends nothing to them, so the work continued for a borrower is still the borrower's for
     //! the checks that do not lend (qore#6844)
     QoreParseOptions lent_to_restrictions;
+    //! The restrictions that a Program that the code that captured the context would create takes, recorded for
+    //! @ref caller_restrictions by QoreSandboxCapture, whose QoreSandboxCaptureHelper applies them to the thread: they
+    //! count for the creation of Programs in the work instead (not recorded for the other contexts; qore#7039)
+    QoreProgramCreationRecord caller_program_creation;
     //! True for a continuation that the module cleanup hands over (qore_module_cleanup_delegation() in the capturing
     //! thread): it can enter the Programs of the modules while the cleanup has closed them, applied with
     //! QoreModuleCleanupDelegateHelper (see qore_close_module_programs())
@@ -2500,6 +2531,9 @@ struct QoreThreadRuntimeParseOptions {
     //! the restrictions of the calling code as qore_caller_lent_to_restricts_domain() sees them (a lent object's
     //! method lends nothing to them); set for the steps of an operation of the async I/O controller (qore#6844)
     QoreParseOptions lent_to_domain_restrictions;
+    //! the restrictions that a Program that the calling code would create takes, recorded with
+    //! @ref caller_domain_restrictions (see ThreadData::thread_program_creation; qore#7039)
+    QoreProgramCreationRecord program_creation;
     //! the generation of the work of the capturing code, which the work that runs with the options continues
     //! (runtime_get_thread_generation()); 0 for options made otherwise, which leave the generation in effect (qore#7010)
     uint64_t work_gen = 0;
@@ -2511,8 +2545,8 @@ struct QoreThreadRuntimeParseOptions {
 
     DLLLOCAL QoreThreadRuntimeParseOptions(const QoreThreadRuntimeParseOptions& old) : po(old.po),
             override(old.override), caller_domain_restrictions(old.caller_domain_restrictions),
-            lent_to_domain_restrictions(old.lent_to_domain_restrictions), work_gen(old.work_gen),
-            new_work(old.new_work) {
+            lent_to_domain_restrictions(old.lent_to_domain_restrictions), program_creation(old.program_creation),
+            work_gen(old.work_gen), new_work(old.new_work) {
         refPrograms();
     }
 
@@ -2524,6 +2558,7 @@ struct QoreThreadRuntimeParseOptions {
             std::swap(override, copy.override);
             std::swap(caller_domain_restrictions, copy.caller_domain_restrictions);
             std::swap(lent_to_domain_restrictions, copy.lent_to_domain_restrictions);
+            std::swap(program_creation, copy.program_creation);
             std::swap(work_gen, copy.work_gen);
             std::swap(new_work, copy.new_work);
         }
@@ -2684,6 +2719,8 @@ private:
     uint64_t old_caller_restrictions_gen = 0;
     //! the lent-to restrictions in effect before (ThreadData::thread_lent_to_restrictions)
     QoreParseOptions old_lent_to_restrictions;
+    //! the restrictions for the creation of Programs in effect before (ThreadData::thread_program_creation)
+    QoreProgramCreationRecord old_program_creation;
     //! the generation of the work in effect before (see runtime_get_thread_generation())
     uint64_t old_work_gen = 0;
 

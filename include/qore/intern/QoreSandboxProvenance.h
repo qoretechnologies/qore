@@ -88,7 +88,9 @@ class QoreObject;
 //! Captures provenance, returning nullptr when no sandbox governs execution and no origin is recorded.
 /** @param code_pgm the Program whose code an object created now runs (its class's), or nullptr for an object of a
     builtin class: the functional-domain restrictions of the creating code are recorded too if the code runs where the
-    creating code is not on the stack (see qore_creation_origin_for()) (qore#6520, qore#6844)
+    creating code is not on the stack (see qore_creation_origin_for()) (qore#6520, qore#6844), with the restrictions
+    that a Program that the creating code would create takes, which the Programs that the object's methods create
+    take instead (qore_record_program_creation_restrictions(), qore#7039)
     @param spans true if a base class of the object's class has the code of another Program
     @param capability if not nullptr, set to true if the object is a capability (see qore_creation_by_lending_code())
     @param undetached if not nullptr and the creation is detached from trusting sandboxes (see
@@ -335,6 +337,14 @@ DLLLOCAL QoreParseOptions qore_creation_origin_restrictions();
     closed); see QoreSandboxContext::program_creation_restrictions
 */
 DLLLOCAL void qore_record_program_creation_restrictions(QoreSandboxContext& ctx);
+//! Resolves the restrictions that a Program that the code that runs now would create takes, without its restricted
+//! state (qore_caller_program_creation_restrictions() without the lock; qore#7039)
+/** For the restrictions that an object, a call reference, a thread or continued work records for the Programs that its
+    code creates (qore_record_program_creation_restrictions(), QoreProgramCreationRecord)
+
+    @return 0 if resolved, -1 if not (the restrictions recorded with them must count then: fails closed)
+*/
+DLLLOCAL int qore_resolve_program_creation_record(QoreParseOptions& restrictions);
 //! Captures a runtime call reference without changing the public subclass layout.
 DLLLOCAL void qore_capture_call_reference_provenance(const ResolvedCallReferenceNode* ref);
 DLLLOCAL void qore_release_call_reference_provenance(const ResolvedCallReferenceNode* ref);

@@ -1,0 +1,39 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of independent-restrictions-sandboxed.qtest: its objects and closures create independent Programs where
+# the code that created them is not on the stack
+
+%modern
+
+module IrsMaker {
+    version = "1.0";
+    desc = "creates independent Programs in its methods and closures (independent-restrictions-sandboxed.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace IrsMaker {
+#! returns True if an independent Program created now takes PO_NO_EXTERNAL_PROCESS
+public bool sub irs_taken() {
+    Program p(PO_NEW_STYLE, True);
+    return p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS);
+}
+
+#! creates independent Programs in its method
+public class IrsMakerObject {
+    #! returns True if an independent Program created now takes PO_NO_EXTERNAL_PROCESS
+    bool taken() {
+        return irs_taken();
+    }
+}
+
+#! returns a closure of the module that returns True if an independent Program that it creates takes
+#! PO_NO_EXTERNAL_PROCESS
+public code sub irs_closure() {
+    return bool sub () {
+        return irs_taken();
+    };
+}
+}
