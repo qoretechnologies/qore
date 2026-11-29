@@ -9927,16 +9927,18 @@ void qore_dbg_fail_next_program_creation_restrictions(int count) {
 //! methods create that fail as if no memory could be allocated (qore#7039)
 static std::atomic<int> dbg_fail_program_creation_records{0};
 
-void qore_dbg_fail_next_program_creation_records(int count) {
-    dbg_fail_program_creation_records.store(count > 0 ? count : 0);
+int qore_dbg_fail_next_program_creation_records(int count) {
+    // the failures still pending before: a test tells from it whether those it injected were taken
+    return dbg_fail_program_creation_records.exchange(count > 0 ? count : 0);
 }
 
 //! the number of the next merges of records of the restrictions for the creation of Programs
 //! (QoreProgramCreationRecord::merge()) that fail as if no memory could be allocated (qore#8023)
 static std::atomic<int> dbg_fail_program_creation_merges{0};
 
-void qore_dbg_fail_next_program_creation_merges(int count) {
-    dbg_fail_program_creation_merges.store(count > 0 ? count : 0);
+int qore_dbg_fail_next_program_creation_merges(int count) {
+    // the failures still pending before: a test tells from it whether those it injected were taken
+    return dbg_fail_program_creation_merges.exchange(count > 0 ? count : 0);
 }
 
 //! returns true if one of the next resolutions counted by \a counter must fail, and counts it

@@ -3485,10 +3485,14 @@ DLLLOCAL void qore_dbg_fail_next_program_creation_restrictions(int count);
 //! Makes the next \a count resolutions of the restrictions that an object records for the Programs that its builtin
 //! methods create (qore_record_program_creation_restrictions()) fail as if no memory could be allocated (debug builds,
 //! for tests; qore#7039)
-DLLLOCAL void qore_dbg_fail_next_program_creation_records(int count);
+/** @return the number of the failures injected before that were still pending (qore#8023)
+*/
+DLLLOCAL int qore_dbg_fail_next_program_creation_records(int count);
 //! Makes the next \a count merges of records of the restrictions for the creation of Programs
 //! (QoreProgramCreationRecord::merge()) fail as if no memory could be allocated (debug builds, for tests; qore#8023)
-DLLLOCAL void qore_dbg_fail_next_program_creation_merges(int count);
+/** @return the number of the failures injected before that were still pending
+*/
+DLLLOCAL int qore_dbg_fail_next_program_creation_merges(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside

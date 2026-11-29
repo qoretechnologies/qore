@@ -390,7 +390,8 @@ code sub make_remove() {
         Program u = unrestricted();
         foreach hash<auto> i in (restrictedPrograms().pairIterator()) {
             Program r = i.value;
-            hash<string, auto> rv = map {$1.key: r.callFunction("run", $1.value)}, u.callFunction("calls").pairIterator();
+            hash<string, auto> rv = map {$1.key: r.callFunction("run", $1.value)},
+                u.callFunction("calls").pairIterator();
             assertEq(expectedCalls(True), rv, i.key + ": U called by R");
             assertEq({"closure": True, "builtin reference": True},
                 r.callFunction("run", u.callFunction("call_ref", "nested_module_code")),
@@ -438,6 +439,8 @@ code sub make_remove() {
         call_function("dbg_fail_next_program_creation_merges", 1);
         code c = r.callFunction("run_in_thread", u.callFunction("call_ref", "make_closure"));
         assertEq(True, c(), "not merged");
+        # the failure injected was taken by that merge
+        assertEq(0, call_function("dbg_fail_next_program_creation_merges", 0), "the injected failure was used");
         c = r.callFunction("run_in_thread", u.callFunction("call_ref", "make_closure"));
         assertEq(True, c(), "merged");
 %else
@@ -602,12 +605,16 @@ code sub make_remove() {
             Program r = restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
             assertEq(True, r.callFunction("run_in_thread", u.callFunction("make_record_fails", fail)),
                 "R: not recorded");
+            assertEq(0, call_function("dbg_fail_next_program_creation_records", 0),
+                "R: the injected failure was used");
             assertEq(True, r.callFunction("run_in_thread", u.callFunction("calls").nested), "R: recorded");
         }
         # R with %no-child-restrictions: all of R's restrictions count when the record could not be made
         Program r = restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
         assertEq(True, r.callFunction("run_in_thread", u.callFunction("make_record_fails", fail)),
             "lifting R: not recorded");
+        assertEq(0, call_function("dbg_fail_next_program_creation_records", 0),
+            "lifting R: the injected failure was used");
         assertEq(False, r.callFunction("run_in_thread", u.callFunction("calls").nested), "lifting R: recorded");
 %else
         testSkip("needs a debug build of the library");
