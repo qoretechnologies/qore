@@ -567,7 +567,8 @@ int main() {
         };
         for (const ExitReleaseCase& c : cases) {
             ok = check(pgm, c.label, O::IteratorCreate, static_cast<uint8_t>(G::IteratorCreate), {}, iterable,
-                c.error, false, false, QORE_AOT_BINARY_VERSION, 3, 0, nullptr, nullptr, c.error ? nullptr : &read_values,
+                c.error, false, false, QORE_AOT_BINARY_VERSION, 3, 0, nullptr, nullptr,
+                c.error ? nullptr : &read_values,
                 c.restores, c.restores == &before ? QoreIRExceptionExitRestore::BeforeHandlers
                     : QoreIRExceptionExitRestore::None, nullptr, &c.releases, {1}) && ok;
             ++count;

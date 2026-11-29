@@ -219,7 +219,8 @@ const Cases = (
     "map_select_it", "hmap_it", "take_it", "foreach_it", "foldl_it_handler", "foldl_acc_handler", "foldl_it_normal",
     "foldl_args", "foldl_nested", "foldl_nested_outer", "foldl_loop", "foldl_break", "foldl_after", "foldl_rethrow",
     "foldl_handler_after", "foldl_dtor", "foldl_acc_ctx", "foldl_next", "foldl_dtor_raises",
-    "foldl_acc_dtor_raises", "foldl_in_foreach", "foldl_ret", "foldl_arg", "foldl_in_maps", "foldl_in_three", "foldl_weak",
+    "foldl_acc_dtor_raises", "foldl_in_foreach", "foldl_ret", "foldl_arg", "foldl_in_maps", "foldl_in_three",
+    "foldl_weak",
     "foldl_locals", "foldl_before_first", "foldl_on_error", "foldl_on_exit", "foldl_dismiss",
 );
 
