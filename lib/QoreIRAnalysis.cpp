@@ -8231,9 +8231,14 @@ static size_t qore_ir_prune_unreachable_blocks(QoreIRFunction& func) {
                         || inst.opcode == QoreIROpcode::IteratorNextSelectors) {
                     auto& values = static_cast<QoreIRIteratorNextInstruction&>(inst).release_values;
                     values.erase(std::remove_if(values.begin(), values.end(), is_removed_value), values.end());
-                } else if (inst.opcode == QoreIROpcode::IteratorCreate) {
+                } else if (inst.opcode == QoreIROpcode::IteratorCreate
+                        || inst.opcode == QoreIROpcode::IteratorCreateIterate
+                        || inst.opcode == QoreIROpcode::IteratorCreateSelectors
+                        || inst.opcode == QoreIROpcode::IteratorCreateSource) {
                     // the values that the frame's exit releases before the iterator (qore#7930), and the temporaries
-                    // of a fold's expression, released before them (qore#7976)
+                    // of a fold's expression, released before them (qore#7976), also of a fold over a fused pipeline,
+                    // whose iterator can be created by any of them and whose expression a constant predicate can make
+                    // unreachable (qore#7974)
                     auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
                     for (std::vector<QoreIRValue>* values : {&create.exit_release_values, &create.exit_release_temps}) {
                         values->erase(std::remove_if(values->begin(), values->end(), is_removed_value),

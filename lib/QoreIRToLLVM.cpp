@@ -19409,10 +19409,18 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
             }
         }
         for (const QoreIRIteratorCreateInstruction* create : folds) {
+            // the values that IteratorNext gives (the first element too); in a list with none, the element of a fold
+            // over a fused pipeline whose last stage is a map, the last value (qore#7974)
+            bool element_given = false;
             for (const QoreIRValue& v : create->exit_release_values) {
                 if (v.isValid() && elements.count(v.id)) {
                     operand_remaining_uses[v.id]++;
+                    element_given = true;
                 }
+            }
+            if (!element_given && !create->exit_release_values.empty()
+                    && create->exit_release_values.back().isValid()) {
+                operand_remaining_uses[create->exit_release_values.back().id]++;
             }
         }
     }
