@@ -90,23 +90,16 @@ QoreHashNode* WebSocketClientPollOperationPriv::continuePoll(ExceptionSink* xsin
 
     int poll_events = 0;
 
-    // --- Phase 1: Drive active send operation ---
-    if (send_op) {
-#ifdef DEBUG
-        // what another thread's abort() does while the send operation is in progress: it closes the socket under it
-        if (PollStateCloseHook::take(this, "send-poll")) {
-            ExceptionSink abort_xsink;
-            abort(&abort_xsink);
-            abort_xsink.clear();
-            PollStateCloseHook::fired(goalReached());
-        }
-#endif
-        int send_events = qore_socket_poll_events_ops::continuePollEvents(send_op, xsink);
+    // the readiness that the active send operation waits for
+    int send_wait = 0;
+    // drives the active send operation; returns -1 if the operation has failed (the exception is raised)
+    auto drive_send = [&]() -> int {
+        send_wait = qore_socket_poll_events_ops::continuePollEvents(send_op, xsink);
         if (*xsink) {
             setError(xsink);
-            return nullptr;
+            return -1;
         }
-        if (!send_events) {
+        if (!send_wait) {
             // Send complete or failed
             if (send_op->goalReached()) {
                 releaseSendOp(xsink);
@@ -118,11 +111,25 @@ QoreHashNode* WebSocketClientPollOperationPriv::continuePoll(ExceptionSink* xsin
                         "send operation failed without reaching goal");
                 }
                 setError(xsink);
-                return nullptr;
+                return -1;
             }
-        } else {
-            // TLS can require the opposite direction to finish this operation.
-            poll_events |= send_events;
+        }
+        return 0;
+    };
+
+    // --- Phase 1: Drive active send operation ---
+    if (send_op) {
+#ifdef DEBUG
+        // what another thread's abort() does while the send operation is in progress: it closes the socket under it
+        if (PollStateCloseHook::take(this, "send-poll")) {
+            ExceptionSink abort_xsink;
+            abort(&abort_xsink);
+            abort_xsink.clear();
+            PollStateCloseHook::fired(goalReached());
+        }
+#endif
+        if (drive_send()) {
+            return nullptr;
         }
     }
 
@@ -201,6 +208,19 @@ QoreHashNode* WebSocketClientPollOperationPriv::continuePoll(ExceptionSink* xsin
             }
         }
     }
+
+    // --- Phase 2e: Send again after the read ---
+    // a TLS write waits for readability without writing (SOCK_POLLIN) while the read of a partly received TLS record
+    // must be retried first; the receive above can have completed the record, and the peer may send nothing more
+    // before it gets the message, so the send is driven again now that the read has run (TLS can require the
+    // opposite direction to finish this operation: then it waits again; qore#8065)
+    if (send_wait == SOCK_POLLIN && send_op && !goalReached()) {
+        if (drive_send()) {
+            return nullptr;
+        }
+    }
+    // TLS can require the opposite direction to finish the send operation
+    poll_events |= send_wait;
 
     // --- Phase 2b'': Protocol error ---
     // after a protocol error of the server, the connection ends once the close frame is written: the server's close
