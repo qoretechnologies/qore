@@ -169,6 +169,9 @@ LoanHandler sub mk() { return new LoanHandler(); }
         addTestCase("code that has the server cannot lend the dispatch of its thread", \loanAccessTest());
         addTestCase("the calls of a tenant's own controller cannot lend the dispatch of the server's request",
             \foreignControllerTest());
+        addTestCase("a request for another handler whose session's dispatch cannot be lent is refused",
+            \refusedLendTest());
+        addTestCase("the code of a handler cannot replace the dispatch counter of its listener", \counterAccessTest());
         set_return_value(main());
     }
 
@@ -271,6 +274,60 @@ LoanHandler sub mk() { return new LoanHandler(); }
             }
         }();
         assertEq("stopped", stopped.get(HangGuard), "the server stops");
+    }
+
+    #! a session's thread whose dispatch cannot be lent does not run a request for another handler without the loan
+    #! (a stop of the server in it would wait for the session's thread): the request is answered with 503 and the
+    #! connection is closed, which ends the session
+    refusedLendTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpListener::dbgSetRefuseLendHook()");
+        }
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        SessionHandler sh();
+        server.setHandler("session", "^session", NOTHING, sh);
+        server.setHandler("other", "^other", NOTHING, new StopHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        Socket s();
+        s.connect("127.0.0.1:" + port, HangGuard);
+        on_exit s.close();
+        string host = "Host: 127.0.0.1:" + port + "\r\n";
+        s.send("GET /session/start HTTP/1.1\r\n" + host + "\r\n");
+        hash<auto> resp = s.readHTTPHeader(HangGuard);
+        string body = s.recv(int(resp."content-length"), HangGuard);
+        int session_tid = int((body =~ x/^session ([0-9]+) /)[0]);
+
+        call_static_method("HttpServer::HttpListener", "dbgSetRefuseLendHook", bool sub () { return True; });
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetRefuseLendHook");
+        s.send("GET /other/x HTTP/1.1\r\n" + host + "\r\n");
+        resp = s.readHTTPHeader(HangGuard);
+        assertEq(503, resp.status_code, "the request is refused");
+        assertEq("close", resp.connection.lwr(), "the connection is closed after the response");
+        assertEq(session_tid, sh.closed.get(HangGuard), "the session ends with its connection");
+    }
+
+    #! the dispatch counter of a listener is read by the code of its handlers, never replaced: the handlers of all
+    #! tenants share the listener's object
+    counterAccessTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        assertThrows("PARSE-EXCEPTION", sub () {
+            p.parse("%requires HttpServerUtil
+sub replace(HttpListenerInterface l) {
+    l.dispatch_counter = new Counter();
+}
+", "tenant");
+        }, NOTHING, "code that is not of the listener's class cannot assign the counter");
+        # it reads it with the getter
+        Program r(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        r.parse("%requires HttpServerUtil
+*Counter sub read(HttpListenerInterface l) {
+    return l.getDispatchCounter();
+}
+", "tenant");
+        assertTrue(r.existsFunction("read"), "code that is not of the listener's class reads the counter");
     }
 
     #! a request for another handler on a session's connection is answered while the handler pool gives no task to a

@@ -231,7 +231,7 @@ public class HttpAsyncSocketIoController {
         /** Kept out of the listeners' registrations and the connections' entries, which are copied on every request: a
             connection's listener is found by its \c listener member on the paths of a drain (see
             stateOfListenerUnlocked()), and the dispatch Counter of a request by its listener
-            (@ref HttpServer::HttpListenerInterface::dispatch_counter "HttpListenerInterface::dispatch_counter")
+            (@ref HttpServer::HttpListenerInterface::getDispatchCounter() "HttpListenerInterface::getDispatchCounter()")
         */
         hash<string, HttpListenerDrainState> listener_states = {};
 
@@ -2305,7 +2305,7 @@ public class HttpAsyncSocketIoController {
     private HttpListenerDrainState newDrainState(object listener_obj, *HttpServer::HttpListenerInterface http_listener) {
         HttpListenerDrainState lds();
         lds.listener_obj = listener_obj;
-        lds.dispatch_count = (http_listener ? http_listener.dispatch_counter : NOTHING) ?? dispatch_count;
+        lds.dispatch_count = (http_listener ? http_listener.getDispatchCounter() : NOTHING) ?? dispatch_count;
         return lds;
     }
 
@@ -5772,7 +5772,7 @@ public class HttpAsyncSocketIoController {
             }
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the parameter,
             # not from the locals that the request's closure captures, whose access costs more
-            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
+            dispatch_counter = (cinfo.listener ? cinfo.listener.getDispatchCounter() : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
         }
         # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher worker),
@@ -6209,7 +6209,7 @@ public class HttpAsyncSocketIoController {
             }
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the parameter,
             # not from the locals that the request's closure captures, whose access costs more
-            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
+            dispatch_counter = (cinfo.listener ? cinfo.listener.getDispatchCounter() : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
         }
         # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher worker),
@@ -8294,7 +8294,7 @@ class HttpDrainToken {
 #! The state of the drain of a listener whose stop has started (qore#7692)
 /** Created for every listener that the controller registers (HttpAsyncSocketIoController::listener_states), and found
     by its listener object on the paths of a drain; a request's dispatch is counted by the Counter of its listener
-    (HttpListenerInterface::dispatch_counter), so that the connections' entries, which are copied on every request,
+    (HttpListenerInterface::getDispatchCounter()), so that the connections' entries, which are copied on every request,
     carry nothing for it.  Its fields are written with the controller's lock held
 */
 class HttpListenerDrainState {
@@ -8304,7 +8304,7 @@ class HttpListenerDrainState {
 
         #! Counts the HTTP/1.1 requests of the listener that are dispatched to a handler: such a connection has no
         #! entry until the request's result has been handled; the Counter of the listener
-        #! (@ref HttpServer::HttpListenerInterface::dispatch_counter "HttpListenerInterface::dispatch_counter"),
+        #! (@ref HttpServer::HttpListenerInterface::getDispatchCounter() "HttpListenerInterface::getDispatchCounter()"),
         #! or the controller's own one
         Counter dispatch_count;
 

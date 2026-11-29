@@ -8509,6 +8509,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         #! the test hook that each request calls when it starts (see dbgSetRequestHook())
         static *code<nothing(HttpListener)> dbg_request_hook;
 
+        #! the test hook that refuses the lend of a persistent session's dispatch (see dbgSetRefuseLendHook())
+        static *code<bool()> dbg_refuse_lend_hook;
+
         #! the test hook that stop() calls at each phase of the listener's drain and stop (see dbgSetStopPhaseHook())
         static *code<nothing(HttpListener, string)> dbg_stop_phase_hook;
 
@@ -9513,6 +9516,28 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 "process control";
         }
         dbg_stopping_hook = hook;
+    }
+
+    #! Sets the test hook that refuses the lend of the dispatch of a persistent session's thread; a debug build of the
+    #! library only
+    /** For tests: the hook is called in the session's thread before it lends its dispatch for a request for another
+        handler than the session's; if it returns @ref True "True", the lend is refused, as when the thread runs no
+        dispatch of the server's controller (qore#7011).  It is process-wide, so only trusted code with process control
+        can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetRefuseLendHook(*code<bool()> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the lend refusal hook of HTTP listeners");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the lend refusal hook of HTTP listeners from a context with "
+                "restricted process control";
+        }
+        dbg_refuse_lend_hook = hook;
     }
 
     #! Sets the test hook that each request calls when it starts; a debug build of the library only
@@ -11492,7 +11517,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         its own, as on a connection without a session.
 
         A request that cannot run on another thread (no thread can be started, the code may not run in another
-        thread, or its task is released without having run) is answered with a 503 (Service Unavailable) response, and a
+        thread, or its task is released without having run), or whose session's thread runs no dispatch of the
+        server's controller that it can lend, is answered with a 503 (Service Unavailable) response, and a
         request whose thread raises an exception that the handling does not answer with a 500 (Internal Server
         Error) response; the exception is logged with its call stack and chained exceptions, and the connection is
         closed after the response.
@@ -11517,11 +11543,18 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         *object loan;
         if (loan_calls) {
             try {
+                # test hook (a debug build of the library only): the lend is refused
+                if (Option::HAVE_LIBRARY_DEBUGGING && dbg_refuse_lend_hook && dbg_refuse_lend_hook()) {
+                    throw "HTTP-DISPATCH-LOAN-ERROR", "the lend is refused by the test hook";
+                }
                 loan = loan_calls.lend();
             } catch (hash<ExceptionInfo> ex) {
-                # not expected: the session's thread runs a dispatch of the server's controller
-                logError("cid %d: the dispatch of the persistent session's thread cannot be lent: %s: %s", cx.id,
-                    ex.err, ex.desc);
+                # the session's thread runs no dispatch of the server's controller (its dispatch was ended): the
+                # request is not run without the loan, as a stop of the server in it would wait for this thread
+                logError("cid %d: the dispatch of the persistent session's thread cannot be lent: %s: %s; the request "
+                    "for another handler is refused and the connection is closed", cx.id, ex.err, ex.desc);
+                sendOtherHandlerError(s, \cx, 503, "Service Unavailable");
+                return;
             }
         }
         on_exit if (loan) {
