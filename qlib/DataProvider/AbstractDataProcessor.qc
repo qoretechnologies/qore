@@ -419,11 +419,13 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         every column has one value for each record: a field that a record does not have is @ref nothing in that
         record's row.  Each value is one cell of its column, a list value as well.
 
-        Use recordsToHashList() where records with different fields are an error, as when they are written.
+        Use recordsToHashList() where records with different fields are an error.
 
         @param records the record hashes
 
-        @return the hash-of-lists block of the records; an empty hash if there are no records
+        @return the hash-of-lists block of the records; an empty hash if there are no records or if no record has a
+        field, as a hash of lists with no columns cannot give the number of its records: such records are kept as a
+        list of empty hashes (see hasOnlyEmptyRecords() and @ref dataprovider_bulk_empty_records)
 
         @throw PROCESSOR-SHAPE-ERROR a value is not a hash
 
@@ -449,6 +451,29 @@ public class AbstractDataProcessor inherits Qore::Serializable {
             }
         }
         return result;
+    }
+
+    #! Returns True if the value is a list of records that all have no fields
+    /** A hash of lists with no columns cannot give the number of its records, so a block of records that all have no
+        fields is a @ref DataProviderShape::RowRecords "RowRecords" list of empty hashes, which keeps one value for
+        each record; see @ref dataprovider_bulk_empty_records
+
+        @param data the value to test
+
+        @return True if \a data is a list of one or more hashes that have no fields
+
+        @since %DataProvider 3.13
+    */
+    static bool hasOnlyEmptyRecords(auto data) {
+        if (data.typeCode() != NT_LIST || !data) {
+            return False;
+        }
+        foreach auto rec in (data) {
+            if (rec.typeCode() != NT_HASH || rec) {
+                return False;
+            }
+        }
+        return True;
     }
 
     #! Appends a hash-of-lists block to another, giving the fields that only one of them has no value in the rows of the other

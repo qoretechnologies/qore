@@ -3176,6 +3176,13 @@
     - the error of a locked @ref FileDataProvider::FileDataProvider "FileDataProvider" that refuses a path names no
       host directory to code restricted from external information (@ref filedataprovider_root_lock;
       <a href="https://github.com/qoretechnologies/qore/issues/7927">issue 7927</a>)
+    - bulk reads and writes of @ref dataproviderintro "DataProvider" records with no fields no longer lose them, and
+      the list overloads of bulk creates and upserts align records with different fields instead of refusing them
+      (see @ref dataprovider_bulk_empty_records)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7980">issue 7980</a>)
+    - the bulk inserter and upserter of @ref dataproviderintro "DataProvider" write the values of a bulk block that
+      are not lists as a value of each of its records instead of dropping them
+      (<a href="https://github.com/qoretechnologies/qore/issues/7982">issue 7982</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
