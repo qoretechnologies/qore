@@ -100,9 +100,11 @@ class HostDtor {
 
 #! two closures that share the captured variables \a a and \a b, and capture an object too: the first one returns
 #! them, the second one sets \a a and \a b
-list<code> sub host_closure_pair(auto av, auto bv, HostBox o) {
+list<code> sub host_closure_pair(auto av, auto bv, HostBox ov) {
+    # declared and used in this order, so that the object is the last variable that the first closure captured
     auto a = av;
     auto b = bv;
+    HostBox o = ov;
     return (auto sub () { return (a, b, o); }, sub (auto v) { a = v; b = v; });
 }
 
