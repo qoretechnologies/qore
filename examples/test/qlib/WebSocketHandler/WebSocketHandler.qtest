@@ -369,11 +369,31 @@ class StopTestWsHandler inherits WebSocketHandler {
     }
 }
 
+#! a connection of DeregisterTestWsHandler: tells the handler when it is registered (qore#8042)
+class DeregisterTestWsConnection inherits WebSocketConnection {
+    private {
+        #! each registered connection is reported here
+        Queue registered_queue;
+    }
+
+    constructor(WebSocketHandler handler, Queue registered_queue) : WebSocketConnection(handler) {
+        self.registered_queue = registered_queue;
+    }
+
+    #! called once the connection is in the handler's connections (after the server sent the 101 response)
+    registered() {
+        registered_queue.push(True);
+    }
+}
+
 #! WebSocket handler that records what its deregistration hook sees (qore#8042)
 class DeregisterTestWsHandler inherits WebSocketHandler {
     public {
         #! the connection IDs that each deregistration hook saw
         Queue seen();
+        #! one entry each time a connection has been registered: the server registers a connection after it sent the
+        #! 101 response, so a client's connect() can return before the handler has the connection
+        Queue registered_q();
         #! counts down when a deregistration hook has started, if hold is set
         Counter in_hook(1);
         #! a deregistration hook that holds waits for this to count down
@@ -383,6 +403,10 @@ class DeregisterTestWsHandler inherits WebSocketHandler {
     }
 
     constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new DeregisterTestWsConnection(self, registered_q);
     }
 
     deregisterConnectionImpl(WebSocketConnection wsc) {
@@ -1349,7 +1373,10 @@ class WebSocketHandlerTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
             }
         }
-        # both connections are registered once each has been sent a message
+        # the handler registers each connection after its 101 response, so a client's connect() can return first: a
+        # message sent before then misses it
+        assertTrue(h.registered_q.get(StopRecvTimeout), "the first connection is registered");
+        assertTrue(h.registered_q.get(StopRecvTimeout), "the second connection is registered");
         h.sendAll("both");
         assertEq("both", q1.get(StopRecvTimeout), "the first client's message");
         assertEq("both", q2.get(StopRecvTimeout), "the second client's message");
@@ -1394,8 +1421,10 @@ class WebSocketHandlerTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
             }
         }
+        # the handler registers the connection after its 101 response, so connect() can return first
+        assertTrue(h.registered_q.get(StopRecvTimeout), "the connection is registered");
         h.sendAll("registered");
-        assertEq("registered", q.get(StopRecvTimeout), "the connection is registered");
+        assertEq("registered", q.get(StopRecvTimeout), "the connection gets a message");
 
         Counter disconnected(1);
         background sub () {
