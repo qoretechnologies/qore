@@ -174,10 +174,10 @@ class LIt inherits It {
 sub foldl_inner_src() { auto r = foldl g($1.n, (foldl g($1.n, $2.n, "fa2"), new LIt("fa")).n, "none"), new LIt("fb"); }
 # the value of an inner fold, a temporary receiver, when the outer fold's call raises
 sub foldl_recv() {
-    auto r = foldl g($1.n, (foldl g($1.n, $2.n, "none"), new LIt("bc")).n, "bc1+bc2"), new LIt("bd");
+    auto r = foldl g($1.n, (foldl g($1.n, $2.n, "none"), new LIt("ga")).n, "ga1+ga2"), new LIt("gb");
 }
 # a temporary whose method raises
-sub foldl_recv_method() { auto r = foldl g($1.n, new H("t" + $2.n).raise("tbe2"), "none"), new LIt("be"); }
+sub foldl_recv_method() { auto r = foldl g($1.n, new H("t" + $2.n).raise("tgc2"), "none"), new LIt("gc"); }
 # the value of an inner fold whose method raises
 sub foldl_recv_inner() {
     auto r = foldl g($1.n, (foldl g($1.n, $2.n, "none"), new LIt("bf")).raise("bf1+bf2"), "none"), new LIt("bg");
@@ -284,6 +284,10 @@ sub foldl_in_maps_handler() {
         log += "inner catch";
     }
 }
+# three operators around a fold that raises (two maps and a select)
+sub foldl_in_three() {
+    list r = map (select (map (foldl g($1.n, $2.n, "bc3"), new It("bc")), new It("bd", 2)), $1), new It("be", 2);
+}
 # a weak reference and locals as the fold's values ($1 and $2)
 sub foldl_weak() {
     H s1 = new H("ax1");
@@ -333,8 +337,9 @@ const Cases = (
     "foldl_inner_handler", "foldl_recv_handler", "foldl_map_recv", "foldl_inner_normal", "foldl_map_part",
     "foldl_select_part", "foldl_map_part_nested", "foldl_map_list", "foldl_select_list", "foldl_map_new",
     "foldl_dtor_raises", "foldl_acc_dtor_raises", "foldl_in_foreach", "foldl_ret", "foldl_arg", "foldl_in_maps",
-    "foldl_in_maps_iters", "foldl_in_maps_lists", "foldl_in_maps3", "foldl_in_maps_new", "foldl_in_maps_handler",
-    "foldl_weak", "foldl_locals", "foldl_before_first", "foldl_on_error", "foldl_on_exit", "foldl_dismiss",
+    "foldl_in_three", "foldl_in_maps_iters", "foldl_in_maps_lists", "foldl_in_maps3", "foldl_in_maps_new",
+    "foldl_in_maps_handler", "foldl_weak", "foldl_locals", "foldl_before_first", "foldl_on_error", "foldl_on_exit",
+    "foldl_dismiss",
 );
 
 #! a debugger that lets the program run: while it is attached, the functions of an AOT executable run their debug IR

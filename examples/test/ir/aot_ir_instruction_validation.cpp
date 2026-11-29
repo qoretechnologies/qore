@@ -605,15 +605,17 @@ int main() {
         };
         for (const ExitReleaseCase& c : cases) {
             ok = check(pgm, c.label, O::IteratorCreate, static_cast<uint8_t>(G::IteratorCreate), {}, iterable,
-                c.error, false, false, QORE_AOT_BINARY_VERSION, 3, 0, nullptr, nullptr, c.error ? nullptr : c.inspect,
+                c.error, false, false, QORE_AOT_BINARY_VERSION, 3, 0, nullptr, nullptr,
+                c.error ? nullptr : c.inspect,
                 c.restores, c.restores == &before ? QoreIRExceptionExitRestore::BeforeHandlers
                     : QoreIRExceptionExitRestore::None, nullptr, &c.releases, {1}) && ok;
             ++count;
         }
     }
     // the exit releases of a fold's iterator written by qore_aot_write_ir_catch_tables() are read back by
-    // qore_aot_read_ir_catch_tables() (qore#7930), with the temporaries of its expression (qore#7976); the writer refuses exit releases for an iterator that the frame's
-    // exit does not release before the handlers, which the reader refuses
+    // qore_aot_read_ir_catch_tables() (qore#7930), with the temporaries of its expression (qore#7976); the writer
+    // refuses exit releases for an iterator that the frame's exit does not release before the handlers, which the
+    // reader refuses
     {
         QoreIRFunction func("exit-release-round-trip");
         QoreIRBasicBlock* entry = func.createBlock("entry");
