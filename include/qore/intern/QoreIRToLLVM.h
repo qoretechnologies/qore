@@ -1217,6 +1217,10 @@ private:
     //! (giveFallbackArgCleanupCopies()): the fast path empties them, the fallback leaves them as the runtime does,
     //! and the release of a slot tests it inline, so that LLVM removes the release from the fast path (qore#7850)
     std::unordered_set<llvm::Value*> fallback_given_cleanup_slots;
+    //! Argument cleanup arrays that a call gives to qore_rt_clear_given_arg_cleanups() (emitArgCleanupClearIntern()):
+    //! the addresses of their slots escape the function on the fast path too, so the cold fallback of the call is
+    //! given the slots themselves (see giveFallbackArgCleanupCopies())
+    std::unordered_set<llvm::Value*> runtime_cleared_arg_cleanups;
     //! Cleanup allocas that the call that uses their value clears when it returns (the slots of the reads of foreach
     //! variables that keep the object of a weak reference for a call, qore#6594): they hold a value only between the
     //! read and the call, so only an exception edge or an exit releases them, not the end of the statement
@@ -1876,6 +1880,11 @@ private:
         stores and its release on the fast path too (qore#7850).  Returns @a arg_cleanups itself for an array that
         buildArgCleanupArray() did not make or makes only when a read through a reference holds its value (it may be
         null).  The release of a copied slot tests it inline (fallback_given_cleanup_slots, emitCleanupSlotRelease()).
+        Returns @a arg_cleanups itself too for an array that the fast path of the call gives to
+        qore_rt_clear_given_arg_cleanups() (runtime_cleared_arg_cleanups; the fast path is emitted first): the
+        addresses of its slots escape on the fast path too, so the copies would not let LLVM promote the slots or fold
+        the tests of their releases, and the tests would only add two blocks for each release, which counts against
+        getBigFunctionThreshold() and can keep the exit cleanup calls (inlineExitCleanupCalls(), big-fn).
 
         @param copied_slots [out] each slot and its copy, which restoreFallbackArgCleanupCopies() copies back after
         the call

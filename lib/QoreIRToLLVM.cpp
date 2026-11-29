@@ -7640,14 +7640,15 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     }
     if (!kept) {
         if (const size_t big_fn_threshold = getBigFunctionThreshold()) {
-            // a block after each call, and two for each release that tests its slot
+            // a block after each call, and two for each release that tests its slot (emitInvokeSlotRelease(),
+            // emitCleanupSlotRelease())
             size_t added = calls.size();
             for (const ExitCleanupCall& c : calls) {
                 const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
-                const std::unordered_set<llvm::Value*>& tested = c.invoke ? unary_result_slots
-                    : released_constructor_slots;
                 for (unsigned j = c.first; j < c.first + c.count; ++j) {
-                    if (tested.count(table.slots[j])) {
+                    llvm::Value* slot = table.slots[j];
+                    if (c.invoke ? unary_result_slots.count(slot) != 0
+                            : (released_constructor_slots.count(slot) || fallback_given_cleanup_slots.count(slot))) {
                         added += 2;
                     }
                 }
@@ -11108,6 +11109,9 @@ void QoreIRToLLVM::emitArgCleanupClearIntern(llvm::Module& module,
     }
     // the arguments given to the call are released in its frame, unless an exception is pending: then the caller
     // releases them after the value of the call (see qore_rt_clear_given_arg_cleanups())
+    // the addresses of the slots escape here: a cold fallback of the call is given the slots themselves (see
+    // giveFallbackArgCleanupCopies())
+    runtime_cleared_arg_cleanups.insert(arg_cleanups);
     auto clear_helper = module.getOrInsertFunction(
         "qore_rt_clear_given_arg_cleanups",
         llvm::FunctionType::get(
@@ -15440,8 +15444,10 @@ llvm::Value* QoreIRToLLVM::giveFallbackArgCleanupCopies(llvm::Function* llvm_fun
     // an array that buildArgCleanupArray() gives only when a read through a reference holds its value may be null,
     // and is given as it is
     auto slots_it = arg_cleanup_array_slots.find(arg_cleanups);
-    if (slots_it == arg_cleanup_array_slots.end()
+    if (slots_it == arg_cleanup_array_slots.end() || runtime_cleared_arg_cleanups.count(arg_cleanups)
             || QORE_ENV_IS_SET("QORE_DISABLE_AOT_FALLBACK_PRIVATE_ARG_CLEANUPS")) {
+        // the fast path gives the slots to the runtime too: copies would gain nothing, and the tests of their
+        // releases would add blocks
         return arg_cleanups;
     }
     const std::vector<llvm::Value*>& slots = slots_it->second;
@@ -18527,6 +18533,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     released_constructor_slots.clear();
     arg_cleanup_array_slots.clear();
     fallback_given_cleanup_slots.clear();
+    runtime_cleared_arg_cleanups.clear();
     call_return_cleanup_allocas.clear();
     rarely_held_cleanup_allocas.clear();
     element_read_held_flag = nullptr;
