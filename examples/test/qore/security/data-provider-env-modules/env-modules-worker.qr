@@ -14,8 +14,16 @@ bool sub probe(string mod_path, int po, *bool sandbox) {
     on_exit unsetenv("QORE_DATA_PROVIDERS");
     Program p(PO_NEW_STYLE | po, True);
     p.loadModule("DataProvider");
+    # a sandboxed caller may also be refused setenv() itself (qore#7872), which leaves the module unloaded as well
     p.parse(sprintf("sub probe() {
-    setenv('QORE_DATA_PROVIDERS', %y);
+    try {
+        setenv('QORE_DATA_PROVIDERS', %y);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != 'PROCESS-ACCESS-DENIED') {
+            rethrow;
+        }
+        return;
+    }
     try {
         DataProvider::getFactory('qore-test-no-such-factory');
     } catch (hash<ExceptionInfo> ex) {
