@@ -117,11 +117,12 @@ class LinenoiseCallbackReplacedTest inherits QUnit::Test {
         string script_cmd = PlatformOS == "Linux"
             ? sprintf("script -q -c %s /dev/null", shell_quote(inner))
             : sprintf("script -q /dev/null sh -c %s", shell_quote(inner));
-        # BSD script needs its input from a pipe, not a named pipe, so cat relays it; the shell opens the named pipe
-        # before it starts anything, so the input written to it is never lost, and does not wait for cat, which ends
-        # when the test closes the input
-        string cmd = sprintf("exec 3< %s > %s 2>&1; (cat <&3 3<&- &) | %s 3<&-", shell_quote(in_path),
-            shell_quote(out_path), script_cmd);
+        # BSD script needs its input from a pipe, not a named pipe, so head relays it; the shell opens the named pipe
+        # before it starts anything, so the input written to it is never lost, and does not wait for head, which ends
+        # when it has relayed the input: not on the end of the named pipe, which a read that waits when the test closes
+        # the input can miss on macOS (#8000)
+        string cmd = sprintf("exec 3< %s > %s 2>&1; (head -c %d <&3 3<&- &) | %s 3<&-", shell_quote(in_path),
+            shell_quote(out_path), binary(input).size(), script_cmd);
         # the output has no end of file, since the test holds its write end too: the end of the session is marked in
         # the output with its exit status, after everything that script(1) wrote, even if system() throws
         string end_mark = "end of the session " + get_random_string(32);

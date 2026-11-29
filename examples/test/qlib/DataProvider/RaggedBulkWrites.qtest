@@ -262,15 +262,17 @@ class RaggedBulkWritesTest inherits QUnit::Test {
     }
 
     emptyRecordsTest() {
-        # records that are all empty have no column to give them: there is no block
+        # records that are all empty have no column to give them: getValue() gives no hash-of-lists block, and
+        # getShapedValue() gives them as a list of empty hashes (qore#7980)
         foreach int block_size in (BlockSizes) {
             DefaultBulkRecordInterface bulk(block_size, new RaggedListIterator(({}, {}, {})));
             assertNothing(bulk.getValue(), sprintf("block size %d", block_size));
+            assertEq(3, bulk.getRecordCount(), sprintf("block size %d", block_size));
         }
         assertEq({}, AbstractDataProcessor::alignedRecordsToHashList(({}, {}, {})));
 
-        # empty records before a record with a field are rows with no value, in a block of any size; a block of
-        # empty records does not end the stream
+        # empty records with a record with a field in the same block are rows with no value, in a block of any size;
+        # a block of empty records does not end the stream
         list<auto> records = ({}, {}, {"a": 1}, {}, {"a": 2});
         foreach int block_size in (BlockSizes) {
             list<hash<auto>> blocks = readBlocks(new DefaultBulkRecordInterface(block_size,
@@ -283,9 +285,15 @@ class RaggedBulkWritesTest inherits QUnit::Test {
                 assertEq(block.a.size(), AbstractDataProcessor::shapeRecordCount(block), label);
             }
         }
-        # with a block size of 2, the empty records are the rows of the first block before the first value
+        # with a block size of 2, the first block has only empty records, which getValue() cannot give as a hash of
+        # lists, and getShapedValue() gives as a list of empty hashes (qore#7980)
         list<hash<auto>> blocks = readBlocks(new DefaultBulkRecordInterface(2, new RaggedListIterator(records)));
-        assertEq(({"a": (NOTHING, NOTHING, 1)}, {"a": (NOTHING, 2)}), blocks);
+        assertEq(({"a": (1, NOTHING)}, {"a": (2,)}), blocks);
+        DefaultBulkRecordInterface bulk(2, new RaggedListIterator(records));
+        assertEq(({}, {}), bulk.getShapedValue());
+        assertEq({"a": (1, NOTHING)}, bulk.getShapedValue());
+        assertEq({"a": (2,)}, bulk.getShapedValue());
+        assertNothing(bulk.getShapedValue());
     }
 
     appendBlocksTest() {
@@ -306,14 +314,20 @@ class RaggedBulkWritesTest inherits QUnit::Test {
     }
 
     bulkCreateTest() {
-        # a list of records with different fields is refused before any record is written
+        # a list of records with different fields is aligned: a field that a record does not have is NOTHING in its
+        # row (qore#7980)
+        foreach hash<auto> set in (Sets.pairIterator()) {
+            RaggedWriteProvider prov();
+            *hash<auto> rv = prov.createRecordsBulk(set.value);
+            hash<auto> block = AbstractDataProcessor::alignedRecordsToHashList(set.value);
+            assertEq(AbstractDataProcessor::hashListToRecords(block), prov.written, set.key);
+            checkBlock(rv, AbstractDataProcessor::hashListToRecords(block), set.key + ": data written");
+        }
+        # a value that is not a hash is refused before any record is written
         {
             RaggedWriteProvider prov();
-            assertThrows("CREATE-RECORD-ERROR", "record 3/3 has a different field set",
-                \prov.createRecordsBulk(), (MissingLast,));
-            assertEq((), prov.written);
-            assertThrows("CREATE-RECORD-ERROR", "record 2/3 has a different field set",
-                \prov.createRecordsBulk(), (MissingMiddle,));
+            assertThrows("CREATE-RECORD-ERROR", "Each record must be a hash", \prov.createRecordsBulk(),
+                ((MissingLast[0], 1),));
             assertEq((), prov.written);
         }
 
@@ -351,10 +365,18 @@ class RaggedBulkWritesTest inherits QUnit::Test {
     }
 
     bulkUpsertTest() {
+        # a list of records with different fields is aligned (qore#7980)
         RaggedWriteProvider prov();
-        assertThrows("PROCESSOR-SHAPE-ERROR", "record 3/3 has a different field set", \prov.upsertRecordsBulk(),
-            (MissingLast,));
+        assertEq((UpsertResultInserted, UpsertResultInserted, UpsertResultInserted),
+            prov.upsertRecordsBulk(MissingLast));
+        assertEq(({"line_no": 1, "amount": 765.0}, {"line_no": 2, "amount": 35.0}, {"line_no": 3, "amount": NOTHING}),
+            prov.upserted);
+        # a value that is not a hash is refused before any record is written
+        prov = new RaggedWriteProvider();
+        assertThrows("UPSERT-RECORD-ERROR", "Each record to upsert must be a hash", \prov.upsertRecordsBulk(),
+            ((MissingLast[0], "x"),));
         assertEq((), prov.upserted);
+        prov = new RaggedWriteProvider();
 
         list<hash<auto>> recs = ({"id": 1, "tags": ("a", "b"), "note": NOTHING}, {"id": 2, "tags": (), "note": "n"});
         assertEq((UpsertResultInserted, UpsertResultInserted), prov.upsertRecordsBulk(recs));
