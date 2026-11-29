@@ -1968,15 +1968,27 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
     // the Program that the decision is made in: the Program entered, or the current one
     const QoreProgram* pgm;
     if (owner) {
-        // the override of a call of module code from another Program, which the options of the entered Program take
-        // (CodeEvaluationHelper::initImpl()): for a sandboxed caller, its restrictions are the module code's too
-        RuntimeParseOptionsOverrideHelper module_po_override;
-        QoreProgram* call_pgm = qore_get_call_program_context();
-        QoreProgram* caller_pgm = (call_pgm && call_pgm != owner) ? call_pgm : getProgram();
-        if (caller_pgm && caller_pgm != owner && qore_program_is_module_inline(owner)) {
-            module_po_override.set(qore_get_module_call_runtime_po_override(owner, caller_po, caller_pgm));
+        if (qore_program_is_module_inline(owner)) {
+            // the override of a call of module code from another Program, which the options of the entered Program
+            // take (CodeEvaluationHelper::initImpl()): for a sandboxed caller, its restrictions are the module code's
+            // too
+            RuntimeParseOptionsOverrideHelper module_po_override;
+            QoreProgram* call_pgm = qore_get_call_program_context();
+            QoreProgram* caller_pgm = (call_pgm && call_pgm != owner) ? call_pgm : getProgram();
+            if (caller_pgm && caller_pgm != owner) {
+                module_po_override.set(qore_get_module_call_runtime_po_override(owner, caller_po, caller_pgm));
+            }
+            denied = qore_denied_domains(domain, runtime_get_effective_parse_options_for(owner));
+        } else {
+            // a Program that is not a module's keeps its own restrictions of the options that module code takes from
+            // its own Program, as when a method call of the class enters it from module code
+            // (CodeEvaluationHelper::initImpl(), qore#8053); suspended whatever the caller is, as module code can also
+            // make the access while the owner is the current Program or the Program context of the call (as in
+            // Reflection::StaticMember::getValue(), which enters the Program of the class), and the replacement only
+            // ever lifts restrictions of the owner
+            RuntimeModuleOwnAccessSuspendHelper own_access;
+            denied = qore_denied_domains(domain, runtime_get_effective_parse_options_for(owner));
         }
-        denied = qore_denied_domains(domain, runtime_get_effective_parse_options_for(owner));
         pgm = owner;
     } else {
         denied = qore_denied_domains(domain, runtime_get_parse_options());

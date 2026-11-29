@@ -2401,6 +2401,32 @@ DLLLOCAL bool runtime_suspend_module_own_access_override();
 //! runtime_suspend_module_own_access_override() suspended
 DLLLOCAL void runtime_resume_module_own_access_override();
 
+//! Suspends the replacement of the options that module code takes from its own Program while in scope
+/** For a decision made against the options of a Program that is not a module's without entering it, which must keep
+    its restrictions of those options as a call that enters it does (runtime_suspend_module_own_access_override();
+    qore#8026): runtime_get_effective_parse_options_for() then applies the override to its options without replacing
+    them.  The runtime parse options of the thread are not recomputed, so no other override may be set while it is
+    in scope.
+*/
+class RuntimeModuleOwnAccessSuspendHelper {
+public:
+    DLLLOCAL RuntimeModuleOwnAccessSuspendHelper() : suspended(runtime_suspend_module_own_access_override()) {
+    }
+
+    DLLLOCAL ~RuntimeModuleOwnAccessSuspendHelper() {
+        if (suspended) {
+            runtime_resume_module_own_access_override();
+        }
+    }
+
+    DLLLOCAL RuntimeModuleOwnAccessSuspendHelper(const RuntimeModuleOwnAccessSuspendHelper&) = delete;
+    DLLLOCAL RuntimeModuleOwnAccessSuspendHelper& operator=(const RuntimeModuleOwnAccessSuspendHelper&) = delete;
+
+private:
+    //! true if the replacement was in effect and is restored when the helper goes out of scope
+    const bool suspended;
+};
+
 //! The run-time parse options of a thread and the override that they were computed with (ThreadData)
 /** Declared here, so that RuntimeParseOptionsOverrideHelper restores it inline in every build: it runs on every call
     of a user variant (qore#6446).  The members other than the parse options have no initializers, so that the copy
