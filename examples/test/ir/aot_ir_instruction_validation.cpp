@@ -565,6 +565,17 @@ int main() {
                 "an entry of the exit release table is not an iterator that the frame's exit releases"},
             {"exit releases beyond the block", &before, releases({{9, {3}, {}}}),
                 "an entry of the exit release table is beyond the instructions of the function"},
+            {"exit releases in a block that the function does not have", &before, [](QoreAOTBinaryWriter& w) {
+                    w.writeU32(1);
+                    w.writeU16(5);
+                    w.writeU16(1);
+                    w.writeU16(1);
+                    w.writeU32(3);
+                    w.writeU16(0);
+                }, "an entry of the exit release table is beyond the instructions of the function"},
+            {"more exit releases than instructions", &before, [](QoreAOTBinaryWriter& w) {
+                    w.writeU32(99);
+                }, "the exit release table has more entries than the function has instructions"},
             {"exit releases without values", &before, releases({{1, {}, {}}}),
                 "the exit release table gives an iterator with no values"},
             {"exit releases given twice", &before, releases({{1, {3}, {}}, {1, {1}, {}}}),
@@ -599,6 +610,75 @@ int main() {
                     : QoreIRExceptionExitRestore::None, nullptr, &c.releases, {1}) && ok;
             ++count;
         }
+    }
+    // the exit releases of a fold's iterator written by qore_aot_write_ir_catch_tables() are read back by
+    // qore_aot_read_ir_catch_tables() (qore#7930), with the temporaries of its expression (qore#7976); the writer refuses exit releases for an iterator that the frame's
+    // exit does not release before the handlers, which the reader refuses
+    {
+        QoreIRFunction func("exit-release-round-trip");
+        QoreIRBasicBlock* entry = func.createBlock("entry");
+        auto* iterable = entry->appendInstruction<QoreIRInstruction>(O::ConstNothing);
+        iterable->result = QoreIRValue(1);
+        auto* create = entry->appendInstruction<QoreIRIteratorCreateInstruction>(QoreIRValue(1));
+        create->result = QoreIRValue(3);
+        create->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+        create->exit_release_values = {QoreIRValue(3), QoreIRValue(1)};
+        // the temporaries of the fold's expression, an invalid value between their temp scopes (qore#7976)
+        create->exit_release_temps = {QoreIRValue(1), QoreIRValue(0), QoreIRValue(3)};
+        entry->appendInstruction<QoreIRReturnInstruction>();
+        auto round_trip = [&](bool& written) -> bool {
+            QoreAOTBinaryWriter writer;
+            uint32_t section = writer.beginSection(QoreAOTSectionType::TOPLEVEL);
+            written = qore_aot_write_ir_catch_tables(writer, func);
+            if (!written) {
+                return false;
+            }
+            writer.endSection(section);
+            QoreAOTBinaryHeader header{};
+            header.magic = QORE_AOT_BINARY_MAGIC;
+            header.version = QORE_AOT_BINARY_VERSION;
+            std::vector<uint8_t> data;
+            QoreAOTBinaryReader reader;
+            std::string error;
+            if (!writer.finalize(header, data) || !reader.open(data.data(), data.size(), error)) {
+                fprintf(stderr, "exit release round trip: cannot make the payload: %s\n", error.c_str());
+                return false;
+            }
+            const auto* sh = reader.findSection(QoreAOTSectionType::TOPLEVEL);
+            if (!sh) {
+                return false;
+            }
+            const uint8_t* ptr = reader.getSectionData(*sh);
+            const uint8_t* end = ptr + sh->size;
+            // the reader sets what the tables give
+            create->restore_on_exception_exit = QoreIRExceptionExitRestore::None;
+            create->exit_release_values.clear();
+            create->exit_release_temps.clear();
+            if (!qore_aot_read_ir_catch_tables(ptr, end, func, error) || ptr != end) {
+                fprintf(stderr, "exit release round trip: cannot read the tables back: %s\n", error.c_str());
+                return false;
+            }
+            return create->restore_on_exception_exit == QoreIRExceptionExitRestore::BeforeHandlers
+                && create->exit_release_values.size() == 2 && create->exit_release_values[0].id == 3
+                && create->exit_release_values[1].id == 1 && create->exit_release_temps.size() == 3
+                && create->exit_release_temps[0].id == 1 && !create->exit_release_temps[1].id
+                && create->exit_release_temps[2].id == 3;
+        };
+        bool written = false;
+        if (!round_trip(written)) {
+            fprintf(stderr, "exit release round trip: the exit releases were not read back as they were written\n");
+            ok = false;
+        }
+        ++count;
+        create->restore_on_exception_exit = QoreIRExceptionExitRestore::None;
+        create->exit_release_values = {QoreIRValue(3)};
+        create->exit_release_temps = {QoreIRValue(1)};
+        if (round_trip(written) || written) {
+            fprintf(stderr, "exit release writer: exit releases for an iterator that the exit does not release were "
+                "written\n");
+            ok = false;
+        }
+        ++count;
     }
     // the typed ReleaseOwnedTemp of a replaced pending return in debug IR: type object and one operand (qore#7022)
     const auto typed = [](const char* type) -> Payload {
@@ -878,9 +958,9 @@ int main() {
     }
     // the v52 refusal, the three implicit element cases, the eight exit restoration cases and the six truncated tables
     // of v53 (qore#7379), the typed ReleaseOwnedTemp checks (qore#7022), the three implicit argument cases
-    // (qore#5809), and the nine exit release cases and the two truncated exit release tables of v55 (qore#7930), with
-    // the five cases of the temporaries of a fold's expression (qore#7976)
-    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 219
+    // (qore#5809), and the eleven exit release cases, the two truncated exit release tables and the writer's round
+    // trip and refusal of v55 (qore#7930), with the five cases of the temporaries of a fold's expression (qore#7976)
+    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 223
         : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 203
         : (QORE_AOT_BINARY_VERSION >= QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION ? 182 : 172);
     if (count != expected_count) {

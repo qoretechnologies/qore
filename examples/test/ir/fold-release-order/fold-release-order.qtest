@@ -29,13 +29,15 @@
     exception unwinds the expression (QoreIRIteratorCreateInstruction::exit_release_temps); the compiled modes released
     them after them, with the statement's temporaries.
 
-    fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose body
-    raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a destructor,
-    before a raise and over an iterator whose next() raises, folds whose expression has temporaries (inner sources,
-    temporary receivers, call arguments, a map), and logs the release of every object.  Its output with the AST
-    interpreter is checked, and it must be the same in every other execution mode, on the IR tier, as AOT executables
-    compiled with -O0 and -O3, and with a debugger attached to such an executable, whose functions then run their
-    serialized debug IR.
+    fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
+    body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
+    destructor, before a raise, in a foreach statement, as a return value and a call's argument, over an iterator
+    whose next() raises and with accumulators whose destructors raise, folds whose expression has temporaries (inner
+    sources, temporary receivers, call arguments, a map, the partial results of a map and a select that raise), and
+    logs the release of every object. Its output with the AST interpreter is checked, and it must be the same in
+    every other execution mode and on the IR tier, also with a debugger attached (which holds the frames' return
+    values and dismisses the exception of one fold's statement), as AOT executables compiled with -O0 and -O3, and
+    with a debugger attached to such an executable, whose functions then run their serialized debug IR.
 */
 class FoldReleaseOrderTest inherits QUnit::Test {
     public {
@@ -92,7 +94,24 @@ class FoldReleaseOrderTest inherits QUnit::Test {
                 " rel iterator br; catch BODY",
             "foldl_inner_normal: rel bs1; rel bs2; rel iterator bs; rel bs1+bs2; rel bt1; rel bt2; rel iterator bt;"
                 " result bt1+bs1+bs2; rel bt1+bs1+bs2",
+            "foldl_map_part: rel cu2; rel cu1; rel iterator cu; rel cv1; rel cv2; rel iterator cv; catch BODY",
+            "foldl_select_part: rel cw2; rel cw1; rel iterator cw; rel cx1; rel cx2; rel iterator cx; catch BODY",
+            "foldl_map_part_nested: rel cy1; rel cy2; rel ecy2; rel ecy1; rel iterator cy; rel cz1; rel cz2;"
+                " rel iterator cz; catch BODY",
+            "foldl_map_list: rel da1; rel da2; rel da3; rel db1; rel db2; rel iterator db; catch BODY",
+            "foldl_select_list: rel dc1; rel dc2; rel dc3; rel dd1; rel dd2; rel iterator dd; catch BODY",
+            "foldl_map_new: rel n2; rel n1; rel de1; rel de2; rel iterator de; catch BODY",
+            "foldl_dtor_raises: rel throw1; rel throw2; catch BODY, DTOR, DTOR",
+            "foldl_acc_dtor_raises: rel ao2throw; rel ao1; rel ao2; catch BODY, DTOR",
+            "foldl_in_foreach: rel aq1; rel aq2; rel aq1+aq2; rel aq3; rel aq1+aq2+aq3; rel ap1; rel aq1; rel aq2;"
+                " rel ap2; catch BODY",
+            "foldl_ret: rel ar1; rel ar2; catch BODY",
+            "foldl_arg: rel as1; rel as2; catch BODY",
+            "foldl_dismiss: rel at1; rel at2; catch DIVISION-BY-ZERO",
         );
+
+        #! the line of the case that the debugger dismisses with a debugger attached (the "debug" argument)
+        const DismissedLine = "foldl_dismiss: rel at1; rel at2; after";
     }
 
     public {
@@ -100,7 +119,8 @@ class FoldReleaseOrderTest inherits QUnit::Test {
         #! first element that it gets
         const DebugIRCases = ("foldl_it", "foldl_it_ctx", "foldl_first", "foldl_nested_outer", "foldl_inner_src",
             "foldl_recv_method", "foldl_call_temps", "foldl_nested3", "foldl_inner_handler", "foldl_recv_handler",
-            "foldl_map_recv");
+            "foldl_map_recv", "foldl_map_part", "foldl_select_part", "foldl_map_part_nested", "foldl_map_list",
+            "foldl_select_list", "foldl_map_new");
     }
 
     private {
@@ -120,6 +140,7 @@ class FoldReleaseOrderTest inherits QUnit::Test {
 
         addTestCase("AST interpreter", \astTest());
         addTestCase("execution modes", \modesTest());
+        addTestCase("execution modes with a debugger", \modesTest(), "debug");
         addTestCase("AOT executable -O0", \aotTest(), "-O0");
         addTestCase("AOT executable -O3", \aotTest(), "-O3");
         addTestCase("AOT debug IR", \aotTest(), ("-g -O0", True));
@@ -138,16 +159,23 @@ class FoldReleaseOrderTest inherits QUnit::Test {
     }
 
     #! runs the script in every execution mode and on the IR tier
-    private modesTest() {
-        string exp = ast();
+    /** @param arg "debug" to run the cases with a debugger attached: the frames hold the values of their returns, and
+        the debugger dismisses the exception of foldl_dismiss, whose frame releases the fold's iterator and values
+    */
+    private modesTest(string arg = "") {
+        string exp = ast(arg);
+        if (arg == "debug") {
+            assertTrue(inlist(DismissedLine, exp.split("\n")), "the debugger dismisses the exception");
+        }
         foreach string mode in (ExecModeHarness::ExecModes) {
             if (mode == "ast") {
                 continue;
             }
-            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script)), mode);
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s %s", env, qore_bin, mode, script,
+                arg)), mode + " " + arg);
         }
-        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin, script)),
-            ExecModeHarness::IRTierName);
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s %s", env, qore_bin, script,
+            arg)), ExecModeHarness::IRTierName + " " + arg);
     }
 
     #! compiles the script with qcc and checks that the executable gives the output of the AST interpreter
@@ -171,14 +199,14 @@ class FoldReleaseOrderTest inherits QUnit::Test {
         # the debug IR keeps the first element of a fold, its first accumulator, until the next one replaces it, which
         # gives another order than the AST interpreter's on the normal path: only the cases whose expression raises
         # for the first element that it gets are compared (see DebugIRCases, qore#7975)
-        list<string> exp = select ast().split("\n"), inlist($1.split(":")[0], DebugIRCases);
+        list<string> exp = select ast("debug").split("\n"), inlist($1.split(":")[0], DebugIRCases);
         list<string> got = select exe_out.split("\n"), inlist($1.split(":")[0], DebugIRCases);
         assertEq(3 * DebugIRCases.size(), exp.size());
         assertEq(exp, got, name);
     }
 
     #! returns the output of the script with the AST interpreter
-    private string ast() {
-        return ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, script));
+    private string ast(string arg = "") {
+        return ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s %s", env, qore_bin, script, arg));
     }
 }

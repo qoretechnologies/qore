@@ -1178,13 +1178,19 @@ private:
         }
     }
 
-    //! Releases the iterators of folds whose values the frame's exit releases before them, innermost (last created)
-    //! first, each after its values (see finalizeFoldExitReleases()), and clears their cleanup slots; the iterators of
-    //! the other operators created after the first fold's iterator, which an exception that leaves the fold finds
-    //! active only in its expression, are released with them, in the same order (qore#7976)
-    //! @return the index of the first fold's iterator in iterator_cleanup_allocas, from which on the iterators are
-    //! released
+    //! Releases the iterators that are not positioned from the first fold's on (a fold whose values the frame's exit
+    //! releases before its iterator), last created first, a fold's after its values and the temporaries of its
+    //! expression (see finalizeFoldExitReleases()), and clears their cleanup slots: an iterator after the first fold's
+    //! that is still active belongs to an operator in the expression of a fold that the exception leaves (a map whose
+    //! source is a temporary of the fold's expression), which the AST interpreter unwinds before the fold (qore#7930,
+    //! qore#7976)
+    //! @return the index of the first fold's iterator in iterator_cleanup_allocas (firstFoldIteratorIndex()), from
+    //! which on the iterators that are not positioned are released
     size_t emitFoldIteratorReleases(llvm::Module& module);
+
+    //! Returns the index in iterator_cleanup_allocas of the first fold's iterator (see fold_exit_release_iterators),
+    //! or the size of iterator_cleanup_allocas if there is none
+    size_t firstFoldIteratorIndex() const;
 
     //! Emits, before each release of the iterator of a fold on an exit, while the iterator is active (its cleanup slot
     //! holds it), the release of the reference that the cleanup slot of each of the fold's exit release values holds,

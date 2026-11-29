@@ -2779,6 +2779,9 @@ static __attribute__((noinline, cold)) void releaseStatementIterators(IRCallFram
         qore_ir_remove_released_temp(f.cleanup, f.temp_cleanup_marks, id);
         QoreValue rv = values[id];
         values[id] = QoreValue();
+        // the reference of a return that the frame holds for the value is released with it, as ReleaseOwnedTemp
+        // releases it (#5992)
+        f.locals_slot_cache.releaseHeldReturn(rv, xsink);
         rv.discard(xsink);
     };
     std::vector<uint32_t> temp_ids;
