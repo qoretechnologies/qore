@@ -214,7 +214,8 @@ QoreHashNode* WebSocketClientPollOperationPriv::continuePoll(ExceptionSink* xsin
     // must be retried first; the receive above can have completed the record, and the peer may send nothing more
     // before it gets the message, so the send is driven again now that the read has run (TLS can require the
     // opposite direction to finish this operation: then it waits again; qore#8065)
-    if (send_wait == SOCK_POLLIN && send_op && !goalReached()) {
+    // a receive that failed can have closed the socket: the next pass ends the connection as lost then
+    if (send_wait == SOCK_POLLIN && send_op && !goalReached() && sock->isOpen()) {
         if (drive_send()) {
             return nullptr;
         }
