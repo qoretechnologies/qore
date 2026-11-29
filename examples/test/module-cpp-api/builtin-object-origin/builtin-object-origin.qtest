@@ -96,6 +96,7 @@ string sub dir_path(Dir d) {
         addTestCase("the form of a path follows the code that gets it", \pathFormTest());
         addTestCase("the recorded restrictions", \recordedTest());
         addTestCase("the parse restrictions of copies", \copyParseTest());
+        addTestCase("an allocation failure in the call of an inherited builtin method", \allocFailureTest());
         set_return_value(main());
     }
 
@@ -210,6 +211,41 @@ object sub copy_of(object o) {
             Program p2(PO_NEW_STYLE);
             assertThrows("PROGRAM-ERROR", \copy.parseInto(), (p2, code, "copy"), make + ": the copier's restriction");
         }
+    }
+
+    #! an allocation failure while the call of an inherited builtin method is set up leaves no frame of the object's
+    #! builtin origin on the thread (issue #7039)
+    /** The named arguments of Dir::listNames() are bound after the frame is applied: an allocation that fails there
+        ends the call with MEMORY-ALLOCATION-ERROR, and the code that made it is not restricted afterwards.  The call
+        is made by a method of its own (listNamesOf()): compiled code ends the function in which an allocation fails
+        with the exception, without its own handlers (qore#7466), so that the caller catches it in every mode
+    */
+    allocFailureTest() {
+%ifdef QoreDebug
+        Dir d = tenant.callFunction("make_sub_dir");
+        int failed = 0;
+        for (int n = 1; n <= 40; ++n) {
+            try {
+                listNamesOf(d, n);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                    ++failed;
+                }
+            }
+            call_function("dbg_fail_allocation", 0, 0);
+            assertFalse(host_fn(), sprintf("the host after allocation %d failed", n));
+        }
+        assertGt(0, failed, "an allocation failed");
+%else
+        testSkip("needs a debug build of the library");
+%endif
+    }
+
+    #! calls the inherited builtin method of \a d with named arguments, with allocation \a n failing from here (see
+    #! allocFailureTest())
+    private static listNamesOf(Dir d, int n) {
+        call_function("dbg_fail_allocation", n, 0);
+        d.listNames(regex: "^no-such-entry-7039", regex_options: 0);
     }
 
     #! the form of a path that a builtin method returns follows the code that gets it, not the object's creator

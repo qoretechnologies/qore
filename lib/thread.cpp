@@ -70,6 +70,7 @@
 // to register object types
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/CallReferenceNode.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QC_Mutex.h"
 #include "qore/intern/QC_Condition.h"
 #include "qore/intern/QC_RWLock.h"
@@ -10035,15 +10036,33 @@ void qore_dbg_fail_next_program_creation_restrictions(int count) {
     dbg_fail_program_creation_restrictions.store(count > 0 ? count : 0);
 }
 
-//! returns true if a resolution of qore_caller_program_creation_restrictions() must fail (debug builds, for tests)
-static bool qore_dbg_fail_program_creation_restriction() {
-    int count = dbg_fail_program_creation_restrictions.load();
+//! the number of the next resolutions of the restrictions that an object records for the Programs that its builtin
+//! methods create that fail as if no memory could be allocated (qore#7039)
+static std::atomic<int> dbg_fail_program_creation_records{0};
+
+void qore_dbg_fail_next_program_creation_records(int count) {
+    dbg_fail_program_creation_records.store(count > 0 ? count : 0);
+}
+
+//! returns true if one of the next resolutions counted by \a counter must fail, and counts it
+static bool qore_dbg_take_failure(std::atomic<int>& counter) {
+    int count = counter.load();
     while (count > 0) {
-        if (dbg_fail_program_creation_restrictions.compare_exchange_weak(count, count - 1)) {
+        if (counter.compare_exchange_weak(count, count - 1)) {
             return true;
         }
     }
     return false;
+}
+
+//! returns true if a resolution of qore_caller_program_creation_restrictions() must fail (debug builds, for tests)
+/** @param lock_state false for the recording of qore_record_program_creation_restrictions(), whose failures are
+    injected separately: the creation of the object of a Program comes first, so it would take the failure that a
+    test injects for the creation of the Program (qore#7039)
+*/
+static bool qore_dbg_fail_program_creation_restriction(bool lock_state) {
+    return qore_dbg_take_failure(lock_state ? dbg_fail_program_creation_restrictions
+        : dbg_fail_program_creation_records);
 }
 #endif
 
@@ -10069,7 +10088,7 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
     }
     try {
 #ifdef DEBUG
-        if (qore_dbg_fail_program_creation_restriction()) {
+        if (qore_dbg_fail_program_creation_restriction(lock_state)) {
             throw std::bad_alloc();
         }
 #endif
@@ -12195,22 +12214,42 @@ void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame) 
     }
 }
 
-void QoreBuiltinOriginFrame::set(const QoreObject* self) {
+int QoreBuiltinOriginFrame::push(const QoreObject* self, ExceptionSink* xsink) {
+    assert(!pushed);
     if (!self) {
-        return;
+        return 0;
     }
     QoreSandboxContext* ctx = qore_object_private::get(*self)->builtin_origin;
     if (!ctx) {
-        return;
+        return 0;
     }
-    assert(!frame);
+    std::unique_ptr<QoreSandboxProvenanceHelper> frame;
+    try {
+        frame.reset(new QoreSandboxProvenanceHelper);
+    } catch (std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the builtin origin of the receiver of a builtin method");
+        return -1;
+    }
     ctx->ref();
-    frame.emplace();
     frame->apply(ctx);
-    if (frame->getContext()) {
-        qore_record_receiver_provenance(&*frame, self);
-        qore_mark_builtin_receiver_frame(*frame);
+    // not applied: the thread runs with it already (see qore_provenance_already_applied())
+    if (!frame->getContext()) {
+        return 0;
     }
+    qore_record_receiver_provenance(frame.get(), self);
+    qore_mark_builtin_receiver_frame(*frame);
+    frame.release();
+    pushed = true;
+    return 0;
+}
+
+void QoreBuiltinOriginFrame::pop() {
+    ThreadData* td = thread_data.get();
+    // the frame that push() pushed: the innermost one, with a builtin origin
+    assert(td && td->sandbox_provenance && td->sandbox_provenance->getContext()
+        && td->sandbox_provenance->getContext()->builtin_origin);
+    // its destructor removes it from the thread
+    delete td->sandbox_provenance;
 }
 
 bool qore_clear_serializing_receiver_frame(const QoreObject* receiver) {

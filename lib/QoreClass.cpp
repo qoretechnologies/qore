@@ -15182,8 +15182,8 @@ public:
         }
         // the restrictions that an object of a class that inherits this builtin class records for its builtin
         // methods (qore#7039)
-        if (qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
-            builtin_origin.set(self);
+        if (qore_object_private::get(*self)->builtin_origin && builtin_origin.push(self, xsink)) [[unlikely]] {
+            return -1;
         }
 #ifdef QORE_MANAGE_STACK
         if (check_stack(td, xsink)) {
@@ -15259,8 +15259,6 @@ private:
     const QoreProgramLocation* hidden_call_site = nullptr;
     const QoreProgramLocation* loc;
     QoreSandboxProvenanceHelper provenance;
-    //! the builtin origin of the receiver (qore#7039); destroyed before provenance
-    QoreBuiltinOriginFrame builtin_origin;
     CodeEvaluationCallName call_name;
     QoreProgram* pgm = nullptr;
     const AbstractStatement* stmt = nullptr;
@@ -15273,6 +15271,9 @@ private:
     bool restore_rtflags = false;
     bool restore_receiver_type_info = false;
     bool restore_return_type_info = false;
+    //! the builtin origin of the receiver (qore#7039): one byte, which a frame is allocated for only when it is
+    //! needed; destroyed before provenance, which is declared before it
+    QoreBuiltinOriginFrame builtin_origin;
 };
 
 //! A call of a user constructor made without a CodeEvaluationHelper (qore#7336)
