@@ -6443,16 +6443,30 @@ bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
     fn.resetSizeCaches();
 
     // the locals that a helper shares with its coordinator are on the runtime stack in both (transformRegion() takes
-    // them out of the sets of the locals with IR storage); the wrapper of the native code instantiates only those that
-    // the published IR keeps there, so the coordinator instantiates the shared locals that had IR storage itself
-    // (QoreIRFunction::jit_entry_runtime_locals), and the native code of the coordinator and of its helpers reads them
-    // as pre-instantiated locals, as the locals of a function of a program with a debugger, which are all there
+    // them out of the sets of the locals with IR storage); the wrapper of the native code instantiates only the body
+    // locals of the published IR's list (QoreIRFunction::jit_wrapper_body_locals), so the coordinator instantiates
+    // every other body local that the split code reads on the runtime stack itself (QoreIRFunction::
+    // jit_entry_runtime_locals): the shared locals that had IR storage, and any pre-instantiated local that the
+    // private copy keeps there and the published IR does not (qore#7994); the native code of the coordinator and of
+    // its helpers reads them as pre-instantiated locals, as the locals of a function of a program with a debugger,
+    // which are all there.  Closure-use locals are never pre-instantiated: they are instantiated where they are
+    // declared
+    std::unordered_set<const LocalVar*> wrapper_locals(fn.jit_wrapper_body_locals.begin(),
+        fn.jit_wrapper_body_locals.end());
     for (LocalVar* lv : body_locals) {
         const void* key = reinterpret_cast<const void*>(lv);
-        if (lv->closureUse() || !ir_storage_before.count(key) || fn.hasIRStorage(key)) {
+        if (lv->closureUse() || wrapper_locals.count(lv)) {
             continue;
         }
-        // demoted by a region that shares it
+        // demoted by a region that shares it, or on the runtime stack in the private copy only (a pre-instantiated
+        // local that keeps IR storage, such as a reference or remove slot, is not read there)
+        if (fn.hasIRStorage(key)) {
+            continue;
+        }
+        bool demoted = ir_storage_before.count(key);
+        if (!demoted && !fn.pre_instantiated_locals.count(key)) {
+            continue;
+        }
         fn.jit_entry_runtime_locals.push_back(lv);
         fn.pre_instantiated_locals.insert(key);
         fn.pre_instantiated_cache.insert(lv);
@@ -6492,6 +6506,32 @@ bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
         fn.jit_split_helpers.push_back(std::move(h.ir_func));
     }
     outliner.helpers.clear();
+#ifdef DEBUG
+    // every body local that the split code reads as pre-instantiated is instantiated by the wrapper or by the
+    // coordinator, and by only one of them
+    {
+        std::unordered_set<const LocalVar*> entry_locals(fn.jit_entry_runtime_locals.begin(),
+            fn.jit_entry_runtime_locals.end());
+        assert(entry_locals.size() == fn.jit_entry_runtime_locals.size());
+        auto check = [&](const QoreIRFunction& f) {
+            for (LocalVar* lv : f.all_body_locals) {
+                const void* key = reinterpret_cast<const void*>(lv);
+                if (lv->closureUse() || !f.pre_instantiated_locals.count(key) || f.hasIRStorage(key)) {
+                    continue;
+                }
+                assert(wrapper_locals.count(lv) != entry_locals.count(lv));
+            }
+            // and the coordinator instantiates none that the wrapper instantiates
+            for (LocalVar* lv : fn.jit_entry_runtime_locals) {
+                assert(!wrapper_locals.count(lv));
+            }
+        };
+        check(fn);
+        for (const std::unique_ptr<QoreIRFunction>& helper : fn.jit_split_helpers) {
+            check(*helper);
+        }
+    }
+#endif
     return true;
 }
 

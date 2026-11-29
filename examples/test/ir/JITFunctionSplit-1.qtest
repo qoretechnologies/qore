@@ -17,7 +17,7 @@
 
 %exec-class JITFunctionSplitPart1
 
-#! runs part 1 of 2 of the cases of JITFunctionSplitBase
+#! runs part 1 of 3 of the cases of JITFunctionSplitBase
 class JITFunctionSplitPart1 inherits JITFunctionSplitBase {
     constructor() : JITFunctionSplitBase("JITFunctionSplitPart1", 1) {
     }

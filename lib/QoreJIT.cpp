@@ -1738,15 +1738,26 @@ static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Modu
 static bool jit_check_llvm_function_budget(const std::string& func_name, const llvm::Module& module, size_t helpers,
         std::string& error) {
     size_t largest = 0;
+    // the coordinator: the function of the module that is not a helper (named <function>_outline_<n>)
+    size_t coordinator = 0;
     for (const llvm::Function& f : module) {
         // not a cancellation point: this only sums the sizes of the module's functions, bounded by the module's size
         if (!f.isDeclaration()) {
-            largest = std::max(largest, static_cast<size_t>(f.getInstructionCount()));
+            size_t count = static_cast<size_t>(f.getInstructionCount());
+            largest = std::max(largest, count);
+            llvm::StringRef name = f.getName();
+            size_t pos = name.rfind("_outline_");
+            bool helper = pos != llvm::StringRef::npos && pos + 9 < name.size()
+                && name.substr(pos + 9).find_first_not_of("0123456789") == llvm::StringRef::npos;
+            if (!helper) {
+                coordinator = std::max(coordinator, count);
+            }
         }
     }
     if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[JIT] split '%s' into %zu functions (largest %zu LLVM instructions; module %zu)\n",
-            func_name.c_str(), helpers + 1, largest, static_cast<size_t>(module.getInstructionCount()));
+        fprintf(stderr, "[JIT] split '%s' into %zu functions (largest %zu LLVM instructions; coordinator %zu; module "
+            "%zu)\n", func_name.c_str(), helpers + 1, largest, coordinator,
+            static_cast<size_t>(module.getInstructionCount()));
     }
     const size_t budget = static_cast<size_t>(QoreJIT::getMaxJITLLVMInstructions());
     if (!budget || largest <= budget) {
@@ -2109,7 +2120,7 @@ size_t QoreJIT::dbgGetCompiledFunctionCount() const {
 #endif
 
 bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string& error,
-        void* deopt_counter, const std::string* symbol_name) {
+        void* deopt_counter, const std::string* symbol_name, bool* over_llvm_budget) {
     const QoreIRFunction& func = source.nativeBody();
     // Copy func.name before any LLVM operations.
     // On Linux, LLVM 21's addIRModule()/lookup() can corrupt adjacent heap memory
@@ -2196,6 +2207,9 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
     // the code generation of a split function is bounded by the size of the largest of its functions
     if (!split_helper_count ? !jit_check_llvm_budget(func_name, *module, error)
             : !jit_check_llvm_function_budget(func_name, *module, split_helper_count, error)) {
+        if (over_llvm_budget && !split_helper_count) {
+            *over_llvm_budget = true;
+        }
         return false;
     }
 
@@ -2345,7 +2359,7 @@ static std::string qore_jit_fast_entry_abi_key(const BatchCalleeInfo& info) {
 bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, std::string& error,
         void* root_deopt_counter,
         const std::vector<BatchCallee>& callees,
-        QoreIRFunction* rewrite_root) {
+        QoreIRFunction* rewrite_root, bool* over_llvm_budget) {
     const QoreIRFunction& root_func = source_root.nativeBody();
     // Copy root_func.name before any LLVM operations (same heap-corruption workaround
     // as compileFunctionInternal — see comment there for details).
@@ -2862,6 +2876,9 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
 
     // a batch whose lowered code is too large to optimize and compile in a reasonable time stays on the IR tier
     if (!jit_check_llvm_budget(root_func_name, *module, error)) {
+        if (over_llvm_budget) {
+            *over_llvm_budget = true;
+        }
         return false;
     }
 
@@ -3688,6 +3705,9 @@ void QoreJIT::bgCompileThreadLoop() {
         // on the self-contained LLVM module (BgCompilePhase::Llvm), when the teardown of a Program that the work refers
         // to detaches it instead of waiting; see waitForBgCompileQueue(QoreProgram*)
         BgCompileContext ctx;
+        // the compile failed because the lowered code of the whole function was over QORE_JIT_MAX_LLVM_INSTRUCTIONS
+        // (qore#7994)
+        bool over_llvm_budget = false;
         {
             // sets the context while the compile runs, on every exit path
             struct ContextHelper {
@@ -3702,7 +3722,7 @@ void QoreJIT::bgCompileThreadLoop() {
             if (work.has_callees) {
                 // Batch compile: root function + callees
                 success = compileFunctionBatchInternal(*work.ir_func, error,
-                    work.deopt_ptr, work.callees, work.owned_ir_func.get());
+                    work.deopt_ptr, work.callees, work.owned_ir_func.get(), &over_llvm_budget);
             } else {
                 // a large function is split into bounded functions first (qore#6379), in its private IR, while the
                 // compile still lowers (BgCompilePhase::Lowering); one that cannot be split is compiled whole, within
@@ -3723,7 +3743,8 @@ void QoreJIT::bgCompileThreadLoop() {
                     }
                 }
                 // Single-function compilation
-                success = !split_failed && compileFunctionInternal(*work.ir_func, error, work.deopt_ptr);
+                success = !split_failed && compileFunctionInternal(*work.ir_func, error, work.deopt_ptr, nullptr,
+                    work.split ? nullptr : &over_llvm_budget);
             }
             // a compile that ended before it published or discarded its result (a failure, or a function compiled
             // already) publishes the outcome unless it was detached
@@ -3755,8 +3776,17 @@ void QoreJIT::bgCompileThreadLoop() {
             }
             if (work.uvb) {
                 UserVariantBase* mutable_uvb = const_cast<UserVariantBase*>(work.uvb);
-                mutable_uvb->jit_compile_failed.store(true, std::memory_order_release);
-                mutable_uvb->jit_compile_state.store(2, std::memory_order_release);
+                // the whole function over the LLVM budget: split at its next promotion attempt, once (qore#7994)
+                if (over_llvm_budget && !work.split
+                        && mutable_uvb->retryJITCompilationSplit(work.ir_func->nativeBody().getInstructionCount())) {
+                    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+                        fprintf(stderr, "[BG-JIT] '%s' is over the LLVM budget whole: it is split at its next "
+                            "promotion\n", saved_func_name.c_str());
+                    }
+                } else {
+                    mutable_uvb->jit_compile_failed.store(true, std::memory_order_release);
+                    mutable_uvb->jit_compile_state.store(2, std::memory_order_release);
+                }
             }
             finishBgCompileWork(work);
             continue;

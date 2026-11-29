@@ -243,12 +243,21 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     that fits the budgets is never split, and its native code is the same.  The split is the one that
     @ref exec_mode_aot "qcc" makes of a large function.
 
+    A function that fits these two budgets but whose lowered native code, or that of the batch of the function with
+    its callees, is over \c QORE_JIT_MAX_LLVM_INSTRUCTIONS is split at its next promotion, once (it is then compiled
+    alone): its size in LLVM instructions is known only once it has been lowered.  If
+    the split is over the budget too, the function stays on the IR tier (since %Qore 3.0;
+    <a href="https://github.com/qoretechnologies/qore/issues/7994">issue 7994</a>).
+
     A function that cannot be split is compiled whole within the budgets, so with the defaults it stays on the IR
     tier: a function that can return to the IR tier from native code, one over 200000 IR instructions
     (\c QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS; \c 0 for no limit), or one with no place to cut.  The parts of a split
-    function have the debugging steps of its statements, as the whole function has.  A split function is checked against \c QORE_JIT_MAX_LLVM_INSTRUCTIONS
-    part by part, and is not compiled in the batch of a function that calls it.  With \c QORE_JIT_TIMING, a split
-    function is reported with the number of its parts and the size of the largest.
+    function have the debugging steps of its statements, as the whole function has.  A split function is checked
+    against \c QORE_JIT_MAX_LLVM_INSTRUCTIONS part by part, and is not compiled in the batch of a function that calls
+    it.  Each call of a part releases and reloads the locals that the part shares with the coordinator; when that code
+    would be over \c QORE_JIT_OBE_TABLE_BUDGET, the calls use runtime helpers with tables of the locals, as the places
+    that run handlers do, so the coordinator grows little with the function.  With \c QORE_JIT_TIMING, a split function
+    is reported with the number of its parts, the size of the largest and the size of the coordinator.
 
     \c QORE_JIT_SPLIT_MIN_INSTS sets the size, in IR instructions, from which a function is split (by default one
     more than \c QORE_JIT_MAX_IR_INSTRUCTIONS; a function over \c QORE_JIT_MAX_HANDLER_COST is split whatever its
