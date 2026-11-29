@@ -2253,7 +2253,14 @@ public:
         @param xsink exception sink; may be null for speculative direct-call lookup
         @return true when the context is ready
     */
-    DLLLOCAL bool ensureAOTContext(const char* name, ExceptionSink* xsink) const;
+    DLLLOCAL bool ensureAOTContext(const char* name, ExceptionSink* xsink) const {
+        // the context is set once and kept: the check of each call is inline, without the frame of the
+        // materialization (qore#7936)
+        return cached_aot_ctx.load(std::memory_order_acquire) || materializeAOTContext(name, xsink);
+    }
+
+    //! Materializes the context of a lazily registered native AOT function; see ensureAOTContext()
+    DLLLOCAL bool materializeAOTContext(const char* name, ExceptionSink* xsink) const;
 
     //! Returns true if the variant has a cached JIT or AOT function ready for fast dispatch
     //! always inlined: it is called on the fast path of every compiled method call

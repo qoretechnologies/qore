@@ -707,10 +707,18 @@ struct QoreAcceptSpec {
     DLLLOCAL QoreAcceptSpec(const QoreTypeSpec&& spec, const q_type_map_t&& map, bool exact = false,
             const q_type_lexical_map_t&& lexical_map = {})
             : spec(spec), map(map), exact(exact),
-            fast_t(this->map ? static_cast<qore_type_t>(-1) : this->spec.getRuntimeBaseType()),
+            fast_t(this->map ? static_cast<qore_type_t>(-1) : getFastType(this->spec)),
             fast_accept(fast_t != NT_LIST && fast_t != NT_HASH),
             lexical_map(lexical_map) {
     }
+
+    //! Returns the base type of the values that a spec without a map accepts as they are, or -1
+    /** The base type of a plain type, and the container type of a hash or list type of \c auto values
+        (\c hash<auto>, \c list<auto>, \c softlist<auto>), which accepts every hash or list that was not freed under a
+        weak reference as it is (QoreTypeSpec::acceptInputImpl()), so that the fast path of parameters takes them too
+        (qore#7936)
+    */
+    DLLLOCAL static qore_type_t getFastType(const QoreTypeSpec& spec);
 };
 typedef std::vector<QoreAcceptSpec> q_accept_vec_t;
 
