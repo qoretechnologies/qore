@@ -17,6 +17,8 @@
 %requires QUnit
 # a module whose Program owns the builtin classes that it creates
 %requires MemberAccessorOwner
+# a module whose code accesses the members of objects that it is given
+%requires MemberAccessorCaller
 
 %exec-class MemberAccessorDomainTest
 
@@ -147,6 +149,30 @@ auto sub write_typed(UncontrolledProbe::FieldProbe o) { return run(auto sub () {
 
         const Refused = "INVALID-FUNCTION-ACCESS";
 
+        #! the functions of MemberAccessorCaller for the members of an object and the results when they are allowed
+        const ModuleMemberCalls = {
+            "read": 1,
+            "write": "written",
+            "add": "written",
+            "merge": "written",
+            "gate": "written",
+            "removeGated": "removed",
+            "reflectRead": 1,
+            "reflectWrite": "written",
+        };
+
+        #! the functions of MemberAccessorCaller for the static variable and the results when they are allowed
+        const ModuleStaticCalls = {
+            "readStatic": 2,
+            "writeStatic": "written",
+        };
+
+        #! the domains of the classes that module code accesses and the parse options that restrict them
+        const ModuleCallerDomains = {
+            "filesystem": (DOM_FILESYSTEM, PO_NO_FILESYSTEM),
+            "network": (DOM_NETWORK, PO_NO_NETWORK),
+        };
+
         #! the execution modes of the restricted Programs; a Program created at run time does not take the
         #! --exec-mode of the process
         const Modes = {
@@ -180,6 +206,8 @@ auto sub write_typed(UncontrolledProbe::FieldProbe o) { return run(auto sub () {
             addTestCase(n + "the object of another tenant in a trusted build", sub () { mode = m; isolationTest(); });
             addTestCase(n + "an object that sandboxed code created", sub () { mode = m; provenanceTest(); });
             addTestCase(n + "a class that a module's Program owns", sub () { mode = m; moduleOwnerTest(); });
+            addTestCase(n + "module code and a class of a Program restricted from its domain",
+                sub () { mode = m; moduleCallerTest(); });
         }
         addTestCase("trusted code", \trustedTest());
         set_return_value(main());
@@ -446,6 +474,94 @@ object sub mkf(bool fs) { return RestrictedBuiltinProbe::makeField(fs); }", "mem
         assertEq(True, u.callFunction("module_method"), "caller: method");
         assertEq(1, u.callFunction("module_field"), "caller: read");
         assertEq("written", u.callFunction("module_write"), "caller: write");
+    }
+
+    #! Calls a function of MemberAccessorCaller with an object of a class that \a owner owns
+    /** @param owner the Program that owns the class
+        @param domain the functional domains of the class
+        @param source true if \a owner is the source Program of the class, false if it owns it as the Program of its
+        namespace
+        @param call the function
+
+        @return the result of the function, whether the builtin member code of the class ran, and the object
+    */
+    private list<auto> callModule(Program owner, int domain, bool source, string call) {
+        object o = owner.callFunction("mk", domain, source);
+        int calls_before = RestrictedBuiltinProbe::domainFieldCalls();
+        auto rv = call_function("MemberAccessorCaller::" + call, o);
+        return (rv, RestrictedBuiltinProbe::domainFieldCalls() != calls_before, o);
+    }
+
+    moduleCallerTest() {
+        # module code takes the filesystem and network options from its own Program, which has no restrictions; the
+        # builtin code of a class that a Program restricted from the domain of the class owns runs as a method of the
+        # class, which enters that Program and is decided against its options, whatever code makes the access
+        # (qore#8026, as qore#8053 for a method call); also when module code makes it through reflection, which
+        # enters the Program of the class
+        foreach hash<auto> i in (ModuleCallerDomains.pairIterator()) {
+            int domain = i.value[0];
+            int po = i.value[1];
+            # the owner restricted from the domain of the class
+            Program restricted = getOwnerProgram(po);
+            # the controls: an owner restricted from another domain, and one without restrictions
+            Program other = getOwnerProgram(po == PO_NO_FILESYSTEM ? PO_NO_NETWORK : PO_NO_FILESYSTEM);
+            Program unrestricted = getOwnerProgram(0);
+            # the owner is the source Program of the class, or the Program of its namespace
+            foreach bool source in ((True, False)) {
+                string prefix = sprintf("%s, %s: ", i.key, source ? "source Program" : "namespace Program");
+                foreach hash<auto> c in (ModuleMemberCalls.pairIterator()) {
+                    string label = prefix + c.key;
+                    list<auto> r = callModule(restricted, domain, source, c.key);
+                    assertEq(Refused, r[0], label + ": restricted owner");
+                    # (the member cannot be read here either: this code is refused as well, below)
+                    assertFalse(r[1], label + ": restricted owner: no builtin member code ran, so the member is "
+                        + "unchanged");
+                    r = callModule(other, domain, source, c.key);
+                    assertEq(c.value, r[0], label + ": owner restricted from another domain");
+                    assertTrue(r[1], label + ": owner restricted from another domain: the builtin member code ran");
+                    r = callModule(unrestricted, domain, source, c.key);
+                    assertEq(c.value, r[0], label + ": unrestricted owner");
+                    assertTrue(r[1], label + ": unrestricted owner: the builtin member code ran");
+                }
+                # the static variable of the class, which module code reaches through reflection, as it cannot name
+                # the class; Reflection::StaticMember::getValue() cannot raise an exception and returns no value for a
+                # refused read (as for every error of the accessor)
+                foreach hash<auto> c in (ModuleStaticCalls.pairIterator()) {
+                    string label = prefix + c.key;
+                    list<auto> r = callModule(restricted, domain, source, c.key);
+                    if (c.key == "readStatic") {
+                        assertEq(NOTHING, r[0], label + ": restricted owner");
+                    } else {
+                        assertEq(Refused, r[0], label + ": restricted owner");
+                    }
+                    assertFalse(r[1], label + ": restricted owner: no accessor ran");
+                    r = callModule(unrestricted, domain, source, c.key);
+                    assertEq(c.value, r[0], label + ": unrestricted owner");
+                    assertTrue(r[1], label + ": unrestricted owner: the accessor ran");
+                    # the storage of the static variable, which writeStatic() changes
+                    assertEq("written", MemberAccessorCaller::writeStatic(r[2], 2), label + ": reset");
+                    r = callModule(other, domain, source, c.key);
+                    assertEq(c.value, r[0], label + ": owner restricted from another domain");
+                    assertTrue(r[1], label + ": owner restricted from another domain: the accessor ran");
+                    assertEq("written", MemberAccessorCaller::writeStatic(r[2], 2), label + ": reset");
+                }
+                # code that is not module code: refused as well
+                object o = restricted.callFunction("mk", domain, source);
+                assertThrows(Refused, auto sub () { return o.field; }, NOTHING, prefix + "this code: read");
+                assertThrows(Refused, sub () { o.field = 2; }, NOTHING, prefix + "this code: write");
+                assertThrows(Refused, sub () { o.dyn = 3; }, NOTHING, prefix + "this code: gate");
+            }
+        }
+    }
+
+    #! Returns a Program with the given parse options that creates objects of classes that it owns
+    private Program getOwnerProgram(int po) {
+        Program p(PO_MODERN | po);
+        p.setExecMode(mode);
+        p.parse("object sub mk(int domain, bool source) {
+    return RestrictedBuiltinProbe::makeDomainField(domain, source);
+}", "member-accessor-domains-module-caller-owner");
+        return p;
     }
 
     #! Returns a Program of a tenant of the given isolation domain whose sandbox allows uncontrolled APIs
