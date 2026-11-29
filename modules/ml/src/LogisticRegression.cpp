@@ -64,8 +64,24 @@ VectorXd QoreLogisticRegression::softmax(const VectorXd& z) const {
     return exp_z / sum;
 }
 
-void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+// raises an exception and returns -1 if a class label is not a number, else returns 0
+static int checkLabels(const VectorXd& y, ExceptionSink* xsink) {
+    if (y.hasNaN()) {
+        xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR", "a class label that is not a number is not supported");
+        return -1;
+    }
+    return 0;
+}
+
+void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
+    StateLock lk(*this);
+    fitLocked(lk, X, y, xsink, names, target);
+}
+
+void QoreLogisticRegression::fitLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
+    assert(&lk.model == this);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
@@ -78,17 +94,21 @@ void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, Exception
             static_cast<int>(X.rows()), static_cast<int>(y.size()));
         return;
     }
+    if (checkLabels(y, xsink)) {
+        return;
+    }
 
     int n_samples = static_cast<int>(X.rows());
-    n_features = static_cast<int>(X.cols());
+    // the new state is built aside and replaces the current one only when the fit succeeds
+    int new_n_features = static_cast<int>(X.cols());
 
     // Extract unique sorted classes from y
     std::set<double> class_set;
     for (int i = 0; i < n_samples; ++i) {
         class_set.insert(y(i));
     }
-    classes.assign(class_set.begin(), class_set.end());
-    int n_classes = static_cast<int>(classes.size());
+    std::vector<double> new_classes(class_set.begin(), class_set.end());
+    int n_classes = static_cast<int>(new_classes.size());
 
     if (n_classes < 2) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
@@ -96,12 +116,12 @@ void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, Exception
         return;
     }
 
-    is_binary = (n_classes == 2);
+    bool new_is_binary = (n_classes == 2);
 
     // Number of weight vectors: 1 for binary, n_classes for OvR multiclass
-    int n_models = is_binary ? 1 : n_classes;
-    weights = MatrixXd::Zero(n_models, n_features);
-    intercepts = VectorXd::Zero(n_models);
+    int n_models = new_is_binary ? 1 : n_classes;
+    MatrixXd new_weights = MatrixXd::Zero(n_models, new_n_features);
+    VectorXd new_intercepts = VectorXd::Zero(n_models);
 
     // For binary classification: map classes[0] -> 0, classes[1] -> 1
     // For multiclass OvR: for each class c, create binary target (1 if class == c, 0 otherwise)
@@ -109,23 +129,23 @@ void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, Exception
     for (int m = 0; m < n_models; ++m) {
         // Create binary target vector for this model
         VectorXd y_binary(n_samples);
-        if (is_binary) {
+        if (new_is_binary) {
             for (int i = 0; i < n_samples; ++i) {
-                y_binary(i) = (y(i) == classes[1]) ? 1.0 : 0.0;
+                y_binary(i) = (y(i) == new_classes[1]) ? 1.0 : 0.0;
             }
         } else {
             for (int i = 0; i < n_samples; ++i) {
-                y_binary(i) = (y(i) == classes[m]) ? 1.0 : 0.0;
+                y_binary(i) = (y(i) == new_classes[m]) ? 1.0 : 0.0;
             }
         }
 
         // L-BFGS quasi-Newton optimizer for each binary classifier
-        int n_params = fit_intercept ? n_features + 1 : n_features;
+        int n_params = fit_intercept ? new_n_features + 1 : new_n_features;
         VectorXd params = VectorXd::Zero(n_params);
 
         auto objective = [&](const VectorXd& x, VectorXd& grad) -> double {
-            RowVectorXd w_local = x.head(n_features).transpose();
-            double b_local = fit_intercept ? x(n_features) : 0.0;
+            RowVectorXd w_local = x.head(new_n_features).transpose();
+            double b_local = fit_intercept ? x(new_n_features) : 0.0;
 
             // Forward pass: sigmoid(X * w^T + b)
             VectorXd z = (X * w_local.transpose()).array() + b_local;
@@ -153,9 +173,9 @@ void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, Exception
             if (penalty == "l2") {
                 grad_w += regularization * w_local.transpose();
             }
-            grad.head(n_features) = grad_w;
+            grad.head(new_n_features) = grad_w;
             if (fit_intercept) {
-                grad(n_features) = error.mean();
+                grad(new_n_features) = error.mean();
             }
 
             return loss;
@@ -170,19 +190,43 @@ void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, Exception
         double final_loss;
         try {
             lbfgs_solver.minimize(objective, params, final_loss);
+        } catch (const std::bad_alloc&) {
+            xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
+                "not enough memory to fit the model to data of this size");
+            return;
         } catch (const std::exception&) {
             // L-BFGS may throw on convergence issues; use current params
         }
 
-        weights.row(m) = params.head(n_features).transpose();
-        intercepts(m) = fit_intercept ? params(n_features) : 0.0;
+        new_weights.row(m) = params.head(new_n_features).transpose();
+        new_intercepts(m) = fit_intercept ? params(new_n_features) : 0.0;
     }
 
+    std::vector<std::string> new_names;
+    std::string new_target;
+    if (names) {
+        new_names = *names;
+    }
+    if (target) {
+        new_target = *target;
+    }
+
+    n_features = new_n_features;
+    classes = std::move(new_classes);
+    is_binary = new_is_binary;
+    weights = std::move(new_weights);
+    intercepts = std::move(new_intercepts);
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
 }
 
 void QoreLogisticRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
@@ -195,17 +239,21 @@ void QoreLogisticRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& 
             static_cast<int>(X.rows()), static_cast<int>(y.size()));
         return;
     }
+    if (checkLabels(y, xsink)) {
+        return;
+    }
 
     int n_samples = static_cast<int>(X.rows());
-    n_features = static_cast<int>(X.cols());
+    // the new state is built aside and replaces the current one only when the fit succeeds
+    int new_n_features = static_cast<int>(X.cols());
 
     // Extract unique sorted classes from y
     std::set<double> class_set;
     for (int i = 0; i < n_samples; ++i) {
         class_set.insert(y(i));
     }
-    classes.assign(class_set.begin(), class_set.end());
-    int n_classes = static_cast<int>(classes.size());
+    std::vector<double> new_classes(class_set.begin(), class_set.end());
+    int n_classes = static_cast<int>(new_classes.size());
 
     if (n_classes < 2) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
@@ -213,30 +261,30 @@ void QoreLogisticRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& 
         return;
     }
 
-    is_binary = (n_classes == 2);
+    bool new_is_binary = (n_classes == 2);
 
     // Number of weight vectors: 1 for binary, n_classes for OvR multiclass
-    int n_models = is_binary ? 1 : n_classes;
-    weights = MatrixXd::Zero(n_models, n_features);
-    intercepts = VectorXd::Zero(n_models);
+    int n_models = new_is_binary ? 1 : n_classes;
+    MatrixXd new_weights = MatrixXd::Zero(n_models, new_n_features);
+    VectorXd new_intercepts = VectorXd::Zero(n_models);
 
     // Note: normalization with sparse data is skipped (centering destroys sparsity)
 
     for (int m = 0; m < n_models; ++m) {
         // Create binary target vector for this model
         VectorXd y_binary(n_samples);
-        if (is_binary) {
+        if (new_is_binary) {
             for (int i = 0; i < n_samples; ++i) {
-                y_binary(i) = (y(i) == classes[1]) ? 1.0 : 0.0;
+                y_binary(i) = (y(i) == new_classes[1]) ? 1.0 : 0.0;
             }
         } else {
             for (int i = 0; i < n_samples; ++i) {
-                y_binary(i) = (y(i) == classes[m]) ? 1.0 : 0.0;
+                y_binary(i) = (y(i) == new_classes[m]) ? 1.0 : 0.0;
             }
         }
 
         // Gradient descent for this binary classifier
-        RowVectorXd w = RowVectorXd::Zero(n_features);
+        RowVectorXd w = RowVectorXd::Zero(new_n_features);
         double b = 0.0;
 
         for (int iter = 0; iter < max_iterations; ++iter) {
@@ -282,16 +330,27 @@ void QoreLogisticRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& 
             }
         }
 
-        weights.row(m) = w;
-        intercepts(m) = b;
+        new_weights.row(m) = w;
+        new_intercepts(m) = b;
     }
 
+    n_features = new_n_features;
+    classes = std::move(new_classes);
+    is_binary = new_is_binary;
+    weights = std::move(new_weights);
+    intercepts = std::move(new_intercepts);
     fitted = true;
 }
 
 void QoreLogisticRegression::update(const MatrixXd& X, const VectorXd& y,
     double lr, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    updateLocked(lk, X, y, lr, xsink);
+}
+
+void QoreLogisticRegression::updateLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y,
+    double lr, ExceptionSink* xsink) {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before update()");
@@ -339,6 +398,10 @@ void QoreLogisticRegression::update(const MatrixXd& X, const VectorXd& y,
     int n_samples = static_cast<int>(X.rows());
     int n_models = is_binary ? 1 : static_cast<int>(classes.size());
 
+    // the update is applied to a copy that replaces the model only when every class is updated
+    MatrixXd new_weights = weights;
+    VectorXd new_intercepts = intercepts;
+
     for (int m = 0; m < n_models; ++m) {
         // Create binary target vector for this model
         VectorXd y_binary(n_samples);
@@ -353,8 +416,8 @@ void QoreLogisticRegression::update(const MatrixXd& X, const VectorXd& y,
         }
 
         // Compute predictions: sigmoid(X * w^T + b)
-        RowVectorXd w = weights.row(m);
-        double b = intercepts(m);
+        RowVectorXd w = new_weights.row(m);
+        double b = new_intercepts(m);
 
         VectorXd z = (X * w.transpose()).array() + b;
         VectorXd predictions(n_samples);
@@ -375,11 +438,14 @@ void QoreLogisticRegression::update(const MatrixXd& X, const VectorXd& y,
         }
 
         // Update weights
-        weights.row(m) -= lr * gradient_w;
+        new_weights.row(m) -= lr * gradient_w;
         if (fit_intercept) {
-            intercepts(m) -= lr * gradient_b;
+            new_intercepts(m) -= lr * gradient_b;
         }
     }
+
+    weights = std::move(new_weights);
+    intercepts = std::move(new_intercepts);
 }
 
 QoreHashNode* QoreLogisticRegression::predictInternal(const RowVectorXd& point,
@@ -441,7 +507,13 @@ QoreHashNode* QoreLogisticRegression::predictInternal(const RowVectorXd& point,
 
 QoreHashNode* QoreLogisticRegression::predict(const RowVectorXd& point,
     ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreLogisticRegression::predictLocked(const StateLock& lk, const RowVectorXd& point,
+    ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predict()");
@@ -452,7 +524,13 @@ QoreHashNode* QoreLogisticRegression::predict(const RowVectorXd& point,
 
 QoreListNode* QoreLogisticRegression::predictMatrix(const MatrixXd& X,
     ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictMatrixLocked(lk, X, xsink);
+}
+
+QoreListNode* QoreLogisticRegression::predictMatrixLocked(const StateLock& lk, const MatrixXd& X,
+    ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
@@ -482,7 +560,7 @@ QoreListNode* QoreLogisticRegression::predictMatrix(const MatrixXd& X,
 }
 
 QoreListNode* QoreLogisticRegression::getWeights(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -500,7 +578,7 @@ QoreListNode* QoreLogisticRegression::getWeights(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreLogisticRegression::getIntercepts(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -514,7 +592,7 @@ QoreListNode* QoreLogisticRegression::getIntercepts(ExceptionSink* xsink) const 
 }
 
 QoreListNode* QoreLogisticRegression::getClasses(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -527,7 +605,7 @@ QoreListNode* QoreLogisticRegression::getClasses(ExceptionSink* xsink) const {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreLogisticRegression::serializeState() const {
+std::vector<uint8_t> QoreLogisticRegression::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeScalar(buf, learning_rate);

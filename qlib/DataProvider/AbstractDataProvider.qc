@@ -2802,7 +2802,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Creates the given records in the data provider
     /** @param recs a list of hashes representing input records, where the keys are field names and values are field
-        values
+        values; every record must have the same fields, in any order
         @param create_options the create options after processing by validateCreateOptions()
 
         @return the data written to the data provider for each record in bulk format (keys are field names, values
@@ -2810,20 +2810,24 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
+        @throw CREATE-RECORD-ERROR an element of \a recs is not a hash, or the records do not all have the same fields;
+        no record is written then
     */
     *hash<auto> createRecordsBulk(list<auto> recs, *hash<auto> create_options) {
-        # an empty list is no records, not a single record with no value
-        hash<auto> h = {};
+        on_error {
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+                rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
+            }
+        }
         foreach auto rec in (recs) {
             if (rec.typeCode() != NT_HASH) {
                 throw "CREATE-RECORD-ERROR", sprintf("Each record must be a hash; got type %y instead", rec.fullType());
             }
-            if (!h) {
-                h = map {$1: ()}, keys rec;
-            }
-            map h{$1.key} += $1.value, rec.pairIterator();
         }
-        return createRecordsBulk(h, create_options);
+        # an empty list is no records, not a single record with no value; each value is one cell of its column, and
+        # records with different fields are refused before any is written, as a RowRecords list is in
+        # createRecordsShape() and upsertRecordsShape() (qore#7933)
+        return createRecordsBulk(AbstractDataProcessor::recordsToHashList(recs), create_options);
     }
 
     #! Creates the given records in the data provider
@@ -2850,11 +2854,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         while (*auto recs = stream.getShapedValue()) {
             DataProviderShape shape = AbstractDataProcessor::detectShape(recs);
             *hash<auto> r = createRecordsShapeIntern(recs, shape, create_options);
-            if (!rv) {
-                rv = r;
-            } else {
-                map rv{$1.key} += $1.value, r.pairIterator();
-            }
+            # the blocks may have different fields; every column has one value for each record (qore#7933)
+            rv = AbstractDataProcessor::appendHashListBlock(rv, r);
         }
         return rv;
     }
@@ -2883,11 +2884,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         while (i.next()) {
             hash<auto> recs = i.getValue();
             *hash<auto> r = createRecordsBulkIntern(recs, create_options);
-            if (!rv) {
-                rv = r;
-            } else {
-                map rv{$1.key} += $1.value, r.pairIterator();
-            }
+            # the blocks may have different fields; every column has one value for each record (qore#7933)
+            rv = AbstractDataProcessor::appendHashListBlock(rv, r);
         }
         return rv;
     }
@@ -2987,7 +2985,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Creates the given records in the data provider
     /** @param recs a list of hashes representing input records, where the keys are field names and values are field
-        values
+        values; every record must have the same fields, in any order
         @param upsert_options the upsert options; will be processed by validateUpsertOptions()
 
         @return an array of upsert results corresponding to each record in order; see UpsertResultInserted and related constants
@@ -2995,25 +2993,23 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support upsert operations
         @throw UPSERT-RECORD-ERROR an element of \a recs is not a hash
+        @throw PROCESSOR-SHAPE-ERROR the records do not all have the same fields; no record is written then
     */
     *list<string> upsertRecordsBulk(list<auto> recs, *hash<auto> upsert_options) {
         # a failed upsert raises the error the provider raised, as for every other record shape: it is not a create
         # error (an on_error block copied from createRecordsBulk() wrapped it as CREATE-RECORD-ERROR, so the same
         # upsert raised another code by the shape of its records)
-        # an empty list is no records, not a single record with no value
-        hash<auto> h = {};
         foreach auto rec in (recs) {
             if (rec.typeCode() != NT_HASH) {
                 # an upsert's input error, not a create's
                 throw "UPSERT-RECORD-ERROR", sprintf("Each record to upsert must be a hash; got type %y instead",
                     rec.fullType());
             }
-            if (!h) {
-                h = map {$1: ()}, keys rec;
-            }
-            map h{$1.key} += $1.value, rec.pairIterator();
         }
-        return upsertRecordsBulk(h, upsert_options);
+        # an empty list is no records, not a single record with no value; each value is one cell of its column, and
+        # records with different fields are refused before any is written, as a RowRecords list is in
+        # createRecordsShape() and upsertRecordsShape() (qore#7933)
+        return upsertRecordsBulk(AbstractDataProcessor::recordsToHashList(recs), upsert_options);
     }
 
     #! Upserts the given records in the data provider
@@ -5771,15 +5767,14 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     */
     private *hash<auto> createRecordsBulkIntern(hash<auto> recs, *hash<auto> create_options) {
         if (!supportsBulkCreate()) {
-            hash<auto> rv;
+            # the records written may have different fields; each value is one cell of its column, and every column
+            # has one value for each record (qore#7933)
+            list<auto> out = ();
             foreach hash<auto> row in (recs.contextIterator()) {
-                hash<auto> out = createRecordImpl(row, create_options);
-                if (!rv) {
-                    rv = map {$1: ()}, keys out;
-                }
-                map rv{$1.key} += $1.value, out.pairIterator();
+                # a record that gives no data written has no value in any column of its row
+                push out, createRecordImpl(row, create_options) ?? {};
             }
-            return rv;
+            return out ? AbstractDataProcessor::alignedRecordsToHashList(out) : NOTHING;
         }
         return createRecordsBulkImpl(recs, create_options);
     }

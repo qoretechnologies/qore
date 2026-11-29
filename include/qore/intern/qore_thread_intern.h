@@ -1255,6 +1255,27 @@ struct QoreTrustedBuildTag {
     const QoreProgram* creator = nullptr;
 };
 
+//! Marks the creation of a module's own state on the thread while it exists (qore#7870)
+/** What is created while it is the innermost mark, apart from what a method of a lent object that is called later
+    creates, is the module's state, which every Program that requires the module reaches: it is not lent to the code
+    that the loading code gives objects to, whether the module is library code or not (see
+    qore_creation_by_lending_code()).  It needs no allocation: it saves the previous mark and restores it.
+*/
+class QoreModuleStateInitMarker {
+public:
+    DLLLOCAL QoreModuleStateInitMarker();
+    DLLLOCAL ~QoreModuleStateInitMarker();
+
+    QoreModuleStateInitMarker(const QoreModuleStateInitMarker&) = delete;
+    QoreModuleStateInitMarker& operator=(const QoreModuleStateInitMarker&) = delete;
+
+private:
+    //! the thread whose mark this is, or nullptr
+    ThreadData* td = nullptr;
+    //! the mark that was the innermost before, restored by the destructor
+    uint64_t prev_seq = 0;
+};
+
 class QoreModuleInitSandboxBarrierHelper {
 public:
     //! Establishes the barrier for a module that is library code (\a active), or a lift for one that is not
@@ -1267,6 +1288,9 @@ public:
 
         A lift that cannot be recorded makes failed() return true: the load must then fail, since the module would
         be initialized as library code otherwise.
+
+        In either case, the helper marks the module's load and initialization on the thread while it exists (see
+        QoreModuleStateInitMarker, qore#7870)
     */
     DLLLOCAL QoreModuleInitSandboxBarrierHelper(bool active);
 
@@ -1293,6 +1317,9 @@ public:
     }
 
 private:
+    //! the mark of the module's load and initialization (and of a trusted build, whose barrier keeps what it creates
+    //! from being lent already); a member, so that it is removed also if the constructor throws (qore#7870)
+    QoreModuleStateInitMarker init_marker;
     bool pushed = false;
     bool record_failed = false;
     //! true if the barrier of library code could not be recorded for lack of memory (counted on the thread)
@@ -1994,6 +2021,15 @@ DLLLOCAL QoreParseOptions runtime_get_parse_options();
 */
 DLLLOCAL QoreProgram* runtime_get_program_with_current_options(const RuntimeConfig& rc);
 DLLLOCAL QoreParseOptions runtime_get_parse_options_stack(ExceptionSink* xsink, size_t n);
+
+//! Returns the functional domains that the code that calls into library code on the current thread is restricted from
+/** As qore_caller_restricts_domain() answers for each domain: the restricting parse options (\c PO_NO_*) of the calling
+    code as seen through library code, with the domains that a host grant lends (a system-policy barrier or a method of
+    a lent object) not counted; a trusted build (\c SandboxManager::createTrustedBuildCall()) stops the walk, so the
+    code that calls it does not count.  Empty before the library is initialized and on a thread without Qore thread
+    data (qore#7910)
+*/
+DLLLOCAL QoreParseOptions qore_get_caller_restricted_domains();
 
 //! Returns true if the code running on the current thread is restricted from external information
 /** The runtime parse options of the thread have @ref PO_NO_EXTERNAL_INFO (the code of a Program with the restriction,
@@ -3220,6 +3256,28 @@ DLLLOCAL bool qore_runtime_in_library_trusted_build();
     known
 */
 DLLLOCAL bool qore_caller_is_restricted(qore_program_id_t* pgm_id = nullptr);
+
+//! Returns true if the code that calls an external-process or process-control builtin is restricted (qore#7871)
+/** True if a governing sandbox that refuses uncontrolled APIs governs the code, resolved as for a filesystem or
+    network policy check (a policy barrier, a system-policy capability or a capability frame of trusted code is
+    honoured); without such a grant, also if the code is restricted as qore_caller_is_restricted() classifies it (a
+    Program restricted without a manager, a restricted context or provenance frame, a hidden restricted caller, the
+    class of restricted code; fails closed); under a grant, also if restricted code that the grant does not hide runs:
+    the code that calls the builtin, what was entered inside the grant (qore_thread_sandboxed_entered_since() from the
+    grant), and the contexts and provenance frames that the policy walk visits under the grant
+*/
+DLLLOCAL bool qore_caller_restricts_process_control();
+
+//! Refuses a process-control builtin to restricted code (qore#7871, qore#7872)
+/** For kill(), the builtins that act on the whole process and the builtins that change settings that every Program
+    of the process shares: raises \c PROCESS-ACCESS-DENIED if qore_caller_restricts_process_control() returns true
+
+    @param what the name of the builtin, for the message
+    @param xsink for the exception
+
+    @return 0 if the call may proceed, -1 if it is refused (the exception is raised)
+*/
+DLLLOCAL int qore_check_process_control(const char* what, ExceptionSink* xsink);
 
 //! Returns true if the code that calls the current builtin is the code of a restricted Program (qore#7737)
 /** As qore_calling_code_is_sandboxed(), where a Program counts only if qore_program_is_restricted() reports it

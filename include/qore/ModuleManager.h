@@ -575,8 +575,8 @@ public:
 
         @return 0 for OK, -1 if an exception was raised
 
-        @note this C++ API is not restricted; the %Qore API (set_module_parse_option_mask()) requires a Program that
-        may control the process and has no sandbox manager
+        @note this C++ API is not restricted; the %Qore API (set_module_parse_option_mask()) requires code that may
+        control the process and is neither sandboxed nor acting for sandboxed code
 
         @since %Qore 3.0
     */

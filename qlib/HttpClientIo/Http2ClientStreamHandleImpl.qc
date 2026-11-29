@@ -685,12 +685,13 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
 
         @param msg_queue Queue that will receive typed frame hashes
         @param initial_body optional body bytes already consumed by the caller
+        @param max_message_size maximum incoming message size in bytes (0 uses the 16 MiB default)
 
         @throw HTTPCLIENT-STATE-ERROR if the stream is not in streaming mode
         @throw HTTPCLIENT-STREAM-CLOSED if the stream is already closed
 
     */
-    installFrameState(Queue msg_queue, *data initial_body) {
+    installFrameState(Queue msg_queue, *data initial_body, int max_message_size = 0) {
         int sid;
         *data install_body = initial_body;
         bool restore_pending_body = False;
@@ -718,7 +719,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         }
 
         try {
-            h2conn.installFrameState(sid, msg_queue, install_body);
+            h2conn.installFrameState(sid, msg_queue, install_body, max_message_size);
         } catch (hash<ExceptionInfo> ex) {
             AutoLock al(lock);
             if (restore_pending_body && !exists pending_body) {

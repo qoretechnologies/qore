@@ -451,7 +451,7 @@ hashdecl Qore::ML::OnnxProviderDiagnostic {
 hashdecl Qore::ML::OnnxDeviceBindingConfig {
     //! enables device-aware input/output binding; default False
     *bool enabled;
-    //! default device for provider-managed outputs: "cpu", "provider", or an explicit provider/device name; default "provider"
+    //! default device for provider-managed outputs: "cpu", "provider", or an explicit provider/device name (with an optional ":<device_id>" suffix of 0 to 2147483647); default "provider"
     *string default_output_device;
     //! allow host copies when a requested device path is unavailable; default False
     *bool allow_host_fallback;
@@ -494,9 +494,9 @@ hashdecl Qore::ML::OnnxSessionConfig {
     *bool allow_cpu_fallback;
     //! whether an auto-selected provider failure should raise instead of using CPU fallback; default False
     *bool fail_on_provider_fallback;
-    //! number of threads for parallelism within a single operation (e.g. one large matrix multiply); default 1; must be >= 1
+    //! number of threads for parallelism within a single operation (e.g. one large matrix multiply); default 1; 1 to 2147483647
     *int intra_op_threads;
-    //! number of threads for running independent operations in parallel (e.g. two unrelated layers); 0 = let the runtime decide; must be >= 0
+    //! number of threads for running independent operations in parallel (e.g. two unrelated layers); 0 = let the runtime decide; 0 to 2147483647
     *int inter_op_threads;
     //! how aggressively to optimize the model graph before inference: 0=disabled, 1=basic, 2=extended, 99=all; default 99
     *int graph_optimization_level;
@@ -1089,7 +1089,8 @@ hash<ConfusionMatrixResult> cm = ml_confusion_matrix((0, 0, 1, 1), (0, 1, 0, 1))
 printf("Matrix: %y\n", cm.matrix);  # ((1, 1), (1, 1))
     @endcode
 
-    @throw ML-METRICS-ERROR empty or mismatched inputs
+    @throw ML-METRICS-ERROR empty or mismatched inputs, a label that is not a number, more than 2147483647 cells
+    (the square of the number of distinct labels), or a matrix that does not fit in the available memory
 */
 hash<ConfusionMatrixResult> ml_confusion_matrix(list<float> y_true, list<float> y_pred) [dom=DEFAULT] {
     VectorXd yt = qoreListToVector(y_true, xsink);
@@ -1114,7 +1115,7 @@ foreach hash<ClassMetrics> cls in (report.per_class) {
 }
     @endcode
 
-    @throw ML-METRICS-ERROR empty or mismatched inputs
+    @throw ML-METRICS-ERROR empty or mismatched inputs, or a label that is not a number
 */
 hash<ClassificationReport> ml_classification_report(list<float> y_true, list<float> y_pred) [dom=DEFAULT] {
     VectorXd yt = qoreListToVector(y_true, xsink);
@@ -1239,7 +1240,7 @@ float score = ml_silhouette_score(data_matrix, cluster_labels);
 printf("Clustering quality: %.2f\n", score);  # > 0.5 is generally good
     @endcode
 
-    @throw ML-METRICS-ERROR empty data, mismatched sizes, or fewer than 2 clusters
+    @throw ML-METRICS-ERROR empty data, mismatched sizes, fewer than 2 clusters, or a label that is not a number
 */
 float ml_silhouette_score(list<list<float>> data, list<float> labels) [dom=DEFAULT] {
     MatrixXd mat = qoreListOfListsToMatrix(data, xsink);
@@ -1254,7 +1255,7 @@ float ml_silhouette_score(list<list<float>> data, list<float> labels) [dom=DEFAU
     @param labels a list of cluster assignments (one per data point)
     @return Davies-Bouldin index (lower is better; 0.0 = perfect separation)
 
-    @throw ML-METRICS-ERROR empty data, mismatched sizes, or fewer than 2 clusters
+    @throw ML-METRICS-ERROR empty data, mismatched sizes, fewer than 2 clusters, or a label that is not a number
 */
 float ml_davies_bouldin_score(list<list<float>> data, list<float> labels) [dom=DEFAULT] {
     MatrixXd mat = qoreListOfListsToMatrix(data, xsink);
@@ -1269,7 +1270,7 @@ float ml_davies_bouldin_score(list<list<float>> data, list<float> labels) [dom=D
     @param labels a list of cluster assignments (one per data point)
     @return Calinski-Harabasz index (higher is better)
 
-    @throw ML-METRICS-ERROR empty data, mismatched sizes, or fewer than 2 clusters
+    @throw ML-METRICS-ERROR empty data, mismatched sizes, fewer than 2 clusters, or a label that is not a number
 */
 float ml_calinski_harabasz_score(list<list<float>> data, list<float> labels) [dom=DEFAULT] {
     MatrixXd mat = qoreListOfListsToMatrix(data, xsink);
@@ -1293,15 +1294,22 @@ binary blob = ml_serialize(km);
     @endcode
 
     @throw ML-SERIALIZE-ERROR if the model is not fitted
+    @throw ML-PIPELINE-ERROR if the model is an @ref Qore::ML::MLPipeline "MLPipeline" with a step object that has
+    been deleted
 */
 binary ml_serialize(AbstractMLModel[QoreMLModel] model) [dom=DEFAULT] {
-    if (!model->isFitted()) {
+    // the state and the field names of the same fit
+    std::vector<uint8_t> state;
+    std::vector<std::string> names;
+    if (!model->getFittedState(state, names, xsink)) {
+        if (*xsink) {
+            return QoreValue();
+        }
         xsink->raiseException("ML-SERIALIZE-ERROR",
             "model has not been fitted: call fit() before serializing");
         return QoreValue();
     }
-    return MLSerialization::serializeModel(model->getAlgorithmName(),
-        model->serializeState(), "{}", model->getFieldNames(), xsink);
+    return MLSerialization::serializeModel(model->getAlgorithmName(), state, "{}", names, xsink);
 }
 
 //! Deserializes a binary blob back to an ML model object
@@ -1363,20 +1371,27 @@ ml_save_model(km, "/tmp/model.qml");
     @endcode
 
     @throw ML-SERIALIZE-ERROR if the model is not fitted
+    @throw ML-PIPELINE-ERROR if the model is an @ref Qore::ML::MLPipeline "MLPipeline" with a step object that has
+    been deleted
     @throw FILE-OPEN2-ERROR if the file cannot be opened or the path has a NUL character
     @throw FILE-WRITE-ERROR if the file cannot be written
 */
 nothing ml_save_model(AbstractMLModel[QoreMLModel] model, string path, *hash<auto> options) [dom=FILESYSTEM] {
     // Reserved in the public signature; the current native format has no configurable options.
     static_cast<void>(options);
-    if (!model->isFitted()) {
+    // the state and the field names of the same fit
+    std::vector<uint8_t> state;
+    std::vector<std::string> names;
+    if (!model->getFittedState(state, names, xsink)) {
+        if (*xsink) {
+            return QoreValue();
+        }
         xsink->raiseException("ML-SERIALIZE-ERROR",
             "model has not been fitted: call fit() before saving");
         return QoreValue();
     }
     SimpleRefHolder<BinaryNode> blob(MLSerialization::serializeModel(
-        model->getAlgorithmName(), model->serializeState(), "{}",
-        model->getFieldNames(), xsink));
+        model->getAlgorithmName(), state, "{}", names, xsink));
     if (*xsink) {
         return QoreValue();
     }
@@ -1457,15 +1472,22 @@ AbstractMLModel ml_load_model(string path) [dom=FILESYSTEM] {
 //! Computes the p-th percentile of a list of values
 /** @param data list of numeric values
     @param p percentile (0-100)
-    @return the interpolated percentile value
+    @return the interpolated percentile value; not a number (\c NaN) if a value of the data is not a number
 
     @par Example:
     @code{.py}
     float median = ml_percentile(values, 50.0);
     float q1 = ml_percentile(values, 25.0);
     @endcode
+
+    @throw ML-STATS-ERROR \a p is not a number from 0 to 100
 */
 float ml_percentile(list<float> data, float p) [dom=DEFAULT] {
+    // p is a position in the sorted data (qore#7852)
+    if (!(p >= 0.0 && p <= 100.0)) {
+        xsink->raiseException("ML-STATS-ERROR", "the percentile must be a number from 0 to 100; got %g", p);
+        return QoreValue();
+    }
     VectorXd vec = qoreListToVector(data, xsink);
     if (*xsink) { return QoreValue(); }
     return ::ml_percentile(vec, p);
@@ -1473,7 +1495,7 @@ float ml_percentile(list<float> data, float p) [dom=DEFAULT] {
 
 //! Computes the interquartile range (Q3 - Q1)
 /** @param data list of numeric values
-    @return IQR value
+    @return IQR value; not a number (\c NaN) if a value of the data is not a number
 */
 float ml_iqr(list<float> data) [dom=DEFAULT] {
     VectorXd vec = qoreListToVector(data, xsink);
@@ -1503,40 +1525,61 @@ float ml_kurtosis(list<float> data) [dom=DEFAULT] {
 
 //! Computes the Pearson correlation matrix
 /** @param data matrix as list of row lists
-    @return correlation matrix as list of row lists (values -1 to 1)
+    @return correlation matrix as list of row lists (values -1 to 1); it has a row and a column for each column of
+    the data
+
+    @throw ML-STATS-ERROR the matrix does not fit in the available memory
 */
 list<list<float>> ml_correlation_matrix(list<list<float>> data) [dom=DEFAULT] {
     MatrixXd mat = qoreListOfListsToMatrix(data, xsink);
     if (*xsink) { return QoreValue(); }
-    MatrixXd corr = ::ml_correlation_matrix(mat);
-    ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
-    for (int64_t i = 0; i < corr.rows(); ++i) {
-        ReferenceHolder<QoreListNode> row(new QoreListNode(autoTypeInfo), xsink);
-        for (int64_t j = 0; j < corr.cols(); ++j) {
-            row->push(corr(i, j), xsink);
+    // the result has the square of the number of columns of the data (qore#7852)
+    try {
+        MatrixXd corr = ::ml_correlation_matrix(mat);
+        ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
+        for (int64_t i = 0; i < corr.rows(); ++i) {
+            ReferenceHolder<QoreListNode> row(new QoreListNode(autoTypeInfo), xsink);
+            for (int64_t j = 0; j < corr.cols(); ++j) {
+                row->push(corr(i, j), xsink);
+            }
+            result->push(row.release(), xsink);
         }
-        result->push(row.release(), xsink);
+        return result.release();
+    } catch (const std::bad_alloc&) {
+    } catch (const std::length_error&) {
     }
-    return result.release();
+    xsink->raiseException("ML-STATS-ERROR", "the correlation matrix of " QLLD " columns does not fit in the "
+        "available memory", (int64)mat.cols());
+    return QoreValue();
 }
 
 //! Computes the covariance matrix
 /** @param data matrix as list of row lists
-    @return covariance matrix as list of row lists
+    @return covariance matrix as list of row lists; it has a row and a column for each column of the data
+
+    @throw ML-STATS-ERROR the matrix does not fit in the available memory
 */
 list<list<float>> ml_covariance_matrix(list<list<float>> data) [dom=DEFAULT] {
     MatrixXd mat = qoreListOfListsToMatrix(data, xsink);
     if (*xsink) { return QoreValue(); }
-    MatrixXd cov = ::ml_covariance_matrix(mat);
-    ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
-    for (int64_t i = 0; i < cov.rows(); ++i) {
-        ReferenceHolder<QoreListNode> row(new QoreListNode(autoTypeInfo), xsink);
-        for (int64_t j = 0; j < cov.cols(); ++j) {
-            row->push(cov(i, j), xsink);
+    // the result has the square of the number of columns of the data (qore#7852)
+    try {
+        MatrixXd cov = ::ml_covariance_matrix(mat);
+        ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
+        for (int64_t i = 0; i < cov.rows(); ++i) {
+            ReferenceHolder<QoreListNode> row(new QoreListNode(autoTypeInfo), xsink);
+            for (int64_t j = 0; j < cov.cols(); ++j) {
+                row->push(cov(i, j), xsink);
+            }
+            result->push(row.release(), xsink);
         }
-        result->push(row.release(), xsink);
+        return result.release();
+    } catch (const std::bad_alloc&) {
+    } catch (const std::length_error&) {
     }
-    return result.release();
+    xsink->raiseException("ML-STATS-ERROR", "the covariance matrix of " QLLD " columns does not fit in the "
+        "available memory", (int64)mat.cols());
+    return QoreValue();
 }
 
 //! Performs a two-sample Welch's t-test
@@ -1584,10 +1627,18 @@ hash<HypothesisTestResult> ml_t_test(list<float> a, list<float> b) [dom=DEFAULT]
     # 2x2 contingency table
     hash<ML::HypothesisTestResult> r = ml_chi_squared_test(((10, 20), (30, 40)));
     @endcode
+
+    @throw ML-STATS-ERROR a count is not a finite number of at least 0
 */
 hash<HypothesisTestResult> ml_chi_squared_test(list<list<float>> table) [dom=DEFAULT] {
     MatrixXd mat = qoreListOfListsToMatrix(table, xsink);
     if (*xsink) { return QoreValue(); }
+    // the observed counts must be finite and not negative (qore#7852)
+    if (!mat.allFinite() || (mat.array() < 0.0).any()) {
+        xsink->raiseException("ML-STATS-ERROR", "each count of a contingency table must be a finite number of at "
+            "least 0");
+        return QoreValue();
+    }
     double statistic, p_value, df;
     ::ml_chi_squared_test(mat, statistic, p_value, df);
     ReferenceHolder<QoreHashNode> rv(
@@ -1829,8 +1880,8 @@ list<float> ml_mean_pool(list<list<float>> embeddings, list<int> mask) [dom=DEFA
     double mask_sum = 0.0;
 
     for (size_t i = 0; i < embeddings->size(); ++i) {
-        int m = (int)mask->retrieveEntry(i).getAsBigInt();
-        if (m) {
+        // every mask value other than 0 selects the row, also one outside the int range (qore#7852)
+        if (mask->retrieveEntry(i).getAsBigInt()) {
             VectorXd row = qoreListToVector(
                 embeddings->retrieveEntry(i).get<const QoreListNode>(), xsink);
             if (*xsink) { return QoreValue(); }
@@ -1858,7 +1909,7 @@ list<float> ml_mean_pool(list<list<float>> embeddings, list<int> mask) [dom=DEFA
 
     @param embeddings list of token embedding vectors (one per token)
     @param mask attention mask (1 for real tokens, 0 for padding)
-    @return the max-pooled vector
+    @return the max-pooled vector; a column with a value that is not a number in a selected row is not a number
 
     @throw ML-VECTOR-ERROR if dimensions don't match or embeddings is empty
 
@@ -1895,13 +1946,13 @@ list<float> ml_max_pool(list<list<float>> embeddings, list<int> mask) [dom=DEFAU
     }
     size_t dim = first_list->size();
 
-    // Initialize with very negative values
-    VectorXd max_vals = VectorXd::Constant(dim, -1e30);
+    // the maximum of a column starts at -inf, below every value
+    VectorXd max_vals = VectorXd::Constant(dim, -std::numeric_limits<double>::infinity());
     bool has_any = false;
 
     for (size_t i = 0; i < embeddings->size(); ++i) {
-        int m = (int)mask->retrieveEntry(i).getAsBigInt();
-        if (m) {
+        // every mask value other than 0 selects the row, also one outside the int range (qore#7852)
+        if (mask->retrieveEntry(i).getAsBigInt()) {
             VectorXd row = qoreListToVector(
                 embeddings->retrieveEntry(i).get<const QoreListNode>(), xsink);
             if (*xsink) { return QoreValue(); }
@@ -1911,7 +1962,14 @@ list<float> ml_max_pool(list<list<float>> embeddings, list<int> mask) [dom=DEFAU
                     (int)dim, (int)row.size(), (int)i);
                 return QoreValue();
             }
-            max_vals = max_vals.cwiseMax(row);
+            // a value that is not a number is the maximum of its column on every platform, unlike with cwiseMax()
+            // (qore#7852)
+            for (Eigen::Index j = 0; j < row.size(); ++j) {
+                double v = row(j);
+                if (v > max_vals(j) || std::isnan(v)) {
+                    max_vals(j) = v;
+                }
+            }
             has_any = true;
         }
     }

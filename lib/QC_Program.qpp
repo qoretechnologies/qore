@@ -800,8 +800,8 @@ const PO_NO_INHERIT_USER_FUNC_VARIANTS = PO_NO_INHERIT_USER_FUNC_VARIANTS;
 */
 const PO_LOCK_WARNINGS = PO_LOCK_WARNINGS;
 
-//! Sets very restrictive access; this restriction is designed to allow code to only execute logic, no I/O, no threading, no external access
-/** made up of @ref PO_NO_EXTERNAL_ACCESS | @ref PO_NO_THREADS | @ref PO_NO_IO
+//! Sets very restrictive access; this restriction is designed to allow code to only execute logic, no I/O, no threading, no external access, no reflection
+/** made up of @ref PO_NO_EXTERNAL_ACCESS | @ref PO_NO_THREADS | @ref PO_NO_IO | @ref PO_NO_REFLECTION
 
     @see @ref lockdown "%lockdown"
  */
