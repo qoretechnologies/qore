@@ -2788,6 +2788,8 @@ static void ut_fork_nested_lock_ranks(UnitTestCounters& c) {
         // outer lock, the lock taken while it is held, where
         {"complex_types", "class_data_locks", "QoreTypeDeclRefs::addMortalDecls() -> qore_class_private::refClass()"},
         {"complex_types", "generic_cache_registry", "the registry of the generic caches by the types their keys name"},
+        {"program_registry", "jit_bg_queue", "qore_program_private::runWithRegisteredPrograms() -> a background compile "
+            "queued"},
         {nullptr, nullptr, nullptr},
     };
     for (size_t i = 0; nested[i][0]; ++i) {
@@ -4802,6 +4804,48 @@ static void ut_socket_closed_during_cpp_call(UnitTestCounters& c) {
     }
 }
 #endif
+
+//! The restriction epoch changes before and after a change of state, and never is 0 (qore#7303)
+static void ut_restriction_epoch_change_protocol(UnitTestCounters& c) {
+    int64 before = qore_restriction_epoch();
+    UT_ASSERT(c, before > 0, "the restriction epoch is never 0");
+    int64 during;
+    {
+        QoreRestrictionChangeHelper rch;
+        during = qore_restriction_epoch();
+        UT_ASSERT(c, during > before, "the epoch changes before the change of state");
+    }
+    int64 after = qore_restriction_epoch();
+    UT_ASSERT(c, after > during, "the epoch changes again after the change of state");
+    // concurrent changes: every change changes the epoch twice, and a reader never sees it go back
+    std::atomic<bool> monotonic{true};
+    std::atomic<bool> done{false};
+    std::thread reader([&] () {
+        int64 last = qore_restriction_epoch();
+        while (!done.load()) {
+            int64 now = qore_restriction_epoch();
+            if (now < last) {
+                monotonic.store(false);
+            }
+            last = now;
+        }
+    });
+    std::vector<std::thread> writers;
+    for (int i = 0; i < 4; ++i) {
+        writers.emplace_back([] () {
+            for (int j = 0; j < 1000; ++j) {
+                QoreRestrictionChangeHelper rch;
+            }
+        });
+    }
+    for (auto& t : writers) {
+        t.join();
+    }
+    done.store(true);
+    reader.join();
+    UT_ASSERT(c, monotonic.load(), "the epoch never goes back");
+    UT_ASSERT(c, qore_restriction_epoch() >= after + 8000, "each change changes the epoch twice");
+}
 
 //! Tests that the network policy lookup on a native thread (no thread data, no Program) finds no policy (issue #6913)
 /** A C++ caller may run socket and policy checks on a thread that Qore does not know; the lookup's fail-closed
@@ -26344,6 +26388,13 @@ static QoreValue f_dbg_async_io_fail_callback_worker_starts(const QoreListNode* 
     return QoreValue();
 }
 
+//! Debug-only: sets the offset that the clock of the keep-alive idle deadlines of HTTP/1 connections adds to the
+//! monotonic clock, so that a test can let the idle time pass without waiting (qore#7855)
+static QoreValue f_dbg_http_idle_clock_offset(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_set_http_idle_clock_offset(get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
+}
+
 //! Debug-only: makes the next hold of a timer callback fail as if its memory could not be allocated
 static QoreValue f_dbg_async_io_fail_next_timer_hold(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -31857,6 +31908,239 @@ public:
     }
 };
 
+//! Each datagram of a batch is sent to the address of its own path, and the datagrams without one to the address
+//! given to the send (qore#7847)
+/** A server connection writes datagrams for more than one path in a batch (the PATH_CHALLENGE of a path being
+    validated beside the datagrams of its current path); they were all sent to the address of the last one written.
+*/
+static void ut_quic_send_batch_paths(UnitTestCounters& c) {
+    // three receivers: two paths, and the address of the datagrams without a path
+    int rfd[3] = {-1, -1, -1};
+    int sfd = socket(AF_INET, SOCK_DGRAM, 0);
+    ON_BLOCK_EXIT([&rfd, sfd] () {
+        qore_quic_test_set_send_hook({});
+        qore_quic_test_batch_path_fail = 0;
+        for (int fd : rfd) {
+            if (fd >= 0) {
+                ::close(fd);
+            }
+        }
+        if (sfd >= 0) {
+            ::close(sfd);
+        }
+    });
+    struct sockaddr_in raddr[3] = {};
+    // a datagram that is not delivered fails the test at once instead of blocking it
+    struct timeval tv = {2, 0};
+    for (int i = 0; i < 3; ++i) {
+        rfd[i] = socket(AF_INET, SOCK_DGRAM, 0);
+        raddr[i].sin_family = AF_INET;
+        raddr[i].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t rlen = sizeof(raddr[i]);
+        if (rfd[i] < 0 || sfd < 0 || ::bind(rfd[i], reinterpret_cast<struct sockaddr*>(&raddr[i]), sizeof(raddr[i]))
+                || getsockname(rfd[i], reinterpret_cast<struct sockaddr*>(&raddr[i]), &rlen)
+                || setsockopt(rfd[i], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv))) {
+            UT_ASSERT(c, false, "QUIC batch paths: the UDP sockets are made");
+            return;
+        }
+    }
+    const struct sockaddr* path_a = reinterpret_cast<const struct sockaddr*>(&raddr[0]);
+    const struct sockaddr* path_b = reinterpret_cast<const struct sockaddr*>(&raddr[1]);
+    const struct sockaddr* other = reinterpret_cast<const struct sockaddr*>(&raddr[2]);
+    socklen_t alen = sizeof(struct sockaddr_in);
+
+    // returns the first byte of each datagram that receiver i gets, up to n of them; the source address of the last
+    // one is stored in *src if given
+    auto receive = [&rfd](int i, int n, struct sockaddr_in* src = nullptr) -> std::string {
+        std::string rv;
+        for (int got = 0; got < n; ++got) {
+            char buf[16];
+            struct sockaddr_in from = {};
+            socklen_t fromlen = sizeof(from);
+            if (recvfrom(rfd[i], buf, sizeof(buf), 0, reinterpret_cast<struct sockaddr*>(&from), &fromlen) <= 0) {
+                break;
+            }
+            if (src) {
+                *src = from;
+            }
+            rv += buf[0];
+        }
+        return rv;
+    };
+    // true if receiver i has no datagram waiting
+    auto nothing_waiting = [&rfd](int i) -> bool {
+        char buf[16];
+        return recv(rfd[i], buf, sizeof(buf), MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+    };
+    // adds a datagram for a path (current: the connection's path when written), or without one if to is nullptr
+    auto add = [alen](QuicPacketBatch& batch, char tag, const struct sockaddr* to, bool current = false,
+            const struct sockaddr* from = nullptr) {
+        uint8_t data[] = {static_cast<uint8_t>(tag), 'q'};
+        if (to) {
+            batch.addPacket(data, sizeof(data), to, alen, from, from ? alen : 0, current);
+        } else {
+            batch.addPacket(data, sizeof(data));
+        }
+    };
+    // the datagram of the sender's socket whose send fails (1 = the first of the next send), and its error
+    int calls = 0;
+    int fail_call = 0;
+    int fail_error = 0;
+    qore_quic_test_set_send_hook([sfd, &calls, &fail_call, &fail_error] (int fd) -> int {
+        return fd == sfd && ++calls == fail_call ? fail_error : 0;
+    });
+    auto fail_at = [&calls, &fail_call, &fail_error](int call, int err) {
+        calls = 0;
+        fail_call = call;
+        fail_error = err;
+    };
+
+    // a: the current path, b: a path being validated (its PATH_CHALLENGE), then the current path again, and a
+    // datagram without a path
+    fail_at(0, 0);
+    QuicPacketBatch batch;
+    add(batch, '1', path_a, true);
+    add(batch, '2', path_b);
+    add(batch, '3', path_a, true);
+    add(batch, '4', path_a, true);
+    add(batch, '5', nullptr);
+    UT_ASSERT(c, batch.size() == 5 && batch.paths.size() == 2, "QUIC batch paths: the two paths are recorded once");
+    UT_ASSERT(c, sendQuicPacketsBatch(sfd, batch, other, alen) == 5, "QUIC batch paths: all datagrams are sent");
+    UT_ASSERT(c, receive(0, 3) == "134", "QUIC batch paths: the datagrams of path a are sent to it");
+    UT_ASSERT(c, receive(1, 1) == "2", "QUIC batch paths: the PATH_CHALLENGE of path b is sent to path b");
+    UT_ASSERT(c, receive(2, 1) == "5", "QUIC batch paths: a datagram without a path is sent to the given address");
+
+    // the datagrams kept for a later send keep their paths: removeFront(), addPacketFrom() and swap()
+    batch.removeFront(1);
+    QuicPacketBatch kept;
+    for (int i = 0; i < batch.size(); ++i) {
+        kept.addPacketFrom(batch, i);
+    }
+    QuicPacketBatch sent;
+    sent.swap(kept);
+    UT_ASSERT(c, kept.empty() && sent.size() == 4 && sent.packetPath(1)->current && !sent.packetPath(0)->current,
+        "QUIC batch paths: the kept datagrams are moved with their paths");
+    UT_ASSERT(c, sendQuicPacketsBatch(sfd, sent, other, alen) == 4, "QUIC batch paths: the kept datagrams are sent");
+    UT_ASSERT(c, receive(1, 1) == "2", "QUIC batch paths: a kept datagram goes to its own path");
+    UT_ASSERT(c, receive(0, 2) == "34", "QUIC batch paths: the kept datagrams of path a go to it");
+    UT_ASSERT(c, receive(2, 1) == "5", "QUIC batch paths: a kept datagram without a path goes to the given address");
+
+#ifdef __linux__
+    // a path's local address is the source of its datagrams (127.0.0.2: on Linux, any loopback address can be one)
+    {
+        struct sockaddr_in local = {};
+        local.sin_family = AF_INET;
+        local.sin_addr.s_addr = htonl(INADDR_LOOPBACK + 1);
+        QuicPacketBatch b;
+        add(b, 'L', path_a, true, reinterpret_cast<const struct sockaddr*>(&local));
+        struct sockaddr_in src = {};
+        UT_ASSERT(c, sendQuicPacketsBatch(sfd, b, other, alen) == 1 && receive(0, 1, &src) == "L"
+            && src.sin_addr.s_addr == htonl(INADDR_LOOPBACK + 1),
+            "QUIC batch paths: a datagram is sent from its path's local address");
+    }
+#endif
+
+    // a hard error for a path that is not the connection's loses that path's datagrams only; the others are sent
+    {
+        fail_at(2, EPERM);
+        QuicPacketBatch b;
+        add(b, '7', path_a, true);
+        add(b, '8', path_b);
+        add(b, '9', path_a, true);
+        int stop = -1;
+        UT_ASSERT(c, sendQuicPacketsBatch(sfd, b, other, alen, nullptr, 0, &stop) == 3 && !stop,
+            "QUIC batch paths: an error for another path loses its datagram, and the send goes on");
+        UT_ASSERT(c, receive(0, 2) == "79" && nothing_waiting(1),
+            "QUIC batch paths: the datagrams of the connection's path are sent");
+    }
+
+    // also when the system call of the other path's run sent part of it
+    {
+        fail_at(3, EPERM);
+        QuicPacketBatch b;
+        add(b, 'p', path_b);
+        add(b, 'q', path_b);
+        add(b, 'r', path_b);
+        add(b, 's', path_a, true);
+        int stop = -1;
+        UT_ASSERT(c, sendQuicPacketsBatch(sfd, b, other, alen, nullptr, 0, &stop) == 4 && !stop,
+            "QUIC batch paths: the rest of another path's run is lost after a partial send");
+        UT_ASSERT(c, receive(1, 2) == "pq" && receive(0, 1) == "s",
+            "QUIC batch paths: the datagrams sent before the error and of the connection's path arrive");
+    }
+
+    // EAGAIN and ENOBUFS for another path keep its datagrams and those after it for the next send
+    for (int err : {EAGAIN, ENOBUFS}) {
+        fail_at(2, err);
+        QuicPacketBatch b;
+        add(b, 'e', path_a, true);
+        add(b, 'f', path_b);
+        add(b, 'g', path_a, true);
+        int stop = -1;
+        UT_ASSERT(c, sendQuicPacketsBatch(sfd, b, other, alen, nullptr, 0, &stop) == 1 && stop == err,
+            "QUIC batch paths: a transient error for another path keeps the datagrams from it on");
+        UT_ASSERT(c, receive(0, 1) == "e" && nothing_waiting(1),
+            "QUIC batch paths: the datagrams before the transient error are sent");
+    }
+
+    // a partial send of a run of the connection's path stops the send with the error, the rest being kept
+    {
+        fail_at(2, EAGAIN);
+        QuicPacketBatch b;
+        add(b, 'u', path_a, true);
+        add(b, 'v', path_a, true);
+        add(b, 'w', path_a, true);
+        int stop = -1;
+        UT_ASSERT(c, sendQuicPacketsBatch(sfd, b, other, alen, nullptr, 0, &stop) == 1 && stop == EAGAIN,
+            "QUIC batch paths: a partial send of the connection's path is reported");
+        UT_ASSERT(c, receive(0, 1) == "u", "QUIC batch paths: the datagram sent before the partial send arrives");
+    }
+
+    // a hard error for the connection's path ends the send with the error, also after another path's datagrams
+    // were sent
+    {
+        fail_at(2, EPERM);
+        QuicPacketBatch b;
+        add(b, 'a', path_b);
+        add(b, 'b', path_a, true);
+        add(b, 'c', path_a, true);
+        int stop = -1;
+        errno = 0;
+        int rv = sendQuicPacketsBatch(sfd, b, other, alen, nullptr, 0, &stop);
+        UT_ASSERT(c, rv == -1 && errno == EPERM,
+            "QUIC batch paths: an error for the connection's path is reported at once");
+        UT_ASSERT(c, receive(1, 1) == "a", "QUIC batch paths: the datagram before the error was sent");
+    }
+    fail_at(0, 0);
+
+    // a datagram whose path cannot be recorded is not added
+    {
+        QuicPacketBatch b;
+        add(b, 'x', path_a, true);
+        size_t bytes = b.buf.size();
+        qore_quic_test_batch_path_fail = 1;
+        bool thrown = false;
+        try {
+            add(b, 'y', path_b);
+        } catch (const std::bad_alloc&) {
+            thrown = true;
+        }
+        UT_ASSERT(c, thrown && b.size() == 1 && b.buf.size() == bytes && b.pkt_paths.size() == 1
+            && b.paths.size() == 1,
+            "QUIC batch paths: a datagram whose path cannot be recorded leaves the batch unchanged");
+        add(b, 'z', path_b);
+        UT_ASSERT(c, b.size() == 2 && sendQuicPacketsBatch(sfd, b, other, alen) == 2
+            && receive(0, 1) == "x" && receive(1, 1) == "z", "QUIC batch paths: the batch is usable after the failure");
+    }
+
+    // a cleared batch has no path left
+    sent.clear();
+    add(sent, '6', nullptr);
+    UT_ASSERT(c, !sent.hasPaths() && sendQuicPacketsBatch(sfd, sent, other, alen) == 1,
+        "QUIC batch paths: a cleared batch has no path");
+    UT_ASSERT(c, receive(2, 1) == "6", "QUIC batch paths: the datagram of the cleared batch goes to the given address");
+}
+
 //! The datagrams that sendQuicPacketsBatch() counts as sent and does not send are taken back on every return
 /** The datagrams are counted before they are sent, for the QUIC test clock (see qore_quic_test_advance_clock()).  A
     send that failed with nothing sent returned without taking them back, so the clock waited for datagrams that were
@@ -32629,6 +32913,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
 #endif
 #endif
     ut_socket_close_race_releases_descriptor_once(c);
+    ut_restriction_epoch_change_protocol(c);
     ut_policy_lookup_on_native_thread(c);
 #ifndef _Q_WINDOWS
     ut_socket_closed_during_cpp_call(c);
@@ -32705,6 +32990,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     QoreCaresCheckTest::run(c);
     QuicPacketPacingTest::run(c);
     QuicStatelessResetTest::run(c);
+    ut_quic_send_batch_paths(c);
     ut_quic_send_batch_take_back(c);
     ut_quic_send_keeping_unsent(c);
 #ifndef _Q_WINDOWS
@@ -34951,6 +35237,48 @@ static QoreValue f_dbg_register_user_module_from_source(const QoreListNode* para
     QoreStringNodeValueHelper src(get_param_value(params, 1));
     MM.registerUserModuleFromSource(name->c_str(), src->c_str(), getProgram(), xsink);
     return QoreValue();
+}
+
+//! sets or disables parse options of the calling Program at run time, as Program::setParseOptions() and
+//! Program::disableParseOptions() do (qore#7860)
+/** No code has an object for the Program of a module that it runs in; tests use this to check the lock of the parse
+    options of such a Program at run time with the entry points of those methods.
+
+    @param set true to set the options, false to disable them
+    @param po the options
+*/
+static QoreValue f_dbg_change_own_parse_options(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    bool set = get_param_value(params, 0).getAsBool();
+    const QoreObject* obj = get_param_value(params, 1).get<const QoreObject>();
+    assert(obj);
+    PrivateDataRefHolder<QoreParseOptionsData> pod(obj, CID_PARSEOPTIONS, xsink);
+    if (!pod) {
+        if (!*xsink) {
+            xsink->raiseException("OBJECT-ALREADY-DELETED", "the ParseOptions object has already been deleted");
+        }
+        return QoreValue();
+    }
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    if (set) {
+        pgm->setParseOptions(pod->get(), xsink);
+    } else {
+        pgm->disableParseOptions(pod->get(), xsink);
+    }
+    return QoreValue();
+}
+
+//! returns the parse options of the calling Program, which dbg_change_own_parse_options() changes (qore#7860)
+/** Program::getFullParseOptions() returns the options that the running code was given, which a change of the
+    Program's options at run time does not change
+*/
+static QoreValue f_dbg_own_parse_options(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    ReferenceHolder<QoreObject> obj(new QoreObject(QC_PARSEOPTIONS, pgm), xsink);
+    obj->setPrivate(CID_PARSEOPTIONS, new QoreParseOptionsData(qore_program_private::readParseOptions(*pgm)));
+    return obj.release();
 }
 
 //! returns a hash of module name -> sorted list of names for a dependency record map
@@ -39820,6 +40148,16 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
     return QoreValue();
 }
 
+//! Records that AOT code compiled without debugging is registered into the current Program, as the registration of
+//! such a binary does (qore_aot_note_code_without_debugging(); qore#7789): for the tests of the debugger's warning
+static QoreValue f_dbg_note_aot_code_without_debugging(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the label can be an inline short string (issue #7038)
+    QoreStringNodeValueHelper label(get_param_value(params, 0));
+    qore_aot_note_code_without_debugging(getProgram(), label->c_str());
+    return QoreValue();
+}
+
 //! Returns the number of hashes that exist in the process (qore#7763)
 static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
@@ -39907,6 +40245,39 @@ static QoreValue f_dbg_sandbox_fail_next_owned_creations(const QoreListNode* par
         ExceptionSink* xsink) {
     qore_dbg_fail_next_owned_creation_contexts(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
+}
+
+//! Makes the next count resolutions of the restrictions that a new Program takes from the code on the call stack fail
+//! as if no memory could be allocated
+/** Tests that the creation of a Program fails closed (qore#7860)
+*/
+static QoreValue f_dbg_fail_next_program_creation_restrictions(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_program_creation_restrictions(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+#endif
+
+#ifdef DEBUG
+//! Makes the next change of state that can make code restricted in the given Qore thread pause after its first change
+//! of the restriction epoch (qore#7303)
+static QoreValue f_dbg_restriction_change_arm(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_restriction_change_arm(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+//! Waits until a change of state is paused; returns False if the timeout in milliseconds passed first (qore#7303)
+static QoreValue f_dbg_restriction_change_wait_paused(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_restriction_change_wait_paused(get_param_value(params, 0).getAsBigInt());
+}
+//! Lets a paused change of state go on (qore#7303)
+static QoreValue f_dbg_restriction_change_resume(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_restriction_change_resume();
+    return QoreValue();
+}
+//! Returns the number of checks made by the checks that give a restriction epoch (qore#7303)
+static QoreValue f_dbg_restriction_check_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_restriction_check_count();
 }
 #endif
 
@@ -40568,6 +40939,8 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");
     qns.addBuiltinVariant("dbg_live_hash_count", f_dbg_live_hash_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_note_aot_code_without_debugging", f_dbg_note_aot_code_without_debugging,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "label");
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site");
@@ -40593,6 +40966,17 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_sandbox_fail_next_owned_creations", f_dbg_sandbox_fail_next_owned_creations,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_restriction_change_arm", f_dbg_restriction_change_arm, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_restriction_change_wait_paused", f_dbg_restriction_change_wait_paused, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_restriction_change_resume", f_dbg_restriction_change_resume, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_restriction_check_count", f_dbg_restriction_check_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_restrictions",
+        f_dbg_fail_next_program_creation_restrictions, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_fail_next_system_thread_starts", f_dbg_fail_next_system_thread_starts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
@@ -40648,6 +41032,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_async_io_fail_callback_worker_starts", f_dbg_async_io_fail_callback_worker_starts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
         boolTypeInfo, QoreValue(false), "enqueue_only", bigIntTypeInfo, QoreValue((int64)0), "after");
+    qns.addBuiltinVariant("dbg_http_idle_clock_offset", f_dbg_http_idle_clock_offset,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "offset");
     qns.addBuiltinVariant("dbg_async_io_wait_held_timer_callbacks", f_dbg_async_io_wait_held_timer_callbacks,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
@@ -41420,6 +41806,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_register_user_module_from_source", f_dbg_register_user_module_from_source,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         stringTypeInfo, QORE_PARAM_NO_ARG, "src");
+    qns.addBuiltinVariant("dbg_change_own_parse_options", f_dbg_change_own_parse_options, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, boolTypeInfo, QORE_PARAM_NO_ARG, "set", QC_PARSEOPTIONS->getTypeInfo(),
+        QORE_PARAM_NO_ARG, "po");
+    qns.addBuiltinVariant("dbg_own_parse_options", f_dbg_own_parse_options, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        QC_PARSEOPTIONS->getTypeInfo(), 0);
     qns.addBuiltinVariant("dbg_get_module_dependency_records", f_dbg_get_module_dependency_records, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_aot_compile_module", f_dbg_aot_compile_module, QCF_NO_FLAGS,

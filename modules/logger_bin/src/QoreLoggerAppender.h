@@ -104,6 +104,14 @@ public:
     */
     DLLLOCAL void destructor(ExceptionSink* xsink);
 
+    //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
+    /** The lock is only tried: if it is held (also by the current thread, which can run Qore code with it held), the
+        values cannot be read safely now and nullptr is returned, so that the object is refused (fails closed)
+
+        @return a new list of the values (referenced), or nullptr if they cannot be read now
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck();
+
 protected:
     //! The owning object
     QoreObject* self;
@@ -142,6 +150,10 @@ protected:
     DLLLOCAL virtual void takeRefsLocked() {
     }
 
+    //! Adds the Qore values that a subclass's private data holds to the list; called with the lock held (qore#7848)
+    DLLLOCAL virtual void addValuesForCheckLocked(QoreListNode& l) const {
+    }
+
     //! Sets the filters internal member to the given list and points to it; called with the lock held
     DLLLOCAL void setFiltersLocked(ExceptionSink* xsink, QoreListNode* l);
     QoreLoggerAppenderQueue* qqueue = nullptr;
@@ -163,5 +175,8 @@ protected:
     //! Setup methods
     DLLLOCAL void setupMethods();
 };
+
+//! the private data visitor of the LoggerAppender classes (qore#7848)
+DLLLOCAL QoreListNode* qore_logger_appender_check_values(AbstractPrivateData* pd);
 
 #endif

@@ -40,8 +40,23 @@ string sub err(code c) {
     }
 }
 
-#! calls m2() at one call site, whose dispatch the compiled code keeps for the class of the object
-sub call_m2(Base g) {
+#! deletes the object; the caller's variable keeps it, deleted: a deleted object is no value for a class type, so it is
+#! deleted where a variable of its type holds it (qore#7760)
+sub delete_object(Base o) {
+    delete o;
+}
+
+#! returns a new object of the given class
+Base sub make(string cls) {
+    return cls == "Gone" ? new Gone() : (cls == "Override" ? new Override() : new Base());
+}
+
+#! calls m2() at one call site, whose dispatch the compiled code keeps for the class of the object; the object is
+#! deleted before the call if del is set
+sub call_m2(Base g, *bool del) {
+    if (del) {
+        delete_object(g);
+    }
     g.m2(1);
 }
 
@@ -49,28 +64,23 @@ sub call_m2(Base g) {
 string sub cached_dispatch() {
     call_m2(new Gone());
     Gone d = new Gone();
-    Base g = d;
-    delete d;
-    return err(sub () { call_m2(g); });
-}
-
-#! returns a deleted object of the given class through a variable of type Base
-Base sub deleted(string cls) {
-    Base o = cls == "Gone" ? new Gone() : (cls == "Override" ? new Override() : new Base());
-    Base h = o;
-    delete h;
-    return o;
+    return err(sub () { call_m2(d, True); });
 }
 
 hash<string, string> sub checks() {
     return {
-        "subclass": err(sub () { Base g = deleted("Gone"); g.m2(1); }),
-        "subclass-override": err(sub () { Base g = deleted("Override"); g.m2(1); }),
-        "subclass-return-value": err(sub () { Base g = deleted("Gone"); int i = g.get(); }),
-        "subclass-argument-side-effect": err(sub () { int n = 0; Base g = deleted("Gone"); g.m2(side_effect(\n)); }),
-        "subclass-auto": err(sub () { auto g = deleted("Gone"); g.m2(1); }),
-        "subclass-hash-member": err(sub () { hash<auto> h = {"o": deleted("Gone")}; h.o.m2(1); }),
-        "same-class": err(sub () { Base g = deleted("Base"); g.m2(1); }),
+        "subclass": err(sub () { Base g = make("Gone"); delete_object(g); g.m2(1); }),
+        "subclass-override": err(sub () { Base g = make("Override"); delete_object(g); g.m2(1); }),
+        "subclass-return-value": err(sub () { Base g = make("Gone"); delete_object(g); int i = g.get(); }),
+        "subclass-argument-side-effect": err(sub () {
+            int n = 0;
+            Base g = make("Gone");
+            delete_object(g);
+            g.m2(side_effect(\n));
+        }),
+        "subclass-auto": err(sub () { auto g = make("Gone"); delete_object(g); g.m2(1); }),
+        "subclass-hash-member": err(sub () { hash<auto> h = {"o": make("Gone")}; delete_object(h.o); h.o.m2(1); }),
+        "same-class": err(sub () { Base g = make("Base"); delete_object(g); g.m2(1); }),
         "cached-dispatch": cached_dispatch(),
     };
 }

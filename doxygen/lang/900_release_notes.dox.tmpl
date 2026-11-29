@@ -102,6 +102,18 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par A Deleted Object or a Freed Weak Container Is No Value for a Type
+    A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
+    error otherwise (ex: a class type), also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof
+    (see @ref type_deleted_values; <a href="https://github.com/qoretechnologies/qore/issues/7760">issue 7760</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/7779">7779</a>).
+
+    @par Builtin APIs Raise RUNTIME-OVERLOAD-ERROR for a Deleted Object as a Class-Typed Argument
+    A builtin function or method with a class-typed parameter raises \c RUNTIME-OVERLOAD-ERROR for a deleted object
+    given for it, where it raised \c OBJECT-ALREADY-DELETED before, and @ref Qore::EventLoop::poll() "EventLoop::poll()"
+    leaves out an object deleted while it is polled (see @ref type_deleted_values;
+    <a href="https://github.com/qoretechnologies/qore/issues/7779">issue 7779</a>).
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
     128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its
@@ -935,15 +947,15 @@
     A program or module built with @ref qcc_tool "qcc" can hand a temporary argument directly to a method that
     reassigns its parameter and requires a runtime supporting the new AOT format (issue #6860).
 
-    @par Binary Modules Implement Module API 2.3
-    Every external binary module must be rebuilt for module API 2.3, which registers its metadata with a
+    @par Binary Modules Implement Module API 2.4
+    Every external binary module must be rebuilt for module API 2.4, which registers its metadata with a
     \c {name}_qore_module_desc() function, reports initialization errors as exceptions, covers all public ABI
     changes of %Qore 3.0 and lets a module command handler judge the code that issues a command
     (\c QoreModuleCommandContext); the reflection functions \c qore_type_get_code_param_types() and
     \c qore_type_get_type_arguments() have forms that copy the types to a vector that the caller gives (issue #6419;
     feature macros \c _QORE_HAS_CODE_PARAM_TYPES_BY_REF and \c _QORE_HAS_TYPE_ARGUMENTS_BY_REF), and their deprecated
-    one-argument forms stay exported for modules built with the earlier module API 2.3 headers (issue #6936); a module
-    built for another module API (such as 2.0, 2.1 or 2.2) is not found by
+    one-argument forms stay exported (issue #6936). Value holders preserve opaque references across transfers
+    (issue #6049). A module built for another module API (such as 2.2 or 2.3) is not found by
     its feature name, and the \c LOAD-MODULE-ERROR exception names its file.  See "Developing Qore Modules" in the C++ API documentation.
 
     @par AsyncSocketIo 3.0 Requires an Owner for Each Operation and Has No exec() Method
@@ -1563,7 +1575,18 @@
     directory creates a @ref FileDataProvider::FileDataProvider "FileDataProvider" itself
     (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
 
+    @par The File Poller of a Filesystem Connection Polls the Connection's Directory
+    The \c "filepoller" data provider of a @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
+    raises \c DATA-PROVIDER-ERROR for a \c path constructor option that names another directory than the
+    connection's: code that polled another directory with it uses a connection to that directory
+    (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Debuggers Get the Runtime's Warnings
+    @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
+    that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
+    clients, \c qdbg shows and the VS Code adapter shows in the debug console (see @ref debugging_warnings).
+
 
     @par Direct Module Requirements in the Module Hash
     @ref Qore::get_module_hash() "get_module_hash()" reports the direct requirements of each module as
@@ -1599,7 +1622,9 @@
     @ref Qore::SandboxManager::isRestricted() "isRestricted()" does for the calling code (see
     @ref sandbox_restricts).
     @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "SandboxManager::isCodeFromRestrictedProgram()" does
-    the same for the %Program of a call reference or a closure
+    the same for the %Program of a call reference or a closure; with
+    @ref Qore::SandboxManager::getRestrictionEpoch() "SandboxManager::getRestrictionEpoch()" library code keeps an
+    answer that code is trusted until a change of state could restrict it
     (<a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>).
 
     @par Trusted (Governed) and Restricting Sandbox Managers
@@ -1607,6 +1632,12 @@
     capabilities, deferral) apply only to code that a restricting sandbox governs, also code acting for it, which cannot
     send @ref Qore::Program::issueModuleCmd() "module commands" to another Program; trusting sandboxes keep interrupts,
     limits and I/O policies (@ref sandbox_manager_classes; <a href="https://github.com/qoretechnologies/qore/issues/7737">issue 7737</a>).
+
+    @par Process-Wide Registrations by Trusted (Governed) Code
+    Code that a trusted (governed) sandbox governs registers process-wide values that it creates in
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" in the registries of the library and of
+    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()")
+    (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>).
 
     @par Configurable Exception Report Limit
     @ref exception_report_limit "QORE_EXCEPTION_REPORT_LIMIT" controls how many chained exceptions appear in an
@@ -2488,6 +2519,8 @@
       - an error while a polled file is handled (ex: an observer that refuses the file event) keeps the file for the
         next poll instead of stopping polling (see @ref filepollererrors;
         <a href="https://github.com/qoretechnologies/qore/issues/6400">issue 6400</a>)
+      - delivers only the files under the polled directory by their real paths (see @ref filepoller_confinement)
+        (<a href="https://github.com/qoretechnologies/qore/issues/7873">issue 7873</a>)
       - see @ref file_poller_2_1 for all changes
 
     - @ref fixedlengthutilintro "FixedLengthUtil" module
@@ -3189,9 +3222,16 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a @ref Qore::Program "Program" created while restricted code is on the call stack takes and locks the
+      functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a
+      Program with fewer restrictions (@ref program_creator_restrictions;
+      <a href="https://github.com/qoretechnologies/qore/issues/7860">issue 7860</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
+    - <tt>cmake --install --prefix</tt> installs every file below the given prefix, and the installed
+      \c QoreConfig.cmake and \c aot-link.conf name the paths of that prefix; most files went to the prefix given at
+      configure time (<a href="https://github.com/qoretechnologies/qore/issues/7849">issue 7849</a>)
     - a child process that a thread other than the main thread created with @ref fork() "fork()" ends when its last
       thread that %Qore started ends; the signal handling thread and the library's other helper threads kept it
       running (<a href="https://github.com/qoretechnologies/qore/issues/7613">issue 7613</a>)
@@ -3248,6 +3288,9 @@
       as a class created from Java by the \c jni module) gets the ancestors that the parent class gets afterwards,
       so that its objects are instances of them and keep their private data
       (<a href="https://github.com/qoretechnologies/qore/issues/7614">issue 7614</a>)
+    - an import of a class with @ref Qore::Program::importClass() "Program::importClass()" that fails to allocate
+      memory no longer leaks the parts of the copy made, and leaves the source class unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>)
     - @ref Qore::Serializable "Serializable" did not apply the member access of the classes declared by trusted code to
       sandboxed code, which could read and set their non-public state through serialization (see
       @ref sandbox_serialization; <a href="https://github.com/qoretechnologies/qore/issues/7146">issue 7146</a>)
@@ -3258,9 +3301,9 @@
       setups of restricted code get the request without its credentials and without the objects of the server, such
       as its logger (@ref httpserverutil_request_credentials;
       <a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>)
-    - the code of a restricted %Program that a trusted HTTP request handler calls with the request (MCP resource
-      readers, prompt handlers and tools, ONE Record authorizers, DPQL and REPL WebSocket authentication callbacks and
-      WebUtil templates) gets the request without its credentials (@ref httpserverutil_request_credentials;
+    - the code of a restricted %Program that a trusted HTTP request handler calls with the request (its authenticator,
+      MCP readers, prompts and tools, GraphQL resolvers, ONE Record authorizers, DPQL and REPL WebSocket authentication
+      callbacks and WebUtil templates) gets it without its credentials (@ref httpserverutil_request_credentials;
       <a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>)
     - the @ref push "push" and @ref unshift "unshift" operators whose operand is the lvalue's own list (\c push l, l)
       add the value that the list had, as \c += does; they added the changed list to itself, and \c unshift failed an
@@ -3561,6 +3604,10 @@
       links and concurrent path changes, with the new
       @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()"; see
       @ref filedataprovider_root_lock (<a href="https://github.com/qoretechnologies/qore/issues/7821">issue 7821</a>)
+    - security fix: a file poller (also the \c filepoller data provider of a file connection) delivers only the files
+      under its directory by their real paths, also against a concurrent change of a path, and its directory cannot
+      be changed by code restricted from the file system; see @ref filepoller_confinement
+      (<a href="https://github.com/qoretechnologies/qore/issues/7873">issue 7873</a>)
     - \c qcc refuses a user module for the warnings that the module loader refuses it for, with the loader's
       diagnostics, so that a module that \c qcc compiles also loads from source (see @ref qcc_module_warnings;
       issue #7314)
@@ -3830,6 +3877,10 @@
       handler leaves on a server thread (its persistence, its close notification and its user thread context) is
       kept for that handler only, so that a handler of another tenant that runs on the same thread later neither sees
       nor uses it (see @ref httputil1_6 and @ref http1_7; issue #6847)
+    - @ref httpserverutilintro "HttpServerUtil" module: a request to a handler whose authenticator was deleted fails
+      closed with an error response instead of being served without authentication, in every handler family (see
+      @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "AbstractHttpRequestHandler::authenticateRequest()";
+      issue #7903)
     - \c UNREFERENCED-VARIABLE warnings ignored the code's own warning directives when the code was committed, and
       qcc and qore could disagree; a @ref disable-warning "%disable-warning" or @ref enable-warning "%enable-warning"
       directive now applies to the variables declared after it (issue #6589)

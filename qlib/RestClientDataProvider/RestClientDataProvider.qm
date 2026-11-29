@@ -56,8 +56,9 @@ module RestClientDataProvider {
         DataProvider::registerFactory(new RestClientDataProviderFactory());
 
         # the process-wide builders below run on the threads of every caller: from the module path, this module is
-        # initialized with no sandbox provenance and registers them; when sandboxed code loads a copy of it by path,
-        # its initialization is governed by that sandbox, and they are not registered: REST apps then have no
+        # initialized with no sandbox provenance and registers them, and so when code that a trusted (governed)
+        # sandbox governs loads it, also a copy of it by path (qore#7745); when restricted code loads a copy of it by
+        # path, its initialization is governed by that sandbox, and they are not registered: REST apps then have no
         # framework-injected generic API call child or action
         if (SandboxManager::isSandboxed()) {
             return;

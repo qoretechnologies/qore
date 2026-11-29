@@ -708,6 +708,13 @@ public hash<string, string> sub get_data_provider_map() { ... }
 public hash<string, string> sub get_type_provider_map() { ... }
     @endcode
 
+    The modules that the variable names by their module name when this module is initialized are loaded as the
+    host's, also for code with restrictions; a module that it names by its path, or that it names only later, is
+    loaded by the calling code, with the calling code's restrictions (see @ref program_creator_restrictions).
+    For code that a sandbox or its parse options restrict, a provider module must therefore be configured by its
+    module name and found in a directory of library code in the module path; an entry that is a path is loaded as a
+    module of the calling code, restricted like it.
+
     Data provider registration modules declared in the \c "QORE_DATA_PROVIDERS" environment variable must
     be separated by the platform-specific @ref Qore::PathSep "PathSep" character as in the following
     examples:
@@ -747,9 +754,12 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
     For this rule, a sandbox is one that refuses uncontrolled APIs (Qore::SandboxManager::setUncontrolledApiPolicy(),
     the default): code that a sandbox governs only for resource limits, interrupts or I/O policy, and that allows
     uncontrolled APIs, is trusted code here, because the host trusts it to run arbitrary code in Java or Python
-    anyway.  The catalog's process-wide registrations, change listeners and callbacks are refused to code that any
-    sandbox governs (Qore::SandboxManager::isSandboxed()), because what such code registers carries its sandbox, whose
-    interrupts and limits would then apply to every other caller.  The catalog
+    anyway.  The catalog's process-wide registrations, change listeners and callbacks are refused to restricted code,
+    and code that a trusted (governed) sandbox governs registers only values that record no sandbox provenance and run
+    no code of a sandboxed Program (Qore::SandboxManager::isProcessWideRegistrationAllowedFor()): what such code
+    creates carries its sandbox, whose interrupts and limits would then apply to every other caller, so it creates the
+    values that it registers in Qore::SandboxManager::callDetached(), and the catalog runs its registration detached
+    from the sandbox as well (qore#7745).  The catalog
     applies the rule itself where an app's I/O can be reached, for code that such a sandbox governs (see
     Qore::SandboxManager::isRestricted()), so sandboxed code cannot get around it by using the catalog directly:
     - @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction()
@@ -1820,6 +1830,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_13 DataProvider v3.13
+    - code that a trusted (governed) sandbox governs registers factories, types, apps, actions, file APIs, listeners
+      and callbacks in the process-wide catalog and registries when the values record no sandbox provenance (created
+      in Qore::SandboxManager::callDetached()); restricted code is still refused
+      (@ref DataProvider::DataProvider::checkSharedRegistrationOf() "DataProvider::checkSharedRegistrationOf()";
+      <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>)
     - @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders display
       names in sentence case in English and without a locale, and keeps the case of a word written with a capital
       after its first letter in sentence case

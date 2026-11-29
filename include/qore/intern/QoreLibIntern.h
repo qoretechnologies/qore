@@ -1216,6 +1216,12 @@ DLLLOCAL QoreValue qore_value_with_copy(const QoreValue& v, AbstractQoreNode* co
 */
 DLLLOCAL QoreValue qore_value_copy_on_write(QoreValue& v);
 
+//! Returns a borrowed RHS for an ordinary hash key or list element assignment
+/** The source keeps its reference and registration. The store takes its own reference to the target. */
+inline QoreValue qore_ordinary_assignment_source(QoreValue value) {
+    return value.isOpaque() ? QoreValue(value.getInternalNode()) : value;
+}
+
 //! Returns the value that a weak assignment holds of its source while it resolves its target (qore#7405)
 /** A list or a hash, which an lvalue holds, is held through a weak reference: a strong reference of the assignment's
     own would make the container shared, so that a copy-on-write step of the target's path, which can pass through it
@@ -3148,5 +3154,9 @@ public:
 private:
     bool old;
 };
+
+// the inline check of the state of a list or hash that the fast path of parameters makes (QoreTypeInfo.h): the
+// private data of lists and hashes is complete here (qore#7760)
+#include "qore/intern/QoreContainerFreed.h"
 
 #endif

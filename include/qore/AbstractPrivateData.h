@@ -174,4 +174,40 @@ public:
     DLLEXPORT static bool needsScan(const QoreValue& value);
 };
 
+class QoreClass;
+class QoreListNode;
+
+//! Returns the Qore values that the private data of an object of a class holds, for the value-aware registration
+//! checks (qore#7745)
+/** Called with a reference to the private data, which the caller keeps while it runs; it takes the private data's own
+    lock.
+
+    @return a new list of the values (referenced; the caller releases the list), or nullptr if they cannot be read
+    safely now (the current thread holds the lock, an allocation failed): the object is then refused (fails closed)
+*/
+typedef QoreListNode* (*q_private_data_values_t)(AbstractPrivateData* pd);
+
+//! Declares that the private data of the objects of a builtin class holds no Qore value, object or code (qore#7745)
+/** The value-aware registration checks (qore_check_process_wide_registration_of()) refuse an object that holds
+    private data of a builtin class unless the class declares this or registers a visitor
+    (qore_class_set_private_data_visitor()), as they cannot see what such data holds: declare it only for a class whose
+    private data has been read and holds no Qore value, object or code.  qpp declares it with the class flag
+    \c noQoreValues.
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_class_set_private_data_value_free(const QoreClass* cls);
+
+//! Registers the function that gives the Qore values that the private data of the objects of a builtin class holds
+//! (qore#7745)
+/** The value-aware registration checks apply their tests to each value that it gives; see
+    qore_class_set_private_data_value_free().  qpp registers it with the class property \c values_visitor.
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_class_set_private_data_visitor(const QoreClass* cls, q_private_data_values_t visitor);
+
+//! defined if qore_class_set_private_data_value_free() and qore_class_set_private_data_visitor() are available
+#define QORE_HAVE_PRIVATE_DATA_VALUE_CHECK 1
+
 #endif // _QORE_ABSTRACTPRIVATEDATA_H

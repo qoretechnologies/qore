@@ -704,6 +704,17 @@ DLLLOCAL bool qore_builtin_caller_is_restricted();
 //! is not the innermost one
 DLLLOCAL QoreProgram* qore_builtin_caller_program();
 
+//! Returns true if the code that called the method that is calling this builtin is the code of a library module
+//! (qore#7863)
+/** For a check that a module's own method makes for its caller (SandboxManager::checkSecretAccess()): the innermost
+    frame is the builtin's, whose Program is that of the method (library code), and the next frame is the call of the
+    method, which records the Program of its call site: the code that called the method, which must be a library
+    module's.  Fails closed: false if the frames are not these (a thread entry, a compiled frame that records no
+    Program), or the code that called the method is not library code (qore_program_is_library_module(): a module that
+    restricted code loaded is not), or it is code that restricted code created or declared
+*/
+DLLLOCAL bool qore_caller_of_builtin_caller_is_library_code();
+
 //! Returns true if the innermost frame of the thread is the frame of a builtin function or method (qore#7146)
 /** In such a frame, the class context of the code that called the builtin is runtime_get_caller_class()
 */
@@ -1050,6 +1061,23 @@ DLLLOCAL int qore_check_background_direct_call(ExceptionSink* xsink);
     choose the modules that library code uses (see QoreModuleManager::isTrustedModulePath()).
 */
 DLLLOCAL bool qore_caller_is_untrusted();
+
+//! Returns true if the code running on the current thread is not trusted to choose or replace a module for the code
+//! that uses it later (qore#7745, qore#7860)
+/** Code that qore_caller_is_untrusted() reports untrusted, any sandbox manager, also a trusted (governed) one, as for
+    the other process-wide registrations (qore#7745): it cannot replace a module of the module path, and a module
+    that it chooses is its own (a tenant-chosen module), governed by its sandbox; a module of the module path that it
+    loads by name is still library code.
+
+    Also true if code with functional-domain restrictions is on the call stack
+    (qore_caller_program_creation_restrictions(), without the target Program of the module load itself), also below
+    the module or library code that loads the module for it, whose Program takes them: the module that it chooses is
+    the restricted code's own (a tenant-chosen module), cannot replace a module of the module path, and is not loaded
+    as library code for a trusted loader on the stack above it (qore#7860).
+
+    Fails closed: true if the sandboxes or the restrictions cannot be resolved.
+*/
+DLLLOCAL bool qore_caller_is_untrusted_module_loader();
 
 //! returns true while library code that untrusted code loaded is initialized on the current thread (qore#7566)
 DLLLOCAL bool qore_caller_in_untrusted_module_init();
@@ -1579,6 +1607,10 @@ public:
         qore_get_provenance_origin_restrictions()
     */
     QoreParseOptions origin_restrictions;
+    //! true for the builtin origin of an object (qore_object_private::builtin_origin, QoreBuiltinOriginFrame): it counts
+    //! only for the builtin code of the call that applied it, not for code that runs after a switch to another Program
+    //! since (the object's own user methods that the builtin method calls back) (qore#7039)
+    bool builtin_origin = false;
     //! The generation of the work of the capturing code, for a continuation (runtime_get_thread_generation()), or 0
     /** The work that the context continues on another thread (a step or a callback of a poll operation, the callback
         of a timer) runs with it: a worker of the async I/O controller does not share one generation between the work
@@ -2035,6 +2067,14 @@ DLLLOCAL const char* qore_msg_detail(const char* text);
 //! Returns true if a host directory that the code running on the thread did not give itself, such as the process's
 //! current directory, is hidden from it: the messages are restricted (qore_msg_restricted()) or the code is restricted
 //! from external information (qore_caller_no_external_info(); qore#7662)
+/** The only predicate with the receiver rule of qore#7662 (qore#7039): it decides the form of a path returned to the
+    code that gets it, which follows that code: the provenance frame that a builtin method's call applied for its
+    receiver (an object that records the restrictions of the code that created it) does not count when it is the
+    innermost one.  Every other check of the caller applies them (the creator rule), also the ones that decide only a
+    form (the locations of a call stack or an exception, the denials of a filesystem policy), which give the restricted
+    form then (fail closed).  A new predicate follows the creator rule unless it is added to the receiver rule here and
+    in the sandboxing manual (sandbox_fs_dir_cwd)
+*/
 DLLLOCAL bool qore_caller_no_host_dirs();
 
 //! Returns \a path relative to the host directory \a base, a directory that the code did not give itself (qore#7662)
@@ -2798,6 +2838,62 @@ private:
 */
 DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
 
+//! Returns the restriction epoch of the process (qore#7303)
+/** A process-wide counter, never 0, that changes before and after every change of state that can make the code of a
+    Program, a class or a call reference restricted (see QoreRestrictionChangeHelper): an answer that code is not
+    restricted, made while the epoch did not change, stays valid while the epoch has the same value.  Read with
+    acquire ordering, so that a reader that sees a value also sees the state changes made before it.
+*/
+DLLLOCAL int64 qore_restriction_epoch();
+//! Returns the restriction epoch that the calling code gets: 0 for restricted code (qore#7303)
+/** What SandboxManager::getRestrictionEpoch() returns, and qore_rt_restriction_epoch(), which JIT and AOT code calls
+    in its place (qore#7856); defined in lib/QC_SandboxManager.qpp
+*/
+DLLLOCAL int64 qore_restriction_epoch_for_caller();
+
+//! Changes the restriction epoch (qore#7303); see QoreRestrictionChangeHelper
+DLLLOCAL void qore_restriction_epoch_bump();
+
+#ifdef DEBUG
+//! Pauses a change of state after its first change of the restriction epoch if a test asked for it (debug builds)
+DLLLOCAL void qore_dbg_restriction_change_pause();
+//! Makes the next change of state that can make code restricted in the given Qore thread pause after its first
+//! change of the epoch
+DLLLOCAL void qore_dbg_restriction_change_arm(int tid);
+//! Waits until a change of state is paused; returns false if the timeout passed first
+DLLLOCAL bool qore_dbg_restriction_change_wait_paused(int64 timeout_ms);
+//! Lets a paused change of state go on
+DLLLOCAL void qore_dbg_restriction_change_resume();
+//! Counts a check made by a check that gives an epoch (debug builds)
+DLLLOCAL void qore_dbg_restriction_check_inc();
+//! Returns the number of checks made by the checks that give an epoch (debug builds)
+DLLLOCAL int64 qore_dbg_restriction_check_count();
+#endif
+
+//! Marks a change of state that can make code restricted (qore#7303)
+/** Changes the restriction epoch before the change is made, so that no answer that the code is trusted made before
+    can be reused once the change can be seen, and again after it is made, so that no answer made while the change
+    was being made (with the new epoch, from the state before the change) can be reused once it is made.  Create it
+    in the scope of the change, before the first store.
+*/
+class QoreRestrictionChangeHelper {
+public:
+    DLLLOCAL QoreRestrictionChangeHelper() {
+        qore_restriction_epoch_bump();
+#ifdef DEBUG
+        // a test can pause the change here, between the changes of the epoch (see qore_dbg_restriction_change_arm())
+        qore_dbg_restriction_change_pause();
+#endif
+    }
+
+    DLLLOCAL ~QoreRestrictionChangeHelper() {
+        qore_restriction_epoch_bump();
+    }
+
+    QoreRestrictionChangeHelper(const QoreRestrictionChangeHelper&) = delete;
+    QoreRestrictionChangeHelper& operator=(const QoreRestrictionChangeHelper&) = delete;
+};
+
 //! Releases the values of the per-Program cache of library classes of the Program (see
 //! SandboxManager::setProgramCacheValue()); called when the Program is deleted, while its code can still run
 DLLLOCAL void qore_program_cache_release_values(QoreProgram* pgm, ExceptionSink* xsink);
@@ -2925,6 +3021,29 @@ DLLLOCAL void qore_mark_serializing_receiver_frame(const QoreSandboxProvenanceHe
 */
 DLLLOCAL bool qore_clear_serializing_receiver_frame(const QoreObject* receiver);
 
+//! Applies the origin that an object records for the calls of its builtin methods (qore_object_private::builtin_origin)
+//! as a provenance frame for the call of a builtin method, recorded as a builtin method's receiver frame (qore#7039)
+class QoreBuiltinOriginFrame {
+public:
+    DLLLOCAL QoreBuiltinOriginFrame() = default;
+
+    //! applies \a self's builtin origin, if it has one; called at most once
+    DLLLOCAL void set(const QoreObject* self);
+
+    QoreBuiltinOriginFrame(const QoreBuiltinOriginFrame&) = delete;
+    QoreBuiltinOriginFrame& operator=(const QoreBuiltinOriginFrame&) = delete;
+
+private:
+    //! the frame, made only for an object with a builtin origin: the call of an object without one, the usual case,
+    //! does not run the frame's destructor (qore#7039)
+    std::optional<QoreSandboxProvenanceHelper> frame;
+};
+
+//! Marks the provenance frame that \a frame applied for the receiver of a call of a builtin method (qore#7039)
+/** The form-only predicate qore_caller_no_host_dirs() does not count such a frame when it is the innermost one
+*/
+DLLLOCAL void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame);
+
 //! Returns true if \a func is a builtin method of Serializable that serializes its receiver (Serializable::serialize(),
 //! Serializable::serializeToData()) (qore#7146)
 DLLLOCAL bool qore_serializable_receiver_function(const QoreFunction* func);
@@ -3044,6 +3163,34 @@ DLLLOCAL int qore_caller_sandbox_state();
     known
 */
 DLLLOCAL int qore_caller_restricted_state(qore_program_id_t* pgm_id = nullptr);
+
+//! gives the parse-option restrictions that a Program created now takes from the code on the call stack, whatever
+//! code creates it (qore#7860)
+/** The functional-domain restrictions of every Program on the call stack (not only of the nearest one: also when
+    module or library code between restricted code and the creation creates it), of code compiled in a restricted
+    Program that runs in another Program, of the restrictions that module code runs with for a sandboxed caller, of
+    the code that started the thread or submitted the work that it runs, and of objects and call references that
+    restricted code created.  A Program with PO_NO_CHILD_PO_RESTRICTIONS adds none unless it is restricted
+    sandboxed code, as when it creates a Program itself.  The walk stops at a module initialization barrier: the
+    initialization of library module code is not a call by the code that loads it, and the code of a trusted build
+    (SandboxManager::createTrustedBuildCall()) runs for the Program that created the capability.
+
+    @param restrictions set to the restrictions to add and lock in the new Program
+    @param lock set to true if the new Program must lock its restrictions and must not get
+    PO_NO_CHILD_PO_RESTRICTIONS: restrictions were found, or the calling code is restricted sandboxed code
+
+    @return 0 if resolved, -1 if the calling code cannot be resolved for lack of memory: the Program must not be
+    created (fails closed)
+*/
+DLLLOCAL int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock);
+
+//! returns true if the innermost module initialization barrier of the thread is that of a trusted build
+//! (SandboxManager::createTrustedBuildCall()) whose capability library code created: a module that it loads must be
+//! library code (qore#7860)
+/** Library code builds from the host's configuration only; the walk of the restrictions of the calling code stops at
+    the barrier of the build, so a module that is not library code that it loaded would get none
+*/
+DLLLOCAL bool qore_runtime_in_library_trusted_build();
 
 //! Returns true if the code running on the current thread is restricted, or acts for restricted code (qore#7737)
 /** The classification of the rules that restrict what code may do (shared objects, injection, the disclosure of
@@ -3189,6 +3336,10 @@ DLLLOCAL QoreProgram* qore_caller_cache_program();
 //! Makes the next \a count resolutions of the sandbox that governs the thread in qore_caller_sandbox_state() fail as
 //! if no memory could be allocated (debug builds, for tests)
 DLLLOCAL void qore_dbg_fail_next_sandbox_resolutions(int count);
+
+//! Makes the next \a count resolutions of qore_caller_program_creation_restrictions() fail as if no memory could be
+//! allocated (debug builds, for tests)
+DLLLOCAL void qore_dbg_fail_next_program_creation_restrictions(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside
@@ -3259,6 +3410,28 @@ public:
         return app_id;
     }
 
+    //! Returns the functional-domain restrictions of the caller that the switch to the target Program hides
+    //! (qore_caller_program_creation_restrictions(); qore#7860)
+    DLLLOCAL const QoreParseOptions& getCallerRestrictions() const {
+        return caller_restrictions;
+    }
+
+    //! Returns the helper with caller restrictions that was active before this one on the thread, if any
+    DLLLOCAL const QoreCallerSandboxHelper* getPreviousRestricted() const {
+        return previous_restricted;
+    }
+
+    //! Returns true if \a pgm is the target Program that the parse or module load switched to, which is still the
+    //! current Program in the same Program context: it is not the calling code (qore#7860)
+    DLLLOCAL bool isSwitchTarget(const QoreProgram* pgm, const ProgramThreadCountContextHelper* ctx) const {
+        return switch_target && pgm == switch_target && ctx == switch_ctx;
+    }
+
+    //! Returns the helper that switched to a target Program before this one on the thread, if any
+    DLLLOCAL const QoreCallerSandboxHelper* getPreviousSwitch() const {
+        return previous_switch;
+    }
+
     DLLLOCAL QoreCallerSandboxHelper(const QoreCallerSandboxHelper&) = delete;
     DLLLOCAL QoreCallerSandboxHelper& operator=(const QoreCallerSandboxHelper&) = delete;
 
@@ -3274,6 +3447,18 @@ private:
     bool restricted = false;
     //! the application that the caller acted for (see getAppId())
     qore_program_id_t app_id = 0;
+    //! see getCallerRestrictions()
+    QoreParseOptions caller_restrictions;
+    //! see getPreviousRestricted()
+    const QoreCallerSandboxHelper* previous_restricted = nullptr;
+    //! true if the helper is the thread's innermost one with caller restrictions
+    bool restrictions_pushed = false;
+    //! the target Program that the parse or module load switches to, if it is not the current Program
+    const QoreProgram* switch_target = nullptr;
+    //! the Program context of the thread when the helper was created
+    const ProgramThreadCountContextHelper* switch_ctx = nullptr;
+    //! see getPreviousSwitch()
+    const QoreCallerSandboxHelper* previous_switch = nullptr;
 };
 
 //! The generation of the sandbox managers of all Programs: incremented after a manager is set on any Program
@@ -4192,6 +4377,51 @@ public:
 
 DLLLOCAL const QoreListNode* thread_get_implicit_args();
 DLLLOCAL void thread_set_implicit_args(QoreListNode* argv);
+
+//! the number of empty implicit argument lists that a thread keeps for reuse (see thread_push_single_implicit_arg())
+#define QORE_THREAD_SPARE_IMPLICIT_ARGV 4
+
+//! Sets a list of a single value as the thread's implicit arguments, or none for NOTHING, and returns the old ones
+/** The list is one of the thread's spare lists if it has one (see thread_pop_implicit_args()), so that the code of a
+    map, select, map-select or streaming operator that reads its implicit arguments allocates no list for each element
+    (qore#5694); the values that the code sees, and when the element is released, are those of
+    SingleArgvContextHelper.
+
+    @param val the value of the list, whose reference the list takes over
+    @param canonical true to push the value as the IR interpreter pushes it (qore_list_private::pushCanonical()),
+    false to push it as native code pushes it (qore_list_private::pushIntern())
+    @param xsink for an exception that the push raises
+
+    @return the old implicit arguments, which the thread no longer holds: the caller restores them with
+    thread_pop_implicit_args()
+*/
+DLLLOCAL const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool canonical, ExceptionSink* xsink);
+
+//! Sets a list of two values as the thread's implicit arguments and returns the old ones
+/** The list of a foldl or foldr expression: the accumulator and the element, as the AST interpreter's foldl and foldr
+    set them for each element (ArgvContextHelper); the list is one of the thread's spare lists if it has one, as for
+    thread_push_single_implicit_arg() (qore#5809); the list keeps its declared element type (auto), as the AST
+    interpreter's argument list does (qore#7914), and a NOTHING value is an entry of the list
+
+    @param val0 the first value (the accumulator), whose reference the list takes over
+    @param val1 the second value (the element), whose reference the list takes over
+    @param canonical true to push the values as the IR interpreter pushes them (pushCanonicalRaising()), false to push
+    them as native code pushes them (pushHeld())
+    @param xsink for an exception that a push raises
+
+    @return the old implicit arguments, which the thread no longer holds: the caller restores them with
+    thread_pop_implicit_args()
+*/
+DLLLOCAL const QoreListNode* thread_push_two_implicit_args(QoreValue val0, QoreValue val1, bool canonical,
+        ExceptionSink* xsink);
+
+//! Releases the thread's implicit arguments and restores \a old_argv
+/** The implicit arguments are released as SingleArgvContextHelper releases them: their values are released here, in
+    their order.  A list that the thread holds alone (no code kept a reference to <tt>$argv</tt>) is kept empty as a
+    spare list for thread_push_single_implicit_arg() instead of being freed; a list that code kept stays that code's,
+    with its values (qore#5694).
+*/
+DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink);
 
 DLLLOCAL LocalVarValue* thread_find_lvar(const char* id);
 DLLLOCAL LocalVarValue* thread_try_find_lvar(const char* id);

@@ -72,7 +72,7 @@ public:
           (qore#6643) is refused.  The temp scopes are not followed on these paths: an exception drains them to
           the temp scope of its handler, which IR read from a module does not give
         - the container that an instruction changes without a check of its type (ListAppend, ListSetInt,
-          ListSetFloat, ListSetValue, ListSetLength, SetImplicitArgv: a list; HashSetKeyValue,
+          ListSetFloat, ListSetValue, ListSetLength, SetImplicitArgv with one operand: a list; HashSetKeyValue,
           HashSetKeyValueFold: a hash) is created by an instruction of the function that creates a container of
           that type, and a list whose entries native code reads through their address (ListGetInt, ListGetFloat,
           ListGetValueNoRefUnchecked, a step of a typed foreach) is not changed by the function; the indexes
