@@ -35,6 +35,16 @@ string sub inspect(AbstractModelRegistryBackend backend, string name) {
         return ex.err + \": \" + ex.desc;
     }
 }
+# loads the executable of a version whose ONNX model has external data, which the registry writes to its scratch
+# directory
+string sub load(AbstractModelRegistryBackend backend, string name) {
+    try {
+        ModelRegistry registry({\"backend\": backend});
+        return registry.loadExecutable(name) ? \"ok\" : \"no model\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
 string sub tmp_dir() {
     try {
         call_function(\"make_tmp_dir\");
@@ -86,6 +96,20 @@ string sub tmp_dir() {
         p.parse(Source, "nofs");
         # the registry's own scratch directory
         assertEq("ok", p.callFunction("inspect", backend, "m"), "restricted caller's registry " + mode);
+        # a model with external data is written to the registry's scratch directory when it is loaded
+        string xpackage = dir + "/xpackage";
+        mkdir(xpackage, 0755, True);
+        File xf();
+        xf.open2(xpackage + "/model.onnx", O_CREAT | O_WRONLY | O_TRUNC);
+        xf.write(ReadOnlyFile::readBinaryFile(model));
+        xf.close();
+        xf.open2(xpackage + "/model.onnx.data", O_CREAT | O_WRONLY | O_TRUNC);
+        xf.write(<01020304>);
+        xf.close();
+        registry.registerPackage(xpackage, {"name": "mx", "execution_config": <ML::OnnxSessionConfig>{
+            "providers": (),
+        }});
+        assertEq("ok", p.callFunction("load", backend, "mx"), "restricted caller's registry, external data " + mode);
         # the caller cannot create a temporary directory itself
         assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("tmp_dir"), "restricted caller's own directory " + mode);
     }

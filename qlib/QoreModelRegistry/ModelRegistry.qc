@@ -1438,10 +1438,10 @@ public class ModelRegistry {
             return new ML::OnnxModel(artifact);
         }
 
-        string tmp_dir = tmp_location() + DirSep + "qore_onnx_registry_"
-            + get_random_bytes(8).toHex();
-        mkdir_ex(tmp_dir, 0700, True);
-        on_exit { cleanupTempDir(tmp_dir); }
+        # the registry's scratch directory, also for a caller restricted from the file system (see makeScratchDir();
+        # qore#6980): removed when the model has been loaded
+        FsUtil::TmpDir dir = makeScratchDir("qore-model-registry-onnx-load-");
+        string tmp_dir = dir.path;
 
         string model_path = tmp_dir + DirSep + entry_artifact;
         writeBinaryFile(model_path, backend.loadNamedArtifact(name, version_id, entry_artifact));
@@ -1521,19 +1521,6 @@ public class ModelRegistry {
         f.write(data);
     }
 
-    #! Removes a temporary directory created for ONNX external-data loading
-    private static nothing cleanupTempDir(string path) {
-        if (!is_dir(path)) {
-            return;
-        }
-        Dir d();
-        if (d.chdir(path)) {
-            foreach string file in (d.listFiles()) {
-                unlink(path + DirSep + file);
-            }
-        }
-        rmdir(path);
-    }
 }
 
 } # namespace QoreModelRegistry
