@@ -1255,13 +1255,22 @@ typedef std::vector<QoreProgramCreationExemption> QoreProgramCreationExemptionLi
     count, as that code could create such a Program itself; such a Program is recorded in \a exempt, and the record
     holds only while each of them still may lift the restrictions of its children (holds()): its sandbox can be
     tightened, or one added, after the record was made.  A record that does not hold, or that was not made (also when
-    the resolution failed), gives the restrictions recorded with it (fails closed).
+    the resolution failed), gives the restrictions recorded with it and \a full (fails closed).
+
+    The restrictions for the creation of Programs that the current thread carries (its own record, and the
+    restrictions of the code that started it or submitted the work that it runs) count for a record made on it
+    whatever code makes it, also code without restrictions of its own, as they do for a Program that that code creates
+    there: they are carried to the threads, work, objects and call references that it makes (qore#8023).
 
     Copies share the list of exemptions, so copying a record does not allocate (and cannot throw).
 */
 struct QoreProgramCreationRecord {
     //! the restrictions, if \a set
     QoreParseOptions restrictions;
+    //! every restriction that the record found, also those of the Programs that \a restrictions leaves out: counted
+    //! when the record does not hold or was not made (then found by a walk that leaves nothing out), with the
+    //! restrictions recorded with it; it includes \a restrictions (qore#8023)
+    QoreParseOptions full;
     //! true if \a restrictions were recorded
     bool set = false;
     //! the restriction epoch (qore_restriction_epoch()) when the exemptions were last known to hold, if \a exempt
@@ -1269,7 +1278,9 @@ struct QoreProgramCreationRecord {
     //! the Programs whose restrictions \a restrictions leaves out, or nullptr if none
     std::shared_ptr<const QoreProgramCreationExemptionList> exempt;
 
-    //! records the restrictions for the code that runs now if \a caller or \a lent_to has any, otherwise nothing
+    //! records the restrictions for the code that runs now if \a caller or \a lent_to has any, or if the current
+    //! thread carries restrictions for the creation of Programs (qore_thread_carries_program_creation()), otherwise
+    //! nothing
     /** Nothing is to be recorded without them: the restrictions of that code count then, and there are none
     */
     DLLLOCAL void record(const QoreParseOptions& caller, const QoreParseOptions& lent_to);
@@ -1279,9 +1290,14 @@ struct QoreProgramCreationRecord {
     DLLLOCAL bool holds() const;
 
     //! returns the restrictions that the creation of a Program counts for the record: \a restrictions if it holds,
-    //! otherwise \a fallback, the restrictions recorded with it
+    //! otherwise \a fallback, the restrictions recorded with it, and \a full
     DLLLOCAL QoreParseOptions get(const QoreParseOptions& fallback) const {
-        return holds() ? restrictions : fallback;
+        return holds() ? restrictions : (fallback | full);
+    }
+
+    //! returns true if the record has restrictions: its own, or those of the Programs that it leaves out
+    DLLLOCAL bool carries() const {
+        return !!(full | restrictions);
     }
 
     //! returns a record of the restrictions of both records, each with the restrictions recorded with it if it was
@@ -1293,7 +1309,7 @@ struct QoreProgramCreationRecord {
             const QoreParseOptions& b_fallback);
 
     DLLLOCAL bool operator==(const QoreProgramCreationRecord& other) const {
-        if (set != other.set) {
+        if (set != other.set || full != other.full) {
             return false;
         }
         if (!set) {

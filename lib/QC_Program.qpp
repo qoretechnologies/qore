@@ -1709,7 +1709,12 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     callbacks and objects run, and the threads and tasks that module code starts for it.  The restrictions of every
     %Program on the call stack count, not only those of the nearest one, except those of a %Program with
     @ref PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code, which could create such a Program
-    itself; a Program that takes them does not get @ref PO_NO_CHILD_PO_RESTRICTIONS.  The initialization of a library
+    itself; a Program that takes them does not get @ref PO_NO_CHILD_PO_RESTRICTIONS.  The restrictions that count
+    in a thread or task started for restricted code also count for the Programs created in the threads, pool tasks,
+    timers and asynchronous I/O work that any code there starts or submits, at any depth, and for those created by the
+    objects and call references of builtin or module code that it creates there: also when that code is the code of a
+    %Program without restrictions, which cannot remove them; only the exception above leaves any of them out.  The
+    initialization of a library
     module is not a call by the code that loads it, the code of a trusted build
     (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") creates Programs
     as the code that created the capability, and the Program of a library module has the restrictions of the %Program

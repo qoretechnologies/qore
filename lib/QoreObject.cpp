@@ -176,7 +176,9 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     if (restrictions_seen && code_pgm && !qc->sys && !qc->spansPrograms() && !qore_program_is_module_inline(code_pgm)
             && qc->isOrHasBuiltinAncestor()) {
         QoreParseOptions origin = qore_creation_origin_restrictions();
-        if (origin) {
+        // also for code without restrictions of its own on a thread that carries restrictions for the creation of
+        // Programs, which count for the Programs that that code creates (qore#8023)
+        if (origin || qore_thread_carries_program_creation()) {
             builtin_origin_ctx.reset(new QoreSandboxContext(false));
             builtin_origin_ctx->origin_restrictions = origin;
             builtin_origin_ctx->builtin_origin = true;

@@ -84,7 +84,11 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
     // only a reference whose code runs where the creating code is not on the stack records anything, and then only
     // for restricted creating code
     QoreParseOptions origin = qore_creation_origin_for(code_pgm);
-    if (!origin) {
+    // or code without restrictions of its own on a thread that carries restrictions for the creation of Programs, which
+    // count for the Programs that that code creates, and so for those that the reference's calls create (qore#8023):
+    // for a reference whose origin is looked up (to builtin code or to module code)
+    if (!origin && !((!code_pgm || qore_program_is_module_inline(code_pgm))
+            && qore_thread_carries_program_creation())) {
         return;
     }
     // and the restrictions that a Program that the creating code would create takes, which the creation of a Program
