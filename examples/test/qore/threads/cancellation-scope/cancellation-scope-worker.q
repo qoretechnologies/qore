@@ -218,10 +218,12 @@ sub basic() {
         short_ex.err = "THREAD-CANCELLED";
         remove short_ex.arg;
         l += sprintf("no-arg:%y", s.isOwn(short_ex));
-        # a hash that only names the scope is not the argument of its exceptions
-        short_ex.arg = cast<hash<ThreadCancelInfo>>({"source": "scope", "scope_id": s.getId(), "tid": gettid(),
-            "reason": "own reason"});
-        l += sprintf("forged:%y", s.isOwn(short_ex));
+        # a hash that only names the scope is not the argument of its exceptions: here a modified copy of the real
+        # argument, which keeps its hashdecl and the scope's ID
+        hash<ThreadCancelInfo> forged = ex.arg;
+        forged.reason = "forged";
+        short_ex.arg = forged;
+        l += sprintf("forged:%y:%y", forged.scope_id == s.getId(), s.isOwn(short_ex));
         # sticky until the release
         l += "again:" + at_cp();
         l += sprintf("tc:%y", thread_cancelled());
