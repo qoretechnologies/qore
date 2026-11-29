@@ -2820,7 +2820,7 @@ static __attribute__((noinline, cold)) void releaseStatementIterators(IRCallFram
     // releases the value in the slot \a id as ReleaseOwnedTemp does; a destructor's exception is added to the one that
     // is raised
     auto release = [&](uint32_t id) {
-        qore_ir_remove_released_temp(f.cleanup, f.temp_cleanup_marks, id);
+        qore_ir_remove_released_temp(f.cleanup, id);
         QoreValue rv = values[id];
         values[id] = QoreValue();
         // the reference of a return that the frame holds for the value is released with it, as ReleaseOwnedTemp
