@@ -4179,7 +4179,11 @@ static int qore_bind_runtime_named_args(const AbstractFunctionSignature* sig, co
         }
         supplied[target] = true;
         source_to_param[i] = target;
-        qore_list_private::get(**bound_args)->initEntry(target, args->retrieveEntry(i).refSelf());
+        // the slot is made before the argument's reference is taken: a slot whose storage cannot be allocated fails
+        // the call with std::bad_alloc, and the reference would be lost (qore#7466)
+        qore_list_private* bound = qore_list_private::get(**bound_args);
+        bound->getEntryReference(target);
+        bound->initEntry(target, args->retrieveEntry(i).refSelf());
     }
     return 0;
 }

@@ -2590,9 +2590,8 @@ static QoreListNode* qore_build_compiled_call_args(const void* ctx) {
     if (!call_args.nargs) {
         return nullptr;
     }
-    QoreListNode* l = new QoreListNode(autoTypeInfo);
+    QoreListNode* l = qore_list_private::newReserved(autoTypeInfo, call_args.nargs);
     qore_list_private* priv = qore_list_private::get(*l);
-    priv->reserve(call_args.nargs);
     for (int i = 0; i < call_args.nargs; ++i) {
         uint64_t bits = call_args.args[i];
         switch (call_args.kinds[i]) {
@@ -11069,10 +11068,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list(int64_t capacity, Except
 extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list_typed(int64_t capacity,
         const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     element_type = qore_substitute_type_params_if_needed(element_type);
-    QoreListNode* list = new QoreListNode(element_type ? element_type : autoTypeInfo);
-    if (capacity > 0) {
-        qore_list_private::get(*list)->reserve(static_cast<size_t>(capacity));
+    if (!element_type) {
+        element_type = autoTypeInfo;
     }
+    QoreListNode* list = capacity > 0
+        ? qore_list_private::newReserved(element_type, static_cast<size_t>(capacity))
+        : new QoreListNode(element_type);
     return toBits(QoreValue(list));
 }
 
@@ -25690,9 +25691,8 @@ static QoreListNode* buildArgListFromNanBoxed(uint64_t* args, int nargs, Excepti
         return nullptr;
     }
     // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
-    QoreListNode* arg_list = new QoreListNode(autoTypeInfo);
+    QoreListNode* arg_list = qore_list_private::newReserved(autoTypeInfo, nargs);
     qore_list_private* priv = qore_list_private::get(*arg_list);
-    priv->reserve(nargs);
     for (int i = 0; i < nargs; ++i) {
         QoreValue val = fromBits(args[i]);
         if (val.needsRef()) {
@@ -29491,6 +29491,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_toNumber(uint64_t val_bits) {
 
 namespace {
 QoreValue doBackgroundWithLocation(const QoreProgramLocation* node_loc, QoreValue expr, ExceptionSink* xsink);
+QoreListNode* bgBuildArgList(uint64_t* args, int nargs);
 }
 
 //! Background self-method call (JIT mode): takes SelfFunctionCallNode* for method identity
@@ -29500,25 +29501,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_self_call(
     assert(sfcn);
 
     // Build QoreListNode from pre-evaluated args
-    QoreListNode* arg_list = nullptr;
-    if (nargs > 0) {
-        arg_list = new QoreListNode(autoTypeInfo);
-        qore_list_private* priv = qore_list_private::get(*arg_list);
-        priv->reserve(nargs);
-        for (int i = 0; i < nargs; i++) {
-            QoreValue val = fromBits(args[i]);
-            if (val.needsRef()) {
-                val.refSelf();
-            }
-            priv->pushIntern(val);
-        }
-    }
+    // held until the call node takes it: an allocation that fails releases it (qore#7466)
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
 
     // Create SetSelfFunctionCallNode which captures current self/class context
     // do_op_background copies the expression via copy_value_and_resolve_lvar_refs;
     // the original must be freed after; releasing it releases its reference to self as well
     // (SetSelfFunctionCallNode::derefImpl())
-    SetSelfFunctionCallNode* call_node = new SetSelfFunctionCallNode(*sfcn, arg_list);
+    SetSelfFunctionCallNode* call_node = new SetSelfFunctionCallNode(*sfcn, arg_list.release());
     QoreValue result = doBackgroundWithLocation(sfcn->loc, QoreValue(call_node), xsink);
     QoreValue(call_node).discard(xsink);
     return toBits(result);
@@ -29639,9 +29629,8 @@ QoreListNode* bgBuildArgList(uint64_t* args, int nargs) {
     if (nargs <= 0) {
         return nullptr;
     }
-    QoreListNode* arg_list = new QoreListNode(autoTypeInfo);
+    QoreListNode* arg_list = qore_list_private::newReserved(autoTypeInfo, nargs);
     qore_list_private* priv = qore_list_private::get(*arg_list);
-    priv->reserve(nargs);
     for (int i = 0; i < nargs; ++i) {
         QoreValue val = fromBits(args[i]);
         if (val.needsRef()) {
@@ -29665,11 +29654,11 @@ QoreValue doBackgroundWithLocation(const QoreProgramLocation* node_loc, QoreValu
 extern "C" DLLEXPORT uint64_t qore_rt_background_function_call(
         const FunctionCallNode* fcn, uint64_t* args, int nargs, ExceptionSink* xsink) {
     assert(fcn);
-    QoreListNode* arg_list = bgBuildArgList(args, nargs);
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
     // Clone with pre-evaluated args (tmp_args=true via AbstractFunctionCallNode copy ctor).
     // do_op_background will make its own copy via crlr_fcall_copy; we release the
     // original here so the local FunctionCallNode's destructor cleans up.
-    FunctionCallNode* call_node = fcn->copyWithArgs(arg_list);
+    FunctionCallNode* call_node = fcn->copyWithArgs(arg_list.release());
     QoreValue result = doBackgroundWithLocation(fcn->loc, QoreValue(call_node), xsink);
     QoreValue(call_node).discard(xsink);
     return toBits(result);
@@ -29679,8 +29668,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_function_call(
 extern "C" DLLEXPORT uint64_t qore_rt_background_static_method_call(
         const StaticMethodCallNode* smcn, uint64_t* args, int nargs, ExceptionSink* xsink) {
     assert(smcn);
-    QoreListNode* arg_list = bgBuildArgList(args, nargs);
-    StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list);
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
+    StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list.release());
     QoreValue result = doBackgroundWithLocation(smcn->loc, QoreValue(call_node), xsink);
     QoreValue(call_node).discard(xsink);
     return toBits(result);
@@ -29696,14 +29685,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_dot_eval_call(
     assert(devn);
     MethodCallNode* source_m = devn->getMethodCall();
     assert(source_m);
-    QoreValue recv = fromBits(recv_bits);
-    if (recv.needsRef()) {
-        recv.refSelf();  // node takes ownership of this ref
-    }
-    QoreListNode* arg_list = bgBuildArgList(args, nargs);
-    MethodCallNode* new_m = new MethodCallNode(*source_m, arg_list);
+    // the reference is held until the call node takes it (qore#7466)
+    ValueHolder recv(fromBits(recv_bits).refSelf(), xsink);
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
+    ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(*source_m, arg_list.release()), xsink);
     QoreDotEvalOperatorNode* call_node =
-        new QoreDotEvalOperatorNode(devn->loc, recv, new_m);
+        new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release());
     QoreValue result = doBackgroundWithLocation(devn->loc, QoreValue(call_node), xsink);
     QoreValue(call_node).discard(xsink);
     return toBits(result);
@@ -29716,13 +29703,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_call_ref_call(
         const CallReferenceCallNode* crcn, uint64_t callee_bits,
         uint64_t* args, int nargs, ExceptionSink* xsink) {
     assert(crcn);
-    QoreValue callee = fromBits(callee_bits);
-    if (callee.needsRef()) {
-        callee.refSelf();
-    }
-    QoreListNode* arg_list = bgBuildArgList(args, nargs);
+    // the reference is held until the call node takes it (qore#7466)
+    ValueHolder callee(fromBits(callee_bits).refSelf(), xsink);
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
     CallReferenceCallNode* call_node =
-        new CallReferenceCallNode(crcn->loc, callee, arg_list);
+        new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release());
     // a named call keeps the names of its arguments
     call_node->setRuntimeArgNames(crcn->getRuntimeArgNames());
     QoreValue result = doBackgroundWithLocation(crcn->loc, QoreValue(call_node), xsink);
@@ -29770,8 +29755,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_function_call_aot(
             "background expression slot %d is not a function call", slot);
         return 0;
     }
-    QoreListNode* arg_list = bgBuildArgList(args, nargs);
-    FunctionCallNode* call_node = fcn->copyWithArgs(arg_list);
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
+    FunctionCallNode* call_node = fcn->copyWithArgs(arg_list.release());
     QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(call_node), xsink);
     QoreValue(call_node).discard(xsink);
     return toBits(result);
@@ -29789,8 +29774,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_static_method_call_aot(
             "background expression slot %d is not a static method call", slot);
         return 0;
     }
-    QoreListNode* arg_list = bgBuildArgList(args, nargs);
-    StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list);
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
+    StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list.release());
     QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(call_node), xsink);
     QoreValue(call_node).discard(xsink);
     return toBits(result);
@@ -29815,14 +29800,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_dot_eval_call_aot(
             "background expression slot %d has no dot-eval method call", slot);
         return 0;
     }
-    QoreValue recv = fromBits(recv_bits);
-    if (recv.needsRef()) {
-        recv.refSelf();
-    }
-    QoreListNode* arg_list = bgBuildArgList(args, nargs);
-    MethodCallNode* new_m = new MethodCallNode(*source_m, arg_list);
+    // the reference is held until the call node takes it (qore#7466)
+    ValueHolder recv(fromBits(recv_bits).refSelf(), xsink);
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
+    ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(*source_m, arg_list.release()), xsink);
     QoreDotEvalOperatorNode* call_node =
-        new QoreDotEvalOperatorNode(devn->loc, recv, new_m);
+        new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release());
     QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(call_node), xsink);
     QoreValue(call_node).discard(xsink);
     return toBits(result);
@@ -29832,14 +29815,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_dot_eval_name_call_aot(
         const char* method_name, uint64_t recv_bits,
         uint64_t* args, int nargs, ExceptionSink* xsink) {
     assert(method_name);
-    QoreValue recv = fromBits(recv_bits);
-    if (recv.needsRef()) {
-        recv.refSelf();
-    }
-    QoreListNode* arg_list = bgBuildArgList(args, nargs);
-    MethodCallNode* new_m = new MethodCallNode(&loc_builtin, strdup(method_name), arg_list);
+    // the reference is held until the call node takes it (qore#7466)
+    ValueHolder recv(fromBits(recv_bits).refSelf(), xsink);
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
+    ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(&loc_builtin, strdup(method_name),
+        arg_list.release()), xsink);
     QoreDotEvalOperatorNode* call_node =
-        new QoreDotEvalOperatorNode(&loc_builtin, recv, new_m);
+        new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release());
     QoreValue result = doBackgroundWithLocation(&loc_builtin, QoreValue(call_node), xsink);
     QoreValue(call_node).discard(xsink);
     return toBits(result);
@@ -29870,9 +29852,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_static_method_name_call_aot(
         return 0;
     }
 
-    QoreListNode* arg_list = bgBuildArgList(args, nargs);
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
     StaticMethodCallNode source(&loc_builtin, method, nullptr);
-    StaticMethodCallNode* call_node = new StaticMethodCallNode(source, arg_list);
+    StaticMethodCallNode* call_node = new StaticMethodCallNode(source, arg_list.release());
     QoreValue result = doBackgroundWithLocation(&loc_builtin, QoreValue(call_node), xsink);
     QoreValue(call_node).discard(xsink);
     return toBits(result);
@@ -29880,13 +29862,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_static_method_name_call_aot(
 
 extern "C" DLLEXPORT uint64_t qore_rt_background_call_ref_value_aot(
         uint64_t callee_bits, uint64_t* args, int nargs, ExceptionSink* xsink) {
-    QoreValue callee = fromBits(callee_bits);
-    if (callee.needsRef()) {
-        callee.refSelf();
-    }
-    QoreListNode* arg_list = bgBuildArgList(args, nargs);
+    // the reference is held until the call node takes it (qore#7466)
+    ValueHolder callee(fromBits(callee_bits).refSelf(), xsink);
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
     CallReferenceCallNode* call_node =
-        new CallReferenceCallNode(&loc_builtin, callee, arg_list);
+        new CallReferenceCallNode(&loc_builtin, callee.release(), arg_list.release());
     QoreValue result = doBackgroundWithLocation(&loc_builtin, QoreValue(call_node), xsink);
     QoreValue(call_node).discard(xsink);
     return toBits(result);
@@ -29905,13 +29885,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_call_ref_call_aot(
             "background expression slot %d is not a call-reference call", slot);
         return 0;
     }
-    QoreValue callee = fromBits(callee_bits);
-    if (callee.needsRef()) {
-        callee.refSelf();
-    }
-    QoreListNode* arg_list = bgBuildArgList(args, nargs);
+    // the reference is held until the call node takes it (qore#7466)
+    ValueHolder callee(fromBits(callee_bits).refSelf(), xsink);
+    ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs), xsink);
     CallReferenceCallNode* call_node =
-        new CallReferenceCallNode(crcn->loc, callee, arg_list);
+        new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release());
     // a named call keeps the names of its arguments
     call_node->setRuntimeArgNames(crcn->getRuntimeArgNames());
     QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(call_node), xsink);
