@@ -3,7 +3,8 @@
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
 # accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
 # (qore#7930).  With the argument "debug", the cases run with a debugger attached, so that the functions of an AOT
-# executable run their debug IR
+# executable run their debug IR, the frames hold the values of their returns, and the debugger dismisses the
+# DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the function goes on after it)
 
 our list<string> log;
 
@@ -18,6 +19,9 @@ class H {
 
     destructor() {
         log += "rel " + n;
+        if (n =~ /throw/) {
+            throw "DTOR";
+        }
     }
 }
 
@@ -147,13 +151,34 @@ class NextIt inherits It {
 }
 # the iterator's next() raises
 sub foldl_next() { auto r = foldl g($1.n, $2.n, "none"), new NextIt("aj"); }
+# the accumulator's destructor raises while the exception leaves the function
+sub foldl_dtor_raises() { auto r = foldl f($2, "throw2"), new It("throw"); }
+sub foldl_acc_dtor_raises() { auto r = foldl f(new H($2.n + "throw"), "ao2throw"), new It("ao"); }
+# a fold in the body of a foreach statement
+sub foldl_in_foreach() {
+    foreach H h in (new It("ap", 2)) {
+        string name = (h.n == "ap2") ? "aq2" : "none";
+        auto r = foldl g($1.n, $2.n, name), new It("aq");
+    }
+}
+# a fold that is a function's return value, and a call's argument
+H sub foldl_ret_inner() { return foldl f($2, "ar2"), new It("ar"); }
+sub foldl_ret() { H h = foldl_ret_inner(); }
+sub foldl_arg() { f((foldl f($2, "as2"), new It("as")), "none"); }
+# a raise in the fold's own frame, which the debugger dismisses
+sub foldl_dismiss() {
+    int zero = 0;
+    auto r = foldl ($2.n == "at2" ? (1 / zero) : $2), new It("at");
+    log += "after";
+}
 
 const Cases = (
     "foldl_it", "foldl_it_ctx", "foldl_list", "foldl_tlist", "foldl_acc", "foldl_acc_list", "foldl_acc_tlist",
     "foldl_first", "foldr_list", "foldr_acc", "map_it", "map_it_ctx", "map_list", "map_new", "select_it",
     "map_select_it", "hmap_it", "take_it", "foreach_it", "foldl_it_handler", "foldl_acc_handler", "foldl_it_normal",
     "foldl_args", "foldl_nested", "foldl_nested_outer", "foldl_loop", "foldl_break", "foldl_after", "foldl_rethrow",
-    "foldl_handler_after", "foldl_dtor", "foldl_acc_ctx", "foldl_next",
+    "foldl_handler_after", "foldl_dtor", "foldl_acc_ctx", "foldl_next", "foldl_dtor_raises",
+    "foldl_acc_dtor_raises", "foldl_in_foreach", "foldl_ret", "foldl_arg", "foldl_dismiss",
 );
 
 #! a debugger that lets the program run: while it is attached, the functions of an AOT executable run their debug IR
@@ -165,7 +190,11 @@ class RunDebugger inherits DebugProgram {
     }
     onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) { rs = DebugRun; }
     onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
-    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+        if (ex.err == "DIVISION-BY-ZERO") {
+            dismiss = True;
+        }
+    }
     onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
 }
 
@@ -177,7 +206,12 @@ sub main() {
             try {
                 call_function(c);
             } catch (hash<ExceptionInfo> ex) {
-                log += "catch " + ex.err;
+                # the exceptions that destructors raised while it left are chained to it
+                list<string> errs = (ex.err,);
+                for (*hash<ExceptionInfo> e = ex.next; e; e = e.next) {
+                    errs += e.err;
+                }
+                log += "catch " + errs.join(", ");
             }
             printf("%s: %s\n", c, log.join("; "));
         }
