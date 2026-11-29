@@ -4,6 +4,8 @@ restricted child: "<dir>"
 restricted set lent: "SANDBOX-ACCESS-ERROR"
 restricted set child: "SANDBOX-ACCESS-ERROR"
 restricted module Program: "<dir>"
+restricted lazy module Program: "<dir>"
+restricted trusted lazy module Program: "<dir>"
 second restricted module Program: "<scratch>/second"
 second restricted tmp_location: "<scratch>/second"
 host module Program: <default>

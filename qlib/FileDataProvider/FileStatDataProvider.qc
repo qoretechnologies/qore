@@ -78,11 +78,11 @@ public class FileStatDataProvider inherits FileDataProviderBase {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
         string path = req.path;
-        if (root.val() && lock) {
+        if (isConfined()) {
             # normalizes the path; an error names the path as the caller gave it (qore#7927)
             checkPath(\path);
         } else {
-            path = normalize_dir(path, root);
+            path = normalize_dir(path, getRootDir());
         }
         # += to ensure that "rv" stays "hash<auto>"; the path must be under the root directory, also if it changes
         # after it was checked (qore#7821)
@@ -93,9 +93,12 @@ public class FileStatDataProvider inherits FileDataProviderBase {
             }
             return h;
         });
+        # code restricted from external information gets the path relative to the root directory (qore#7954)
+        string rpath = getResponsePath(path);
         rv += {
-            "name": basename(path),
-            "filepath": path,
+            # the name of the root directory itself is not given either
+            "name": rpath == "." ? "." : basename(rpath),
+            "filepath": rpath,
         };
         return rv;
     }

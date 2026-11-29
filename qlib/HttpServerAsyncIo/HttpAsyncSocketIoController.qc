@@ -296,6 +296,11 @@ public class HttpAsyncSocketIoController {
         hash<string, int> accept_counts;
         int accept_seq = 0;
 
+        #! The accept errors in a row of each listener, and the delay of the next accept operation after them
+        /** Protected by #m; see handleAcceptResult() (qore#8029)
+        */
+        HttpAcceptErrorBackoff accept_backoff();
+
         #! Queues for persistent HTTP connections keyed by socket/session unique hash
         /** When a handler opts into persistence for a connection, the handler
             pool thread enters a dedicated loop and registers a Queue here. Subsequent
@@ -2133,6 +2138,37 @@ public class HttpAsyncSocketIoController {
         log(LoggerLevel::INFO, "Added listener %y (SSL: %y, HTTP version: %y)", lhash, ssl, http_version);
     }
 
+    #! Submits an accept operation of a listener after a delay, on a timer of the async I/O controller (qore#8029)
+    /** The timer belongs to the listener (its owner), so that the cancellation of the listener's operations when it
+        stops accepting (see stopAccepting()) cancels it; when it fires, the operation is submitted only if the
+        listener still accepts connections (submitAcceptOp() checks the listener's stop under its lock).  The timer
+        holds this controller until it has run, as the operations do (see submitConnectionOpIntern(), qore#6967).
+
+        @param delay the delay in milliseconds
+    */
+    private submitAcceptOpLater(Socket listener, HttpAsyncTarget target, bool ssl,
+            *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
+            string http_version, string owner, int delay) {
+        HttpAsyncSocketIoController ctrl @= self;
+        controller.addTimerDelay(delay, sub () {
+            bool go;
+            {
+                AutoReadLock al(ctrl.m);
+                go = !ctrl.stopping && !ctrl.server_draining && exists ctrl.listeners{owner}
+                    && !ctrl.stopped_accepting{owner};
+            }
+            if (!go) {
+                return;
+            }
+            try {
+                ctrl.submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
+            } catch (hash<ExceptionInfo> ex) {
+                ctrl.log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner, ex.err,
+                    ex.desc);
+            }
+        }, owner);
+    }
+
     #! Adds a QUIC/HTTP/3 listener (UDP) to be managed
     /** @param listener the UDP listener socket (already bound via bindINET with SOCK_DGRAM)
         @param target the target to receive HTTP events
@@ -2792,6 +2828,7 @@ public class HttpAsyncSocketIoController {
             remove listeners{lhash};
             remove accept_counts{lhash};
             remove stopped_accepting{lhash};
+            accept_backoff.forget(lhash);
         }
         # released outside the lock: its destructor decrements the Counter of the listener's drain
         delete h3_token;
@@ -3193,8 +3230,21 @@ public class HttpAsyncSocketIoController {
         bool do_replenish = False;
         bool has_listener;
         int cnt_check;
+        # the time to wait before the accept operation is submitted again: an accept error on a listener that is still
+        # open can recur at once (EMFILE, ENFILE), and an accept operation submitted again at once would keep a worker
+        # of the callback dispatcher busy, so every error but the first of a series is retried after a delay that
+        # doubles (qore#8029)
+        int retry_delay = 0;
+        bool backoff_started = False;
+        bool backoff_ended = False;
         {
             AutoWriteLock al(m);
+            if (result.ex) {
+                retry_delay = accept_backoff.error(owner);
+                backoff_started = retry_delay > 0 && accept_backoff.getErrors(owner) == 2;
+            } else {
+                backoff_ended = accept_backoff.success(owner);
+            }
             has_listener = exists listeners{owner};
             cnt_check = accept_counts{owner} ?? 0;
             # a draining server, and a listener whose stop has started, accepts no new connections (qore#7690)
@@ -3205,9 +3255,21 @@ public class HttpAsyncSocketIoController {
             }
         }
 
+        if (backoff_started) {
+            log(LoggerLevel::WARN, "Accept errors in a row on listener %y (%s: %s): accepting again after a delay "
+                "that grows up to %d ms", owner, result.ex.err, result.ex.desc,
+                HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds());
+        }
+        if (backoff_ended) {
+            log(LoggerLevel::INFO, "Listener %y accepts connections again", owner);
+        }
         if (do_replenish) {
             try {
-                submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
+                if (retry_delay > 0) {
+                    submitAcceptOpLater(listener, target, ssl, cert, key, http_version, owner, retry_delay);
+                } else {
+                    submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
+                }
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s",
                     owner, ex.err, ex.desc);

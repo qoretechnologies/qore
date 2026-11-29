@@ -3143,7 +3143,9 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             bool paused;
             {
                 AutoLock al(stopLock);
-                paused = waitForStopIntern(waitTimeout);
+                # the stop stays expected when the time passes: a thread that pauses or ends before the program is
+                # requested to pause ends the wait, and no pause is requested (see pauseAfterTimeout())
+                paused = waitForStopIntern(waitTimeout, True);
             }
             if (!paused) {
                 pauseAfterTimeout();
@@ -3170,8 +3172,12 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         }
 
         #! Waits for the stop that is expected, as long as the wait timeout at most; returns @ref False if the time
-        #! passed, and the stop is no longer expected; stopLock must be held
-        private bool waitForStopIntern(int timeout_ms) {
+        #! passed; stopLock must be held
+        /** @param timeout_ms the time limit of the wait in milliseconds; 0 for none
+            @param keep_expected if @ref True, the stop stays expected when the time passes, so that a thread that
+            pauses or ends right after it is not missed (see pauseAfterTimeout()); otherwise it is no longer expected
+        */
+        private bool waitForStopIntern(int timeout_ms, bool keep_expected = False) {
             if (!timeout_ms) {
                 while (stopPending) {
                     stopCond.wait(stopLock);
@@ -3182,7 +3188,9 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             while (stopPending) {
                 int remaining = deadline - clock_getmicros();
                 if (remaining <= 0) {
-                    stopPending = False;
+                    if (!keep_expected) {
+                        stopPending = False;
+                    }
                     return False;
                 }
                 stopCond.wait(stopLock, microseconds(remaining));
@@ -3191,20 +3199,39 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         }
 
         #! Pauses the current program after no thread paused in time, and waits for the pause; see waitForStop()
+        /** The stop is still expected (see waitForStopIntern()): a thread that paused or ended after the time passed
+            ended the wait, and then no pause is requested and the command did not time out (qore#8040: the stop was
+            expected again only here, and a thread that paused in between was missed, so the command requested a
+            pause and waited for it as long as the pause timeout).  The wait for the pause keeps the thread that the
+            command waits for (stopTid): a pause of any thread ends it, and so does the end of that thread
+        */
         private pauseAfterTimeout() {
-            setCommandTimedOut();
+            # the stop is no longer expected if this ends with an exception
+            on_error cancelStop();
             *softint pgm_id = getContextValue('programId');
+            {
+                AutoLock al(stopLock);
+                if (!stopPending) {
+                    # a thread paused or ended after the time passed
+                    return;
+                }
+                if (!exists pgm_id) {
+                    # there is no program to pause
+                    stopPending = False;
+                    stopCond.broadcast();
+                }
+            }
+            setCommandTimedOut();
             if (!exists pgm_id) {
                 printfImpl("%s\n", tc.warning(sprintf("No thread paused within %d ms", waitTimeout)));
                 return;
             }
             printfImpl("%s\n", tc.warning(sprintf("No thread paused within %d ms; pausing the program",
                 waitTimeout)));
-            expectStop();
             int pause_timeout = pauseTimeout ?: waitTimeout;
             bool paused;
             {
-                on_error cancelStop();
+                # the lock is not held while the request is sent: a thread that pauses meanwhile ends the wait at once
                 doCommand({"cmd": "program/" + pgm_id + "/stop"}, False);
                 AutoLock al(stopLock);
                 paused = waitForStopIntern(pause_timeout);
