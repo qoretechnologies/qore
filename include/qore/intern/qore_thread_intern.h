@@ -3052,23 +3052,37 @@ DLLLOCAL bool qore_clear_serializing_receiver_frame(const QoreObject* receiver);
 
 //! Applies the origin that an object records for the calls of its builtin methods (qore_object_private::builtin_origin)
 //! as a provenance frame for the call of a builtin method, recorded as a builtin method's receiver frame (qore#7039)
-/** The frame is allocated only for an object with a builtin origin, and CodeEvaluationHelper records only that it
-    pushed one: a frame in CodeEvaluationHelper itself would be on the stack at every level of a recursion of
-    interpreted code (tools/stack-usage-budgets.txt), also for every call of an object without a builtin origin, the
-    usual case
+/** The frame is allocated only for an object with a builtin origin, and the member of CodeEvaluationHelper and
+    QoreDirectBuiltinCall that holds it is one byte (that it pushed one): a frame in CodeEvaluationHelper itself would
+    be on the stack at every level of a recursion of interpreted code (tools/stack-usage-budgets.txt), also for every
+    call of an object without a builtin origin, the usual case.  As a member, it removes the frame also when the
+    constructor of its owner exits with a C++ exception (std::bad_alloc, qore#7466)
 */
 class QoreBuiltinOriginFrame {
 public:
-    //! applies \a self's builtin origin as the innermost provenance frame, if it has one
-    /** @return 1 if a frame was pushed (pop it with pop()), 0 if not, -1 if the frame could not be allocated (an
-        exception is raised in \a xsink: the builtin method must not run without its receiver's origin)
+    DLLLOCAL QoreBuiltinOriginFrame() = default;
+
+    //! removes the frame that push() pushed, the innermost provenance frame of the thread then
+    DLLLOCAL ~QoreBuiltinOriginFrame() {
+        if (pushed) [[unlikely]] {
+            pop();
+        }
+    }
+
+    //! applies \a self's builtin origin as the innermost provenance frame, if it has one; called at most once
+    /** @return 0 if a frame was pushed or none is needed, -1 if the frame could not be allocated (MEMORY-ALLOCATION-ERROR
+        is raised in \a xsink: the builtin method must not run without its receiver's origin)
     */
-    DLLLOCAL static int push(const QoreObject* self, ExceptionSink* xsink);
+    DLLLOCAL int push(const QoreObject* self, ExceptionSink* xsink);
 
-    //! removes the frame that push() pushed, which is the innermost provenance frame of the thread
+    QoreBuiltinOriginFrame(const QoreBuiltinOriginFrame&) = delete;
+    QoreBuiltinOriginFrame& operator=(const QoreBuiltinOriginFrame&) = delete;
+
+private:
+    //! true if push() pushed a frame
+    bool pushed = false;
+
     DLLLOCAL static void pop();
-
-    QoreBuiltinOriginFrame() = delete;
 };
 
 //! Marks the provenance frame that \a frame applied for the receiver of a call of a builtin method (qore#7039)
@@ -3372,6 +3386,11 @@ DLLLOCAL void qore_dbg_fail_next_sandbox_resolutions(int count);
 //! Makes the next \a count resolutions of qore_caller_program_creation_restrictions() fail as if no memory could be
 //! allocated (debug builds, for tests)
 DLLLOCAL void qore_dbg_fail_next_program_creation_restrictions(int count);
+
+//! Makes the next \a count resolutions of the restrictions that an object records for the Programs that its builtin
+//! methods create (qore_record_program_creation_restrictions()) fail as if no memory could be allocated (debug builds,
+//! for tests; qore#7039)
+DLLLOCAL void qore_dbg_fail_next_program_creation_records(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside
