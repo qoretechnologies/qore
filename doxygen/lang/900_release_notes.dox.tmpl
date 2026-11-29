@@ -1535,6 +1535,10 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
+    @par Machine-readable FTP listings
+    @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
+    @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.
+
     @par Data-Only Serialization
     The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
     \c SERIALIZATION-ERROR before any code of its class runs, so the data never represents an object (see
@@ -2465,6 +2469,7 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - takes entry types from @ref ftppollerentries "machine-readable listings" when the server advertises MLST
       - uses the \c start_thread capability of the code that a host runs
         (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope")
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
