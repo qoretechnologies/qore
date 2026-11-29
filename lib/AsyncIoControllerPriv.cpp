@@ -3974,6 +3974,12 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             // work item is fully processed or discarded.
         }
 
+        // a cancellation request made while no item ran on this worker (while the previous item's references and
+        // thread-local data were released, or while the worker waited for this item) applies to no item: it is
+        // discarded, so that it cannot cancel this unrelated item; a request made from here on is aimed at this item
+        // and ends with it (see "Thread Cleanup and Worker Recycling" in design/cooperative-cancellation.md)
+        end_thread_cancellation();
+
         // a callback of the item can call fork(): the child leaves the worker at once, as the dispatcher's and the
         // controller's locks and queues belong to the parent, whose threads that can hold them do not exist in the
         // child (qore#7579)

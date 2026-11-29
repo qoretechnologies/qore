@@ -2015,7 +2015,8 @@
       running code; see
       @ref sandboxing (<a href="https://github.com/qoretechnologies/qore/issues/5000">issue 5000</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/5581">issue 5581</a>)
-    - @ref thread_cancellation "cooperative thread cancellation" with @ref Qore::cancel_thread() "cancel_thread()"
+    - @ref thread_cancellation "cooperative thread cancellation" with @ref Qore::cancel_thread() "cancel_thread()",
+      whose requests are kept per requester, and @ref cancel_scopes "cancellation scopes"
     - threading primitives @ref Qore::Thread::Future "Future", @ref Qore::Thread::Channel "Channel",
       @ref Qore::Thread::WaitGroup "WaitGroup", @ref Qore::Thread::Semaphore "Semaphore",
       @ref Qore::call_async() "call_async()" and @ref Qore::parallel_map() "parallel_map()"; see
@@ -2230,9 +2231,16 @@
     sandboxed callers are refused the actions, factories and connections of an app that is not sandbox-aware (see
     @ref sandbox_external_io).
 
+    @par Cancellation Scopes
+    @ref Qore::Thread::CancellationScope "CancellationScope" bounds the code of a thread with a deadline or request of
+    its own that only its release withdraws, so a deadline or budget never discards another requester's cancellation;
+    see @ref cancel_scopes (<a href="https://github.com/qoretechnologies/qore/issues/7941">issue 7941</a>).
+
     @par C++ API: Cancellable Waits in Binary Modules
     \c qore_cancellable_poll() and the \c QoreCancelWakeupHelper class let a binary module's waits end when the
-    thread is @ref thread_cancellation "cancelled" or its %Program is @ref sandbox_interrupt "interrupted"; see
+    thread is @ref thread_cancellation "cancelled" or its %Program is @ref sandbox_interrupt "interrupted", and
+    \c qore_cancel_scope_enter() (\c QoreCancelScopeHelper) bounds a module's own code with a
+    @ref cancel_scopes "cancellation scope"; see
     @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
 
     @par C++ API: Declarations Report Their Program

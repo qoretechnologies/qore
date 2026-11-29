@@ -50,8 +50,11 @@ This function:
 
 A loop statement checks at the start of every iteration in every execution mode (see "Loop Statements"), so a check
 with no request pending must cost no more than a few loads: the thread's data, its deferral counts, its request bits
-(`QCR_THREAD_CANCEL`, `QCR_SANDBOX_LIMIT`) and `qore_sandbox_interrupt_count`, the number of sandbox managers whose
-interrupt is requested.  Resolving the sandbox manager that governs the thread walks its Program-context chain, its
+(`QCR_THREAD_CANCEL`, `QCR_SANDBOX_LIMIT`, `QCR_SCOPE_CANCEL`) and `qore_sandbox_interrupt_count`, the number of
+sandbox managers whose interrupt is requested.  The two bits that raise `THREAD-CANCELLED` are tested together, so a
+check makes the same tests as before cancellation scopes existed, and a scope that is not requested never writes the
+word (see [Cancellation Scopes](#cancellation-scopes)); debug builds count the walks of a thread's scopes
+(`dbg_get_cancel_scope_walk_count()`), which `fast-path.q` checks to be 0 in a loop with active scopes.  Resolving the sandbox manager that governs the thread walks its Program-context chain, its
 sandbox provenance and contexts and takes a reference to the manager (or creates a composition), which costs far more
 than the loop body of a tight loop; it is done only while the count is not 0.
 
@@ -86,8 +89,16 @@ exported as a deprecated binary-compatibility wrapper that delegates to
 // Returns 0 if the request was delivered, -1 if the thread was not found or not active.
 DLLEXPORT int qore_cancel_thread(int tid, const char* reason = nullptr);
 
-// Clear the cancellation flag for the current thread.
+// Discard the external requests (qore_cancel_thread()) of the current thread: all of them, or with a sandbox scope
+// only the request of that Program; never the request of a cancellation scope, a sandbox limit or an interrupt.
 DLLEXPORT void qore_clear_thread_cancel();
+
+// Cancellation scopes (_QORE_HAS_CANCEL_SCOPE); see "Cancellation Scopes" below.
+DLLEXPORT qore_cancel_scope* qore_cancel_scope_enter(int64 timeout_ms, const char* reason, ExceptionSink* xsink);
+DLLEXPORT void qore_cancel_scope_leave(qore_cancel_scope* scope);
+DLLEXPORT bool qore_cancel_scope_cancel(qore_cancel_scope* scope, const char* reason = nullptr);
+DLLEXPORT bool qore_cancel_scope_owns_exception(const qore_cancel_scope* scope, const ExceptionSink& xsink);
+// also qore_cancel_scope_ref(), _deref(), _is_requested(), _get_id(), and the RAII QoreCancelScopeHelper
 
 // Defer delivery of cancellation and program interrupt on the current thread while a bounded
 // cleanup critical section runs; the pending request is left untouched.  Returns 0 if pushed,
@@ -704,15 +715,10 @@ int QoreThreadList::cancelThread(int tid, const char* reason, unsigned scope_pgm
     if (!entry[tid].active()) {
         return -1;
     }
-    if (reason) {
-        if (entry[tid].cancel_reason) {
-            entry[tid].cancel_reason->deref();
-        }
-        entry[tid].cancel_reason = new QoreStringNode(reason);
-    }
-    // publish the scope before the flag; the target reads it only after observing the flag
-    entry[tid].cancel_scope_pgm_id.store(scope_pgm_id, std::memory_order_release);
-    entry[tid].cancel_requested.store(true, std::memory_order_seq_cst);
+    // allocate the reason (and the requester's slot) first: a failure throws and changes nothing
+    // record the request in the requester's slot: the unscoped slot, or the slot of scope_pgm_id
+    // (see "Program Scope"); a repeat request of the same requester replaces its reason
+    entry[tid].cancel_requested.fetch_or(QCR_THREAD_CANCEL, std::memory_order_seq_cst);
     // wake a condition wait (see "Condition waits") and a descriptor wait (see "Wakeup descriptor")
     wakeCondWaiter(tid);
     signalWaitingFd(tid);
@@ -1269,6 +1275,68 @@ wall-time limit, an interrupt and a cancellation; trusted code keeping its defer
 `DiscordWebSocketClient` destroyed on a cancelled thread close the connection and stop the heartbeat
 thread).
 
+### Cancellation Scopes
+
+A request is kept per requester, and each requester withdraws only its own.  Three kinds feed the thread's request
+word (`ThreadEntry::cancel_requested`):
+
+| Kind | Requester | Withdrawn by | Bit |
+|---|---|---|---|
+| external | `cancel_thread()`, `Program::cancelThread(s)()`, the debugger | `clear_thread_cancel()`, the end of the thread or task | `QCR_THREAD_CANCEL` |
+| scope | a `CancellationScope` (its deadline or `cancel()`) | the scope's release only | `QCR_SCOPE_CANCEL` |
+| limit / interrupt | the watchdog / `SandboxManager::requestInterrupt()` | unchanged | `QCR_SANDBOX_LIMIT` / the manager |
+
+**State.**  A scope (`qore_cancel_scope`, `include/qore/intern/QoreCancelScope.h`) is ref-counted and has a
+process-unique ID, its owner's TID and the release count of the owner's TID (which tells the owner from a later
+thread with the same TID), and a state that only moves forward: `ACTIVE` -> `REQUESTING` -> `REQUESTED`, and from
+any state to `RELEASED`.  The first `ACTIVE` -> `REQUESTING` transition wins the request: only the winner sets the
+request's reason and publishes it, so the first request wins (a later `cancel()` returns `False`, a later deadline
+does nothing).  The owner links its scopes into `ThreadData::cancel_scope_head`, an intrusive doubly-linked list,
+outermost first, which holds a reference to each; only the owner reads or changes the list.  Creating a scope never
+writes the request word.
+
+**Publishing.**  The requester sets the state to `REQUESTED` and then, under `thread_list.lck`, if the owner still
+runs (`QoreThreadList::requestScopeCancel()`: same release count), sets `QCR_SCOPE_CANCEL` and wakes the owner's
+waits (`wakeCondWaiter()`, `signalWaitingFd()`; not a wait that only a sandbox limit may end).  The bit is a hint:
+at a check that sees it, the owner unlinks the scopes released on other threads, and raises the request of the
+outermost `REQUESTED` scope; if there is none, it clears the bit under `thread_list.lck` after walking the scopes
+again (`QoreThreadList::clearScopeCancel()`), as `clearSandboxLimit()` does: a request made concurrently is either
+seen by that walk or sets the bit again afterwards; if the walk sees one, it is delivered at once.  A test hook
+(`dbg_cancel_scope_clear_window()`) makes a request between the two walks.
+
+**Delivery order.**  At a check, broadest first: a full deferral delivers nothing; a sandbox limit; a trusted
+destructor's deferral delivers nothing below it; an external request that applies; a Program interrupt; the
+outermost requested scope.  `THREAD-CANCELLED` has a `hash<ThreadCancelInfo>` as its `arg` (`source` `"thread"` or
+`"scope"`, `reason`, `scope_id`, `expired`, `tid`); a scope's description is `<op>: thread N cancelled by
+cancellation scope ID[: deadline of M ms exceeded][: <reason>]`.  `qore_is_thread_cancel_requested()`
+(`thread_cancelled()`) and `thread_cancel_info()` report an external request or a requested scope, not limits or
+interrupts.  Every request is sticky: it is raised at every check (outside a deferral) until its requester withdraws
+it, so none is lost whatever the order of the requests; the order only picks which handler runs first, and an inner
+deadline handler that sees a request that is not its own (`CancellationScope::isOwn()`) rethrows.
+
+**Release.**  Release sets `RELEASED` (an exchange), unschedules the deadline (the watchdog's leaf lock) and, on the
+owner's thread, unlinks the scope.  It never throws, allocates nothing and is not a cancellation point.  On another
+thread (the object's destructor run there) it only sets the state; the owner unlinks the scope at its next walk or
+at its end.  `CancellationScope::release()` on another thread raises `CANCELLATION-SCOPE-ERROR` for an active scope
+and does nothing for a released one.
+
+**Deadlines.**  A scope with a deadline is a `QoreTimedEvent` of the shared watchdog thread (see "The watchdog" in
+design/sandbox-resource-limits.md): its `onEvent()` wins the request with `expired` set, and its `fireEvent()`
+publishes it once the watchdog lock is released.  A timeout of 0 requests the scope at once; no timeout schedules
+nothing.  `dbg_cancel_scope_fire()` fires a deadline as the watchdog does, for tests.
+
+**Scope of a scope.**  A scope covers only the synchronous code of its thread: threads started inside it are not
+covered.  `end_thread_cancellation()` releases the scopes linked since the task began (a link sequence mark,
+`ThreadData::cancel_scope_task_mark`; all of them at the end of the thread), at every site of the table below, so a
+scope that outlives its task (stored, returned) never cancels a later task on a pooled worker; its object then
+reports `isActive() == False`.  `~ThreadData()` releases any that are left.
+
+**Sandboxing.**  No domain is needed to create or use a scope on the current thread: a scope only adds a request
+against its own code, and cannot withdraw, reorder or defer another request; sandboxed code still never runs
+deferred.  `cancel()` of a scope of another thread needs thread control (`PO_NO_THREAD_CONTROL` refuses it).  The
+memory of a scope is charged to the memory limit of the sandbox call that creates it, and a thread can have at most
+1024 linked scopes (`CANCELLATION-SCOPE-ERROR`), which bounds the watchdog events per thread.
+
 ### Thread Cleanup and Worker Recycling
 
 A cancellation request applies to the code it was aimed at, and no further.  Once that code has
@@ -1286,7 +1354,13 @@ because there is nothing left that should observe it, and leaving it set breaks 
 Call sites, each placed immediately after the targeted code returns.  `terminating` sites also
 push a cancellation deferral that is never popped, so a request delivered *while* teardown is
 already running cannot abort it either; the deferral lives in the thread data and dies with it.  A
-pooled worker must stay cancellable for its next task, so its per-task sites clear only.
+pooled worker must stay cancellable for its next task, so its per-task sites clear only.  A request
+addresses the code that runs on the thread when it is made: a request made for a `ThreadPool` or
+async I/O callback worker while it runs no task or item (while it releases the data of its last one
+or waits for the next one) applies to no task, so the worker discards it when its next task or item
+starts; a request made after that is aimed at that task or item and ends with it.  Neither worker
+uses thread cancellation itself: they stop and wake their workers with their stop flags and
+conditions.
 
 | Site | Covers | `terminating` |
 |---|---|---|
@@ -1296,8 +1370,13 @@ pooled worker must stay cancellable for its next task, so its per-task sites cle
 | `q_deregister_reserved_foreign_thread()` | foreign threads keeping a reserved TID | yes |
 | `delete_thread_local_data()` | the initial thread at process exit | yes |
 | `clear_all_program_thread_local_data()` | worker recycling (backstop for both pools) | no |
+| `ThreadPoolThread::worker()`, before `task->run()` | `ThreadPool`: a request made while no task ran | no |
 | `ThreadPoolThread::worker()`, after the task's `handleExceptions()` | `ThreadPool` tasks | no |
+| `QoreCallDispatcher::workerLoop()`, before the dispatch | async I/O: a request made while no item ran | no |
 | `QoreCallDispatcher::workerLoop()`, after the dispatch | async I/O work items | no |
+
+Each site also releases the [cancellation scopes](#cancellation-scopes) linked since the task began (all of them at a
+`terminating` site); `clear_thread_cancel()` never does.
 
 `ThreadEntry::activate()` additionally clears the state on every activation.  A `QTS_RESERVED`
 entry is reactivated *without* passing through `ThreadEntry::cleanup()`, so without this a
@@ -1359,10 +1438,29 @@ Two consequences of evaluating on the target:
   objects in the target's own frames; walking it from the requesting thread would be a
   use-after-free hazard.
 - **Delivery is not the same as effect.** `cancel_thread()` returning `True` means the request
-  was delivered; an out-of-scope request is dropped by the target when it observes it
-  (`dropCancelRequest()`), which keeps the steady-state cost of a cancellation point at a single
-  atomic load. The drop is conditional on the scope being unchanged, so a request that arrives
-  while the target is evaluating an older one is never lost.
+  was delivered; an out-of-scope request is dropped by the target when it observes it, which
+  keeps the steady-state cost of a cancellation point at a single atomic load.
+
+Requests are kept **per requester** in the target's `ThreadEntry`, under `thread_list.lck`: one
+unscoped slot (`cancel_unscoped`, `cancel_reason`) and one slot per requesting `Program`
+(`cancel_scoped`: `{pgm_id, reason}`, oldest first).  A repeat request of the same requester
+replaces its reason if it gives one; a request of another requester never changes or removes it.
+`QCR_THREAD_CANCEL` is set while any slot is pending.  At a cancellation point the target selects
+the request to deliver under the lock (`QoreThreadList::takeCancelRequest()`): the unscoped request
+if there is one (it applies anywhere), otherwise the oldest scoped request that applies to its
+current code.  When no unscoped request is pending, every scoped request is evaluated: each one
+that does not apply to the current code is dropped, whatever the order of the requests, and those
+that apply stay pending; the flag is cleared when no slot is left.  The reason raised is the selected request's own.  A
+request made after the lock is released fills its slot and sets the flag again, so it is never
+lost.  With no reason needed (`thread_cancelled()`, `qore_check_cancel(nullptr)`), an unscoped
+request is seen without the lock (`cancel_unscoped`, stored with release before the flag).
+`clear_thread_cancel()` called by code with a sandbox scope (`get_cancel_scope_pgm_id()` is not 0)
+discards only the slot of that `Program`: the unscoped request and the requests of other `Program`s
+stay pending, so sandboxed code cannot withdraw a request that is not its own.  Called by
+unrestricted code, it discards every slot, as do the clears at the end of a thread or task
+(`end_thread_cancellation()`), `ThreadEntry::cleanup()` and `ThreadEntry::activate()`.  If the
+allocation of a request fails, `cancelThread()` throws before it changes anything: the requester
+sees the failure, and a scoped request is never recorded as an unscoped one instead.
 
 Rationale for the scope rule:
 
@@ -1544,7 +1642,8 @@ do_io_operation();  # Works normally, no overhead
 - Thread cancellation tests (loop, sleep, queue, counter, I/O)
 - `clear_thread_cancel()` continuation test
 - Program scope tests (child program, nested child program, sandboxed requester in and out of scope,
-  dropped request followed by an in-scope request, `thread_cancelled()` ignoring an out-of-scope request)
+  dropped request followed by an in-scope request, `thread_cancelled()` ignoring an out-of-scope request;
+  requests of several requesters in every order: `threads/cancel-requesters/cancel-requesters.qtest`)
 - Program interrupt + thread cancel interaction test
 - ThreadPool task cancellation test
 - Per-module cancellation tests

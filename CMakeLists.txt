@@ -287,6 +287,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_Promise.qpp
     lib/QC_Semaphore.qpp
     lib/QC_AutoSemaphore.qpp
+    lib/QC_CancellationScope.qpp
     lib/QC_WaitGroup.qpp
     lib/QC_AbstractIterator.qpp
     lib/QC_AbstractQuantifiedIterator.qpp
@@ -1871,6 +1872,7 @@ set(LIBQORE_CPP_SRC
     lib/NegotiatingConnectionPollOp.cpp
     lib/QoreSandboxManager.cpp
     lib/QoreSandboxLimits.cpp
+    lib/QoreWatchdog.cpp
     lib/QoreSandboxMemory.cpp
     lib/DateTime.cpp
     lib/QoreLib.cpp
@@ -2243,6 +2245,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/NegotiatingConnectionPollOp.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxManager.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxLimits.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreWatchdog.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxMemory.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/DateTime.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreLib.cpp\"
@@ -2500,6 +2503,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_Promise.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Semaphore.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_AutoSemaphore.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_CancellationScope.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_WaitGroup.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SSLCertificate.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SSLPrivateKey.cpp\"

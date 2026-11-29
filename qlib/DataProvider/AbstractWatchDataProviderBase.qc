@@ -83,6 +83,11 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         /** internal: stopping the provider cancels this thread, so a subclass must not be able to set it
         */
         *int poll_tid;
+
+        #! The cancellation scope of the polling loop while the polling thread runs; protected by @ref sleep_m
+        /** internal: stopping the provider requests it, so a subclass must not be able to set it
+        */
+        *CancellationScope poll_scope;
     }
 
     private {
@@ -202,32 +207,47 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
     }
 
     #! Cancels the polling thread, so that a blocking operation in it, such as an HTTP request, ends at once
-    /** The polling thread is cancelled with @ref Qore::cancel_thread() "cancel_thread()"; observer
-        notifications and checkpoint persistence are not interrupted, as they run with cancellation deferred.
-        The TID is only used while the thread is running, so no other thread that reuses it can be cancelled.
+    /** The polling loop runs in a @ref Qore::Thread::CancellationScope "CancellationScope", which is requested here;
+        observer notifications and checkpoint persistence are not interrupted, as they run with cancellation deferred.
+        The scope's release withdraws only this request: a cancellation of the polling thread by any other requester
+        stays pending.
     */
     private cancelPollThread() {
         AutoLock al(sleep_m);
-        if (poll_tid && poll_tid != gettid()) {
-            cancel_thread(poll_tid, "event polling stopped");
+        if (poll_scope && poll_tid != gettid()) {
+            poll_scope.cancel("event polling stopped");
         }
     }
 
     #! Polling thread main loop
     private pollThread() {
         on_exit wg.done();
+        *CancellationScope scope;
+        try {
+            scope = new CancellationScope(NOTHING, "event polling stopped");
+        } catch (hash<ExceptionInfo> ex) {
+            # polling cannot start: the error is reported, and the provider is no longer active
+            {
+                AutoLock al(sleep_m);
+                started = False;
+            }
+            logPollError(ex);
+            return;
+        }
         {
             AutoLock al(sleep_m);
             poll_tid = gettid();
+            poll_scope = scope;
         }
         on_exit {
-            # a cancellation requested when polling was stopped is still pending if the thread was not blocked;
-            # once the TID has been removed, no other cancellation can be requested, so it can be cleared
+            # a request made when polling was stopped is still pending if the thread was not blocked; once the scope
+            # has been removed, it cannot be requested again, and its release withdraws the request
             defer_thread_cancel(sub () {
                 AutoLock al(sleep_m);
                 remove poll_tid;
+                remove poll_scope;
             });
-            clear_thread_cancel();
+            scope.release();
         }
 
         # cancellation can also be raised between the statements of the loop, where the loop itself is checked for
@@ -235,8 +255,8 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         try {
             pollLoop();
         } catch (hash<ExceptionInfo> ex) {
-            # the thread is cancelled when polling is stopped
-            if (ex.err == "THREAD-CANCELLED" && stop_flag) {
+            # the polling loop's own scope is requested when polling is stopped
+            if (scope.isOwn(ex) && stop_flag) {
                 return;
             }
             rethrow;
@@ -249,9 +269,9 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
             try {
                 pollOnce();
             } catch (hash<ExceptionInfo> ex) {
-                # the cancellation requested when polling is stopped is handled by pollThread(); it is not a polling
-                # error
-                if (ex.err == "THREAD-CANCELLED" && stop_flag) {
+                # the request of the polling loop's scope made when polling is stopped is handled by pollThread(); it
+                # is not a polling error
+                if (poll_scope && poll_scope.isOwn(ex) && stop_flag) {
                     rethrow;
                 }
                 logPollError(ex);
