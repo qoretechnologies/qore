@@ -93,9 +93,12 @@ class FoldReleaseOrderTest inherits QUnit::Test {
     }
 
     public {
-        #! the cases compared with a debugger attached to the AOT executable: their fold's expression raises for the
-        #! first element that it gets
-        const DebugIRCases = ("foldl_it", "foldl_it_ctx", "foldl_first", "foldl_nested_outer");
+        #! the cases compared with a debugger attached to the AOT executable, whose functions run their debug IR in
+        #! the IR interpreter (with the frames' returns held, and the dismissal of foldl_dismiss's exception): those
+        #! whose fold raises before the debug IR's release of its first element differs (qore#7975)
+        const DebugIRCases = ("foldl_it", "foldl_it_ctx", "foldl_first", "foldl_nested_outer", "foldl_dtor_raises",
+            "foldl_acc_dtor_raises", "foldl_ret", "foldl_arg", "foldl_weak", "foldl_locals", "foldl_before_first",
+            "foldl_on_error", "foldl_on_exit", "foldl_dismiss");
     }
 
     private {
@@ -134,8 +137,10 @@ class FoldReleaseOrderTest inherits QUnit::Test {
     }
 
     #! runs the script in every execution mode and on the IR tier
-    /** @param arg "debug" to run the cases with a debugger attached: the frames hold the values of their returns, and
-        the debugger dismisses the exception of foldl_dismiss, whose frame releases the fold's iterator and values
+    /** @param arg "debug" to run the cases with a debugger attached, which dismisses the exception of foldl_dismiss;
+        code that starts while a debugger is attached runs on the AST interpreter in every mode, so the IR
+        interpreter's run with a debugger (the frames' held returns and the dismissal's release of a fold's iterator
+        and values) is that of the AOT executable's debug IR (see aotTest())
     */
     private modesTest(string arg = "") {
         string exp = ast(arg);
