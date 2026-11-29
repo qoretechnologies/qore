@@ -558,6 +558,33 @@ DLLLOCAL void qore_dbg_parse_scope_begin(QoreProgram* pgm, const char* kind);
 DLLLOCAL void qore_dbg_parse_scope_end(QoreProgram* pgm, const char* kind);
 #endif
 
+//! Refuses a value of \a pgm that code restricted from external information fetched by name (a global variable, the
+//! result of an expression) if it holds code of a Program that may read external information and that is not the
+//! calling code's own (qore#7693)
+/** Code is a closure, a call reference or an object (whose methods are code), also in a hash or a list, or through a
+    weak reference.  Such code, called later by the restricted code, would run in its Program and answer its requests
+    of information for the host: a value that the host's code hands out is the host's choice, but one fetched by name
+    is the borrower's, so it fails closed.
+
+    @return 0 if the value may be given, -1 if \c SANDBOX-ACCESS-ERROR was raised
+*/
+DLLLOCAL int qore_program_check_fetched_code_value(const QoreProgram* pgm, const QoreValue& val, const char* what,
+        ExceptionSink* xsink);
+
+//! Refuses code that code restricted from external information writes (an expression, source parsed into the
+//! Program) in \a pgm if the Program is not restricted from it itself and is not the calling code's own (qore#7693)
+/** The code, written by the restricted code, would run as the Program's code: what it returns or its side effects
+    (code of the Program stored in a container of the restricted code, passed to its callback) could hand out code
+    that answers for the host, which no check of a value can see; it fails closed.
+
+    @param pgm the Program that the code would be compiled into
+    @param what the action refused, for the message (ex: "create an expression")
+    @param xsink for the exception
+
+    @return 0 if the code may be created, -1 if \c SANDBOX-ACCESS-ERROR was raised
+*/
+DLLLOCAL int qore_program_check_code_creation(const QoreProgram* pgm, const char* what, ExceptionSink* xsink);
+
 #ifdef DEBUG
 //! test hook: called with the Program's lock held when its teardown waits for a batch JIT compile's hold (qore#5874)
 DLLLOCAL void qore_program_dbg_teardown_waits_for_compile_hold();
@@ -1649,6 +1676,16 @@ public:
         the code that created it does.  Written with \c creator_sandbox_manager.
     */
     std::atomic<QoreSandboxManager*> creator_policy_manager{nullptr};
+
+    //! the manager of the creator's sandbox that the teardown of the Program kept (referenced), or nullptr
+    /** Set by releaseSandboxManagers() with \c keep_creator from \c creator_sandbox_manager, and released by
+        releaseRetiredCreatorSandbox() after del() or by any later releaseSandboxManagers(); read only by
+        getKeptCreatorSandboxRefs() (qore_program_get_creator_sandbox()), so it governs no code.  Written and read
+        under \c sm_lock (qore#7028)
+    */
+    QoreSandboxManager* retired_creator_sandbox = nullptr;
+    //! the policy manager that the teardown kept with \c retired_creator_sandbox (referenced), or nullptr
+    QoreSandboxManager* retired_creator_policy = nullptr;
 
     //! the sandbox of the code that parsed the pending code of the Program (referenced), or nullptr
     /** Set by a parse entry point for sandboxed code (pendCreatorSandbox()) once the parse may go ahead, attached to
@@ -2965,7 +3002,23 @@ public:
     DLLLOCAL void dropPendingCreatorSandbox();
 
     //! Releases every sandbox manager of the Program; when it is cleared, and when it is destroyed without being so
-    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink);
+    /** @param keep_creator keeps the references to the managers of the code that created the Program (\c
+        retired_creator_sandbox and \c retired_creator_policy) for qore_program_get_creator_sandbox() until
+        releaseRetiredCreatorSandbox() releases them, once the data that modules keep in the Program has been released
+        (del()); they govern nothing from now on, as when they are released.  The managers that an earlier call kept
+        are released by a call without it
+    */
+    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator = false);
+
+    //! Releases the managers of the creator's sandbox that releaseSandboxManagers() kept, if any (qore#7028)
+    DLLLOCAL void releaseRetiredCreatorSandbox(ExceptionSink* xsink);
+
+    //! Returns references to both managers of the creator's sandbox for qore_program_get_creator_sandbox()
+    /** As getCreatorSandboxRefs(), and in the teardown of the Program, after its managers were released, the managers
+        that releaseSandboxManagers() kept (qore#7028): a module that asks while its data in the Program is released
+        finds the creator's sandbox of a Program that has one
+    */
+    DLLLOCAL void getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy);
 
     //! Attaches the sandbox of the pending code to the Program; called with the parse lock held before the commit
     /** @return 0 for OK, -1 if it could not be attached for lack of memory (an exception is raised in \a xsink): the

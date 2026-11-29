@@ -2311,12 +2311,12 @@ bool LValueHelper::removalKeptGraph() const {
     return false;
 }
 
-int LValueHelper::set(const ReferenceNode& ref, bool for_remove) {
+int LValueHelper::set(const ReferenceNode& ref) {
     assert(!val);
     assert(!qv);
     assert(!typeInfo);
     RuntimeReferenceHelper rh(ref, vl.xsink);
-    if (!*vl.xsink && !doLValue(lvalue_ref::get(&ref)->vexp, for_remove)) {
+    if (!*vl.xsink && !doLValue(lvalue_ref::get(&ref)->vexp, /* for_remove */ false)) {
         // see LValueHelper(const ReferenceNode&, ExceptionSink*, bool, bool)
         adoptReferenceProgram(rh.takeProgramEntry());
     }

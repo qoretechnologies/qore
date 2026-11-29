@@ -351,6 +351,10 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
 
 
     @section mapperv1_8 Mapper v1.8
+    - the bulk paths of @ref Mapper::Mapper::runAutonomous() "Mapper::runAutonomous()" and
+      @ref Mapper::Mapper::mapAutoInput() "Mapper::mapAutoInput()" map each record of a block of records with no
+      fields, which a bulk reader gives as a list of empty hashes
+      (see @ref DataProvider::AbstractDataProcessor::hasOnlyEmptyRecords() "hasOnlyEmptyRecords()")
     - a mapper field type that refuses a missing value raises \c TYPE-VALUE-ERROR instead of \c RUNTIME-TYPE-ERROR, as
       the types of the DataProvider module do
     - fixed the documented \c trunc_all option (see @ref mapperoptions), which the mapper rejected with \c MAP-ERROR
@@ -2300,6 +2304,11 @@ Mapper mapv(DataMap);
 
         switch (shape) {
             case DataProviderShape::RowRecords:
+                # a bulk reader gives a block of records that all have no fields as a list of empty hashes; each is
+                # mapped as a record (qore#7980)
+                if (records.typeCode() == NT_LIST) {
+                    return mapAll(records);
+                }
                 return mapData(records);
             case DataProviderShape::HashOfLists:
                 return mapBulk(records);
