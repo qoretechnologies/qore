@@ -3052,20 +3052,23 @@ DLLLOCAL bool qore_clear_serializing_receiver_frame(const QoreObject* receiver);
 
 //! Applies the origin that an object records for the calls of its builtin methods (qore_object_private::builtin_origin)
 //! as a provenance frame for the call of a builtin method, recorded as a builtin method's receiver frame (qore#7039)
+/** The frame is allocated only for an object with a builtin origin, and CodeEvaluationHelper records only that it
+    pushed one: a frame in CodeEvaluationHelper itself would be on the stack at every level of a recursion of
+    interpreted code (tools/stack-usage-budgets.txt), also for every call of an object without a builtin origin, the
+    usual case
+*/
 class QoreBuiltinOriginFrame {
 public:
-    DLLLOCAL QoreBuiltinOriginFrame() = default;
+    //! applies \a self's builtin origin as the innermost provenance frame, if it has one
+    /** @return 1 if a frame was pushed (pop it with pop()), 0 if not, -1 if the frame could not be allocated (an
+        exception is raised in \a xsink: the builtin method must not run without its receiver's origin)
+    */
+    DLLLOCAL static int push(const QoreObject* self, ExceptionSink* xsink);
 
-    //! applies \a self's builtin origin, if it has one; called at most once
-    DLLLOCAL void set(const QoreObject* self);
+    //! removes the frame that push() pushed, which is the innermost provenance frame of the thread
+    DLLLOCAL static void pop();
 
-    QoreBuiltinOriginFrame(const QoreBuiltinOriginFrame&) = delete;
-    QoreBuiltinOriginFrame& operator=(const QoreBuiltinOriginFrame&) = delete;
-
-private:
-    //! the frame, made only for an object with a builtin origin: the call of an object without one, the usual case,
-    //! does not run the frame's destructor (qore#7039)
-    std::optional<QoreSandboxProvenanceHelper> frame;
+    QoreBuiltinOriginFrame() = delete;
 };
 
 //! Marks the provenance frame that \a frame applied for the receiver of a call of a builtin method (qore#7039)

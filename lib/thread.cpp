@@ -9949,7 +9949,10 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
     }
     try {
 #ifdef DEBUG
-        if (qore_dbg_fail_program_creation_restriction()) {
+        // (for the decision of a creation or parse, not for the restrictions that an object records when it is
+        // created, whose failure counts its origin restrictions: the creation of the object would take the failure
+        // that a test injects for the creation of a Program, as the Program object is created first; qore#7039)
+        if (lock_state && qore_dbg_fail_program_creation_restriction()) {
             throw std::bad_alloc();
         }
 #endif
@@ -12049,22 +12052,38 @@ void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame) 
     }
 }
 
-void QoreBuiltinOriginFrame::set(const QoreObject* self) {
+int QoreBuiltinOriginFrame::push(const QoreObject* self, ExceptionSink* xsink) {
     if (!self) {
-        return;
+        return 0;
     }
     QoreSandboxContext* ctx = qore_object_private::get(*self)->builtin_origin;
     if (!ctx) {
-        return;
+        return 0;
     }
-    assert(!frame);
+    std::unique_ptr<QoreSandboxProvenanceHelper> frame;
+    try {
+        frame.reset(new QoreSandboxProvenanceHelper);
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
     ctx->ref();
-    frame.emplace();
     frame->apply(ctx);
-    if (frame->getContext()) {
-        qore_record_receiver_provenance(&*frame, self);
-        qore_mark_builtin_receiver_frame(*frame);
+    // not applied: the thread runs with it already (see qore_provenance_already_applied())
+    if (!frame->getContext()) {
+        return 0;
     }
+    qore_record_receiver_provenance(frame.get(), self);
+    qore_mark_builtin_receiver_frame(*frame);
+    frame.release();
+    return 1;
+}
+
+void QoreBuiltinOriginFrame::pop() {
+    ThreadData* td = thread_data.get();
+    assert(td && td->sandbox_provenance);
+    // its destructor removes it from the thread
+    delete td->sandbox_provenance;
 }
 
 bool qore_clear_serializing_receiver_frame(const QoreObject* receiver) {

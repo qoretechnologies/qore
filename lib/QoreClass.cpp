@@ -15160,7 +15160,11 @@ public:
         // the restrictions that an object of a class that inherits this builtin class records for its builtin
         // methods (qore#7039)
         if (qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
-            builtin_origin.set(self);
+            int rc = QoreBuiltinOriginFrame::push(self, xsink);
+            if (rc < 0) {
+                return -1;
+            }
+            builtin_origin = rc;
         }
 #ifdef QORE_MANAGE_STACK
         if (check_stack(td, xsink)) {
@@ -15200,6 +15204,10 @@ public:
         if (hidden_call_site) {
             *hidden_call_site_slot = hidden_call_site;
         }
+        // the builtin origin of the receiver, the innermost frame of the call: removed before provenance (qore#7039)
+        if (builtin_origin) [[unlikely]] {
+            QoreBuiltinOriginFrame::pop();
+        }
     }
 
     QoreDirectBuiltinCall(const QoreDirectBuiltinCall&) = delete;
@@ -15236,8 +15244,6 @@ private:
     const QoreProgramLocation* hidden_call_site = nullptr;
     const QoreProgramLocation* loc;
     QoreSandboxProvenanceHelper provenance;
-    //! the builtin origin of the receiver (qore#7039); destroyed before provenance
-    QoreBuiltinOriginFrame builtin_origin;
     CodeEvaluationCallName call_name;
     QoreProgram* pgm = nullptr;
     const AbstractStatement* stmt = nullptr;
@@ -15250,6 +15256,9 @@ private:
     bool restore_rtflags = false;
     bool restore_receiver_type_info = false;
     bool restore_return_type_info = false;
+    //! true if the call pushed the builtin origin of the receiver (QoreBuiltinOriginFrame::push(); qore#7039): removed
+    //! before provenance
+    bool builtin_origin = false;
 };
 
 //! A call of a user constructor made without a CodeEvaluationHelper (qore#7336)

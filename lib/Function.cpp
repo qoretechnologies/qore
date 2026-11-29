@@ -1780,6 +1780,11 @@ CodeEvaluationHelper::~CodeEvaluationHelper() {
     if (hidden_call_site) {
         *hidden_call_site_slot = hidden_call_site;
     }
+    // the builtin origin of the receiver, the innermost frame of the call: removed before the receiver's frame
+    // (QoreSandboxProvenanceHelper, a base class) (qore#7039)
+    if (builtin_origin_frame) [[unlikely]] {
+        QoreBuiltinOriginFrame::pop();
+    }
 }
 
 const std::string& CodeEvaluationCallName::build(const qore_class_private* qc, const QoreFunction* func) const {
@@ -2055,7 +2060,11 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     if (self && qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
         const QoreClass* method_class = func ? func->getClass() : nullptr;
         if (method_class && method_class->isSystem()) {
-            builtin_origin_frame.set(self);
+            int rc = QoreBuiltinOriginFrame::push(self, xsink);
+            if (rc < 0) {
+                return;
+            }
+            builtin_origin_frame = rc;
         }
     }
     //printd(5, "CodeEvaluationHelper::init() this: %p '%s()' file: %s line: %d variant: %p cctx: %p (%s)\n", this,
