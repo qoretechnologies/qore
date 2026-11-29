@@ -1079,6 +1079,16 @@ DLLLOCAL bool qore_caller_is_untrusted();
 */
 DLLLOCAL bool qore_caller_is_untrusted_module_loader();
 
+//! returns true if the target Program of the innermost parse or module load in another Program has restrictions,
+//! while it is the current Program in the same Program context (qore#7908)
+/** qore_caller_is_untrusted_module_loader() leaves that Program out: trusted code that parses code in a restricted
+    Program or loads a module into it is the loader.  A module that the search for a name finds in a module directory
+    that the target's code added to its own module path is still that code's choice for whether it may take the name
+    of a library module; this is the walk of the restrictions of the calling code with the target counted (fails
+    closed)
+*/
+DLLLOCAL bool qore_switch_target_is_untrusted_module_loader();
+
 //! returns true while library code that untrusted code loaded is initialized on the current thread (qore#7566)
 DLLLOCAL bool qore_caller_in_untrusted_module_init();
 

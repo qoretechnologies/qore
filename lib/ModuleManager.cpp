@@ -4993,17 +4993,45 @@ std::string QoreModuleManager::findTrustedModule(const char* name) const {
     return std::string();
 }
 
+//! returns true if \a found_in is a directory that the code of \a pgm added to its own module path (with the
+//! prepend-module-path or append-module-path parse directive), not one of the process-wide module path (qore#7908)
+static bool qore_module_found_in_own_module_dir(const QoreProgram* pgm, const QoreModuleFoundIn* found_in) {
+    if (!pgm || !found_in || found_in->process_path || !found_in->dir) {
+        return false;
+    }
+    const qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
+    for (const std::vector<std::string>* l : {&pp->prepended_module_paths, &pp->appended_module_paths}) {
+        for (const std::string& dir : *l) {
+            if (dir == found_in->dir) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path, const char* feature,
         bool trusted, bool& tenant_chosen, QoreSandboxManager*& owner, qore_program_id_t& owner_pgm_id,
-        qore_shadow_load_e kind) const {
+        qore_shadow_load_e kind, const QoreModuleFoundIn* found_in) const {
     tenant_chosen = false;
     owner = nullptr;
     owner_pgm_id = QORE_NO_PROGRAM_ID;
+    if (trusted) {
+        return 0;
+    }
     // any manager, also a trusted (governed) one, as for process-wide registrations (qore#7737, qore#7745): a module
     // that replaces a module of the module path, or that a governed loader chose, carries the loader's manager (its
     // interrupts, limits and isolation domain) to every later user of the module; so does code with restrictions on
     // the call stack below the code that loads the module (qore_caller_is_untrusted_module_loader(), qore#7860)
-    if (trusted || !qore_caller_is_untrusted_module_loader()) {
+    const bool untrusted = qore_caller_is_untrusted_module_loader();
+    // trusted code that parses code in a restricted Program or loads a module into it is the loader, but the module
+    // search for a name in a directory that the restricted Program's code added to its own module path is that code's
+    // choice: such a module cannot replace the library module of the name either, which the name requested; with a
+    // name of its own, it is the trusted loader's, as is a module loaded by its path (qore#7908)
+    const bool target_choice = !untrusted && kind == QSL_LOAD
+        && qore_module_found_in_own_module_dir(getProgram(), found_in)
+        && qore_switch_target_is_untrusted_module_loader();
+    if (!untrusted && !target_choice) {
         return 0;
     }
     // a private module is registered under a name of its own, which no other code requests
@@ -5022,6 +5050,9 @@ int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path
             "outside the module path under the name of module '%s' in the module path, which it would replace for "
             "every later user", feature, qore_msg_path(path).c_str(), qore_msg_path(library.c_str()).c_str());
         return -1;
+    }
+    if (target_choice) {
+        return 0;
     }
     tenant_chosen = true;
     owner = qore_caller_sandbox_ref();
@@ -5414,7 +5445,8 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     QoreSandboxManager* owner;
     qore_program_id_t owner_pgm_id;
     if (checkShadowingLoad(xsink, path, feature, trusted, tenant_chosen, owner, owner_pgm_id,
-            untrusted_container ? ((load_opt & QMLO_PRIVATE) ? QSL_PRIVATE_CONTAINER : QSL_CONTAINER) : QSL_LOAD)) {
+            untrusted_container ? ((load_opt & QMLO_PRIVATE) ? QSL_PRIVATE_CONTAINER : QSL_CONTAINER) : QSL_LOAD,
+            found_in)) {
         return nullptr;
     }
     // recorded on the module when it is registered
@@ -6786,7 +6818,8 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     QoreSandboxManager* owner;
     qore_program_id_t owner_pgm_id;
     if (checkShadowingLoad(xsink, path, feature, trusted, tenant_chosen, owner, owner_pgm_id,
-            untrusted_container ? ((load_opt & QMLO_PRIVATE) ? QSL_PRIVATE_CONTAINER : QSL_CONTAINER) : QSL_LOAD)) {
+            untrusted_container ? ((load_opt & QMLO_PRIVATE) ? QSL_PRIVATE_CONTAINER : QSL_CONTAINER) : QSL_LOAD,
+            found_in)) {
         return nullptr;
     }
     // recorded on the module when it is registered
@@ -7488,7 +7521,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     bool tenant_chosen;
     QoreSandboxManager* owner;
     qore_program_id_t owner_pgm_id;
-    if (checkShadowingLoad(xsink, path, feature, trusted, tenant_chosen, owner, owner_pgm_id)) {
+    if (checkShadowingLoad(xsink, path, feature, trusted, tenant_chosen, owner, owner_pgm_id, QSL_LOAD, found_in)) {
         return nullptr;
     }
     // the reference to the sandbox that checkShadowingLoad() returns is handed over to the load frame below; it is

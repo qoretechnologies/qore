@@ -126,6 +126,14 @@ orders (`QoreModuleManager::checkShadowingLoad()`):
 - such code cannot load a module from outside the directories of library code (by path, through its own module
   paths, or from source) under the name of a library module (`findTrustedModule()`, which looks for every form that
   the module search loads, with no pattern matching); the load raises `LOAD-MODULE-ERROR`;
+- trusted code that parses code in, or loads a module into, a Program of such code is the loader: the decisions of
+  the module loader leave that Program out while it is the switched-in target
+  (`qore_caller_is_untrusted_module_loader()`).  A module that the search for a name finds in a directory that the
+  target's code added to its own module path (`qore_program_private::prepended_module_paths` and
+  `appended_module_paths`, not the process-wide path: `QoreModuleFoundIn`) is still the target's choice and cannot
+  take a library module's name (`qore_switch_target_is_untrusted_module_loader()`, the walk with the target
+  counted), whether a parse directive of the target or the trusted code requests the name; with a name of its own,
+  or requested by its path, it is loaded as the trusted loader's;
 - a module that such code did load from outside them is marked when it is registered
   (`QoreAbstractModule::isTenantChosen()`, with the loader's sandbox as `tenantOwner()`, a reference, and, for code
   with no sandbox, its Program as `tenantOwnerProgramId()`), and `loadModuleIntern()` gives it only to code that is

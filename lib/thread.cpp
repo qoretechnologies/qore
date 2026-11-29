@@ -8823,6 +8823,19 @@ bool qore_caller_is_untrusted_module_loader() {
     return qore_caller_is_untrusted();
 }
 
+bool qore_switch_target_is_untrusted_module_loader() {
+    ThreadData* td = thread_data.get();
+    // only the target that the walk of the module loader's decisions leaves out (see
+    // qore_caller_program_creation_restrictions_intern())
+    if (!td || !td->switch_helper || !td->switch_helper->isSwitchTarget(td->current_pgm, td->current_pgm_ctx)) {
+        return false;
+    }
+    // the walk with the target counted, as for the restrictions that the Program of a module takes; fails closed
+    QoreParseOptions restrictions;
+    bool lock;
+    return qore_caller_program_creation_restrictions_intern(restrictions, lock, false) || restrictions;
+}
+
 bool qore_caller_is_restricted_or_untrusted() {
     // the in-module domain only marks the Programs of modules
     static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS

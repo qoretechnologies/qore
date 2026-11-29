@@ -1020,6 +1020,10 @@ public:
     /** Sandboxed code, and code whose parse options restrict a functional domain, may not load a module by path, or
         through module paths that its Program added, under the name of a module in the process-wide module path:
         feature names are process-wide, so such a module would replace the library module for every later user.
+        Trusted code that parses code in a Program of such code, or loads a module into it, is the loader (see
+        qore_caller_is_untrusted_module_loader()), but a module that the search for a name finds in a directory that
+        the Program's code added to its own module path (\a found_in) cannot have the name of a library module either;
+        with a name of its own, it is the trusted loader's (qore#7908).
 
         @param path the module's file
         @param feature the module's feature name
@@ -1030,12 +1034,13 @@ public:
         @param owner_pgm_id set to the ID of the Program of that code if it has no sandbox
         @param kind the kind of load: a load into a Program container of that code that is not private cannot have
         the name of a library module either; a private one has a name of its own
+        @param found_in where the module search found the module, if it searched for it by its name
 
         @return 0 if the load is allowed, -1 if \c LOAD-MODULE-ERROR was raised
     */
     DLLLOCAL int checkShadowingLoad(ExceptionSink& xsink, const char* path, const char* feature, bool trusted,
             bool& tenant_chosen, QoreSandboxManager*& owner, qore_program_id_t& owner_pgm_id,
-            qore_shadow_load_e kind = QSL_LOAD) const;
+            qore_shadow_load_e kind = QSL_LOAD, const QoreModuleFoundIn* found_in = nullptr) const;
 
     //! Returns true if the code running on the current thread may use a module that code that is not trusted chose
     /** Only code that is not trusted, with the same sandbox as the code that loaded the module, or, if that code has
