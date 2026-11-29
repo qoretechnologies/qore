@@ -42,12 +42,40 @@ hash<string, auto> sub probe(int opts) {
     }
     return rv;
 }
+
+# an independent Program of a class that inherits Program
+class SubProgram inherits Program {
+    constructor(int opts) : Program(opts, True) {
+    }
+}
+
+hash<string, auto> sub probeSubclass(int opts) {
+    SubProgram p(opts);
+    return {
+        \"taken\": p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS),
+        \"injection\": p.getFullParseOptions().hasAll(PO_ALLOW_INJECTION),
+    };
+}
+
+# an independent Program for the caller, which uses it later
+Program sub make(int opts) {
+    return new Program(opts, True);
+}
+
+# the same in a detached call (SandboxManager::callDetached())
+Program sub makeDetached(int opts) {
+    return SandboxManager::callDetached(Program sub () { return new Program(opts, True); });
+}
 ";
     }
 
     constructor() : QUnit::Test("IndependentRestrictionsSandboxedTest", "1.0", \ARGV) {
         addTestCase("code that may lift restrictions creates an independent Program with the options it gives",
             \notSandboxed());
+        addTestCase("an independent Program of a class that inherits Program", \notSandboxedSubclass());
+        addTestCase("an independent Program used later by other code", \notSandboxedLaterUse());
+        addTestCase("an independent Program created in a detached call", \notSandboxedDetached());
+        addTestCase("an independent Program whose restrictions could not be recorded", \notSandboxedRecordFails());
         addTestCase("sandboxed code that may lift restrictions cannot create an independent Program without them",
             \sandboxed());
         addTestCase("sandboxed code without restrictions cannot give an independent Program more freedom",
@@ -70,6 +98,67 @@ hash<string, auto> sub probe(int opts) {
             "use": "parsed",
         }, creator.callFunction("probe", PO_NEW_STYLE | PO_ALLOW_INJECTION),
             "the independent Program has the options given");
+    }
+
+    #! the same for an independent Program of a class that inherits Program
+    /** The restrictions that an object of such a class records for its builtin methods do not count for the Program
+        that its constructor creates, as they would not for its creator (qore#7039)
+    */
+    notSandboxedSubclass() {
+        Program creator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        creator.parse(Probe, "probe");
+        assertEq({
+            "taken": False,
+            "injection": True,
+        }, creator.callFunction("probeSubclass", PO_NEW_STYLE | PO_ALLOW_INJECTION),
+            "the independent Program has the options given");
+    }
+
+    #! code that uses the independent Program of such a creator later can parse code in it with the options given
+    /** The restrictions that the Program object records for its builtin methods are those that a Program that its
+        creator created would take: none (qore#7039)
+    */
+    notSandboxedLaterUse() {
+        Program creator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        creator.parse(Probe, "probe");
+        Program p = creator.callFunction("make", PO_NEW_STYLE);
+        assertFalse(p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS), "the options given");
+        p.parse("string sub f() { return backquote('echo escaped'); }", "use");
+        assertEq("escaped\n", p.callFunction("f"));
+    }
+
+    #! a creator governed by a trusted manager creates an independent Program with the options it gives, also in a
+    #! detached call
+    /** The Program object that a detached call creates records the restrictions for the Programs that its builtin
+        methods create, its constructor among them, as outside of the call (qore#7039)
+    */
+    notSandboxedDetached() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program creator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        creator.setSandboxManager(sm);
+        creator.parse(Probe, "probe");
+        foreach string f in ("make", "makeDetached") {
+            Program p = creator.callFunction(f, PO_NEW_STYLE);
+            assertFalse(p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS), f + ": the options given");
+        }
+    }
+
+    #! the Program object of a creator that may lift restrictions counts the creator's restrictions when the
+    #! restrictions for its Programs could not be recorded (fails closed; qore#7039)
+    notSandboxedRecordFails() {
+%ifdef QoreDebug
+        Program creator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        creator.parse(Probe, "probe");
+        call_function("dbg_fail_next_program_creation_records", 1);
+        on_exit call_function("dbg_fail_next_program_creation_records", 0);
+        assertTrue(creator.callFunction("probeSubclass", PO_NEW_STYLE).taken, "not recorded: the creator's");
+        assertFalse(creator.callFunction("probeSubclass", PO_NEW_STYLE).taken, "recorded");
+%else
+        testSkip("needs a debug build of the library");
+%endif
     }
 
     #! a sandboxed creator with %no-child-restrictions: its independent Program takes and keeps its restrictions

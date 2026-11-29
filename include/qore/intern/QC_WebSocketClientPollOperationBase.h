@@ -98,7 +98,7 @@ public:
     */
     DLLLOCAL WebSocketClientPollOperationPriv(QoreObject* self, QoreSocketObject* sock,
         Queue* recv_queue, QoreObject* recv_queue_obj,
-        Queue* send_queue, QoreObject* send_queue_obj);
+        Queue* send_queue, QoreObject* send_queue_obj, size_t max_message_size);
 
     DLLLOCAL ~WebSocketClientPollOperationPriv();
 
@@ -452,7 +452,7 @@ private:
     //! the RSV bits that the negotiated extensions define, as in WsFrame::rsv; another RSV bit on a data frame fails
     //! the connection
     uint8_t extension_rsv_mask = 0;
-    size_t max_frame_size = WS_DEFAULT_MAX_FRAME_SIZE;
+    const size_t max_frame_size;
 
     //! Number of frames pushed to recv_queue during the current continuePoll cycle
     /** Reset at the start of each continuePoll; incremented in pushRecvFrame.

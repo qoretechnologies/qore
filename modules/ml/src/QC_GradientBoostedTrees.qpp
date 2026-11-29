@@ -16,6 +16,23 @@ extern const TypedHashDecl* hashdeclGBTClassificationResult;
 extern const TypedHashDecl* hashdeclGBTRegressionResult;
 extern const TypedHashDecl* hashdeclFeatureImportanceInfo;
 
+// reads the integer option @p key into @p out when it is set; returns -1 after raising @p err if the value is outside
+// @p lo to @p hi (qore#7853), else 0
+static int gbtIntOption(const QoreHashNode* options, const char* key, int64 lo, int64 hi, int64& out,
+        const char* err, ExceptionSink* xsink) {
+    QoreValue v = options->getKeyValue(key);
+    if (v.isNullOrNothing()) {
+        return 0;
+    }
+    int64 val = v.getAsBigInt();
+    if (val < lo || val > hi) {
+        xsink->raiseException(err, "%s must be in " QLLD " to " QLLD "; got " QLLD, key, lo, hi, val);
+        return -1;
+    }
+    out = val;
+    return 0;
+}
+
 //! Gradient Boosted Trees for classification and regression
 /** Sequential ensemble that fits trees to the negative gradient of a loss function.
     Supports binary classification (log-loss) and regression (MSE) with optional
@@ -33,48 +50,55 @@ extern const TypedHashDecl* hashdeclFeatureImportanceInfo;
     auto results = gbt.predictClassificationMatrix(X_test);
     @endcode
 
+    @par Values that are not numbers
+    A feature value that is not a number (\c NaN, also a null or missing value) is ordered after all other values
+    and goes to the right branch of every split, both in training and in prediction.  The class labels of a
+    classification model are converted to integers: a label that is not a number in the range of a 32-bit integer
+    is refused with an @c ML-GBT-ERROR exception.
+
     @since ml 1.0
 */
 qclass GradientBoostedTrees [arg=QoreGradientBoostedTrees* gbt; ns=Qore::ML; vparent=AbstractMLClassifier];
 
 //! Creates a GradientBoostedTrees with the given options
 /** @param options a hash with:
-    - \c n_estimators (*int): number of boosting rounds (default 100)
+    - \c n_estimators (*int): number of boosting rounds (default 100); 1 to 2147483647
     - \c learning_rate (*float): shrinkage factor per tree (default 0.1)
-    - \c max_depth (*int): maximum tree depth (default 3)
-    - \c min_samples_split (*int): minimum samples to split (default 2)
-    - \c min_samples_leaf (*int): minimum samples per leaf (default 1)
+    - \c max_depth (*int): maximum tree depth (default 3; 0 or a negative value = unlimited); -2147483648 to
+      2147483647
+    - \c min_samples_split (*int): minimum samples to split (default 2); -2147483648 to 2147483647
+    - \c min_samples_leaf (*int): minimum samples per leaf (default 1); -2147483648 to 2147483647
     - \c subsample (*float): fraction of rows per round (default 1.0)
     - \c task (*string): "classification" (default) or "regression"
     - \c validation_fraction (*float): fraction of data for early stopping (default 0.0 = disabled)
-    - \c n_iter_no_change (*int): patience for early stopping (default 5)
-    - \c seed (*int): random seed (default 0 = random)
+    - \c n_iter_no_change (*int): patience for early stopping (default 5); -2147483648 to 2147483647
+    - \c seed (*int): random seed (default 0 = random); 0 to 4294967295
 
     @throw ML-GBT-ERROR if options are invalid
 */
 GradientBoostedTrees::constructor(hash<auto> options) {
-    int n_estimators = 100;
+    int64 n_estimators = 100;
     double learning_rate = 0.1;
-    int max_depth = 3;
-    int min_samples_split = 2;
-    int min_samples_leaf = 1;
+    int64 max_depth = 3;
+    int64 min_samples_split = 2;
+    int64 min_samples_leaf = 1;
     double subsample = 1.0;
     std::string task = "classification";
     double validation_fraction = 0.0;
-    int n_iter_no_change = 5;
-    int64_t seed = 0;
+    int64 n_iter_no_change = 5;
+    int64 seed = 0;
 
     if (options) {
-        QoreValue v = options->getKeyValue("n_estimators");
-        if (!v.isNullOrNothing()) {
-            n_estimators = (int)v.getAsBigInt();
-            if (n_estimators < 1) {
-                xsink->raiseException("ML-GBT-ERROR",
-                    "n_estimators must be >= 1; got %d", n_estimators);
-                return;
-            }
+        const char* err = "ML-GBT-ERROR";
+        if (gbtIntOption(options, "n_estimators", 1, 2147483647LL, n_estimators, err, xsink)
+            || gbtIntOption(options, "max_depth", -2147483648LL, 2147483647LL, max_depth, err, xsink)
+            || gbtIntOption(options, "min_samples_split", -2147483648LL, 2147483647LL, min_samples_split, err, xsink)
+            || gbtIntOption(options, "min_samples_leaf", -2147483648LL, 2147483647LL, min_samples_leaf, err, xsink)
+            || gbtIntOption(options, "n_iter_no_change", -2147483648LL, 2147483647LL, n_iter_no_change, err, xsink)
+            || gbtIntOption(options, "seed", 0, 4294967295LL, seed, err, xsink)) {
+            return;
         }
-        v = options->getKeyValue("learning_rate");
+        QoreValue v = options->getKeyValue("learning_rate");
         if (!v.isNullOrNothing()) {
             learning_rate = v.getAsFloat();
             if (learning_rate <= 0) {
@@ -83,12 +107,6 @@ GradientBoostedTrees::constructor(hash<auto> options) {
                 return;
             }
         }
-        v = options->getKeyValue("max_depth");
-        if (!v.isNullOrNothing()) { max_depth = (int)v.getAsBigInt(); }
-        v = options->getKeyValue("min_samples_split");
-        if (!v.isNullOrNothing()) { min_samples_split = (int)v.getAsBigInt(); }
-        v = options->getKeyValue("min_samples_leaf");
-        if (!v.isNullOrNothing()) { min_samples_leaf = (int)v.getAsBigInt(); }
         v = options->getKeyValue("subsample");
         if (!v.isNullOrNothing()) {
             subsample = v.getAsFloat();
@@ -110,16 +128,12 @@ GradientBoostedTrees::constructor(hash<auto> options) {
         }
         v = options->getKeyValue("validation_fraction");
         if (!v.isNullOrNothing()) { validation_fraction = v.getAsFloat(); }
-        v = options->getKeyValue("n_iter_no_change");
-        if (!v.isNullOrNothing()) { n_iter_no_change = (int)v.getAsBigInt(); }
-        v = options->getKeyValue("seed");
-        if (!v.isNullOrNothing()) { seed = v.getAsBigInt(); }
     }
 
     self->setPrivate(CID_GRADIENTBOOSTEDTREES,
-        new QoreGradientBoostedTrees(n_estimators, learning_rate, max_depth,
-            min_samples_split, min_samples_leaf, subsample, task,
-            validation_fraction, n_iter_no_change, seed));
+        new QoreGradientBoostedTrees((int)n_estimators, learning_rate, (int)max_depth,
+            (int)min_samples_split, (int)min_samples_leaf, subsample, task,
+            validation_fraction, (int)n_iter_no_change, seed));
 }
 
 //! GradientBoostedTrees objects cannot be copied
@@ -161,9 +175,8 @@ nothing GradientBoostedTrees::fit(list<hash<auto>> data, string target_field) {
         }
     }
 
-    gbt->setFieldNames(feature_names);
-    gbt->setTargetField(target);
-    gbt->fit(X, y, xsink);
+    // the field names and the target field are set only when the fit succeeds
+    gbt->fit(X, y, xsink, &feature_names, &target);
 }
 
 //! Trains on a numeric feature matrix and target vector
@@ -185,15 +198,14 @@ nothing GradientBoostedTrees::fitMatrix(list<auto> matrix, list<auto> target) {
     @throw ML-GBT-ERROR if the model is not fitted, not a classification model, or features don't match
 */
 hash<GBTClassificationResult> GradientBoostedTrees::predictClassification(hash<auto> record) {
-    const std::vector<std::string>& field_names = gbt->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-GBT-ERROR",
-            "model was trained with matrix API; use predictClassificationMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*gbt);
+    RowVectorXd point;
+    if (gbt->getRecordRow(lk, record, point, "ML-GBT-ERROR",
+            "model was trained with matrix API; use predictClassificationMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return gbt->predictClassification(point, xsink);
+    return gbt->predictClassificationLocked(lk, point, xsink);
 }
 
 //! Predicts a regression value for a single record hash
@@ -203,15 +215,14 @@ hash<GBTClassificationResult> GradientBoostedTrees::predictClassification(hash<a
     @throw ML-GBT-ERROR if the model is not fitted, not a regression model, or features don't match
 */
 hash<GBTRegressionResult> GradientBoostedTrees::predictRegression(hash<auto> record) {
-    const std::vector<std::string>& field_names = gbt->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-GBT-ERROR",
-            "model was trained with matrix API; use predictRegressionMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*gbt);
+    RowVectorXd point;
+    if (gbt->getRecordRow(lk, record, point, "ML-GBT-ERROR",
+            "model was trained with matrix API; use predictRegressionMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return gbt->predictRegression(point, xsink);
+    return gbt->predictRegressionLocked(lk, point, xsink);
 }
 
 //! Classifies multiple rows in matrix form

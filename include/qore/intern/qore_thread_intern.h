@@ -1255,6 +1255,27 @@ struct QoreTrustedBuildTag {
     const QoreProgram* creator = nullptr;
 };
 
+//! Marks the creation of a module's own state on the thread while it exists (qore#7870)
+/** What is created while it is the innermost mark, apart from what a method of a lent object that is called later
+    creates, is the module's state, which every Program that requires the module reaches: it is not lent to the code
+    that the loading code gives objects to, whether the module is library code or not (see
+    qore_creation_by_lending_code()).  It needs no allocation: it saves the previous mark and restores it.
+*/
+class QoreModuleStateInitMarker {
+public:
+    DLLLOCAL QoreModuleStateInitMarker();
+    DLLLOCAL ~QoreModuleStateInitMarker();
+
+    QoreModuleStateInitMarker(const QoreModuleStateInitMarker&) = delete;
+    QoreModuleStateInitMarker& operator=(const QoreModuleStateInitMarker&) = delete;
+
+private:
+    //! the thread whose mark this is, or nullptr
+    ThreadData* td = nullptr;
+    //! the mark that was the innermost before, restored by the destructor
+    uint64_t prev_seq = 0;
+};
+
 class QoreModuleInitSandboxBarrierHelper {
 public:
     //! Establishes the barrier for a module that is library code (\a active), or a lift for one that is not
@@ -1267,6 +1288,9 @@ public:
 
         A lift that cannot be recorded makes failed() return true: the load must then fail, since the module would
         be initialized as library code otherwise.
+
+        In either case, the helper marks the module's load and initialization on the thread while it exists (see
+        QoreModuleStateInitMarker, qore#7870)
     */
     DLLLOCAL QoreModuleInitSandboxBarrierHelper(bool active);
 
@@ -1293,6 +1317,9 @@ public:
     }
 
 private:
+    //! the mark of the module's load and initialization (and of a trusted build, whose barrier keeps what it creates
+    //! from being lent already); a member, so that it is removed also if the constructor throws (qore#7870)
+    QoreModuleStateInitMarker init_marker;
     bool pushed = false;
     bool record_failed = false;
     //! true if the barrier of library code could not be recorded for lack of memory (counted on the thread)
@@ -1611,6 +1638,35 @@ public:
     //! only for the builtin code of the call that applied it, not for code that runs after a switch to another Program
     //! since (the object's own user methods that the builtin method calls back) (qore#7039)
     bool builtin_origin = false;
+    //! true if @ref program_creation_restrictions holds the restrictions for the creation of Programs (qore#7039)
+    bool program_creation_set = false;
+    //! The restrictions that a Program that the code that created an object of a builtin class would create takes
+    /** Recorded with the restrictions of that code (@ref origin_restrictions) for the object's builtin methods
+        (qore_record_program_creation_restrictions()): the creation of a Program and the parsing of code in one count
+        these instead (qore_caller_program_creation_restrictions()), as they would for that code itself: the
+        restrictions of a Program with PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code do not
+        count, as that code could create such a Program itself (qore#7039)
+    */
+    QoreParseOptions program_creation_restrictions;
+
+    //! Returns the restrictions that the creation of a Program or the parsing of code counts for this context
+    /** @ref program_creation_restrictions if recorded, otherwise @ref origin_restrictions (qore#7039)
+    */
+    DLLLOCAL const QoreParseOptions& getProgramCreationRestrictions() const {
+        return program_creation_set ? program_creation_restrictions : origin_restrictions;
+    }
+
+    //! Sets the restrictions for the creation of Programs (@ref program_creation_restrictions; qore#7039)
+    DLLLOCAL void setProgramCreationRestrictions(const QoreParseOptions& restrictions) {
+        program_creation_restrictions = restrictions;
+        program_creation_set = true;
+    }
+
+    //! Takes the restrictions for the creation of Programs that \a other records, or none (qore#7039)
+    DLLLOCAL void copyProgramCreationRestrictions(const QoreSandboxContext& other) {
+        program_creation_restrictions = other.program_creation_restrictions;
+        program_creation_set = other.program_creation_set;
+    }
     //! The generation of the work of the capturing code, for a continuation (runtime_get_thread_generation()), or 0
     /** The work that the context continues on another thread (a step or a callback of a poll operation, the callback
         of a timer) runs with it: a worker of the async I/O controller does not share one generation between the work
@@ -1994,6 +2050,15 @@ DLLLOCAL QoreParseOptions runtime_get_parse_options();
 */
 DLLLOCAL QoreProgram* runtime_get_program_with_current_options(const RuntimeConfig& rc);
 DLLLOCAL QoreParseOptions runtime_get_parse_options_stack(ExceptionSink* xsink, size_t n);
+
+//! Returns the functional domains that the code that calls into library code on the current thread is restricted from
+/** As qore_caller_restricts_domain() answers for each domain: the restricting parse options (\c PO_NO_*) of the calling
+    code as seen through library code, with the domains that a host grant lends (a system-policy barrier or a method of
+    a lent object) not counted; a trusted build (\c SandboxManager::createTrustedBuildCall()) stops the walk, so the
+    code that calls it does not count.  Empty before the library is initialized and on a thread without Qore thread
+    data (qore#7910)
+*/
+DLLLOCAL QoreParseOptions qore_get_caller_restricted_domains();
 
 //! Returns true if the code running on the current thread is restricted from external information
 /** The runtime parse options of the thread have @ref PO_NO_EXTERNAL_INFO (the code of a Program with the restriction,
@@ -3023,20 +3088,37 @@ DLLLOCAL bool qore_clear_serializing_receiver_frame(const QoreObject* receiver);
 
 //! Applies the origin that an object records for the calls of its builtin methods (qore_object_private::builtin_origin)
 //! as a provenance frame for the call of a builtin method, recorded as a builtin method's receiver frame (qore#7039)
+/** The frame is allocated only for an object with a builtin origin, and the member of CodeEvaluationHelper and
+    QoreDirectBuiltinCall that holds it is one byte (that it pushed one): a frame in CodeEvaluationHelper itself would
+    be on the stack at every level of a recursion of interpreted code (tools/stack-usage-budgets.txt), also for every
+    call of an object without a builtin origin, the usual case.  As a member, it removes the frame also when the
+    constructor of its owner exits with a C++ exception (std::bad_alloc, qore#7466)
+*/
 class QoreBuiltinOriginFrame {
 public:
     DLLLOCAL QoreBuiltinOriginFrame() = default;
 
-    //! applies \a self's builtin origin, if it has one; called at most once
-    DLLLOCAL void set(const QoreObject* self);
+    //! removes the frame that push() pushed, the innermost provenance frame of the thread then
+    DLLLOCAL ~QoreBuiltinOriginFrame() {
+        if (pushed) [[unlikely]] {
+            pop();
+        }
+    }
+
+    //! applies \a self's builtin origin as the innermost provenance frame, if it has one; called at most once
+    /** @return 0 if a frame was pushed or none is needed, -1 if the frame could not be allocated (MEMORY-ALLOCATION-ERROR
+        is raised in \a xsink: the builtin method must not run without its receiver's origin)
+    */
+    DLLLOCAL int push(const QoreObject* self, ExceptionSink* xsink);
 
     QoreBuiltinOriginFrame(const QoreBuiltinOriginFrame&) = delete;
     QoreBuiltinOriginFrame& operator=(const QoreBuiltinOriginFrame&) = delete;
 
 private:
-    //! the frame, made only for an object with a builtin origin: the call of an object without one, the usual case,
-    //! does not run the frame's destructor (qore#7039)
-    std::optional<QoreSandboxProvenanceHelper> frame;
+    //! true if push() pushed a frame
+    bool pushed = false;
+
+    DLLLOCAL static void pop();
 };
 
 //! Marks the provenance frame that \a frame applied for the receiver of a call of a builtin method (qore#7039)
@@ -3221,6 +3303,28 @@ DLLLOCAL bool qore_runtime_in_library_trusted_build();
 */
 DLLLOCAL bool qore_caller_is_restricted(qore_program_id_t* pgm_id = nullptr);
 
+//! Returns true if the code that calls an external-process or process-control builtin is restricted (qore#7871)
+/** True if a governing sandbox that refuses uncontrolled APIs governs the code, resolved as for a filesystem or
+    network policy check (a policy barrier, a system-policy capability or a capability frame of trusted code is
+    honoured); without such a grant, also if the code is restricted as qore_caller_is_restricted() classifies it (a
+    Program restricted without a manager, a restricted context or provenance frame, a hidden restricted caller, the
+    class of restricted code; fails closed); under a grant, also if restricted code that the grant does not hide runs:
+    the code that calls the builtin, what was entered inside the grant (qore_thread_sandboxed_entered_since() from the
+    grant), and the contexts and provenance frames that the policy walk visits under the grant
+*/
+DLLLOCAL bool qore_caller_restricts_process_control();
+
+//! Refuses a process-control builtin to restricted code (qore#7871, qore#7872)
+/** For kill(), the builtins that act on the whole process and the builtins that change settings that every Program
+    of the process shares: raises \c PROCESS-ACCESS-DENIED if qore_caller_restricts_process_control() returns true
+
+    @param what the name of the builtin, for the message
+    @param xsink for the exception
+
+    @return 0 if the call may proceed, -1 if it is refused (the exception is raised)
+*/
+DLLLOCAL int qore_check_process_control(const char* what, ExceptionSink* xsink);
+
 //! Returns true if the code that calls the current builtin is the code of a restricted Program (qore#7737)
 /** As qore_calling_code_is_sandboxed(), where a Program counts only if qore_program_is_restricted() reports it
     restricted: a Program that a trusted (governed) sandbox governs is not; the code of a class that restricted code
@@ -3340,6 +3444,11 @@ DLLLOCAL void qore_dbg_fail_next_sandbox_resolutions(int count);
 //! Makes the next \a count resolutions of qore_caller_program_creation_restrictions() fail as if no memory could be
 //! allocated (debug builds, for tests)
 DLLLOCAL void qore_dbg_fail_next_program_creation_restrictions(int count);
+
+//! Makes the next \a count resolutions of the restrictions that an object records for the Programs that its builtin
+//! methods create (qore_record_program_creation_restrictions()) fail as if no memory could be allocated (debug builds,
+//! for tests; qore#7039)
+DLLLOCAL void qore_dbg_fail_next_program_creation_records(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside

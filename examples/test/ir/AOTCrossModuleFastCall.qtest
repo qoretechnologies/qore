@@ -223,7 +223,12 @@ sandbox: [True, 22]
 
     #! Returns the output of hot.qr (XfcConsumer::hot(4)) with the modules in \a module_dir
     private string hotValue(string module_dir) {
-        return trim(backquote(command(module_dir, "hot.qr") + " 2>&1"));
+        # a warning of the module loader on stderr is not output of the script
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(module_dir, "hot.qr"), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "exit status: " + r.out);
+        assertEq("", r.stderr, "stderr");
+        return trim(r.stdout);
     }
 
     testRebuiltProvider() {

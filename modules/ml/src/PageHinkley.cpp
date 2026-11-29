@@ -59,6 +59,7 @@ void QorePageHinkley::reset() {
 // --- Serialization ---
 
 std::vector<uint8_t> QorePageHinkley::serializeState() const {
+    std::lock_guard<std::mutex> lk(mtx);
     std::vector<uint8_t> buf;
     MLSerialization::writeScalar(buf, delta);
     MLSerialization::writeScalar(buf, lambda);

@@ -931,8 +931,6 @@ DLLLOCAL QoreCallMatch qore_match_lexical_user_call(const AbstractQoreFunctionVa
 */
 class CodeEvaluationHelper : public QoreStackLocation, private QoreSandboxProvenanceHelper,
         public ProgramThreadCountContextHelper {
-    //! the builtin origin of the receiver of a builtin method (qore#7039); destroyed before the receiver's frame
-    QoreBuiltinOriginFrame builtin_origin_frame;
 public:
     using ProgramThreadCountContextHelper::set;
 
@@ -1257,6 +1255,10 @@ protected:
     //! true while the variant's evaluation has borrowed module_po_override; see borrowPoOverride()
     bool po_override_borrowed = false;
     bool restore_call_program_context = false;
+    //! the builtin origin of the receiver of a builtin method (qore#7039): one byte, which a frame is allocated for
+    //! only when it is needed; destroyed before the receiver's frame (a base class), also when a constructor exits
+    //! with a C++ exception
+    QoreBuiltinOriginFrame builtin_origin_frame;
     //! QCEF_DEFER_DOMAIN_PO and the QRFV_* filter of the variants that the call can select (see
     //! QoreFunction::runtimeFindVariant()); with QCEF_DEFER_DOMAIN_PO, the switch of the runtime parse options to
     //! the called Program is deferred until *after* argument evaluation, variant resolution and the

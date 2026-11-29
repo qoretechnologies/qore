@@ -11,6 +11,34 @@
 #include "QC_DecisionTree.h"
 #include "ml_serialization.h"
 
+#include <limits>
+#include <new>
+#include <stdexcept>
+
+// the class labels of a classification fit are converted to integers: each must be a number in the int range
+// (qore#7852); returns -1 after raising an exception for the first label that is not, else 0
+static int checkClassLabels(const VectorXd& y, const char* err, ExceptionSink* xsink) {
+    for (Eigen::Index i = 0; i < y.size(); ++i) {
+        double v = y(i);
+        if (!(v >= (double)std::numeric_limits<int>::min() && v <= (double)std::numeric_limits<int>::max())) {
+            xsink->raiseException(err, "class label %g in row " QLLD " is not a number in the range of a 32-bit "
+                "integer", v, (int64)i);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+// the training data must have at most INT_MAX rows and columns, which the trees index with int (qore#7852)
+static int checkDataSize(const MatrixXd& X, const char* err, ExceptionSink* xsink) {
+    if (X.rows() > std::numeric_limits<int>::max() || X.cols() > std::numeric_limits<int>::max()) {
+        xsink->raiseException(err, "the training data has " QLLD " rows and " QLLD " columns; at most %d of each are "
+            "supported", (int64)X.rows(), (int64)X.cols(), std::numeric_limits<int>::max());
+        return -1;
+    }
+    return 0;
+}
+
 extern const TypedHashDecl* hashdeclDecisionTreeClassificationResult;
 extern const TypedHashDecl* hashdeclDecisionTreeRegressionResult;
 extern const TypedHashDecl* hashdeclFeatureImportanceInfo;
@@ -24,8 +52,8 @@ QoreDecisionTree::QoreDecisionTree(int max_depth, int min_samples_split,
 }
 
 void QoreDecisionTree::fit(const MatrixXd& X, const VectorXd& y,
-        ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+        ExceptionSink* xsink, const std::vector<std::string>* names, const std::string* target) {
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-DECISION-TREE-ERROR",
@@ -39,9 +67,40 @@ void QoreDecisionTree::fit(const MatrixXd& X, const VectorXd& y,
         return;
     }
 
-    n_features = (int)X.cols();
-    tree.fit(X, y, max_depth, min_samples_split, min_samples_leaf,
-        criterion, task, rng);
+    if (checkDataSize(X, "ML-DECISION-TREE-ERROR", xsink)
+        || (task == "classification" && checkClassLabels(y, "ML-DECISION-TREE-ERROR", xsink))) {
+        return;
+    }
+
+    // the tree is fitted aside and replaces the model's tree only when it is complete
+    std::vector<std::string> new_names;
+    std::string new_target;
+    try {
+        // the field names are copied first: a failure leaves the model as it was
+        if (names) {
+            new_names = *names;
+        }
+        if (target) {
+            new_target = *target;
+        }
+        FlatTree new_tree;
+        new_tree.fit(X, y, max_depth, min_samples_split, min_samples_leaf,
+            criterion, task, rng);
+        tree = std::move(new_tree);
+        n_features = (int)X.cols();
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-DECISION-TREE-ERROR", "not enough memory to fit the decision tree");
+        return;
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-DECISION-TREE-ERROR", "not enough memory to fit the decision tree");
+        return;
+    }
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
 }
 
@@ -87,7 +146,13 @@ QoreHashNode* QoreDecisionTree::predictInternal(const RowVectorXd& point,
 
 QoreHashNode* QoreDecisionTree::predictClassification(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictClassificationLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreDecisionTree::predictClassificationLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-DECISION-TREE-ERROR", "model has not been fitted");
@@ -108,7 +173,13 @@ QoreHashNode* QoreDecisionTree::predictClassification(const RowVectorXd& point,
 
 QoreHashNode* QoreDecisionTree::predictRegression(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictRegressionLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreDecisionTree::predictRegressionLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-DECISION-TREE-ERROR", "model has not been fitted");
@@ -129,7 +200,7 @@ QoreHashNode* QoreDecisionTree::predictRegression(const RowVectorXd& point,
 
 QoreListNode* QoreDecisionTree::predictClassificationMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-DECISION-TREE-ERROR", "model has not been fitted");
@@ -140,7 +211,7 @@ QoreListNode* QoreDecisionTree::predictClassificationMatrix(const MatrixXd& X,
             "model was configured for '%s', not classification", task.c_str());
         return nullptr;
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-DECISION-TREE-ERROR",
             "input has %d features, expected %d", (int)X.cols(), n_features);
         return nullptr;
@@ -163,7 +234,7 @@ QoreListNode* QoreDecisionTree::predictClassificationMatrix(const MatrixXd& X,
 
 QoreListNode* QoreDecisionTree::predictRegressionMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-DECISION-TREE-ERROR", "model has not been fitted");
@@ -174,7 +245,7 @@ QoreListNode* QoreDecisionTree::predictRegressionMatrix(const MatrixXd& X,
             "model was configured for '%s', not regression", task.c_str());
         return nullptr;
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-DECISION-TREE-ERROR",
             "input has %d features, expected %d", (int)X.cols(), n_features);
         return nullptr;
@@ -196,7 +267,7 @@ QoreListNode* QoreDecisionTree::predictRegressionMatrix(const MatrixXd& X,
 }
 
 QoreHashNode* QoreDecisionTree::getFeatureImportances(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-DECISION-TREE-ERROR",
@@ -226,7 +297,7 @@ QoreHashNode* QoreDecisionTree::getFeatureImportances(ExceptionSink* xsink) cons
 }
 
 QoreListNode* QoreDecisionTree::getTreeData(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-DECISION-TREE-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -255,7 +326,7 @@ QoreListNode* QoreDecisionTree::getTreeData(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreDecisionTree::getClasses(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-DECISION-TREE-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -270,7 +341,7 @@ QoreListNode* QoreDecisionTree::getClasses(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreDecisionTree::serializeState() const {
+std::vector<uint8_t> QoreDecisionTree::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, max_depth);
     MLSerialization::writeInt32(buf, min_samples_split);

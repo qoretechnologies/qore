@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <numeric>
 #include <cmath>
+#include <new>
 #include <limits>
 #include <cassert>
 
@@ -80,7 +81,9 @@ void QoreGMM::initializeKMeansPP(const MatrixXd& data) {
         }
 
         double total = min_distances.sum();
-        if (total <= 0.0) {
+        // all distances are zero, or they have no finite sum (values that are not numbers or too large): choose
+        // uniformly
+        if (!(total > 0.0) || !std::isfinite(total)) {
             means[c] = data.row(dist(rng)).transpose();
             continue;
         }
@@ -320,155 +323,232 @@ double QoreGMM::computeLogLikelihood(const MatrixXd& data) const {
     return total_ll;
 }
 
-void QoreGMM::fit(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+void QoreGMM::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    StateLock lk(*this);
+    fitLocked(lk, data, xsink, names);
+}
 
-    if (data.rows() == 0 || data.cols() == 0) {
-        xsink->raiseException("ML-GMM-ERROR",
-            "cannot fit on empty data: provide at least one sample with one feature");
-        return;
-    }
-
-    int n = static_cast<int>(data.rows());
-    if (n < n_components) {
-        xsink->raiseException("ML-GMM-ERROR",
-            "n_components (%d) is larger than the number of samples (%d)",
-            n_components, n);
-        return;
-    }
-
-    n_features = static_cast<int>(data.cols());
-
-    // Initialize parameters using k-means++ seeding refined by Lloyd's k-means iterations
-    initializeKMeansPP(data);
-    refineInitialization(data);
-
-    // EM iterations
-    double prev_ll = -std::numeric_limits<double>::max();
-    for (int iter = 0; iter < max_iterations; ++iter) {
-        if (qore_check_cancel(xsink, "GMM fit")) {
+void QoreGMM::fitLocked(const StateLock& lk,
+    const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    assert(&lk.model == this);
+    try {
+        if (data.rows() == 0 || data.cols() == 0) {
+            xsink->raiseException("ML-GMM-ERROR",
+                "cannot fit on empty data: provide at least one sample with one feature");
             return;
         }
 
-        // E-step
-        MatrixXd responsibilities = eStep(data);
-
-        // M-step
-        mStep(data, responsibilities);
-
-        // Check convergence
-        double ll = computeLogLikelihood(data);
-        if (std::abs(ll - prev_ll) < tolerance) {
-            log_likelihood = ll;
-            break;
+        if (data.rows() > INT32_MAX || data.cols() > INT32_MAX) {
+            xsink->raiseException("ML-GMM-ERROR", "the number of rows and columns must each be at most %d", INT32_MAX);
+            return;
         }
-        prev_ll = ll;
-        log_likelihood = ll;
-    }
+        int n = static_cast<int>(data.rows());
+        if (n < n_components) {
+            xsink->raiseException("ML-GMM-ERROR",
+                "n_components (%d) is larger than the number of samples (%d)",
+                n_components, n);
+            return;
+        }
 
-    fitted = true;
-    batch_count = 1;
+        // the field names change with the model
+        std::vector<std::string> new_names;
+        if (names) {
+            new_names = *names;
+        }
+
+        // a fit that fails or is cancelled leaves the model as it was before the fit: its state is moved aside here
+        // and moved back unless the fit succeeds
+        struct PreviousState {
+            QoreGMM& m;
+            std::vector<VectorXd> means;
+            std::vector<MatrixXd> covariances;
+            VectorXd weights;
+            std::mt19937 rng;
+            double log_likelihood;
+            int n_features;
+            int batch_count;
+            bool fitted;
+            bool keep = false;
+
+            PreviousState(QoreGMM& m) : m(m), means(std::move(m.means)), covariances(std::move(m.covariances)),
+                    weights(std::move(m.weights)), rng(m.rng), log_likelihood(m.log_likelihood),
+                    n_features(m.n_features), batch_count(m.batch_count), fitted(m.fitted) {
+            }
+
+            ~PreviousState() {
+                if (!keep) {
+                    m.means = std::move(means);
+                    m.covariances = std::move(covariances);
+                    m.weights = std::move(weights);
+                    m.rng = rng;
+                    m.log_likelihood = log_likelihood;
+                    m.n_features = n_features;
+                    m.batch_count = batch_count;
+                    m.fitted = fitted;
+                }
+            }
+        } previous(*this);
+
+        n_features = static_cast<int>(data.cols());
+
+        // Initialize parameters using k-means++ seeding refined by Lloyd's k-means iterations
+        initializeKMeansPP(data);
+        refineInitialization(data);
+
+        // EM iterations
+        double prev_ll = -std::numeric_limits<double>::max();
+        for (int iter = 0; iter < max_iterations; ++iter) {
+            if (qore_check_cancel(xsink, "GMM fit")) {
+                return;
+            }
+
+            // E-step
+            MatrixXd responsibilities = eStep(data);
+
+            // M-step
+            mStep(data, responsibilities);
+
+            // Check convergence
+            double ll = computeLogLikelihood(data);
+            if (std::abs(ll - prev_ll) < tolerance) {
+                log_likelihood = ll;
+                break;
+            }
+            prev_ll = ll;
+            log_likelihood = ll;
+        }
+
+        fitted = true;
+        batch_count = 1;
+        if (names) {
+            field_names.swap(new_names);
+        }
+        previous.keep = true;
+    } catch (const std::bad_alloc&) {
+        // the model keeps its previous state
+        xsink->raiseException("ML-GMM-ERROR", "the parameters of %d components of " QLLD " features do not fit in "
+            "the available memory", n_components, (int64)data.cols());
+    }
 }
 
 void QoreGMM::update(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
-    if (!fitted) {
-        xsink->raiseException("ML-GMM-ERROR",
-            "model has not been fitted: call fit() or fitMatrix() before update()");
-        return;
-    }
-    if (data.cols() != n_features) {
-        xsink->raiseException("ML-GMM-ERROR",
-            "input has %d features but model was trained with %d features",
-            static_cast<int>(data.cols()), n_features);
-        return;
-    }
-    if (data.rows() == 0) {
-        xsink->raiseException("ML-GMM-ERROR",
-            "cannot update on empty data");
-        return;
-    }
-
-    if (qore_check_cancel(xsink, "GMM update")) {
-        return;
-    }
-
-    // the batch count saturates at its maximum, where the learning rate no longer changes
-    if (batch_count < INT32_MAX - 1) {
-        ++batch_count;
-    }
-    double eta = 1.0 / (batch_count + 1.0);
-
-    // E-step: compute responsibilities on new data using current parameters
-    MatrixXd responsibilities = eStep(data);
-
-    // Compute new parameters from the new batch only
-    int n = static_cast<int>(data.rows());
-    int d = n_features;
-    double reg = COVARIANCE_REG;
-
-    std::vector<VectorXd> new_means(n_components);
-    std::vector<MatrixXd> new_covariances(n_components);
-    VectorXd new_weights(n_components);
-
-    for (int c = 0; c < n_components; ++c) {
-        double resp_sum = responsibilities.col(c).sum();
-
-        // New weight from this batch
-        new_weights(c) = resp_sum / n;
-        if (new_weights(c) < 1e-10) {
-            new_weights(c) = 1e-10;
+    MLStateLock lk(mtx);
+    try {
+        if (!fitted) {
+            xsink->raiseException("ML-GMM-ERROR",
+                "model has not been fitted: call fit() or fitMatrix() before update()");
+            return;
+        }
+        if (data.cols() != n_features) {
+            xsink->raiseException("ML-GMM-ERROR",
+                "input has %d features but model was trained with %d features",
+                static_cast<int>(data.cols()), n_features);
+            return;
+        }
+        if (data.rows() == 0) {
+            xsink->raiseException("ML-GMM-ERROR",
+                "cannot update on empty data");
+            return;
+        }
+        if (data.rows() > INT32_MAX) {
+            xsink->raiseException("ML-GMM-ERROR", "the number of rows must be at most %d", INT32_MAX);
+            return;
         }
 
-        // A component that this batch gives no responsibility mass keeps its mean and covariance
-        if (resp_sum < MIN_RESPONSIBILITY) {
-            new_means[c] = means[c];
-            new_covariances[c] = covariances[c];
-            continue;
+        if (qore_check_cancel(xsink, "GMM update")) {
+            return;
         }
 
-        // New mean from this batch
-        VectorXd nm = VectorXd::Zero(d);
-        for (int i = 0; i < n; ++i) {
-            nm += responsibilities(i, c) * data.row(i).transpose();
-        }
-        new_means[c] = nm / resp_sum;
+        // the new parameters are built aside and replace the model's parameters only when the update succeeds
+        // the batch count saturates at its maximum, where the learning rate no longer changes
+        int next_batch_count = batch_count < INT32_MAX - 1 ? batch_count + 1 : batch_count;
+        double eta = 1.0 / (next_batch_count + 1.0);
 
-        // New covariance from this batch
-        if (covariance_type == "diagonal") {
-            VectorXd diag = VectorXd::Zero(d);
-            for (int i = 0; i < n; ++i) {
-                VectorXd diff = data.row(i).transpose() - new_means[c];
-                diag += responsibilities(i, c) * diff.array().square().matrix();
+        // E-step: compute responsibilities on new data using current parameters
+        MatrixXd responsibilities = eStep(data);
+
+        // Compute new parameters from the new batch only
+        int n = static_cast<int>(data.rows());
+        int d = n_features;
+        double reg = COVARIANCE_REG;
+
+        std::vector<VectorXd> new_means(n_components);
+        std::vector<MatrixXd> new_covariances(n_components);
+        VectorXd new_weights(n_components);
+
+        for (int c = 0; c < n_components; ++c) {
+            double resp_sum = responsibilities.col(c).sum();
+
+            // New weight from this batch
+            new_weights(c) = resp_sum / n;
+            if (new_weights(c) < 1e-10) {
+                new_weights(c) = 1e-10;
             }
-            diag /= resp_sum;
-            diag.array() += reg;
-            new_covariances[c] = diag.asDiagonal();
-        } else {
-            MatrixXd cov = MatrixXd::Zero(d, d);
-            for (int i = 0; i < n; ++i) {
-                VectorXd diff = data.row(i).transpose() - new_means[c];
-                cov += responsibilities(i, c) * (diff * diff.transpose());
+
+            // A component that this batch gives no responsibility mass keeps its mean and covariance
+            if (resp_sum < MIN_RESPONSIBILITY) {
+                new_means[c] = means[c];
+                new_covariances[c] = covariances[c];
+                continue;
             }
-            cov /= resp_sum;
-            cov += MatrixXd::Identity(d, d) * reg;
-            new_covariances[c] = cov;
+
+            // New mean from this batch
+            VectorXd nm = VectorXd::Zero(d);
+            for (int i = 0; i < n; ++i) {
+                nm += responsibilities(i, c) * data.row(i).transpose();
+            }
+            new_means[c] = nm / resp_sum;
+
+            // New covariance from this batch
+            if (covariance_type == "diagonal") {
+                VectorXd diag = VectorXd::Zero(d);
+                for (int i = 0; i < n; ++i) {
+                    VectorXd diff = data.row(i).transpose() - new_means[c];
+                    diag += responsibilities(i, c) * diff.array().square().matrix();
+                }
+                diag /= resp_sum;
+                diag.array() += reg;
+                new_covariances[c] = diag.asDiagonal();
+            } else {
+                MatrixXd cov = MatrixXd::Zero(d, d);
+                for (int i = 0; i < n; ++i) {
+                    VectorXd diff = data.row(i).transpose() - new_means[c];
+                    cov += responsibilities(i, c) * (diff * diff.transpose());
+                }
+                cov /= resp_sum;
+                cov += MatrixXd::Identity(d, d) * reg;
+                new_covariances[c] = cov;
+            }
         }
+
+        // Blend old and new parameters
+        for (int c = 0; c < n_components; ++c) {
+            new_means[c] = (1.0 - eta) * means[c] + eta * new_means[c];
+            new_covariances[c] = (1.0 - eta) * covariances[c] + eta * new_covariances[c];
+            new_weights(c) = (1.0 - eta) * weights(c) + eta * new_weights(c);
+        }
+
+        // Normalize weights to sum to 1
+        double weight_sum = new_weights.sum();
+        new_weights /= weight_sum;
+
+        // Recompute log-likelihood on this batch with the new parameters, which are swapped back when it fails
+        means.swap(new_means);
+        covariances.swap(new_covariances);
+        weights.swap(new_weights);
+        try {
+            log_likelihood = computeLogLikelihood(data);
+        } catch (const std::bad_alloc&) {
+            means.swap(new_means);
+            covariances.swap(new_covariances);
+            weights.swap(new_weights);
+            throw;
+        }
+        batch_count = next_batch_count;
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-GMM-ERROR", "the update of " QLLD " rows does not fit in the available memory",
+            (int64)data.rows());
     }
-
-    // Blend old and new parameters
-    for (int c = 0; c < n_components; ++c) {
-        means[c] = (1.0 - eta) * means[c] + eta * new_means[c];
-        covariances[c] = (1.0 - eta) * covariances[c] + eta * new_covariances[c];
-        weights(c) = (1.0 - eta) * weights(c) + eta * new_weights(c);
-    }
-
-    // Normalize weights to sum to 1
-    double weight_sum = weights.sum();
-    weights /= weight_sum;
-
-    // Recompute log-likelihood on this batch
-    log_likelihood = computeLogLikelihood(data);
 }
 
 QoreHashNode* QoreGMM::predictInternal(const RowVectorXd& point, ExceptionSink* xsink) const {
@@ -521,7 +601,12 @@ QoreHashNode* QoreGMM::predictInternal(const RowVectorXd& point, ExceptionSink* 
 }
 
 QoreHashNode* QoreGMM::predict(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreGMM::predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-GMM-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predict()");
@@ -531,7 +616,12 @@ QoreHashNode* QoreGMM::predict(const RowVectorXd& point, ExceptionSink* xsink) c
 }
 
 QoreListNode* QoreGMM::predictMatrix(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictMatrixLocked(lk, data, xsink);
+}
+
+QoreListNode* QoreGMM::predictMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-GMM-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
@@ -561,7 +651,7 @@ QoreListNode* QoreGMM::predictMatrix(const MatrixXd& data, ExceptionSink* xsink)
 }
 
 QoreListNode* QoreGMM::getMeans(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-GMM-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -580,7 +670,7 @@ QoreListNode* QoreGMM::getMeans(ExceptionSink* xsink) const {
 }
 
 double QoreGMM::getLogLikelihood(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-GMM-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -589,7 +679,7 @@ double QoreGMM::getLogLikelihood(ExceptionSink* xsink) const {
     return log_likelihood;
 }
 
-std::vector<uint8_t> QoreGMM::serializeState() const {
+std::vector<uint8_t> QoreGMM::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, n_components);

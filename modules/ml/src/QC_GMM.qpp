@@ -63,15 +63,17 @@ hash<GMMResult> result = gmm.predict({"x": 1.05, "y": 0.95});
 printf("Cluster: %d, Probability: %f\n", result.cluster, result.max_probability);
     @endcode
 
+    When the distances of the k-means++ initialization have no finite positive sum (data with values that are not
+    numbers or too large), the next initial mean is chosen uniformly among the samples.
 */
 qclass GMM [arg=QoreGMM* gmm; ns=Qore::ML; vparent=AbstractMLClusterer];
 
 //! Creates a GMM with the given options
 /** @param options a hash with the following keys:
-    - \c n_components (int): number of Gaussian components (required)
-    - \c max_iterations (int): maximum EM iterations (default: 100)
+    - \c n_components (int): number of Gaussian components (required); 1 to 2147483647
+    - \c max_iterations (int): maximum EM iterations (default: 100); 1 to 2147483647
     - \c tolerance (float): convergence tolerance for log-likelihood (default: 1e-4)
-    - \c seed (int): random seed for reproducibility; 0 = random (default: 0)
+    - \c seed (int): random seed for reproducibility; 0 = random (default: 0); 0 to 4294967295
     - \c covariance_type (string): "full" or "diagonal" (default: "full")
 
     @par Example:
@@ -114,14 +116,19 @@ GMM::constructor(hash<auto> options) {
         covariance_type = mlStdString(**ct);
     }
 
-    if (n_components < 1) {
+    if (n_components < 1 || n_components > INT32_MAX) {
         xsink->raiseException("ML-GMM-ERROR",
-            "n_components must be >= 1; got " QLLD, n_components);
+            "n_components must be in 1 to %d; got " QLLD, INT32_MAX, n_components);
         return;
     }
-    if (max_iterations < 1) {
+    if (max_iterations < 1 || max_iterations > INT32_MAX) {
         xsink->raiseException("ML-GMM-ERROR",
-            "max_iterations must be >= 1; got " QLLD, max_iterations);
+            "max_iterations must be in 1 to %d; got " QLLD, INT32_MAX, max_iterations);
+        return;
+    }
+    if (seed < 0 || seed > UINT32_MAX) {
+        xsink->raiseException("ML-GMM-ERROR",
+            "seed must be in 0 to %u; got " QLLD, UINT32_MAX, seed);
         return;
     }
     if (covariance_type != "full" && covariance_type != "diagonal") {
@@ -162,8 +169,8 @@ nothing GMM::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    gmm->setFieldNames(field_names);
-    gmm->fit(matrix, xsink);
+    // the field names change with the model, only when the fit succeeds
+    gmm->fit(matrix, xsink, &field_names);
 }
 
 //! Trains the model on a numeric matrix
@@ -241,17 +248,14 @@ hash<GMMResult> result = gmm.predict({"x": 1.0, "y": 2.0});
     @throw ML-GMM-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<GMMResult> GMM::predict(hash<auto> record) {
-    const std::vector<std::string>& field_names = gmm->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-GMM-ERROR",
-            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*gmm);
+    RowVectorXd point;
+    if (gmm->getRecordRow(lk, record, point, "ML-GMM-ERROR",
+            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return gmm->predict(point, xsink);
+    return gmm->predictLocked(lk, point, xsink);
 }
 
 //! Predicts cluster membership for multiple rows in matrix form

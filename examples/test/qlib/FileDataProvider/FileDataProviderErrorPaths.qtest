@@ -1,0 +1,334 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - symbolic link resolution of a locked root directory and the restrictions of lent objects
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The errors of a locked FileDataProvider that refuses a path name no host directory to code restricted from external
+# information that the provider is lent to (qore#7927): they name the path as the caller gave it, or relative to the
+# root directory, and not the root directory; the errors given to other code are unchanged.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires ConnectionProvider
+%requires FileDataProvider
+
+%exec-class FileDataProviderErrorPathsTest
+
+class FileDataProviderErrorPathsTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the code of the Programs that the host lends providers and connections to
+        const Source = "%modern
+%requires DataProvider
+%requires FileDataProvider
+%requires ConnectionProvider
+# makes the request with the child of a provider that the host created and returns the error or \"ok\"
+string sub lent(AbstractDataProvider dp, string child, hash<auto> req) {
+    try {
+        dp.getChildProviderEx(child).doRequest(req);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+# makes the request with the child of the data provider of a connection that the host created
+string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
+    return lent(conn.getDataProvider(), child, req);
+}
+";
+
+        TmpDir tmp;
+        #! the directory that holds the root directory and the files outside of it, by its real path
+        string base;
+        #! the root directory, by its real path
+        string root;
+    }
+
+    constructor() : Test("FileDataProviderErrorPathsTest", "1.0") {
+        addTestCase("restricted borrower", \restrictedTest());
+        addTestCase("restricted borrower of a connection", \restrictedConnTest());
+        addTestCase("borrower restricted from the file system", \noFilesystemTest());
+        addTestCase("root that cannot be resolved", \badRootTest());
+        addTestCase("errors of the actions", \actionErrorTest());
+        addTestCase("unrestricted callers", \unrestrictedTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (PlatformOS == "Windows") {
+            return;
+        }
+        tmp = new TmpDir("FileDataProviderErrorPaths-");
+        base = realpath(tmp.path);
+        root = base + "/root";
+        mkdir(root);
+        mkdir(root + "/sub");
+        mkdir(root + "/tree");
+        mkdir(base + "/outside");
+        writeFile(root + "/in.txt", "inside");
+        writeFile(base + "/outside/secret.txt", "secret");
+        symlink(base + "/outside/secret.txt", root + "/file-out");
+        symlink(base + "/outside", root + "/dir-out");
+        symlink(base + "/outside/secret.txt", root + "/tree/link-out");
+        symlink(base + "/outside/missing", root + "/dangling");
+        symlink("loop2", root + "/loop1");
+        symlink("loop1", root + "/loop2");
+        symlink(base + "/missing-root", base + "/bad-root");
+        # a root directory given by a symbolic link, whose real path differs
+        symlink(root, base + "/root-link");
+    }
+
+    setUp() {
+        if (PlatformOS == "Windows") {
+            testSkip("symbolic links");
+        }
+    }
+
+    #! the provider lent to code restricted from external information names only the paths that the caller gave
+    restrictedTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            p.setExecMode(i.value);
+            p.parse(Source, "restricted-" + i.key);
+            checkRestricted(string sub (string child, hash<auto> req) {
+                return p.callFunction("lent", fdp, child, req);
+            }, i.key);
+        }
+    }
+
+    #! the provider of a file connection lent to code restricted from external information
+    restrictedConnTest() {
+        FilesystemConnection conn("fs", "fs", "file://" + root);
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            p.setExecMode(i.value);
+            p.parse(Source, "restricted-conn-" + i.key);
+            checkRestricted(string sub (string child, hash<auto> req) {
+                return p.callFunction("lent_conn", conn, child, req);
+            }, i.key);
+        }
+    }
+
+    #! code restricted from the file system too uses the provider that the host confined to its root
+    noFilesystemTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        FilesystemConnection conn("fs", "fs", "file://" + root);
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO | PO_NO_FILESYSTEM);
+            p.setExecMode(i.value);
+            p.parse(Source, "no-filesystem-" + i.key);
+            checkRestricted(string sub (string child, hash<auto> req) {
+                return p.callFunction("lent", fdp, child, req);
+            }, i.key);
+            checkRestricted(string sub (string child, hash<auto> req) {
+                return p.callFunction("lent_conn", conn, child, req);
+            }, i.key + " conn");
+        }
+    }
+
+    #! a root directory that cannot be resolved is not named to code restricted from external information
+    badRootTest() {
+        FileDataProvider fdp({"root": base + "/bad-root", "lock": True});
+        string unrestricted = sprintf("SANDBOX-ERROR: the sandbox directory %y cannot be resolved", base + "/bad-root");
+        assertEq(unrestricted, req(fdp, "get", {"path": "x"}));
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            p.setExecMode(i.value);
+            p.parse(Source, "bad-root-" + i.key);
+            string rv = p.callFunction("lent", fdp, "get", {"path": "x"});
+            assertEq("SANDBOX-ERROR: the sandbox directory cannot be resolved", rv, i.key);
+            assertNoHostPath(rv, i.key);
+            # also for a request whose path is checked in the root directory itself
+            rv = p.callFunction("lent", fdp, "list", {"path": "."});
+            assertEq("SANDBOX-ERROR: the sandbox directory cannot be resolved", rv, i.key + " list");
+
+            Program p2(PO_NEW_STYLE);
+            p2.setExecMode(i.value);
+            p2.parse(Source, "bad-root-unrestricted-" + i.key);
+            assertEq(unrestricted, p2.callFunction("lent", fdp, "get", {"path": "x"}), i.key + " unrestricted");
+        }
+    }
+
+    #! the errors of the actions on paths in the root directory name the paths relative to the root directory
+    actionErrorTest() {
+        # the root directory by its real path, and through a symbolic link
+        foreach string r in ((root, base + "/root-link")) {
+            actionErrors(r);
+        }
+    }
+
+    #! checks the errors of the actions of a provider and a connection whose root directory is given by the path
+    private actionErrors(string prov_root) {
+        FileDataProvider fdp({"root": prov_root, "lock": True});
+        FilesystemConnection conn("fs", "fs", "file://" + prov_root);
+        # a directory that cannot be read, in a directory that is removed
+        bool unreadable = Option::HAVE_UNIX_USERMGT && getuid() != 0;
+        if (unreadable) {
+            mkdir(prov_root + "/locked-tree");
+            mkdir(prov_root + "/locked-tree/locked");
+            chmod(prov_root + "/locked-tree/locked", 0);
+        }
+        on_exit if (unreadable) {
+            chmod(prov_root + "/locked-tree/locked", 0700);
+            remove_tree(prov_root + "/locked-tree");
+        }
+        # each request: the error expected and the path that it names
+        list<list<auto>> cases = (
+            ("get", {"path": "missing.txt"}, "FILE-OPEN2-ERROR", "missing.txt"),
+            ("get", {"path": "sub/missing.txt"}, "FILE-OPEN2-ERROR", "sub/missing.txt"),
+            ("stat", {"path": "missing.txt"}, "STAT-ERROR", "missing.txt"),
+            ("list", {"path": "missing-dir"}, "DIR-READ-FAILURE", "missing-dir"),
+            ("create", {"path": "sub", "data": "x"}, "FILE-OPEN2-ERROR", "sub"),
+            ("delete", {"path": "missing.txt"}, "REMOVE-FILE-ERROR", "missing.txt"),
+            ("copy", {"source": "missing.txt", "target": "copy.txt"}, "FILE-STAT-ERROR", "missing.txt"),
+            ("move", {"source": "missing.txt", "target": "moved.txt"}, "FILE-STAT-ERROR", "missing.txt"),
+        );
+        # the root directory itself (refused by the confinement when given by a symbolic link)
+        push cases, ("create", {"path": ".", "data": "x"}, "(FILE-OPEN2-ERROR|FILESYSTEM-ACCESS-DENIED)", "'.'",
+            "'" + prov_root + "'");
+        if (unreadable) {
+            push cases, ("delete", {"path": "locked-tree"}, "DIR-READ-FAILURE", "locked-tree/locked");
+        }
+        # unrestricted callers get the host paths as before
+        foreach list<auto> c in (cases) {
+            string rv = req(fdp, c[0], c[1]);
+            string what = sprintf("host %s %s %y", prov_root, c[0], c[1]);
+            assertRegex("^" + c[2] + ": ", rv, what);
+            assertNeq(-1, rv.find(c[4] ?? prov_root + "/" + c[3]), what);
+        }
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            p.setExecMode(i.value);
+            p.parse(Source, "action-error-" + i.key);
+            foreach list<auto> c in (cases) {
+                foreach string how in (("lent", "lent_conn")) {
+                    string rv = how == "lent"
+                        ? p.callFunction("lent", fdp, c[0], c[1])
+                        : p.callFunction("lent_conn", conn, c[0], c[1]);
+                    string what = sprintf("%s %s %s %s %y", prov_root, i.key, how, c[0], c[1]);
+                    assertRegex("^" + c[2] + ": ", rv, what);
+                    assertNeq(-1, rv.find(c[3]), what);
+                    assertNoHostPath(rv, what);
+                }
+            }
+        }
+    }
+
+    #! code that may read external information, the host's own and a borrower's, gets the errors as before
+    unrestrictedTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        FilesystemConnection conn("fs", "fs", "file://" + root);
+        code host = string sub (string child, hash<auto> r) { return req(fdp, child, r); };
+        checkUnrestricted(host, "host");
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            p.setExecMode(i.value);
+            p.parse(Source, "unrestricted-" + i.key);
+            checkUnrestricted(string sub (string child, hash<auto> req) {
+                return p.callFunction("lent", fdp, child, req);
+            }, i.key);
+            checkUnrestricted(string sub (string child, hash<auto> req) {
+                return p.callFunction("lent_conn", conn, child, req);
+            }, i.key + " conn");
+        }
+    }
+
+    #! checks the errors given to code restricted from external information
+    private checkRestricted(code call, string label) {
+        string abs_out = base + "/outside/secret.txt";
+        # each refusal: the request and the error expected
+        list<list<auto>> cases = (
+            # outside of the root directory with ".."
+            ("get", {"path": "../outside/secret.txt"},
+                "\"../outside/secret.txt\": attempt to access path outside of the sandbox"),
+            ("get", {"path": "sub/../../outside/secret.txt"},
+                "\"sub/../../outside/secret.txt\": attempt to access path outside of the sandbox"),
+            # with an absolute path, named as the caller gave it
+            ("get", {"path": abs_out}, sprintf("%y: attempt to access path outside of the sandbox", abs_out)),
+            ("copy", {"source": "in.txt", "target": "../copy.txt"},
+                "\"../copy.txt\": attempt to access path outside of the sandbox"),
+            # through a symbolic link
+            ("get", {"path": "file-out"},
+                "\"file-out\": attempt to access path outside of the sandbox through a symbolic link"),
+            ("get", {"path": "dir-out/secret.txt"},
+                "\"dir-out/secret.txt\": attempt to access path outside of the sandbox through a symbolic link"),
+            ("stat", {"path": "file-out", "symlink": True},
+                "\"file-out\": attempt to access path outside of the sandbox through a symbolic link"),
+            # a link in a directory that is removed, named relative to the root directory
+            ("delete", {"path": "tree"},
+                "\"tree/link-out\": attempt to access path outside of the sandbox through a symbolic link"),
+            # a path that cannot be resolved
+            ("get", {"path": "dangling"},
+                "\"dangling\": attempt to access a path that cannot be resolved in the sandbox"),
+            ("get", {"path": "loop1/x"},
+                "\"loop1/x\": attempt to access a path that cannot be resolved in the sandbox"),
+        );
+        foreach list<auto> c in (cases) {
+            string rv = call(c[0], c[1]);
+            string what = sprintf("%s %s %y", label, c[0], c[1]);
+            assertEq("SANDBOX-ERROR: " + c[2], rv, what);
+            # an absolute path that the caller gave names the directories that the caller named itself
+            if (c[1].path != abs_out) {
+                assertNoHostPath(rv, what);
+            } else {
+                assertEq(-1, rv.find(root), what);
+            }
+        }
+        # nothing was removed
+        assertTrue(is_dir(root + "/tree"), label);
+        assertFalse(is_file(base + "/copy.txt"), label);
+    }
+
+    #! checks the errors given to code that may read external information
+    private checkUnrestricted(code call, string label) {
+        list<list<auto>> cases = (
+            ("get", {"path": "../outside/secret.txt"},
+                sprintf("%y: attempt to access path outside of sandbox %y", base + "/outside/secret.txt", root)),
+            ("get", {"path": "file-out"},
+                sprintf("%y: attempt to access path outside of sandbox %y through a symbolic link",
+                    root + "/file-out", root)),
+            ("delete", {"path": "tree"},
+                sprintf("%y: attempt to access path outside of sandbox %y through a symbolic link",
+                    root + "/tree/link-out", root)),
+            ("get", {"path": "dangling"},
+                sprintf("%y: attempt to access a path that cannot be resolved in sandbox %y", root + "/dangling",
+                    root)),
+        );
+        foreach list<auto> c in (cases) {
+            assertEq("SANDBOX-ERROR: " + c[2], call(c[0], c[1]), sprintf("%s %s %y", label, c[0], c[1]));
+        }
+        assertTrue(is_dir(root + "/tree"), label);
+    }
+
+    #! asserts that the error names neither the root directory nor the directory that holds it
+    private assertNoHostPath(string rv, string label) {
+        assertEq(-1, rv.find(root), label + ": root");
+        assertEq(-1, rv.find(base), label + ": directory of the root");
+        assertEq(-1, rv.find(tmp.path), label + ": temporary directory");
+    }
+
+    #! makes a request with the given child of the provider and returns the error or "ok"
+    private static string req(AbstractDataProvider dp, string child, hash<auto> req) {
+        try {
+            dp.getChildProviderEx(child).doRequest(req);
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+    }
+}

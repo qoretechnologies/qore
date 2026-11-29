@@ -32,7 +32,9 @@
     constructor call (variants-ctors.q); the version of a base class of a method can be
     called only by its override (super-call.q); the members and methods that a trusted class inherits privately are
     refused (private-inheritance.q); the copy of an object of a trusted class keeps its private members private, also
-    in the copy() method of a sandboxed subclass (copy.q).  The uses of
+    in the copy() method of a sandboxed subclass (copy.q); a private variant of a trusted class does not implement an
+    abstract method of a sandboxed class, and every path that binds a call of the method refuses it in the same way,
+    also once the abstract methods are resolved (abstract-impl.q, qore#7651, qore#7644).  The uses of
     the private hooks of library classes that stay allowed (overrides, private and public, a recursive call of the own
     override, the implementation of private abstract hooks, the call of the library class's version of an overridden
     method) and the call of another private method of a library class, which is refused, are in library-hooks.q; the
@@ -56,7 +58,7 @@ class SandboxTrustedPrivateAccessTest inherits QUnit::Test {
 
         const Modes = ("ast", "ir", "jit", "tiered");
         const Programs = ("probe", "lookalike", "lookalike-internal", "library-hooks", "public-hooks", "stream-request",
-            "final-hooks", "variants-ctors", "super-call", "super-call-variant", "private-inheritance", "copy");
+            "final-hooks", "variants-ctors", "super-call", "super-call-variant", "private-inheritance", "copy", "abstract-impl");
 
         #! the programs that need the sqlite3 driver, which they leave out when it cannot be loaded
         const Sqlite3Programs = ("library-hooks",);

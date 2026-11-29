@@ -28,7 +28,10 @@
 #include "ml_metrics.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <map>
+#include <new>
+#include <stdexcept>
 
 extern const TypedHashDecl* hashdeclConfusionMatrixResult;
 extern const TypedHashDecl* hashdeclClassificationReport;
@@ -59,6 +62,22 @@ static int checkVectorLengths(const VectorXd& y_true, const VectorXd& y_pred,
     return 0;
 }
 
+// the labels are ordered (as the keys of a set or map), so each must be a number (qore#7852); returns -1 after
+// raising an exception for the first label that is not one, else 0
+static int checkLabels(const VectorXd& labels, const char* what, ExceptionSink* xsink) {
+    if (!labels.hasNaN()) {
+        return 0;
+    }
+    for (Eigen::Index i = 0; i < labels.size(); ++i) {
+        if (std::isnan(labels(i))) {
+            xsink->raiseException("ML-METRICS-ERROR", "element " QLLD " of %s is not a number; a label must be a "
+                "number", (int64)i, what);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 // ---- Classification Metrics ----
 
 double mlAccuracy(const VectorXd& y_true, const VectorXd& y_pred, ExceptionSink* xsink) {
@@ -76,53 +95,73 @@ double mlAccuracy(const VectorXd& y_true, const VectorXd& y_pred, ExceptionSink*
 
 QoreHashNode* mlConfusionMatrix(const VectorXd& y_true, const VectorXd& y_pred,
         ExceptionSink* xsink) {
-    if (checkVectorLengths(y_true, y_pred, xsink)) {
+    if (checkVectorLengths(y_true, y_pred, xsink) || checkLabels(y_true, "y_true", xsink)
+        || checkLabels(y_pred, "y_pred", xsink)) {
         return nullptr;
     }
 
-    // Get all unique labels from both vectors
-    std::set<double> all_labels;
-    for (Eigen::Index i = 0; i < y_true.size(); ++i) {
-        all_labels.insert(y_true(i));
-        all_labels.insert(y_pred(i));
-    }
-    std::vector<double> labels(all_labels.begin(), all_labels.end());
-    int n_classes = static_cast<int>(labels.size());
-
-    // Build label-to-index map
-    std::map<double, int> label_idx;
-    for (int i = 0; i < n_classes; ++i) {
-        label_idx[labels[i]] = i;
-    }
-
-    // Build confusion matrix
-    std::vector<std::vector<int>> cm(n_classes, std::vector<int>(n_classes, 0));
-    for (Eigen::Index i = 0; i < y_true.size(); ++i) {
-        int true_idx = label_idx[y_true(i)];
-        int pred_idx = label_idx[y_pred(i)];
-        cm[true_idx][pred_idx]++;
-    }
-
-    // Convert to Qore types
-    ReferenceHolder<QoreListNode> matrix_list(new QoreListNode(autoTypeInfo), xsink);
-    for (int i = 0; i < n_classes; ++i) {
-        ReferenceHolder<QoreListNode> row(new QoreListNode(bigIntTypeInfo), xsink);
-        for (int j = 0; j < n_classes; ++j) {
-            row->push(static_cast<int64>(cm[i][j]), xsink);
+    // the matrix takes memory in proportion to the square of the number of distinct labels (qore#7852)
+    try {
+        // Get all unique labels from both vectors
+        std::set<double> all_labels;
+        for (Eigen::Index i = 0; i < y_true.size(); ++i) {
+            all_labels.insert(y_true(i));
+            all_labels.insert(y_pred(i));
         }
-        matrix_list->push(row.release(), xsink);
+        // the matrix has a cell for each pair of labels: the number of cells, computed in 64 bits, must be at most
+        // INT32_MAX (qore#7852)
+        int64_t n_cells = static_cast<int64_t>(all_labels.size()) * static_cast<int64_t>(all_labels.size());
+        if (n_cells > INT32_MAX) {
+            xsink->raiseException("ML-METRICS-ERROR", "the confusion matrix of " QLLD " distinct labels has " QLLD
+                " cells; at most %d are supported", (int64)all_labels.size(), (int64)n_cells, INT32_MAX);
+            return nullptr;
+        }
+        std::vector<double> labels(all_labels.begin(), all_labels.end());
+        int n_classes = static_cast<int>(labels.size());
+
+        // Build label-to-index map
+        std::map<double, int> label_idx;
+        for (int i = 0; i < n_classes; ++i) {
+            label_idx[labels[i]] = i;
+        }
+
+        // Build confusion matrix
+        std::vector<std::vector<int>> cm(n_classes, std::vector<int>(n_classes, 0));
+        for (Eigen::Index i = 0; i < y_true.size(); ++i) {
+            int true_idx = label_idx[y_true(i)];
+            int pred_idx = label_idx[y_pred(i)];
+            cm[true_idx][pred_idx]++;
+        }
+
+        // Convert to Qore types
+        ReferenceHolder<QoreListNode> matrix_list(new QoreListNode(autoTypeInfo), xsink);
+        for (int i = 0; i < n_classes; ++i) {
+            if (i % 100 == 0 && qore_check_cancel(xsink, "confusion matrix")) {
+                return nullptr;
+            }
+            ReferenceHolder<QoreListNode> row(new QoreListNode(bigIntTypeInfo), xsink);
+            for (int j = 0; j < n_classes; ++j) {
+                row->push(static_cast<int64>(cm[i][j]), xsink);
+            }
+            matrix_list->push(row.release(), xsink);
+        }
+
+        ReferenceHolder<QoreListNode> label_list(new QoreListNode(floatTypeInfo), xsink);
+        for (double lbl : labels) {
+            label_list->push(lbl, xsink);
+        }
+
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclConfusionMatrixResult, xsink), xsink);
+        rv->setKeyValue("matrix", matrix_list.release(), xsink);
+        rv->setKeyValue("labels", label_list.release(), xsink);
+
+        return rv.release();
+    } catch (const std::bad_alloc&) {
+    } catch (const std::length_error&) {
     }
-
-    ReferenceHolder<QoreListNode> label_list(new QoreListNode(floatTypeInfo), xsink);
-    for (double lbl : labels) {
-        label_list->push(lbl, xsink);
-    }
-
-    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclConfusionMatrixResult, xsink), xsink);
-    rv->setKeyValue("matrix", matrix_list.release(), xsink);
-    rv->setKeyValue("labels", label_list.release(), xsink);
-
-    return rv.release();
+    xsink->raiseException("ML-METRICS-ERROR", "the confusion matrix of " QLLD " values does not fit in the available "
+        "memory", (int64)y_true.size());
+    return nullptr;
 }
 
 // Per-class precision/recall/f1 helpers
@@ -146,7 +185,8 @@ static void computePerClass(const VectorXd& y_true, const VectorXd& y_pred,
 
 QoreHashNode* mlClassificationReport(const VectorXd& y_true, const VectorXd& y_pred,
         ExceptionSink* xsink) {
-    if (checkVectorLengths(y_true, y_pred, xsink)) {
+    if (checkVectorLengths(y_true, y_pred, xsink) || checkLabels(y_true, "y_true", xsink)
+        || checkLabels(y_pred, "y_pred", xsink)) {
         return nullptr;
     }
 
@@ -270,6 +310,9 @@ double mlSilhouetteScore(const MatrixXd& data, const VectorXd& labels,
             n, static_cast<int>(labels.size()));
         return 0.0;
     }
+    if (checkLabels(labels, "labels", xsink)) {
+        return 0.0;
+    }
 
     std::vector<double> unique = getUniqueLabels(labels);
     int n_clusters = static_cast<int>(unique.size());
@@ -353,6 +396,9 @@ double mlDaviesBouldinScore(const MatrixXd& data, const VectorXd& labels,
             n, static_cast<int>(labels.size()));
         return 0.0;
     }
+    if (checkLabels(labels, "labels", xsink)) {
+        return 0.0;
+    }
 
     std::vector<double> unique = getUniqueLabels(labels);
     int n_clusters = static_cast<int>(unique.size());
@@ -428,6 +474,9 @@ double mlCalinskiHarabaszScore(const MatrixXd& data, const VectorXd& labels,
         xsink->raiseException("ML-METRICS-ERROR",
             "data has %d rows but labels has %d elements",
             n, static_cast<int>(labels.size()));
+        return 0.0;
+    }
+    if (checkLabels(labels, "labels", xsink)) {
         return 0.0;
     }
 
