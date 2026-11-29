@@ -1858,6 +1858,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_13 DataProvider v3.13
+    - @ref DataProvider::DpqlParser::parse() "DpqlParser::parse()" and
+      @ref DataProvider::DpqlParser::parseWithInfo() "DpqlParser::parseWithInfo()" raise \c PERMISSION-DENIED for a
+      list or hash literal with an expression (\c %EVAL=) that the calling code may not have evaluated, instead of
+      reporting it as a syntax error (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
     - added @ref DataProvider::WatchCheckpointCommit "WatchCheckpointCommit", the capability that the watch base classes
       pass only to the provider's own step, with which a watch data provider that sandboxed code declares stores its
       checkpoint through the host's saver (see @ref watch_checkpoint_commit)
