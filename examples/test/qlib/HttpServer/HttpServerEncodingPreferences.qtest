@@ -1,9 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright 2026 Qore Technologies, s.r.o.
-# The preferences of an Accept-Encoding header value are computed once per distinct value and cached
-# (HttpServer::getContentEncodingPreferences()).  The cache must not change what a request gets: the same header always
-# selects the same encoding, whatever the cache holds, and a client cannot make it grow without bound.
+# The preferences of an Accept-Encoding header value are computed once per distinct value and cached, with the
+# request context values made from them (HttpServer::getContentEncodingInfo()).  The cache must not change what a
+# request gets: the same header always selects the same encoding and gives the handler the same context, whatever the
+# cache holds, and a client cannot make it grow without bound.
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -31,6 +32,28 @@ class BodyHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! returns the context values that the Accept-Encoding header of the request gives
+class ContextHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        auto accept = cx."header-info"."accept-encoding";
+        auto weights = cx."header-info"."accept-encoding-weights";
+        hash<auto> rv = {
+            "identity-acceptable": cx."identity-acceptable",
+            "encoding": cx.encoding,
+            "has-accept": cx."header-info".hasKey("accept-encoding"),
+            "accept": accept,
+            "accept-type": accept.fullType(),
+            # the encodings in the order of preference
+            "accept-order": accept ? keys accept : NOTHING,
+            "has-weights": cx."header-info".hasKey("accept-encoding-weights"),
+            # as text: a float that is a whole number is an integer in JSON
+            "weights": sprintf("%y", weights),
+            "weights-type": weights.fullType(),
+        };
+        return <HttpResponseInfo>{"code": 200, "body": make_json(rv), "hdr": {"Content-Type": MimeTypeJson}};
+    }
+}
+
 class HttpServerEncodingPreferencesTest inherits QUnit::Test {
     public {
         #! Accept-Encoding header values (NOTHING: no header) and the encoding that each selects
@@ -47,6 +70,65 @@ class HttpServerEncodingPreferencesTest inherits QUnit::Test {
 
         #! more distinct values than the cache holds
         const Distinct = 150;
+
+        #! Accept-Encoding header values (NOTHING: no header) and the context values that each gives the handler
+        const ContextCases = (
+            (NOTHING, {
+                "identity-acceptable": True,
+                "encoding": NOTHING,
+                "has-accept": True,
+                "accept": NOTHING,
+                "accept-type": "nothing",
+                "accept-order": NOTHING,
+                "has-weights": True,
+                "weights": "null",
+                "weights-type": "nothing",
+            }),
+            ("gzip", {
+                "identity-acceptable": True,
+                "encoding": "gzip",
+                "has-accept": True,
+                "accept": {"gzip": True},
+                "accept-type": "hash<string, bool>",
+                "accept-order": ("gzip",),
+                "has-weights": True,
+                "weights": "{gzip: 1.0}",
+                "weights-type": "hash<string, float>",
+            }),
+            ("gzip;q=0.5, deflate;q=0.9", {
+                "identity-acceptable": True,
+                "encoding": "deflate",
+                "has-accept": True,
+                "accept": {"deflate": True, "gzip": True},
+                "accept-type": "hash<string, bool>",
+                "accept-order": ("deflate", "gzip"),
+                "has-weights": True,
+                "weights": "{deflate: 0.9, gzip: 0.5}",
+                "weights-type": "hash<string, float>",
+            }),
+            ("identity;q=0, gzip", {
+                "identity-acceptable": False,
+                "encoding": "gzip",
+                "has-accept": True,
+                "accept": {"gzip": True},
+                "accept-type": "hash<string, bool>",
+                "accept-order": ("gzip",),
+                "has-weights": True,
+                "weights": "{gzip: 1.0}",
+                "weights-type": "hash<string, float>",
+            }),
+            ("*;q=0", {
+                "identity-acceptable": False,
+                "encoding": NOTHING,
+                "has-accept": True,
+                "accept": NOTHING,
+                "accept-type": "nothing",
+                "accept-order": NOTHING,
+                "has-weights": True,
+                "weights": "null",
+                "weights-type": "nothing",
+            }),
+        );
     }
 
     private {
@@ -70,12 +152,14 @@ class HttpServerEncodingPreferencesTest inherits QUnit::Test {
         }
         server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
         server.setHandler("body", "/body", NOTHING, new BodyHandler(body));
+        server.setHandler("context", "/context", NOTHING, new ContextHandler());
         port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         addTestCase("the same header selects the same encoding every time", \testRepeated());
         addTestCase("more distinct headers than the cache holds", \testOverflow());
         addTestCase("a header too long to be cached", \testLongHeader());
         addTestCase("concurrent requests with different headers", \testConcurrent());
+        addTestCase("the context values of the header", \testContext());
         set_return_value(main());
     }
 
@@ -99,6 +183,25 @@ class HttpServerEncodingPreferencesTest inherits QUnit::Test {
         }
         s.recvBinary(int(hdr."content-length"), 10s);
         return hdr."content-encoding";
+    }
+
+    #! returns the context values that the handler got for a GET request with the given Accept-Encoding header value
+    private hash<auto> getContext(*string accept_encoding) {
+        Socket s();
+        s.connect("127.0.0.1:" + port, 10s);
+        on_exit s.close();
+        string req = "GET /context HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n";
+        if (exists accept_encoding) {
+            req += "Accept-Encoding: " + accept_encoding + "\r\n";
+        }
+        s.send(req + "\r\n");
+        hash<auto> hdr = s.readHTTPHeader(10s);
+        if (hdr.status_code != 200) {
+            throw "BAD-STATUS", sprintf("status %d for Accept-Encoding %y", hdr.status_code, accept_encoding);
+        }
+        # the body is smaller than the compression threshold, so it is not compressed
+        assertEq(NOTHING, hdr."content-encoding");
+        return parse_json(s.recv(int(hdr."content-length"), 10s));
     }
 
     #! checks every case once; returns the cases that selected a wrong encoding
@@ -134,6 +237,15 @@ class HttpServerEncodingPreferencesTest inherits QUnit::Test {
         string header = "x-" + strmul("a", 600) + ", gzip";
         for (int i = 0; i < 3; ++i) {
             assertEq("gzip", getEncoding(header), sprintf("long header, request %d", i));
+        }
+    }
+
+    testContext() {
+        # the first round computes the values, the second takes them from the cache
+        for (int round = 0; round < 2; ++round) {
+            foreach list<auto> c in (ContextCases) {
+                assertEq(c[1], getContext(c[0]), sprintf("round %d, Accept-Encoding %y", round, c[0]));
+            }
         }
     }
 

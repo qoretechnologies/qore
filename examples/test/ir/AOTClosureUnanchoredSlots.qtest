@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # Copyright (c) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
@@ -22,6 +23,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 
 %exec-class AOTClosureUnanchoredSlotsTest
 
@@ -119,8 +121,20 @@ printf(\"%s\\n\", t.getClosure({\"c\": 3}, False)({\"c\": True}));
         return rv;
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd, reference<int> status) {
-        return backquote(cmd + " 2>&1", \status);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        status = r.rc;
+        return r.out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     private static write(string path, string body) {
@@ -141,8 +155,8 @@ printf(\"%s\\n\", t.getClosure({\"c\": 3}, False)({\"c\": True}));
             string src = tmp.path + "/prog" + $# + ".qr";
             write(src, "%modern\n" + directive + Classes + Main);
             int status;
-            string ast_out = run(env() + quote(qore_bin) + " --exec-mode=ast " + quote(src), \status);
-            assertEq(0, status, ast_out);
+            string ast_out = runProgram(env() + quote(qore_bin) + " --exec-mode=ast " + quote(src),
+                "AST baseline " + directive);
             assertEq(Expected, ast_out, "AST baseline " + directive);
 
             foreach string level in (("-O0", "-O3")) {
@@ -151,8 +165,7 @@ printf(\"%s\\n\", t.getClosure({\"c\": 3}, False)({\"c\": True}));
                     + quote(src), \status);
                 assertEq(0, status, compile_out);
                 assertTrue(is_file(exe), "executable compiled: " + compile_out);
-                string out = run(env() + quote(exe), \status);
-                assertEq(0, status, out);
+                string out = runProgram(env() + quote(exe), sprintf("AOT executable %s %s", level, directive));
                 assertEq(ast_out, out, sprintf("AOT executable %s %s", level, directive));
             }
         }
@@ -167,8 +180,8 @@ printf(\"%s\\n\", t.getClosure({\"c\": 3}, False)({\"c\": True}));
         write(probe, sprintf("%%modern\n%%requires %s\n", ModuleName) + Main);
 
         int status;
-        string ast_out = run(env(src_dir) + quote(qore_bin) + " --exec-mode=ast " + quote(probe), \status);
-        assertEq(0, status, ast_out);
+        string ast_out = runProgram(env(src_dir) + quote(qore_bin) + " --exec-mode=ast " + quote(probe),
+            "AST baseline");
         assertEq(Expected, ast_out, "AST baseline");
 
         foreach string level in (("-O0", "-O3")) {
@@ -180,8 +193,7 @@ printf(\"%s\\n\", t.getClosure({\"c\": 3}, False)({\"c\": True}));
             assertEq(0, status, compile_out);
             assertTrue(is_file(qmod), "module compiled: " + compile_out);
             # only the AOT image can satisfy the module requirement
-            string out = run(env(mod_dir) + quote(qore_bin) + " " + quote(probe), \status);
-            assertEq(0, status, out);
+            string out = runProgram(env(mod_dir) + quote(qore_bin) + " " + quote(probe), "AOT module " + level);
             assertEq(ast_out, out, "AOT module " + level);
         }
     }

@@ -1,0 +1,139 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# MewsTableBulkRecordInterface with a mocked API (qore#7934): records that do not all have the same fields give
+# one value for each record in every column, and the stream ends after the last page, also a full last page
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires MewsRestDataProvider
+
+%exec-class MewsTableBulkBlocksTest
+
+#! A mocked Mews API: gives the pages in order and records the requests
+class MockMewsApi inherits AbstractDataProvider {
+    public {
+        list<hash<auto>> requests = ();
+    }
+
+    private {
+        list<hash<auto>> pages;
+    }
+
+    constructor(list<hash<auto>> pages) {
+        self.pages = pages;
+    }
+
+    string getName() {
+        return "mock-mews";
+    }
+
+    auto doRequest(auto req, *hash<auto> request_options) {
+        push requests, req.body;
+        if (!pages) {
+            throw "MOCK-MEWS-ERROR", sprintf("request %d: there is no page after the last page", requests.size());
+        }
+        return {"body": shift pages};
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "MockMewsApi",
+            "supports_request": True,
+        };
+    }
+}
+
+class MewsTableBulkBlocksTest inherits QUnit::Test {
+    public {
+        const RecordType = {
+            "Id": new QoreDataField("Id", NOTHING, IntType),
+            "Name": new QoreDataField("Name", NOTHING, StringOrNothingType),
+            "Tags": new QoreDataField("Tags", NOTHING, AbstractDataProviderTypeMap."*list"),
+        };
+    }
+
+    constructor() : Test("MewsTableBulkBlocksTest", "1.0", \ARGV) {
+        addTestCase("records with different fields", \raggedRecordsTest());
+        addTestCase("a full last page ends the stream", \fullLastPageTest());
+        addTestCase("a limit reached on a full page ends the stream", \limitTest());
+        addTestCase("an empty result", \emptyResultTest());
+        set_return_value(main());
+    }
+
+    #! Returns a bulk interface over the mocked API with the given page size
+    private MewsTableBulkRecordInterface getBulk(MockMewsApi api, int count, *hash<auto> search_options) {
+        # the request as MewsRestTableDataProvider::getSearchRequest() makes it
+        hash<auto> req;
+        req.Limitation.Count = count;
+        return new MewsTableBulkRecordInterface(count, api, req, "Customers", RecordType, NOTHING, search_options);
+    }
+
+    #! Returns the blocks of the bulk interface
+    private static list<hash<auto>> readBlocks(AbstractDataProviderBulkRecordInterface bulk) {
+        list<hash<auto>> blocks = ();
+        while (*hash<auto> block = bulk.getValue()) {
+            push blocks, block;
+        }
+        return blocks;
+    }
+
+    raggedRecordsTest() {
+        MockMewsApi api(({"Customers": (
+            {"Id": 1, "Name": "one", "Tags": ("a", "b")},
+            {"Id": 2},
+            {"Id": 3, "Tags": ()},
+            {"Name": "four", "Id": 4, "Other": "x"},
+        )},));
+        list<hash<auto>> blocks = readBlocks(getBulk(api, 10));
+        # each value is one cell of its column: a missing field and a list value as well; fields that are not in the
+        # record type are not in the block
+        assertEq(({
+            "Id": (1, 2, 3, 4),
+            "Name": ("one", NOTHING, NOTHING, "four"),
+            "Tags": (("a", "b"), NOTHING, (), NOTHING),
+        },), blocks);
+        assertEq(4, AbstractDataProcessor::shapeRecordCount(blocks[0]));
+        assertEq(1, api.requests.size());
+    }
+
+    fullLastPageTest() {
+        MockMewsApi api((
+            {"Customers": ({"Id": 1, "Name": "one"}, {"Id": 2}), "Cursor": "c1"},
+            {"Customers": ({"Id": 3}, {"Id": 4, "Name": "four"})},
+        ));
+        list<hash<auto>> blocks = readBlocks(getBulk(api, 2));
+        assertEq((
+            {"Id": (1, 2), "Name": ("one", NOTHING), "Tags": (NOTHING, NOTHING)},
+            {"Id": (3, 4), "Name": (NOTHING, "four"), "Tags": (NOTHING, NOTHING)},
+        ), blocks);
+        # the last page has no cursor: there is no request after it
+        assertEq(2, api.requests.size());
+        assertEq("c1", api.requests[1].Limitation.Cursor);
+    }
+
+    limitTest() {
+        MockMewsApi api((
+            {"Customers": ({"Id": 1}, {"Id": 2}), "Cursor": "c1"},
+            {"Customers": ({"Id": 3}, {"Id": 4}), "Cursor": "c2"},
+        ));
+        list<hash<auto>> blocks = readBlocks(getBulk(api, 2, {"limit": 4}));
+        list<auto> ids = ();
+        foreach hash<auto> block in (blocks) {
+            ids += block.Id;
+        }
+        # each record once: the page after the limit is not read again
+        assertEq((1, 2, 3, 4), ids);
+        assertEq(2, api.requests.size());
+    }
+
+    emptyResultTest() {
+        MockMewsApi api(({"Customers": ()},));
+        assertEq((), readBlocks(getBulk(api, 10)));
+        assertEq(1, api.requests.size());
+    }
+}

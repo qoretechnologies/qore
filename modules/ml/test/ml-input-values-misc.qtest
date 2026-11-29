@@ -1,0 +1,242 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlInputValuesMiscTest
+
+#! The drift detectors, KNN, LOF, DBSCAN, CrossValidator, SeasonalDecomposition and the metric and statistics
+#! functions handle every input value and size as documented, or refuse it with an ML- exception
+/** (qore#7852)
+*/
+class MlInputValuesMiscTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml input values: detectors, neighbors, metrics and statistics", "1.0", \ARGV) {
+        addTestCase("KNN refuses a class label that is not an integer number", \knnLabelTest());
+        addTestCase("LOF refuses a threshold that is not a number", \lofThresholdTest());
+        addTestCase("DBSCAN refuses an epsilon that is not a number", \dbscanEpsilonTest());
+        addTestCase("DBSCAN takes no point with a value that is not a number as a neighbor with the cosine metric",
+            \dbscanCosineNanTest());
+        addTestCase("CrossValidator refuses a number of samples beyond the range of its indices",
+            \crossValidatorSamplesTest());
+        addTestCase("SeasonalDecomposition refuses a series shorter than two periods of any length",
+            \seasonalPeriodTest());
+        addTestCase("ADWIN refuses a delta and an observation that are not numbers", \adwinTest());
+        addTestCase("PageHinkley refuses options and an observation that are not numbers", \pageHinkleyTest());
+        addTestCase("DDM refuses a threshold that is not a number", \ddmTest());
+        addTestCase("the classification and clustering metrics refuse a label that is not a number",
+            \metricsLabelTest());
+        addTestCase("ml_confusion_matrix refuses more cells than it supports", \confusionMatrixSizeTest());
+        addTestCase("ml_percentile refuses a percentile outside 0 to 100", \percentileRangeTest());
+        addTestCase("ml_percentile of data with a value that is not a number is not a number", \percentileNanTest());
+        addTestCase("ml_chi_squared_test refuses a count that is not a finite number of at least 0", \chiSquaredTest());
+        addTestCase("ml_max_pool takes the maximum of any values", \maxPoolTest());
+        addTestCase("ml_mean_pool and ml_max_pool select a row for every mask value other than 0", \poolMaskTest());
+        set_return_value(main());
+    }
+
+    knnLabelTest() {
+        ML::KNN knn({"k": 1});
+        assertThrows("ML-KNN-ERROR", \knn.fitMatrix(), (((0.0,), (1.0,)), (@nan@, 1.0)), "a NaN class label");
+        assertThrows("ML-KNN-ERROR", \knn.fitMatrix(), (((0.0,), (1.0,)), (0.0, 1e300)),
+            "a class label beyond the 64-bit integer range");
+        assertThrows("ML-KNN-ERROR", \knn.fitMatrix(), (((0.0,), (1.0,)), (0.0, -@inf@)), "an infinite class label");
+        assertFalse(knn.isFitted());
+        assertThrows("ML-KNN-ERROR", \knn.fit(), (({"x": 0.0, "y": @nan@}, {"x": 1.0, "y": 1.0}), "y"),
+            "a NaN class label in a record");
+        # a valid fit
+        knn.fitMatrix(((0.0,), (1.0,)), (0.0, 1.0));
+        assertEq(1, knn.predictClassificationMatrix(((0.9,),))[0].predicted_class);
+        # a regression target may be NaN
+        ML::KNN reg({"k": 1, "task": "regression"});
+        reg.fitMatrix(((0.0,), (1.0,)), (@nan@, 1.0));
+        assertTrue(reg.predictRegressionMatrix(((0.1,),))[0].prediction.nanp());
+        assertEq(1.0, reg.predictRegressionMatrix(((0.9,),))[0].prediction);
+    }
+
+    lofThresholdTest() {
+        assertThrows("ML-LOF-ERROR", sub () { ML::LOF lof({"threshold": @nan@}); }, NOTHING, "a NaN threshold");
+        assertThrows("ML-LOF-ERROR", sub () { ML::LOF lof({"threshold": -1.0}); }, NOTHING, "a negative threshold");
+        ML::LOF lof({"k": 1, "threshold": 1.5});
+        assertEq(1, lof.getK());
+    }
+
+    dbscanEpsilonTest() {
+        assertThrows("ML-DBSCAN-ERROR", sub () { ML::DBSCAN db({"epsilon": @nan@}); }, NOTHING, "a NaN epsilon");
+        assertThrows("ML-DBSCAN-ERROR", sub () { ML::DBSCAN db({"epsilon": 0.0}); }, NOTHING, "a zero epsilon");
+        ML::DBSCAN db({"epsilon": 0.5});
+        assertEq(0.5, db.getEpsilon());
+    }
+
+    dbscanCosineNanTest() {
+        ML::DBSCAN db({"epsilon": 0.05, "min_points": 2, "metric": "cosine"});
+        list<hash<ML::DBSCANResult>> r = db.clusterMatrix(((1.0, 0.0), (1.0, 0.1), (@nan@, 1.0), (0.0, 1.0),
+            (0.1, 1.0)));
+        assertEq(-1, r[2].cluster, "the point with a NaN value is noise");
+        assertEq(0, r[2].neighbor_count, "the point with a NaN value has no neighbors");
+        assertEq(r[0].cluster, r[1].cluster);
+        assertEq(r[3].cluster, r[4].cluster);
+        assertNeq(r[0].cluster, r[3].cluster, "the two groups are separate clusters");
+        assertEq(1, r[0].neighbor_count);
+        # an infinite value gives no similarity either
+        r = db.clusterMatrix(((1.0, 0.0), (1.0, 0.1), (@inf@, @inf@)));
+        assertEq(-1, r[2].cluster, "the point with infinite values is noise");
+        assertEq(0, r[2].neighbor_count);
+    }
+
+    crossValidatorSamplesTest() {
+        ML::CrossValidator cv({"n_folds": 2});
+        assertThrows("ML-CROSS-VALIDATOR-ERROR", \cv.split(), 4294967298, "a number of samples beyond 32 bits");
+        assertThrows("ML-CROSS-VALIDATOR-ERROR", \cv.split(), 2147483648, "a number of samples beyond the int range");
+        assertThrows("ML-CROSS-VALIDATOR-ERROR", \cv.split(), -4294967294, "a negative number of samples");
+        assertThrows("ML-CROSS-VALIDATOR-ERROR", \cv.split(), 1, "fewer samples than folds");
+        list<hash<ML::CrossValidationFold>> folds = cv.split(4);
+        assertEq(2, folds.size());
+        assertEq(2, folds[0].test_indices.size());
+        assertEq(2, folds[0].train_indices.size());
+    }
+
+    seasonalPeriodTest() {
+        # twice the period is beyond the int range
+        ML::SeasonalDecomposition sd({"period": 1500000000});
+        assertThrows("ML-SEASONAL-DECOMPOSITION-ERROR", \sd.decompose(), ((1.0, 2.0, 3.0, 4.0),),
+            "a series shorter than two periods");
+        sd = new ML::SeasonalDecomposition({"period": 1073741824});
+        assertThrows("ML-SEASONAL-DECOMPOSITION-ERROR", \sd.decompose(), ((1.0, 2.0, 3.0, 4.0),),
+            "a series shorter than two periods of 2^30");
+        sd = new ML::SeasonalDecomposition({"period": 2});
+        list<hash<ML::SeasonalDecompositionResult>> r = sd.decompose((1.0, 2.0, 1.0, 2.0, 1.0));
+        assertEq(5, r.size());
+    }
+
+    adwinTest() {
+        assertThrows("ML-ADWIN-ERROR", sub () { ML::ADWIN a({"delta": @nan@}); }, NOTHING, "a NaN delta");
+        ML::ADWIN a();
+        a.add(1.0);
+        a.add(2.0);
+        assertThrows("ML-ADWIN-ERROR", \a.add(), @nan@, "a NaN observation");
+        assertThrows("ML-ADWIN-ERROR", \a.add(), @inf@, "an infinite observation");
+        assertThrows("ML-ADWIN-ERROR", \a.add(), -@inf@, "a negative infinite observation");
+        assertEq(2, a.getWidth(), "the window is unchanged");
+        assertEq(1.5, a.getMean(), "the mean is unchanged");
+        a.add(3.0);
+        assertEq(2.0, a.getMean());
+    }
+
+    pageHinkleyTest() {
+        assertThrows("ML-PAGEHINKLEY-ERROR", sub () { ML::PageHinkley ph({"delta": @nan@}); }, NOTHING,
+            "a NaN delta");
+        assertThrows("ML-PAGEHINKLEY-ERROR", sub () { ML::PageHinkley ph({"lambda": @nan@}); }, NOTHING,
+            "a NaN lambda");
+        ML::PageHinkley ph({"min_instances": 1});
+        ph.add(1.0);
+        assertThrows("ML-PAGEHINKLEY-ERROR", \ph.add(), @nan@, "a NaN observation");
+        assertThrows("ML-PAGEHINKLEY-ERROR", \ph.add(), @inf@, "an infinite observation");
+        assertEq(1, ph.getTotal(), "the detector is unchanged");
+        assertEq(1.0, ph.getMean(), "the mean is unchanged");
+        ph.add(3.0);
+        assertEq(2.0, ph.getMean());
+    }
+
+    ddmTest() {
+        assertThrows("ML-DDM-ERROR", sub () { ML::DDM d({"warning_threshold": @nan@}); }, NOTHING,
+            "a NaN warning threshold");
+        assertThrows("ML-DDM-ERROR", sub () { ML::DDM d({"drift_threshold": @nan@}); }, NOTHING,
+            "a NaN drift threshold");
+        ML::DDM d();
+        # any value other than 0 counts as an error
+        d.add(0.0);
+        d.add(@nan@);
+        assertEq(0.5, d.getErrorRate());
+    }
+
+    metricsLabelTest() {
+        assertThrows("ML-METRICS-ERROR", \ML::ml_confusion_matrix(), ((0.0, @nan@, 1.0), (0.0, 1.0, 1.0)),
+            "a NaN true label");
+        assertThrows("ML-METRICS-ERROR", \ML::ml_confusion_matrix(), ((0.0, 1.0, 1.0), (0.0, @nan@, 1.0)),
+            "a NaN predicted label");
+        assertThrows("ML-METRICS-ERROR", \ML::ml_classification_report(), ((0.0, @nan@, 1.0), (0.0, 1.0, 1.0)),
+            "a NaN true label in a report");
+        assertThrows("ML-METRICS-ERROR", \ML::ml_classification_report(), ((0.0, 1.0, 1.0), (0.0, @nan@, 1.0)),
+            "a NaN predicted label in a report");
+        list<list<float>> data = ((0.0, 0.0), (0.1, 0.1), (5.0, 5.0), (5.1, 5.1), (5.2, 5.2));
+        list<float> labels = (0.0, 0.0, 1.0, @nan@, 1.0);
+        assertThrows("ML-METRICS-ERROR", \ML::ml_silhouette_score(), (data, labels), "a NaN cluster label");
+        assertThrows("ML-METRICS-ERROR", \ML::ml_davies_bouldin_score(), (data, labels),
+            "a NaN cluster label (Davies-Bouldin)");
+        assertThrows("ML-METRICS-ERROR", \ML::ml_calinski_harabasz_score(), (data, labels),
+            "a NaN cluster label (Calinski-Harabasz)");
+        # valid labels, also infinite ones, which are ordered
+        hash<ML::ConfusionMatrixResult> cm = ML::ml_confusion_matrix((0.0, @inf@, 1.0), (0.0, @inf@, 0.0));
+        assertEq((0.0, 1.0, @inf@), cm.labels);
+        assertEq(((1, 0, 0), (1, 0, 0), (0, 0, 1)), cm.matrix);
+        assertGt(0.0, ML::ml_silhouette_score(data, (0.0, 0.0, 1.0, 1.0, 1.0)));
+        # accuracy counts a NaN as a wrong prediction
+        assertEq(0.5, ML::ml_accuracy((@nan@, 1.0), (@nan@, 1.0)));
+    }
+
+    confusionMatrixSizeTest() {
+        # 46341 distinct labels give 46341^2 cells, beyond INT32_MAX; refused before the matrix is built
+        list<float> labels = map float($1), xrange(46341);
+        assertThrows("ML-METRICS-ERROR", \ML::ml_confusion_matrix(), (labels, labels), "46341 distinct labels");
+        # a small matrix is built
+        assertEq(((1, 0), (0, 1)), ML::ml_confusion_matrix((0.0, 1.0), (0.0, 1.0)).matrix);
+    }
+
+    percentileRangeTest() {
+        list<float> data = (1.0, 2.0, 3.0);
+        assertThrows("ML-STATS-ERROR", \ML::ml_percentile(), (data, -50.0), "a negative percentile");
+        assertThrows("ML-STATS-ERROR", \ML::ml_percentile(), (data, -1e300), "a huge negative percentile");
+        assertThrows("ML-STATS-ERROR", \ML::ml_percentile(), (data, 1e300), "a huge percentile");
+        assertThrows("ML-STATS-ERROR", \ML::ml_percentile(), (data, 100.5), "a percentile beyond 100");
+        assertThrows("ML-STATS-ERROR", \ML::ml_percentile(), (data, @nan@), "a NaN percentile");
+        assertEq(1.0, ML::ml_percentile(data, 0.0));
+        assertEq(3.0, ML::ml_percentile(data, 100.0));
+        assertEq(2.0, ML::ml_percentile(data, 50.0));
+    }
+
+    percentileNanTest() {
+        list<float> data = (@nan@, 1.0, 2.0, 3.0);
+        assertTrue(ML::ml_percentile(data, 100.0).nanp());
+        assertTrue(ML::ml_percentile(data, 0.0).nanp());
+        assertTrue(ML::ml_percentile((3.0, 2.0, @nan@, 1.0), 50.0).nanp());
+        assertTrue(ML::ml_iqr(data).nanp());
+        # infinite values are ordered
+        assertEq(@inf@, ML::ml_percentile((@inf@, 1.0, 2.0), 100.0));
+        assertEq(1.0, ML::ml_iqr((1.0, 2.0, 3.0, 4.0, 5.0)) / 2.0);
+    }
+
+    chiSquaredTest() {
+        assertThrows("ML-STATS-ERROR", \ML::ml_chi_squared_test(), (((10.0, @nan@), (30.0, 40.0)),), "a NaN count");
+        assertThrows("ML-STATS-ERROR", \ML::ml_chi_squared_test(), (((10.0, @inf@), (30.0, 40.0)),),
+            "an infinite count");
+        assertThrows("ML-STATS-ERROR", \ML::ml_chi_squared_test(), (((10.0, -20.0), (30.0, 40.0)),),
+            "a negative count");
+        hash<ML::HypothesisTestResult> r = ML::ml_chi_squared_test(((10.0, 20.0), (30.0, 40.0)));
+        assertEq(1.0, r.df);
+        assertGt(0.0, r.statistic);
+    }
+
+    maxPoolTest() {
+        assertEq((-1e40, 2.0), ML::ml_max_pool(((-1e40, 1.0), (-1e50, 2.0)), (1, 1)), "values below -1e30");
+        assertEq((-@inf@,), ML::ml_max_pool(((-@inf@,),), (1,)), "a negative infinite value");
+        list<float> r = ML::ml_max_pool(((1.0, 1.0), (@nan@, 2.0), (3.0, 0.0)), (1, 1, 1));
+        assertTrue(r[0].nanp(), "a column with a NaN value");
+        assertEq(2.0, r[1]);
+        r = ML::ml_max_pool(((@nan@, 1.0), (3.0, 2.0)), (1, 1));
+        assertTrue(r[0].nanp(), "a column with a NaN value first");
+        # a NaN value in a row that the mask does not select is not taken
+        assertEq((3.0, 2.0), ML::ml_max_pool(((@nan@, 1.0), (3.0, 2.0)), (0, 1)));
+    }
+
+    poolMaskTest() {
+        assertEq((2.0,), ML::ml_mean_pool(((1.0,), (3.0,)), (1, 4294967296)), "a mask value beyond 32 bits");
+        assertEq((3.0,), ML::ml_max_pool(((1.0,), (3.0,)), (1, 4294967296)), "a mask value beyond 32 bits (max)");
+        assertEq((1.0,), ML::ml_mean_pool(((1.0,), (3.0,)), (1, 0)));
+    }
+}

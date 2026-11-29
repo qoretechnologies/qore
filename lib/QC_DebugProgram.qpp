@@ -406,7 +406,7 @@ nothing DebugProgram::onRunExit(ProgramControl[QoreProgram] program, int[doc] st
 
     @since %Qore 3.0
  */
-nothing DebugProgram::onWarning(ProgramControl[QoreProgram] program, string err, string desc, hash<auto> info) [flags=NAMED_ARGS] {
+nothing DebugProgram::onWarning(ProgramControl[QoreProgram] program, string[doc] err, string desc, hash<auto>[doc] info) [flags=NAMED_ARGS] {
    fprintf(stderr, "warning: %s\n", desc->c_str());
 }
 

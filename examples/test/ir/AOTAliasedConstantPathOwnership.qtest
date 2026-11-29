@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 
 %modern
 %no-child-restrictions
@@ -7,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class AOTAliasedConstantPathOwnershipTest
@@ -84,8 +86,18 @@ class AOTAliasedConstantPathOwnershipTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     private writeFile(string path, string contents) {
@@ -161,7 +173,7 @@ class AOTAliasedConstantPathOwnershipTest inherits QUnit::Test {
             string object_args = (map sprintf("%y", $1), objects).join(" ");
             string linked = run(sprintf("%s %y -o %y %s", env, qcc_bin, app, object_args));
             assertTrue(is_file(app), "the successive partial objects link: " + linked);
-            assertEq("byte-size/byte-size\n", run(sprintf("%s %y", env, app)),
+            assertEq("byte-size/byte-size\n", runProgram(sprintf("%s %y", env, app), "the linked executable"),
                 "the linked constants retain both the original and added values");
         }
     }

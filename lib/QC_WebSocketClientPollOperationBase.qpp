@@ -50,13 +50,13 @@
 
 WebSocketClientPollOperationPriv::WebSocketClientPollOperationPriv(QoreObject* self,
         QoreSocketObject* sock, Queue* recv_queue, QoreObject* recv_queue_obj,
-        Queue* send_queue, QoreObject* send_queue_obj)
+        Queue* send_queue, QoreObject* send_queue_obj, size_t max_message_size)
     : SocketPollOperationBase(self),
       sock(sock),
       recv_queue(recv_queue),
       recv_queue_obj(recv_queue_obj),
       send_queue(send_queue),
-      send_queue_obj(send_queue_obj) {
+      send_queue_obj(send_queue_obj), max_frame_size(max_message_size) {
     // All pointers are already ref'd by the QPP constructor
 }
 
@@ -548,7 +548,7 @@ void WebSocketClientPollOperationPriv::processDecodedFrames(ExceptionSink* xsink
         }
 
         // Check frame size limit
-        if (frame.payload && frame.payload->size() > max_frame_size) {
+        if (frame.opcode < WSOP_CLOSE && frame.payload && frame.payload->size() > max_frame_size) {
             if (frame.payload) {
                 frame.payload->deref(xsink);
             }
@@ -853,6 +853,8 @@ void WebSocketClientPollOperationPriv::requestClose(uint16_t code, const char* r
     send_queue->push(xsink, request.release());
     if (!*xsink) {
         close_requested.store(true, std::memory_order_release);
+        // An extension can request a close on the delivery thread while the I/O thread waits for the peer.
+        wakeIoThread(xsink);
     }
 }
 
@@ -1240,6 +1242,7 @@ qclass WebSocketClientPollOperationBase [
 
 //! Creates the WebSocket client poll operation base
 /** @param socket the WebSocket Socket (after upgrade handshake complete)
+    @param max_message_size maximum incoming message size in bytes (0 uses the 16 MiB default)
 
     Creates internal recv and send Queues for communication between the I/O
     thread and handler threads.
@@ -1247,7 +1250,7 @@ qclass WebSocketClientPollOperationBase [
     The socket must be the underlying socket from the HTTPClient, already
     upgraded to WebSocket (HTTP/1.1 transport).
 */
-WebSocketClientPollOperationBase::constructor(Socket[QoreSocketObject] socket) [flags=NAMED_ARGS] {
+WebSocketClientPollOperationBase::constructor(Socket[QoreSocketObject] socket, int max_message_size = 0) [flags=NAMED_ARGS] {
     QoreSocketObject* sock_ptr = *socket;
 
     // Store socket as Qore member for DGC visibility
@@ -1276,7 +1279,8 @@ WebSocketClientPollOperationBase::constructor(Socket[QoreSocketObject] socket) [
 
     self->setPrivate(CID_WEBSOCKETCLIENTPOLLOPERATIONBASE,
         new WebSocketClientPollOperationPriv(self, sock_ptr,
-            recv_q, recv_q_obj, send_q, send_q_obj));
+            recv_q, recv_q_obj, send_q, send_q_obj,
+            max_message_size > 0 ? static_cast<size_t>(max_message_size) : WS_DEFAULT_MAX_FRAME_SIZE));
 }
 
 //! Destroys the object

@@ -1,0 +1,223 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary, whose output and exit it reads
+# test-platform: macos - thread pool threads, unhandled exception reports and the end of the process
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    ThreadPool::setTaskCancelCallback() (qore#7784), in child processes:
+    - an exception of the pool's callback for its canceled tasks, or of a task's own cancel callback, is reported as
+      an unhandled exception of the pool's thread before the next task is canceled (the next task's cancel callback
+      reads the report on the process's standard error), and the callbacks of the other canceled tasks still run;
+    - the callback is released while its Program runs: the destructor of an object that only the callback holds
+      runs when the Program ends with the pool in a global variable, after the pool is deleted, stopped, or stopped
+      with stopWait(), when the callback is replaced, and when a task of the pool deletes it with tasks queued just
+      before the process ends;
+    - a callback that refers to its own pool does not keep the process from ending once the pool is stopped.
+    The children stop their pools from a task of their own where tasks must stay queued (no test hook is needed).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class TaskCancelCallbackProcessTest
+
+class TaskCancelCallbackProcessTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("qore-task-cancel-callback-process-");
+
+        const ErrorChild = "%modern
+const HangTimeout = 30s;
+Queue q();
+Counter go(1);
+ThreadPool tp(1);
+# the pool's callback raises an exception for task 2, after the call was recorded
+tp.setTaskCancelCallback(sub (code task, auto cancel_data) {
+    int n = task();
+    q.push(\"pool \" + n);
+    if (n == 2) {
+        throw \"POOL-CANCEL-CALLBACK-ERROR\", \"task 2\";
+    }
+});
+tp.submit(sub () {
+    go.waitForZero(HangTimeout);
+    delete tp;
+});
+foreach int i in (1..3) {
+    int n = i;
+    # the task's own cancel callback reads the reports of the exceptions of the cancellations before it, and raises
+    # an exception for task 1
+    tp.submit(int sub () { return n; }, sub () {
+        string err = ReadOnlyFile::readTextFile(ENV.TP_ERR_FILE);
+        q.push(sprintf(\"own %d %s %s\", n, err =~ /OWN-CANCEL-CALLBACK-ERROR/ ? \"own-reported\" : \"-\",
+            err =~ /POOL-CANCEL-CALLBACK-ERROR/ ? \"pool-reported\" : \"-\"));
+        if (n == 1) {
+            throw \"OWN-CANCEL-CALLBACK-ERROR\", \"task 1\";
+        }
+    });
+}
+go.dec();
+for (int i = 0; i < 6; ++i) {
+    printf(\"%s\\n\", q.get(HangTimeout));
+}
+";
+
+        const TeardownChild = "%modern
+const HangTimeout = 30s;
+# reports its release, which runs Qore code of this Program
+class Rel {
+    private {
+        string id;
+    }
+    constructor(string id) {
+        self.id = id;
+    }
+    destructor() {
+        printf(\"released %s\\n\", id);
+    }
+    canceled(code task) {
+        printf(\"canceled %s\\n\", task());
+    }
+}
+our ThreadPool tp = new ThreadPool(1);
+# the callback is the only holder of its object
+nothing sub set_callback(string id) {
+    Rel r(id);
+    tp.setTaskCancelCallback(sub (code task, auto cancel_data) { r.canceled(task); });
+}
+switch (ARGV[0]) {
+    case \"global\":
+        # the pool is deleted with the Program's global variables
+        set_callback(\"1\");
+        break;
+    case \"delete\":
+        set_callback(\"1\");
+        delete tp;
+        break;
+    case \"stop\":
+        set_callback(\"1\");
+        tp.stop();
+        break;
+    case \"stopwait\":
+        set_callback(\"1\");
+        tp.submit(sub () {});
+        tp.stopWait();
+        break;
+    case \"replace\":
+        set_callback(\"1\");
+        set_callback(\"2\");
+        break;
+    case \"own-worker\":
+        # a task of the pool deletes it with two tasks queued; the process ends without waiting for the pool
+        set_callback(\"1\");
+        Counter go(1);
+        tp.submit(sub () {
+            go.waitForZero(HangTimeout);
+            delete tp;
+        });
+        tp.submit(string sub () { return \"task 1\"; });
+        tp.submit(string sub () { return \"task 2\"; });
+        go.dec();
+        break;
+    case \"cycle-stopped\":
+        {
+            # the callback refers to its own pool; the pool is stopped, which releases the callback
+            ThreadPool p = tp;
+            Rel r(\"1\");
+            tp.setTaskCancelCallback(sub (code task, auto cancel_data) { r.canceled(task); p.toString(); });
+        }
+        tp.stop();
+        break;
+}
+printf(\"end\\n\");
+";
+    }
+
+    constructor() : QUnit::Test("ThreadPool task cancel callback in child processes", "1.0") {
+        addTestCase("an exception of a cancel callback is reported before the next cancellation, and contained",
+            \errorTest());
+        addTestCase("the callback is released while its Program runs", \teardownTest());
+        addTestCase("a callback that refers to its stopped pool does not keep the process from ending",
+            \cycleTest());
+        set_return_value(main());
+    }
+
+    #! Runs a child script; returns its standard output, its standard error and its exit code
+    private hash<auto> run(string name, string code, *string arg) {
+        string script = tmp.path + "/" + name + ".q";
+        File f();
+        f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(code);
+        f.close();
+        string err_file = sprintf("%s/%s-%s.err", tmp.path, name, arg ?? "");
+        int rc;
+        string out = backquote(sprintf("TP_ERR_FILE=%s %s %s %s 2>%s", err_file,
+            TestInterpreter::qore_interpreter(), script, arg ?? "", err_file), \rc);
+        return {"out": out, "err": ReadOnlyFile::readTextFile(err_file), "rc": rc};
+    }
+
+    errorTest() {
+        hash<auto> r = run("errors", ErrorChild);
+        assertEq(0, r.rc, "the child ends normally: " + r.err);
+        # every callback is called once, each task's own one first, also after the exceptions; each exception is
+        # reported before the next task is canceled
+        assertEq("own 1 - -\npool 1\nown 2 own-reported -\npool 2\nown 3 own-reported pool-reported\npool 3\n",
+            r.out, r.err);
+        # both exceptions are reported, each one once
+        list<string> errs = (r.err =~ x/(OWN-CANCEL-CALLBACK-ERROR|POOL-CANCEL-CALLBACK-ERROR)/g) ?? ();
+        assertEq(("OWN-CANCEL-CALLBACK-ERROR", "POOL-CANCEL-CALLBACK-ERROR"), errs, r.err);
+    }
+
+    teardownTest() {
+        hash<string, string> expected = {
+            "global": "end\nreleased 1\n",
+            "delete": "released 1\nend\n",
+            "stop": "released 1\nend\n",
+            "stopwait": "released 1\nend\n",
+            "replace": "released 1\nend\nreleased 2\n",
+            # the main thread's end races the cancellations, which the end of the process waits for: it is left out
+            "own-worker": "canceled task 1\ncanceled task 2\nreleased 1\n",
+        };
+        foreach hash<auto> i in (expected.pairIterator()) {
+            hash<auto> r = run("teardown", TeardownChild, i.key);
+            assertEq(0, r.rc, i.key + ": the child ends normally: " + r.err);
+            string out = r.out;
+            if (i.key == "own-worker") {
+                assertRegex("(^|\n)end\n", out, i.key + ": the main thread ended");
+                out = (map $1 + "\n", out.split("\n"), $1.val() && $1 != "end").join("");
+            }
+            assertEq(i.value, out, i.key + ": " + r.err);
+            assertFalse(r.err =~ /PROGRAM-ERROR|exception/i, i.key + ": nothing is reported: " + r.err);
+        }
+    }
+
+    cycleTest() {
+        hash<auto> r = run("teardown", TeardownChild, "cycle-stopped");
+        assertEq(0, r.rc, "the child ends normally: " + r.err);
+        assertEq("released 1\nend\n", r.out, r.err);
+        assertFalse(r.err =~ /PROGRAM-ERROR|exception/i, "nothing is reported: " + r.err);
+    }
+}

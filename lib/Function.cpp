@@ -2054,8 +2054,8 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     // inherits (qore#7039)
     if (self && qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
         const QoreClass* method_class = func ? func->getClass() : nullptr;
-        if (method_class && method_class->isSystem()) {
-            builtin_origin_frame.set(self);
+        if (method_class && method_class->isSystem() && builtin_origin_frame.push(self, xsink)) {
+            return;
         }
     }
     //printd(5, "CodeEvaluationHelper::init() this: %p '%s()' file: %s line: %d variant: %p cctx: %p (%s)\n", this,

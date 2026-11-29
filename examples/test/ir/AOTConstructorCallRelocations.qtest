@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 
 %modern
 %no-child-restrictions
@@ -7,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class AOTConstructorCallRelocationsTest
@@ -35,8 +37,18 @@ class AOTConstructorCallRelocationsTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     private write(string path, string body) {
@@ -209,7 +221,7 @@ main();
             env, qcc_bin, app, base_qo, derived_qo, main_qo));
         assertTrue(is_file(app), "linked inherited constructor executable: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("ok\n", out, "linked executable initializes the deferred constant: " + out);
     }
 }

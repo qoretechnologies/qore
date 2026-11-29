@@ -1,4 +1,5 @@
 #!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # Copyright (c) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 %modern
@@ -6,6 +7,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %exec-class HandlerReplacedValuesTest
 
 #! Tests that a value that a block handler replaces is destroyed at the assignment
@@ -31,25 +33,39 @@ class HandlerReplacedValuesTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
+    #! runs a command in its default environment with the given prefix and checks that it succeeds; returns its
+    #! output on stdout and stderr apart from the warnings of the module loader and the native compilation trace,
+    #! which are not output of the command
     private string run(list<string> args, string prefix = "") {
-        int status;
-        string output = backquote(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
-            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
-            + (map quote($1), args).join(" ") + " 2>&1", \status);
-        assertEq(0, status, output);
-        return output;
+        return runCommand(args, prefix).out;
+    }
+
+    #! runs a program like run() and checks that it writes nothing to stderr; returns its output on stdout
+    private string runProgram(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + (map quote($1), args).join(" "), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
     }
 
     private check() {
         string source = get_script_dir() + "/IRHandlerReplacedValues.qr";
-        string expected = run((qore, "--exec-mode=ast", source));
+        string expected = runProgram((qore, "--exec-mode=ast", source));
         assertRegex("ir-handler-replaced-values: ok\n$", expected);
         assertRegex('replaced 0: \["a1b1c1", "exit", "b1", "c1", "a1", "replaced", "c2", "b2", "a2", "caught X"\]',
             expected);
         assertRegex('conditional 0: \["error", "ca1", "ca2", "cb1", "error done", "ca3", "caught Y"\]', expected);
         assertRegex('nested 0: \["inner exit", "o1", "i1", "inner replaced", "i2", "o2", "caught Z"\]', expected);
         foreach string mode in (("ir", "jit", "tiered")) {
-            assertEq(expected, run((qore, "--exec-mode=" + mode, source),
+            assertEq(expected, runProgram((qore, "--exec-mode=" + mode, source),
                 "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "), mode);
         }
         TmpDir dir("qore-handler-replaced-values-");
@@ -57,7 +73,7 @@ class HandlerReplacedValuesTest inherits QUnit::Test {
             foreach string level in (("-O0", "-O3")) {
                 string executable = dir.path + "/fixture";
                 run((qcc, level, "--strip-source", "-o", executable, source), prefix);
-                assertEq(expected, run((executable,)), prefix + level);
+                assertEq(expected, runProgram((executable,)), prefix + level);
             }
         }
     }

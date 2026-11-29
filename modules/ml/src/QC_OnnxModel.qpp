@@ -49,8 +49,8 @@ qclass OnnxRunOptions [arg=QoreOnnxRunOptions* options; ns=Qore::ML; flags=final
 
     Recognized keys are:
     - \c run_tag: string tag visible to ONNX Runtime logging and profiling
-    - \c log_severity_level: integer ONNX Runtime severity threshold
-    - \c log_verbosity_level: integer ONNX Runtime verbosity level
+    - \c log_severity_level: integer ONNX Runtime severity threshold; -2147483648 to 2147483647
+    - \c log_verbosity_level: integer ONNX Runtime verbosity level; -2147483648 to 2147483647
     - \c terminate: bool; when True, the options start in the terminated state
     - \c config: hash of string config entries passed to ONNX Runtime
 
@@ -155,6 +155,9 @@ nothing OnnxIoBinding::bindInput(string name, auto value) [flags=NAMED_ARGS] {
 /** @param inputs hash whose keys are model input names and whose values are
     accepted input tensor data
 
+    The inputs replace the bound inputs only when each of them can be bound; when
+    an input is missing or refused, the bound inputs are kept.
+
     @throw ML-ONNX-BINDING-ERROR if any required input is missing or invalid
 */
 nothing OnnxIoBinding::bindInputs(hash<auto> inputs) [flags=NAMED_ARGS] {
@@ -192,7 +195,7 @@ nothing OnnxIoBinding::bindOutputs() {
     @param name model output tensor name
     @param device optional explicit @code{"kind": "cuda", "device_id": 0}@endcode
         hash; when NOTHING the session's device_binding policy and active provider
-        select the device
+        select the device; \c device_id is at most 2147483647 (a negative id is device 0)
 
     @throw ML-ONNX-DEVICE-UNAVAILABLE a device output was requested but no device
         provider is active and host fallback is not allowed
@@ -218,6 +221,9 @@ nothing OnnxIoBinding::bindOutputDevice(string name, *hash<auto> device) [flags=
 /** @param device optional explicit @code{"kind": "cuda", "device_id": 0}@endcode
         hash; when NOTHING the session's device_binding policy and active provider
         select the device
+
+    When the device is refused, the bound outputs are kept; when an output cannot
+    be bound to it, no output is left bound.
 
     @see OnnxIoBinding::bindOutputDevice()
 
@@ -954,12 +960,13 @@ bool OnnxSessionLease::isHeld() [flags=CONSTANT] {
       default equals \c max_sessions
     - \c queue_depth: maximum callers allowed to wait for a session; default \c 64
     - \c timeout_ms: maximum time to wait for a session; \c 0 means wait without
-      a fixed deadline while still checking cancellation
+      a fixed deadline while still checking cancellation; 0 to 2305843009213
+      (about 73 years)
     - \c dynamic_batch_size: maximum chunk size used by runBatch(); \c 0 keeps
       the caller's batch intact
     - \c dynamic_batch_wait_ms: maximum time runAsync() waits for other callers
       so requests can be coalesced into one ordered batch; \c 0 disables
-      cross-caller coalescing
+      cross-caller coalescing; 0 to 2305843009213
 
     acquireSession() holds a session for the caller in an @ref OnnxSessionLease until it is released; a held
     session counts against the pool's capacity.

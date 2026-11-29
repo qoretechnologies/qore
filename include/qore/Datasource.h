@@ -63,6 +63,11 @@ class QoreSandboxManager;
 */
 #define _QORE_HAS_DATASOURCE_CONNECT_CHOOSERS 1
 
+//! defined if QoreDatasourceConnectChoosers::getCallerDomainRestrictions() is available (qore#7910)
+/** @since %Qore 3.0
+*/
+#define _QORE_HAS_DATASOURCE_CHOOSER_CALLER_DOMAINS 1
+
 //! The code that chose the connection of a datasource: its creators and the setters of the values that a connect uses
 /** Filled by Datasource::getConnectChoosers() and Datasource::addOptionChooser().  Each entry is the record of a
     piece of code, made when the code created the datasource or set a value; each creation and each value set makes a
@@ -131,6 +136,27 @@ public:
         allowsUncontrolledApis(), not with them
     */
     DLLEXPORT bool getRestrictions(size_t i, QoreModuleCommandRestrictions& r) const;
+
+    //! sets \a po to the functional domains that the code that entry \a i acted for was restricted from (qore#7910)
+    /** The restricting parse options (\c PO_NO_*) of the code that library code acts for, as
+        qore_caller_restricts_domain() sees them when the entry chose: unlike getRestrictions(), which gives the code of
+        a library module no parse options, a datasource that a library module creates (or configures) from a value that
+        a restricted caller gives has the caller's domains here.  The domains that a host grant lends (a system-policy
+        barrier or a method of a lent object) do not count, and a trusted build
+        (\c SandboxManager::createTrustedBuildCall()) stops at its caller, so a datasource or pool that trusted code
+        creates in one for others has none; the code that opens or uses a connection never counts.  Empty for an entry
+        that C++ code made on a thread without Qore thread data.
+
+        A driver whose connections can reach a functional domain that the database domain does not cover (ex: a
+        driver that runs code that reads files) uses it to limit the connections that such code chose.
+
+        @return true if \a i is in range and \a po was set, false if not (asserted in a debug build)
+
+        @see the feature macro \c _QORE_HAS_DATASOURCE_CHOOSER_CALLER_DOMAINS
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT bool getCallerDomainRestrictions(size_t i, QoreParseOptions& po) const;
 
     //! returns a new reference to the policy manager of entry \a i, or nullptr
     /** The manager that a policy check made by the code would have used when it chose

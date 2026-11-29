@@ -1605,7 +1605,8 @@ bool AbstractMethodMap::parseInit(qore_class_private& qc, BCList* scl) {
             // if there is a matching non-abstract variant in any parent class, then move the variant from vlist to
             // pending_save
             ClassAccess va = Public;
-            MethodVariantBase* v = scl->matchNonAbstractVariant(i->first, vi->second, va, qc.cls->getTypeInfo());
+            MethodVariantBase* v = scl->matchNonAbstractVariant(i->first, vi->second, va, qc.cls->getTypeInfo(),
+                &qc);
             if (v) {
                 // the variant has the more restrictive access of the abstract variant and of its own in the method of
                 // its class (qore#7277)
@@ -6610,7 +6611,7 @@ const QoreClass* BCList::findInHierarchy(const qore_class_private& qc) {
 }
 
 MethodVariantBase* BCList::matchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
-        ClassAccess& access, const QoreTypeInfo* receiver) const {
+        ClassAccess& access, const QoreTypeInfo* receiver, const qore_class_private* implementer) const {
     // the hierarchy is walked iteratively, depth first in the order of the base classes as the recursion that this
     // replaces, each class once: a class reached again through another path of a diamond hierarchy has been searched
     // with its ancestors already, without a match, so that the walk is linear in the hierarchy, not in its paths
@@ -6649,11 +6650,18 @@ MethodVariantBase* BCList::matchNonAbstractVariant(const std::string& name, Meth
             if (ov && !ov->isAbstract()) {
                 // the variant may be one of a parent class of nqc, with a more restrictive access in its method
                 // (qore#7277)
-                access = ov->getAccess();
+                ClassAccess ova = ov->getAccess();
                 if (mf->hasImplementedVariantAccess()) {
-                    access = mf->getVariantAccess(ov, access);
+                    ova = mf->getVariantAccess(ov, ova);
                 }
-                return ov;
+                // a private variant of a class that trusted code declared does not implement an abstract variant of
+                // a class that sandboxed code declared, for which it is private:internal: the class cannot use it,
+                // as it cannot call it (qore#7651, qore#6843); another class can still implement it
+                if (!implementer || ova < Private
+                        || !qore_class_private::sandboxDeniesPrivateAccess(ov->getClassPriv(), implementer)) {
+                    access = ova;
+                    return ov;
+                }
             }
         }
         if (nqc->priv->scl) {
@@ -12867,7 +12875,7 @@ static bool parse_abstract_creates_method(const qore_class_private& qc, const ch
     // of the name that the class has
     for (const vmap_t::value_type& vi : i->second->vlist) {
         ClassAccess va = Public;
-        if (qc.scl->matchNonAbstractVariant(i->first, vi.second, va, qc.cls->getTypeInfo())) {
+        if (qc.scl->matchNonAbstractVariant(i->first, vi.second, va, qc.cls->getTypeInfo(), &qc)) {
             return true;
         }
     }
@@ -15174,8 +15182,8 @@ public:
         }
         // the restrictions that an object of a class that inherits this builtin class records for its builtin
         // methods (qore#7039)
-        if (qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
-            builtin_origin.set(self);
+        if (qore_object_private::get(*self)->builtin_origin && builtin_origin.push(self, xsink)) [[unlikely]] {
+            return -1;
         }
 #ifdef QORE_MANAGE_STACK
         if (check_stack(td, xsink)) {
@@ -15251,8 +15259,6 @@ private:
     const QoreProgramLocation* hidden_call_site = nullptr;
     const QoreProgramLocation* loc;
     QoreSandboxProvenanceHelper provenance;
-    //! the builtin origin of the receiver (qore#7039); destroyed before provenance
-    QoreBuiltinOriginFrame builtin_origin;
     CodeEvaluationCallName call_name;
     QoreProgram* pgm = nullptr;
     const AbstractStatement* stmt = nullptr;
@@ -15265,6 +15271,9 @@ private:
     bool restore_rtflags = false;
     bool restore_receiver_type_info = false;
     bool restore_return_type_info = false;
+    //! the builtin origin of the receiver (qore#7039): one byte, which a frame is allocated for only when it is
+    //! needed; destroyed before provenance, which is declared before it
+    QoreBuiltinOriginFrame builtin_origin;
 };
 
 //! A call of a user constructor made without a CodeEvaluationHelper (qore#7336)

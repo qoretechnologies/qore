@@ -53,7 +53,9 @@
     - a condition: an expression that is evaluated with the variables of the thread that hits the breakpoint; the
       thread stops only if it is true
     - a hit condition: the thread stops only if the number of hits of the breakpoint with its condition true meets
-      it: \c N (the Nth hit), \c ==N, \c >N, \c >=N, \c <N, \c <=N or \c %N (every Nth hit)
+      it: \c N or \c ==N (the Nth hit), \c >N, \c >=N, \c <N or \c <=N (the first N-1 or N hits, as for a
+      logpoint that logs only its first hits), or \c %N (every Nth hit); a hit condition is the same in all clients
+      (\c qdbg, the VS Code adapter and \c qdbg-mcp), which refuse an invalid one when it is set
     - a log message: the breakpoint is a logpoint, which writes its message with the values of the expressions in
       braces, as in <tt>i={i} total={total}</tt>, and does not stop the thread
 

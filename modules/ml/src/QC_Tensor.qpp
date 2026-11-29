@@ -181,6 +181,10 @@ static QoreTensor* qore_tensor_softmax_typed(const QoreTensor* tensor, int64_t a
     size_t inner = static_cast<size_t>(inner_i64);
     size_t axis_dim = static_cast<size_t>(axis_dim_i64);
     size_t count = tensor->getBuffer()->size();
+    // a tensor without elements has no slices to normalize, whatever its other dimensions
+    if (!count) {
+        return new QoreTensor(tensor->getBuffer(), shape);
+    }
     ReferenceHolder<QoreBufferNode> output(new QoreBufferNode(tensor->getElementType(), false, count), xsink);
     const T* src = static_cast<const T*>(tensor->getBuffer()->getRawData());
     T* dst = static_cast<T*>((*output)->getRawData());
@@ -244,6 +248,10 @@ static int qore_tensor_argmax_typed(const QoreTensor* tensor, int64_t axis, Qore
     size_t outer = static_cast<size_t>(outer_i64);
     size_t inner = static_cast<size_t>(inner_i64);
     size_t axis_dim = static_cast<size_t>(shape[static_cast<size_t>(axis)]);
+    // a tensor without elements has no slices to reduce, whatever its other dimensions
+    if (!tensor->getBuffer()->size()) {
+        return 0;
+    }
     const T* src = static_cast<const T*>(tensor->getBuffer()->getRawData());
     int64_t* dst = static_cast<int64_t*>(output.getRawData());
 
@@ -263,7 +271,8 @@ static int qore_tensor_argmax_typed(const QoreTensor* tensor, int64_t axis, Qore
                     return -1;
                 }
                 T value = src[base + (a * inner)];
-                if (value > best_value) {
+                // a value that is not a number is larger than any other value, as for topK(); the first one is taken
+                if (value > best_value || (value != value && best_value == best_value)) {
                     best_value = value;
                     best = a;
                 }
@@ -295,6 +304,11 @@ static int qore_tensor_topk_typed(const QoreTensor* tensor, int64_t axis, int64_
     const T* src = static_cast<const T*>(tensor->getBuffer()->getRawData());
     T* value_dst = static_cast<T*>(values.getRawData());
     int64_t* index_dst = static_cast<int64_t*>(indices.getRawData());
+    // a tensor without elements has no slices to select from, whatever its other dimensions; otherwise the axis
+    // length is bounded by the number of elements
+    if (!tensor->getBuffer()->size()) {
+        return 0;
+    }
     std::vector<std::pair<T, int64_t>> candidates;
     candidates.reserve(axis_dim);
 
@@ -314,8 +328,18 @@ static int qore_tensor_topk_typed(const QoreTensor* tensor, int64_t axis, int64_
                 }
                 candidates.emplace_back(src[base + (a * inner)], static_cast<int64_t>(a));
             }
+            // the values are ordered from the largest; a value that is not a number is larger than any other value,
+            // so that the order is total, and equal values are ordered by their index
             std::partial_sort(candidates.begin(), candidates.begin() + out_k, candidates.end(),
                 [](const auto& a, const auto& b) {
+                    bool a_nan = a.first != a.first;
+                    bool b_nan = b.first != b.first;
+                    if (a_nan || b_nan) {
+                        if (a_nan && b_nan) {
+                            return a.second < b.second;
+                        }
+                        return a_nan;
+                    }
                     if (a.first == b.first) {
                         return a.second < b.second;
                     }
@@ -366,12 +390,6 @@ static QoreTensor* qore_tensor_pool_embeddings_typed(const QoreTensor* embedding
     size_t rows = static_cast<size_t>(shape[0]);
     size_t tokens = static_cast<size_t>(shape[1]);
     size_t dim = static_cast<size_t>(shape[2]);
-    ReferenceHolder<QoreBufferNode> output(new QoreBufferNode(embeddings->getElementType(), false, rows * dim),
-        xsink);
-    const T* src = static_cast<const T*>(embeddings->getBuffer()->getRawData());
-    T* dst = static_cast<T*>((*output)->getRawData());
-    const QoreBufferNode* mask_buffer = mask->getBuffer();
-
     bool use_cls = strategy == "cls";
     bool use_max = strategy == "max";
     bool use_mean = strategy == "mean";
@@ -381,10 +399,26 @@ static QoreTensor* qore_tensor_pool_embeddings_typed(const QoreTensor* embedding
             strategy.c_str());
         return nullptr;
     }
+    // the output has (rows, dim) elements, which a receiver without tokens does not bound
+    int64_t out_count = qore_tensor_shape_product({shape[0], shape[2]}, 0, 2, "poolTokenEmbeddings() output shape",
+        xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+    ReferenceHolder<QoreBufferNode> output(QoreTensor::newBuffer(embeddings->getElementType(),
+        static_cast<uint64_t>(out_count), "poolTokenEmbeddings()", xsink), xsink);
+    if (!output) {
+        return nullptr;
+    }
+    const T* src = static_cast<const T*>(embeddings->getBuffer()->getRawData());
+    T* dst = static_cast<T*>((*output)->getRawData());
+    const QoreBufferNode* mask_buffer = mask->getBuffer();
+
 
     size_t checks = 0;
     size_t dim_checks = 0;
-    for (size_t row = 0; row < rows; ++row) {
+    // an output without elements has no values to compute
+    for (size_t row = 0; out_count && row < rows; ++row) {
         if (row && !(row % 100) && qore_check_cancel(xsink, "pooling token embeddings")) {
             return nullptr;
         }
@@ -428,7 +462,11 @@ static QoreTensor* qore_tensor_pool_embeddings_typed(const QoreTensor* embedding
                     return nullptr;
                 }
                 if (use_max) {
-                    dst[row_out + d] = std::max(dst[row_out + d], src[row_in + d]);
+                    // a value that is not a number is larger than any other value, as for topK()
+                    T v = src[row_in + d];
+                    if (v > dst[row_out + d] || v != v) {
+                        dst[row_out + d] = v;
+                    }
                 } else {
                     dst[row_out + d] = static_cast<T>(static_cast<double>(dst[row_out + d])
                         + static_cast<double>(src[row_in + d]));
@@ -477,7 +515,8 @@ static QoreTensor* qore_tensor_l2_normalize_rows_typed(const QoreTensor* tensor,
     T* dst = static_cast<T*>((*output)->getRawData());
 
     size_t element_checks = 0;
-    for (size_t row = 0; row < rows; ++row) {
+    // a tensor without elements has no rows to normalize, whatever its first dimension
+    for (size_t row = 0; width && row < rows; ++row) {
         if (row && !(row % 100) && qore_check_cancel(xsink, "normalizing tensor rows")) {
             return nullptr;
         }
@@ -565,6 +604,12 @@ static QoreListNode* qore_tensor_to_column_buffers(const QoreTensor* tensor, Exc
 
     size_t rows = static_cast<size_t>(shape[0]);
     size_t columns = shape.size() == 1 ? 1 : static_cast<size_t>(shape[1]);
+    // a tensor without rows has no data that bounds its columns
+    if (!rows && columns > QoreTensor::MaxEmptyOutputNodes) {
+        xsink->raiseException("ML-TENSOR-SHAPE-ERROR", "toColumnBuffers(): a tensor without rows gives more than "
+            QLLD " column buffers", (int64)QoreTensor::MaxEmptyOutputNodes);
+        return nullptr;
+    }
     ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
     for (size_t column = 0; column < columns; ++column) {
         if (column && !(column % 100) && qore_check_cancel(xsink, "building tensor column buffers")) {
@@ -808,7 +853,7 @@ Tensor Tensor::mockDevice(string device_kind = "cuda", int device_id = 0) [flags
 
     @param device_kind the device family to upload to; only \c "cuda" is supported in this
         release; defaults to \c "cuda"
-    @param device_id the device ordinal to allocate on; defaults to 0
+    @param device_id the device ordinal to allocate on, 0 to 2147483647; defaults to 0
 
     @return a new device-backed Tensor with the same dtype and shape
 
@@ -1035,6 +1080,9 @@ Tensor Tensor::softmax(int axis = -1) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
         (default \c -1, the last axis)
     @return an \c int64 Tensor with \a axis removed from the shape
 
+    A value that is not a number (NaN) is larger than any other value, as for
+    @ref Tensor::topK(), and of equal values the first is taken.
+
     @throw ML-TENSOR-SHAPE-ERROR if \a axis is invalid or zero-length
     @throw ML-TENSOR-DTYPE-ERROR if the tensor dtype is unsupported
 
@@ -1112,6 +1160,10 @@ Tensor Tensor::argmax(int axis = -1) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     \c values has the same dtype as the source tensor. \c indices is an
     \c int64 Tensor containing source-axis indices. Both tensors have the
     source shape with the selected axis replaced by \a k.
+
+    Values are ordered from the largest; a value that is not a number (NaN) is
+    ordered before every other value, and equal values are ordered by their
+    index along the axis.
 
     @throw ML-TENSOR-SHAPE-ERROR if \a axis or \a k is invalid
     @throw ML-TENSOR-DTYPE-ERROR if the tensor dtype is unsupported
@@ -1203,6 +1255,9 @@ hash<auto> Tensor::topK(int k, int axis = -1) [flags=RET_VALUE_ONLY,NAMED_ARGS] 
 /** @param attention_mask Tensor with shape <tt>(batch</tt>, tokens)
     @param strategy pooling strategy: \c "mean", \c "max", or \c "cls"
     @return a Tensor with shape <tt>(batch</tt>, embedding_dim)
+
+    With the \c "max" strategy, a value that is not a number (NaN) is larger
+    than any other value, as for @ref Tensor::topK().
 
     The receiver must have shape <tt>(batch</tt>, tokens, embedding_dim). This method
     avoids converting full hidden-state tensors to nested Qore lists when
@@ -1303,7 +1358,8 @@ Tensor Tensor::l2NormalizeRows() [flags=RET_VALUE_ONLY] {
     # columns[0] contains (0.2f, 0.4f), columns[1] contains (0.8f, 0.6f)
     @endcode
 
-    @throw ML-TENSOR-SHAPE-ERROR if the tensor rank is not 1 or 2
+    @throw ML-TENSOR-SHAPE-ERROR if the tensor rank is not 1 or 2, or if a tensor
+        without rows has more columns than a tensor without elements can give
     @throw ML-TENSOR-ERROR if the tensor buffer is nullable
     @throw ML-TENSOR-DTYPE-ERROR if the tensor dtype is unsupported
 
@@ -1425,6 +1481,9 @@ Tensor Tensor::materialize() {
 
 //! Converts the tensor to nested Qore lists using its shape
 /** @return nested list representation of the tensor data
+
+    @throw ML-TENSOR-SHAPE-ERROR if the tensor has no elements and its shape
+        gives more than 1048576 lists before its zero dimension
 */
 auto Tensor::toList() [flags=RET_VALUE_ONLY] {
     return tensor->toList(xsink);

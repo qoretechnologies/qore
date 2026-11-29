@@ -191,6 +191,10 @@ poller.waitStop();
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
     @section ftppollerv2_2 Version 2.2
+    - the \c "sort_type" and \c "sort_order" options of the constructors order the files of each poll, and so do the
+      \c "sort_type" and \c "sort_desc" options of the data providers; they were ignored, and a value that is not
+      valid now raises \c FTPPOLLER-CONSTRUCTOR-ARG-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/7888">issue 7888</a>)
     - the \c local_dir option is refused to a creator restricted from the file system (\c PERMISSION-DENIED)
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
     - added @ref FtpPoller::FtpPoller::setFatal() "FtpPoller::setFatal()" and
@@ -324,7 +328,7 @@ public class FtpPoller {
         const OptionalKeys = (
             "path", "user", "pass", "regex_mask", "minage", "log_error", "log_info", "log_detail", "log_debug",
             "local_dir", "delete_remote_file", "move_remote_file",
-            "sleep",
+            "sleep", "sort_type", "sort_order",
             "start_thread",
         );
 
@@ -374,6 +378,12 @@ public class FtpPoller {
 
         #! Atomic transfer flag for use with \c local_dir
         bool atomic_transfer;
+
+        #! The sort of the files of each poll: @ref SortNone, @ref SortName or @ref SortDate (issue #7888)
+        int sort_type = SortNone;
+
+        #! The order of a sort: @ref OrderAsc or @ref OrderDesc (issue #7888)
+        int sort_order = OrderAsc;
 
         #! Delete file on remote FTP server after processing?
         /** This cannot be True while move_remote_file is set
@@ -491,6 +501,11 @@ public class FtpPoller {
           the supplied callable while it sleeps, so a closure that
           refers to the poller (one created in a method of a subclass, for example) keeps the poller alive after its
           owner drops its last reference
+        - \c sort_order: the order of a sort: @ref FtpPoller::OrderAsc "OrderAsc" (the default) or
+          @ref FtpPoller::OrderDesc "OrderDesc"
+        - \c sort_type: the sort of the files of each poll, in which they are given to the event methods:
+          @ref FtpPoller::SortNone "SortNone" (the default: the order of the server's listing),
+          @ref FtpPoller::SortName "SortName" or @ref FtpPoller::SortDate "SortDate" (by last modification time)
         - \c start_thread: a @ref closure "closure" or @ref call_reference "call reference" for
           starting threads; must return the integer thread ID; if not set, the \c start_thread capability that a host
           sets for the code that creates the object is used (@ref Qore::Thread::ThreadCapabilityScope
@@ -555,6 +570,8 @@ public class FtpPoller {
             }
         }
 
+        checkSortOptions(conf);
+
         # set options
         self += conf;
 
@@ -613,6 +630,11 @@ public class FtpPoller {
           the supplied callable while it sleeps, so a closure that
           refers to the poller (one created in a method of a subclass, for example) keeps the poller alive after its
           owner drops its last reference
+        - \c sort_order: the order of a sort: @ref FtpPoller::OrderAsc "OrderAsc" (the default) or
+          @ref FtpPoller::OrderDesc "OrderDesc"
+        - \c sort_type: the sort of the files of each poll, in which they are given to the event methods:
+          @ref FtpPoller::SortNone "SortNone" (the default: the order of the server's listing),
+          @ref FtpPoller::SortName "SortName" or @ref FtpPoller::SortDate "SortDate" (by last modification time)
         - \c tempfile_template: (used when \c local_dir and \c atomic_transfer are set) the temporary filename prefix
           to use when transferring files to the local directory specified by \c local_dir; use \c "%s" as the
           placeholder for the target filename
@@ -683,6 +705,8 @@ public class FtpPoller {
                 conf -= "mask";
             }
         }
+
+        checkSortOptions(conf);
 
         # set options
         self += conf;
@@ -774,6 +798,22 @@ public class FtpPoller {
         # remove any trailing "/", except from the root directory
         dir =~ s/(.)\/+$/$1/;
         return dir;
+    }
+
+    #! Checks the sort options of a constructor
+    /** @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR an invalid \c sort_type or \c sort_order value
+    */
+    private static checkSortOptions(hash<auto> conf) {
+        if (exists conf.sort_type && (conf.sort_type.typeCode() != NT_INT || (conf.sort_type != SortNone
+                && conf.sort_type != SortName && conf.sort_type != SortDate))) {
+            throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", sprintf("invalid sort_type %y; expecting SortNone (%d), "
+                "SortName (%d) or SortDate (%d)", conf.sort_type, SortNone, SortName, SortDate);
+        }
+        if (exists conf.sort_order && (conf.sort_order.typeCode() != NT_INT || (conf.sort_order != OrderAsc
+                && conf.sort_order != OrderDesc))) {
+            throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", sprintf("invalid sort_order %y; expecting OrderAsc (%d) or "
+                "OrderDesc (%d)", conf.sort_order, OrderAsc, OrderDesc);
+        }
     }
 
     #! sets up the poller with an FTP connection
@@ -1115,7 +1155,7 @@ public class FtpPoller {
             logInfo("polling %y", pwd);
 
             subdir =~ s/\/+$//;
-            list<hash<FtpPollerFileEventInfo>> files = getFiles(pwd);
+            list<hash<FtpPollerFileEventInfo>> files = getFiles(pwd, sort_type, sort_order);
 
             if (files) {
                 logDetail("got new files in %y: %y", pwd, files);
