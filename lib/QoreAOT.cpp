@@ -25484,7 +25484,12 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
                         if (!s.empty() && keep_macho_global.count(s)) {
                             macho_globals.push_back(std::move(s));
                         }
-                    } else if (!s.empty() && !keep_global.count(s)) {
+                    } else if (!s.empty() && !keep_global.count(s)
+                            && !(*fl & llvm::object::SymbolRef::SF_Weak)) {
+                        // a weak symbol that is not in the module is one that the code generator adds in a
+                        // COMDAT group, such as the DW.ref.__gxx_personality_v0 of the landing pads of C++
+                        // unwinding; SplitModule promotes none to weak, and another object that defines the
+                        // group references the definition kept from it, so it stays global (qore#8077)
                         to_localize.push_back(std::move(s));
                     }
                 }
