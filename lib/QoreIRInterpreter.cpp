@@ -1933,11 +1933,7 @@ static __attribute__((noinline, cold)) void restoreOpenImplicitContexts(const Qo
             continue;
         }
         // as PopImplicitArg does
-        const QoreListNode* current = thread_get_implicit_args();
-        if (current) {
-            const_cast<QoreListNode*>(current)->deref(xsink);
-        }
-        thread_set_implicit_args(values[id].template get<QoreListNode>());
+        thread_pop_implicit_args(values[id].template get<QoreListNode>(), xsink);
     }
 }
 
@@ -10635,11 +10631,7 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_skip_code
                         save_implicit_element(static_cast<int>(old_val.getAsBigInt()));
                     } else {
                         // as PopImplicitArg does
-                        const QoreListNode* current = thread_get_implicit_args();
-                        if (current) {
-                            const_cast<QoreListNode*>(current)->deref(xsink);
-                        }
-                        thread_set_implicit_args(old_val.get<QoreListNode>());
+                        thread_pop_implicit_args(old_val.get<QoreListNode>(), xsink);
                     }
                     break;
                 }
@@ -16710,7 +16702,8 @@ load_local_done:
                         }
 
                         // an assignment past the end of a list whose element type does not take NOTHING would
-                        // leave a gap: setEntry() refuses it (qore#6435)
+                        // leave a gap: it is refused below for a value of another type, and by setEntry() for a value
+                        // of the element type (qore#6435)
                         if (!(xsink && *xsink)
                             // an element that holds a reference is assigned through it, as the AST interpreter
                             // assigns it, before the value is checked against the element type (qore#6661)
@@ -16726,7 +16719,13 @@ load_local_done:
                             // an untyped element (list, softlist, list<any>) strips the complex type of a container,
                             // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
                             if (QoreTypeInfo::hasType(vti)) {
-                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+                                // a value of another type is checked after the list can be changed and after the
+                                // gap that the assignment would leave, as the AST interpreter checks it
+                                // (qore_list_private::getLValue(), qore#6631)
+                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())
+                                        && !qore_list_private::get(*l)->checkValid(xsink)
+                                        && !qore_list_private::get(*l)->checkAssignmentGap(
+                                            static_cast<size_t>(index), xsink)) {
                                     QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
                                 }
                             } else if (entry.isPointer()) {
@@ -16803,7 +16802,11 @@ load_local_done:
                             // an untyped element (list, softlist, list<any>) strips the complex type of a container,
                             // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
                             if (QoreTypeInfo::hasType(vti)) {
-                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+                                // a value of another type is checked after the gap that the assignment would leave,
+                                // as the AST interpreter checks it (qore_list_private::getLValue(), qore#6631)
+                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())
+                                        && !qore_list_private::get(*new_l)->checkAssignmentGap(
+                                            static_cast<size_t>(index), xsink)) {
                                     QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
                                 }
                             } else if (entry.isPointer()) {
@@ -19375,14 +19378,8 @@ load_local_done:
                 // PopImplicitArg that restores it (or the frame's exit, see restoreOpenImplicitContexts()) runs, and
                 // only its owner releases it after that; taking a reference cost every element a reference, a cleanup
                 // entry and their release (qore#5670)
-                const QoreListNode* old_argv = thread_get_implicit_args();
-                // Create new argv with val as $1
-                QoreListNode* new_argv = nullptr;
-                if (!val.isNothing()) {
-                    new_argv = new QoreListNode(autoTypeInfo);
-                    qore_list_private::pushCanonical(*new_argv, val.refSelf(), xsink);
-                }
-                thread_set_implicit_args(new_argv);
+                // the new argv with val as $1 is one of the thread's spare lists, if it has one (qore#5694)
+                const QoreListNode* old_argv = thread_push_single_implicit_arg(val.refSelf(), true, xsink);
                 // Store old context as result for later restoration
                 setValueSlotDirect(values, inst->result.id, QoreValue(const_cast<QoreListNode*>(old_argv)));
                 ++ip;
@@ -19392,6 +19389,9 @@ load_local_done:
                 QoreValue argv_val = getIRValue(values, inst->operands[0]);
                 // Save old context
                 const QoreListNode* old_argv = thread_get_implicit_args();
+                // never a list whose free has started, which the reference would free again (see
+                // thread_pop_implicit_args())
+                assert(!old_argv || old_argv->reference_count());
                 if (old_argv) {
                     const_cast<QoreListNode*>(old_argv)->ref();
                 }
@@ -19411,14 +19411,8 @@ load_local_done:
             }
             case QoreIROpcode::PopImplicitArg: {
                 QoreValue old_val = getIRValue(values, inst->operands[0]);
-                QoreListNode* old_argv = old_val.get<QoreListNode>();
-                // Deref current argv
-                const QoreListNode* current = thread_get_implicit_args();
-                if (current) {
-                    const_cast<QoreListNode*>(current)->deref(xsink);
-                }
-                // Restore old context
-                thread_set_implicit_args(old_argv);
+                // releases the current argv (keeping a list that no code kept for reuse) and restores the old context
+                thread_pop_implicit_args(old_val.get<QoreListNode>(), xsink);
                 ++ip;
                 break;
             }
