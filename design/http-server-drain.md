@@ -362,9 +362,11 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   in that thread only, so a body that a task runs never takes it for an abort: the body ends the dispatch as for a
   failed `saveDispatchContext()` (the request is not handled and its connection is closed). The callback calls no
   task: another task (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is
-  released with nothing done. The runner of a dispatch whose run raises an exception calls `abortDispatch()` too,
-  before the exception is raised again: when the run took the work item, it ended the dispatch and the abort finds
-  nothing; when it did not, its runner could not call the controller, which was deleted. The abort takes no lock of
+  released with nothing done. The runner of a dispatch whose run raises an exception calls `abortDispatch()` too:
+  when the run took the work item, it ended the dispatch, the abort finds nothing and the exception is raised again;
+  when it did not, its runner could not call the controller, which was deleted: the abort ends the dispatch, and the
+  `OBJECT-ALREADY-DELETED` exception of the call, the expected end of such a task, is not raised as an unhandled
+  exception of the pool's thread (any other exception is). The abort takes no lock of
   the controller, so a stop of the listener that waits for the count never blocks it. A task costs nothing more for
   this than the cancel data given to `ThreadPool::submit()` and the dispatch runner's `try` (+3.2k Ir per call,
   debug build, ir mode): no destructor (a work item class whose destructor ended the dispatch of a task that never

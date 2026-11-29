@@ -1,0 +1,79 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread creation failures and the HTTP/1.1 tasks of a thread pool that outlives its controller
+# test-exec-mode: children - its checks run in child processes of its own binary that set their own execution modes
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#7011: the task of a queued HTTP/1.1 request that runs on a handler pool that outlived its controller, after
+    the controller was deleted, cannot call the controller: it ends the request's dispatch, and its end is not an
+    unhandled exception of the pool's thread, which the process reported on stderr.
+
+    The case of HttpServerHandlerPoolOutlivesController.qtest that runs such a task is run in a child process in each
+    execution mode; the child checks that the request's count ends and that its handler does not run, and this test
+    checks that its stderr has no unhandled exception.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpServerHandlerPoolDeletedControllerTaskTest
+
+class HttpServerHandlerPoolDeletedControllerTaskTest inherits QUnit::Test {
+    public {
+        #! the test case of the child that runs a queued task after its controller was deleted
+        const Case = "h1: a queued request that runs after the controller was deleted ends its count";
+
+        #! the execution modes of the children
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+    }
+
+    constructor() : QUnit::Test("HTTP server: a handler pool task of a deleted controller", "1.0", \ARGV) {
+        addTestCase("h1: a queued task that runs after its controller was deleted raises no unhandled exception",
+            \deletedControllerTaskTest());
+        set_return_value(main());
+    }
+
+    deletedControllerTaskTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to hold the dispatch of a thread pool");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string script = get_script_dir() + DirSep + "HttpServerHandlerPoolOutlivesController.qtest";
+        foreach string mode in (ExecModes) {
+            TmpFile err("qore-handler-pool-deleted-controller-", ".err");
+            int rc;
+            string out = backquote(sprintf("%s --enable-debug --exec-mode=%s %s --include='%s' 2>%s", qore_bin, mode,
+                script, Case, err.path), \rc);
+            string err_text = ReadOnlyFile::readTextFile(err.path) ?? "";
+            assertEq(0, rc, sprintf("%s: the child succeeds: %s%s", mode, out, err_text));
+            assertRegex("Ran [0-9]+ test cases, 1 succeeded, [0-9]+ skipped", out,
+                mode + ": the child runs the case");
+            assertNRegex("unhandled QORE", err_text, mode + ": the child raises no unhandled exception");
+        }
+    }
+}
