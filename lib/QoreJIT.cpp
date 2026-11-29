@@ -3145,8 +3145,10 @@ static uint64_t jit_env_unsigned(const char* name, uint64_t default_value) {
 
 uint64_t QoreJIT::getSplitMinIRInstructions() {
     static constinit QoreLazyValue<uint64_t> setting([]() -> uint64_t {
-        // 0 disables the split
-        return jit_env_unsigned("QORE_JIT_SPLIT_MIN_INSTS", 3000);
+        // by default, the functions over the IR budget, which stay on the IR tier without the split; none without a
+        // budget, as every function is compiled whole then; 0 disables the split
+        const uint64_t budget = getMaxJITIRInstructions();
+        return jit_env_unsigned("QORE_JIT_SPLIT_MIN_INSTS", budget ? budget + 1 : 0);
     });
     return setting.get();
 }
@@ -3762,13 +3764,6 @@ void QoreJIT::bgCompileThreadLoop() {
         // still be running on another thread.  compile_mutex is held here, so the
         // append is serialised against any other background compile.
         if (work.owned_ir_func) {
-            // the native code of a split function reads the IR-only locals that its helpers share as runtime
-            // variables, which the wrapper of the code instantiates with the other body locals: the list is
-            // published before the code, with which a call reads it (qore#6379)
-            if (!work.owned_ir_func->jit_split_helpers.empty()) {
-                mutable_uvb->jit_runtime_body_locals.store(&work.owned_ir_func->ast_visible_body_locals,
-                    std::memory_order_release);
-            }
             mutable_uvb->jit_owned_ir.push_back(std::move(work.owned_ir_func));
         }
         // Atomic store with release ordering ensures visibility before tier update

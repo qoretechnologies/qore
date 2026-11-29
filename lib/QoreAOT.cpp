@@ -3836,9 +3836,9 @@ static const AOTFnOutlineTunables& aotFnOutlineTunables() {
 }
 
 //! The thresholds of the split of a large function into bounded LLVM functions before its JIT compilation (qore#6379)
-/** The JIT outlines a function the size of its IR at least QORE_JIT_SPLIT_MIN_INSTS (QoreJIT::getSplitMinIRInstructions(),
-    0 disables the split) into regions of about QORE_JIT_SPLIT_TARGET_INSTS IR instructions; only the size of the IR
-    counts, not the number of its blocks
+/** The JIT outlines the functions that UserVariantBase::attemptJITCompilation() chooses (see
+    QoreJIT::getSplitMinIRInstructions(); QORE_JIT_SPLIT_MIN_INSTS=0 disables the split) into regions of about
+    QORE_JIT_SPLIT_TARGET_INSTS IR instructions, whatever their size
 */
 static const AOTFnOutlineTunables& jitSplitTunables() {
     static constinit QoreLazyValue<AOTFnOutlineTunables> tunables_setting([]() -> AOTFnOutlineTunables {
@@ -3846,7 +3846,8 @@ static const AOTFnOutlineTunables& jitSplitTunables() {
         const size_t min_insts = static_cast<size_t>(QoreJIT::getSplitMinIRInstructions());
         t.enabled = min_insts > 0;
         t.transform = true;
-        t.min_fn_insts = min_insts ? min_insts : SIZE_MAX;
+        // the choice is attemptJITCompilation()'s: a function over the handler budget can be smaller
+        t.min_fn_insts = min_insts ? 1 : SIZE_MAX;
         t.min_fn_blocks = SIZE_MAX;
         t.target_region_insts = static_cast<size_t>(QoreJIT::getSplitTargetIRInstructions());
         return t;
@@ -6334,32 +6335,20 @@ bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
     fn.resetSizeCaches();
 
     // the locals that a helper shares with its coordinator are on the runtime stack in both (transformRegion() takes
-    // them out of the sets of the locals with IR storage), and the shared locals that had IR storage are instantiated
-    // by the wrapper of the native code, as the other locals on the runtime stack are, as a function of a program
-    // with a debugger has all its locals there (see UserVariantBase::setCachedIR()): the native code of the
-    // coordinator and of its helpers reads them as pre-instantiated locals
-    std::unordered_set<const LocalVar*> runtime;
-    runtime.reserve(fn.ast_visible_body_locals.size());
-    for (LocalVar* lv : fn.ast_visible_body_locals) {
-        runtime.insert(lv);
-    }
-    std::vector<LocalVar*> runtime_body_locals;
-    runtime_body_locals.reserve(body_locals.size());
+    // them out of the sets of the locals with IR storage); the wrapper of the native code instantiates only those that
+    // the published IR keeps there, so the coordinator instantiates the shared locals that had IR storage itself
+    // (QoreIRFunction::jit_entry_runtime_locals), and the native code of the coordinator and of its helpers reads them
+    // as pre-instantiated locals, as the locals of a function of a program with a debugger, which are all there
     for (LocalVar* lv : body_locals) {
         const void* key = reinterpret_cast<const void*>(lv);
-        if (runtime.count(lv)) {
-            runtime_body_locals.push_back(lv);
-            continue;
-        }
         if (lv->closureUse() || !ir_storage_before.count(key) || fn.hasIRStorage(key)) {
             continue;
         }
         // demoted by a region that shares it
-        runtime_body_locals.push_back(lv);
+        fn.jit_entry_runtime_locals.push_back(lv);
         fn.pre_instantiated_locals.insert(key);
         fn.pre_instantiated_cache.insert(lv);
     }
-    fn.ast_visible_body_locals = std::move(runtime_body_locals);
 
     // the helpers run in the coordinator's frame and Program: the JIT lowering reads the function's Program, owner,
     // variant, statement block and debugger program, as its native code embeds them

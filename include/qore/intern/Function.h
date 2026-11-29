@@ -1837,13 +1837,6 @@ protected:
     //! executing on another thread when a newer one is installed.  Appended by
     //! the background compile thread under QoreJIT::compile_mutex.
     mutable std::vector<std::shared_ptr<QoreIRFunction>> jit_owned_ir;
-    //! the body locals that the wrapper of the native code of a split function instantiates (qore#6379)
-    /** The QoreIRFunction::ast_visible_body_locals of the coordinator in jit_owned_ir, which include the IR-only locals
-        of the function that its helpers share (qore_jit_split_function()); published before cached_jit_fn and never
-        cleared, as the code compiled from it is never replaced (see attemptJITRecompilation()); nullptr for a
-        function that is not split
-    */
-    mutable std::atomic<const std::vector<LocalVar*>*> jit_runtime_body_locals{nullptr};
     mutable std::atomic<JitFunctionPtr> cached_jit_fn{nullptr};
     mutable AotFunctionPtr cached_aot_fn = nullptr;
     //! the location of the body of the AOT-compiled function, which its image holds (QoreAOTFunc::body_loc)

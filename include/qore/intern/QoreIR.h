@@ -5062,6 +5062,14 @@ public:
         exists (see UserVariantBase::jit_owned_ir)
     */
     std::vector<std::unique_ptr<QoreIRFunction>> jit_split_helpers;
+    //! the locals that the JIT code of the coordinator of a split function instantiates at its entry and uninstantiates
+    //! at its exits, in their declaration order (qore#6379)
+    /** The IR-only locals that a helper shares with its coordinator are on the runtime stack in both, and the wrapper of
+        the native code (UserVariantBase::evalTiered(), execJITWithDeopt()) instantiates only the body locals that the
+        published IR keeps there: the coordinator instantiates these itself, and the coordinator and the helpers read
+        them as pre-instantiated locals
+    */
+    std::vector<LocalVar*> jit_entry_runtime_locals;
     //! the count of the on_block_exit handlers lowered for this function; numbers their names deterministically
     uint32_t handler_name_seq = 0;
     //! Source QoreFunction this IR was lowered from.

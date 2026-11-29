@@ -1028,7 +1028,14 @@ public:
         LLVM function: a function of this size or larger is compiled as a coordinator that calls helpers of about
         getSplitTargetIRInstructions() IR instructions each (qore_jit_split_function()), so that its compile cost is
         linear in its size; the budgets above then apply to each of the functions, and getMaxSplitIRInstructions() to
-        the whole function.  Override the default with QORE_JIT_SPLIT_MIN_INSTS; an invalid or empty value is ignored.
+        the whole function.  A function over getMaxJITHandlerCost() is split too.
+
+        The split costs run time: the locals that a helper shares with its coordinator are on the runtime stack, and
+        are reloaded after each call of a helper (a function with 100 locals and 25 catch blocks ran 58% more
+        instructions per call), so by default only the functions that the budgets keep on the IR tier are split: the
+        default is one more than getMaxJITIRInstructions(), and no function is split when that budget is 0 (no
+        limit), as every function is then compiled whole.  Override the default with QORE_JIT_SPLIT_MIN_INSTS, where
+        0 disables the split; an invalid or empty value is ignored.
     */
     static uint64_t getSplitMinIRInstructions();
 

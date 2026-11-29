@@ -3885,6 +3885,18 @@ void QoreIRToLLVM::emitAssignedClosureLocalInstantiation(const LocalVar* root_lo
 void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* llvm_func) {
     llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
     llvm::IRBuilder<> storage(entry, entry->begin());
+    // the coordinator of a split function instantiates the locals that its helpers share and that the wrapper does not
+    // (QoreIRFunction::jit_entry_runtime_locals, qore#6379) first, before the entry loads of its pre-instantiated
+    // locals below, which read them; they are uninstantiated last (see emitLocalUninstantiation())
+    if (!aot_mode && current_ir_func && !current_ir_func->jit_entry_runtime_locals.empty()) {
+        auto inst_fn = module.getOrInsertFunction("qore_rt_instantiate_local",
+                llvm::FunctionType::get(void_type, {ptr_type}, false));
+        llvm::IRBuilder<> first(locals_entry, locals_entry->getFirstInsertionPt());
+        for (LocalVar* var : current_ir_func->jit_entry_runtime_locals) {
+            llvm::Value* var_ptr = llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(var));
+            first.CreateCall(inst_fn, {first.CreateIntToPtr(var_ptr, ptr_type)});
+        }
+    }
     // Only an admitted native invocation owns its parameter references. The guard and debugger
     // forwarding path return without the body's local cleanup.
     llvm::IRBuilder<> init(locals_entry->getTerminator());
@@ -4607,6 +4619,15 @@ void QoreIRToLLVM::emitLocalUninstantiationIntern(llvm::Module& module) {
                     reinterpret_cast<uint64_t>(*it));
             llvm::Value* var_as_ptr = builder->CreateIntToPtr(var_ptr, ptr_type);
             builder->CreateCall(helper, {var_as_ptr, xsink_arg});
+        }
+        // the locals that the coordinator of a split function instantiated at its entry, in the reverse order
+        // (see preCreateLocalAllocas())
+        if (current_ir_func) {
+            const std::vector<LocalVar*>& runtime_locals = current_ir_func->jit_entry_runtime_locals;
+            for (auto it = runtime_locals.rbegin(); it != runtime_locals.rend(); ++it) {
+                llvm::Value* var_ptr = llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(*it));
+                builder->CreateCall(helper, {builder->CreateIntToPtr(var_ptr, ptr_type), xsink_arg});
+            }
         }
     }
 }
