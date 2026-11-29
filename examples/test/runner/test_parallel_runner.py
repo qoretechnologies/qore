@@ -205,9 +205,17 @@ class ParallelRunnerTest(unittest.TestCase):
 
     def test_longest_first(self):
         names = ["a.qtest", "b.qtest", "c.qtest", "d.qtest"]
+        # the first two tests that the runner starts wait for each other after they recorded their start, so that a
+        # third test, which starts when a slot is free, starts after both of them recorded theirs: the order of the
+        # records is that of the starts, whatever the scheduling of the processes (#7977).  mkdir is atomic: the
+        # first test to get "first" reads the FIFO, the second to get "second" writes it, and the others go on
+        self.fifo("pair")
         for name in names:
             # each test records that it started
-            self.make_test(name, 'echo "%s" >> "$SHARED/order"\n' % name)
+            self.make_test(name, 'echo "%s" >> "$SHARED/order"\n'
+                'if mkdir "$SHARED/first" 2>/dev/null; then cat "$SHARED/pair" > /dev/null\n'
+                'elif mkdir "$SHARED/second" 2>/dev/null; then echo met > "$SHARED/pair"\n'
+                'fi\n' % name)
         (self.tests / "docker_test/test-durations.tsv").write_text(
             "test\ttest-ubuntu-amd64\nexamples/test/a.qtest\t1\nexamples/test/b.qtest\t40\n"
             "examples/test/c.qtest\t5\nexamples/test/d.qtest\t30\n")

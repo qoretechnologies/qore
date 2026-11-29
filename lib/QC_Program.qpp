@@ -2175,6 +2175,11 @@ list<hash<ParseDiagnosticInfo>> Program::getParseDiagnostics() [flags=RET_VALUE_
 
     Without @ref PO_ALLOW_REPARSE, this method clears all program state including committed items.
 
+    @anchor program_pending_builtin_objects An object of a builtin class of a %Program that has code pending, or whose
+    parse was rolled back without @ref PO_ALLOW_REPARSE (such as the argument of the exception of a failed
+    \c module-python command), can still be destroyed and its pseudo-methods called: its C++ destructor and the method
+    lookup do not raise \c PROGRAM-ERROR, while its methods still do (since %Qore 3.0; issue #6752).
+
     @par Example:
     @code{.py}
 Program pgm(PO_NEW_STYLE | PO_ALLOW_REPARSE);
@@ -4841,6 +4846,9 @@ int Program::getThreadCount() [flags=CONSTANT] {
     @throw PROGRAM-THREAD-ERROR the calling thread is active in this Program
     @note Cancellable and event-driven. Does not wait for final thread-local cleanup or reserve the Program
     for parsing; callers must still handle a new thread starting before their next operation.
+    @note With waitForThread(), cancelThread() and cancelThreads(), this method lets an embedding application (such as
+    a UI) keep responding while it waits for the Program to become safe to parse or reset; these methods do not enable
+    concurrent parsing, and they never forcibly kill a native thread.
     @par Example:
     @code{.py}
 background sub () { pgm.waitForThreads(); queue.push("program-idle"); }();

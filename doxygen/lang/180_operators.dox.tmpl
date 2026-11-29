@@ -496,7 +496,10 @@ list<int> l1 = new list<int>(2);
       thread, which the code that starts the thread cannot catch; any expression can be started, not only a call, for example
       <tt><b>background</b> (g = gettid())</tt>
     - the values that the expression takes from the code that starts the thread are evaluated before the new thread is
-      started, and the results are used in the expression in the new thread: its local and thread-local variables, the
+      started, and the results are used in the expression in the new thread: its local and thread-local variables
+      (also in the arguments of a @ref new "new" expression, including <tt><b>new</b> hash&lt;K, V&gt;(...)</tt> and
+      <tt><b>new</b> list&lt;T&gt;(...)</tt>, and in the object of an object method reference, as in
+      <tt><b>background</b> f(<b>new</b> C(x))</tt> and <tt><b>background</b> (\\o.m())()</tt>), the
       members of its object that the expression reads, find expressions, closures, references and its
       @ref implicit_arguments "implicit arguments" (<tt>$1</tt>, <tt>$$</tt> and <tt>$#</tt>); a later change to a local variable
       by the code that starts the thread is not seen by the expression, and <tt>map <b>background</b> f($1), list</tt> starts a
@@ -2948,6 +2951,12 @@ if (x || y)
     @code{.py} a *= 10;@endcode
     @code{.py} period *= 2;@endcode
 
+    The value of the expression is the value stored in the \a lvalue, as for an assignment (<tt>x *= y</tt> gives
+    what <tt>x = x * y</tt> gives), in every @ref exec_mode_overview "execution mode", also when the type of the
+    \a lvalue converts the product (ex: <tt>softint v = 7; (v *= 2.5)</tt> gives \c 17, the value that \c v holds) and
+    when a \c float or \c number \a lvalue has no value (ex: <tt>*float f; (f *= 0)</tt> gives \c 0.0,
+    <tt>*number n; (n *= 2)</tt> gives \c 0n and <tt>hash&lt;string, float&gt; h = {}; (h.k *= 2)</tt> gives \c 0.0).
+
     <b>Arguments Processed by *=</b>
     |!Argument|!Processing
     |@ref date_type "date"|If the \a lvalue or the \a expression is a @ref date_type "date", the \a lvalue is assigned <tt>lvalue * expression</tt>, a @ref relative_dates "relative date" (see @ref relative_date_multiplication), which the \a lvalue's type must accept; an \a expression of type \c date on an \a lvalue whose type never accepts a date (ex: \c int, \c *int, \c float) is a parse error (see @ref compound_assignment_parse_checks "parse-time checks")
@@ -2970,6 +2979,11 @@ if (x || y)
 
     @par Example
     @code{.py} a /= 10;@endcode
+
+    The value of the expression is the value stored in the \a lvalue, as for an assignment (<tt>x /= y</tt> gives
+    what <tt>x = x / y</tt> gives), in every @ref exec_mode_overview "execution mode", also when the type of the
+    \a lvalue converts the quotient and when a \c float or \c number \a lvalue has no value (ex:
+    <tt>*float f; (f /= 2)</tt> gives \c 0.0).
 
     <b>Arguments Processed by /=</b>
     |!Argument|!Processing

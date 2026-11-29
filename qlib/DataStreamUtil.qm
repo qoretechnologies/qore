@@ -149,8 +149,22 @@ module DataStreamUtil {
     |[\c DataStream-Content-Encoding]|one of <tt>identity, bzip2, gzip, or deflate</tt>|this header is optional; <b>MUST</b> be included if DataStream data compression is used in the request body.  This header <b>MUST NOT</b> contain more than one value, if present
     |\c Transfer-Encoding|\c chunked|<b>MUST</b> be included for HTTP chunked transfers: <a href="http://tools.ietf.org/html/rfc2616#section-3.6.1">RFC-2616 3.6.1 Chunked Transfer Encoding</a>
     |\c Trailer|\c DataStream-Error|<b>MUST</b> be included as this trailer record will be sent after chunked data is transferred if an error occurs on the sending side, in which case the trailer will be assigned a string giving information about the error that occurred
+    |\c DataStream-Response-Type|\c list|<b>SHOULD</b> be included: the response is a stream of messages, which the client returns as a list of them; see @ref datastreamprotocolresponsetype
 
     @note \c "Content-Encoding" and \c "Content-Length" headers <b>MUST NOT</b> be included in DataStream chunked transfers
+
+    @section datastreamprotocolresponsetype DataStream Response Type
+
+    A DataStream server marks a response that is a stream of messages with the \c DataStream-Response-Type header
+    with the value \c list, with DataStream v1 and with the @ref connectprotocol "Connect protocol" alike.  With HTTP/2
+    and HTTP/3 a response has no chunked transfer encoding, and a Connect stream of one message has the same bytes as
+    the single response of a client-streaming RPC, so the header is what tells a client that the response is a list:
+    a client then returns a list of the messages received, whatever their number (no value for an empty stream), with
+    HTTP/1.1, HTTP/2 and HTTP/3 alike.  A response without the header (from a server that does not send it, or a
+    Connect RPC server's single response) is a list with DataStream v1 over HTTP/1.1, where its chunked transfer
+    encoding marks it, and otherwise a list only when it has more than one message.
+
+    @see @ref DataStreamUtil::ds_is_list_response() "ds_is_list_response()"
 
     @section datastreamprocotolnonchunkedresponses DataStream Non-Chunked Response Headers
 
@@ -252,6 +266,7 @@ Server: Qorus-HTTP-Server/0.3.7
     |!Header|!Value|!Description
     |\c Content-Type|\c application/connect+yaml|Same streaming content type as the request
     |[\c Connect-Content-Encoding]|e.g. \c gzip|Optional compression matching client's \c Connect-Accept-Encoding
+    |[\c DataStream-Response-Type]|\c list|Sent by a DataStream server: the response is a list of the messages of the stream (see @ref datastreamprotocolresponsetype)
 
     <b>Connect Unary Request/Response Headers</b>
     |!Header|!Value|!Description
@@ -316,6 +331,11 @@ message: "Hello, Hello, World!!"
 
 
     @section datastreamutil_v1_4 DataStreamUtil v1.4
+    - added the @ref datastreamprotocolresponsetype "DataStream-Response-Type" header
+      (@ref DataStreamUtil::DataStreamResponseType "DataStreamResponseType",
+      @ref DataStreamUtil::DataStreamResponseTypeList "DataStreamResponseTypeList") and
+      @ref DataStreamUtil::ds_is_list_response() "ds_is_list_response()", with which a DataStream server marks a
+      response that is a list (issue #7913)
     - the receive callbacks and @ref DataStreamUtil::connect_detect_protocol() "connect_detect_protocol()" read the
       fields of a message from the \c "headers" key of its hash, or from its top level (see
       @ref HttpUtil::http_get_field() "http_get_field()")
@@ -390,6 +410,18 @@ public namespace DataStreamUtil {
 
     #! HTTP trailer to be sent after chunked data has been transferred in case of an error on the sending side, giving a string describing the error
     public const DataStreamError = "DataStream-Error";
+
+    #! HTTP header with which a DataStream server marks a response that is a stream of messages (a list)
+    /** Its value is @ref DataStreamResponseTypeList; see @ref datastreamprotocolresponsetype
+
+        @since DataStreamUtil 1.4
+    */
+    public const DataStreamResponseType = "DataStream-Response-Type";
+
+    #! The value of the @ref DataStreamResponseType header that marks a response that is a stream of messages
+    /** @since DataStreamUtil 1.4
+    */
+    public const DataStreamResponseTypeList = "list";
 
     #! supported values for the DataStream-Accept-Encoding header
     public const DataStreamContentEncodingHash = {
@@ -1567,6 +1599,21 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 }
             }
         };
+    }
+
+    #! Returns @ref True if a response header marks a response that is a stream of messages (a list)
+    /** @param hdr the response header: the fields of the message, at its top level or in its \c "headers" key (see
+        @ref HttpUtil::http_get_field() "http_get_field()")
+
+        @return @ref True if the @ref DataStreamResponseType header has the value @ref DataStreamResponseTypeList
+
+        @see @ref datastreamprotocolresponsetype
+
+        @since DataStreamUtil 1.4
+    */
+    public bool sub ds_is_list_response(*hash<auto> hdr) {
+        auto v = http_get_field(hdr, DataStreamResponseType.lwr());
+        return v.typeCode() == NT_STRING && v.lwr() == DataStreamResponseTypeList;
     }
 
     #! Sets up HTTP headers for Connect streaming (chunked) data transfers

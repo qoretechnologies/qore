@@ -1137,8 +1137,12 @@ table.dropCommit();
 
         @note Each statement of getDropSql() is committed on its own, and a failed statement is rolled back: a
         partitioned table whose driver drops each partition in its own statement (as PostgreSQL does) is dropped one
-        partition per transaction, and so within the database's lock limits however many partitions it has.  Use
-        @ref drop() to execute without any transaction management.
+        partition per transaction, and so within the database's lock limits however many partitions it has.  A
+        failure leaves the statements committed before it applied: with transactional DDL, what was dropped before
+        the failure stays dropped, and a new drop finishes it.  On PostgreSQL, the drop of a partitioned table that
+        an object outside it (such as a view or a foreign key of another table) depends on fails before any partition
+        is dropped, unless the \c cascade or \c force option is given.  Use @ref drop() to execute without any
+        transaction management, in the caller's transaction.
     */
     dropCommit(*hash<auto> opt) {
         on_error ds.rollback();

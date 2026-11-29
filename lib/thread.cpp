@@ -1263,6 +1263,12 @@ public:
     QoreSandboxBudgetStack sandbox_budgets;
     const QoreSandboxProvenanceHelper* trusted_policy_boundary = nullptr;
     unsigned trusted_policy_depth = 0;
+    //! the sandbox context of the thread when the innermost trusted policy region started (qore#7962)
+    /** The policy that the region masks is that of the code that entered it: a context that the code of the region
+        sets itself (SandboxManager::callGoverned() and SandboxManager::callGovernedComposed() in a system-policy
+        capability) still governs its policy checks
+    */
+    const QoreSandboxContext* trusted_policy_context = nullptr;
 
     // current namespace context for parsing
     qore_ns_private* current_ns = nullptr;
@@ -8049,7 +8055,8 @@ static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id
     const bool chain_clear = cacheable && cur_ctx->sandboxChainClear(td->current_pgm, gen);
     // an operation continued for another thread is governed by the sandbox of the thread that started it; the
     // Program of such a manager is only known by its ID (see get_cancel_scope_pgm_id())
-    const QoreSandboxContext* continued = (policy && td->trusted_policy_depth) ? nullptr : td->sandbox_context;
+    const QoreSandboxContext* continued = (policy && td->trusted_policy_depth
+        && td->sandbox_context == td->trusted_policy_context) ? nullptr : td->sandbox_context;
     // a continued operation that only an inherited sandbox governed does not count for the creator of a capability
     // scope, as the inherited sandbox does not (qore_scope_creator_is_sandboxed())
     if (skip_inherited && continued && continued->inherited_only) {
@@ -8297,7 +8304,7 @@ static bool visit_thread_provenance(ThreadData* td, bool policy, bool skip_inher
             return false;
         }
     }
-    if (!policy || !td->trusted_policy_depth) {
+    if (!policy || !td->trusted_policy_depth || td->sandbox_context != td->trusted_policy_context) {
         const QoreSandboxContext* ctx = td->sandbox_context ? td->sandbox_context
             : ((skip_inherited && skip_inherited_for_creator(td)) ? nullptr : td->inherited_sandbox_context);
         if (skip_inherited && ctx && ctx->inherited_only) {
@@ -11749,7 +11756,9 @@ QoreSandboxTrustedPolicyHelper::QoreSandboxTrustedPolicyHelper() {
     assert(td);
     old_boundary = td->trusted_policy_boundary;
     old_depth = td->trusted_policy_depth;
+    old_context = td->trusted_policy_context;
     td->trusted_policy_boundary = td->sandbox_provenance;
+    td->trusted_policy_context = td->sandbox_context;
     ++td->trusted_policy_depth;
 }
 
@@ -11757,6 +11766,7 @@ QoreSandboxTrustedPolicyHelper::~QoreSandboxTrustedPolicyHelper() {
     ThreadData* td = thread_data.get();
     td->trusted_policy_boundary = old_boundary;
     td->trusted_policy_depth = old_depth;
+    td->trusted_policy_context = old_context;
 }
 
 QoreSandboxContextHelper::QoreSandboxContextHelper(const QoreSandboxContext& ctx) {
@@ -11944,12 +11954,14 @@ private:
 };
 }
 
-QoreValue qore_sandbox_call_governed(const ResolvedCallReferenceNode* factory, QoreProgram* governed,
-        const QoreListNode* args, ExceptionSink* xsink) {
+//! implements SandboxManager::callGoverned() and, with \a compose, SandboxManager::callGovernedComposed() (qore#7962)
+static QoreValue qore_sandbox_call_governed_intern(const ResolvedCallReferenceNode* factory, QoreProgram* governed,
+        const QoreListNode* args, bool compose, const char* meth, ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
     // trusted code only: no restricting sandbox governs it (code that a trusted, governed, sandbox governs is
-    // trusted; qore#7737), it is not restricted by a flag, and its domains are not restricted
-    {
+    // trusted; qore#7737), it is not restricted by a flag, and its domains are not restricted; a composition never
+    // weakens the sandbox that governs the calling code, so it may be called by code that one governs (qore#7962)
+    if (!compose) {
         if (qore_caller_is_restricted()) {
             xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "SandboxManager::callGoverned() can only be called "
                 "by code that no restricting sandbox governs");
@@ -11957,17 +11969,21 @@ QoreValue qore_sandbox_call_governed(const ResolvedCallReferenceNode* factory, Q
         }
     }
     if (qore_get_calling_code_restrictions(td)) {
-        xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "SandboxManager::callGoverned() can only be called by "
-            "code whose functional domains are not restricted");
+        xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "SandboxManager::%s() can only be called by code "
+            "whose functional domains are not restricted", meth);
         return QoreValue();
     }
     // the factory is host code: code that restricted or sandboxed code created would run with the host's options
     if (qore_callable_origin_restrictions_po(factory)) {
-        xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "the factory of SandboxManager::callGoverned() must be "
-            "code of the host: it was created by code whose functional domains are restricted");
+        xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "the factory of SandboxManager::%s() must be code of "
+            "the host: it was created by code whose functional domains are restricted", meth);
         return QoreValue();
     }
-    {
+    // the sandbox provenance of the factory: callGoverned() replaces the sandbox of the calling code, so a factory
+    // that restricted code created is refused; a composition keeps every sandbox, and the factory's provenance only
+    // adds its sandbox to the composition when the factory runs, so a factory that host code created while it serves
+    // a sandboxed caller can be composed (qore#7962)
+    if (!compose) {
         QoreSandboxContext* creation = qore_get_call_reference_provenance(factory);
         if (creation) {
             // restricted code (qore#7737): a factory that the code of a trusted (governed) sandbox created, for no
@@ -11975,25 +11991,27 @@ QoreValue qore_sandbox_call_governed(const ResolvedCallReferenceNode* factory, Q
             const bool restricted = qore_sandbox_context_is_restricted(creation);
             creation->deref();
             if (restricted) {
-                xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "the factory of SandboxManager::callGoverned() "
-                    "must be code of the host: it was created by restricted code");
+                xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "the factory of SandboxManager::%s() must be "
+                    "code of the host: it was created by restricted code", meth);
                 return QoreValue();
             }
         }
     }
     qore_program_private* gpriv = qore_program_private::get(*governed);
     if (gpriv->isTornDown()) {
-        xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "the governed Program of SandboxManager::callGoverned() "
-            "has been deleted");
+        xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "the governed Program of SandboxManager::%s() has "
+            "been deleted", meth);
         return QoreValue();
     }
     // its sandbox: its own manager combined with the sandbox of the code that created it
     QoreSandboxManager* sm = gpriv->getSandboxManagerRef();
     if (!sm) {
-        xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "the governed Program of SandboxManager::callGoverned() "
-            "has no sandbox manager");
+        xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "the governed Program of SandboxManager::%s() has "
+            "no sandbox manager", meth);
         return QoreValue();
     }
+    // released on every exit, unless the context takes the reference over (exception-safe)
+    ReferenceHolder<QoreSandboxManager> sm_holder(sm, nullptr);
     // the sandbox of the governed Program governs the call as the sandbox of a continued operation does: the objects
     // that the factory creates have it as their provenance; the factory runs with the host's parse options, so its
     // objects record no restrictions (the context takes over the references)
@@ -12004,22 +12022,87 @@ QoreValue qore_sandbox_call_governed(const ResolvedCallReferenceNode* factory, Q
             ctx->deref();
         }
     } holder{new QoreSandboxContext(false)};
-    // no restricting sandbox governs the calling code (checked above); the context captured the trusted (governed)
-    // sandbox of the calling code, if any (qore#7737), which still governs that code through its Program on the
-    // stack: the context is the governed Program's sandbox
-    for (QoreSandboxManager** m : {&holder.ctx->manager, &holder.ctx->policy_manager}) {
-        if (*m) {
-            (*m)->deref(nullptr);
-            *m = nullptr;
+    if (!compose) {
+        // no restricting sandbox governs the calling code (checked above); the context captured the trusted
+        // (governed) sandbox of the calling code, if any (qore#7737), which still governs that code through its
+        // Program on the stack: the context is the governed Program's sandbox
+        for (QoreSandboxManager** m : {&holder.ctx->manager, &holder.ctx->policy_manager}) {
+            if (*m) {
+                (*m)->deref(nullptr);
+                *m = nullptr;
+            }
+        }
+        holder.ctx->manager = sm_holder.release();
+        sm->ref();
+        holder.ctx->policy_manager = sm;
+    }
+    // a policy governs the calling code: not where no sandbox governs it, nor in a system-policy capability, whose
+    // policy is masked; the composition then keeps its application (qore#7962)
+    const bool caller_policy = compose && holder.ctx->policy_manager;
+    if (compose) {
+        // the composition of the sandbox that governs the calling code, for each purpose as the context captured it
+        // (the governance of the code, and its policy checks with the barrier rules of the enforcement), and the
+        // governed Program's sandbox: every member must allow (qore#7962)
+        try {
+            for (QoreSandboxManager** m : {&holder.ctx->manager, &holder.ctx->policy_manager}) {
+                QoreSandboxManager* combined = QoreSandboxComposition::combine({*m, sm});
+                if (*m) {
+                    (*m)->deref(nullptr);
+                }
+                *m = combined;
+            }
+        } catch (std::bad_alloc&) {
+            xsink->outOfMemory();
+            return QoreValue();
+        }
+        // the sandboxes of different tenants are never composed: the composition would be mixed (fails closed); the
+        // sandbox provenance of the factory, which joins the composition when the factory runs, counts as well
+        bool mixed = false;
+        {
+            std::string domain;
+            QoreSandboxContext* creation = qore_get_call_reference_provenance(factory);
+            struct CreationHolder {
+                QoreSandboxContext* ctx;
+                ~CreationHolder() {
+                    if (ctx) {
+                        ctx->deref();
+                    }
+                }
+            } creation_holder{creation};
+            try {
+                for (QoreSandboxManager* m : {holder.ctx->manager, holder.ctx->policy_manager}) {
+                    ReferenceHolder<QoreSandboxManager> all(creation
+                        ? QoreSandboxComposition::combine({m, m == holder.ctx->manager ? creation->manager
+                            : creation->policy_manager})
+                        : (m ? (m->ref(), m) : nullptr), nullptr);
+                    if (QoreSandboxComposition::foldIsolationDomain(*all, domain) < 0) {
+                        mixed = true;
+                        break;
+                    }
+                }
+            } catch (std::bad_alloc&) {
+                xsink->outOfMemory();
+                return QoreValue();
+            }
+        }
+        if (mixed) {
+            xsink->raiseException("SANDBOX-CALL-GOVERNED-ERROR", "SandboxManager::%s(): the sandbox of the governed "
+                "Program and the sandbox that governs the calling code have different isolation domains", meth);
+            return QoreValue();
         }
     }
-    holder.ctx->manager = sm;
-    sm->ref();
-    holder.ctx->policy_manager = sm;
-    holder.ctx->pgm_id = governed->getProgramId();
-    // the work of the call belongs to the application of the governed Program (see qore_governed_app_applies()), also
-    // the work of the code of another Program that the factory calls (qore#7148)
-    holder.ctx->app_id = governed->getProgramId();
+    // a composition for code whose policy a sandbox governs keeps the calling code's Program and application: the
+    // work of the call stays the calling code's, and is charged to its budgets and limits as well as to those of the
+    // governed Program, so that code cannot move its work onto a Program that it holds (qore#7962); else (code that no
+    // sandbox governs, also code restricted by a flag only that calls host code, or a system-policy capability), the
+    // work belongs to the governed Program's application, as for callGoverned()
+    const bool keep_caller = caller_policy && holder.ctx->app_id;
+    if (!keep_caller) {
+        holder.ctx->pgm_id = governed->getProgramId();
+        // the work of the call belongs to the application of the governed Program (see qore_governed_app_applies()),
+        // also the work of the code of another Program that the factory calls (qore#7148)
+        holder.ctx->app_id = governed->getProgramId();
+    }
     QoreSandboxContextHelper sandbox_helper(*holder.ctx);
     // a call of the governed sandbox: its call budgets (time, CPU, stack, memory) count the factory's work, as they
     // count a call into the governed Program (a call made inside a budget of the manager starts none)
@@ -12030,9 +12113,20 @@ QoreValue qore_sandbox_call_governed(const ResolvedCallReferenceNode* factory, Q
         }
     } budget_helper{td};
     td->sandbox_budgets.enter(td->tid, sm, &budget_helper);
-    // the work that it starts belongs to the application of the governed Program
-    QoreGovernedAppHelper app_helper(td, governed->getProgramId());
+    // the work that it starts belongs to the application of the governed Program, or of the calling code for a
+    // composition that keeps it
+    QoreGovernedAppHelper app_helper(td, keep_caller ? holder.ctx->app_id : governed->getProgramId());
     return factory->execValue(args, xsink);
+}
+
+QoreValue qore_sandbox_call_governed(const ResolvedCallReferenceNode* factory, QoreProgram* governed,
+        const QoreListNode* args, ExceptionSink* xsink) {
+    return qore_sandbox_call_governed_intern(factory, governed, args, false, "callGoverned", xsink);
+}
+
+QoreValue qore_sandbox_call_governed_composed(const ResolvedCallReferenceNode* factory, QoreProgram* governed,
+        const QoreListNode* args, ExceptionSink* xsink) {
+    return qore_sandbox_call_governed_intern(factory, governed, args, true, "callGovernedComposed", xsink);
 }
 
 QoreSubmitterRestrictionsHelper::QoreSubmitterRestrictionsHelper(const QoreParseOptions& restrictions)
