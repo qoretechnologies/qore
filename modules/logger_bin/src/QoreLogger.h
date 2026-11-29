@@ -229,6 +229,17 @@ protected:
     //! The lock to protect object manipulation
     QoreRWLock lock;
 
+#ifdef DEBUG
+public:
+    //! Runs \a code with the lock that the visitor of the registration walks try-locks held for writing (tests,
+    //! qore#7882)
+    DLLLOCAL void dbgWithLock(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
+        QoreAutoRWWriteLocker awl(lock);
+        code->execValue(nullptr, xsink).discard(xsink);
+    }
+protected:
+#endif
+
     DLLLOCAL QoreLoggerLevel* getLoggerLevel(ExceptionSink* xsink, bool effective = true);
 
     DLLLOCAL void logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,

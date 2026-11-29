@@ -39990,6 +39990,14 @@ static QoreValue f_dbg_registration_walk_busy(const QoreListNode* params, Runtim
     return QoreValue();
 }
 
+//! Makes the next marking walk of the thread that runs with a lock held take the lock of the captured variable at the
+//! given index of the first closure that it reads as held by another thread (qore#7882)
+static QoreValue f_dbg_registration_closure_busy(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_set_closure_capture_busy((int)get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
+}
+
 //! Sets the code that the next lvalue write of a registered object of the calling thread runs with the object's lock
 //! released while it waits for the lock of an object of its value (qore#7882)
 static QoreValue f_dbg_registered_write_wait_hook(const QoreListNode* params, RuntimeConfig& rc,
@@ -40729,6 +40737,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_file_with_io_lock", f_dbg_file_with_io_lock, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "file", codeTypeInfo,
         QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_registration_closure_busy", f_dbg_registration_closure_busy, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "index");
     qns.addBuiltinVariant("dbg_registration_walk_busy", f_dbg_registration_walk_busy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_registered_write_wait_hook", f_dbg_registered_write_wait_hook, QCF_NO_FLAGS,

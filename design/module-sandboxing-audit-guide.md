@@ -620,20 +620,36 @@ Further rules of the generic path:
   and the reason:
   - the thread holds the lock of an object of the value itself, or of a variable that a closure of it captured
   - the private data of an object cannot be read now: its visitor does not wait for a lock that another thread holds.
-    The visitors that can refuse so are those of the `logger_bin` classes `Logger`, `LoggerAppender`,
-    `LoggerPattern` and `LoggerEvent`, whose locks are held while Qore code runs (filters, rendering), so that waiting
-    for them could deadlock.  `File` does not refuse: its visitor reads the event argument with a small lock of its
+    The complete set of visitors that try-lock, and so refuse ("busy": the store was not made and can be made again):
+    `Logger` and `LoggerAppender` and its subclasses (`tryrdlock`: refused while a writer holds the lock, such as a
+    setter), `LoggerEvent` (`m0`) and `LoggerPattern` and `LoggerLayoutPattern` (`m`), whose locks can be taken with
+    the lock of an object held or around a member write, so that waiting for them could deadlock; a new visitor that
+    try-locks must be added to this list.  A host should not store an object that a tenant can lock (keep busy) into
+    a registered graph.  qore#8061 tracks a small lock of their own for what the visitors read, after which they
+    leave the set.  Refused for good, not busy: the private data of an `AbstractPollableIoObjectBase` that is not a
+    `File`, and a `Logger` with an appender or parent that was deleted.  The visitors that wait for their lock:
+    `Queue`, `LazySharedValue`, `LazySharedMap` and the event argument of `File` (all held only briefly, with no Qore
+    code run)  `File` does not refuse: its visitor reads the event argument with a small lock of its
     own (`qore_qf_private::event_m`), taken only briefly and never across I/O, not with the lock that a read holds
     while it blocks; it also gives the values that its event queue holds, which only the file reaches (qore#7848),
     with the queue's lock, which a queue holds only briefly (it releases values with it released)
   - an allocation failure
   - a cancellation or an interrupt of the thread
   - the two refusals of the lvalue write below: "changed meanwhile" and "busy".
-  The objects that a failed walk marked stay marked, with the pending bit (over-marking): code that a sandbox
-  governs cannot change them, nor use them as registered objects (attach them to a registered object, store them in
-  one: the registered-value check refuses an object whose contents are still to be read as one that is not
-  registered), and the next walk that reaches them reads them.  This applies to over-marked objects of the tenant too:
-  their own tenant cannot change them any more.  A host walk that reaches over-marked objects reads them again in
+  The objects that a failed walk marked stay marked, with the pending bit (over-marking), and the next walk that
+  reaches them reads them; an object that holds nothing that the walk reads (no members, and private data whose
+  contents the walk does not read, such as a `Queue`'s) is marked done at once, with its read lock held
+  (`qore_object_private::markRegisteredIfNothingToRead()`), so that it never stays pending.  Code that a sandbox
+  governs cannot use such an object as a registered object (attach it
+  to a registered object, store it in one: the registered-value check refuses an object whose contents are still to
+  be read as one that is not registered).  A governed change of such an object first reads it on demand, with a walk
+  that the governed caller's sandbox limits stop (`qore_object_private::completePendingForGoverned()`), and is
+  refused only if that walk cannot finish: the builtin mutators (`qore_check_registered_object_change()`, called
+  first with no lock held; also for the object values of the change), the C++ member-write API and the merges whose
+  lvalue holds no lock.  A member write of an lvalue, whose check runs with the object's lock held, where no walk
+  can run, refuses a governed change of an object that is still pending until a later walk reads it (the next
+  governed builtin change or C++ member write of the object, or a host walk that reaches it).  This applies to
+  over-marked objects of the tenant too.  A host walk that reaches over-marked objects reads them again in
   full, so a tenant that makes walks fail can make later walks that reach the same graph re-read it; that cost is
   bounded by the graph that the tenant allocated, and paid per walk.  Everything that can refuse the change
   is decided before the walk (the shared and registered rules, the type of the member, the routing to a setter);
@@ -690,7 +706,10 @@ Further rules of the generic path:
   stores it only if that returns 0; as a registration can accept the object between the call and the store (and its
   visitor read the storage before the value is in it), the class reads `qore_object_is_registered()` before the call
   and again with the lock of its storage held, and if the object was registered meanwhile, releases the lock and
-  calls it again (see the contract in `qore/QoreSharedObject.h`); one that hands a stored value out marks it with
+  calls it again (see the contract in `qore/QoreSharedObject.h`: a governed store is not checked again then, which is
+  the same as a store made before the registration; with no lock shared with a foreign runtime, a second mark that
+  fails makes the class remove the value again, or every getter hand values out through
+  `qore_registered_object_hand_out()`); one that hands a stored value out marks it with
   `qore_registered_object_hand_out()`, with no lock of its storage held, and does not hand it out if that returns
   non-zero.  The contract covers only what the module stores or hands out itself: a change that a foreign runtime
   makes on its own (Java code that sets a field) is out of its scope; a class with no visitor needs no check under a

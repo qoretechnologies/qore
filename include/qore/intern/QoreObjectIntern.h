@@ -100,6 +100,8 @@ enum QoreRegisteredMarkReason : int {
     QRMR_SELF_LOCKED,
     //! the visitor of the private data of a builtin class cannot read it now
     QRMR_PRIVATE_DATA,
+    //! the visitor of the private data of a builtin class cannot read it now, as another thread holds its lock
+    QRMR_PRIVATE_DATA_BUSY,
     //! the thread holds the lock of a variable that a closure of the value captured
     QRMR_CLOSURE_LOCKED,
     //! an allocation failed
@@ -206,6 +208,9 @@ DLLLOCAL void qore_dbg_set_registration_walk_busy_once();
 class File;
 //! Runs \a code with the lock of \a f held that a read holds while it blocks (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_file_with_io_lock(File* f, const ResolvedCallReferenceNode* code, ExceptionSink* xsink);
+//! Makes the next walk of the thread that runs with a lock held take the lock of the captured variable at \a index of
+//! the first closure that it reads as held by another thread (DEBUG builds; qore#7882)
+DLLLOCAL void qore_dbg_set_closure_capture_busy(int index);
 //! Returns true once after qore_dbg_set_registration_walk_busy_once() (DEBUG builds; qore#7882)
 DLLLOCAL bool qore_dbg_registration_walk_busy_once();
 //! Sets the code that an lvalue write of a registered object runs with the object's lock released while it waits for
@@ -286,6 +291,17 @@ public:
             entries.push_back({i.first, i.second.first});
             i.second.first->ref();
         }
+    }
+
+    //! returns true if \a pred returns true for the class ID of an entry of private data, not counting the virtual
+    //! entries of base classes (qore#7882)
+    DLLLOCAL bool anyEntry(bool (*pred)(qore_classid_t)) const {
+        for (const auto& i : keymap) {
+            if (i.second.first && !i.second.second && pred(i.first)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     DLLLOCAL void addToString(QoreString* str) const {
@@ -611,6 +627,13 @@ public:
         share_state.fetch_or(ShareRegistered, std::memory_order_release);
     }
 
+    //! Marks the object as registered and done if it holds nothing that a marking walk reads: no members and no private
+    //! data for which \a reads returns true; decided with its read lock held, taken only if it is free now, so that a
+    //! member write made meanwhile is checked as for a registered object (qore#7882)
+    /** @return true if the object was marked done, false if it must be read (or its lock is not free now)
+    */
+    DLLLOCAL bool markRegisteredIfNothingToRead(bool (*reads)(qore_classid_t));
+
     //! Returns the ShareShared and ShareRegistered bits of the object (qore#7882)
     DLLLOCAL uint8_t getShareBits() const {
         return share_state.load(std::memory_order_acquire) & (ShareShared | ShareRegistered);
@@ -682,6 +705,14 @@ public:
     //! contents are still to be read (ShareRegisteredPending; qore#7882)
     DLLLOCAL void raiseRegisteredPendingError(const char* what, ExceptionSink* xsink) const;
 
+    //! For a governed check of the object \a o (this object): if its contents are still to be read
+    //! (ShareRegisteredPending), reads them with a walk that the governed caller's sandbox limits stop; returns 0 if
+    //! the object is done then, or raises SANDBOX-REGISTRATION-ERROR (with \a what; nothing raised if it is nullptr)
+    //! and returns -1 if that walk cannot finish (qore#7882)
+    /** Called with no lock held, as the walk waits for the locks of the objects that it reads
+    */
+    DLLLOCAL int completePendingForGoverned(const QoreObject* o, const char* what, ExceptionSink* xsink) const;
+
 
     //! Raises the SANDBOX-REGISTRATION-ERROR of a refused change of the object, which is registered
     DLLLOCAL void raiseRegisteredChangeError(const char* what, const char* reason, ExceptionSink* xsink) const;
@@ -702,7 +733,11 @@ public:
     //! Returns 0 if the calling code can merge \a h into the members of the object, which is shared, 1 if it can and
     //! is code that no sandbox governs merging into a registered object (whose merge marks what it adds before it
     //! stores it, see mergeImpl()), or raises an exception and returns -1 (qore#6843, qore#7882)
-    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink) const;
+    /** \a may_walk: no lock of an lvalue is held, so that the contents of an object that are still to be read can be
+        read first (completePendingForGoverned())
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink,
+            bool may_walk = false) const;
     //! Returns 0 if the calling code can merge the members of another object into the object, 1 if it can and is code
     //! that no sandbox governs merging into a registered object (see mergeImpl()), or raises an exception and returns
     //! -1 (qore#6843, qore#7882)

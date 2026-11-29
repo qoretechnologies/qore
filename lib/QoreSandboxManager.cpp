@@ -3201,6 +3201,16 @@ int private_data_rule(qore_classid_t cid, q_private_data_values_t& visitor) {
     visitor = i->second;
     return visitor ? 2 : 1;
 }
+
+//! returns true if the marking walk reads the private data of the class with ID \a cid: it has a visitor, and is not a
+//! queue, whose contents are channel data (qore#7882)
+bool private_data_needs_read(qore_classid_t cid) {
+    if (cid == CID_QUEUE) {
+        return false;
+    }
+    q_private_data_values_t visitor = nullptr;
+    return private_data_rule(cid, visitor) == 2;
+}
 }
 
 void qore_class_set_private_data_value_free(const QoreClass* cls) {
@@ -3556,6 +3566,9 @@ private:
     }
 };
 
+//! set by qore_private_data_values_busy() (qore#7882)
+thread_local bool qore_private_data_visit_busy = false;
+
 #ifdef DEBUG
 //! the code that the marking walk of the thread runs with each object that it marked, before it reads what the object
 //! holds; True from it makes the contents be taken as unreadable (tests, qore#7882)
@@ -3846,6 +3859,15 @@ private:
         if (!visited.insert(obj).second) {
             return;
         }
+        // an object that holds nothing that the walk reads (no members, and private data whose contents it does not
+        // read, such as a queue's) is done at once, so that it never stays pending (qore#7882); not with the contents
+        // hook of a test
+#ifdef DEBUG
+        if (!qore_dbg_registration_contents_hook)
+#endif
+        if (opriv->markRegisteredIfNothingToRead(private_data_needs_read)) {
+            return;
+        }
         // queued before it is referenced, so that a failed allocation leaves no reference behind
         objects.push_back(nullptr);
         obj->ref();
@@ -3860,8 +3882,12 @@ private:
         found stay marked and queued)
     */
     int walkContents(const std::vector<QoreValue>& start) {
-        std::vector<const void*> log;
-        seen_log = &log;
+        // the log is needed only when the walk can stop for a lock (no_wait)
+        std::unique_ptr<std::vector<const void*>> log;
+        if (no_wait) {
+            log.reset(new std::vector<const void*>);
+        }
+        seen_log = log.get();
         struct LogHelper {
             std::vector<const void*>*& seen_log;
             ~LogHelper() {
@@ -3914,7 +3940,8 @@ private:
                         return -1;
                     }
                     if (rc > 0) {
-                        for (const void* p : log) {
+                        assert(log);
+                        for (const void* p : *log) {
                             visited.erase(p);
                         }
                         return 1;
@@ -3950,6 +3977,16 @@ private:
             const ClosureVarValue* busy = nullptr;
             int rc = closure->getCapturedValuesForCheck(captured.values, true, no_wait ? &busy : nullptr);
             if (rc == -2) {
+                // the values read before the variable whose lock another thread holds are kept with the visited
+                // nodes, so that none of them is released with the lock that the thread holds (one of them can be the
+                // last reference to a value that another thread replaced meanwhile)
+                for (QoreValue& c : captured.values) {
+                    if (c.hasNode()) {
+                        keep.push_back(QoreValue());
+                        keep.back() = c;
+                        c = QoreValue();
+                    }
+                }
                 blocked_cvv = busy;
                 return 1;
             }
@@ -4064,9 +4101,10 @@ private:
             visited_pd.push_back(i.second);
             // the entry is added first, so that an allocation failure leaves no list unreleased
             values.push_back(QoreValue());
+            qore_private_data_visit_busy = false;
             QoreListNode* pd_values = visitor(i.second);
             if (!pd_values) {
-                setFailure(QRMR_PRIVATE_DATA, obj);
+                setFailure(qore_private_data_visit_busy ? QRMR_PRIVATE_DATA_BUSY : QRMR_PRIVATE_DATA, obj);
                 return -1;
             }
             // the list is released with the values read
@@ -4472,6 +4510,10 @@ bool qore_registered_change_passes(const QoreValue old_value, const QoreValue ne
     return true;
 }
 
+void qore_private_data_values_busy() {
+    qore_private_data_visit_busy = true;
+}
+
 QoreRegisteredMarkWalk* qore_registered_mark_walk_new(bool governed) {
     return new QoreRegisteredGraphMarker(governed);
 }
@@ -4482,6 +4524,9 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
             return "the thread holds the lock of an object of class '" + fail.class_name + "' itself";
         case QRMR_PRIVATE_DATA:
             return "the private data of an object of class '" + fail.class_name + "' cannot be read now";
+        case QRMR_PRIVATE_DATA_BUSY:
+            return "busy: another thread holds the lock of the private data of an object of class '" + fail.class_name
+                + "'";
         case QRMR_CLOSURE_LOCKED:
             return "the thread holds the lock of a variable that a closure of the value captured";
         case QRMR_CANCELLED:
@@ -4490,9 +4535,7 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
             return "busy: another thread holds the lock of " + fail.class_name + ", and the thread holds a lock that "
                 "it cannot release to wait for it";
         case QRMR_CHANGED:
-            return "changed meanwhile: another thread changed the member while the thread waited, with the lock of the "
-                "object released, for the lock of " + fail.class_name + "; the change was computed from the value "
-                "that the member held before";
+            return "changed meanwhile";
         case QRMR_OUT_OF_MEMORY:
         default:
             return "out of memory";
@@ -4502,7 +4545,20 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
 void qore_registered_raise_mark_error(const QoreRegisteredMarkFailure& fail, const char* what,
         const char* class_name, ExceptionSink* xsink) noexcept {
     try {
+        // a write computed from the member's value that another writer of the member raced with: no marking failed
+        if (fail.reason == QRMR_CHANGED) {
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s an object of class '%s': the change was "
+                "not made: changed meanwhile: another thread changed the member while the thread waited, with the "
+                "object's lock released, for the lock of %s, and the change was computed from the value that the "
+                "member held before; writers of the same member of a registered object must be serialized",
+                what, class_name ? class_name : "<unknown>", fail.class_name.c_str());
+            return;
+        }
         std::string desc = qore_registered_mark_failure_desc(fail);
+        // a lock that another thread holds: the change can be made again once it is released
+        if (fail.reason == QRMR_BUSY || fail.reason == QRMR_PRIVATE_DATA_BUSY) {
+            desc += "; the change was not made and can be made again";
+        }
         if (class_name) {
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s an object of class '%s': the change was "
                 "not made, as a process-wide registration accepted the object, and the objects of the new value "
@@ -4645,7 +4701,7 @@ void qore_dbg_run_registration_mark_hook(ExceptionSink* xsink) {
 
 namespace {
 std::atomic<bool> qore_dbg_registered_store_fails{false};
-std::atomic<bool> qore_dbg_registration_walk_busy{false};
+thread_local bool qore_dbg_registration_walk_busy = false;
 //! the code that the next lvalue write of a registered object of the thread runs while it waits, see
 //! qore_dbg_set_registered_write_wait_hook()
 thread_local ResolvedCallReferenceNode* qore_dbg_registered_write_wait_hook = nullptr;
@@ -4669,11 +4725,13 @@ void qore_dbg_run_registered_write_wait_hook(ExceptionSink* xsink) {
 }
 
 void qore_dbg_set_registration_walk_busy_once() {
-    qore_dbg_registration_walk_busy.store(true, std::memory_order_relaxed);
+    qore_dbg_registration_walk_busy = true;
 }
 
 bool qore_dbg_registration_walk_busy_once() {
-    return qore_dbg_registration_walk_busy.exchange(false, std::memory_order_relaxed);
+    bool rv = qore_dbg_registration_walk_busy;
+    qore_dbg_registration_walk_busy = false;
+    return rv;
 }
 
 void qore_dbg_set_registered_store_fails() {

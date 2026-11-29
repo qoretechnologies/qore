@@ -256,6 +256,11 @@ DLLEXPORT bool qore_object_is_registered(const QoreObject* obj);
     - code under an isolation domain: refused; restricted code is refused a change of an object that is also shared
       (\c SHARED-OBJECT-ERROR, the shared-object rule)
 
+    For code that a sandbox governs, an object (or an object value of the change) whose contents a marking walk left
+    to be read (one that failed, or that still runs) is read first, with a walk that the caller's sandbox limits stop;
+    the change is refused only if that walk cannot finish.  Call it first, with no lock held that such a walk can wait
+    for (it waits for the locks of the objects that it reads).
+
     It fails closed: a change is refused if the governing sandbox cannot be resolved.  A change that the object's own
     class code makes in an update scope for it (qore_update_shared_object()) is allowed, as for a shared object.
 
@@ -336,7 +341,11 @@ for (;;) {
     break;
 }
     @endcode
-    Once \a parent is registered, it stays registered, so the loop runs at most twice.
+    Once \a parent is registered, it stays registered, so the loop runs at most twice.  For code that a sandbox
+    governs, the value was checked (by the core before it called a gate, or by qore_check_registered_object_change())
+    while \a parent was not registered; the second call marks it without checking it again: the result is the same as
+    a store made before the registration, which then registered the value with \a parent, as a registration of code
+    that no sandbox governs registers what it holds (it is serializable).
 
     The scope of the contract, for modules that keep Qore values in a foreign runtime (such as \c jni):
     - it covers only the values that the module itself stores (through its gates, accessors and methods) or hands out
@@ -346,7 +355,10 @@ for (;;) {
       storage; a class with no visitor, whose stored values the registration walks never read, needs no check under a
       lock, as long as every getter that hands a stored value out marks it with qore_registered_object_hand_out()
       first; with no lock shared with the foreign side, the class makes the second qore_object_is_registered() test
-      after its store, and calls this function again (on the stored value) if the object was registered meanwhile
+      after its store, and calls this function again (on the stored value) if the object was registered meanwhile; if
+      that call fails, the value is in a registered object unmarked: the class removes it again (restoring what the
+      storage held before) and raises the exception; a class that cannot remove it must hand out every stored value
+      through qore_registered_object_hand_out(), which marks or refuses it
     - a static store (a static accessor, which gets a class and no object) has no registered owner: nothing is marked
       for it, and the value is outside the registered graphs, as the public static members of classes are (qore#7938);
       a registered object that hands such a value out marks it with qore_registered_object_hand_out()

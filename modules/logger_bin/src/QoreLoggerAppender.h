@@ -130,6 +130,17 @@ protected:
     // Read-write lock
     QoreRWLock lock;
 
+#ifdef DEBUG
+public:
+    //! Runs \a code with the lock that the visitor of the registration walks try-locks held for writing (tests,
+    //! qore#7882)
+    DLLLOCAL void dbgWithLock(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
+        QoreAutoRWWriteLocker awl(lock);
+        code->execValue(nullptr, xsink).discard(xsink);
+    }
+protected:
+#endif
+
     // The appender's name
     SimpleRefHolder<QoreStringNode> name;
 

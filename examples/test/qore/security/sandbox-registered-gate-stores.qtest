@@ -59,6 +59,11 @@ string sub attach_own(string key) {
     return run(sub () { kept{key}.v = new TBox(); });
 }
 
+#! the tenant stores an object of its own in a dynamic member of a probe, which it keeps too
+string sub gate_store(object probe, string key) {
+    return run(sub () { kept{key} = new TBox(); probe.dyn = kept{key}; });
+}
+
 #! the tenant merges a hash into an object that the host registered
 string sub merge_registered(string key, hash<auto> h) {
     return run(sub () { object o = get_app_registry(key); o += h; });
@@ -74,6 +79,7 @@ string sub merge_registered(string key, hash<auto> h) {
         addTestCase("a merge into members held in external storage", \accessorMergeTest());
         addTestCase("a value that cannot be marked is not stored", \refusedStoreTest());
         addTestCase("a store into a probe registered meanwhile", \registeredMeanwhileTest());
+        addTestCase("a governed store into a probe registered meanwhile", \governedMeanwhileTest());
         set_return_value(main());
     }
 
@@ -209,5 +215,30 @@ string sub merge_registered(string key, hash<auto> h) {
         assertTrue(SandboxManager::isRegisteredObject(probe));
         assertTrue(SandboxManager::isRegisteredObject(b), "the value stored");
         assertTrue(SandboxManager::isRegisteredObject(c), "what it holds");
+    }
+
+    governedMeanwhileTest() {
+        Program p = tenant();
+        Qore::CppApiTest::MemberWriteProbe probe();
+        string k = key("governed-meanwhile");
+        # the host registers the probe in another thread after the core checked the tenant's store (the probe was not
+        # registered) and before the gate stores it: the gate marks the value again, without checking it again, which is
+        # the result of the store made before the registration (serializable; see qore_registered_object_mark_store())
+        Queue q1();
+        Queue q2();
+        code reg = sub () {
+            q1.get();
+            set_app_registry(k, probe);
+            q2.push(1);
+        };
+        background reg();
+        probe.setBeforeStore(sub () { q1.push(1); q2.get(); });
+        assertEq("changed", p.callFunction("gate_store", probe, "meanwhile"));
+        assertTrue(SandboxManager::isRegisteredObject(probe));
+        object t = p.getGlobalVariable("kept").meanwhile;
+        assertTrue(SandboxManager::isRegisteredObject(t), "the tenant's object stored is marked");
+        assertTrue(probe.memberGate("dyn") == t, "stored");
+        # once registered with the probe, the tenant's changes of it are checked
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_own", "meanwhile"));
     }
 }

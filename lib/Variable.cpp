@@ -3708,7 +3708,13 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
         }
         QoreVarRWLock* l = qore_auto_vlock_ops(&vl).getRWL();
         if (l != static_cast<QoreVarRWLock*>(&rw.obj->rml)) {
-            // the lvalue holds another lock, which it cannot release here (busy)
+            // the lvalue holds another lock, which it cannot release here (busy).  Believed unreachable: the lvalue
+            // paths hand the lock of the container or object that a path leaves over before they take the lock of the
+            // next object (qore_object_lock_handoff_helper), so that the lvalue of a member of an object holds only
+            // that object's lock; this was checked for the members of objects reached through global and local
+            // variables, hash and list elements, other objects, references, closure-captured variables, and with
+            // push and += (AST, IR, JIT).  Fails closed in a release build
+            assert(false);
             fail.reason = QRMR_BUSY;
             qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
             return -1;
@@ -3744,8 +3750,16 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
                 rw.slot = slot;
                 // the member's value that the assignment replaces now
                 before = needs_scan(*slot);
-                // the value compared on the next wait
-                rw.orig.discard(vl.xsink);
+                // the value compared on the next wait; the one compared before is released after the lvalue's locks,
+                // as any value that a write replaced, as its release can run a destructor (it can be the last
+                // reference to a value that another thread stored and replaced meanwhile)
+                if (rw.orig.hasNode()) {
+                    // the entry first, so that an allocation failure leaves the value referenced in orig
+                    tvec.reserve(tvec.size() + 1);
+                    if (AbstractQoreNode* n = rw.orig.takeNode()) {
+                        tvec.push_back(n);
+                    }
+                }
                 rw.orig = slot->refSelf();
                 continue;
             }

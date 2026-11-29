@@ -330,6 +330,16 @@ static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv
     }
 }
 
+#ifdef DEBUG
+//! the index of the captured variable whose lock the next walk of the thread that runs with a lock held takes as held
+//! by another thread, -2 for the last one, or -1 (tests, qore#7882)
+static thread_local int qore_dbg_closure_capture_busy_index = -1;
+
+void qore_dbg_set_closure_capture_busy(int index) {
+    qore_dbg_closure_capture_busy_index = index;
+}
+#endif
+
 int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references,
         const ClosureVarValue** busy) const {
     if (!cvec) {
@@ -339,7 +349,15 @@ int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values, b
         for (const ClosureVarValue* cvv : *cvec) {
             // referenced: given to the caller, which releases it
             values.push_back(QoreValue());
-            int rc = closure_var_value_for_check(cvv, values.back(), skip_references, busy != nullptr);
+            int rc;
+#ifdef DEBUG
+            if (busy && (qore_dbg_closure_capture_busy_index == static_cast<int>(values.size()) - 1
+                    || (qore_dbg_closure_capture_busy_index == -2 && values.size() == cvec->size()))) {
+                qore_dbg_closure_capture_busy_index = -1;
+                rc = -2;
+            } else
+#endif
+            rc = closure_var_value_for_check(cvv, values.back(), skip_references, busy != nullptr);
             if (rc == -2) {
                 *busy = cvv;
                 return -2;

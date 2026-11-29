@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires cppapiuser
+%requires Logger
 
 %exec-class SandboxRegisteredBeforeStoreTest
 
@@ -78,6 +79,31 @@ int sub unmarked(list<auto> l) {
 #! a closure that captures a reference and an object
 code sub host_ref_closure(reference<auto> r, HostBox o) {
     return auto sub () { r = 1; return o; };
+}
+
+#! the holder whose member the destructor of a HostDtor reads
+our *HostHolder dtor_holder;
+#! the value of the member that the destructor of a HostDtor read, or the exception it got
+our auto dtor_read;
+
+#! an object whose destructor reads a member of the holder (which would wait for a lock that its thread held, if it
+#! ran with it)
+class HostDtor {
+    destructor() {
+        try {
+            dtor_read = dtor_holder.n;
+        } catch (hash<ExceptionInfo> ex) {
+            dtor_read = ex.err;
+        }
+    }
+}
+
+#! two closures that share the captured variables \a a and \a b, and capture an object too: the first one returns
+#! them, the second one sets \a a and \a b
+list<code> sub host_closure_pair(auto av, auto bv, HostBox o) {
+    auto a = av;
+    auto b = bv;
+    return (auto sub () { return (a, b, o); }, sub (auto v) { a = v; b = v; });
 }
 
 #! the code that the marking walk of a debug build runs with each object before it reads it
@@ -166,6 +192,14 @@ string sub set_v(string key, auto v) {
 }
 
 #! the decision of the registered-object rule for host code that the tenant calls
+string sub push_to(Queue q, auto v) {
+    return run(sub () { q.push(v); });
+}
+
+string sub set_level(object l) {
+    return run(sub () { l.setLevel('DEBUG'); });
+}
+
 int sub decision_of(code c) {
     return c();
 }
@@ -189,6 +223,11 @@ int sub decision_of(code c) {
         addTestCase("the event argument of a registered file", \fileEventArgTest());
         addTestCase("a file whose read holds its lock", \fileBusyTest());
         addTestCase("host code called by the tenant is governed", \hostFromTenantTest());
+        addTestCase("a plain assignment that waits twice", \twoWaitsTest());
+        addTestCase("a closure whose captured variable another thread holds", \closureBusyTest());
+        addTestCase("a governed push to a queue that a failed store marked", \pendingQueuePushTest());
+        addTestCase("the event queue of a file registered meanwhile", \fileRegisteredMeanwhileTest());
+        addTestCase("a logger whose lock another thread holds", \loggerBusyTest());
         set_return_value(main());
     }
 
@@ -606,5 +645,153 @@ int sub decision_of(code c) {
                 return call_function("dbg_registered_caller_decision");
             });
         }), "host code in a system-policy call made for the tenant");
+    }
+
+    twoWaitsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(key("two-waits"), h);
+        dtor_holder = h;
+        on_exit remove dtor_holder;
+        remove dtor_read;
+        HostHolder parent();
+        parent.v = new HostBox();
+        # the walk waits twice; each time the member is replaced meanwhile; on the second wait, the value that the
+        # write compared is the last reference to an object whose destructor reads the holder: it is released once the
+        # holder's lock is released
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () {
+            runInThread(sub () { h.v = new HostDtor(); });
+            call_function("dbg_registration_walk_busy");
+            call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { h.v = 3; }); });
+        });
+        on_exit call_function("dbg_registered_write_wait_hook");
+        h.v = parent;
+        assertTrue(h.v == parent, "the assignment is made");
+        assertEq(0, dtor_read, "the destructor read the holder");
+    }
+
+    closureBusyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(key("closure-busy"), h);
+        dtor_holder = h;
+        on_exit remove dtor_holder;
+        remove dtor_read;
+        HostBox o();
+        list<code> l = host_closure_pair(new HostDtor(), new HostDtor(), o);
+        code reader = l[0];
+        code setter = l[1];
+        remove l;
+        HostHolder parent();
+        parent.v = reader;
+        # the last captured variable of the closure is taken as held by another thread, once the ones before it, which
+        # hold the only references of objects whose destructors read the holder, were read; the setter changes them
+        # while the write waits: the values read before are released once the holder's lock is released
+        call_function("dbg_registration_closure_busy", -2);
+        call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { setter(3); }); });
+        on_exit call_function("dbg_registered_write_wait_hook");
+        h.v = parent;
+        assertTrue(h.v == parent, "the assignment is made");
+        assertEq(0, dtor_read, "the destructor read the holder");
+        assertTrue(SandboxManager::isRegisteredObject(o), "what the closure captured");
+    }
+
+    pendingQueuePushTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the contents hook is only available in debug builds");
+        }
+        Program p = tenant();
+        HostHolder h();
+        string hk = key("pending-queue");
+        set_app_registry(hk, h);
+        Queue q();
+        Logger lg("pending");
+        HostBox hb();
+        HostBox below();
+        hb.v = below;
+        # the host store fails once it has marked the queue and the logger, for another object of the value, which the
+        # walk reads first: the queue, which holds nothing that the walk reads, is done at once; the logger is not read
+        host_set_contents_hook(bool sub (object o) { return o == hb; });
+        on_exit host_set_contents_hook();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { h.v = (q, lg, hb); });
+        host_set_contents_hook();
+        assertTrue(SandboxManager::isRegisteredObject(q), "the queue");
+        assertTrue(SandboxManager::isRegisteredObject(lg), "over-marked");
+        # a governed push to the queue is checked as for a registered queue
+        assertEq("changed", p.callFunction("push_to", q, 2), "plain data");
+        assertEq(1, q.size());
+        # a governed change of the logger reads it on demand first, and is then checked as for a registered logger
+        assertEq("changed", p.callFunction("set_level", lg), "the logger read on demand");
+        assertEq(LoggerLevel::DEBUG, lg.getLevel().getValue());
+        # an object that is still pending is not attached
+        assertFalse(SandboxManager::isRegisteredObject(below), "not reached");
+        p.callFunction("keep", "hb", hb);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_to", hk, "hb"),
+            "a pending object is not attached");
+    }
+
+    fileRegisteredMeanwhileTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the registration hook is only available in debug builds");
+        }
+        Program p = tenant();
+        File f();
+        Queue q();
+        string ak = key("file-meanwhile-arg");
+        object arg = p.callFunction("make", ak);
+        string fk = key("file-meanwhile");
+        # the file is registered after setEventQueue() marked its values (nothing: the file was not registered) and
+        # before it stores them: it marks them again
+        call_function("dbg_registration_mark_hook", sub () { set_app_registry(fk, f); });
+        on_exit call_function("dbg_registration_mark_hook");
+        f.setEventQueue(q, arg);
+        assertTrue(SandboxManager::isRegisteredObject(f));
+        assertTrue(SandboxManager::isRegisteredObject(q), "the queue");
+        assertTrue(SandboxManager::isRegisteredObject(arg), "the event argument");
+    }
+
+    #! checks that a host store of \a o is refused while another thread holds the lock that its visitor try-locks,
+    #! and is made once it is released
+    private loggerBusyCheck(string name, object o) {
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(key("logger-busy-" + name), h);
+        *hash<ExceptionInfo> err;
+        call_function("Qore::Logger::dbg_logger_with_lock", o, sub () {
+            runInThread(sub () {
+                try {
+                    h.v = o;
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+            });
+        });
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err, name + ": refused");
+        assertRegex("busy.*" + name + ".*can be made again", err.desc, name);
+        assertEq(1, h.v, name + ": the store was not made");
+        # once the lock is released, the store is made
+        h.v = o;
+        assertTrue(h.v == o, name + ": made");
+        assertTrue(SandboxManager::isRegisteredObject(o), name);
+    }
+
+    loggerBusyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the logger lock hook is only available in debug builds");
+        }
+        loggerBusyCheck("Logger", new Logger("busy"));
+        # the appender is not opened: no file is written
+        loggerBusyCheck("LoggerAppenderFile", new LoggerAppenderFile("busy", new LoggerLayoutPattern("%m"),
+            "/dev/null"));
+        loggerBusyCheck("LoggerLayoutPattern", new LoggerLayoutPattern("%m"));
+        loggerBusyCheck("LoggerEvent", new LoggerEvent("fqcn", "category", LoggerLevel::getLevel("INFO"),
+            "message"));
     }
 }

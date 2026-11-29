@@ -1121,6 +1121,13 @@ nothing ReadOnlyFile::setEventQueue(Queue[Queue] queue, auto argument, *bool wit
                 return QoreValue();
             }
         }
+#ifdef DEBUG
+        // a test registers the file here, after its values were marked and before it stores them
+        qore_dbg_run_registration_mark_hook(xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+#endif
         // pass reference from QoreObject::getReferencedPrivateData() to function
         QoreValue arg = argument.refSelf();
         if (!qore_file_ops(f).setEventQueueMarked(xsink, *queue, arg, with_data, self, was_registered)) {

@@ -73,7 +73,51 @@ QoreNamespace LoggerNS("Qore::Logger");
 #define HOSTNAMEBUFSIZE 512
 #endif
 
+#ifdef DEBUG
+//! Runs code with the lock held that the visitor of a Logger, LoggerAppender, LoggerPattern or LoggerEvent object
+//! try-locks (tests of the registration walks, qore#7882)
+static QoreValue f_dbg_logger_with_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    const ResolvedCallReferenceNode* code = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    const QoreClass* cls = obj->getClass();
+    if (cls->getClass(CID_LOGGER)) {
+        ReferenceHolder<QoreLogger> pd(static_cast<QoreLogger*>(obj->getReferencedPrivateData(CID_LOGGER, xsink)),
+            xsink);
+        if (pd) {
+            pd->dbgWithLock(code, xsink);
+        }
+    } else if (cls->getClass(CID_LOGGERAPPENDER)) {
+        ReferenceHolder<QoreLoggerAppender> pd(static_cast<QoreLoggerAppender*>(
+            obj->getReferencedPrivateData(CID_LOGGERAPPENDER, xsink)), xsink);
+        if (pd) {
+            pd->dbgWithLock(code, xsink);
+        }
+    } else if (cls->getClass(CID_LOGGERPATTERN)) {
+        ReferenceHolder<QoreLoggerPattern> pd(static_cast<QoreLoggerPattern*>(
+            obj->getReferencedPrivateData(CID_LOGGERPATTERN, xsink)), xsink);
+        if (pd) {
+            pd->dbgWithLock(code, xsink);
+        }
+    } else if (cls->getClass(CID_LOGGEREVENT)) {
+        ReferenceHolder<QoreLoggerEvent> pd(static_cast<QoreLoggerEvent*>(
+            obj->getReferencedPrivateData(CID_LOGGEREVENT, xsink)), xsink);
+        if (pd) {
+            pd->dbgWithLock(code, xsink);
+        }
+    } else {
+        xsink->raiseException("DEBUG-ERROR", "the object is not a Logger, LoggerAppender, LoggerPattern or "
+            "LoggerEvent");
+    }
+    return QoreValue();
+}
+#endif
+
 static void logger_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
+#ifdef DEBUG
+    LoggerNS.addBuiltinVariant("dbg_logger_with_lock", f_dbg_logger_with_lock, QCF_NO_FLAGS,
+        QDOM_PROCESS | QDOM_UNCONTROLLED_API, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj",
+        codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+#endif
     QoreLoggerEvent::init(&xsink);
     if (xsink) {
         return;

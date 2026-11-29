@@ -1232,7 +1232,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
     }
 }
 
-int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink) const {
+int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink, bool may_walk) const {
     int decision;
     if (!isRegistered()) {
         if (isShared() && checkSharedChangeIntern(nullptr, xsink, false)) {
@@ -1254,9 +1254,16 @@ int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, Exception
             // the objects that host code merges are marked by the merge before it stores them
             return 1;
         }
+        // an object whose contents are still to be read is read first, with the limits of the governed caller, if no
+        // lock of an lvalue is held (qore#7882)
         if (isRegisteredContentsPending()) {
-            raiseRegisteredPendingError("merge members into", xsink);
-            return -1;
+            if (!may_walk) {
+                raiseRegisteredPendingError("merge members into", xsink);
+                return -1;
+            }
+            if (completePendingForGoverned(obj, "merge members into", xsink)) {
+                return -1;
+            }
         }
     }
     // a member held in external storage or by a member write gate: the value that the merge replaces is the
@@ -1312,7 +1319,7 @@ void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefH
     if (!checked_state) [[likely]] {
         return mergeImpl<false>(h, vl, sdh, xsink, {}, 0);
     }
-    int rc = checkSharedMergeChange(h, xsink);
+    int rc = checkSharedMergeChange(h, xsink, !qore_auto_vlock_ops(&vl).getRWL());
     if (rc < 0) {
         return;
     }
@@ -1326,7 +1333,7 @@ void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefH
     if (!checked_state) [[likely]] {
         return mergeImpl<true>(h, vl, sdh, xsink, policy, 0);
     }
-    int rc = checkSharedMergeChange(h, xsink);
+    int rc = checkSharedMergeChange(h, xsink, !qore_auto_vlock_ops(&vl).getRWL());
     if (rc < 0) {
         return;
     }
@@ -1402,6 +1409,34 @@ int qore_object_private::registeredCallerDecision() const {
     return qore_registered_caller_decision();
 }
 
+int qore_object_private::completePendingForGoverned(const QoreObject* o, const char* what, ExceptionSink* xsink)
+        const {
+    if (!isRegisteredContentsPending()) [[likely]] {
+        return 0;
+    }
+    // a walk of the object, which reads it again and marks what it holds; with the limits of the governed caller
+    QoreValue v(const_cast<QoreObject*>(o));
+    QoreRegisteredMarkFailure fail;
+    if (!qore_sandbox_mark_registered_values(&v, 1, true, fail, xsink) && !isRegisteredContentsPending()) {
+        return 0;
+    }
+    if (what) {
+        try {
+            std::string desc = qore_registered_mark_failure_desc(fail);
+            if (qore_shared_object_trace()) {
+                fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s object of class '%s': its contents could not "
+                    "be read: %s\n", what, theclass->getName(), desc.c_str());
+            }
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s an object of "
+                "class '%s' now: a process-wide registration accepted the object, and what it holds could not all be "
+                "read to be marked as registered: %s", what, theclass->getName(), desc.c_str());
+        } catch (...) {
+            xsink->outOfMemory();
+        }
+    }
+    return -1;
+}
+
 void qore_object_private::raiseRegisteredPendingError(const char* what, ExceptionSink* xsink) const {
     if (qore_shared_object_trace()) {
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s object of class '%s': a registered object's contents "
@@ -1463,15 +1498,25 @@ int qore_object_private::checkRegisteredChange(int kind, const QoreValue* values
         raiseRegisteredChangeError(what, nullptr, xsink);
         return -1;
     }
-    // trusted (governed) code: an object whose contents are still to be read is changed by no governed code, as for a
-    // member write (qore#7882)
-    if (isRegisteredContentsPending()) {
-        raiseRegisteredPendingError(what, xsink);
+    // trusted (governed) code: an object whose contents are still to be read (left by a walk that failed, or that is
+    // still running) is read now, with the limits of the governed caller; it is changed by no governed code if that
+    // walk cannot finish either.  The values of the change that are such objects are read too (qore#7882).  Called by
+    // the builtin methods first, with no lock held
+    if (completePendingForGoverned(obj, what, xsink)) {
         return -1;
     }
     if (kind == QRCK_ATTACH && !count) {
         raiseRegisteredChangeError(what, nullptr, xsink);
         return -1;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (values[i].getType() == NT_OBJECT) {
+            ExceptionSink vxs;
+            // the value check refuses an object that is still pending
+            qore_object_private::get(*values[i].get<const QoreObject>())->completePendingForGoverned(
+                values[i].get<const QoreObject>(), nullptr, &vxs);
+            vxs.clear();
+        }
     }
     std::string desc;
     for (size_t i = 0; i < count; ++i) {
@@ -1903,6 +1948,34 @@ int qore_check_registered_object_change(const QoreObject* obj, QoreRegisteredCha
     }
     // fails closed
     return -1;
+}
+
+bool qore_object_private::markRegisteredIfNothingToRead(bool (*reads)(qore_classid_t)) {
+    int tid = q_gettid();
+    if (rml.hasWriteLock(tid) || rml.hasRSectionLock(tid)) {
+        return false;
+    }
+    QoreVarRWLock& lock = rml;
+    if (qore_var_rwlock_ops(&lock).tryrdlock()) {
+        return false;
+    }
+    ON_BLOCK_EXIT_OBJ(lock, &QoreVarRWLock::unlock);
+    if (status == OS_DELETED || (data && !data->empty())) {
+        return false;
+    }
+    if (cdmap) {
+        for (const auto& i : *cdmap) {
+            if (!i.second->empty()) {
+                return false;
+            }
+        }
+    }
+    if (privateData && privateData->anyEntry(reads)) {
+        return false;
+    }
+    setRegistered();
+    clearRegisteredContentsPending();
+    return true;
 }
 
 bool qore_object_private::registeredSlotHolds(const char* key, const QoreValue* slot, const QoreValue& value) const {
@@ -3896,17 +3969,29 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
             registered = registeredCallerDecision();
             if (registered == 2) {
                 registered = -1;
-            } else if (registered < 0 || (registered == 1 && isRegisteredContentsPending())) {
+            } else if (registered < 0) {
                 val.discard(xsink);
                 std::string what = "change member '";
                 what += key;
                 what += "' of";
-                if (registered < 0) {
-                    raiseRegisteredChangeError(what.c_str(), nullptr, xsink);
-                } else {
-                    raiseRegisteredPendingError(what.c_str(), xsink);
-                }
+                raiseRegisteredChangeError(what.c_str(), nullptr, xsink);
                 return;
+            } else if (registered == 1) {
+                // an object whose contents are still to be read, and an object of the value that is, are read first,
+                // with no lock held and the limits of the governed caller (qore#7882)
+                std::string what = "change member '";
+                what += key;
+                what += "' of";
+                if (completePendingForGoverned(obj, what.c_str(), xsink)) {
+                    val.discard(xsink);
+                    return;
+                }
+                if (val.getType() == NT_OBJECT) {
+                    ExceptionSink vxs;
+                    qore_object_private::get(*val.get<const QoreObject>())->completePendingForGoverned(
+                        val.get<const QoreObject>(), nullptr, &vxs);
+                    vxs.clear();
+                }
             }
         } else if (isShared() && checkSharedChangeIntern(key, xsink, false)) {
             val.discard(xsink);

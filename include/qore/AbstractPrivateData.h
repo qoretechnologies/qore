@@ -182,10 +182,22 @@ class QoreListNode;
 /** Called with a reference to the private data, which the caller keeps while it runs; it takes the private data's own
     lock.
 
+    A visitor that cannot wait for its lock (a lock that is held while Qore code runs, which a walk whose thread holds
+    the lock of an object must not wait for) takes it with a try-lock, and calls
+    qore_private_data_values_busy() before it returns nullptr for a lock that another thread holds, so that the
+    refusal says that the change can be made again (qore#7882).
+
     @return a new list of the values (referenced; the caller releases the list), or nullptr if they cannot be read
-    safely now (the current thread holds the lock, an allocation failed): the object is then refused (fails closed)
+    safely now (the current thread holds the lock, another thread holds it, an allocation failed): the object is then
+    refused (fails closed)
 */
 typedef QoreListNode* (*q_private_data_values_t)(AbstractPrivateData* pd);
+
+//! Called by a private-data visitor (q_private_data_values_t) before it returns nullptr because another thread holds
+//! its lock, so that the refusal of the walk says that the change can be made again (qore#7882)
+/** @since %Qore 3.0
+*/
+DLLEXPORT void qore_private_data_values_busy();
 
 //! Declares that the private data of the objects of a builtin class holds no Qore objects, closures or call references
 //! (scalar values only) (qore#7745)
