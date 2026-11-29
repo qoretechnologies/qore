@@ -182,10 +182,15 @@ public:
         of the closure (the walk that marks a registered graph, which follows no reference, qore#7882); false to fail
         for one, as the registration checks do, which cannot judge its target
 
+        @param busy if not nullptr, the lock of a captured variable is taken only if it is free now (a walk whose thread
+        holds the lock of an object, qore#7882); for one that another thread holds, it is set to the variable, and -2
+        returned
+
         @return 0 for OK, -1 if a captured variable cannot be read safely now (the thread holds its lock), holds a
-        reference (with \a skip_references false), or an allocation failed (fails closed)
+        reference (with \a skip_references false), or an allocation failed (fails closed); -2: see \a busy
     */
-    DLLLOCAL virtual int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false) const;
+    DLLLOCAL virtual int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false,
+            const ClosureVarValue** busy = nullptr) const;
 
 protected:
     const QoreClosureParseNode* closure;
@@ -468,8 +473,8 @@ public:
     }
 
     //! The captured values, and the object that the closure is bound to (qore#7745)
-    DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false) const
-            override;
+    DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false,
+            const ClosureVarValue** busy = nullptr) const override;
 
     DLLLOCAL virtual QoreObject* refSelfForBackground(ExceptionSink* xsink) const;
 

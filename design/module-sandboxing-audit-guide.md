@@ -584,7 +584,13 @@ the reference to what is attached, then the C++ state that uses it, so that a re
 what host code attaches is marked by that member write, once it has succeeded, so a change that fails
 (`Appender already exists`, `Appender is opened`) marks nothing, and the appender of a `LoggerAppenderQueue` event,
 which is not graph state, is never marked.  A method that keeps an attached object only in its private data
-(`ReadOnlyFile::setEventQueue()`) marks it with `qore_registered_object_hand_out()` after the change.
+(`ReadOnlyFile::setEventQueue()`, for the event queue and its argument) marks it with
+`qore_registered_object_mark_store()` before it stores it, and again if the object was registered meanwhile.  The
+builtin classes whose methods store values given by their caller in private data with no member write: `File` and
+`ReadOnlyFile` (the event queue and argument, as above), `Queue` (its contents, which are channel data, not part of
+the graph) and `LazySharedValue`/`LazySharedMap` (the values built, which a getter marks when it hands them out); the
+`setEventQueue()` methods of `Socket`, `FtpClient`, `Datasource` and `DatasourcePool` store their arguments in private
+data with no visitor, which the governed registration check refuses (see the gap of the visitors above).
 
 Further rules of the generic path:
 
@@ -613,14 +619,23 @@ Further rules of the generic path:
   walk finishes; otherwise it is refused with `SANDBOX-REGISTRATION-ERROR` ("was not made"), which names the class
   and the reason:
   - the thread holds the lock of an object of the value itself, or of a variable that a closure of it captured
-  - the private data of an object cannot be read now (its visitor does not wait: a `File` whose lock another thread
-    holds across a blocking read is refused)
+  - the private data of an object cannot be read now: its visitor does not wait for a lock that another thread holds.
+    The visitors that can refuse so are those of the `logger_bin` classes `Logger`, `LoggerAppender`,
+    `LoggerPattern` and `LoggerEvent`, whose locks are held while Qore code runs (filters, rendering), so that waiting
+    for them could deadlock.  `File` does not refuse: its visitor reads the event argument with a small lock of its
+    own (`qore_qf_private::event_m`), taken only briefly and never across I/O, not with the lock that a read holds
+    while it blocks; it also gives the values that its event queue holds, which only the file reaches (qore#7848),
+    with the queue's lock, which a queue holds only briefly (it releases values with it released)
   - an allocation failure
   - a cancellation or an interrupt of the thread
-  - in the narrow cases of the lvalue write below: another thread holds the lock of an object of the value and the
-    lvalue holds a lock that it cannot release, or another thread changed the member meanwhile.
+  - the two refusals of the lvalue write below: "changed meanwhile" and "busy".
   The objects that a failed walk marked stay marked, with the pending bit (over-marking): code that a sandbox
-  governs cannot change them, and the next walk that reaches them reads them.  Everything that can refuse the change
+  governs cannot change them, nor use them as registered objects (attach them to a registered object, store them in
+  one: the registered-value check refuses an object whose contents are still to be read as one that is not
+  registered), and the next walk that reaches them reads them.  This applies to over-marked objects of the tenant too:
+  their own tenant cannot change them any more.  A host walk that reaches over-marked objects reads them again in
+  full, so a tenant that makes walks fail can make later walks that reach the same graph re-read it; that cost is
+  bounded by the graph that the tenant allocated, and paid per walk.  Everything that can refuse the change
   is decided before the walk (the shared and registered rules, the type of the member, the routing to a setter);
   what can still over-mark is a change that fails after the walk (an exception of the store itself, as tested with
   the debug hook `dbg_registration_store_fails()`, or a deletion of the object meanwhile).  The walk runs under a
@@ -634,14 +649,26 @@ Further rules of the generic path:
   - the C++ member-write API (`setValue()` and its relatives) and the merges: before the object's lock is taken,
     with the ordinary blocking locks; a change of an object that a registration accepted after the test before the
     lock releases the lock, walks, and decides again.  A merge whose lvalue holds a lock walks without waiting for a
-    lock that another thread holds (it fails instead)
+    lock that another thread holds, and fails ("busy") for one; no AST, IR or JIT path that holds the lvalue's lock
+    for a merge into a registered object was found (the IR releases it), so this is a fail-closed guard
   - a member write of an lvalue: the lvalue works on a copy of the member (`LValueHelper::RegisteredMemberWrite`),
-    and the walk runs before the copy is committed, with the object's lock held: it takes no lock that another thread
-    holds; for one that it would wait for, the object's lock is released while the thread waits for it, taken again,
-    and the walk goes on if the member still holds the value that the copy was made from (the same node or scalar;
-    fails closed otherwise).  So no thread waits for a lock while it holds an object's lock, and no cycle of locks can
-    form.  The values that this walk read are released once the lvalue's locks are, as their release can run a
-    destructor
+    and the walk runs before the copy is committed, with the object's lock held: it takes no lock of an object or of
+    a variable that a closure captured that another thread holds; for one that it would wait for, the object's lock
+    is released while the thread waits for it, and taken again.  A plain assignment of the member (`o.m = v`), whose
+    new value does not depend on the member's value, is then made whatever the member holds by then (a member that
+    another thread removed meanwhile is created again).  Any other write is computed from the member's value (`+=`,
+    `-=`, `push`, `splice`, `extract`, a write of an element or a key of the member's value, ...): if the member does
+    not hold the value that the copy was made from any more, the write is refused ("changed meanwhile"), as it is not
+    computed again (the operands are evaluated, but the path and the operation are not kept to be made again).  If the
+    lvalue holds another lock than the object's, the walk cannot release it, and the write is refused ("busy"); no
+    path that does so was found (the lvalue paths hand the lock of the object that they leave over, see
+    `qore_object_lock_handoff_helper`).  Both refusals are races between writers of the same member, which the caller
+    must serialize anyway; they leave the member as it was (the objects that the walk marked stay marked).  The
+    values that this walk read are released once the lvalue's locks are, as their release can run a destructor.  The
+    locks that it does wait for with the object's lock held: those of the private-data visitors that block, which are
+    held only briefly with no Qore code run and no lock of an object waited for while they are held (the lock of a
+    `LazySharedValue` or `LazySharedMap`, whose builder runs with it released, and which releases a value that it does
+    not publish with it released; the lock of the storage of `MemberWriteProbe`)
   - a registration of host code and a hand-out: with no lock of an object held.
   A binary module that calls the C++ member-write API of a registered object must not hold a lock that a thread
   holding an object's lock, a private-data visitor or a destructor can wait for, nor the lock of an object of the
@@ -660,16 +687,33 @@ Further rules of the generic path:
   checks the value that it gets for trusted (governed) code, as a member write, and marks nothing for code that no
   sandbox governs; a gate or an accessor that stores the value in its private data calls
   `qore_registered_object_mark_store()` once it has decided to store it, before it takes the lock of its storage, and
-  stores it only if that returns 0; one that hands a stored value out marks it with
-  `qore_registered_object_hand_out()`, with no lock of its storage held.  So a value that the gate rejects or does
-  not store is not marked, and no walk runs with the storage locked.  No gate or accessor of this repository's builtin
-  classes stores values (the gates and accessors are those of binary modules such as `jni`; the test module
-  `cppapiuser`'s `MemberWriteProbe` shows the pattern).  A merge of governed code into a member held in external
-  storage or stored by a gate is refused, as the core does not know the value that it replaces
+  stores it only if that returns 0; as a registration can accept the object between the call and the store (and its
+  visitor read the storage before the value is in it), the class reads `qore_object_is_registered()` before the call
+  and again with the lock of its storage held, and if the object was registered meanwhile, releases the lock and
+  calls it again (see the contract in `qore/QoreSharedObject.h`); one that hands a stored value out marks it with
+  `qore_registered_object_hand_out()`, with no lock of its storage held, and does not hand it out if that returns
+  non-zero.  The contract covers only what the module stores or hands out itself: a change that a foreign runtime
+  makes on its own (Java code that sets a field) is out of its scope; a class with no visitor needs no check under a
+  lock if every getter that hands a stored value out marks it first, and with no lock shared with the foreign side,
+  the class tests `qore_object_is_registered()` again after its store and calls `mark_store()` again on the stored
+  value if the object was registered meanwhile; a static store (a static accessor gets a class and no object) has no
+  registered owner and marks nothing, so its value is outside the registered graphs, as the public static members of
+  classes are (qore#7938), until a registered object hands it out.  `ReadOnlyFile::setEventQueue()` follows the same
+  contract for the event queue and its argument.  So a
+  value that the gate rejects or does not store is not marked, and no walk runs with the storage locked.  No gate or
+  accessor of this repository's builtin classes stores values (the gates and accessors are those of binary modules
+  such as `jni`; the test module `cppapiuser`'s `MemberWriteProbe` shows the pattern).  A merge of governed code into
+  a member held in external storage or stored by a gate is refused, as the core does not know the value that it
+  replaces
 - the known gap of module `jni` (qore#8022): its field setters store a Qore object or closure in a Java field as a
-  Java wrapper, which no walk reaches; until the module calls `qore_registered_object_mark_store()` before its store
-  (and `qore_registered_object_hand_out()` when a getter hands a stored value out), a Qore object or closure stored
-  into a Java field of a registered graph is not marked
+  Java wrapper, which no walk reaches; until the module follows the contract of
+  `qore_registered_object_mark_store()` at its store (and calls `qore_registered_object_hand_out()` when a getter
+  hands a stored value out), a Qore object or closure stored into a Java field of a registered graph is not marked
+- the barrier of the walk for host code (`qore_check_cancel_no_limits()`) applies only when code that no sandbox
+  governs runs under the sandbox budget of governed code; host code that governed code calls is judged as governed
+  code (also inside `SandboxManager::callWithSystemPolicy()`), so that case is not reached by any test.  The test
+  `qore/security/sandbox-registered-before-store.qtest` (`hostFromTenantTest`) checks that classification, so that a
+  change that makes the barrier reachable fails a test and gets one of its own
 - an update scope exempts a change only if no code that any sandbox governs, also trusted (governed) code, was
   entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`); a registered object can open
   one as a shared object can.  Library code that fills a cache of its own object, or freezes it, for its caller (who

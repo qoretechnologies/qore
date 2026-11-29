@@ -72,6 +72,8 @@ string sub merge_registered(string key, hash<auto> h) {
         addTestCase("a value that the gate accepts without storing it", \transientTest());
         addTestCase("the tenant's value that the gate rejects or stores", \tenantValueTest());
         addTestCase("a merge into members held in external storage", \accessorMergeTest());
+        addTestCase("a value that cannot be marked is not stored", \refusedStoreTest());
+        addTestCase("a store into a probe registered meanwhile", \registeredMeanwhileTest());
         set_return_value(main());
     }
 
@@ -172,5 +174,40 @@ string sub merge_registered(string key, hash<auto> h) {
         # host code merges into them
         accessors += {"any": 2};
         assertEq(2, accessors.any);
+    }
+
+    refusedStoreTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the contents hook is only available in debug builds");
+        }
+        Qore::CppApiTest::MemberWriteProbe probe = registeredProbe("refused-store");
+        HostBox b();
+        list<int> before = probe.counts();
+        # the walk before the store cannot read the object: the gate does not store it
+%ifdef QoreDebug
+        call_function("dbg_registration_contents_hook", bool sub (object o) { return o == b; });
+        on_exit call_function("dbg_registration_contents_hook");
+%endif
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { probe.dyn = b; });
+%ifdef QoreDebug
+        call_function("dbg_registration_contents_hook");
+%endif
+        assertEq(before[1], probe.counts()[1], "the gate stored nothing");
+        assertNothing(probe.memberGate("dyn"));
+    }
+
+    registeredMeanwhileTest() {
+        Qore::CppApiTest::MemberWriteProbe probe();
+        string k = key("meanwhile");
+        HostBox b();
+        HostBox c();
+        b.v = c;
+        # a registration accepts the probe after the gate marked the value (nothing: the probe was not registered) and
+        # before it stores it: the gate marks the value again under the rule of the registered object
+        probe.setBeforeStore(sub () { set_app_registry(k, probe); });
+        probe.dyn = b;
+        assertTrue(SandboxManager::isRegisteredObject(probe));
+        assertTrue(SandboxManager::isRegisteredObject(b), "the value stored");
+        assertTrue(SandboxManager::isRegisteredObject(c), "what it holds");
     }
 }

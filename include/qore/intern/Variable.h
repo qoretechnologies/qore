@@ -1254,6 +1254,8 @@ public:
         QoreValue temp;
         //! the member's value when the lvalue was bound to it, referenced: the copy was made from it
         QoreValue orig;
+        //! the member hash of the object that holds the member (see markRegisteredWrite())
+        const QoreHashNode* slot_hash = nullptr;
         //! the walk that marks the graph of the new value of code that no sandbox governs, or nullptr; released once
         //! the lvalue's locks are released, as the release of what it keeps can run destructors
         QoreRegisteredMarkWalk* walk = nullptr;

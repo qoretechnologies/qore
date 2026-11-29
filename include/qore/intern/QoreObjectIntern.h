@@ -144,8 +144,11 @@ public:
     */
     DLLLOCAL virtual int run(const qore_object_private* locked, bool no_wait) noexcept = 0;
 
-    //! Returns the object whose lock the walk would wait for, referenced, after run() returned 1
-    DLLLOCAL virtual QoreObject* takeBlocked() noexcept = 0;
+    //! Waits, with no lock held, for the lock that the walk would have waited for, after run() returned 1
+    DLLLOCAL virtual void waitBlocked() noexcept = 0;
+
+    //! Describes what the walk would wait for after run() returned 1 (ex: "an object of class 'X'")
+    DLLLOCAL virtual std::string blockedDesc() const = 0;
 
     //! The reason why the walk cannot mark the graph, after run() returned -1
     DLLLOCAL virtual const QoreRegisteredMarkFailure& failure() const = 0;
@@ -197,6 +200,19 @@ DLLLOCAL void qore_dbg_run_registration_mark_hook(ExceptionSink* xsink);
 DLLLOCAL void qore_dbg_set_registered_store_fails();
 //! Returns true once after qore_dbg_set_registered_store_fails() (DEBUG builds; qore#7882)
 DLLLOCAL bool qore_dbg_registered_store_fails_once();
+//! Makes the next marking walk that runs with a lock held take the lock of the first object that it reads as held by
+//! another thread (DEBUG builds; qore#7882)
+DLLLOCAL void qore_dbg_set_registration_walk_busy_once();
+class File;
+//! Runs \a code with the lock of \a f held that a read holds while it blocks (DEBUG builds; qore#7882)
+DLLLOCAL void qore_dbg_file_with_io_lock(File* f, const ResolvedCallReferenceNode* code, ExceptionSink* xsink);
+//! Returns true once after qore_dbg_set_registration_walk_busy_once() (DEBUG builds; qore#7882)
+DLLLOCAL bool qore_dbg_registration_walk_busy_once();
+//! Sets the code that an lvalue write of a registered object runs with the object's lock released while it waits for
+//! the lock of an object of its value (DEBUG builds; qore#7882)
+DLLLOCAL void qore_dbg_set_registered_write_wait_hook(ResolvedCallReferenceNode* hook);
+//! Runs the code set with qore_dbg_set_registered_write_wait_hook(), if any, once (DEBUG builds; qore#7882)
+DLLLOCAL void qore_dbg_run_registered_write_wait_hook(ExceptionSink* xsink);
 #endif
 
 //! the private:internal members of an object, per class, keyed by the class ID of the class that declares them
@@ -626,6 +642,15 @@ public:
     //! Returns true if the member \a key of the object is still held at \a slot and holds \a value (the same node,
     //! or the same scalar); called with the object's lock held (qore#7882)
     DLLLOCAL bool registeredSlotHolds(const char* key, const QoreValue* slot, const QoreValue& value) const;
+
+    //! Returns the member hash of the object (its members, or the members of a class) that holds \a slot as the value
+    //! of the member \a key, or nullptr; called with the object's lock held (qore#7882)
+    DLLLOCAL const QoreHashNode* registeredSlotHash(const char* key, const QoreValue* slot) const;
+
+    //! Returns the value of the member \a key in the member hash \a h of the object, which is created if it was
+    //! removed, or nullptr if \a h is not a member hash of the object (anymore); called with the object's write lock
+    //! held, for a plain assignment of the member that waited with the lock released (qore#7882)
+    DLLLOCAL QoreValue* registeredSlotRebind(const char* key, const QoreHashNode* h);
 
     //! Returns true if the object is registered with what it holds still to be read; see ShareRegisteredPending
     DLLLOCAL bool isRegisteredContentsPending() const {

@@ -163,8 +163,8 @@ auto LazySharedValue::get(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     ValueHolder rv(v->get(timeout_ms, xsink), xsink);
     // a value built after a process-wide registration accepted the object is marked as registered when it is handed
     // out, as the graph of the registration would have been (qore#7882)
-    if (!*xsink) {
-        qore_registered_object_hand_out(self, *rv, xsink);
+    if (!*xsink && qore_registered_object_hand_out(self, *rv, xsink)) {
+        return QoreValue();
     }
     return *xsink ? QoreValue() : rv.release();
 }

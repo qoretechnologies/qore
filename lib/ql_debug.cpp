@@ -39966,6 +39966,46 @@ static QoreValue f_dbg_registration_store_fails(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+//! Runs the code with the lock of the File object held that a read holds while it blocks (qore#7882)
+static QoreValue f_dbg_file_with_io_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    const ResolvedCallReferenceNode* code = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    ReferenceHolder<File> f(static_cast<File*>(const_cast<QoreObject*>(obj)->getReferencedPrivateData(
+        CID_READONLYFILE, xsink)), xsink);
+    if (!f) {
+        if (!*xsink) {
+            xsink->raiseException("DEBUG-ERROR", "the object is not a File");
+        }
+        return QoreValue();
+    }
+    qore_dbg_file_with_io_lock(*f, code, xsink);
+    return QoreValue();
+}
+
+//! Makes the next marking walk that runs with a lock held take the lock of the first object that it reads as held
+//! by another thread, once (qore#7882)
+static QoreValue f_dbg_registration_walk_busy(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_set_registration_walk_busy_once();
+    return QoreValue();
+}
+
+//! Sets the code that the next lvalue write of a registered object of the calling thread runs with the object's lock
+//! released while it waits for the lock of an object of its value (qore#7882)
+static QoreValue f_dbg_registered_write_wait_hook(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_registered_write_wait_hook(hook ? hook->refRefSelf() : nullptr);
+    return QoreValue();
+}
+
+//! Returns the decision of the registered-object rule for the calling code: 0 code that no sandbox governs, 1 trusted
+//! (governed) code, -1 refused, 2 an update scope (qore#7882)
+static QoreValue f_dbg_registered_caller_decision(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return (int64)qore_registered_caller_decision();
+}
+
 //! Sets the code that the marking walk of registered objects of the calling thread runs with each object that it
 //! marked, before it reads what the object holds (qore#7882)
 static QoreValue f_dbg_registration_contents_hook(const QoreListNode* params, RuntimeConfig& rc,
@@ -40686,6 +40726,15 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registration_store_fails", f_dbg_registration_store_fails, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_file_with_io_lock", f_dbg_file_with_io_lock, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "file", codeTypeInfo,
+        QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_registration_walk_busy", f_dbg_registration_walk_busy, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_registered_write_wait_hook", f_dbg_registered_write_wait_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_registered_caller_decision", f_dbg_registered_caller_decision, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_restriction_change_arm", f_dbg_restriction_change_arm, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_restriction_change_wait_paused", f_dbg_restriction_change_wait_paused, QCF_NO_FLAGS,

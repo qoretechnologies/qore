@@ -1392,11 +1392,18 @@ authenticate();
     object, as long as no code that a sandbox governs has been entered since the scope opened.  What code that no
     sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any lock
     that another thread holds on an object of it; if it cannot be marked in full (the thread holds the lock of one
-    of its objects itself, the data of an object cannot be read now, such as a file that another thread reads, memory
+    of its objects itself, the data of an object cannot be read now, such as a logger that another thread uses, memory
     runs out, or the thread is cancelled or interrupted), the change is not made and \c SANDBOX-REGISTRATION-ERROR
-    says why; the objects marked before stay marked.  The marking is library work: the sandbox call budget and the
-    memory limit of the governed code that called the host code do not stop it, while a cancellation or an interrupt
-    of the thread does; a marking for code that a sandbox governs stops at the limits of its sandbox.  Using a
+    says why; the objects marked before stay marked, and code that a sandbox governs can neither change them nor use
+    them as registered objects until a later marking has read them.  The marking is library work: the sandbox call
+    budget and the memory limit of the governed code that called the host code do not stop it, while a cancellation
+    or an interrupt of the thread does; a marking for code that a sandbox governs stops at the limits of its sandbox.
+    It uses about 100 bytes of memory for each object that it marks, and 70 for each list or hash.  Two refusals come
+    from writers of the same member that race, which the code must serialize: while the marking of a member write
+    waits for the lock of an object of the new value, the registered object is unlocked, and a write computed from
+    the member's value (\c +=, \c push, a write of an element of the member's value, ...) is refused if another
+    thread changed the member meanwhile ("changed meanwhile"; a plain assignment of the member is made in any case),
+    and a write whose lvalue holds another lock that it cannot release is refused ("busy").  Using a
     registered object (writing to a registered file, logging, reading from a
     registered queue) is not a change.  The rule applies to member writes, merges, removals and deletions in every
     execution mode, also with the

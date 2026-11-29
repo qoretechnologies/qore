@@ -290,11 +290,14 @@ DLLEXPORT int qore_check_registered_object_change(const QoreObject* obj, QoreReg
     @param parent the object whose getter hands out \a child
     @param child the value handed out
     @param xsink for the exception, and for the exceptions of destructors that the release of temporary references
-    runs
+    runs (must not be nullptr)
+
+    @return 0 if the value can be handed out (or \a parent is not registered), -1 with an exception raised if not:
+    the getter must not hand the value out
 
     @since %Qore 3.0
 */
-DLLEXPORT void qore_registered_object_hand_out(const QoreObject* parent, const QoreValue child,
+DLLEXPORT int qore_registered_object_hand_out(const QoreObject* parent, const QoreValue child,
         ExceptionSink* xsink);
 
 //! Marks the whole graph of a value that a builtin class is about to store in the private data of a registered
@@ -316,6 +319,37 @@ DLLEXPORT void qore_registered_object_hand_out(const QoreObject* parent, const Q
     nothing for a gate or an accessor, so that a value that it rejects or does not store is not marked.  The only
     objects that can be marked for a store that is not made are those of a store that fails after this call (an
     exception of the store itself).
+
+    A registration can accept \a parent between this call and the store, and read the private data (with its
+    visitor) before the value is stored: the class then checks again under the lock of its storage.  The contract:
+    @code{.cpp}
+for (;;) {
+    bool was_registered = qore_object_is_registered(self);
+    if (qore_registered_object_mark_store(self, value, xsink)) {
+        return;     // the value is not stored
+    }
+    std::lock_guard<std::mutex> lock(storage_mutex);    // the lock that the visitor of the class takes too
+    if (!was_registered && qore_object_is_registered(self)) {
+        continue;   // registered meanwhile: the lock is released, and the value marked
+    }
+    // store the value
+    break;
+}
+    @endcode
+    Once \a parent is registered, it stays registered, so the loop runs at most twice.
+
+    The scope of the contract, for modules that keep Qore values in a foreign runtime (such as \c jni):
+    - it covers only the values that the module itself stores (through its gates, accessors and methods) or hands out
+      (qore_registered_object_hand_out()); a value that the foreign runtime changes on its own (Java code that sets a
+      field) is outside it, as no Qore code or lock sees the change
+    - the check under the lock is made against the lock that the class's own private-data visitor takes to read the
+      storage; a class with no visitor, whose stored values the registration walks never read, needs no check under a
+      lock, as long as every getter that hands a stored value out marks it with qore_registered_object_hand_out()
+      first; with no lock shared with the foreign side, the class makes the second qore_object_is_registered() test
+      after its store, and calls this function again (on the stored value) if the object was registered meanwhile
+    - a static store (a static accessor, which gets a class and no object) has no registered owner: nothing is marked
+      for it, and the value is outside the registered graphs, as the public static members of classes are (qore#7938);
+      a registered object that hands such a value out marks it with qore_registered_object_hand_out()
 
     @param parent the object whose private data will store \a value
     @param value the value to store

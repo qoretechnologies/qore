@@ -3574,7 +3574,10 @@ thread_local ResolvedCallReferenceNode* qore_dbg_registration_contents_hook = nu
     The walk is not bounded: it ends when the graph is marked, or fails at the first part that it cannot read, and the
     caller then does not make the change (SANDBOX-REGISTRATION-ERROR):
     - a lock that the thread holds itself (the members of an object, or a variable that a closure captured);
-    - private data whose visitor cannot read it now;
+    - private data whose visitor cannot read it now (the visitors of the logger classes, whose locks are held while
+      Qore code runs, do not wait for them; the visitors that wait for a lock are those whose lock is held only
+      briefly, with no Qore code run and no lock of an object waited for: LazySharedValue and LazySharedMap, the event
+      argument of File (not the lock that a read holds while it blocks));
     - an allocation failure, or any other C++ exception;
     - a cancellation or an interrupt of the thread (checked every 4096 objects and values read);
     - for code that a sandbox governs, its sandbox call budget or memory limit (for code that no sandbox governs, the
@@ -3620,7 +3623,7 @@ public:
     }
 
     int run(const qore_object_private* locked, bool no_wait) noexcept override {
-        assert(!blocked_obj);
+        assert(!blocked_obj && !blocked_cvv);
         this->locked = locked;
         this->no_wait = no_wait || locked;
         if (fail.reason != QRMR_NONE) {
@@ -3631,13 +3634,19 @@ public:
             while (!roots.empty()) {
                 std::vector<QoreValue> one;
                 one.push_back(roots.back());
+                int rc = walkContents(one);
+                if (rc < 0) {
+                    return -1;
+                }
+                if (rc > 0) {
+                    // a captured variable whose lock another thread holds: the value is walked again once the caller
+                    // has waited for it
+                    return 1;
+                }
                 // the reference is kept with the visited nodes
                 keep.push_back(QoreValue());
                 keep.back() = roots.back();
                 roots.pop_back();
-                if (walkContents(one)) {
-                    return -1;
-                }
             }
             while (!objects.empty()) {
                 if (cancelled()) {
@@ -3654,11 +3663,10 @@ public:
                     return -1;
                 }
                 if (rc > 0) {
-                    // another thread holds the lock of the object: it is queued again, and the caller waits for the
-                    // lock with no lock held
+                    // another thread holds the lock of the object, or of a variable that a closure that it holds
+                    // captured (readObject() records which): it is queued again, and the caller waits for the lock
+                    // with no lock held
                     objects.push_back(obj);
-                    obj->ref();
-                    blocked_obj = obj;
                     obj->ref();
                     return 1;
                 }
@@ -3677,10 +3685,28 @@ public:
         return 0;
     }
 
-    QoreObject* takeBlocked() noexcept override {
-        QoreObject* rv = blocked_obj;
-        blocked_obj = nullptr;
-        return rv;
+    void waitBlocked() noexcept override {
+        if (blocked_obj) {
+            qore_object_private::get(*blocked_obj)->waitForUnlocked();
+            ExceptionSink xs;
+            blocked_obj->deref(&xs);
+            blocked_obj = nullptr;
+            // the walk keeps the object referenced: no destructor runs here
+            xs.clear();
+        } else if (blocked_cvv) {
+            // the closure that captured it is kept referenced with the visited nodes
+            QoreVarRWLock& l = const_cast<QoreVarRWLock&>(static_cast<const QoreVarRWLock&>(blocked_cvv->rml));
+            qore_var_rwlock_ops(&l).rdlock();
+            l.unlock();
+            blocked_cvv = nullptr;
+        }
+    }
+
+    std::string blockedDesc() const override {
+        if (blocked_obj) {
+            return std::string("an object of class '") + blocked_obj->getClassName() + "'";
+        }
+        return "a variable that a closure of the value captured";
     }
 
     const QoreRegisteredMarkFailure& failure() const override {
@@ -3708,6 +3734,7 @@ public:
             blocked_obj->deref(xsink);
             blocked_obj = nullptr;
         }
+        blocked_cvv = nullptr;
     }
 
 private:
@@ -3724,6 +3751,12 @@ private:
     std::unordered_set<const void*> visited;
     //! the object whose lock another thread holds, referenced, see run()
     QoreObject* blocked_obj = nullptr;
+    //! the variable that a closure captured whose lock another thread holds (the closure is kept referenced), see
+    //! run()
+    const ClosureVarValue* blocked_cvv = nullptr;
+    //! the containers and call references that the walk of the contents of one value or object visited, which are
+    //! visited again if it is walked again (see walkContents()), or nullptr
+    std::vector<const void*>* seen_log = nullptr;
     //! the object whose write lock the thread holds while the walk runs, or nullptr; see run()
     const qore_object_private* locked = nullptr;
     //! true if the thread holds a lock while the walk runs, so that it waits for no lock; see run()
@@ -3764,7 +3797,13 @@ private:
     //! returns true if the node was visited already; keeps it referenced otherwise
     bool seen(const QoreValue v) {
         const void* p = v.getInternalNode();
+        if (seen_log) {
+            seen_log->push_back(p);
+        }
         if (!visited.insert(p).second) {
+            if (seen_log) {
+                seen_log->pop_back();
+            }
             return true;
         }
         // the entry first, so that a failed allocation leaves no reference behind
@@ -3814,15 +3853,27 @@ private:
         opriv->setRegisteredContentsPending();
     }
 
-    //! Walks values (the contents of an object, or a value given), marking every object found; returns true if the
-    //! walk cannot finish (see setFailure())
-    bool walkContents(const std::vector<QoreValue>& start) {
+    //! Walks values (the contents of an object, or a value given), marking every object found
+    /** @return 0 if walked, -1 if the walk cannot finish (see setFailure()), 1 if a variable that a closure captured
+        is locked by another thread while the thread holds a lock (no_wait; blocked_cvv): the containers and call
+        references that this walk visited are then visited again when the values are walked again (the objects
+        found stay marked and queued)
+    */
+    int walkContents(const std::vector<QoreValue>& start) {
+        std::vector<const void*> log;
+        seen_log = &log;
+        struct LogHelper {
+            std::vector<const void*>*& seen_log;
+            ~LogHelper() {
+                seen_log = nullptr;
+            }
+        } log_helper{seen_log};
         // the work list of the contents: the elements of lists and hashes and the values of closures and call
         // references; the objects found are marked and queued
         std::vector<QoreValue> work(start.rbegin(), start.rend());
         while (!work.empty()) {
             if (cancelled()) {
-                return true;
+                return -1;
             }
             QoreValue v = work.back();
             work.pop_back();
@@ -3854,20 +3905,32 @@ private:
                     markObject(v.get<const WeakReferenceNode>()->get());
                     break;
                 case NT_FUNCREF:
-                case NT_RUNTIME_CLOSURE:
-                    if (!seen(v) && walkCallReference(v, work)) {
-                        return true;
+                case NT_RUNTIME_CLOSURE: {
+                    if (seen(v)) {
+                        break;
+                    }
+                    int rc = walkCallReference(v, work);
+                    if (rc < 0) {
+                        return -1;
+                    }
+                    if (rc > 0) {
+                        for (const void* p : log) {
+                            visited.erase(p);
+                        }
+                        return 1;
                     }
                     break;
+                }
                 default:
                     break;
             }
         }
-        return false;
+        return 0;
     }
 
-    //! adds what a call reference holds to \a work; returns true if part of it cannot be read
-    bool walkCallReference(const QoreValue v, std::vector<QoreValue>& work) {
+    //! adds what a call reference holds to \a work; returns -1 if part of it cannot be read, 1 if a captured
+    //! variable's lock is held by another thread (see walkContents())
+    int walkCallReference(const QoreValue v, std::vector<QoreValue>& work) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
         if (const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(ref)) {
             // the captured values are referenced; each one is moved to the visited nodes, and the ones left are
@@ -3882,8 +3945,14 @@ private:
                     xs.clear();
                 }
             } captured;
-            // a captured reference is not followed, as a reference is not anywhere else in the walk
-            int rc = closure->getCapturedValuesForCheck(captured.values, true);
+            // a captured reference is not followed, as a reference is not anywhere else in the walk; with a lock held,
+            // a variable whose lock another thread holds is waited for with no lock held
+            const ClosureVarValue* busy = nullptr;
+            int rc = closure->getCapturedValuesForCheck(captured.values, true, no_wait ? &busy : nullptr);
+            if (rc == -2) {
+                blocked_cvv = busy;
+                return 1;
+            }
             for (QoreValue& c : captured.values) {
                 keep.push_back(QoreValue());
                 keep.back() = c;
@@ -3892,7 +3961,7 @@ private:
             }
             if (rc) {
                 setFailure(QRMR_CLOSURE_LOCKED, nullptr);
-                return true;
+                return -1;
             }
         }
         if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
@@ -3909,7 +3978,7 @@ private:
                 = dynamic_cast<const RunTimePseudoMethodReferenceNode*>(ref)) {
             work.push_back(pmr->getValue());
         }
-        return false;
+        return 0;
     }
 
     //! returns true if the contents of the object are taken as unreadable now (tests)
@@ -3932,8 +4001,9 @@ private:
 
     //! Reads what a marked (pending) object holds and marks every object found; its pending bit is cleared once the
     //! whole graph is marked (see run())
-    /** @return 0 if read, -1 if it cannot be read (see setFailure()), 1 if another thread holds its lock and the thread
-        holds the lock of \a locked, so that the walk does not wait for it here
+    /** @return 0 if read, -1 if it cannot be read (see setFailure()), 1 if another thread holds its lock, or the lock
+        of a variable that a closure that it holds captured, while the thread holds a lock (no_wait), so that the walk
+        does not wait for it here (blocked_obj or blocked_cvv is set)
     */
     int readObject(QoreObject* obj) {
         qore_object_private* opriv = qore_object_private::get(*obj);
@@ -3962,8 +4032,16 @@ private:
         } read_holder{*this, values, pd};
         // with a lock held, the walk waits for no lock here (see run())
         int rc = opriv->getMemberValuesForCheck(values, &pd, no_wait);
+#ifdef DEBUG
+        // a test takes the lock of the first object read with a lock held as held by another thread, once
+        if (!rc && no_wait && qore_dbg_registration_walk_busy_once()) {
+            rc = QRMV_BUSY;
+        }
+#endif
         if (rc) {
             if (rc == QRMV_BUSY) {
+                blocked_obj = obj;
+                obj->ref();
                 return 1;
             }
             setFailure(rc == QRMV_SELF_LOCKED ? QRMR_SELF_LOCKED : QRMR_OUT_OF_MEMORY, obj);
@@ -3984,16 +4062,23 @@ private:
                 continue;
             }
             visited_pd.push_back(i.second);
+            // the entry is added first, so that an allocation failure leaves no list unreleased
+            values.push_back(QoreValue());
             QoreListNode* pd_values = visitor(i.second);
             if (!pd_values) {
                 setFailure(QRMR_PRIVATE_DATA, obj);
                 return -1;
             }
             // the list is released with the values read
-            values.push_back(QoreValue(pd_values));
+            values.back() = QoreValue(pd_values);
         }
         // every object that the contents hold is marked
-        if (walkContents(values)) {
+        rc = walkContents(values);
+        if (rc) {
+            if (rc > 0) {
+                // a captured variable that another thread holds (blocked_cvv): the object is read again
+                return 1;
+            }
             return -1;
         }
         read_objs.push_back(opriv);
@@ -4221,11 +4306,21 @@ public:
         }
     }
 
-    //! returns true if \a obj passes: it is a constant of the whole process, or registered and detached
+    //! returns true if \a obj passes: it is a constant of the whole process, or registered, done and detached
     bool checkObject(const QoreObject* obj) {
         const qore_object_private* opriv = qore_object_private::get(*obj);
         if (opriv->process_constant) {
             return true;
+        }
+        // an object whose contents are still to be read (marked by a walk that failed, or that is still running) can
+        // hold objects that are not marked: it is refused as one that is not registered (fails closed; qore#7882)
+        if (opriv->isRegisteredContentsPending()) {
+            if (desc) {
+                *desc = "an object of class '";
+                *desc += obj->getClassName();
+                *desc += "' that is registered, but whose contents are not all marked as registered yet";
+            }
+            return false;
         }
         if (opriv->isRegistered()) {
             std::string odesc;
@@ -4392,10 +4487,12 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
         case QRMR_CANCELLED:
             return "the thread was cancelled or interrupted, or reached a limit of the sandbox of the calling code";
         case QRMR_BUSY:
-            return "another thread holds the lock of an object of class '" + fail.class_name + "', and the thread "
-                "holds the lock of the change, so that it cannot wait for it";
+            return "busy: another thread holds the lock of " + fail.class_name + ", and the thread holds a lock that "
+                "it cannot release to wait for it";
         case QRMR_CHANGED:
-            return "another thread changed the member while the thread waited for the lock of an object of the value";
+            return "changed meanwhile: another thread changed the member while the thread waited, with the lock of the "
+                "object released, for the lock of " + fail.class_name + "; the change was computed from the value "
+                "that the member held before";
         case QRMR_OUT_OF_MEMORY:
         default:
             return "out of memory";
@@ -4430,9 +4527,8 @@ int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, b
         int rc = walk->run(nullptr, no_wait);
         if (rc > 0) {
             // the thread holds a lock that it cannot release here: it does not wait for another thread's
-            ReferenceHolder<QoreObject> blocked(walk->takeBlocked(), xsink);
             fail.reason = QRMR_BUSY;
-            fail.class_name = blocked->getClassName();
+            fail.class_name = walk->blockedDesc();
         } else if (rc) {
             fail = walk->failure();
         }
@@ -4549,6 +4645,35 @@ void qore_dbg_run_registration_mark_hook(ExceptionSink* xsink) {
 
 namespace {
 std::atomic<bool> qore_dbg_registered_store_fails{false};
+std::atomic<bool> qore_dbg_registration_walk_busy{false};
+//! the code that the next lvalue write of a registered object of the thread runs while it waits, see
+//! qore_dbg_set_registered_write_wait_hook()
+thread_local ResolvedCallReferenceNode* qore_dbg_registered_write_wait_hook = nullptr;
+}
+
+void qore_dbg_set_registered_write_wait_hook(ResolvedCallReferenceNode* hook) {
+    if (qore_dbg_registered_write_wait_hook) {
+        ExceptionSink xsink;
+        qore_dbg_registered_write_wait_hook->deref(&xsink);
+        xsink.clear();
+    }
+    qore_dbg_registered_write_wait_hook = hook;
+}
+
+void qore_dbg_run_registered_write_wait_hook(ExceptionSink* xsink) {
+    if (qore_dbg_registered_write_wait_hook) {
+        ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registered_write_wait_hook, xsink);
+        qore_dbg_registered_write_wait_hook = nullptr;
+        hook->execValue(nullptr, xsink).discard(xsink);
+    }
+}
+
+void qore_dbg_set_registration_walk_busy_once() {
+    qore_dbg_registration_walk_busy.store(true, std::memory_order_relaxed);
+}
+
+bool qore_dbg_registration_walk_busy_once() {
+    return qore_dbg_registration_walk_busy.exchange(false, std::memory_order_relaxed);
 }
 
 void qore_dbg_set_registered_store_fails() {

@@ -1463,7 +1463,12 @@ int qore_object_private::checkRegisteredChange(int kind, const QoreValue* values
         raiseRegisteredChangeError(what, nullptr, xsink);
         return -1;
     }
-    // trusted (governed) code
+    // trusted (governed) code: an object whose contents are still to be read is changed by no governed code, as for a
+    // member write (qore#7882)
+    if (isRegisteredContentsPending()) {
+        raiseRegisteredPendingError(what, xsink);
+        return -1;
+    }
     if (kind == QRCK_ATTACH && !count) {
         raiseRegisteredChangeError(what, nullptr, xsink);
         return -1;
@@ -1923,6 +1928,53 @@ bool qore_object_private::registeredSlotHolds(const char* key, const QoreValue* 
     return rc > 0;
 }
 
+const QoreHashNode* qore_object_private::registeredSlotHash(const char* key, const QoreValue* slot) const {
+    auto holds = [key, slot](const QoreHashNode* h) {
+        if (!h) {
+            return false;
+        }
+        const HashMember* m = qore_hash_private::get(*h)->findMember(key);
+        return m && &m->val == slot;
+    };
+    if (holds(data)) {
+        return data;
+    }
+    if (cdmap) {
+        for (const auto& i : *cdmap) {
+            if (holds(i.second)) {
+                return i.second;
+            }
+        }
+    }
+    return nullptr;
+}
+
+QoreValue* qore_object_private::registeredSlotRebind(const char* key, const QoreHashNode* h) {
+    if (!h) {
+        return nullptr;
+    }
+    QoreHashNode* mh = nullptr;
+    if (h == data) {
+        mh = data;
+    } else if (cdmap) {
+        for (const auto& i : *cdmap) {
+            if (i.second == h) {
+                mh = i.second;
+                break;
+            }
+        }
+    }
+    if (!mh) {
+        return nullptr;
+    }
+    try {
+        HashMember* m = qore_hash_private::get(*mh)->findCreateMember(key);
+        return m ? &m->val : nullptr;
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
 int qore_registered_object_mark_store(const QoreObject* parent, const QoreValue value, ExceptionSink* xsink) {
     assert(xsink);
     if (!parent || !qore_object_private::get(*parent)->isRegistered()) [[likely]] {
@@ -1935,18 +1987,17 @@ int qore_registered_object_mark_store(const QoreObject* parent, const QoreValue 
         parent->getClassName(), xsink);
 }
 
-void qore_registered_object_hand_out(const QoreObject* parent, const QoreValue child, ExceptionSink* xsink) {
+int qore_registered_object_hand_out(const QoreObject* parent, const QoreValue child, ExceptionSink* xsink) {
+    assert(xsink);
     if (!parent || !qore_object_private::get(*parent)->isRegistered()) [[likely]] {
-        return;
+        return 0;
     }
     // each object is marked as it is found, before what it holds is read; fails closed: an exception is raised if the
     // graph cannot be marked in full; for code that a sandbox governs, the walk stops at the limits of its sandbox
     // (qore#7882)
     int decision = qore_object_private::get(*parent)->registeredCallerDecision();
-    ExceptionSink xs;
     QoreRegisteredMarkFailure fail;
-    if (qore_sandbox_mark_registered_values(&child, 1, decision != 0 && decision != 2, fail, xsink ? xsink : &xs)
-            && xsink) {
+    if (qore_sandbox_mark_registered_values(&child, 1, decision != 0 && decision != 2, fail, xsink)) {
         try {
             std::string desc = qore_registered_mark_failure_desc(fail);
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "an object of class '%s' that a process-wide "
@@ -1955,8 +2006,9 @@ void qore_registered_object_hand_out(const QoreObject* parent, const QoreValue c
         } catch (...) {
             xsink->outOfMemory();
         }
+        return -1;
     }
-    xs.clear();
+    return 0;
 }
 
 int qore_check_shared_object_change(const QoreObject* obj, const char* what, ExceptionSink* xsink) {

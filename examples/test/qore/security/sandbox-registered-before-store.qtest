@@ -154,6 +154,21 @@ string sub lazy_get(string key) {
 string sub call(code c) {
     return run(c);
 }
+
+#! the tenant attaches the object that it kept to an object that the host registered
+string sub attach_to(string rkey, string key) {
+    return run(sub () { object r = get_app_registry(rkey); r.v = kept{key}; });
+}
+
+#! the tenant changes the member of an object that it kept
+string sub set_v(string key, auto v) {
+    return run(sub () { kept{key}.v = v; });
+}
+
+#! the decision of the registered-object rule for host code that the tenant calls
+int sub decision_of(code c) {
+    return c();
+}
 ";
     }
 
@@ -166,6 +181,14 @@ string sub call(code c) {
         addTestCase("a closure that captures a reference", \referenceCaptureTest());
         addTestCase("a store that fails after the walk", \storeFailsTest());
         addTestCase("a merge into a shared object registered meanwhile", \sharedMergeRaceTest());
+        addTestCase("the tenant attaches an object that a failed store marked", \attachOverMarkedTest());
+        addTestCase("a change computed from the member, which another thread changes meanwhile",
+            \changedMeanwhileTest());
+        addTestCase("a change while another thread changes another member", \otherMemberTest());
+        addTestCase("a plain assignment while another thread changes the member", \plainAssignmentTest());
+        addTestCase("the event argument of a registered file", \fileEventArgTest());
+        addTestCase("a file whose read holds its lock", \fileBusyTest());
+        addTestCase("host code called by the tenant is governed", \hostFromTenantTest());
         set_return_value(main());
     }
 
@@ -295,6 +318,12 @@ string sub call(code c) {
         assertFalse(SandboxManager::isRegisteredObject(child), "not reached");
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_n", "mid", 1), "the object marked");
         assertEq("changed", p.callFunction("attach_own", ck), "an object below it");
+        # the object marked holds objects that are not marked: the tenant cannot attach it to a registered object
+        HostHolder other();
+        string rk = key("unreadable-other");
+        set_app_registry(rk, other);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_to", rk, "mid"), "a pending object");
+        assertNothing(other.v);
         # once mid can be read, the store is made, and the whole value is marked
         host_set_contents_hook();
         h.v = parent;
@@ -421,5 +450,161 @@ string sub call(code c) {
         assertTrue(SandboxManager::isRegisteredObject(child), "the object merged");
         assertTrue(SandboxManager::isRegisteredObject(grand), "what it holds");
         reg_keys{k} = True;
+    }
+
+    attachOverMarkedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the contents hook is only available in debug builds");
+        }
+        Program p = tenant();
+        HostHolder h();
+        set_app_registry(key("over-marked"), h);
+        HostHolder r2();
+        string rk = key("over-marked-r2");
+        set_app_registry(rk, r2);
+        # a host object that holds an object of the tenant, which the tenant keeps too
+        HostHolder hobj();
+        string ck = key("over-marked-c");
+        object c = p.callFunction("make", ck);
+        hobj.v = c;
+        p.callFunction("keep", "hobj", hobj);
+        # the host store fails once it has marked hobj, before it read it
+        host_set_contents_hook(bool sub (object o) { return o == hobj; });
+        on_exit host_set_contents_hook();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { h.v = hobj; });
+        host_set_contents_hook();
+        assertTrue(SandboxManager::isRegisteredObject(hobj), "over-marked");
+        assertFalse(SandboxManager::isRegisteredObject(c), "not reached");
+        # the tenant cannot attach the object marked to another registered object, as what it holds is not marked
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_to", rk, "hobj"));
+        assertNothing(r2.v);
+        # an object of the tenant that is in no registered graph stays the tenant's
+        assertEq("changed", p.callFunction("attach_own", ck));
+    }
+
+    #! a host object registered under \a name with a member \a v that holds a list of an object
+    private HostHolder registeredList(string name) {
+        HostHolder h();
+        h.v = (new HostBox(),);
+        set_app_registry(key(name), h);
+        return h;
+    }
+
+    #! runs \a c in another thread and waits for it
+    private static runInThread(code c) {
+        Counter done(1);
+        code thread_code = sub () {
+            on_exit done.dec();
+            c();
+        };
+        background thread_code();
+        done.waitForZero();
+    }
+
+    changedMeanwhileTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        HostHolder h = registeredList("changed-meanwhile");
+        HostBox n();
+        # the walk of the new value takes the lock of its first object as held by another thread: the lock of h is
+        # released while the thread waits, and another thread assigns the member meanwhile
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { h.v = 5; }); });
+        on_exit call_function("dbg_registered_write_wait_hook");
+        # a change computed from the member's value is refused, as it is not computed again from the new value
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile.*HostBox", sub () { h.v += (n,); });
+        assertEq(5, h.v, "the other thread's change is kept");
+    }
+
+    otherMemberTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        HostHolder h = registeredList("other-member");
+        HostBox n();
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { h.n = 3; }); });
+        on_exit call_function("dbg_registered_write_wait_hook");
+        h.v += (n,);
+        assertEq(2, h.v.size(), "the change is made");
+        assertEq(3, h.n, "the other thread's change of another member too");
+        assertTrue(SandboxManager::isRegisteredObject(n));
+    }
+
+    plainAssignmentTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        HostHolder h = registeredList("plain-assignment");
+        HostBox n();
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { h.v = 5; }); });
+        on_exit call_function("dbg_registered_write_wait_hook");
+        # an assignment of the member does not depend on its value: it is made after the other thread's change
+        h.v = (n,);
+        assertEq(1, h.v.size());
+        assertTrue(h.v[0] == n);
+        assertTrue(SandboxManager::isRegisteredObject(n));
+        # and when the other thread removed the member meanwhile
+        HostBox n2();
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { remove h.v; }); });
+        h.v = (n2,);
+        assertTrue(h.v[0] == n2);
+    }
+
+    fileEventArgTest() {
+        Program p = tenant();
+        File f();
+        string fk = key("file-event-arg");
+        set_app_registry(fk, f);
+        Queue q();
+        string ak = key("file-event-arg-arg");
+        object arg = p.callFunction("make", ak);
+        # host code sets the event queue and argument of the registered file: both are marked before the file stores
+        # them
+        f.setEventQueue(q, arg);
+        assertTrue(SandboxManager::isRegisteredObject(q), "the queue");
+        assertTrue(SandboxManager::isRegisteredObject(arg), "the event argument");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_own", ak), "the tenant's argument");
+    }
+
+    fileBusyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the file lock hook is only available in debug builds");
+        }
+        Program p = tenant();
+        File f();
+        Queue q();
+        string ak = key("file-busy-arg");
+        object arg = p.callFunction("make", ak);
+        f.setEventQueue(q, arg);
+        HostHolder h();
+        set_app_registry(key("file-busy"), h);
+        # the file's lock is held, as by a read that blocks: the store of a value that holds the file is made, and
+        # the file and its event argument are marked
+        call_function("dbg_file_with_io_lock", f, sub () { h.v = f; });
+        assertTrue(h.v == f, "the store was made");
+        assertTrue(SandboxManager::isRegisteredObject(f));
+        assertTrue(SandboxManager::isRegisteredObject(arg), "the event argument");
+    }
+
+    hostFromTenantTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the decision builtin is only available in debug builds");
+        }
+        # host code that a tenant calls is judged as code that a sandbox governs, also inside a system-policy call:
+        # the walk of host code under a governed caller's sandbox budget is not reachable; if this changes, the budget
+        # barrier of the walk (qore_check_cancel_no_limits()) needs a test (see the audit guide)
+        Program p = tenant(60000);
+        assertEq(0, call_function("dbg_registered_caller_decision"), "host code");
+        assertEq(1, p.callFunction("decision_of",
+            int sub () { return call_function("dbg_registered_caller_decision"); }), "host code called by the tenant");
+        assertEq(1, p.callFunction("decision_of", int sub () {
+            return SandboxManager::callWithSystemPolicy(int sub () {
+                return call_function("dbg_registered_caller_decision");
+            });
+        }), "host code in a system-policy call made for the tenant");
     }
 }

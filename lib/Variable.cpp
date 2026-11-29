@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 
 #include <optional>
+#include "qore/intern/QoreRuntimeDiagnostic.h"
 #include "qore/intern/QoreStatementTemps.h"
 
 #include "qore/intern/RuntimeConfig.h"
@@ -3570,6 +3571,8 @@ void LValueHelper::bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti) 
     // (code that no sandbox governs)
     registered_write->temp = slot.refSelf();
     registered_write->orig = slot.refSelf();
+    // the member hash that holds the member, in which a plain assignment finds it again (see markRegisteredWrite())
+    registered_write->slot_hash = registered_write->obj->registeredSlotHash(registered_write->member.c_str(), &slot);
     setValue(registered_write->temp, ti);
 }
 
@@ -3695,30 +3698,61 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
                 vl.xsink);
             return -1;
         }
-        // another thread holds the lock of an object of the value: the object's lock is released while the thread
-        // waits for it, which no lock of the thread then delays; the member is checked again once the lock is taken
-        // again (qore#7882)
-        ReferenceHolder<QoreObject> blocked(rw.walk->takeBlocked(), vl.xsink);
+        // another thread holds a lock of the value that the walk reads (of an object, or of a variable that a closure
+        // captured): the object's lock is released while the thread waits for it, so that no thread waits for a lock
+        // while it holds an object's lock, and taken again (qore#7882)
+        QoreRegisteredMarkFailure fail;
+        try {
+            fail.class_name = rw.walk->blockedDesc();
+        } catch (...) {
+        }
         QoreVarRWLock* l = qore_auto_vlock_ops(&vl).getRWL();
         if (l != static_cast<QoreVarRWLock*>(&rw.obj->rml)) {
-            // the lvalue holds another lock, which it cannot release here
-            QoreRegisteredMarkFailure fail;
+            // the lvalue holds another lock, which it cannot release here (busy)
             fail.reason = QRMR_BUSY;
-            fail.class_name = blocked->getClassName();
             qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
             return -1;
         }
+        // the object stays referenced while its lock is released
         ReferenceHolder<QoreObject> self(rw.obj->obj, vl.xsink);
         rw.obj->obj->ref();
         l->unlock();
-        qore_object_private::get(**blocked)->waitForUnlocked();
+        rw.walk->waitBlocked();
+#ifdef DEBUG
+        // a test runs code here, with the object's lock released (another thread writing the object)
+        {
+            ExceptionSink hxs;
+            qore_dbg_run_registered_write_wait_hook(&hxs);
+            hxs.clear();
+        }
+#endif
         qore_var_rwlock_ops(l).wrlock();
-        if (rw.obj->status == OS_DELETED || !rw.obj->registeredSlotHolds(rw.member.c_str(), rw.slot, rw.orig)) {
-            QoreRegisteredMarkFailure fail;
-            fail.reason = QRMR_CHANGED;
-            qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
+        if (rw.obj->status == OS_DELETED) {
+            qore_raise_deleted_object(vl.xsink, "write attempted to member \"%s\" in an already-deleted object",
+                rw.member.c_str());
             return -1;
         }
+        if (rw.obj->registeredSlotHolds(rw.member.c_str(), rw.slot, rw.orig)) {
+            continue;
+        }
+        // the member was changed meanwhile: a plain assignment of the member, whose new value does not depend on the
+        // value that it held, is made whatever it holds now; a change computed from the value that it held is refused
+        // (changed meanwhile), as it is not computed again
+        if (assignment_only && qv == &rw.temp) {
+            QoreValue* slot = rw.obj->registeredSlotRebind(rw.member.c_str(), rw.slot_hash);
+            if (slot) {
+                rw.slot = slot;
+                // the member's value that the assignment replaces now
+                before = needs_scan(*slot);
+                // the value compared on the next wait
+                rw.orig.discard(vl.xsink);
+                rw.orig = slot->refSelf();
+                continue;
+            }
+        }
+        fail.reason = QRMR_CHANGED;
+        qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
+        return -1;
     }
 }
 

@@ -1110,12 +1110,24 @@ nothing ReadOnlyFile::setEventQueue(Queue[Queue] queue, auto argument, *bool wit
             "which could cause internal I/O to freeze in the File object if used; use a Queue object with no maximum "
             "size for I/O monitoring", (int64)queue->getMax(), queue->getMax() == 1 ? "y" : "ies");
 
-    // pass reference from QoreObject::getReferencedPrivateData() to function
-    qore_file_ops(f).setEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
-    // the event queue that host code sets on a file that a process-wide registration accepted is part of its graph,
-    // which its private data holds (qore#7882)
-    if (!*xsink) {
-        qore_registered_object_hand_out(self, QoreValue(const_cast<QoreObject*>(obj_queue)), xsink);
+    // the event queue and its argument that code sets on a file that a process-wide registration accepted are part of
+    // its graph: they are marked before the file stores them, and again if the file was registered meanwhile
+    // (qore#7882)
+    while (true) {
+        bool was_registered = qore_object_is_registered(self);
+        QoreValue marked[2] = {QoreValue(const_cast<QoreObject*>(obj_queue)), argument};
+        for (const QoreValue& v : marked) {
+            if (qore_registered_object_mark_store(self, v, xsink)) {
+                return QoreValue();
+            }
+        }
+        // pass reference from QoreObject::getReferencedPrivateData() to function
+        QoreValue arg = argument.refSelf();
+        if (!qore_file_ops(f).setEventQueueMarked(xsink, *queue, arg, with_data, self, was_registered)) {
+            queue.release();
+            break;
+        }
+        arg.discard(xsink);
     }
 }
 
