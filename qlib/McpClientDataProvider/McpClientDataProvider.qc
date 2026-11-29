@@ -88,7 +88,7 @@ public class McpClientDataProvider inherits McpClientDataProviderBase {
 
     #! Returns the data provider description
     *string getDesc() {
-        return sprintf("MCP data provider for %s", mcp.getUrl());
+        return sprintf("MCP data provider for %s", get_masked_url(mcp.getUrl()));
     }
 
     #! Returns a list of child data provider names
