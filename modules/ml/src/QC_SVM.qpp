@@ -12,6 +12,9 @@
 #include "QC_SVM.h"
 #include "ml_common.h"
 
+#include <new>
+#include <stdexcept>
+
 extern const TypedHashDecl* hashdeclSVMResult;
 
 //! Support Vector Machine for classification
@@ -39,8 +42,9 @@ qclass SVM [arg=QoreSVM* svm; ns=Qore::ML; vparent=AbstractMLClassifier];
     - \c kernel (*string): "linear" (default) or "rbf"
     - \c gamma (*float): RBF parameter (default 0 = auto: 1/n_features)
     - \c tol (*float): convergence tolerance (default 1e-3)
-    - \c max_iter (*int): maximum SMO iterations (default 1000)
-    - \c seed (*int): random seed (default 0 = random)
+    - \c max_iter (*int): maximum SMO iterations; -2147483648 to 2147483647, a value below 1 runs no iterations
+      (default 1000)
+    - \c seed (*int): random seed; 0 to 4294967295 (default 0 = random)
 
     @throw ML-SVM-ERROR if options are invalid
 */
@@ -50,7 +54,7 @@ SVM::constructor(hash<auto> options) {
     double gamma = 0.0;
     int degree = 3;
     double tol = 1e-3;
-    int max_iter = 1000;
+    int64 max_iter = 1000;
     int64_t seed = 0;
 
     if (options) {
@@ -77,12 +81,23 @@ SVM::constructor(hash<auto> options) {
         v = options->getKeyValue("tol");
         if (!v.isNullOrNothing()) { tol = v.getAsFloat(); }
         v = options->getKeyValue("max_iter");
-        if (!v.isNullOrNothing()) { max_iter = (int)v.getAsBigInt(); }
+        if (!v.isNullOrNothing()) { max_iter = v.getAsBigInt(); }
         v = options->getKeyValue("seed");
         if (!v.isNullOrNothing()) { seed = v.getAsBigInt(); }
     }
 
-    self->setPrivate(CID_SVM, new QoreSVM(C, kernel, gamma, degree, tol, max_iter, seed));
+    if (max_iter < INT32_MIN || max_iter > INT32_MAX) {
+        xsink->raiseException("ML-SVM-ERROR", "max_iter must be -2147483648 to 2147483647; got " QLLD,
+            (int64)max_iter);
+        return;
+    }
+    // the random generator takes a 32-bit seed
+    if (seed < 0 || seed > UINT32_MAX) {
+        xsink->raiseException("ML-SVM-ERROR", "seed must be 0 to 4294967295; got " QLLD, (int64)seed);
+        return;
+    }
+
+    self->setPrivate(CID_SVM, new QoreSVM(C, kernel, gamma, degree, tol, static_cast<int>(max_iter), seed));
 }
 
 //! SVM objects cannot be copied
@@ -95,6 +110,9 @@ SVM::copy() {
 //! Trains on hash records with a target field
 /** @param data list of hash records
     @param target_field the target column name
+
+    @throw ML-SVM-ERROR if a class label is not a number (NaN) or is outside the range -9e18 to 9e18 (class
+    labels are predicted as integers)
 */
 nothing SVM::fit(list<hash<auto>> data, string target_field) {
     std::vector<std::string> field_names;
@@ -120,21 +138,36 @@ nothing SVM::fit(list<hash<auto>> data, string target_field) {
             ++col;
         }
     }
-    svm->setFieldNames(feature_names);
-    svm->setTargetField(target);
-    svm->fit(X, y, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        svm->fit(X, y, xsink, &feature_names, &target);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-SVM-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-SVM-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }
 
 //! Trains on a numeric feature matrix and target vector
 /** @param matrix list of row lists
     @param target list of target values
+
+    @throw ML-SVM-ERROR if a class label is not a number (NaN) or is outside the range -9e18 to 9e18 (class
+    labels are predicted as integers)
 */
 nothing SVM::fitMatrix(list<auto> matrix, list<auto> target) {
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     VectorXd y = qoreListToVector(target, xsink);
     if (*xsink) { return QoreValue(); }
-    svm->fit(X, y, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        svm->fit(X, y, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-SVM-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-SVM-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }
 
 //! Predicts for a single record hash
@@ -142,15 +175,14 @@ nothing SVM::fitMatrix(list<auto> matrix, list<auto> target) {
     @return SVMResult hash with predicted_class, decision_value, confidence
 */
 hash<auto> SVM::predict(hash<auto> record) {
-    const std::vector<std::string>& field_names = svm->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-SVM-ERROR",
-            "model was trained with matrix API; use predictMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*svm);
+    RowVectorXd point;
+    if (svm->getRecordRow(lk, record, point, "ML-SVM-ERROR",
+            "model was trained with matrix API; use predictMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return svm->predict(point, xsink);
+    return svm->predictLocked(lk, point, xsink);
 }
 
 //! Predicts for multiple rows

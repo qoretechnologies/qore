@@ -28,6 +28,8 @@
 #include "qore/Qore.h"
 #include "QC_CrossValidator.h"
 
+#include <limits>
+
 extern const TypedHashDecl* hashdeclCrossValidationFold;
 
 //! The CrossValidator class splits data indices into k folds for cross-validation
@@ -48,9 +50,9 @@ qclass CrossValidator [arg=QoreCrossValidator* cv; ns=Qore::ML; flags=final];
 
 //! Creates a CrossValidator instance
 /** @param options a hash with the following keys:
-    - \c n_folds (int, default 5): number of folds (must be >= 2)
+    - \c n_folds (int, default 5): number of folds; 2 to 2147483647
     - \c shuffle (bool, default False): whether to shuffle indices before splitting
-    - \c seed (int, default 0 = random): random seed for reproducible shuffling
+    - \c seed (int, default 0 = random): random seed for reproducible shuffling; 0 to 4294967295
 
     @throw ML-CROSS-VALIDATOR-ERROR invalid option values
 */
@@ -74,9 +76,16 @@ CrossValidator::constructor(*hash<auto> options) {
         }
     }
 
-    if (n_folds < 2) {
+    // the options are checked as 64-bit values before they are stored as an int and a 32-bit unsigned seed
+    // (qore#7853)
+    if (n_folds < 2 || n_folds > std::numeric_limits<int>::max()) {
         xsink->raiseException("ML-CROSS-VALIDATOR-ERROR",
-            "n_folds must be >= 2; got " QLLD, n_folds);
+            "n_folds must be 2 to %d; got " QLLD, std::numeric_limits<int>::max(), n_folds);
+        return;
+    }
+    if (seed < 0 || seed > 0xffffffffLL) {
+        xsink->raiseException("ML-CROSS-VALIDATOR-ERROR",
+            "seed must be 0 to 4294967295; got " QLLD, seed);
         return;
     }
 
@@ -105,10 +114,22 @@ foreach hash<CrossValidationFold> fold in (folds) {
 }
     @endcode
 
-    @throw ML-CROSS-VALIDATOR-ERROR n_samples < n_folds
+    @throw ML-CROSS-VALIDATOR-ERROR n_samples < n_folds, n_samples is greater than 2147483647 (the indices are
+    32-bit integers), or the folds do not fit in the available memory
 */
 list<hash<CrossValidationFold>> CrossValidator::split(int n_samples) {
-    return cv->split(n_samples, xsink);
+    // the indices are 32-bit integers (qore#7852)
+    if (n_samples > std::numeric_limits<int>::max()) {
+        xsink->raiseException("ML-CROSS-VALIDATOR-ERROR",
+            "n_samples (" QLLD ") must be at most %d", n_samples, std::numeric_limits<int>::max());
+        return QoreValue();
+    }
+    if (n_samples < cv->getNumFolds()) {
+        xsink->raiseException("ML-CROSS-VALIDATOR-ERROR",
+            "n_samples (" QLLD ") must be >= n_folds (%d)", n_samples, cv->getNumFolds());
+        return QoreValue();
+    }
+    return cv->split(static_cast<int>(n_samples), xsink);
 }
 
 //! Returns the number of folds

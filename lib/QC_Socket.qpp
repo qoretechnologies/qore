@@ -2553,6 +2553,11 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
         about UNIX sockets)
     |\c family|The network address family (see @ref network_address_family_constants)
     |\c familystr|A string describing the network address family (ex: \c "ipv4")
+    |\c v6only|(@ref Qore::Socket::getSocketInfo() "Socket::getSocketInfo()" only, for an IPv6 address) @ref True \
+        "True" if the socket accepts only IPv6 traffic, @ref False "False" if it is a dual-stack socket that also \
+        accepts IPv4 traffic as IPv4-mapped IPv6 addresses (the effective \c IPV6_V6ONLY socket option); not present \
+        for IPv4 and UNIX socket addresses nor in the hash returned by \
+        @ref Qore::Socket::getPeerInfo() "Socket::getPeerInfo()"
 */
 qclass Socket [public_members=*string source,*string source_host; flags=unsetPublicMemberFlag; arg=QoreSocketObject* s; dom=NETWORK; vparent=AbstractPollableIoObjectBase; guard=qore_socket_server_guard];
 
@@ -7397,8 +7402,14 @@ hash<auto> h = sock.getSocketInfo();
     @note On a stream socket, an IPv4 node is reported with its IPv4 address and @ref Qore::AF_INET "AF_INET", also
     when a dual-stack IPv6 socket carries the connection with the IPv4-mapped IPv6 address <tt>&#58;&#58;ffff:a.b.c.d</tt>
 
+    @note For an IPv6 address the hash has the \c v6only key, which tells whether the socket also accepts IPv4
+    traffic; a socket bound without a host (ex: with @ref Qore::Socket::bind() "Socket::bind()" and only a port) is a
+    dual-stack socket where the system supports it, and one bound to an explicit IPv6 address such as \c "::" has the
+    system default
+
     @since %Qore 0.8.8 added the \a host_lookup parameter
     @since %Qore 3.0 IPv4-mapped IPv6 addresses of stream sockets are reported as IPv4 addresses
+    @since %Qore 3.0 the \c v6only key is reported for IPv6 addresses
 */
 hash<auto> Socket::getSocketInfo(bool host_lookup = True) [guard=none; flags=NAMED_ARGS] {
     return s->getSocketInfo(xsink, host_lookup);
@@ -10725,9 +10736,18 @@ nothing Socket::cleanupQuicStream(int session_id, int stream_id) [flags=NAMED_AR
     immediately.  When END_STREAM arrives, a @ref nothing sentinel is pushed
     and the registration is automatically removed.
 
+    A Queue with a maximum size is pushed to without waiting: the data that it has no room for waits on the
+    connection without the stream's flow-control credit, so that the client sends no more than the stream's window
+    beyond what the Queue holds, and is given to the Queue, in order, as it gets room, when the credit is granted.
+    The end of the stream follows the data; the data that waits then is pushed whatever the Queue's maximum size, as
+    no more data can arrive.  A Queue that is deleted or set to an error state receives no more data, which is
+    discarded, also after Queue::clearError().  The data that waits when the Queue is replaced by another registration
+    goes to the new Queue first; when it is deregistered, the data is kept for the next registration.  The data is
+    moved by the I/O thread of the async I/O controller that serves the QUIC session, as for an HttpServer.
+
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID
-    @param queue the Queue for data delivery (must be unlimited, i.e. created with max = -1)
+    @param queue the Queue for data delivery, unlimited or with a maximum size
 
     @throw QUIC-ERROR if session_id or stream_id is invalid
 
@@ -10743,13 +10763,7 @@ nothing Socket::registerQuicConnectStreamQueue(int session_id, int stream_id,
         xsink->raiseException("QUIC-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
         return QoreValue();
     }
-    // Queue must be unlimited to ensure pushAndTakeRef() never blocks inside
-    // ngtcp2/nghttp3 callbacks where blocking would stall all QUIC I/O
-    if (queue->getMax() != -1) {
-        xsink->raiseException("QUIC-ERROR", "Queue must be unlimited (max = -1) for "
-            "CONNECT stream data delivery; got max = %lld", (long long)queue->getMax());
-        return QoreValue();
-    }
+    // a bounded Queue is pushed to without waiting, with flow control (issue #5877)
     // Transfer the reference to QuicSession — it will deref() on cleanup
     s->registerQuicConnectStreamQueue(session_id, stream_id, queue.release(), xsink);
 }

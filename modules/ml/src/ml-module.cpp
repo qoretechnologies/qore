@@ -316,6 +316,25 @@ static QoreValue f_ml_dbg_onnx_auto_provider_failure_info(const QoreListNode* ar
 }
 #endif
 
+#ifdef DEBUG
+// debug builds: arms a hold point of the tests of the state locks (qore#7893)
+static QoreValue f_ml_dbg_state_hold_arm(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringValueHelper point(args->retrieveEntry(0));
+    mlDbgHoldArm(std::string(point->c_str(), point->size()));
+    return QoreValue();
+}
+
+// debug builds: waits until a thread is held at the armed point; false if the hold was released first
+static QoreValue f_ml_dbg_state_hold_wait(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return mlDbgHoldWait();
+}
+
+// debug builds: releases the held thread and returns whether a thread was held and a reader waited for a lock
+static QoreValue f_ml_dbg_state_hold_release(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return mlDbgHoldRelease();
+}
+#endif
+
 static void ml_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     // the hash tables of the module that are keyed by data use the keyed hash of the process; its key is created
     // here, where a failure is reported, so that constructing such a table later cannot fail (qore#7750)
@@ -482,6 +501,15 @@ static void ml_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
 
     // Add namespace-level functions
     init_ml_functions(MLNS);
+#ifdef DEBUG
+    // debug builds: the hold points of the tests of the state locks of the models and validators (qore#7893)
+    MLNS.addBuiltinVariant("ml_dbg_state_hold_arm", f_ml_dbg_state_hold_arm, QCF_NO_FLAGS, QDOM_PROCESS,
+        nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "point");
+    MLNS.addBuiltinVariant("ml_dbg_state_hold_wait", f_ml_dbg_state_hold_wait, QCF_NO_FLAGS, QDOM_PROCESS,
+        boolTypeInfo);
+    MLNS.addBuiltinVariant("ml_dbg_state_hold_release", f_ml_dbg_state_hold_release, QCF_NO_FLAGS, QDOM_PROCESS,
+        hashTypeInfo);
+#endif
 #if defined(DEBUG) && defined(HAVE_ONNXRUNTIME)
     // debug builds: the record of the failed automatic ONNX Runtime providers, for tests (qore#7672)
     MLNS.addBuiltinVariant("ml_dbg_onnx_record_auto_provider_failure", f_ml_dbg_onnx_record_auto_provider_failure,

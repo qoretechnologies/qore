@@ -3830,6 +3830,10 @@ static bool SandboxManager::callerMayReceiveHostSecrets() [flags=RET_VALUE_ONLY]
     An owner that calls the method through a class that it declared itself (a subclass of the library class) is
     refused, as code that a class of restricted code or of a tenant runs: the owner calls it through the library class.
 
+    The method that gives the secret must call this method itself: the decision reads the frame of the method that calls
+    it, so a helper method in between (a "check" method that the getters call) makes the check see the getter, which is
+    library code, as the caller, and it allows everything.
+
     The method's own caller is decided from the call stack, never from file names: it is the code that called the
     method that called this method, on the thread's call stack (a call through call_object_method() or a call
     reference or closure of the borrower is the borrower's code, so it is refused).

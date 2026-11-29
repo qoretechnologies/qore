@@ -198,8 +198,8 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       @ref WebSocketHandler::WebSocketConnection::getCloseReason() "WebSocketConnection::getCloseReason()", which
       return the close's status code and reason, also in
       @ref WebSocketHandler::WebSocketConnection::connectionClosed() "connectionClosed()"; a fragmented message is
-      checked against the limit as its fragments arrive; the \c max_message_size option is documented as it applies
-      (0 means the built-in limit of 16 MiB, which HTTP/2 and HTTP/3 connections always use); on HTTP/2 and HTTP/3,
+      checked against the handler's \c max_message_size as its fragments arrive on all three transports (the
+      default is 16 MiB); on HTTP/2 and HTTP/3,
       a heartbeat that finds the stream's send buffer full (the client is still reading earlier data) no longer
       closes the connection without a close code, the answer to the client's close frame waits for the send buffer
       to drain instead of being dropped, and a close frame received before the processing of the frames stops (on an
@@ -2773,12 +2773,11 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         date send_min_rate_window = DefaultSendMinRateWindow;
 
         #! Maximum WebSocket message size in bytes (0 = the built-in limits)
-        /** Limits the size of a frame (with HTTP/1.1, also of the fragments of a message as they arrive) and of a
+        /** Limits the reassembled message size on HTTP/1.1, HTTP/2 and HTTP/3 as fragments arrive, and the size of a
             message after it is decompressed by the permessage-deflate extension; 0 (the default) means the built-in
             limit of 16 MiB for frames, and
             @ref WebSocketUtil::PerMessageDeflateExtension::DefaultMaxMessageSize "DefaultMaxMessageSize" for
-            decompressed messages.  HTTP/2 and HTTP/3 connections always limit a message to 16 MiB.  A message
-            over the limit closes the connection with status code 1009 (Message Too Big), which
+            decompressed messages. A message over the limit closes the connection with status code 1009 (Message Too Big), which
             @ref WebSocketConnection::getCloseCode() "WebSocketConnection::getCloseCode()" returns in
             @ref WebSocketConnection::connectionClosed() "connectionClosed()"
 
@@ -3281,6 +3280,11 @@ handler.setCloseTimeout(2s);
                 is_http3 ? "HTTP/3" : "HTTP/2",
                 is_http3 ? "9220" : "8441");
 
+            # The per-stream decoder is registered before routing. Configure it before the server accepts CONNECT.
+            *code<nothing(int)> set_limit = cx."header-info".set_websocket_message_limit;
+            if (max_message_size > 0 && set_limit) {
+                set_limit(max_message_size);
+            }
             # Negotiate extensions if supported
             *hash<auto> ext_result = negotiateExtensions(http_get_field(hdr, "sec-websocket-extensions"));
             # HTTP/2 and HTTP/3 header field names must be lowercase

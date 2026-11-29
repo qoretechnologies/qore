@@ -42,15 +42,18 @@ km.fitMatrix(training_data);
 hash<KMeansResult> result = km.predict({"x": 1.0, "y": 2.0});
     @endcode
 
+    When the distances of the k-means++ initialization have no finite positive sum (data with values that are not
+    numbers or too large), the next initial centroid is chosen uniformly among the samples.
 */
 qclass KMeans [arg=QoreKMeans* kmeans; ns=Qore::ML; vparent=AbstractMLClusterer];
 
 //! Creates a KMeans instance with the given options
 /** @param options a hash with the following keys:
-    - \c k (int, required): number of clusters
-    - \c max_iterations (int, default 100): maximum Lloyd iterations
+    - \c k (int, required): number of clusters; 1 to 2147483647
+    - \c max_iterations (int, default 100): maximum Lloyd iterations; -2147483648 to 2147483647 (0 or less runs
+      no iterations)
     - \c tolerance (float, default 1e-4): convergence tolerance
-    - \c seed (int, default 0 = random): random seed for reproducibility
+    - \c seed (int, default 0 = random): random seed for reproducibility; 0 to 4294967295
     - \c init (string, default "kmeans++"): initialization method ("kmeans++", "random")
 
     @throw ML-KMEANS-ERROR invalid option values
@@ -88,9 +91,19 @@ KMeans::constructor(hash<auto> options) {
         init_method = mlStdString(**init);
     }
 
-    if (k < 1) {
+    if (k < 1 || k > INT32_MAX) {
         xsink->raiseException("ML-KMEANS-ERROR",
-            "k must be >= 1; got " QLLD, k);
+            "k must be in 1 to %d; got " QLLD, INT32_MAX, k);
+        return;
+    }
+    if (max_iterations < INT32_MIN || max_iterations > INT32_MAX) {
+        xsink->raiseException("ML-KMEANS-ERROR",
+            "max_iterations must be in %d to %d; got " QLLD, INT32_MIN, INT32_MAX, max_iterations);
+        return;
+    }
+    if (seed < 0 || seed > UINT32_MAX) {
+        xsink->raiseException("ML-KMEANS-ERROR",
+            "seed must be in 0 to %u; got " QLLD, UINT32_MAX, seed);
         return;
     }
 
@@ -129,8 +142,8 @@ nothing KMeans::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    kmeans->setFieldNames(field_names);
-    kmeans->fit(matrix, xsink);
+    // the field names change with the model, only when the fit succeeds
+    kmeans->fit(matrix, xsink, &field_names);
 }
 
 //! Fits the model on a numeric matrix
@@ -189,17 +202,14 @@ printf("Cluster: %d, Distance: %.2f\n", result.cluster, result.distance);
     @throw ML-KMEANS-ERROR model not fitted or dimension mismatch
 */
 hash<KMeansResult> KMeans::predict(hash<auto> record) {
-    const std::vector<std::string>& field_names = kmeans->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-KMEANS-ERROR",
-            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*kmeans);
+    RowVectorXd point;
+    if (kmeans->getRecordRow(lk, record, point, "ML-KMEANS-ERROR",
+            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return kmeans->predict(point, xsink);
+    return kmeans->predictLocked(lk, point, xsink);
 }
 
 //! Predicts cluster assignments for multiple rows in matrix form
@@ -285,10 +295,12 @@ list<auto> KMeans::getCentroids() {
     @throw ML-KMEANS-ERROR model not fitted
 */
 float KMeans::getInertia() {
-    if (!kmeans->isFitted()) {
+    // the check and the value under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*kmeans);
+    if (!kmeans->isFitted(lk)) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
         return QoreValue();
     }
-    return kmeans->getInertia();
+    return kmeans->getInertia(lk);
 }

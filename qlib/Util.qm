@@ -110,6 +110,13 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - @ref Util::serialize_to_string() "serialize_to_string()" writes a trailing comma for a one-element list so that
+      @ref Util::parse_to_qore_value() "parse_to_qore_value()" preserves the list
+      (<a href="https://github.com/qoretechnologies/qore/issues/7901">issue 7901</a>)
+    - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads lists of lists: a list in parentheses that is the
+      first element of a list is an element of it (<tt>((1,2),(3,4))</tt> raised \c RUNTIME-TYPE-ERROR,
+      <tt>((1,2),)</tt> gave <tt>(1, 2)</tt> and <tt>(1,2),3</tt> gave <tt>(1, 2, 3)</tt>)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7897">issue 7897</a>)
     - @ref Util::tmp_location() "tmp_location()" returns the temporary directory that the host set for the calling
       code's %Program with @ref Qore::Program::setTempDir() "Program::setTempDir()", if any (see
       @ref sandbox_temp_dir)
@@ -1366,6 +1373,11 @@ auto sub process_placeholder(string type, string value) {
     |a %Qore expression|the value evaluated
     |a quoted string|a @ref string "string"
 
+    Parentheses around a single value only group it: <tt>(1)</tt> is \c 1 and <tt>(1,2)</tt> and <tt>((1,2))</tt> are
+    the list <tt>(1, 2)</tt>; a comma makes a list, also with one element: <tt>(1,)</tt> is <tt>(1,)</tt>.  A list in
+    parentheses is an element of a list: <tt>((1,2),(3,4))</tt> is a list of two lists and <tt>((1,2),)</tt> a list of
+    one list; <tt>()</tt> and <tt>{}</tt> are an empty list and an empty hash.
+
     @par Examples:
     @verbatim
 prompt% qore -l Util -X 'parse_to_qore_value("(a=(b=(c=x, 2, 3)))")'
@@ -1385,6 +1397,8 @@ b : list: (3 elements)
     @throw PARSE-ERROR cannot parse the string given
 
     @see serialize_to_string() as a related serialization function
+
+    @since Util 3.0 a list in parentheses that is the first element of a list is an element of it (issue #7897)
 */
 public auto sub parse_to_qore_value(string arg) {
     # see if there is aprocessing cmd
@@ -1404,6 +1418,9 @@ public auto sub parse_to_qore_value(string arg) {
 
     bool do_break;
     bool in_hash;
+    # true if the value is a list in parentheses that is the first value: it is the first element of a list if a comma
+    # follows (issue #7897)
+    bool first_paren_list;
 
     # process values after an "=" sign
     code do_eq = sub (reference<int> i, string key) {
@@ -1451,6 +1468,7 @@ public auto sub parse_to_qore_value(string arg) {
         switch (v.typeCode()) {
             case NT_NOTHING: {
                 v = val;
+                first_paren_list = in_parens && val.typeCode() == NT_LIST;
                 break;
             }
             case NT_LIST: {
@@ -1495,7 +1513,8 @@ public auto sub parse_to_qore_value(string arg) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
                         EtMap{pt}, l[i-1].val);
                 }
-                if (!exists h.val) {
+                # empty brackets are an empty hash, as after "=" (issue #7897)
+                if (h.val.empty()) {
                     do_val({});
                 } else {
                     do_val(parse_to_qore_value(h.val));
@@ -1508,8 +1527,9 @@ public auto sub parse_to_qore_value(string arg) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
                         EtMap{pt}, l[i-1].val);
                 }
-                if (!exists h.val) {
-                    do_val(());
+                # empty parentheses are an empty list, as after "=" (issue #7897)
+                if (h.val.empty()) {
+                    do_val((), True);
                 } else {
                     do_val(parse_to_qore_value(h.val), True);
                 }
@@ -1537,7 +1557,13 @@ public auto sub parse_to_qore_value(string arg) {
                     list<auto> tmp;
                     tmp += v;
                     v = tmp;
+                } else if (first_paren_list) {
+                    # a list in parentheses before the first comma is the first element of the list (issue #7897)
+                    list<auto> tmp = ();
+                    push tmp, v;
+                    v = tmp;
                 }
+                first_paren_list = False;
                 break;
             }
             case ET_Eq: {
@@ -1647,8 +1673,8 @@ public auto sub parse_to_qore_value_with_yaml(string arg) {
 #! Serializes the given value to a string that can be deserialized with parse_to_qore_value()
 /** @param val the value to serialize to a string
 
-    @return the string value reprepsenting the argument; note that this value can be passed to
-    @ref parse_to_qore_value() as an argument to be deserialized
+    @return the serialized value. A one-element list includes a trailing comma (for example, <tt>(1,)</tt>) so
+    @ref parse_to_qore_value() preserves the list.
 
     @note
     - This API is meant for serialization of simple types to readable strings only; for proper serialization, see
@@ -1676,6 +1702,9 @@ public string sub serialize_to_string(auto val) {
         case NT_DATE:
             return val.format("IF");
         case NT_LIST:
+            if (val.size() == 1) {
+                return "(" + serialize_to_string(val[0]) + ",)";
+            }
             return "(" + (foldl $1 + "," + $2, (map serialize_to_string($1), val)) + ")";
         case NT_HASH:
             return "{" + (

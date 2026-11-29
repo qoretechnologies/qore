@@ -33,25 +33,36 @@ public:
     DLLLOCAL QoreSVM(double C, const std::string& kernel, double gamma,
         int degree, double tol, int max_iter, int64_t seed);
 
-    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
+    /** sets the field names and target field if given; a failed fit leaves the model as it was
+        (qore#7854)
+    */
+    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
     DLLLOCAL QoreHashNode* predict(const RowVectorXd& point, ExceptionSink* xsink) const;
+
+    //! predict() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreHashNode* predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "SVM"; }
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
-    DLLLOCAL void setTargetField(const std::string& name) { target_field = name; }
-    DLLLOCAL const std::string& getTargetField() const { return target_field; }
 
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreSVM* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
+
+    DLLLOCAL std::string getTargetFieldLocked() const override {
+        return target_field;
+    }
 
 private:
     double C;              //!< regularization parameter
@@ -80,7 +91,6 @@ private:
     bool fitted = false;
     std::vector<std::string> field_names;
     std::string target_field;
-    mutable std::mutex mtx;
 
     //! Kernel function
     DLLLOCAL double kernelFunc(const RowVectorXd& a, const RowVectorXd& b) const;

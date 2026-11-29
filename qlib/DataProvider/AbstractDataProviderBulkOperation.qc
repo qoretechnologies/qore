@@ -76,6 +76,12 @@ public class AbstractDataProviderBulkOperation {
     }
 
     #! Queues data in the buffer
+    /** @param recs a record or a hash-of-lists block of records; a hash with no list or buffer value is one record
+
+        A field that the records queued so far do not have, or that \a recs does not have, has no value
+        (@ref nothing) in the rows of the records that lack it, so every column of the buffer has one value for each
+        record queued
+    */
     queueData(hash<auto> recs) {
         # prepare buffer hash if necessary
         if (!buf) {
@@ -86,26 +92,41 @@ public class AbstractDataProviderBulkOperation {
         if (cval_keys) {
             recs -= cval_keys;
         }
+        if (!recs) {
+            return;
+        }
 
-        # if we are working with bulk data where the record count would cause the buffer limit to be exceeded
-        if (recs.firstValue().typeCode() == NT_LIST) {
-            while (True) {
-                int ds = recs.firstValue().lsize();
-                int cs = buf.firstValue().lsize();
-                if ((ds + cs) < block_size) {
-                    break;
-                }
-                int ns = block_size - cs;
-                # add on records until we get to the block size
-                map buf.$1 += (extract recs.$1, 0, ns), keys buf;
-                flushIntern();
+        # a hash with no list or buffer value is one record, and each of its values is one cell of its column, also
+        # a field with no value (qore#7933)
+        int rows = 1;
+        foreach auto value in (recs.iterator()) {
+            int type = value.typeCode();
+            if (type == NT_LIST || type == NT_BUFFER) {
+                rows = AbstractDataProcessor::validateShapeRecordCount(recs, DataProviderShape::HashOfLists);
+                break;
             }
         }
 
+        # if we are working with bulk data where the record count would cause the buffer limit to be exceeded
+        int offset = 0;
+        while (True) {
+            int cs = getBufferedRecordCount();
+            if (((rows - offset) + cs) < block_size) {
+                break;
+            }
+            int ns = block_size - cs;
+            # add on records until we get to the block size
+            appendToBuffer(recs, offset, ns);
+            offset += ns;
+            flushIntern();
+        }
+
         # add record data to block buffer
-        map buf{$1.key} += $1.value, recs.pairIterator();
+        if (offset < rows) {
+            appendToBuffer(recs, offset, rows - offset);
+        }
         # return if nothing needs to be flushed
-        if (buf.firstValue().size() < block_size) {
+        if (getBufferedRecordCount() < block_size) {
             return;
         }
         # flush buffered record data
@@ -113,41 +134,15 @@ public class AbstractDataProviderBulkOperation {
     }
 
     #! Queues data in the buffer
+    /** @param recs the records to queue; a field that a record does not have has no value (@ref nothing) in its
+        row
+    */
     queueData(list<hash<auto>> recs) {
         if (!recs) {
             return;
         }
-        if (!buf) {
-            buf = map {$1.key: ()}, keys recs[0];
-        }
-
-        # if we are working with bulk data where the record count would cause the buffer limit to be exceeded
-        while (True) {
-            int ds = recs.size();
-            int cs = buf.firstValue().lsize();
-            if ((ds + cs) < block_size) {
-                break;
-            }
-            int ns = block_size - cs;
-            # remove and process records to add
-            foreach hash<auto> rec in (extract recs, 0, ns) {
-                # add record data to block buffer
-                map buf.$1 += rec.$1, keys buf;
-            }
-
-            flushIntern();
-        }
-
-        # add record data to block buffer
-        foreach hash<auto> rec in (recs) {
-            map buf.$1 += rec.$1, keys buf;
-        }
-        # return if nothing needs to be flushed
-        if (buf.firstValue().size() < block_size) {
-            return;
-        }
-        # flush buffered record data
-        flushIntern();
+        # each value is one cell of its column, and every column has one value for each record (qore#7933)
+        queueData(AbstractDataProcessor::alignedRecordsToHashList(recs));
     }
 
     #! Queues shaped bulk data in the buffer
@@ -260,6 +255,57 @@ map op2.queueData($1), data2.iterator();
             record_count);
         # reset internal buffer
         map buf.$1 = (), keys buf;
+    }
+
+    #! Returns the number of records in the buffer
+    private int getBufferedRecordCount() {
+        return buf ? buf.firstValue().lsize() : 0;
+    }
+
+    #! Appends \a count records of \a recs from row \a offset to the buffer
+    /** A field that the buffer does not have yet has no value in the rows already buffered, and a field of the
+        buffer that \a recs does not have has no value in the rows appended, so that every column of the buffer
+        has one value for each record; a scalar value of a block is the value of each of its records
+
+        @param recs the records to append
+        @param offset the first record to append
+        @param count the number of records to append
+    */
+    private appendToBuffer(hash<auto> recs, int offset, int count) {
+        int cs = getBufferedRecordCount();
+        foreach string key in (keys recs) {
+            if (!buf.hasKey(key)) {
+                list<auto> column = ();
+                for (int row = 0; row < cs; ++row) {
+                    push column, NOTHING;
+                }
+                buf{key} = column;
+            }
+        }
+        foreach string key in (keys buf) {
+            if (!recs.hasKey(key)) {
+                for (int row = 0; row < count; ++row) {
+                    push buf{key}, NOTHING;
+                }
+                continue;
+            }
+            auto value = recs{key};
+            int type = value.typeCode();
+            if (type == NT_BUFFER) {
+                value = value.toList();
+                type = NT_LIST;
+            }
+            if (type == NT_LIST) {
+                for (int row = offset; row < (offset + count); ++row) {
+                    push buf{key}, value[row];
+                }
+            } else {
+                # a single record's value, or a value for each record of a block
+                for (int row = 0; row < count; ++row) {
+                    push buf{key}, value;
+                }
+            }
+        }
     }
 
     #! sets up the block buffer given the initial template hash of lists for inserting

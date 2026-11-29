@@ -1743,7 +1743,7 @@ static void qore_socket_object_set_quic_headers(qore_http_header_pairs_t& out, c
 }
 
 static QoreHashNode* qore_socket_object_make_sockaddr_output(const struct sockaddr_storage& addr, socklen_t len,
-        const std::string& socketname, const std::string& hostname = std::string()) {
+        const std::string& socketname, const std::string& hostname = std::string(), int v6only = -1) {
     QoreHashNode* h = new QoreHashNode(autoTypeInfo);
     BinaryNode* b = new BinaryNode();
     b->append(&addr, sizeof(addr));
@@ -1754,6 +1754,9 @@ static QoreHashNode* qore_socket_object_make_sockaddr_output(const struct sockad
     }
     if (!hostname.empty()) {
         h->setKeyValue("hostname", new QoreStringNode(hostname), nullptr);
+    }
+    if (v6only >= 0) {
+        h->setKeyValue("v6only", static_cast<int64>(v6only), nullptr);
     }
     return h;
 }
@@ -2271,10 +2274,15 @@ public:
 
 
             case Action::RegisterConnectQueue:
-                session->registerConnectStreamQueue(stream_id, queue);
+            {
+                // the room listener of a bounded queue wakes the socket's I/O thread (issue #5877); the reference is
+                // the session's from the call
+                Queue* q = queue;
                 queue = nullptr;
+                session->registerConnectStreamQueue(stream_id, q, sock->getIoIdentityHash());
                 output = 0;
                 break;
+            }
 
             case Action::DeregisterConnectQueue:
                 session->deregisterConnectStreamQueue(stream_id);
@@ -2505,7 +2513,7 @@ public:
             qore_socket_private* sp = qore_socket_private::get(*priv->socket);
             int rc = action == Action::Peer
                 ? sp->getPeerSockAddr(xsink, addr, len)
-                : sp->getSocketSockAddr(xsink, addr, len);
+                : sp->getSocketSockAddr(xsink, addr, len, &v6only);
             if (rc) {
                 done = true;
                 return nullptr;
@@ -2538,7 +2546,7 @@ public:
     }
 
     DLLLOCAL virtual QoreValue getOutput() const override {
-        return success ? qore_socket_object_make_sockaddr_output(addr, len, socketname, hostname) : QoreValue();
+        return success ? qore_socket_object_make_sockaddr_output(addr, len, socketname, hostname, v6only) : QoreValue();
     }
 
     DLLLOCAL virtual const char* getStateImpl() const override {
@@ -2572,6 +2580,7 @@ private:
     socklen_t len = 0;
     std::string socketname;
     std::string hostname;
+    int v6only = -1;
     bool done = false;
     bool success = false;
 };
@@ -3427,8 +3436,14 @@ static QoreHashNode* qore_socket_object_get_addr_info_from_output(const QoreValu
         hostname = QoreStringDataHelper(hostname_value).c_str();
     }
 
+    int v6only = -1;
+    QoreValue v6only_value = h->getKeyValue("v6only");
+    if (v6only_value.getType() == NT_INT) {
+        v6only = v6only_value.getAsBigInt() ? 1 : 0;
+    }
+
     return qore_socket_private::makeAddrInfo(addr, static_cast<socklen_t>(raw_len), socketname,
-        hostname.empty() ? nullptr : hostname.c_str());
+        hostname.empty() ? nullptr : hostname.c_str(), v6only);
 }
 
 static QoreHashNode* qore_socket_object_exec_address_info(QoreSocketObject* s,
@@ -7870,6 +7885,12 @@ void QoreSocketObject::cleanupQuicStream(int64_t session_id, int64_t stream_id,
         new QoreSocketObjectQuicEnqueuePollOperation(this,
             QoreSocketObjectQuicEnqueuePollOperation::Action::Cleanup, session_id, stream_id),
         "cleanupQuicStream", xsink);
+}
+
+void qore_socket_object_private::setQuicWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size) {
+    if (auto session = qore_socket_object_get_quic_session(so, session_id)) {
+        session->setStreamWebSocketMessageLimit(stream_id, size);
+    }
 }
 
 bool qore_socket_object_private::isQuicSessionClosedOrGone(int64_t session_id) const {
