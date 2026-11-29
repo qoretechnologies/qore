@@ -618,7 +618,8 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
             return link;
         }
         try {
-            *string real_root = FileDataProviderBase::getRealPath(root);
+            # the root of a confined provider: the snapshot (qore#6980, qore#8007)
+            *string real_root = FileDataProviderBase::getRealPath(getRootDir());
             *string real_dir = FileDataProviderBase::getRealPath(dir_path);
             if (!real_root || !real_dir || !FileDataProviderBase::isUnder(real_dir, real_root)) {
                 return;

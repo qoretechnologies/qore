@@ -112,6 +112,32 @@ class Tamper inherits FileDataProvider::FileDataProvider {
         return run(sub () { dp.getChildProviderEx(child).doRequest(req); });
     }
 }
+# changes the root of a provider that the host lent, and returns the link target of an entry of its listing
+# (a subclass of the list provider's class changes the root of the list provider that the lent provider gives it)
+class TamperList inherits FileDataProvider::FileListDataProvider {
+    static string tamperList(FileDataProvider::FileDataProvider dp, string path, string name) {
+        FileDataProvider::FileListDataProvider child = dp.getChildProviderEx(\"list\");
+        try {
+            child.root = \"/\";
+        } catch (hash<ExceptionInfo> ex) {
+            # the write is refused
+        }
+        try {
+            auto rv = child.doRequest({\"path\": path});
+            foreach hash<auto> e in (rv) {
+                if (e.name == name) {
+                    return exists e.link ? e.link : \"no target\";
+                }
+            }
+            return \"not listed\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+string sub tamper_list(FileDataProvider::FileDataProvider dp, string path, string name) {
+    return TamperList::tamperList(dp, path, name);
+}
 string sub tamper_op(FileDataProvider::FileDataProvider dp, string child, hash<auto> req) {
     return Tamper::tamperOp(dp, child, req);
 }
@@ -354,6 +380,18 @@ string sub tamper(FileDataProvider::FileDataProvider dp, string path) {
             assertEq("READONLY-ERROR", bp.callFunction("tamper_op", rdp, "create", {"path": dir + "/ro-new",
                 "data": "x"}), "tampered read-only create " + k);
             assertFalse(path_exists(dir + "/ro-new"), "tampered read-only create: nothing created " + k);
+        }
+
+        # a symbolic link in the root whose relative target leads above the root directory and back into it names the
+        # root directory: it is listed without its target for code restricted from external information, whatever
+        # root that code sets on the provider (qore#7954, qore#8007)
+        {
+            string ldir = dir + "/links";
+            mkdir(ldir);
+            symlink("../../" + basename(dir) + "/file", ldir + "/climb");
+            AbstractDataProvider ldp = new FileDataProvider({"root": dir});
+            assertEq("no target", getProgram("noext", mode).callFunction("tamper_list", ldp, ldir, "climb"),
+                "tampered listing: a target that names the root directory is not given " + mode);
         }
 
         # a sandboxed caller restricted from the file system keeps its sandbox: the capability is not used
