@@ -170,6 +170,10 @@ sub foldl_arg() { f((foldl f($2, "as2"), new It("as")), "none"); }
 sub foldl_in_maps() {
     list r = map (map (foldl g($1.n, $2.n, "au3"), new It("au")), new It("av", 2)), new It("aw", 2);
 }
+# three operators around a fold that raises (two maps and a select)
+sub foldl_in_three() {
+    list r = map (select (map (foldl g($1.n, $2.n, "bc3"), new It("bc")), new It("bd", 2)), $1), new It("be", 2);
+}
 # a weak reference and locals as the fold's values ($1 and $2)
 sub foldl_weak() {
     H s1 = new H("ax1");
@@ -215,7 +219,7 @@ const Cases = (
     "map_select_it", "hmap_it", "take_it", "foreach_it", "foldl_it_handler", "foldl_acc_handler", "foldl_it_normal",
     "foldl_args", "foldl_nested", "foldl_nested_outer", "foldl_loop", "foldl_break", "foldl_after", "foldl_rethrow",
     "foldl_handler_after", "foldl_dtor", "foldl_acc_ctx", "foldl_next", "foldl_dtor_raises",
-    "foldl_acc_dtor_raises", "foldl_in_foreach", "foldl_ret", "foldl_arg", "foldl_in_maps", "foldl_weak",
+    "foldl_acc_dtor_raises", "foldl_in_foreach", "foldl_ret", "foldl_arg", "foldl_in_maps", "foldl_in_three", "foldl_weak",
     "foldl_locals", "foldl_before_first", "foldl_on_error", "foldl_on_exit", "foldl_dismiss",
 );
 
