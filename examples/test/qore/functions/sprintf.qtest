@@ -180,6 +180,8 @@ auto sub test1(string fmt) { softlist<auto> args = fmt; if (argv) args += argv; 
         assertEq("- {}", sprintf("%Y", ({},)));
         # a hash of several keys in a list, after an empty one
         assertEq("- {}\n- a: 1\n  b:\n    - 2\n  c: 3", sprintf("%Y", ({}, {"a": 1, "b": (2,), "c": 3})));
+        # a hash of several keys in a list whose first value is complex
+        assertEq("- a:\n    - 1\n  b: 2", sprintf("%Y", ({"a": (1,), "b": 2},)));
 
         # NOTHING/null
         assertEq("value: null", sprintf("%Y", ("value": NOTHING)));
