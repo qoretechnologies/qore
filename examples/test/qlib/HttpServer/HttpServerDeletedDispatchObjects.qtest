@@ -30,6 +30,12 @@
     deletes one of them on one path of the dispatch: the count ends, the connection is closed, and the stop of the
     listener returns.
 
+    qore#8005: the target's code runs inside the controller's methods, and it can delete the controller itself, in
+    tryInlineRequest(), prepareHttpRequest() (also after the request's body was read) or saveDispatchContext(): the
+    dispatch then ended with a call of a method of the deleted controller, which raised, and its count never ended.
+    A listener whose dispatch Counter was deleted refused its next request with a type error, which left the
+    connection unanswered: the request is now answered with 503 (Service Unavailable), and the connection closed.
+
     The tests synchronize on the target's calls and on the listener's dispatch Counter, never on time; timeouts only
     bound a failing run, which then ends the count itself so that the stop of the listener, and the process, end.
 */
@@ -71,6 +77,8 @@ class DeletingTarget inherits HttpAsyncTarget {
         Queue listeners;
         #! receives the path of each request when the target has deleted the object of its case
         Queue deleted;
+        #! the controller that the target deletes in a \c delctrl case
+        *HttpAsyncSocketIoController ctrl;
     }
 
     private {
@@ -84,6 +92,13 @@ class DeletingTarget inherits HttpAsyncTarget {
         self.d = d;
         self.listeners = listeners;
         self.deleted = deleted;
+    }
+
+    #! Deletes the controller of a \c delctrl case in the target's call, which the controller runs
+    private deleteController(string path) {
+        HttpAsyncSocketIoController c = remove ctrl;
+        delete c;
+        deleted.push(path);
     }
 
     hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
@@ -122,13 +137,104 @@ class DeletingTarget inherits HttpAsyncTarget {
     }
 
     *hash<HttpRequestResultInfo> tryInlineRequest(hash<HttpConnectionInfo> info) {
+        string path = info.hdr.path;
+        # the request's listener, before anything is deleted (a request whose body is read first is not tried
+        # inline: its preparation pushes its listener)
+        listeners.push(info.listener);
+        switch (path) {
+            case "/inline-delctrl-raise": {
+                deleteController(path);
+                throw "TEST-ERROR", "the inline request fails after the controller was deleted";
+            }
+            case "/inline-delctrl-result": {
+                # the result cannot be handled by the deleted controller
+                deleteController(path);
+                return <HttpRequestResultInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": MimeTypeText},
+                    "body": "inline",
+                    "close": True,
+                };
+            }
+            case "/inline-delctrl-nothing": {
+                # the request is prepared, then its task cannot be submitted by the deleted controller
+                deleteController(path);
+                return;
+            }
+            case "/inline-delctrl-hold": {
+                # the controller is deleted when the result's hold is released, after the result was handled
+                return holdingResult(path);
+            }
+            case "/inline-delcounter-result": {
+                # the result is handled, and the dispatch ends with no count; the stop of the listener, which drains
+                # it, has no count to wait for
+                deleteCounter(info, path);
+                return DeletingTarget::closingResult();
+            }
+        }
         return d.tryInlineRequest(info);
+    }
+
+    #! Deletes the listener's Counter of a \c delcounter case in the target's call, which the controller runs
+    private deleteCounter(hash<HttpConnectionInfo> info, string path) {
+        Counter c = info.listener.dispatch_counter;
+        delete c;
+        deleted.push(path);
+    }
+
+    #! A result that answers the request and closes its connection, whose hold deletes the controller when the
+    #! controller releases it
+    private hash<HttpRequestResultInfo> holdingResult(string path) {
+        hash<HttpRequestResultInfo> r = DeletingTarget::closingResult();
+        r.request_hold = new ControllerDeleter(remove ctrl, deleted, path);
+        return r;
+    }
+
+    #! A result that answers the request and closes its connection
+    private static hash<HttpRequestResultInfo> closingResult() {
+        return <HttpRequestResultInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeText},
+            "body": "ok",
+            "close": True,
+        };
     }
 
     *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
         string path = info.hdr.path;
-        listeners.push(info.listener);
+        # a request whose body was read first was not tried inline
+        if (path =~ /^\/body-/) {
+            listeners.push(info.listener);
+        }
         switch (path) {
+            case "/prep-delctrl-hold":
+            case "/body-prep-delctrl-hold": {
+                # the controller is deleted when the result's hold is released, after the result was handled
+                return holdingResult(path);
+            }
+            case "/prep-delcounter-result":
+            case "/body-prep-delcounter-result": {
+                # the result is handled, and the dispatch ends with no count; the stop of the listener, which drains
+                # it, has no count to wait for
+                deleteCounter(info, path);
+                return DeletingTarget::closingResult();
+            }
+            case "/prep-delctrl-raise":
+            case "/body-prep-delctrl-raise": {
+                deleteController(path);
+                throw "TEST-ERROR", "the preparation fails after the controller was deleted";
+            }
+            case "/prep-delctrl-nothing":
+            case "/body-prep-delctrl-nothing": {
+                # the task of the request cannot be submitted by the deleted controller
+                deleteController(path);
+                return;
+            }
+            case "/abort-delctrl":
+            case "/save-delctrl": {
+                abort_path = path;
+                break;
+            }
             case "/prep-delsock-raise": {
                 # the preparation fails in the thread of the controller's callbacks after the socket was deleted
                 Socket s = info.sock;
@@ -189,8 +295,15 @@ class DeletingTarget inherits HttpAsyncTarget {
         # the dispatch context of the request of an /abort-* case cannot be saved: its task ends the dispatch
         # without running the request
         *string path = remove abort_path;
+        if (path == "/save-delctrl") {
+            # the context is saved after the controller was deleted: the request runs in its task
+            deleteController(path);
+            return d.saveDispatchContext();
+        }
         if (path) {
-            if (path == "/abort-delsock") {
+            if (path == "/abort-delctrl") {
+                deleteController(path);
+            } else if (path == "/abort-delsock") {
                 Socket s = remove abort_sock;
                 delete s;
                 deleted.push(path);
@@ -206,6 +319,27 @@ class DeletingTarget inherits HttpAsyncTarget {
 
     restoreDispatchContext(auto save_data) {
         d.restoreDispatchContext(save_data);
+    }
+}
+
+#! The hold of a request's result that deletes the controller when the controller releases it
+class ControllerDeleter {
+    private {
+        *HttpAsyncSocketIoController ctrl;
+        Queue deleted;
+        string path;
+    }
+
+    constructor(HttpAsyncSocketIoController ctrl, Queue deleted, string path) {
+        self.ctrl = ctrl;
+        self.deleted = deleted;
+        self.path = path;
+    }
+
+    destructor() {
+        HttpAsyncSocketIoController c = remove ctrl;
+        delete c;
+        deleted.push(path);
     }
 }
 
@@ -226,10 +360,48 @@ class RequestErrorSignal inherits LoggerAppenderWithLayout {
     }
 }
 
+#! Keeps every message that the server logs as an error
+class ErrorLog inherits LoggerAppenderWithLayout {
+    public {
+        #! the messages, in the order in which they were logged
+        list<string> msgs = ();
+    }
+
+    private {
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("error-log", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    #! Returns the messages that match the given pattern
+    list<string> matching(string pattern) {
+        AutoLock al(lck);
+        return select msgs, regex($1, pattern);
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lck);
+            push msgs, string(params);
+        }
+    }
+}
+
 #! A server whose async target is a DeletingTarget
 class TestServer inherits HttpServer {
     constructor(hash<HttpServerOptionInfo> opts, Queue listeners, Queue deleted) : HttpServer(opts) {
-        asyncTarget = new DeletingTarget(asyncTarget, listeners, deleted);
+        asyncTarget = dt = new DeletingTarget(asyncTarget, listeners, deleted);
+    }
+
+    #! The server's async target
+    DeletingTarget getDeletingTarget() {
+        return dt;
+    }
+
+    private {
+        DeletingTarget dt;
     }
 }
 
@@ -252,6 +424,47 @@ class HttpServerDeletedDispatchObjectsTest inherits QUnit::Test {
             "/abort-delsock");
         addTestCase("h1: the target is deleted when the dispatch context cannot be saved", \deletedTest(),
             "/abort-deltarget");
+        # qore#8005: the target's code deletes the controller
+        addTestCase("h1: the controller is deleted by an inline request that fails", \deletedTest(),
+            "/inline-delctrl-raise");
+        addTestCase("h1: the controller is deleted by an inline request that returns a result", \deletedTest(),
+            "/inline-delctrl-result");
+        addTestCase("h1: the controller is deleted by an inline request that is not handled inline", \deletedTest(),
+            "/inline-delctrl-nothing");
+        addTestCase("h1: the controller is deleted by a preparation that fails", \deletedTest(),
+            "/prep-delctrl-raise");
+        addTestCase("h1: the controller is deleted in the preparation, and the task cannot be submitted",
+            \deletedTest(), "/prep-delctrl-nothing");
+        addTestCase("h1: the controller is deleted by a preparation after the body was read that fails",
+            \deletedTest(), "/body-prep-delctrl-raise");
+        addTestCase("h1: the controller is deleted in a preparation after the body was read, and the task cannot be "
+            "submitted", \deletedTest(), "/body-prep-delctrl-nothing");
+        addTestCase("h1: the controller is deleted when the dispatch context cannot be saved", \deletedTest(),
+            "/abort-delctrl");
+        addTestCase("h1: the controller is deleted when the dispatch context is saved", \deletedTest(),
+            "/save-delctrl");
+        # qore#8005: the controller is deleted when the hold of a result that was handled is released
+        addTestCase("h1: the controller is deleted by the hold of an inline request's result", \deletedTest(),
+            "/inline-delctrl-hold");
+        addTestCase("h1: the controller is deleted by the hold of a preparation's result", \deletedTest(),
+            "/prep-delctrl-hold");
+        addTestCase("h1: the controller is deleted by the hold of the result of a preparation after the body was "
+            "read", \deletedTest(), "/body-prep-delctrl-hold");
+        # qore#8005: the target's code deletes the listener's Counter and returns a result, which is handled; the stop
+        # of the listener, which drains it, does not use the deleted Counter
+        addTestCase("h1: the listener's Counter is deleted by an inline request that returns a result",
+            \deletedTest(), "/inline-delcounter-result");
+        addTestCase("h1: the listener's Counter is deleted by a preparation that returns a result", \deletedTest(),
+            "/prep-delcounter-result");
+        addTestCase("h1: the listener's Counter is deleted by a preparation after the body was read that returns a "
+            "result", \deletedTest(), "/body-prep-delcounter-result");
+        # qore#8005: the listener's Counter is deleted between two requests
+        addTestCase("h1: the listener's Counter is deleted before a request; the listener is stopped",
+            \deletedCounterBetweenTest(), (False, False));
+        addTestCase("h1: the listener's Counter is deleted before a request with a body; the listener is stopped",
+            \deletedCounterBetweenTest(), (True, False));
+        addTestCase("h1: the listener's Counter is deleted before a request; the server is stopped",
+            \deletedCounterBetweenTest(), (False, True));
         set_return_value(main());
     }
 
@@ -289,8 +502,10 @@ class HttpServerDeletedDispatchObjectsTest inherits QUnit::Test {
         Queue deleted();
         OkHandler h();
         RequestErrorSignal sig();
+        ErrorLog elog();
         Logger logger("deleted-dispatch-objects", LoggerLevel::getLevelError());
         logger.addAppender(sig);
+        logger.addAppender(elog);
         TestServer srv(<HttpServerOptionInfo>{
             "logger": logger,
         }, listeners, deleted);
@@ -299,11 +514,21 @@ class HttpServerDeletedDispatchObjectsTest inherits QUnit::Test {
         srv.setDefaultHandler("ok", h);
         hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
         srv.waitForAsyncIo();
+        bool del_ctrl = (path =~ /delctrl/);
+        if (del_ctrl) {
+            DeletingTarget dt = srv.getDeletingTarget();
+            dt.ctrl = srv.getHttpAsyncIo();
+        }
 
         Socket sock();
         on_exit sock.close();
         sock.connect("127.0.0.1:" + li.port, HangTimeout);
-        sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
+        if (path =~ /^\/body-/) {
+            # a short body, which the controller reads before the request is prepared
+            sock.send(sprintf("POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4\r\n\r\nbody", path));
+        } else {
+            sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
+        }
         HttpServer::HttpListenerInterface l = listeners.get(HangTimeout);
         # the Counter that counts the request (a deleted Counter is no value)
         *Counter dc = l.dispatch_counter;
@@ -314,9 +539,18 @@ class HttpServerDeletedDispatchObjectsTest inherits QUnit::Test {
         if (path !~ /delcounter/) {
             assertEq(0, dc.waitForZero(HangTimeout), "the count of the request ends");
         }
-        assertEq("SOCKET-CLOSED", readToEnd(sock), "the connection of the request is closed");
-        # the error of a request that fails is logged, also when its Counter was deleted
-        if (path =~ /-raise$/) {
+        if (path =~ /delcounter-result$/) {
+            # the result is sent, after which the server closes the connection; the client closes its side, which
+            # ends the server's lingering close of the connection
+            hash<auto> resp = sock.readHTTPHeader(HangTimeout);
+            assertEq(200, resp.status_code, "the result of the request is sent");
+            sock.close();
+        } else {
+            assertEq("SOCKET-CLOSED", readToEnd(sock), "the connection of the request is closed");
+        }
+        # the error of a request that fails is logged, also when its Counter was deleted; a deleted controller logs
+        # nothing
+        if (path =~ /-raise$/ && !del_ctrl) {
             *string err;
             try {
                 err = sig.errors.get(HangTimeout);
@@ -345,9 +579,96 @@ class HttpServerDeletedDispatchObjectsTest inherits QUnit::Test {
             stop_done.waitForZero(HangTimeout);
         }
         assertEq(0, left, "the stop of the listener returns");
-        assertEq(NOTHING, stop_err, "the stop of the listener raises no exception");
-        if (path =~ /^\/(prep|abort)-/) {
+        # the stop of a listener of a deleted controller can raise an exception
+        if (!del_ctrl) {
+            assertEq(NOTHING, stop_err, "the stop of the listener raises no exception");
+        }
+        # no end of the dispatch, and no drain, uses a deleted object (the error of the request itself, which can
+        # be one, is logged as such); a deleted target cannot take the listener's next connections, whose accepts
+        # then fail
+        if (path !~ /deltarget/) {
+            assertEq((), elog.matching("^(?!Error (handling|preparing) )"
+                ".*(ALREADY-DELETED|TYPE-ERROR|OVERLOAD-ERROR)|error waiting for the drain"),
+                "the dispatch and the stop use no deleted object");
+        }
+        if (path =~ /^\/(prep|abort|inline|body)-/) {
             assertEq(0, h.handled.size(), "the handler of the request does not run");
         }
+    }
+
+    deletedCounterBetweenTest(bool with_body, bool server_stop) {
+        Queue listeners();
+        Queue deleted();
+        OkHandler h();
+        ErrorLog elog();
+        Logger logger("deleted-dispatch-objects", LoggerLevel::getLevelError());
+        logger.addAppender(elog);
+        TestServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+            # the stop drains: it waits for the requests in progress, of which there is none
+            "drain_timeout": HangTimeout,
+        }, listeners, deleted);
+        on_exit stopServer(srv);
+        srv.setHandler("ok", "", NOTHING, h);
+        srv.setDefaultHandler("ok", h);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        Socket sock();
+        on_exit sock.close();
+        sock.connect("127.0.0.1:" + li.port, HangTimeout);
+        # the first request is answered, and its connection stays open
+        sock.send("GET /first HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        hash<auto> resp = sock.readHTTPHeader(HangTimeout);
+        assertEq(200, resp.status_code, "the first request is answered");
+        assertEq("ok", sock.recv(resp."content-length".toInt(), HangTimeout), "the first response is complete");
+        assertEq("first", h.handled.get(HangTimeout), "the handler of the first request ran");
+        HttpServer::HttpListenerInterface l = listeners.get(HangTimeout);
+        {
+            Counter c = l.dispatch_counter;
+            assertEq(0, c.waitForZero(HangTimeout), "the count of the first request ends");
+            # the listener's Counter is deleted between the requests
+            delete c;
+        }
+
+        # the next request cannot be counted: it is refused, and its connection is closed
+        if (with_body) {
+            sock.send("POST /second HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4\r\n\r\nbody");
+        } else {
+            sock.send("GET /second HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        }
+        hash<auto> resp2;
+        try {
+            resp2 = sock.readHTTPHeader(HangTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            resp2 = {"error": ex.err + ": " + ex.desc};
+        }
+        assertEq(503, resp2.status_code, "the request is refused: " + (resp2.error ?? ""));
+        assertEq("close", resp2.connection, "the response closes the connection");
+        # the client closes its side, which ends the server's lingering close of the connection
+        sock.close();
+        assertEq(0, h.handled.size(), "the handler of the refused request does not run");
+        assertEq(1, elog.matching("dispatch Counter of the listener .* was deleted: the request is refused").size(),
+            "the refusal of the request is logged");
+
+        # the stop of the listener (or of the server), which drains it, returns; the drain has no count to wait for
+        Counter stop_done(1);
+        *hash<ExceptionInfo> stop_err;
+        background sub () {
+            on_exit stop_done.dec();
+            try {
+                if (server_stop) {
+                    srv.stop();
+                } else {
+                    srv.stopListenerID(li.id);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                stop_err = ex;
+            }
+        }();
+        assertEq(0, stop_done.waitForZero(HangTimeout), "the stop returns");
+        assertEq(NOTHING, stop_err, "the stop raises no exception");
+        assertEq((), elog.matching("TYPE-ERROR|ALREADY-DELETED|error waiting for the drain|did not finish"),
+            "the request and the drain raise no error");
     }
 }
