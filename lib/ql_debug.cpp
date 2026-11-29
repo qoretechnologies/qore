@@ -40266,6 +40266,16 @@ static QoreValue f_dbg_fail_next_program_creation_records(const QoreListNode* pa
     qore_dbg_fail_next_program_creation_records(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
+
+//! Makes the next count merges of the records of the restrictions for the creation of Programs fail as if no memory
+//! could be allocated
+/** Tests that a call reference then counts all that both records found (fails closed; qore#8023)
+*/
+static QoreValue f_dbg_fail_next_program_creation_merges(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_program_creation_merges(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
 #endif
 
 #ifdef DEBUG
@@ -40990,6 +41000,9 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_fail_next_program_creation_records",
         f_dbg_fail_next_program_creation_records, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_merges",
+        f_dbg_fail_next_program_creation_merges, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_fail_next_system_thread_starts", f_dbg_fail_next_system_thread_starts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,

@@ -47,12 +47,16 @@ a `QoreSandboxCapture`, an object of a builtin or module class and a call refere
 creates), a `QoreProgramCreationRecord` records what a Program created by that code would take, with the Programs
 that it leaves out, so that it holds only while each of them still may lift the restrictions of its children
 (`holds()`).  A record that does not hold, or that could not be made, gives the restrictions recorded with it and
-every restriction that it found (`QoreProgramCreationRecord::full`).  The restrictions that a thread carries this way
-(its record, and the restrictions of the code that started it or submitted its work) count for the Programs that any
-code creates on it, also code without restrictions of its own, and so they are recorded for whatever that code starts,
-submits or creates there in turn (`qore_thread_carries_program_creation()`): a thread that unrestricted code starts in
-a thread of restricted code carries the restrictions of that code, at any depth, and only the exception above leaves
-any of them out (qore#8023).
+every restriction that it found (`QoreProgramCreationRecord::full`).  Whatever counts for a Program created now counts
+for what the code that runs now starts, submits or creates for later, also code without restrictions of its own
+(`qore_thread_carries_program_creation()`, qore#8023): the restrictions that the thread carries (its record, and the
+restrictions of the code that started it or submitted its work), the records of the objects and call references whose
+code runs now, and the restrictions of the Programs on the call stack (restricted code that calls unrestricted code;
+this walk runs only once a Program ever had a restriction, `qore_program_restrictions_seen`).  So a thread that
+unrestricted code starts in a thread of restricted code, or when restricted code calls it, or in an object or
+reference that it made there, carries the restrictions of that code, at any depth, and only the exception above leaves
+any of them out.  The closures and the objects of the classes of a Program that is not a module's record nothing: their
+code runs with that Program on the call stack, whose own options decide for it.
 
 What may still be disabled on a locked Program:
 

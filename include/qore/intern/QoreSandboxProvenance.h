@@ -356,11 +356,15 @@ DLLLOCAL void qore_record_program_creation_restrictions(QoreSandboxContext& ctx,
     @return 0 if resolved, -1 if not (the restrictions recorded with it must count then: fails closed)
 */
 DLLLOCAL int qore_resolve_program_creation_record(QoreProgramCreationRecord& rec, bool module_code = false);
-//! Returns true if the current thread carries restrictions for the creation of Programs (qore#8023)
-/** The restrictions of the code that started the thread or submitted the work that it runs, and the thread's record
-    of the restrictions for the Programs created on it (ThreadData::thread_program_creation): they count for every
-    Program created on the thread, whatever code creates it, and so for what the code makes for later (threads, work,
-    objects and call references), which records them also when that code has no restrictions of its own
+//! Returns true if the code that runs now on the current thread runs for restrictions for the creation of Programs
+//! (qore#8023)
+/** The restrictions of the code that started the thread or submitted the work that it runs, the thread's record of
+    the restrictions for the Programs created on it (ThreadData::thread_program_creation), the records of the objects
+    and call references whose code runs now, and the restrictions of the Programs on the call stack (restricted code
+    that calls code without restrictions of its own; looked up only once a Program ever had a restriction): they count
+    for every Program created now, whatever code creates it, and so for what the code makes for later (threads, work,
+    objects and call references of builtin or module code), which records them also when that code has no restrictions
+    of its own
 */
 DLLLOCAL bool qore_thread_carries_program_creation();
 //! Captures a runtime call reference without changing the public subclass layout.

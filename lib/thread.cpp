@@ -9931,6 +9931,14 @@ void qore_dbg_fail_next_program_creation_records(int count) {
     dbg_fail_program_creation_records.store(count > 0 ? count : 0);
 }
 
+//! the number of the next merges of records of the restrictions for the creation of Programs
+//! (QoreProgramCreationRecord::merge()) that fail as if no memory could be allocated (qore#8023)
+static std::atomic<int> dbg_fail_program_creation_merges{0};
+
+void qore_dbg_fail_next_program_creation_merges(int count) {
+    dbg_fail_program_creation_merges.store(count > 0 ? count : 0);
+}
+
 //! returns true if one of the next resolutions counted by \a counter must fail, and counts it
 static bool qore_dbg_take_failure(std::atomic<int>& counter) {
     int count = counter.load();
@@ -11806,8 +11814,31 @@ static void qore_unresolved_program_creation_record(QoreProgramCreationRecord& r
 
 bool qore_thread_carries_program_creation() {
     const ThreadData* td = thread_data.get();
-    return td && (td->thread_caller_restrictions || td->thread_lent_to_restrictions
-        || td->runtime_po_state.caller_restrictions || td->thread_program_creation.carries());
+    if (!td) {
+        return false;
+    }
+    // the restrictions of the code that started the thread or submitted its work, and the thread's own record
+    if (td->thread_caller_restrictions || td->thread_lent_to_restrictions || td->runtime_po_state.caller_restrictions
+            || td->thread_program_creation.carries()) {
+        return true;
+    }
+    // the records of the objects and call references whose code runs on the thread now
+    for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
+        if (frame->getContext()->program_creation.carries()) {
+            return true;
+        }
+    }
+    // the Programs on the call stack, as the creation of a Program finds them (restricted code that calls code without
+    // restrictions of its own); no Program has a restriction to find in a process in which none ever had one
+    if (!qore_program_restrictions_seen.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    // the walk of the creation of a Program that leaves nothing out: it looks nothing up and cannot fail
+    QoreParseOptions restrictions;
+    QoreParseOptions full;
+    bool lock;
+    qore_caller_program_creation_restrictions_intern(restrictions, lock, false, false, nullptr, false, &full);
+    return !!full;
 }
 
 int qore_resolve_program_creation_record(QoreProgramCreationRecord& rec, bool module_code) {
@@ -11900,6 +11931,11 @@ bool QoreProgramCreationRecord::holds() const {
 
 QoreProgramCreationRecord QoreProgramCreationRecord::merge(const QoreProgramCreationRecord& a,
         const QoreParseOptions& a_fallback, const QoreProgramCreationRecord& b, const QoreParseOptions& b_fallback) {
+#ifdef DEBUG
+    if (qore_dbg_take_failure(dbg_fail_program_creation_merges)) {
+        throw std::bad_alloc();
+    }
+#endif
     QoreProgramCreationRecord rv;
     // a record that was not made gives the restrictions recorded with it and all that it found (qore#8023)
     rv.restrictions = (a.set ? a.restrictions : (a_fallback | a.full))
