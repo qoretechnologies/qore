@@ -3162,6 +3162,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the type in the declaration of a global variable is resolved in the namespace of the variable, before the code
+      that uses the variable, not in the namespace of the code that used it first; a use with the namespace path
+      aborted a debug build (see @ref global_variable_type_resolution;
+      <a href="https://github.com/qoretechnologies/qore/issues/8047">issue 8047</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an

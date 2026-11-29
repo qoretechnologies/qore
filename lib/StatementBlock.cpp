@@ -972,7 +972,12 @@ int TopLevelStatementBlock::parseInit() {
     //printd(5, "TopLevelStatementBlock::parseInit(rns=%p) first=%d\n", &rns, first);
 
     // resolve global variables before initializing the top-level statements
-    if (!qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchies()) {
+    bool resolved = qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchies();
+
+    // then the typedefs and the types of the global variables, which code reads when it is parse-initialized; also
+    // after a failure, as the parse commit initializes the code of the namespaces then too
+    int decl_err = qore_root_ns_private::get(*getRootNS())->parseInitDeclarationTypes();
+    if (!resolved) {
         return -1;
     }
 
@@ -986,6 +991,9 @@ int TopLevelStatementBlock::parseInit() {
     QoreParseContext parse_context;
     parse_context.setFlags(PF_TOP_LEVEL);
     int err = parseInitIntern(parse_context, hwm);
+    if (decl_err && !err) {
+        err = -1;
+    }
 
     //printd(5, "TopLevelStatementBlock::parseInit(rns=%p) first=%d, lvids=%d\n", &rns, first, parse_context.lvids);
 

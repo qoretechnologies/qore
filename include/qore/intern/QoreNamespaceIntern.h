@@ -3165,6 +3165,12 @@ public:
 
     DLLLOCAL QoreListNode* runtimeFindCallVariants(const char* name, ExceptionSink* xsink);
 
+    //! resolves the typedefs and the types of the global variables of the current parse
+    /** Called before any code of the parse is parse-initialized, so that code that refers to a global variable reads
+        its type resolved in the namespace that declares the variable
+    */
+    DLLLOCAL int parseInitDeclarationTypes();
+
     DLLLOCAL int parseInit();
 
     DLLLOCAL class_vec_t runtimeFindAllClassesRegex(const QoreString& pattern, int re_opts,
