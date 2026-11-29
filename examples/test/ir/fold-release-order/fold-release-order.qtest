@@ -26,8 +26,9 @@
 
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose body
     raises, with and without a handler in the function, nested folds, folds in a loop, in a destructor, before a
-    raise, in a foreach statement, as a return value and a call's argument, over an iterator whose next() raises and
-    with accumulators whose destructors raise, and logs the release of every object.  Its output with the AST
+    raise, in a foreach statement, in two maps, as a return value and a call's argument, over an iterator whose next()
+    raises before or after the first element, over a weak reference and locals, with accumulators whose destructors
+    raise and in functions whose only handlers are on_error and on_exit, and logs the release of every object.  Its output with the AST
     interpreter is checked, and it must be the same in every other execution mode and on the IR tier, also with a
     debugger attached (which holds the frames' return values and dismisses the exception of one fold's statement), as
     AOT executables compiled with -O0 and -O3, and with a debugger attached to such an executable, whose functions then
@@ -77,6 +78,12 @@ class FoldReleaseOrderTest inherits QUnit::Test {
                 " rel ap2; catch BODY",
             "foldl_ret: rel ar1; rel ar2; catch BODY",
             "foldl_arg: rel as1; rel as2; catch BODY",
+            "foldl_in_maps: rel au1; rel au2; rel au1+au2; rel au3; rel av1; rel aw1; catch BODY",
+            "foldl_weak: rel ax2; rel ax1; catch BODY",
+            "foldl_locals: rel ay2; rel ay1; catch BODY",
+            "foldl_before_first: catch NEXT",
+            "foldl_on_error: rel ba1; rel ba2; on_error; catch BODY",
+            "foldl_on_exit: rel bb1; rel bb2; on_exit; catch BODY",
             "foldl_dismiss: rel at1; rel at2; catch DIVISION-BY-ZERO",
         );
 
