@@ -1453,45 +1453,59 @@ public class HttpAsyncSocketIoController {
         with its \c END_STREAM flag has been written to the socket; HTTP/3: the stream has been closed after the
         peer acknowledged the complete response) or @ref False "False" if it was not.
 
+        The callback is put behind a holder: the watch and the poll operation hold only the holder, and the callback
+        is released in the handler-pool task that calls it (qore#7989).
+
         @param target the async target of the connection
-        @param callback the callback for the result
+        @param callback the callback for the result; the caller hands it over (<tt>remove</tt>)
         @param watch registers the watch with the stream's poll operation; returns @ref False "False" if the
         connection is closed
     */
     private watchMultiplexedResponseSend(HttpAsyncTarget target, code<nothing(bool)> callback,
             code<bool(code<nothing(bool)>)> watch) {
+        Priv::HttpAfterSendHolder after_send(remove callback);
         bool watched;
         try {
             # the poll operation calls this on a controller worker, where no user code may run
             watched = watch(sub (bool sent) {
-                dispatchResponseSendResult(target, callback, sent);
+                dispatchResponseSendResult(target, after_send, sent);
             });
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG, "cannot watch the transmission of a multiplexed response: %s: %s", ex.err,
                 ex.desc);
         }
         if (!watched) {
-            dispatchResponseSendResult(target, callback, False);
+            dispatchResponseSendResult(target, after_send, False);
         }
     }
 
-    #! Calls a callback with the transmission result of a response on a handler pool thread
-    /** User code must not run on the I/O thread or on a controller worker.
+    #! Calls the after_send callback of a response with its transmission result on a handler pool thread
+    /** User code must not run on the I/O thread or on a controller worker.  Only the first report of a holder's
+        result calls its callback; the others do nothing.  The callback is taken from its holder by the handler-pool
+        task that calls it, so that it is released there, inside the worker's active count, whatever else still holds
+        the holder (qore#7989); when the handler pool no longer accepts tasks (it is stopping), it is called, and
+        released, in a thread of its own.
 
         @param target the async target of the connection
-        @param callback the callback for the result
+        @param after_send the holder of the callback
         @param sent the transmission result
     */
-    private:internal dispatchResponseSendResult(HttpAsyncTarget target, code<nothing(bool)> callback, bool sent) {
+    private:internal dispatchResponseSendResult(HttpAsyncTarget target, Priv::HttpAfterSendHolder after_send,
+            bool sent) {
+        if (!after_send.claim()) {
+            # the result was reported already
+            return;
+        }
         # work of the module cleanup that reports the result (the cancel of a connection whose response was being
         # sent) hands itself over to the thread that calls the callback (qore#7339); the call is created by a static
         # method, as this can run in the destructor (its cancel callbacks), where a closure created here would refer
         # to the object being destroyed, which background refuses
         *code<nothing()> c = AsyncIoController::wrapModuleCleanupWork(
-            HttpAsyncSocketIoController::getSendResultCall(callback, sent));
+            Priv::HttpAfterSendHolder::getCall(after_send, sent));
         # the call is handed over to the worker that runs it, and given back only if the submission fails, so that it
-        # is released in the worker, not in this thread (qore#7986); the callback itself is also kept by the callers
-        # (the connection's information and the watch of the response's transmission)
+        # is released in the worker, not in this thread (qore#7986); the call takes the callback from its holder,
+        # which is all that the callers (the connection's information and the watch of the response's transmission)
+        # keep
         *code<nothing()> unsubmitted;
         try {
             submitToHandlerPoolOrGiveBack(target, remove c, \unsubmitted);
@@ -1509,13 +1523,6 @@ public class HttpAsyncSocketIoController {
             # code created is not scheduled onto another thread itself (qore#7056)
             background c();
         }
-    }
-
-    #! Returns a call that reports a transmission result to a callback; static, so that it does not refer to an object
-    private:internal static code<nothing()> getSendResultCall(code<nothing(bool)> callback, bool sent) {
-        return sub () {
-            callback(sent);
-        };
     }
 
     #! Returns a call that stops a handler pool; static, so that it does not refer to an object
@@ -4023,7 +4030,7 @@ public class HttpAsyncSocketIoController {
                 # Reports the transmission result of the response on this stream;
                 # see watchMultiplexedResponseSend()
                 "watch_response_send": sub (code<nothing(bool)> callback) {
-                    watchMultiplexedResponseSend(target, callback,
+                    watchMultiplexedResponseSend(target, remove callback,
                         bool sub (code<nothing(bool)> cb) {
                             return h3op.watchResponseSend(session_id, stream_id, cb);
                         });
@@ -4755,6 +4762,8 @@ public class HttpAsyncSocketIoController {
         }
         list<int> timer_ids;
         list<Socket> sockets;
+        # the connections removed, whose responses are not sent
+        list<hash<HttpActiveConnectionInfo>> removed;
         {
             AutoWriteLock al(m);
             foreach string delay_key in (keys delayed_responses) {
@@ -4770,6 +4779,9 @@ public class HttpAsyncSocketIoController {
                 *hash<HttpActiveConnectionInfo> cinfo = connections{owner};
                 if (cinfo && cinfo.state == HttpConnectionState::ResponseDelay) {
                     sockets += cinfo.sock;
+                    if (cinfo.after_send) {
+                        push removed, cinfo;
+                    }
                     remove connections{owner};
                 }
             }
@@ -4796,6 +4808,14 @@ public class HttpAsyncSocketIoController {
         }
         foreach Socket sock in (sockets) {
             try { sock.close(); } catch () {}
+        }
+        # the after_send callbacks of the responses that are not sent are called on the handler pool (qore#7989)
+        foreach hash<HttpActiveConnectionInfo> cinfo in (removed) {
+            try {
+                dispatchResponseSendResult(cinfo.target, cinfo.after_send, False);
+            } catch (hash<ExceptionInfo> ex) {
+                log(LoggerLevel::ERROR, "failed to report a delayed response as not sent: %s: %s", ex.err, ex.desc);
+            }
         }
     }
 
@@ -5854,7 +5874,7 @@ public class HttpAsyncSocketIoController {
             *hash<HttpRequestResultInfo> inline_result = dispatch_target.tryInlineRequest(conn_info);
             if (inline_result) {
                 handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx,
-                    inline_result, dispatch_target);
+                    remove inline_result, dispatch_target);
                 handled1 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -5899,7 +5919,7 @@ public class HttpAsyncSocketIoController {
                 dispatch_target.prepareHttpRequest(conn_info);
             if (prepared_result) {
                 handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx,
-                    prepared_result, dispatch_target);
+                    remove prepared_result, dispatch_target);
                 handled2 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -5954,7 +5974,7 @@ public class HttpAsyncSocketIoController {
                 if (result.persistent_request_end) {
                     persistentRequestReturned(dispatch_target, conn_info, result.persistent_request_end);
                 }
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, result,
+                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, remove result,
                     dispatch_target);
             } catch (hash<ExceptionInfo> ex) {
                 # the connection is closed, then the dispatch ends, unless a drain in this thread ended it; static, so
@@ -6418,7 +6438,7 @@ public class HttpAsyncSocketIoController {
                 dispatch_target.prepareHttpRequest(conn_info);
             if (prepared_result) {
                 handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx,
-                    prepared_result, dispatch_target);
+                    remove prepared_result, dispatch_target);
                 handled3 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -6473,7 +6493,7 @@ public class HttpAsyncSocketIoController {
                 if (result.persistent_request_end) {
                     persistentRequestReturned(dispatch_target, conn_info, result.persistent_request_end);
                 }
-                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, result,
+                handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, remove result,
                     dispatch_target);
             } catch (hash<ExceptionInfo> ex) {
                 # the connection is closed, then the dispatch ends, unless a drain in this thread ended it; static, so
@@ -6518,8 +6538,18 @@ public class HttpAsyncSocketIoController {
     # @param linfo hash<HttpActiveConnectionInfo> — typed as auto to avoid circular
     #   dependency on HttpActiveConnectionInfo (defined in this module); callers always
     #   pass cinfo which is hash<HttpActiveConnectionInfo>
+    # @param result the result; the callers hand it over (remove), so that its after_send callback is held only by
+    #   its holder
+    # @param after_send the holder of the result's after_send callback, given only by the deferred handling of the
+    #   result, whose after_send callback was removed for it
     private handleRequestResult(Socket sock, auto linfo, hash<auto> cx,
-            hash<HttpRequestResultInfo> result, HttpAsyncTarget target) {
+            hash<HttpRequestResultInfo> result, HttpAsyncTarget target, *Priv::HttpAfterSendHolder after_send) {
+        # the after_send callback is put behind a holder, which is all that the connection's information, the deferred
+        # result and the report of the result hold: the handler-pool task that calls the callback takes it, so that it
+        # is released there, inside the worker's active count (qore#7989)
+        if (result.after_send) {
+            after_send = new Priv::HttpAfterSendHolder(remove result.after_send);
+        }
         string uh = sock.uniqueHash();
         # a draining server closes the connection after the response instead of waiting for another request on it, and
         # says so in the response if it sends it (RFC 9112 section 9.6): the response of a request dispatched before
@@ -6549,25 +6579,36 @@ public class HttpAsyncSocketIoController {
             response_delay = 0ms;
         }
         if (response_delay > 0ms) {
+            bool stopped;
             {
                 AutoWriteLock al(m);
                 if (stopping) {
                     try { sock.close(); } catch () {}
-                    return;
+                    stopped = True;
+                } else {
+                    # the connection holds the after_send callback's holder while the response waits, so that a removal
+                    # of the connection reports the response as not sent (see endConnectionSseStream(),
+                    # cancelDelayedResponses())
+                    auto new_entry4 = <HttpActiveConnectionInfo>{
+                        "sock": sock,
+                        "listener": linfo.listener,
+                        "cx": cx,
+                        "target": target,
+                        "state": HttpConnectionState::ResponseDelay,
+                        "ttl": result.ttl ?? DefaultIdleTimeout,
+                        "ssl": linfo.ssl,
+                        "after_send": after_send,
+                    };
+                    (connections{uh} @= (draining ? withDrainToken(uh, new_entry4) : new_entry4));
                 }
-                auto new_entry4 = <HttpActiveConnectionInfo>{
-                    "sock": sock,
-                    "listener": linfo.listener,
-                    "cx": cx,
-                    "target": target,
-                    "state": HttpConnectionState::ResponseDelay,
-                    "ttl": result.ttl ?? DefaultIdleTimeout,
-                    "ssl": linfo.ssl,
-                };
-                (connections{uh} @= (draining ? withDrainToken(uh, new_entry4) : new_entry4));
+            }
+            if (stopped) {
+                # the response is not sent
+                notifyResponseSent(target, after_send, False);
+                return;
             }
             if (deferRequestResult(uh, response_delay, sub () {
-                    handleRequestResult(sock, linfo, cx, result, target);
+                    handleRequestResult(sock, linfo, cx, result, target, after_send);
                 })) {
                 return;
             }
@@ -6608,12 +6649,12 @@ public class HttpAsyncSocketIoController {
                     "HTTP/1.x stream send error for %y: %s: %s", uh, ex.err, ex.desc);
                 try { is.unassignThread(); } catch () {}
                 try { sock.close(); } catch () {}
-                notifyResponseSent(target, \result, False);
+                notifyResponseSent(target, after_send, False);
                 return;
             }
             try { is.unassignThread(); } catch () {}
             remove result.input_stream;
-            notifyResponseSent(target, \result, True);
+            notifyResponseSent(target, after_send, True);
 
             # Response fully sent.  Either keep-alive or close.
             if (result.close || close_delimited || !result.return_to_idle || !sock.isOpen()) {
@@ -6633,7 +6674,7 @@ public class HttpAsyncSocketIoController {
         # observed in handleConnectionResult()
         if (result.code && !result.streaming && result.input_stream && !result.send_callback
                 && !result.close && result.return_to_idle && result.hdr."Content-Length"
-                && result.input_stream.isIoThreadSafe() && !result.after_send) {
+                && result.input_stream.isIoThreadSafe() && !after_send) {
             try {
                 string status_msg = result.status_message ?? "Unknown";
                 timeout ttl = result.ttl ?? DefaultIdleTimeout;
@@ -6667,7 +6708,7 @@ public class HttpAsyncSocketIoController {
 
         # Opt #3b: InputStream + close or after_send → non-fused stream send (I/O-thread-safe only)
         if (result.code && !result.streaming && result.input_stream && !result.send_callback
-                && (result.close || result.after_send) && result.input_stream.isIoThreadSafe()) {
+                && (result.close || after_send) && result.input_stream.isIoThreadSafe()) {
             try {
                 string status_msg = result.status_message ?? "Unknown";
                 AbstractPollOperation send_op;
@@ -6689,7 +6730,7 @@ public class HttpAsyncSocketIoController {
                     "state": HttpConnectionState::SendStreamResponse,
                     "stream_op": send_op,
                     "ssl": linfo.ssl,
-                    "after_send": remove result.after_send,
+                    "after_send": after_send,
                     "return_to_idle_after_send": !result.close && result.return_to_idle,
                     "ttl": result.ttl ?? DefaultIdleTimeout,
                 };
@@ -6703,7 +6744,7 @@ public class HttpAsyncSocketIoController {
                 log(LoggerLevel::ERROR, "Error starting stream send for %y: %s: %s",
                     uh, ex.err, ex.desc);
                 try { sock.close(); } catch () {}
-                notifyResponseSent(target, \result, False);
+                notifyResponseSent(target, after_send, False);
             }
             return;
         }
@@ -6715,7 +6756,7 @@ public class HttpAsyncSocketIoController {
         # Requirements: has response, not streaming, not using InputStream or send_callback,
         # returning to idle
         if (result.code && !result.streaming && !result.input_stream && !result.send_callback
-                && !result.close && result.return_to_idle && !result.after_send) {
+                && !result.close && result.return_to_idle && !after_send) {
             try {
                 string status_msg = result.status_message ?? "Unknown";
                 timeout ttl = result.ttl ?? DefaultIdleTimeout;
@@ -6749,7 +6790,7 @@ public class HttpAsyncSocketIoController {
         # (I/O-thread-safe only; non-I/O-safe InputStreams already converted above)
         if (result.code && !result.streaming && result.input_stream && !result.send_callback
                 && !result.close && result.return_to_idle && result.chunked
-                && result.input_stream.isIoThreadSafe() && !result.after_send) {
+                && result.input_stream.isIoThreadSafe() && !after_send) {
             try {
                 string status_msg = result.status_message ?? "Unknown";
                 timeout ttl = result.ttl ?? DefaultIdleTimeout;
@@ -6796,7 +6837,7 @@ public class HttpAsyncSocketIoController {
                     # this socket until it is handed back or closed.
                     HttpServer::http_send_streamed_response(sock, result.code, status_msg, result.hdr ?? {},
                         result.send_callback, result.send_timeout ?? -1);
-                    notifyResponseSent(target, \result, True);
+                    notifyResponseSent(target, after_send, True);
                     if (result.close || isCloseDelimited(result.hdr) || !result.return_to_idle || !sock.isOpen()) {
                         lingeringClose(uh, sock, linfo.listener, cx, target, linfo.ssl ?? False);
                         return;
@@ -6817,7 +6858,7 @@ public class HttpAsyncSocketIoController {
                         "state": HttpConnectionState::SendStreamResponse,
                         "stream_op": send_op,
                         "ssl": linfo.ssl,
-                        "after_send": remove result.after_send,
+                        "after_send": after_send,
                         "return_to_idle_after_send": !result.close && result.return_to_idle,
                         "ttl": result.ttl ?? DefaultIdleTimeout,
                     };
@@ -6833,9 +6874,15 @@ public class HttpAsyncSocketIoController {
                 log(LoggerLevel::ERROR, "Error sending HTTP/1.x response for %y: %s: %s",
                     uh, ex.err, ex.desc);
                 try { sock.close(); } catch () {}
-                notifyResponseSent(target, \result, False);
+                notifyResponseSent(target, after_send, False);
                 return;
             }
+        }
+
+        # the controller sends no response for the result: a response that the handler thread sent, or one that
+        # starts a stream, whose transmission is not observed here, is reported as not sent
+        if (after_send) {
+            notifyResponseSent(target, after_send, False);
         }
 
         if (result.close) {
@@ -6911,14 +6958,13 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Reports the transmission result of an HTTP/1.x response to its after_send callback, if any
-    /** The callback is removed from the result, so it is called at most once.
+    /** Only the first report of a holder's result calls its callback (see dispatchResponseSendResult()).
 
         @param target the async target of the connection
-        @param result the request result
+        @param after_send the holder of the result's after_send callback, if it has one
         @param sent @ref True "True" if the response was sent, @ref False "False" if not
     */
-    private notifyResponseSent(HttpAsyncTarget target, reference<hash<HttpRequestResultInfo>> result, bool sent) {
-        *code<nothing(bool)> after_send = remove result.after_send;
+    private notifyResponseSent(HttpAsyncTarget target, *Priv::HttpAfterSendHolder after_send, bool sent) {
         if (after_send) {
             dispatchResponseSendResult(target, after_send, sent);
         }
@@ -7041,11 +7087,16 @@ public class HttpAsyncSocketIoController {
 
     #! Ends the SSE stream of a connection that has been removed, if it has one; see dispatchSseStreamEnd()
     /** Called on every path that removes a connection: an HTTP/1.x SSE stream is the connection's operation, or its
-        pending operation while its response headers are being sent.
+        pending operation while its response headers are being sent.  The response whose send the connection waited
+        for, if its result was not reported, was not sent: its after_send callback is called with
+        @ref False "False" on the handler pool, which releases it there (qore#7989).
     */
     private endConnectionSseStream(string uh, *hash<HttpActiveConnectionInfo> cinfo) {
         if (!cinfo) {
             return;
+        }
+        if (cinfo.after_send) {
+            dispatchResponseSendResult(cinfo.target, cinfo.after_send, False);
         }
         dispatchSseStreamEnd(cinfo.target, cinfo.stream_op, uh);
         dispatchSseStreamEnd(cinfo.target, cinfo.pending_stream_op, uh);
@@ -7423,7 +7474,7 @@ public class HttpAsyncSocketIoController {
                 # Reports the transmission result of the response on this stream;
                 # see watchMultiplexedResponseSend()
                 "watch_response_send": sub (code<nothing(bool)> callback) {
-                    watchMultiplexedResponseSend(dispatch_target, callback,
+                    watchMultiplexedResponseSend(dispatch_target, remove callback,
                         bool sub (code<nothing(bool)> cb) {
                             return dispatch_h2op.watchResponseSend(dispatch_stream_id, cb);
                         });
@@ -8405,6 +8456,51 @@ class HttpHandlerWorkItem {
     }
 }
 
+#! The after_send callback of a response, which only the task that reports the response's result takes (qore#7989)
+/** The callback (@ref HttpServerAsyncIo::HttpRequestResultInfo::after_send "HttpRequestResultInfo::after_send", or
+    the callback given to the \c watch_response_send closure of an HTTP/2 or HTTP/3 request) is put behind this object
+    when the controller gets it: the connection's information, the result of a deferred response, the watch of a
+    multiplexed response's transmission and the frames that report the result hold only this object.  The first
+    report of the result claims it (claim()), so that the callback is called once, with the first result; the task
+    that calls the callback takes it (getCall()), so that the callback, and what it captures, is released in that
+    task: in a task of the handler pool, inside the worker's active count, whichever thread releases this object last
+*/
+class HttpAfterSendHolder {
+    private {
+        #! the callback, until the call takes it
+        *code<nothing(bool)> callback;
+        #! set until the result is claimed
+        *bool unclaimed = True;
+    }
+
+    constructor(code<nothing(bool)> callback) {
+        self.callback = remove callback;
+    }
+
+    #! Returns @ref True "True" for the first call only, whose caller reports the result to the callback
+    bool claim() {
+        return remove unclaimed ?? False;
+    }
+
+    #! Returns the callback and releases this object's reference to it; only the first call returns it
+    *code<nothing(bool)> take() {
+        return remove callback;
+    }
+
+    #! Returns a call that takes the callback of the given holder and calls it with the given result
+    /** Static, so that the call refers only to the holder; the callback is released in the thread that runs the
+        call, when it returns
+    */
+    static code<nothing()> getCall(HttpAfterSendHolder holder, bool sent) {
+        return sub () {
+            *code<nothing(bool)> callback = holder.take();
+            if (callback) {
+                callback(sent);
+            }
+        };
+    }
+}
+
 #! The active-task counter for this worker's pool. A stop in the worker releases its share before waiting for peers.
 thread_local *Counter handler_task_count;
 
@@ -8674,8 +8770,9 @@ hashdecl HttpActiveConnectionInfo {
     #! Header parsing info (saved during ReadBody state for dispatch after body is read)
     *hash<auto> pending_header_info;
 
-    #! Called once with the transmission result of the HTTP/1.x response sent in the SendStreamResponse state
-    *code<nothing(bool)> after_send;
+    #! The after_send callback of the HTTP/1.x response sent in the SendStreamResponse state, or whose send waits for
+    #! its delay in the ResponseDelay state (qore#7989)
+    *HttpAfterSendHolder after_send;
 
     #! True if the connection is returned to the idle pool once the response with after_send has been sent
     bool return_to_idle_after_send = False;

@@ -15171,16 +15171,20 @@ hashdecl HttpAsyncResponseInfo {
 }
 
 #! Calls the after_send callback of a response exactly once
-/** @see HttpServer::HttpResponseInfo::after_send
+/** The call takes the callback and the request context from this object, so that they are released in the thread that
+    calls the callback (a thread of the handler pool) when the call returns, whichever thread releases this object last
+    (qore#7989).
+
+    @see HttpServer::HttpResponseInfo::after_send
 
     @since HttpServer 1.7
 */
 class ResponseAfterSendNotifier {
     private:internal {
-        #! the callback
-        code<nothing(hash<auto>, bool)> callback;
-        #! the request context
-        hash<auto> cx;
+        #! the callback, until it is called
+        *code<nothing(hash<auto>, bool)> callback;
+        #! the request context, until the callback is called
+        *hash<auto> cx;
         #! the handler whose thread-local data the callback runs under
         *HttpServer::AbstractHttpRequestHandler handler;
         #! the listener for logging errors
@@ -15238,14 +15242,19 @@ class ResponseAfterSendNotifier {
         @param sent @ref True "True" if the response has been completely sent, @ref False "False" if not
     */
     notify(bool sent) {
+        *code<nothing(hash<auto>, bool)> cb;
+        *hash<auto> ctx;
         {
             AutoLock al(m);
             if (called) {
                 return;
             }
             called = True;
+            # the callback and the context are released in this thread, when the call returns (qore#7989)
+            cb = remove callback;
+            ctx = remove cx;
         }
-        ResponseAfterSendNotifier::call(callback, cx, handler, listener, sent);
+        ResponseAfterSendNotifier::call(cb, ctx, handler, listener, sent);
     }
 
     #! Calls the callback under the handler's thread-local data; exceptions are logged
