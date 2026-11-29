@@ -5570,7 +5570,10 @@ public class AbstractHttpRequestHandler {
 
     #! create the object optionally with the given AbstractAuthenticator
     /** @param n_auth the authentication object to use to authenticate connections (see AbstractAuthenticator); if no
-        AbstractAuthenticator object is passed, then by default no authentication will be required
+        AbstractAuthenticator object is passed, then by default no authentication will be required; a deleted object
+        is no value for this parameter, so an authenticator that was deleted before the handler is created gives a
+        handler that requires no authentication, as @ref nothing does (an authenticator that is deleted later fails
+        closed: see authenticateRequest())
         @param n_stream if @ref True "True" then stream (i.e. HTTP chunked) requests and responses are handled and
         getStreamRequestImpl() will be used to return a valid AbstractStreamRequest object to handle requests
     */
