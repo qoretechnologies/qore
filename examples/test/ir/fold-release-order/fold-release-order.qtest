@@ -149,8 +149,12 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s %s", env, qore_bin, mode, script,
                 arg)), mode + " " + arg);
         }
-        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s %s", env, qore_bin, script,
-            arg)), ExecModeHarness::IRTierName + " " + arg);
+        # with a debugger attached, tiered execution runs the code on the AST tier, so the IR tier is checked without
+        # one only
+        if (arg != "debug") {
+            assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s %s", env, qore_bin,
+                script, arg)), ExecModeHarness::IRTierName + " " + arg);
+        }
     }
 
     #! compiles the script with qcc and checks that the executable gives the output of the AST interpreter
