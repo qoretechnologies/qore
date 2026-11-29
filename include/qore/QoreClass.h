@@ -1136,7 +1136,9 @@ public:
         members that this class got itself, with a new member initialization list, so that its objects initialize
         them and find them by name; an import copy of the subclass made before then (Program::importClass()) is
         completed in the same way.  Until then the subclass has the members that this class had itself when the
-        subclass was registered; the initialization of the subclass does not resolve the members of this class while
+        subclass was registered; an object of the subclass created before then keeps the members that it was created
+        with: the members that the subclass gets afterwards were not initialized in it (reading one gives no value,
+        and one can be assigned); the initialization of the subclass does not resolve the members of this class while
         its base classes are still being added (they are resolved when it is finalized).
 
         No object of the subclass may be created before the ancestry of this class is complete: the virtual flags
@@ -1200,7 +1202,9 @@ public:
         until then).
 
         Calling it again, or registering the class with QoreNamespace::addSystemClass() afterwards, does not
-        finalize the class again (nor release anything again).
+        finalize the class again (nor release anything again).  The signature of the class is made with the namespace
+        path of the path that the class was created with (the part before the class name, without a leading \c "::",
+        as QoreNamespace::addSystemClass() names the namespace that it adds the class to).
 
         @see _QORE_HAS_QORECLASS_FINALIZE_WITHOUT_REGISTRATION
 

@@ -2088,6 +2088,11 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
 }
 #endif
 
+#ifdef DEBUG
+//! calls the test hook of the import copy constructor (qore#7701); see qore_dbg_set_class_copy_hook()
+DLLLOCAL void qore_class_copy_test_hook(const QoreClass* old, int point);
+#endif
+
 // only called while the parse lock for the QoreProgram owning "old" is held
 qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_private* ns, QoreProgram* spgm,
         const char* new_name, bool inject, const qore_class_private* injectedClass, q_setpub_t set_pub)
@@ -2277,6 +2282,12 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         }
     } undo(*this, old);
 
+#ifdef DEBUG
+    // a test hook: the class can be completed by another thread after the initializer list has copied its state
+    // (qore#7701)
+    qore_class_copy_test_hook(old.cls, 1);
+#endif
+
     // the reference to the source Program, released by the destructor (releaseMethodsAndData())
     {
         QoreProgram* p = old.spgm.load();
@@ -2361,9 +2372,17 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     undo.new_copy_set = true;
     QORE_CLASS_COPY_FAULT_POINT();
 
+    // whether the list of ancestors copied below can lack those of later ancestors (qore#7614): read before it is
+    // copied, as the completion publishes the new list before it marks the ancestry final; the list of a copy of a
+    // class that was not final then is built again (relinkCopiedAncestry()), also if the class was completed meanwhile
+    bool old_ancestry_partial = !old.ancestryFinal();
     // copy parent class list, if any, after new_copy is set in old
     scl = old.scl ? new BCList(*old.scl) : nullptr;
     QORE_CLASS_COPY_FAULT_POINT();
+#ifdef DEBUG
+    // a test hook: the class can be completed by another thread after its list of ancestors is copied (qore#7701)
+    qore_class_copy_test_hook(old.cls, 2);
+#endif
 
     //printd(5, "qore_class_private::qore_class_private() old name: %s (%p) new name: %s (%p)\n", old.name.c_str(), old.name.c_str(), name.c_str(), name.c_str());
 
@@ -2432,6 +2451,11 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     // the completion of the class publishes its new members before it marks its data final, so a class seen final
     // here has its complete members
     bool old_data_partial = !old.dataFinal();
+    // and the flag of members with accessors, which the completion sets before it publishes the members: read again
+    // after the data of the class were seen final, as the one copied in the initializer list can be older
+    if (old.has_member_accessors.load(std::memory_order_relaxed)) {
+        has_member_accessors.store(true, std::memory_order_relaxed);
+    }
     // copy member list
     for (auto& i : old.members.getList()) {
         add_copy(members, members.getList(), i.first, i.second ? new QoreMemberInfo(*i.second, this) : nullptr);
@@ -2453,9 +2477,10 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     // issue #3368: must add local members to initialization list after parent class members
     addLocalMembersForInit();
     QORE_CLASS_COPY_FAULT_POINT();
-    // a copy of a class whose members are frozen is complete when it is made (#6272)
+    // a copy of a class whose members are frozen is complete when it is made (#6272); a copy whose members can be
+    // built again with those of later ancestors has internal entries from the start (qore#7701)
     if (old.members.isFrozen()) {
-        members.freeze();
+        members.freeze(old_data_partial);
     }
     // a copy of a reachable class is reachable: a module cannot give it members either (#6422)
     if (old.reachable.load(std::memory_order_acquire)) {
@@ -2464,7 +2489,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     // a class whose ancestry is not final gets ancestors later: the copy is registered with the same parent classes
     // (qore#7614); last but for the registration of its data and the reference below, so that the registry never
     // refers to a copy whose construction failed; it undoes the registration if it fails
-    if (!old.ancestryFinal()) {
+    if (old_ancestry_partial) {
         relinkCopiedAncestry(old);
     }
     // a class whose data were not final when its members were copied gets the members of its later ancestors: the copy
@@ -2720,6 +2745,10 @@ __attribute__((noinline)) void qore_class_private::derefLast(bool in_del) {
 
 void qore_class_private::retireTypeOwner() {
     printd(5, "qore_class_private::retireTypeOwner() this: %p %s\n", this, name.c_str());
+    // a retired class is never completed: the registries of ancestries and of data must not refer to it any more
+    // (qore#7614, qore#7701)
+    dropAncestryLinks();
+    dropDataLinks();
     // what the type checks of the class's types read is kept; see the header
     releaseMethodsAndData(true);
     constlist.reset();
@@ -3589,8 +3618,9 @@ void qore_class_private::finalizeBuiltin(const char* nspath) {
         assert(!xsink);
     }
     generateBuiltinSignature(nspath);
-    // the class is published by the caller: its members are read without a lock from now on (#6272)
-    members.freeze();
+    // the class is published by the caller: its members are read without a lock from now on (#6272); members that can
+    // be built again with those of later ancestors have internal entries from the start (qore#7701)
+    members.freeze(data_partial);
     // the members that the class did not get from parent classes that are not complete yet are added when they are;
     // the members of its registered subclasses are completed if this class completes them (qore#7701)
     finalizeBuiltinData();
@@ -7575,13 +7605,17 @@ void QoreClass::finalizeBuiltinWithoutRegistration() {
             dep_pgm->depDeref();
         }
     }
-    // the signature names the namespace path of the class, from the path that the class was created with
+    // the signature names the namespace path of the class, from the path that the class was created with, in the form
+    // of qore_ns_private::getPath() that QoreNamespace::addSystemClass() uses (no leading "::")
     std::string nspath;
     const std::string& path = priv->path;
     size_t len = priv->name.size();
     if (path.size() > len + 2 && !path.compare(path.size() - len, len, priv->name)
             && !path.compare(path.size() - len - 2, 2, "::")) {
         nspath = path.substr(0, path.size() - len - 2);
+        if (!nspath.compare(0, 2, "::")) {
+            nspath.erase(0, 2);
+        }
     }
     priv->finalizeBuiltin(nspath.c_str());
 }
@@ -8547,6 +8581,10 @@ std::atomic<void (*)(const QoreClass*)> member_publish_hook{nullptr};
 //! a test hook called by qore_class_private::runtimeGetContextStorageMembers() after the list is built and before it
 //! is cached (qore#7701); see qore_dbg_set_context_storage_hook()
 std::atomic<void (*)(const QoreClass*)> context_storage_hook{nullptr};
+
+//! a test hook called by the import copy constructor before it reads the state of the class copied (qore#7701); see
+//! qore_dbg_set_class_copy_hook()
+std::atomic<void (*)(const QoreClass*, int)> class_copy_hook{nullptr};
 #endif
 
 //! adds a member and its name, copied, to a map, which frees them when it is destroyed; they are freed here if they
@@ -8596,6 +8634,43 @@ extern "C" DLLEXPORT int64 qore_dbg_class_context_storage_count(const QoreClass*
     qore_class_private::context_storage_list_t tmp;
     return static_cast<int64>(qore_class_private::get(*qc)->runtimeGetContextStorageMembers(
         qore_class_private::get(*ctx), tmp).size());
+}
+
+DLLLOCAL void qore_class_copy_test_hook(const QoreClass* old, int point) {
+    if (void (*hook)(const QoreClass*, int) = class_copy_hook.load(std::memory_order_acquire)) {
+        hook(old, point);
+    }
+}
+
+//! sets the test hook called by the import copy constructor of a class with the class copied and the point reached
+//! (qore#7701): 1 after the initializer list (which copies some of the state of the class), 2 after the list of
+//! ancestors is copied; debug builds only, looked up by test modules with dlsym()
+/** The hook is called with the parse lock of the Program of the class copied held, and with no lock of the
+    registries of classes: it can wait for another thread that completes the class (registering its parent class in a
+    namespace of no Program)
+*/
+extern "C" DLLEXPORT void qore_dbg_set_class_copy_hook(void (*hook)(const QoreClass*, int)) {
+    class_copy_hook.store(hook, std::memory_order_release);
+}
+
+//! returns the number of links of the registry of the data of classes (qore#7701); debug builds only, for tests
+//! (see dlsym())
+extern "C" DLLEXPORT int64 qore_dbg_data_link_count() {
+    return static_cast<int64>(qore_class_private::dataLinkCount());
+}
+
+//! returns the number of class contexts and of parent declarations of the member \a mem of the member map of \a qc,
+//! as a hash (\c context_size, \c parent_members), or nothing if it has no such member (qore#7701); debug builds
+//! only, for tests (see dlsym())
+extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_member_state(const QoreClass* qc, const char* mem) {
+    const QoreMemberInfo* info = qore_class_private::get(*qc)->members.find(mem);
+    if (!info) {
+        return nullptr;
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
+    rv->setKeyValue("context_size", static_cast<int64>(info->getContextSize()), nullptr);
+    rv->setKeyValue("parent_members", static_cast<int64>(info->numParentMembers()), nullptr);
+    return rv.release();
 }
 
 //! returns the number of dependency references of a Program (qore_program_private::depRef(), qore#7701); debug
@@ -8708,7 +8783,11 @@ void qore_class_private::rebuildBuiltinMembers() {
         if (!i.second || !i.second->local()) {
             continue;
         }
-        add_owned_member(staging, i.first, new QoreMemberInfo(*i.second, this));
+        std::unique_ptr<QoreMemberInfo> mi(new QoreMemberInfo(*i.second, this));
+        // the declaration only: the context entries that the class's imports added to it are added again by the
+        // imports below, which would otherwise add them twice
+        mi->dropImportedContexts();
+        add_owned_member(staging, i.first, mi.release());
     }
     // the members of the parent classes, as BCList::initializeMembers() imports them
     if (scl) {
@@ -8807,8 +8886,10 @@ void QoreMemberMap::publishGeneration(QoreMemberMap& staging) {
     staging.gen0.num_front = 0;
     // the index of the staging map refers to the names, which are kept
     delete staging.index.exchange(nullptr, std::memory_order_relaxed);
-    // never cleared here: a reader of an older generation may need it
+    // never cleared from now on: a reader of an older generation may need it; a map whose members can be built again
+    // has it from the freeze (freeze(true)), so that a reader that loads it first is not given a false one
     if (internal) {
+        internal_sticky = true;
         has_internal_entries.store(true, std::memory_order_release);
     }
     MemberGen* ng = &g->gen;
@@ -9341,6 +9422,26 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
 
     // issue #2657: ensure that parent class members are initialized before merging
     qc.members.parseInit(qc.selfid);
+    // adds an inherited member with a copy of its name; the member and the name are freed if they are not added
+    auto add_inherited = [&target](const char* mname, std::unique_ptr<QoreMemberInfo>& holder) {
+        char* n = strdup(mname);
+        if (!n) {
+            throw std::bad_alloc();
+        }
+        try {
+            target.addInheritedNoCheck(n, holder.get());
+        } catch (...) {
+            // a member map whose index fails to be updated keeps the entry, which it owns then
+            const QoreMemberMap::member_list_t& l = target.getList();
+            if (l.empty() || l.front().first != n) {
+                free(n);
+            } else {
+                holder.release();
+            }
+            throw;
+        }
+        holder.release();
+    };
     for (auto& i : qc.members.getList()) {
         QoreMemberInfo* mi = target.find(i.first);
         if (mi) {
@@ -9354,9 +9455,11 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
                 if (mi->access == Inaccessible && mi_access < Inaccessible) {
                     // the member is accessible through the new path: it replaces the copy that is not
                     i.second->parseInit(i.first, selfid);
-                    QoreMemberInfo* nmi = new QoreMemberInfo(*i.second, this, access);
+                    std::unique_ptr<QoreMemberInfo> holder(new QoreMemberInfo(*i.second, this, access));
+                    QoreMemberInfo* nmi = holder.get();
                     nmi->mergeDeclarationPath(*mi, Inaccessible);
                     std::unique_ptr<QoreMemberInfo> old(target.replace(i.first, nmi));
+                    holder.release();
                 } else {
                     mi->mergeDeclarationPath(*i.second, mi_access);
                 }
@@ -9370,8 +9473,10 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
                     "other: '%s' context access\n", this, name.c_str(), qc.name.c_str(), i.first, privpub(mi->access),
                     privpub(i.second->access));
                 i.second->parseInit(i.first, selfid);
-                QoreMemberInfo* nmi = new QoreMemberInfo(*i.second, this, access);
+                std::unique_ptr<QoreMemberInfo> holder(new QoreMemberInfo(*i.second, this, access));
+                QoreMemberInfo* nmi = holder.get();
                 std::unique_ptr<QoreMemberInfo> old = std::unique_ptr<QoreMemberInfo>(target.replace(i.first, nmi));
+                holder.release();
                 nmi->addContextAccess(*old->getClass()->members.find(i.first));
                 if (nmi->getAccessors()) {
                     has_member_accessors.store(true, std::memory_order_relaxed);
@@ -9413,11 +9518,12 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
             continue;
         }
         i.second->parseInit(i.first, selfid);
-        QoreMemberInfo* nmi = new QoreMemberInfo(*i.second, this, access);
+        std::unique_ptr<QoreMemberInfo> holder(new QoreMemberInfo(*i.second, this, access));
+        QoreMemberInfo* nmi = holder.get();
         printd(5, "qore_class_private::parseImportMembers() this: %p '%s' importing <- '%s::%s' ('%s') new " \
             "access: '%s' old: '%s'\n", this, name.c_str(), qc.name.c_str(), i.first, i.second->exp.getTypeName(),
             privpub(nmi->access), privpub(i.second->access));
-        target.addInheritedNoCheck(strdup(i.first), nmi);
+        add_inherited(i.first, holder);
         if (nmi->getAccessors()) {
             has_member_accessors.store(true, std::memory_order_relaxed);
         }
@@ -17569,8 +17675,8 @@ std::string QoreMemberMap::dbgCheckIndex() const {
         return "the index has " + std::to_string(idx->size()) + " entries for " + std::to_string(cur_list.size())
             + " members";
     }
-    // a map whose members were built again keeps the flag that an older generation needed (publishGeneration())
-    if (internal != has_internal_entries && (internal || owned_gens.empty())) {
+    // a map whose members can be built again, or were, keeps the flag set (freeze(true), publishGeneration())
+    if (internal != has_internal_entries && (internal || !internal_sticky)) {
         return std::string("the internal-member flag is ") + (has_internal_entries ? "set" : "not set")
             + " but the list says otherwise";
     }

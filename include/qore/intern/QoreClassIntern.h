@@ -1752,6 +1752,20 @@ public:
         return cls_context_map ? cls_context_map->size() : 0;
     }
 
+    //! drops the context entries and the parent declarations that the imports of the class added to a member that it
+    //! declares, leaving its declaration (qore#7701)
+    /** The members of a class are built again from these and the imports of the members of its parent classes (see
+        qore_class_private::rebuildBuiltinMembers()), which add them again: context entries are mapped once, but the
+        parent declarations of a member would be listed twice (and initialized twice)
+    */
+    DLLLOCAL void dropImportedContexts() {
+        assert(is_local);
+        delete cls_context_map;
+        cls_context_map = nullptr;
+        delete member_info_list;
+        member_info_list = nullptr;
+    }
+
     //! returns the type of the member that an access in a class context uses (issue #6670)
     /** @param mem the name of the member
         @param member_class_ctx the storage of the access, as returned by getClassContext()
@@ -2443,13 +2457,19 @@ public:
     //! Freezes the members: builds the index once the list is complete (#6272)
     /** Called when the class is committed (user classes), published (builtin classes) or copied; idempotent.
     */
-    DLLLOCAL void freeze() {
+    /** @param assume_internal true if the members can be built again with those of later ancestors once the map is
+        published (qore#7701): hasInternalEntries() is then true from the start, so that a reader that loads the flag
+        before it finds a member is never given a false one for a member of a later generation (the flag is never
+        cleared for a published map, see publishGeneration())
+    */
+    DLLLOCAL void freeze(bool assume_internal = false) {
         if (frozen) {
             return;
         }
         frozen = true;
         // the index of the parse (see afterChange()) had no other reader
         delete index.exchange(nullptr, std::memory_order_acq_rel);
+        internal_sticky = assume_internal;
         publishIndex();
     }
 
@@ -2533,7 +2553,13 @@ public:
         assert(i != l.end());
         QoreMemberInfo* rv = i->second;
         i->second = info;
-        afterChange();
+        // the map is left unchanged if the index cannot be updated: the caller keeps \a info
+        try {
+            afterChange();
+        } catch (...) {
+            i->second = rv;
+            throw;
+        }
         return rv;
     }
 
@@ -2555,6 +2581,7 @@ public:
         frozen = false;
         gen0.num_front = 0;
         has_internal_entries.store(false, std::memory_order_relaxed);
+        internal_sticky = false;
     }
 
     //! Publishes the members of \a staging as the new generation of the map (qore#7701)
@@ -2673,6 +2700,9 @@ private:
     bool frozen = false;
     //! true if the frozen map has an entry of a private:internal member (hasInternalEntries()); read without a lock
     std::atomic<bool> has_internal_entries{false};
+    //! true if has_internal_entries stays set whatever the members are: for a map whose members can be built again
+    //! (freeze(true)) or were (publishGeneration()), whose older generations a reader can still use (qore#7701)
+    bool internal_sticky = false;
 
     //! A change of a frozen map: legal, as a module can add a builtin member to a class it has published
     /** module-jni adds the fields of a Java class to its QoreClass when the class is first used, after it is published
@@ -2725,7 +2755,12 @@ private:
         }
         MemberIndex* idx = const_cast<MemberIndex*>(index.load(std::memory_order_relaxed));
         if (idx && name && idx->size() + 1 == l.size()) {
-            idx->emplace(std::string_view(name), info);
+            try {
+                idx->emplace(std::string_view(name), info);
+            } catch (...) {
+                delete index.exchange(nullptr, std::memory_order_acq_rel);
+                throw;
+            }
             return;
         }
         if (!idx) {
@@ -2734,9 +2769,15 @@ private:
         } else {
             idx->clear();
         }
-        idx->reserve(l.size() * 2);
-        for (auto& i : l) {
-            idx->emplace(std::string_view(i.first, i.len), i.second);
+        // an index that cannot be built is dropped: find() searches the list then (basic guarantee)
+        try {
+            idx->reserve(l.size() * 2);
+            for (auto& i : l) {
+                idx->emplace(std::string_view(i.first, i.len), i.second);
+            }
+        } catch (...) {
+            delete index.exchange(nullptr, std::memory_order_acq_rel);
+            throw;
         }
     }
 
@@ -2745,7 +2786,7 @@ private:
         const member_list_t& l = *writerGen().list;
         // published before the index that holds the new member, so that a reader that finds the member through the
         // index also sees the flag that it requires (a fold of the lookup is only made without internal entries)
-        has_internal_entries.store(hasInternal(l), std::memory_order_release);
+        has_internal_entries.store(internal_sticky || hasInternal(l), std::memory_order_release);
         MemberIndex* idx = makeIndex(l);
         const MemberIndex* old = index.exchange(idx, std::memory_order_acq_rel);
         if (old) {
@@ -3898,7 +3939,6 @@ public:
     DLLLOCAL QoreValue evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
         QoreMemberWriteOp operation, ExceptionSink* xsink) const;
 
-    //! returns the declaration of a member whose value is held in external storage, or nullptr
     //! returns true if the class can have a member whose value is held in external storage
     /** False only if the class has none and its members are final (qore#7701): the members of a class whose data are
         not final can be built again with members of later ancestors that have accessors, which are published after
@@ -3910,6 +3950,7 @@ public:
         return !data_final.load(std::memory_order_acquire) || has_member_accessors.load(std::memory_order_relaxed);
     }
 
+    //! returns the declaration of a member whose value is held in external storage, or nullptr
     DLLLOCAL const QoreMemberInfo* findAccessorMember(const char* mem) const {
         if (!mayHaveMemberAccessors()) {
             return nullptr;
@@ -4503,6 +4544,14 @@ public:
         final, to get the rest of the data that it derives from them when they are; if there is none, the data of the
         class are final (completed first if it took data from a parent class whose data were not final then), and so
         are those of its registered subclasses that are then complete in turn (completeBuiltinData()).
+
+        Basic exception guarantee (only std::bad_alloc can be thrown): if the registration fails, it is undone and the
+        class keeps the members that it has; if the completion of the class or of one of its subclasses fails, the
+        registry stays consistent: a class whose new members could not be built keeps its old ones (they are published
+        as a whole), stays registered with the parent class whose completion failed and is not final, and is never
+        completed; the subclasses not reached yet keep their registered subclasses and are not final either (the
+        class that was finalized is final; the exception propagates from finalizeBuiltin(), so that
+        QoreNamespace::addSystemClass() does not add the class).
     */
     DLLLOCAL void finalizeBuiltinData();
 
