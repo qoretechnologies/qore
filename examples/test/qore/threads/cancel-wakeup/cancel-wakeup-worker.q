@@ -4,10 +4,13 @@
 # SPDX-License-Identifier: MIT
 
 # cancels threads blocked in each kind of wait and reports which path ended each wait
-# usage: cancel-wakeup-worker.q <tmpdir> <file with a TLS certificate and private key>
+# usage: cancel-wakeup-worker.q <tmpdir> <file with a TLS certificate and private key> [scope]
+# with "scope", each blocking call runs in a CancellationScope, and the request is the scope's (issue #7941)
 # output: one line per case: "<case>|<exception>|<wakes>|<checks>|<detail>", where <wakes> is the number of times the
 # request woke the wait in each trial ("1/1/1"; "-" in builds without the debug counters), and <checks> the most
-# cancellation checks that the waiting thread made during the call in any trial (-1 without the debug counters)
+# cancellation checks that the waiting thread made during the call in any trial after the first (-1 without the debug
+# counters): the first call of a case's code also compiles it, and the compilation checks for a request at fixed
+# intervals of its work, so the checks of the first trial measure the size of the code, not the wait
 
 %modern
 %no-child-restrictions
@@ -20,6 +23,10 @@ const Counted = Option::HAVE_LIBRARY_DEBUGGING;
 
 string tmpdir = ARGV[0];
 string tls_pem = ReadOnlyFile::readTextFile(ARGV[1]);
+# True if each blocking call runs in a cancellation scope, whose request is made instead of cancel_thread()
+bool ScopeMode = ARGV[2] == "scope";
+# the scope of the blocking call of the current case in scope mode
+*CancellationScope case_scope;
 int fifo_seq = 0;
 
 # creates a FIFO that a child process writes to once it is running: opening it for reading blocks until there is a
@@ -79,12 +86,18 @@ hash<auto> sub cancel_one(code blocking, code wait_blocked, *code cancel, bool a
         int wakes = Counted ? call_function("dbg_get_cancel_wake_count") : 0;
         int checks = Counted ? call_function("dbg_get_cancel_check_count") : 0;
         try {
+            *CancellationScope scope;
+            if (ScopeMode) {
+                scope = new CancellationScope(NOTHING, "cancel-wakeup scope");
+                case_scope = scope;
+            }
             started.push(True);
             rv.detail = blocking();
             rv.err = "NONE";
         } catch (hash<ExceptionInfo> ex) {
             rv.err = ex.err;
-            rv.detail = ex.arg;
+            # the argument of a cancellation names its request
+            rv.detail = ex.err == "THREAD-CANCELLED" && ex.arg.typeCode() == NT_HASH ? ex.arg.source : ex.arg;
             rv.desc = ex.desc;
         }
         if (Counted) {
@@ -103,7 +116,7 @@ hash<auto> sub cancel_one(code blocking, code wait_blocked, *code cancel, bool a
     }
     # the request is made while the thread is blocked in the wait under test, which cannot end any other way: the
     # debug hook delivers it before the thread can leave the wait
-    if (!cancel && await_wait && Counted) {
+    if (!cancel && await_wait && Counted && !ScopeMode) {
         if (!call_function("dbg_cancel_in_cancellable_wait", tid, "cancel-wakeup test", 3600000)) {
             return {"err": "NOT-BLOCKED", "detail": "the thread did not block in a cancellable wait"};
         }
@@ -121,7 +134,11 @@ hash<auto> sub cancel_one(code blocking, code wait_blocked, *code cancel, bool a
 }
 
 sub cancel_tid(int tid) {
-    cancel_thread(tid, "cancel-wakeup test");
+    if (ScopeMode) {
+        case_scope.cancel("cancel-wakeup test");
+    } else {
+        cancel_thread(tid, "cancel-wakeup test");
+    }
 }
 
 sub nothing_to_wait_for(Queue events) {
@@ -142,7 +159,8 @@ sub run_case(string name, code blocking, code wait_blocked = \nothing_to_wait_fo
             err = rv.err;
         }
         wakes += exists rv.wakes ? rv.wakes.toString() : "-";
-        if (exists rv.checks && rv.checks > max_checks) {
+        # the first trial compiles the case's code (see the header): its checks are not the wait's
+        if (i && exists rv.checks && rv.checks > max_checks) {
             max_checks = rv.checks;
         }
         if (exists rv.detail) {
@@ -379,7 +397,12 @@ run_case("usleep", auto sub () {
             ready.push(True);
             p.read.readBinary(1);
         } catch (hash<ExceptionInfo> ex) {
-            clear_thread_cancel();
+            # the request is withdrawn by its requester
+            if (ScopeMode) {
+                case_scope.release();
+            } else {
+                clear_thread_cancel();
+            }
         }
         # a read with a timeout ends on its timeout, not on the earlier request: no request wakes it
         int wakes = Counted ? call_function("dbg_get_cancel_wake_count") : 0;

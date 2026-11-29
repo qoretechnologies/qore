@@ -1,0 +1,21 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of a second tenant's restricted code in program-creator-restrictions-directive.qtest (PcrDirectiveChild.q),
+# with the same name as the first tenant's module in ../program-creator-restrictions-tenant
+
+%modern
+
+module PcrDirectiveOwn {
+    version = "1.0";
+    desc = "a module of a second tenant's restricted code";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrDirectiveOwn {
+public string sub who() {
+    return "tenant-b";
+}
+}

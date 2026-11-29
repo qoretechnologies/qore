@@ -69,6 +69,9 @@ class ParallelRunnerTest(unittest.TestCase):
         self.directory.cleanup()
 
     def fifo(self, name):
+        """Makes a FIFO in the shared directory; a stand-in test that meets another through it reads the line that the
+        other writes, not up to the end of the FIFO, which a read that waits when the writer closes can miss on macOS
+        (#8000)"""
         path = self.shared / name
         os.mkfifo(path)
         return path
@@ -133,7 +136,7 @@ class ParallelRunnerTest(unittest.TestCase):
     def test_tests_run_at_the_same_time_and_print_whole(self):
         # a and b meet: each blocks until the other one runs
         self.fifo("ab")
-        self.make_test("a.qtest", 'echo "out a.qtest: 1"\ncat "$SHARED/ab" > /dev/null\necho "out a.qtest: 2"\n')
+        self.make_test("a.qtest", 'echo "out a.qtest: 1"\nread -r line < "$SHARED/ab"\necho "out a.qtest: 2"\n')
         self.make_test("b.qtest", 'echo "out b.qtest: 1"\necho met > "$SHARED/ab"\necho "out b.qtest: 2"\n'
                                   'echo "out b.qtest: err" >&2\n')
         self.make_test("c.qtest", 'echo "out c.qtest: 1"\nexit 3\n')
@@ -175,7 +178,7 @@ class ParallelRunnerTest(unittest.TestCase):
         lock = ('mkdir "$SHARED/lock" || { echo "out $T: the lock is taken"; exit 1; }\n'
                 '%s\nrmdir "$SHARED/lock"\n')
         self.fifo("s1f")
-        self.make_test("s1.qtest", lock % 'cat "$SHARED/s1f" > /dev/null', serial)
+        self.make_test("s1.qtest", lock % 'read -r line < "$SHARED/s1f"', serial)
         self.make_test("s2.qtest", lock % "sleep 0", serial)
         self.make_test("s3.qtest", lock % "sleep 0", serial)
         self.make_test("f.qtest", 'echo met > "$SHARED/s1f"\n')
@@ -191,7 +194,7 @@ class ParallelRunnerTest(unittest.TestCase):
         alone = ('n=$(ls "$SHARED" | grep -c "^running\\.")\n'
                  '[ "$n" = 1 ] || { echo "out x: $n tests run"; exit 1; }\n')
         self.fifo("ab")
-        self.make_test("a.qtest", running % 'cat "$SHARED/ab" > /dev/null')
+        self.make_test("a.qtest", running % 'read -r line < "$SHARED/ab"')
         self.make_test("b.qtest", running % 'echo met > "$SHARED/ab"')
         self.make_test("x1.qtest", running % alone, exclusive)
         self.make_test("x2.qtest", running % alone, exclusive)
@@ -205,9 +208,17 @@ class ParallelRunnerTest(unittest.TestCase):
 
     def test_longest_first(self):
         names = ["a.qtest", "b.qtest", "c.qtest", "d.qtest"]
+        # the first two tests that the runner starts wait for each other after they recorded their start, so that a
+        # third test, which starts when a slot is free, starts after both of them recorded theirs: the order of the
+        # records is that of the starts, whatever the scheduling of the processes (#7977).  mkdir is atomic: the
+        # first test to get "first" reads the FIFO, the second to get "second" writes it, and the others go on
+        self.fifo("pair")
         for name in names:
             # each test records that it started
-            self.make_test(name, 'echo "%s" >> "$SHARED/order"\n' % name)
+            self.make_test(name, 'echo "%s" >> "$SHARED/order"\n'
+                'if mkdir "$SHARED/first" 2>/dev/null; then cat "$SHARED/pair" > /dev/null\n'
+                'elif mkdir "$SHARED/second" 2>/dev/null; then echo met > "$SHARED/pair"\n'
+                'fi\n' % name)
         (self.tests / "docker_test/test-durations.tsv").write_text(
             "test\ttest-ubuntu-amd64\nexamples/test/a.qtest\t1\nexamples/test/b.qtest\t40\n"
             "examples/test/c.qtest\t5\nexamples/test/d.qtest\t30\n")
@@ -278,8 +289,8 @@ kill -9 $shells
         self.fifo("ab")
         self.fifo("ba")
         # each core is written before either test crashes
-        self.make_test("a/x.qtest", crash % ("1", 'echo met > "$SHARED/ab"\ncat "$SHARED/ba" > /dev/null'))
-        self.make_test("b/x.qtest", crash % ("2", 'cat "$SHARED/ab" > /dev/null\necho met > "$SHARED/ba"'))
+        self.make_test("a/x.qtest", crash % ("1", 'echo met > "$SHARED/ab"\nread -r line < "$SHARED/ba"'))
+        self.make_test("b/x.qtest", crash % ("2", 'read -r line < "$SHARED/ab"\necho met > "$SHARED/ba"'))
         result = self.run_runner(2, {"CORE_DIR": str(cores)})
         self.assertEqual(2, result.returncode, result.stdout + result.stderr)
         blocks = self.blocks(result.stdout)

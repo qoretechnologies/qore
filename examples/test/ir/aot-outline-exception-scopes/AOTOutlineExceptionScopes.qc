@@ -18,7 +18,10 @@
     - a closure created in a helper that captured locals of the region and of the coordinator could not find the
       coordinator's (qore#6654);
     - a private:internal method called from a helper was resolved to a base class's static method of the same name,
-      and a local that a helper removed was taken for assigned by the coordinator (qore#6653).
+      and a local that a helper removed was taken for assigned by the coordinator (qore#6653);
+    - an exception in the body of a functional operator that reads its implicit arguments released the operator's
+      partial result before the current element: the body's handler, whose temp scope no mark opens, was taken for
+      one in a temp scope of the coordinator (qore#6379).
 
     The test compiles each script at -O0 and -O3 with several region sizes and checks that the executables print what
     the AST prints.

@@ -3272,6 +3272,7 @@ int qore_class_private::initializeIntern() {
     // initializers are initialized below, after the signature strings are made (qore#7457)
     if (!sys) {
         for (auto& i : vars.member_list) {
+            DeclarationTypeParamScopeHelper type_param_scope(cls, "static variable", i.first);
             if (i.second && i.second->parseResolveDeclaredType() && !err) {
                 err = -1;
             }
@@ -4705,6 +4706,11 @@ int BCNode::tryResolveClass(QoreClass* cls, bool raise_error) {
                         }
                         type_args.push_back(arg_type);
                     }
+                }
+                if (actual < expected) {
+                    // Explicit arguments belong to the inherits clause. Omitted arguments come from the
+                    // parent declaration and use its namespace and type parameters (#7230).
+                    QoreParseClassHelper parent_context(qc);
                     for (size_t i = actual; i < expected; ++i) {
                         std::unique_ptr<QoreParseTypeInfo> default_pti(
                             qore_parse_type_string_to_pti(qc->getTypeParameterDefaultType(i)));
@@ -16952,9 +16958,8 @@ int QoreVarInfo::parseInit(const char* name) {
     }
     QoreMemberInfoBaseAccess::init = true;
 
-    // the static variable names only its class's type parameters, also when it is first used in generic code
-    // (qore#7136)
-    DeclarationTypeParamScopeHelper type_param_scope;
+    const qore_class_private* owner = parse_get_class_priv();
+    DeclarationTypeParamScopeHelper type_param_scope(owner ? owner->cls : nullptr, "static variable", name);
 
     int err = 0;
     if (!typeInfo) {

@@ -44,6 +44,11 @@
 
 typedef ReferenceHolder<QoreListNode> safe_qorelist_t;
 
+#ifdef DEBUG
+//! the number of lists that exist in the process (debug builds only: dbg_live_list_count(); qore#7466)
+DLLLOCAL extern std::atomic<int64> qore_dbg_live_lists;
+#endif
+
 #define LIST_PAD   15
 
 struct qore_list_private {
@@ -76,22 +81,31 @@ struct qore_list_private {
     QoreSandboxChargeRecord sb;
     bool finalized : 1;
     bool vlist : 1;
-    //! false if the list cannot be changed: it was freed, or it is a copy of a freed list (see copyFreedState())
-    bool valid : 1;
     //! true once the list has been freed (see QoreListNode::derefImpl())
     bool freed : 1;
     //! true for an implicit argument list of a thread (thread_push_single_implicit_arg()), which can be kept for reuse
     //! when it is released (see releaseForReuse(); qore#5694)
     bool implicit_argv : 1;
+    //! false if the list cannot be changed: it was freed, or it is a copy of a freed list (see copyFreedState())
+    /** Not in the bit field: the inline checks of JIT and AOT code read it (QoreValueLayout, qore#7850), at the offset
+        that validOffset() gives.
+    */
+    bool valid = true;
     //! true if the weak holders of the list hold one reference of their own since its free started (see
     //! QoreContainerWeakRefs); not in the bit field, as lockWeak() reads it while the free writes the bit field
     bool weak_hold = false;
 
-    DLLLOCAL qore_list_private() : finalized(false), vlist(false), valid(true), freed(false), implicit_argv(false) {
+    DLLLOCAL qore_list_private() : finalized(false), vlist(false), freed(false), implicit_argv(false) {
+#ifdef DEBUG
+        qore_dbg_live_lists.fetch_add(1, std::memory_order_relaxed);
+#endif
     }
 
     DLLLOCAL ~qore_list_private() {
         assert(!length);
+#ifdef DEBUG
+        qore_dbg_live_lists.fetch_sub(1, std::memory_order_relaxed);
+#endif
 
         sb.release();
         if (entry) {
@@ -108,6 +122,23 @@ struct qore_list_private {
         if (needs_eval) {
             l->value = false;
             l->needs_eval_flag = true;
+        }
+        return l;
+    }
+
+    //! returns a new empty list of type \a typeInfo with storage for \a num entries, which pushIntern() then fills
+    //! without allocating
+    /** Memory that cannot be allocated for the storage fails the operation with std::bad_alloc, and the list is
+        destroyed (qore#7466): a list that the caller had not yet taken was lost then
+    */
+    DLLLOCAL static QoreListNode* newReserved(const QoreTypeInfo* typeInfo, size_t num) {
+        QoreListNode* l = new QoreListNode(typeInfo);
+        try {
+            get(*l)->reserve(num);
+        } catch (...) {
+            // the list has no entries: nothing that it holds can raise an exception when it is destroyed
+            l->deref(nullptr);
+            throw;
         }
         return l;
     }
@@ -1229,8 +1260,16 @@ public:
         vlist = true;
     }
 
-    //! the offsets of the private data in the node and of weak_holders in it, for the inline test of the JIT
-    //! (qore#7342)
+    //! Returns the byte offset of \c valid in the private data (QoreValueLayout, qore#7850)
+    DLLLOCAL static size_t validOffset() {
+        QoreListNode* c = new QoreListNode;
+        size_t off = reinterpret_cast<const char*>(&c->priv->valid) - reinterpret_cast<const char*>(c->priv);
+        c->deref(nullptr);
+        return off;
+    }
+
+    //! the offsets of the private data in the node and of weak_holders in it, for the inline weak share test of JIT and
+    //! AOT code (QoreValueLayout, qore#7342)
     DLLLOCAL static void weakSharedOffsets(size_t& priv_off, size_t& holders_off) {
         QoreListNode* c = new QoreListNode;
         priv_off = reinterpret_cast<const char*>(&c->priv) - reinterpret_cast<const char*>(c);

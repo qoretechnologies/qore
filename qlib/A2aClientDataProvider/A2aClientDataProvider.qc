@@ -74,7 +74,7 @@ public class A2aClientDataProvider inherits A2aClientDataProviderBase {
 
     #! Returns the data provider description
     *string getDesc() {
-        return sprintf("A2A data provider for %s", a2a.getUrl());
+        return sprintf("A2A data provider for %s", get_masked_url(a2a.getUrl()));
     }
 
     #! Returns a list of child data provider names

@@ -155,13 +155,16 @@ auto sub call(code c) {
             assertEq("created", restricted.callFunction("run", "create", own, "", ""));
             hash<string, auto> expected = {};
             hash<string, auto> actual = {};
+            # code restricted from external information is refused first because it would compile code into a
+            # Program that is not (qore#7693), before the restrictions of the Program's code are checked
+            string refused = dom == "EXTERNAL_INFO" ? "SANDBOX-ACCESS-ERROR" : "PROGRAM-ERROR";
             foreach string method in (Methods) {
                 list<string> s = source(method, d);
-                expected{method} = "PROGRAM-ERROR";
+                expected{method} = refused;
                 actual{method} = restricted.callFunction("run", method, kept, s[0], s[1]);
                 # code without the domain is refused as well: the Program has fewer restrictions than the caller
                 list<string> plain = method == "expression" ? ("", "'ran'") : func("");
-                expected{method + " (plain)"} = "PROGRAM-ERROR";
+                expected{method + " (plain)"} = refused;
                 actual{method + " (plain)"} = restricted.callFunction("run", method, kept, plain[0], plain[1]);
                 # the Program that the restricted code had created: the domain error of the parse; other code runs
                 s = source(method, d);
@@ -220,9 +223,10 @@ auto sub call(code c) {
     }
 
     #! library code that restricted code loads parses code in a Program that it keeps while it is initialized; it does
-    #! not when the restricted code calls it
+    #! not when the restricted code calls it (the restricted code is restricted from external information, which is
+    #! checked first when it would compile code into a Program that is not: qore#7693)
     moduleInit() {
-        assertEq("init: parsed\ncall: PARSE-EXCEPTION\ninit-kept: parsed\ncall-kept: PROGRAM-ERROR\n",
+        assertEq("init: parsed\ncall: PARSE-EXCEPTION\ninit-kept: parsed\ncall-kept: SANDBOX-ACCESS-ERROR\n",
             runChild("PcrInitChild.q", ("kept",)));
     }
 

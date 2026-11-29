@@ -3316,7 +3316,10 @@ runs_stack_helper() {
             "as the runner's user ***"
         return 125
     fi
-    $TIMEOUT_CMD -s KILL $(($3 + 30)) cat "$stack_reply" > "$stack_reply.out" 2>/dev/null
+    # the answer is read up to its status line, which ends it, not up to the end of the FIFO: a read that waits when
+    # the helper closes it can miss the end on macOS (#8000)
+    $TIMEOUT_CMD -s KILL $(($3 + 30)) awk '{ print; fflush() } /^qore-stack-capture-status: / { exit }' \
+        "$stack_reply" > "$stack_reply.out" 2>/dev/null
     rm -f "$stack_reply"
     grep -v '^qore-stack-capture-status: ' "$stack_reply.out" 2>/dev/null
     stack_status=`sed -n 's/^qore-stack-capture-status: \([0-9][0-9]*\)$/\1/p' "$stack_reply.out" 2>/dev/null | \
