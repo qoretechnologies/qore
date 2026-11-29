@@ -33,6 +33,29 @@ public namespace CallRefDomainCaller {
         }
     }
 
+    #! calls a method of an object with a builtin function
+    public auto sub callMethod(object o, string m) {
+        try {
+            return call_object_method(o, m);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls a method of an object in a background thread and returns its result or its error
+    public auto sub callInBackground(object o, string m) {
+        Queue q();
+        code c = sub () {
+            try {
+                q.push(call_object_method(o, m));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        };
+        background c();
+        return q.get();
+    }
+
     #! calls a method of an object directly
     public auto sub direct(object o, string m) {
         try {

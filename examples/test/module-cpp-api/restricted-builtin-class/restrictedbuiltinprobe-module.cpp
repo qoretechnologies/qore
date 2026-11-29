@@ -114,8 +114,9 @@ QoreValue f_addStatic(const void* ptr, const QoreListNode* args, RuntimeConfig& 
     }
     std::string path = "RestrictedBuiltinProbe::";
     path += name->c_str();
-    // the holder deletes the class if it is not added to the namespace
-    QoreClassHolder cls(new QoreBuiltinClass(pgm, name->c_str(), path.c_str()));
+    // no source Program: the class is owned by the Program of the namespace that it is added to (qore#7540); the
+    // holder deletes the class if it is not added to the namespace
+    QoreClassHolder cls(new QoreBuiltinClass(name->c_str(), path.c_str()));
     QoreClass* c = cls;
     c->addStaticMethod(nullptr, "touch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API,
         boolTypeInfo);

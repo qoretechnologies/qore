@@ -104,6 +104,24 @@ check("module-created-ref-builtin-caller", Refused, CallRefDomainCaller::callBui
 check("module-created-runtime-ref", Refused, CallRefDomainCaller::call(CallRefDomainCaller::runtimeRef(m,
     "fsTouch")));
 
+check("module-builtin-method-call", Refused, CallRefDomainCaller::callMethod(m, "fsTouch"));
+check("module-background-call", Refused, CallRefDomainCaller::callInBackground(m, "fsTouch"));
+
+# code of a Program restricted from the domain that calls module code that calls the method of an object of a class
+# that the Program owns: the module code may not do it for the restricted code
+{
+    Program r = program(PO_NO_FILESYSTEM, "%requires CallRefDomainCaller\n" + OwnerSource + "
+auto sub via_module_direct() { return CallRefDomainCaller::direct(mk(), \"fsTouch\"); }
+auto sub via_module_ref() { object o = mk(); return CallRefDomainCaller::call(\\o.fsTouch()); }
+auto sub via_module_method() { return CallRefDomainCaller::callMethod(mk(), \"fsTouch\"); }
+auto sub via_module_allowed() { return CallRefDomainCaller::direct(mk(), \"touch\"); }
+", "restricted-module-caller");
+    check("restricted-via-module-direct", Refused, r.callFunction("via_module_direct"));
+    check("restricted-via-module-ref", Refused, r.callFunction("via_module_ref"));
+    check("restricted-via-module-method", Refused, r.callFunction("via_module_method"));
+    check("restricted-via-module-allowed-domain", True, r.callFunction("via_module_allowed"));
+}
+
 # a method of the uncontrolled API domain, which the restricted Program allows: allowed for every caller
 check("allowed-domain-direct", True, run(auto sub () { return m.touch(); }));
 check("allowed-domain-ref", True, run(\m.touch()));
@@ -119,6 +137,8 @@ check("unrestricted-module-direct", True, CallRefDomainCaller::direct(ma, "fsTou
 check("unrestricted-module-ref", True, CallRefDomainCaller::call(\ma.fsTouch()));
 check("unrestricted-module-ref-builtin-caller", True, CallRefDomainCaller::callBuiltin(\ma.fsTouch()));
 check("unrestricted-module-created-ref", True, CallRefDomainCaller::call(CallRefDomainCaller::ref(ma, "fsTouch")));
+check("unrestricted-module-builtin-method-call", True, CallRefDomainCaller::callMethod(ma, "fsTouch"));
+check("unrestricted-module-background-call", True, CallRefDomainCaller::callInBackground(ma, "fsTouch"));
 
 # a reference created in one Program and called in another, and passed on to module code
 {
