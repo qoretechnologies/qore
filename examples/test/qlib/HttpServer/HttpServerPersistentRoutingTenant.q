@@ -37,6 +37,7 @@
     - \c stream: makes the connection persistent and answers with a \c send_callback that reports if its close
       notification ran before its response was sent
     - \c persist-throw: makes the connection persistent, then raises an exception
+    - \c badcb: answers with a \c send_callback that raises an exception after its first chunk
     - \c authfail: (in authenticateRequest()) makes the connection persistent and answers with a 304 response
     - \c end: (in isPersistentSessionEndRequest()) ends the session
 
@@ -120,6 +121,19 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
         } else if (hdr.path =~ /persist-throw$/) {
             persist();
             throw "TEST-ERROR", "the handler raises an exception after it makes the connection persistent";
+        } else if (hdr.path =~ /badcb$/) {
+            # a chunked response whose send_callback raises an exception after its first chunk
+            int n = 0;
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeText},
+                "send_callback": auto sub () {
+                    if (++n == 1) {
+                        return "partial-";
+                    }
+                    throw "TEST-ERROR", "the send_callback raises an exception after its first chunk";
+                },
+            };
         } else if (hdr.path =~ /stream$/) {
             persist();
             bool done;

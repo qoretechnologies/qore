@@ -133,6 +133,7 @@ class HttpServerPersistentRoutingStopTest inherits QUnit::Test {
         }
         addTestCase("another handler's request on a persistent session's connection while the handler pool is held",
             \poolHeldTest());
+        addTestCase("code that has the server cannot lend the dispatch of its thread", \loanAccessTest());
         set_return_value(main());
     }
 
@@ -162,6 +163,29 @@ class HttpServerPersistentRoutingStopTest inherits QUnit::Test {
             # the stop closed the session's connection, which ends the session
             assertEq(session_tid, sh.closed.get(HangGuard), "the session ends on its thread");
         }
+    }
+
+    #! the calls that lend the dispatch of a thread are the server's only: code that has the server or its controller
+    #! cannot call them (a dispatch that is not given back would make a drain wait for it)
+    loanAccessTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("other", "^other", NOTHING, new StopHandler());
+        hash<auto> li = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        server.waitForAsyncIo();
+        # the calls are static methods of the controller's class, which only the class can resolve, also through
+        # the server's controller
+        HttpAsyncSocketIoController ctrl = server.getHttpAsyncIo();
+        foreach string m in ("lendDispatch", "borrowDispatch", "endBorrowedDispatch", "returnDispatch",
+                "getDispatchLoanCalls") {
+            assertThrows("METHOD-DOES-NOT-EXIST", \call_object_method(), (ctrl, m), m + " of the controller");
+            assertThrows("UNKNOWN-METHOD", \call_static_method(), ("HttpServerAsyncIo::HttpAsyncSocketIoController",
+                m), m + " of the controller's class");
+        }
+        # the server still stops at once: no dispatch was left counted
+        HTTPClient client({"url": "http://127.0.0.1:" + li.port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        assertEq("other", client.get("/other/x"), "the server answers");
     }
 
     #! a request for another handler on a session's connection is answered while the handler pool gives no task to a

@@ -1695,6 +1695,10 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     }
 
     private:internal {
+        #! the calls of the async I/O controller that lend the dispatch of a thread, which only its creator gets
+        #! (qore#7011)
+        *hash<auto> dispatch_loan_calls;
+
         #! the test hook that a stop of a listener calls when it waits for the stop that another call runs (see
         #! dbgSetListenerStopWaitHook())
         static *code<*bool(HttpServer, int)> dbg_stop_wait_hook;
@@ -1826,13 +1830,16 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
         return {
             "route": \HttpServer::routeRequestFor(),
             "submit": \HttpServer::startThreadFor(),
-            "async_io": \HttpServer::asyncIoFor(),
+            "loan": \HttpServer::dispatchLoanCallsFor(),
         };
     }
 
-    #! Returns the async I/O controller of the given server, if any
-    private:internal static *HttpServerAsyncIo::HttpAsyncSocketIoController asyncIoFor(HttpServer server) {
-        return server.asyncIo;
+    #! Returns the calls of the async I/O controller of the given server that lend the dispatch of a thread, if any
+    /** see HttpServerAsyncIo::HttpAsyncSocketIoController::lendDispatch(); given only to the server, which created the
+        controller (qore#7011)
+    */
+    private:internal static *hash<auto> dispatchLoanCallsFor(HttpServer server) {
+        return server.asyncIo ? server.dispatch_loan_calls : NOTHING;
     }
 
     #! Returns the handler that the given server routes a request of the given listener to; see routeRequest()
@@ -4741,6 +4748,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         on_error restoreControllerLogger();
         asyncTarget = new Priv::HttpServerNativeAsyncTarget(logger);
         asyncIo = new HttpServerAsyncIo::HttpAsyncSocketIoController(ctrl, logger, {
+            # the controller's internal calls that lend the dispatch of a thread (qore#7011)
+            "internal_calls_receiver": sub (hash<auto> calls) {
+                dispatch_loan_calls = calls;
+            },
             "max_handler_threads": opts.max_handler_threads,
             "min_idle_handler_threads": opts.min_idle_handler_threads,
             "max_idle_handler_threads": opts.max_idle_handler_threads,
@@ -11424,6 +11435,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         # Send response.  For send_callback responses, drive the callback inline on the current thread to preserve
         # thread affinity for thread-local resources (e.g. DSP reservations).
+        # the response counts as sent once its sending starts: a failure in the middle of it (such as an exception of
+        # its send_callback after a part of a chunked body was written) only closes the connection, and no other
+        # response is written into it (qore#7011)
+        sent = True;
         if (async_response && async_response.code) {
             if (is_multiplexed) {
                 if (async_response.send_callback || async_response.input_stream) {
@@ -11440,8 +11455,6 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 }
             }
         }
-        # the request has been answered (also when the handler sent its response itself)
-        sent = True;
         # Drop response refs so any framework objects captured by the send_callback / input_stream (e.g.
         # RestStreamRequest) can run their destructors before the persistence re-check of the caller.  See the
         # matching block in the initial-response path for rationale.
@@ -11495,12 +11508,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         Queue done();
         *HttpServer server = serv;
         # the dispatch of this thread is the request's thread's while this thread waits for it
-        *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = server && server_calls
-            ? server_calls.async_io(server)
-            : NOTHING;
-        *object loan = ctrl ? ctrl.lendDispatch() : NOTHING;
+        *hash<auto> loan_calls = server && server_calls ? server_calls.loan(server) : NOTHING;
+        *object loan = loan_calls ? loan_calls.lend() : NOTHING;
         on_exit if (loan) {
-            ctrl.returnDispatch(loan);
+            loan_calls.give_back(loan);
         }
 
         bool submitted;
@@ -11510,7 +11521,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 # the task is made by a static method, and this thread keeps no reference to it: a task that is
                 # released without having run gives its result too (see HttpOtherHandlerResult)
                 submitted = server_calls.submit(server, HttpListener::makeOtherHandlerTask(self, done,
-                    request_helper, s, cx - "uctx", req_hdr, conn_info, phi, info, route, ctrl, loan));
+                    request_helper, s, cx - "uctx", req_hdr, conn_info, phi, info, route, loan_calls, loan));
             } catch (hash<ExceptionInfo> ex) {
                 # the code may not run in another thread (PERMISSION-DENIED, qore#7056)
                 submit_ex = ex;
@@ -11563,8 +11574,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     private:internal static code<nothing()> makeOtherHandlerTask(HttpListener listener, Queue done,
             RequestHelper request_helper, Socket s, hash<auto> rcx, hash<auto> req_hdr, hash<auto> conn_info,
-            HttpPersistentHandlerInfo phi, hash<auto> info, *hash<auto> route,
-            *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl, *object loan) {
+            HttpPersistentHandlerInfo phi, hash<auto> info, *hash<auto> route, *hash<auto> loan_calls,
+            *object loan) {
         HttpOtherHandlerResult result_obj(done);
         return sub () {
             hash<auto> result;
@@ -11577,10 +11588,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             try {
                 # this thread runs the dispatch of the session's thread while the request runs
                 if (loan) {
-                    ctrl.borrowDispatch(loan);
+                    loan_calls.borrow(loan);
                 }
                 on_exit if (loan) {
-                    ctrl.endBorrowedDispatch(loan);
+                    loan_calls.end_borrow(loan);
                 }
                 # a stop of the listener that runs in this thread does not wait for this request (see stop())
                 *Priv::RequestHelper prev_request = Priv::current_request;

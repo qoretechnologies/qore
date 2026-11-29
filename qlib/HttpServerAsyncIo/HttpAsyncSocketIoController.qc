@@ -350,6 +350,11 @@ public class HttpAsyncSocketIoController {
     constructor(AsyncSocketIoController controller, *LoggerInterface logger,
             hash<auto> opts = {}) {
         @assert(controller, "controller cannot be null");
+        # the creator of the controller gets its internal calls; they are not kept in the options (qore#7011)
+        *code internal_calls_receiver = remove opts.internal_calls_receiver;
+        if (internal_calls_receiver) {
+            internal_calls_receiver(HttpAsyncSocketIoController::getDispatchLoanCalls());
+        }
         self.controller = controller;
         self.logger = logger;
         self.pool_opts = opts;
@@ -1622,27 +1627,43 @@ public class HttpAsyncSocketIoController {
         return pool ? pool.detachCurrentThread() : False;
     }
 
-    #! @cond nodoc
+    #! Returns the calls that lend the HTTP/1.1 dispatch of a thread to another thread (qore#7011)
+    /** They are given only to the creator of a controller (the \c internal_calls_receiver option of the constructor,
+        which the HTTP server gives), never to code that has a controller or a server: a loan that is not given back
+        would leave a dispatch counted, so that a drain of the controller waits for it.  The calls are static: they act
+        on the calling thread only.  See lendDispatch()
+    */
+    private:internal static hash<auto> getDispatchLoanCalls() {
+        return {
+            "lend": \HttpAsyncSocketIoController::lendDispatch(),
+            "borrow": \HttpAsyncSocketIoController::borrowDispatch(),
+            "end_borrow": \HttpAsyncSocketIoController::endBorrowedDispatch(),
+            "give_back": \HttpAsyncSocketIoController::returnDispatch(),
+        };
+    }
+
     #! Lends the HTTP/1.1 dispatch that the calling thread runs to another thread that runs its work (qore#7011)
     /** For a thread that waits while another thread runs a request for it (the thread of a persistent HTTP/1.x session
         whose connection has a request for another handler): the dispatch that the calling thread runs, which a drain
-        in the other thread then ends as its own (see waitDrain(), waitListenerDrain()), and the calling thread's share
-        of the active tasks of the handler pool, which it does not hold while it only waits, so that a stop of the
-        pool in the other thread does not wait for it.  The other thread takes the loan with borrowDispatch() and
-        gives it back with endBorrowedDispatch(); the calling thread then takes back what is left of it with
-        returnDispatch(), on every path
+        in the other thread then ends as its own (see waitDrain(), waitListenerDrain()), the calling thread's share of
+        the active tasks of the handler pool, which it does not hold while it only waits, so that a stop of the pool in
+        the other thread does not wait for it, and the pool that the calling thread works for, whose worker the other
+        thread is for the loan.  The other thread takes the loan with borrowDispatch() and gives it back with
+        endBorrowedDispatch(); the calling thread then takes back what is left of it with returnDispatch(), on every
+        path
 
         @return the loan
     */
-    object lendDispatch() {
+    private:internal static object lendDispatch() {
         Priv::HttpDispatchLoan loan();
         loan.dispatch = Priv::running_dispatch;
         Priv::running_dispatch = NOTHING;
+        # the pool is recorded in every loan, so that the loan is given back to the pool that it came from
+        loan.pool = Priv::running_handler_pool;
         *Counter pool_count = Priv::handler_task_count;
         if (pool_count) {
             Priv::handler_task_count = NOTHING;
             loan.pool_count = pool_count;
-            loan.pool = Priv::running_handler_pool;
             pool_count.dec();
         }
         return loan;
@@ -1654,7 +1675,7 @@ public class HttpAsyncSocketIoController {
         thread of its own and waits for the pool's other workers, as in a worker of the pool (the lending thread gave
         up its share)
     */
-    borrowDispatch(object loan) {
+    private:internal static borrowDispatch(object loan) {
         Priv::HttpDispatchLoan l = cast<Priv::HttpDispatchLoan>(loan);
         l.borrower_dispatch = Priv::running_dispatch;
         Priv::running_dispatch = l.dispatch;
@@ -1667,7 +1688,7 @@ public class HttpAsyncSocketIoController {
     #! Gives back a loan of lendDispatch() in the thread that took it with borrowDispatch() (qore#7011)
     /** A dispatch that a drain in this thread ended is not given back
     */
-    endBorrowedDispatch(object loan) {
+    private:internal static endBorrowedDispatch(object loan) {
         Priv::HttpDispatchLoan l = cast<Priv::HttpDispatchLoan>(loan);
         if (Priv::running_dispatch !== l.dispatch) {
             remove l.dispatch;
@@ -1677,20 +1698,19 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Takes back a loan of lendDispatch() in the thread that lent it (qore#7011)
-    /** The calling thread runs the dispatch of the loan again (unless a drain in the borrowing thread ended it), and
-        has its share of the active tasks of the handler pool again
+    /** The calling thread runs the dispatch of the loan again (unless a drain in the borrowing thread ended it), works
+        for its pool again, and has its share of the active tasks of the handler pool again
     */
-    returnDispatch(object loan) {
+    private:internal static returnDispatch(object loan) {
         Priv::HttpDispatchLoan l = cast<Priv::HttpDispatchLoan>(loan);
         Priv::running_dispatch = remove l.dispatch;
+        Priv::running_handler_pool = remove l.pool;
         *Counter pool_count = remove l.pool_count;
         if (pool_count) {
             pool_count.inc();
             Priv::handler_task_count = pool_count;
-            Priv::running_handler_pool = remove l.pool;
         }
     }
-    #! @endcond
 
     #! Binds the worker to this generation of the pool and to the handoff of its own submission (qore#7494). The
     #! submitted closure captures the handoff, not the request and body: the worker takes them out of it, so that they

@@ -88,6 +88,8 @@ class HttpServerPersistentRoutingTest inherits QUnit::Test {
                 \throwPersistenceTest(), mode);
             addTestCase(mode + ": HEAD, chunked and 100-continue requests for another handler on a persistent session",
                 \requestFormsTest(), mode);
+            addTestCase(mode + ": another handler's response that fails while it is sent on a persistent session",
+                \failedSendTest(), mode);
         }
         addTestCase("a session that keeps its connection dedicated is never taken by another handler",
             \keepDedicatedTest());
@@ -484,6 +486,39 @@ class HttpServerPersistentRoutingTest inherits QUnit::Test {
             "the other handler gets its requests");
         assertEq(("session/start||", "session/next||"), rs.session.getSeen(),
             "the session's handler gets only its own requests");
+    }
+
+    #! another handler's chunked response whose send_callback raises an exception after its first chunk: the
+    #! connection is closed after the part that was sent, and no other response is written into it
+    failedSendTest(string mode) {
+        hash<RoutingSetup> rs = start(mode);
+        on_exit rs.server.stop();
+        Socket s();
+        s.connect("127.0.0.1:" + rs.port, HangGuard);
+        on_exit s.close();
+        string host = "Host: 127.0.0.1:" + rs.port + "\r\n";
+        s.send("GET /session/start HTTP/1.1\r\n" + host + "\r\n");
+        int session_tid = tid(readResponse(s));
+
+        s.send("GET /other/badcb HTTP/1.1\r\n" + host + "\r\n");
+        # everything that the server sends until it closes the connection
+        binary all = binary();
+        string end_err;
+        while (True) {
+            try {
+                all += s.recvBinary(-1, HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                end_err = ex.err;
+                break;
+            }
+        }
+        string received = binary_to_string(all);
+        assertNeq("SOCKET-TIMEOUT", end_err, "the connection is closed after the failed response");
+        assertRegex("^HTTP/1.1 200", received, "the response was started");
+        assertRegex("partial-", received, "the first chunk was sent");
+        assertEq(1, (received =~ x/(HTTP\/1\.1 )/g).size(), "no other response is written into the failed one: "
+            + received);
+        assertEq(session_tid, rs.session.getClosed(HangGuard), "the session ends with its connection");
     }
 
     #! a session whose handler keeps its connection dedicated between its transactions: another handler never takes
