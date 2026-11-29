@@ -118,6 +118,8 @@ int WebSocketStreamFrameState::feedData(const void* data, size_t len) {
 int WebSocketStreamFrameState::processFrames() {
     int pushed_before = messages_pushed;
     while (!error_state) {
+        // The handler sets the stream's limit before accepting CONNECT. Use one snapshot for this frame.
+        size_t max_message_size = message_limit.load(std::memory_order_relaxed);
         // a data frame whose declared length is over the limit is rejected on its header, before its payload is
         // buffered; the error state discards the rest of the stream's data as it arrives (issue #5878)
         WsFrameHeader h;
@@ -165,7 +167,7 @@ int WebSocketStreamFrameState::processFrames() {
 
         // Enforce the per-message size limit against the decoded frame size before handing it to the reassembler;
         // the fragments of a message are checked as they arrive (handleFrame())
-        if (frame.payload && frame.payload->size() > max_message_size) {
+        if (frame.opcode < WSOP_CLOSE && frame.payload && frame.payload->size() > max_message_size) {
             ExceptionSink dx;
             frame.payload->deref(&dx);
             dx.clear();
@@ -174,7 +176,7 @@ int WebSocketStreamFrameState::processFrames() {
             break;
         }
 
-        handleFrame(frame);
+        handleFrame(frame, max_message_size);
 
         if (frame.payload) {
             ExceptionSink dx;
@@ -185,7 +187,7 @@ int WebSocketStreamFrameState::processFrames() {
     return messages_pushed - pushed_before;
 }
 
-void WebSocketStreamFrameState::handleFrame(WsFrame& frame) {
+void WebSocketStreamFrameState::handleFrame(WsFrame& frame, size_t max_message_size) {
     // an RSV bit on a control frame, or RSV1 on a continuation frame, fails the connection whatever extensions are
     // negotiated (RFC 6455 section 5.2, RFC 7692 section 6.1; qore#6781)
     if (const char* rsv_error = q_ws_rsv_position_error(frame.opcode, frame.rsv)) {

@@ -48,25 +48,42 @@ public:
           center(center), scale(scale) {
     }
 
-    DLLLOCAL int getNumComponents() const { return actual_n_components; }
-    DLLLOCAL bool isFitted() const override { return fitted; }
+    DLLLOCAL int getNumComponents(const StateLock& lk) const {
+        assert(&lk.model == this);
+        return actual_n_components;
+    }
 
     DLLLOCAL std::string getAlgorithmName() const override { return "PCA"; }
 
     //! Fit the model on data
-    DLLLOCAL void fitInternal(const MatrixXd& data, ExceptionSink* xsink);
+    /** The new state replaces the model's only when the fit succeeds, together with the field names if given; a
+        failed fit leaves the model as it was (qore#7854).
+    */
+    DLLLOCAL void fitInternal(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
 
     //! Transform a single point
     DLLLOCAL QoreHashNode* transformInternal(const RowVectorXd& point, ExceptionSink* xsink);
 
+    //! transformInternal() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreHashNode* transformInternalLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink);
+
     //! Transform multiple points
     DLLLOCAL QoreListNode* transformMatrix(const MatrixXd& data, ExceptionSink* xsink);
+
+    //! transformMatrix() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* transformMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink);
 
     //! Transform multiple points as dense column buffers
     DLLLOCAL QoreHashNode* transformMatrixColumns(const MatrixXd& data, ExceptionSink* xsink);
 
-    //! Fit and transform atomically (single lock acquisition)
-    DLLLOCAL QoreListNode* fitTransformInternal(const MatrixXd& data, ExceptionSink* xsink);
+    //! Fit and transform atomically (single lock acquisition); the field names, if given, change with the model
+    DLLLOCAL QoreListNode* fitTransformInternal(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
+
+    //! fitTransformInternal() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* fitTransformInternalLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
 
     //! Fit and transform atomically, returning dense column buffers
     DLLLOCAL QoreHashNode* fitTransformMatrixColumns(const MatrixXd& data, ExceptionSink* xsink);
@@ -83,20 +100,38 @@ public:
     //! Get standard deviation vector
     DLLLOCAL QoreListNode* getStddev(ExceptionSink* xsink);
 
-    //! Store field names
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
-
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QorePCA* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
 
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
+
 private:
+    //! The fitted state, kept aside while a fit and transform that can fail runs
+    struct FittedState {
+        MatrixXd components;
+        VectorXd mean_vec;
+        VectorXd stddev_vec;
+        VectorXd explained_variance_ratio_vec;
+        int n_features = 0;
+        int actual_n_components = 0;
+        bool fitted = false;
+    };
+
+    //! Exchanges the fitted state of the model with @p state
+    DLLLOCAL void swapFittedState(FittedState& state);
+
     //! Fit implementation (assumes lock is held)
-    DLLLOCAL void doFit(const MatrixXd& data, ExceptionSink* xsink);
+    DLLLOCAL void doFit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
     //! Transform matrix implementation (assumes lock is held)
     DLLLOCAL QoreListNode* doTransformMatrix(const MatrixXd& data, ExceptionSink* xsink);
@@ -118,7 +153,6 @@ private:
     bool fitted = false;
     std::vector<std::string> field_names;
 
-    mutable std::mutex mtx;
 };
 
 #endif // _QORE_MODULE_ML_QC_PCA_H

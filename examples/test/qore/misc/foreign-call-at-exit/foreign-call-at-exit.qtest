@@ -137,10 +137,11 @@ class ForeignCallAtExitTest inherits QUnit::Test {
 
     #! the default bound: the process ends after it
     defaultBoundTest() {
-        date start = now_us();
+        # the monotonic clock, which a step of the wall clock does not move (qore#6535)
+        int start = clock_get_monotonic_us();
         checkRun(runScript("ast", "foreign-call-blocked.q"), 0, BlockedOutput, "default bound");
         # the end waits for the call for the whole bound (10 seconds), but not for the limit of the run
-        assertGe(10s, now_us() - start, "the end of the process waits for the bound");
+        assertGe(10000000, clock_get_monotonic_us() - start, "the end of the process waits for the bound");
     }
 
     #! a qcc executable that the blocked script is compiled to ends as the script does

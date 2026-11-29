@@ -77,6 +77,10 @@
 
 #include <string>
 #include <set>
+#include "qore/intern/WeakHashReferenceNode.h"
+#include "qore/intern/WeakListReferenceNode.h"
+#include "qore/intern/WeakReferenceNode.h"
+#include "qore/intern/QoreQueueIntern.h"
 #include <typeinfo>
 #include <utility>
 #include <vector>
@@ -370,6 +374,9 @@ ParseOptionMaps::ParseOptionMaps() {
     doMap(PO_NO_THREAD_CLASSES, "PO_NO_THREAD_CLASSES", "THREAD_CLASS");
     doMap(PO_NO_TOP_LEVEL_STATEMENTS, "PO_NO_TOP_LEVEL_STATEMENTS");
     doMap(PO_ALLOW_REPARSE, "PO_ALLOW_REPARSE");
+    doMap(PO_BROKEN_NARROWED_TYPES, "PO_BROKEN_NARROWED_TYPES");
+    doMap(PO_NO_TYPEDEF, "PO_NO_TYPEDEF");
+    doMap(PO_NO_ENUM, "PO_NO_ENUM", "ENUM");
     doMap(PO_NO_INHERIT_SYSTEM_CLASSES, "PO_NO_INHERIT_SYSTEM_CLASSES");
     doMap(PO_NO_INHERIT_USER_CLASSES, "PO_NO_INHERIT_USER_CLASSES");
     doMap(PO_NO_CHILD_PO_RESTRICTIONS, "PO_NO_CHILD_PO_RESTRICTIONS");
@@ -408,7 +415,10 @@ ParseOptionMaps::ParseOptionMaps() {
     doMap(PO_NO_INHERIT_USER_CONSTANTS, "PO_NO_INHERIT_USER_CONSTANTS");
     doMap(PO_BROKEN_LIST_PARSING, "PO_BROKEN_LIST_PARSING");
     doMap(PO_BROKEN_LOGIC_PRECEDENCE, "PO_BROKEN_LOGIC_PRECEDENCE");
+    doMap(PO_BROKEN_INT_ASSIGNMENTS, "PO_BROKEN_INT_ASSIGNMENTS");
+    doMap(PO_BROKEN_OPERATORS, "PO_BROKEN_OPERATORS");
     doMap(PO_BROKEN_LOOP_STATEMENT, "PO_BROKEN_LOOP_STATEMENT");
+    doMap(PO_STRONG_ENCAPSULATION, "PO_STRONG_ENCAPSULATION");
     doMap(PO_BROKEN_REFERENCES, "PO_BROKEN_REFERENCES");
     doMap(PO_NO_UNCONTROLLED_APIS, "PO_NO_UNCONTROLLED_APIS", "UNCONTROLLED_API");
     // 46
@@ -444,7 +454,15 @@ ParseOptionMaps::ParseOptionMaps() {
     // 62
     doMap(PO_BROKEN_LIST_RANGE, "PO_BROKEN_LIST_RANGE");
     // 63
-    doMap(PO_NO_ENUM, "PO_NO_ENUM", "ENUM");
+    doMap(PO_ENABLE_DEBUG, "PO_ENABLE_DEBUG");
+
+#ifdef DEBUG
+    // every bit of the 64-bit parse options has a name, so that a list of the names of the options of a Program
+    // (Program::getParseOptionStringList()) and its parse defines cover all of them (qore#7878)
+    for (unsigned bit = 0; bit < 64; ++bit) {
+        assert(pomap.find(static_cast<int64>(uint64_t(1) << bit)) != pomap.end());
+    }
+#endif
 }
 
 // program serialization magic
@@ -1124,6 +1142,8 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
     // a Program that sandboxed code creates, or C++ code acting for it, is sandboxed (issue #5659); decided here, for
     // every Program wherever it is created, and before the Program is registered and can be found
     if (qore_caller_is_sandboxed()) {
+        // the Program's code is sandboxed, and can be restricted, from now on (qore#7303)
+        QoreRestrictionChangeHelper rch;
         setSandboxedFlag();
         // the Program keeps the sandbox of the code that creates it, which governs its code wherever it runs, also
         // when trusted code calls it without the Program object (see creator_sandbox_manager); before the Program is
@@ -1191,6 +1211,8 @@ void qore_program_private::markSandboxedParse() {
     // the flag is never cleared, so a Program that is sandboxed already needs no lookup; the sandbox of the code that
     // is parsed is attached when the code is committed (see getParseCreatorSandbox())
     if (!sandboxed.load(std::memory_order_acquire) && qore_caller_is_sandboxed()) {
+        // the Program's code is sandboxed from now on (qore#7303)
+        QoreRestrictionChangeHelper rch;
         setSandboxedFlag();
     }
 }
@@ -3129,9 +3151,11 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         exec_class_rv.discard(xsink);
         exec_class_rv = QoreValue();
 
-        // clear the sandbox managers if set
+        // clear the sandbox managers if set; the references to the managers of the creator's sandbox are kept for
+        // qore_program_get_creator_sandbox() until the data that modules keep in the Program is released (del()), so
+        // that a module that asks while its data is released finds them (qore#7028); they govern no code meanwhile
         {
-            releaseSandboxManagers(xsink);
+            releaseSandboxManagers(xsink, true);
         }
 
         // delete code
@@ -3151,6 +3175,9 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         }
 
         del(xsink);
+
+        // the managers of the creator's sandbox that were kept above (qore#7028)
+        releaseRetiredCreatorSandbox(xsink);
 
         // release parse caches now that the program is cleared; their structure is changed under the stripe lock
         // (see recordLock())
@@ -6307,6 +6334,312 @@ QoreValue QoreProgram::getGlobalVariableValue(const char* var, bool& found) cons
     return getGlobalVariableVal(var, found);
 }
 
+//! returns true if code of \a pgm answers for the host when code restricted from external information calls it: the
+//! Program is not restricted from external information itself, and it is not the calling code's Program
+static bool qore_fetched_code_program_answers_for_host(const QoreProgram* pgm, const QoreProgram* caller_pgm) {
+    // code that belongs to no Program (builtin code) runs as part of the calling code
+    if (!pgm || pgm == caller_pgm) {
+        return false;
+    }
+    return !(qore_program_private::getParseOptions(*pgm) & PO_NO_EXTERNAL_INFO);
+}
+
+extern qore_classid_t CID_EXPRESSION;
+extern qore_classid_t CID_ABSTRACTSMARTLOCK;
+
+//! how a fetched object is decided (qore#7693)
+enum class FetchedObject {
+    //! its methods are code that answers for the host, or what it holds cannot be looked at: refused
+    Refuse,
+    //! its methods act for the caller: its members are looked at
+    Members,
+    //! a Queue: its members and the values in the queue are looked at
+    Queue,
+};
+
+//! returns true if the object has private data of the builtin class \a cid (a deleted object has none)
+static bool qore_fetched_object_has_private_data(const QoreObject* obj, qore_classid_t cid) {
+    ExceptionSink xsink;
+    AbstractPrivateData* pd = const_cast<QoreObject*>(obj)->getReferencedPrivateData(cid, &xsink);
+    xsink.clear();
+    if (!pd) {
+        return false;
+    }
+    pd->deref(&xsink);
+    xsink.clear();
+    return true;
+}
+
+//! decides a fetched object: the methods of a class of a Program that is not a module's answer as that Program's code
+//! (see above); the methods of a module's class and of a builtin class are library code, which acts for its caller,
+//! but what the object holds is looked at, and a builtin object whose private data can hold values that cannot be
+//! looked at is refused (fails closed)
+static FetchedObject qore_fetched_object_kind(const QoreObject* obj, const QoreProgram* caller_pgm) {
+    const QoreClass* cls = obj->getClass();
+    if (!cls) {
+        return FetchedObject::Refuse;
+    }
+    // every class of the object's hierarchy is decided: a builtin parent class can keep values in private data that
+    // a subclass (also a module's) inherits, and the methods of a parent class run as code of its Program
+    FetchedObject rv = FetchedObject::Members;
+    std::vector<const QoreClass*> todo = {cls};
+    std::set<const QoreClass*> seen;
+    while (!todo.empty()) {
+        const QoreClass* c = todo.back();
+        todo.pop_back();
+        if (!seen.insert(c).second) {
+            continue;
+        }
+        if (c->isSystem()) {
+            qore_classid_t id = c->getID();
+            if (id == CID_QUEUE) {
+                rv = FetchedObject::Queue;
+            // locks and counters hold no values, nor does the private data of Serializable; the calls of a Program
+            // or an Expression object are lent calls
+            } else if (id != CID_MUTEX && id != CID_RWLOCK && id != CID_CONDITION && id != CID_COUNTER
+                    && id != CID_GATE && id != CID_SEQUENCE && id != CID_AUTOLOCK && id != CID_AUTOGATE
+                    && id != CID_AUTOREADLOCK && id != CID_AUTOWRITELOCK && id != CID_PROGRAM
+                    && id != CID_EXPRESSION && id != CID_ABSTRACTSMARTLOCK && id != CID_SERIALIZABLE
+                    && qore_fetched_object_has_private_data(obj, id)) {
+                // the object's private data of the builtin class can hold values that cannot be looked at; a builtin
+                // class that keeps none for the object (Serializable, an abstract interface class) holds nothing
+                return FetchedObject::Refuse;
+            }
+        } else {
+            const QoreProgram* cpgm = c->getProgram();
+            if (cpgm && !qore_program_is_module_inline(cpgm)
+                    && qore_fetched_code_program_answers_for_host(cpgm, caller_pgm)) {
+                return FetchedObject::Refuse;
+            }
+        }
+        QoreParentClassIterator i(*c);
+        while (i.next()) {
+            todo.push_back(&i.getParentClass());
+        }
+    }
+    return rv;
+}
+
+//! returns true if the value holds code that would answer for the host: a closure or a call reference, or an object
+//! (whose methods are code, see qore_fetched_object_kind()), also in a hash, a list, the members of an object or a
+//! Queue, or through a weak reference (qore#7693)
+/** Iterative, so that a deeply nested value does not exhaust the stack; each container is looked at once
+*/
+static bool qore_value_holds_host_code(const QoreValue& val, const QoreProgram* caller_pgm) {
+    std::vector<QoreValue> todo;
+    std::set<const AbstractQoreNode*> seen;
+    // the containers of weak references are held while they are looked at, and released at the end
+    struct HeldNodes {
+        std::vector<AbstractQoreNode*> nodes;
+        ~HeldNodes() {
+            // the last reference to a container can be released here, which can run destructors: their exceptions are
+            // discarded, as the scan has no caller to give them to
+            ExceptionSink xsink;
+            for (AbstractQoreNode* n : nodes) {
+                n->deref(&xsink);
+            }
+            xsink.clear();
+        }
+    } held_nodes;
+    std::vector<AbstractQoreNode*>& held = held_nodes.nodes;
+    // looks at an object: returns true if it is refused, otherwise queues what it holds
+    auto scan_object = [&](const QoreObject* o) -> bool {
+        if (!seen.insert(o).second) {
+            return false;
+        }
+        FetchedObject kind = qore_fetched_object_kind(o, caller_pgm);
+        if (kind == FetchedObject::Refuse) {
+            return true;
+        }
+        // a shallow copy of its members (also the private ones), held while they are looked at; none if it was deleted
+        held.reserve(held.size() + 2);
+        ExceptionSink xsink;
+        QoreHashNode* members = qore_object_private::get(*o)->copyData(&xsink, false);
+        xsink.clear();
+        if (members) {
+            held.push_back(members);
+            todo.push_back(members);
+        }
+        if (kind == FetchedObject::Queue) {
+            // the queue's private data is held while its values are copied, and released with an exception sink of
+            // its own, whose exceptions are discarded
+            struct QueueHolder {
+                Queue* q = nullptr;
+                ~QueueHolder() {
+                    if (q) {
+                        ExceptionSink dsink;
+                        q->deref(&dsink);
+                        dsink.clear();
+                    }
+                }
+            } qh;
+            ExceptionSink qsink;
+            qh.q = static_cast<Queue*>(const_cast<QoreObject*>(o)->getReferencedPrivateData(CID_QUEUE, &qsink));
+            if (!qh.q) {
+                // a deleted queue holds no values
+                qsink.clear();
+                return false;
+            }
+            std::vector<QoreValue> vals;
+            qore_queue_private::get(*qh.q)->copyValues(vals);
+            // the values are referenced: they are held before anything else can throw
+            size_t nodes = 0;
+            for (const QoreValue& qv : vals) {
+                if (qv.hasNode()) {
+                    ++nodes;
+                }
+            }
+            try {
+                held.reserve(held.size() + nodes);
+                todo.reserve(todo.size() + vals.size());
+            } catch (...) {
+                for (QoreValue& qv : vals) {
+                    qv.discard(&qsink);
+                }
+                qsink.clear();
+                throw;
+            }
+            for (const QoreValue& qv : vals) {
+                if (qv.hasNode()) {
+                    held.push_back(const_cast<AbstractQoreNode*>(qv.getInternalNode()));
+                }
+                todo.push_back(qv);
+            }
+        }
+        return false;
+    };
+    todo.push_back(val);
+    while (!todo.empty()) {
+        QoreValue v = todo.back();
+        todo.pop_back();
+        switch (v.getType()) {
+            case NT_FUNCREF: {
+                const AbstractQoreNode* n = v.getInternalNode();
+                // a reference that a Program object gave is called as a lent call, which answers as the borrower
+                if (const FunctionCallReferenceNode* f = dynamic_cast<const FunctionCallReferenceNode*>(n)) {
+                    if (f->isLentProgram()) {
+                        break;
+                    }
+                } else if (const StaticMethodCallReferenceNode* m
+                        = dynamic_cast<const StaticMethodCallReferenceNode*>(n)) {
+                    if (m->isLentProgram()) {
+                        break;
+                    }
+                }
+                if (qore_fetched_code_program_answers_for_host(v.get<const ResolvedCallReferenceNode>()->getProgram(),
+                        caller_pgm)) {
+                    return true;
+                }
+                break;
+            }
+
+            case NT_RUNTIME_CLOSURE:
+                if (qore_fetched_code_program_answers_for_host(v.get<const ResolvedCallReferenceNode>()->getProgram(),
+                        caller_pgm)) {
+                    return true;
+                }
+                break;
+
+            case NT_OBJECT:
+                if (scan_object(v.get<const QoreObject>())) {
+                    return true;
+                }
+                break;
+
+            // a weak reference to an object: decided as for the object, which the weak reference keeps allocated
+            case NT_WEAKREF: {
+                const QoreObject* o = v.get<const WeakReferenceNode>()->get();
+                if (o && scan_object(o)) {
+                    return true;
+                }
+                break;
+            }
+
+            case NT_WEAKREF_HASH: {
+                QoreHashNode* h = v.get<const WeakHashReferenceNode>()->lock();
+                if (h) {
+                    held.push_back(h);
+                    todo.push_back(h);
+                }
+                break;
+            }
+
+            case NT_WEAKREF_LIST: {
+                QoreListNode* l = v.get<const WeakListReferenceNode>()->lock();
+                if (l) {
+                    held.push_back(l);
+                    todo.push_back(l);
+                }
+                break;
+            }
+
+            case NT_HASH: {
+                const QoreHashNode* h = v.get<const QoreHashNode>();
+                if (!seen.insert(h).second) {
+                    break;
+                }
+                ConstHashIterator i(h);
+                while (i.next()) {
+                    todo.push_back(i.get());
+                }
+                break;
+            }
+
+            case NT_LIST: {
+                const QoreListNode* l = v.get<const QoreListNode>();
+                if (!seen.insert(l).second) {
+                    break;
+                }
+                ConstListIterator i(l);
+                while (i.next()) {
+                    todo.push_back(i.getValue());
+                }
+                break;
+            }
+
+            default:
+                break;
+        }
+    }
+    return false;
+}
+
+int qore_program_check_code_creation(const QoreProgram* pgm, const char* what, ExceptionSink* xsink) {
+    if (!qore_program_restrictions_seen.load(std::memory_order_relaxed)
+            || (qore_program_private::getParseOptions(*pgm) & PO_NO_EXTERNAL_INFO)
+            || qore_caller_may_read_external_info() || pgm == qore_get_information_calling_program()) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-ACCESS-ERROR", "code restricted from external information cannot %s in Program "
+        QLLD ", which may read external information: the code would run as that Program's code", what,
+        (int64)pgm->getProgramId());
+    return -1;
+}
+
+int qore_program_check_fetched_code_value(const QoreProgram* pgm, const QoreValue& val, const char* what,
+        ExceptionSink* xsink) {
+    // only for code that may not read external information; decided before the value is looked at, so that other
+    // code pays nothing more
+    if (!qore_program_restrictions_seen.load(std::memory_order_relaxed) || qore_caller_may_read_external_info()) {
+        return 0;
+    }
+    // the values of the calling code's own Program are its own: it reaches them without this call; in any other
+    // Program, also one restricted from external information itself, each code value is decided by the Program that
+    // it belongs to, not by the Program that holds it
+    if (pgm == qore_get_information_calling_program()) {
+        return 0;
+    }
+    // the code of the calling code's own Program is its own (the Program of the borrower, which a lent call's
+    // information requests answer for)
+    if (!qore_value_holds_host_code(val, qore_get_information_calling_program())) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: the value holds code of a Program that may read external "
+        "information (a closure, a call reference or an object), which code restricted from external information may "
+        "not fetch by name (the code would answer for the Program's host)", what);
+    return -1;
+}
+
 // only called when parsing, therefore in the parse thread lock
 void qore_program_ops::parseSetIncludePathImpl(QoreProgram* b, const char* path) {
     b->priv->include_path = path;
@@ -6451,7 +6784,10 @@ void QoreProgram::parseCmdLineDefines(ExceptionSink& xs, ExceptionSink& ws, int 
         return;
     }
 
+    // the sinks are local to this function: they are cleared on every way out (issue #7928)
+    qore_program_private::ParseSinkScope sink_scope(*priv);
     priv->startParsing(&xs, &ws, wm);
+    sink_scope.arm();
 
     for (std::map<std::string, std::string>::const_iterator it = defmap.begin(); it != defmap.end(); ++it) {
         const char *str = it->first.c_str();

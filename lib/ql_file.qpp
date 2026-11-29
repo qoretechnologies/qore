@@ -1068,8 +1068,14 @@ if (umask(mask)) {
     printf("%s: %s\n", path, strerror());
 }
     @endcode
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int umask(softint mask) [flags=NAMED_ARGS;dom=PROCESS] {
+   if (qore_check_process_control("umask", xsink)) {
+      return QoreValue();
+   }
    return umask((int)mask);
 }
 
@@ -1319,17 +1325,24 @@ if (chdir(dir))
 
     @note a path containing a NUL character names no file: -1 is returned and errno() returns \c EINVAL; see
     @ref path_nul_characters
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int chdir(string path) [flags=NAMED_ARGS;dom=PROCESS,FILESYSTEM] {
    if (q_check_path(*path)) {
       return -1;
    }
-   // Check sandbox security restrictions
+   // Check sandbox security restrictions: the filesystem policy first, which decides for the path, then whether the
+   // code may change the working directory of the process at all
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
       if (!smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
          return -1;
       }
+   }
+   if (qore_check_process_control("chdir", xsink)) {
+      return QoreValue();
    }
    return chdir(path->getBuffer());
 }

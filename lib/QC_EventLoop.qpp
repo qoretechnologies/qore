@@ -135,7 +135,7 @@ hashdecl Qore::TimerEventInfo {
     //! Timer ID
     int id;
 
-    //! User data provided when the timer was added
+    //! User data provided when the timer was added, of any type (not set for a timer added without data)
     auto udata;
 }
 

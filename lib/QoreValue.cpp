@@ -643,6 +643,14 @@ bool LexicalSemanticPolicy::getAsBool(const QoreValue& value) const {
 // QoreValue API
 // ============================================================================
 
+//! The type of an enum value: the type of its value
+/** Out of line, so that QoreValue::getType() keeps no value on its stack and needs no stack frame (and no stack
+    protector check) for the other kinds of value (qore#7936)
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD qore_type_t qore_enum_value_type(const QoreValue& v) {
+    return v.getEnumMember()->getValue().getType();
+}
+
 qore_type_t QoreValue::getType() const {
     // the tags of a node and an integer first, the types of most of the values that the runtime checks (#7006): no
     // other kind of value has either tag (an encoded double, a special value, a short string, an opaque value and an
@@ -655,11 +663,19 @@ qore_type_t QoreValue::getType() const {
     if (t == TAG_INT48) {
         return NT_INT;
     }
+    // no value, the most frequent value after those (an unassigned value, the result of a call that returns nothing),
+    // and an opaque value, which holds a node as a pointer value does; after the opaque test the value is not a
+    // pointer value, so it is no value or null only as VAL_NOTHING or VAL_NULL, which isNothing() and isNull() were
+    // called for (qore#7936)
+    if (bits == VAL_NOTHING) {
+        return NT_NOTHING;
+    }
+    if (isOpaque()) {
+        AbstractQoreNode* n = getPointerUnsafe();
+        return n ? n->getType() : NT_NOTHING;
+    }
     if (isFloat()) {
         return NT_FLOAT;
-    }
-    if (isInt()) {
-        return NT_INT;
     }
     if (isBool()) {
         return NT_BOOLEAN;
@@ -669,20 +685,13 @@ qore_type_t QoreValue::getType() const {
     }
     if (isEnum()) {
         // Return the base type for C++ dispatch compatibility
-        return getEnumMember()->getValue().getType();
+        return qore_enum_value_type(*this);
     }
-    if (isNothing()) {
-        return NT_NOTHING;
-    }
-    if (isNull()) {
+    if (bits == VAL_NULL) {
         return NT_NULL;
     }
     if (isShortString()) {
         return NT_STRING;
-    }
-    if (isPointer()) {
-        AbstractQoreNode* n = getPointerUnsafe();
-        return n ? n->getType() : NT_NOTHING;
     }
     return NT_NOTHING;
 }

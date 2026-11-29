@@ -565,7 +565,7 @@ void HttpWebSocketPollOperationPriv::processDecodedFrames(ExceptionSink* xsink) 
         }
 
         // Check frame size limit
-        if (frame.payload && frame.payload->size() > max_frame_size) {
+        if (frame.opcode < WSOP_CLOSE && frame.payload && frame.payload->size() > max_frame_size) {
             if (frame.payload) {
                 frame.payload->deref(xsink);
             }

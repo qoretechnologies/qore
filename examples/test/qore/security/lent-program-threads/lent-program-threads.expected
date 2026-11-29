@@ -1,0 +1,48 @@
+borrower info: pid=INVALID-FUNCTION-ACCESS tmp=not host dir domain=INVALID-FUNCTION-ACCESS restricted=True modhash-file=False modlist-file=False
+borrower bg: pid=INVALID-FUNCTION-ACCESS tmp=not host dir domain=INVALID-FUNCTION-ACCESS restricted=True modhash-file=False modlist-file=False
+borrower nested: pid=INVALID-FUNCTION-ACCESS tmp=not host dir domain=INVALID-FUNCTION-ACCESS restricted=True modhash-file=False modlist-file=False
+borrower pool: pid=INVALID-FUNCTION-ACCESS tmp=not host dir domain=INVALID-FUNCTION-ACCESS restricted=True modhash-file=False modlist-file=False
+borrower op: pid=INVALID-FUNCTION-ACCESS tmp=not host dir domain=INVALID-FUNCTION-ACCESS restricted=True modhash-file=False modlist-file=False
+borrower via_worker: pid=pid tmp=host dir domain=info restricted=False modhash-file=True modlist-file=True
+host info: pid=pid tmp=host dir domain=info restricted=False modhash-file=True modlist-file=True
+host bg: pid=pid tmp=host dir domain=info restricted=False modhash-file=True modlist-file=True
+host nested: pid=pid tmp=host dir domain=info restricted=False modhash-file=True modlist-file=True
+host pool: pid=pid tmp=host dir domain=info restricted=False modhash-file=True modlist-file=True
+host op: pid=pid tmp=host dir domain=info restricted=False modhash-file=True modlist-file=True
+borrower fetches g_closure: SANDBOX-ACCESS-ERROR
+borrower fetches g_ref: SANDBOX-ACCESS-ERROR
+borrower fetches g_hash: SANDBOX-ACCESS-ERROR
+borrower fetches g_int: 1
+borrower fetches g_obj: SANDBOX-ACCESS-ERROR
+borrower fetches g_objl: SANDBOX-ACCESS-ERROR
+borrower fetches g_deep: list
+borrower fetches g_q: object
+borrower fetches g_lent_ref: call reference
+borrower fetches g_qcode: SANDBOX-ACCESS-ERROR
+borrower fetches g_mobj: SANDBOX-ACCESS-ERROR
+borrower fetches g_mq: SANDBOX-ACCESS-ERROR
+borrower fetches a weak reference to a hash with code: SANDBOX-ACCESS-ERROR
+borrower fetches its own closure stored in the host: closure
+borrower evaluates an expression giving a closure: SANDBOX-ACCESS-ERROR
+borrower evaluates an expression giving data: SANDBOX-ACCESS-ERROR
+borrower evaluates an expression that fills its own container: SANDBOX-ACCESS-ERROR
+borrower parses code into the host: SANDBOX-ACCESS-ERROR
+borrower parses code into a Program of its own: f() = 7
+borrower deserializes an object of a host class: SANDBOX-ACCESS-ERROR
+host deserialization code in the borrower's call: pid=INVALID-FUNCTION-ACCESS tmp=not host dir domain=INVALID-FUNCTION-ACCESS restricted=True modhash-file=False modlist-file=False
+borrower deserializes data: hash
+borrower deserializes an object of a restricted host's class: object
+borrower fetches a serializable module object with data: object
+borrower fetches host code from its own Program: closure
+borrower gets a parse define with host code: SANDBOX-ACCESS-ERROR
+borrower gets a parse define with data: 1
+borrower loads a module into the host: SANDBOX-ACCESS-ERROR
+borrower lazy: restricted=True
+host lazy: restricted=False
+host thread init set in a lent call: pid=pid tmp=host dir domain=info restricted=False modhash-file=True modlist-file=True
+borrower fetches all: SANDBOX-ACCESS-ERROR
+borrower fetches g_closure of a restricted host: closure
+host fetches g_closure: closure
+host fetches g_ref: call reference
+host fetches g_hash: hash
+host fetches g_int: 1

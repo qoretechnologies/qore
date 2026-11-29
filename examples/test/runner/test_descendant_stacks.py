@@ -432,8 +432,11 @@ class LinuxScanAndHelperTest(StacksCase):
         reply = Path(directory) / ("reply%d" % time.monotonic_ns())
         os.mkfifo(reply, 0o600)
         self.send(fifo, request.replace("{reply}", str(reply)))
-        # the helper opens the reply for writing once it answers; the read ends when it has written all of it
-        result = subprocess.run(["timeout", "30", "cat", str(reply)], capture_output=True, text=True)
+        # the helper opens the reply for writing once it answers; the read ends on the status line that ends the
+        # answer, as the runner's does, not on the end of the FIFO, which a read that waits when the helper closes it
+        # can miss on macOS (#8000)
+        result = subprocess.run(["timeout", "30", "awk", "{ print } /^qore-stack-capture-status: / { exit }",
+                                 str(reply)], capture_output=True, text=True)
         return result.stdout
 
     def test_a_capture_runs_through_the_helper(self):

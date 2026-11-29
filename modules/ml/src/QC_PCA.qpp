@@ -46,7 +46,8 @@ qclass PCA [arg=QorePCA* pca; ns=Qore::ML; vparent=AbstractMLTransformer];
 
 //! Creates a PCA instance with the given options
 /** @param options a hash with the following optional keys:
-    - \c n_components (int, default 0 = all): number of components to keep
+    - \c n_components (int, default 0 = all): number of components to keep; -2147483648 to 2147483647 (0 or less
+      keeps all components)
     - \c variance_threshold (float, default 0.0): keep components explaining >= this ratio (0-1)
     - \c center (bool, default True): subtract mean before PCA
     - \c scale (bool, default False): scale to unit variance before PCA
@@ -79,6 +80,12 @@ PCA::constructor(*hash<auto> options) {
         }
     }
 
+    if (n_components < INT32_MIN || n_components > INT32_MAX) {
+        xsink->raiseException("ML-PCA-ERROR",
+            "n_components must be in %d to %d; got " QLLD, INT32_MIN, INT32_MAX, n_components);
+        return;
+    }
+
     self->setPrivate(CID_PCA,
         new QorePCA(static_cast<int>(n_components), variance_threshold, center, scale));
 }
@@ -107,8 +114,8 @@ nothing PCA::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    pca->setFieldNames(field_names);
-    pca->fitInternal(matrix, xsink);
+    // the field names change with the model, only when the fit succeeds
+    pca->fitInternal(matrix, xsink, &field_names);
 }
 
 //! Fits the model on a numeric matrix
@@ -138,17 +145,14 @@ printf("Components: %y\n", result.components);
     @throw ML-PCA-ERROR model not fitted or dimension mismatch
 */
 hash<PCAResult> PCA::transform(hash<auto> record) {
-    const std::vector<std::string>& field_names = pca->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-PCA-ERROR",
-            "model was fitted with fitMatrix(); use transformMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*pca);
+    RowVectorXd point;
+    if (pca->getRecordRow(lk, record, point, "ML-PCA-ERROR",
+            "model was fitted with fitMatrix(); use transformMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return pca->transformInternal(point, xsink);
+    return pca->transformInternalLocked(lk, point, xsink);
 }
 
 //! Transforms multiple rows in matrix form
@@ -206,8 +210,8 @@ list<hash<PCAResult>> PCA::fitTransform(list<auto> data) {
     if (*xsink) {
         return QoreValue();
     }
-    pca->setFieldNames(field_names);
-    return pca->fitTransformInternal(matrix, xsink);
+    // the field names change with the model, only when the fit and the transform succeed
+    return pca->fitTransformInternal(matrix, xsink, &field_names);
 }
 
 //! Fits the model and transforms a numeric matrix in one step
@@ -265,12 +269,14 @@ bool PCA::isFitted() [flags=CONSTANT] {
     @throw ML-PCA-ERROR model not fitted
 */
 int PCA::getNumComponents() {
-    if (!pca->isFitted()) {
+    // the check and the value under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*pca);
+    if (!pca->isFitted(lk)) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
         return QoreValue();
     }
-    return pca->getNumComponents();
+    return pca->getNumComponents(lk);
 }
 
 //! Returns the principal component vectors

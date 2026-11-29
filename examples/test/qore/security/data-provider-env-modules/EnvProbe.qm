@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# a module that records that it was loaded: a module named in QORE_DATA_PROVIDERS by code that may not change what the
+# host loads must never be loaded (qore#7693)
+
+%new-style
+%require-types
+%strict-args
+
+module EnvProbe {
+    domains = "PROCESS_CONTROL";
+    version = "1.0";
+    desc = "records that it was loaded";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        setenv("QORE_TEST_ENV_PROBE_LOADED", "1");
+    };
+}
+
+public namespace EnvProbe {
+public hash<string, string> sub get_data_provider_map() {
+    return {};
+}
+}

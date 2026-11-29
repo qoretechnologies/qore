@@ -57,6 +57,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <condition_variable>
+#include <chrono>
 #include <unordered_map>
 #include <string>
 #include <vector>
@@ -1550,8 +1552,11 @@ const QoreNetworkSecurityManager& QoreSandboxManager::network() const {
 }
 
 // Enforcement views report the tightest positive constituent limit; zero means unlimited.
+// The manager is the one whose own limit is given (never null): its members are read with the overload for a manager,
+// as the null check of the one for a pointer, made after its own limit was read, gave GCC a path on which that limit
+// was read through a null pointer once the getters are inlined (qore#7936)
 template <typename T>
-static T sandbox_intersection_limit(const QoreSandboxManager* manager, T own,
+static T sandbox_intersection_limit(const QoreSandboxManager& manager, T own,
         T (QoreSandboxManager::*get)() const) {
     if (const auto* members = QoreSandboxComposition::members(manager)) {
         for (const auto* member : *members) {
@@ -1565,6 +1570,8 @@ static T sandbox_intersection_limit(const QoreSandboxManager* manager, T own,
 }
 
 void QoreSandboxManager::setUncontrolledApiPolicy(bool allow) {
+    // a manager that refuses uncontrolled APIs makes the code that it governs restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     fs_mgr.priv->uncontrolled_api_allowed.store(allow, std::memory_order_release);
 }
 
@@ -1666,7 +1673,7 @@ void QoreSandboxManager::setMaxThreads(int count) {
 }
 
 int QoreSandboxManager::getMaxThreads() const {
-    return sandbox_intersection_limit<int>(this, max_threads.load(), &QoreSandboxManager::getMaxThreads);
+    return sandbox_intersection_limit<int>(*this, max_threads.load(), &QoreSandboxManager::getMaxThreads);
 }
 
 //! true once a sandbox has an isolation domain: until then no sandbox can be mixed (see
@@ -1837,7 +1844,7 @@ void QoreSandboxManager::setWallTimeLimit(int64 ms) {
 }
 
 int64 QoreSandboxManager::getWallTimeLimit() const {
-    return sandbox_intersection_limit<int64>(this, wall_time_limit.load(), &QoreSandboxManager::getWallTimeLimit);
+    return sandbox_intersection_limit<int64>(*this, wall_time_limit.load(), &QoreSandboxManager::getWallTimeLimit);
 }
 
 void QoreSandboxManager::setCPUTimeLimit(int64 ms) {
@@ -1845,7 +1852,7 @@ void QoreSandboxManager::setCPUTimeLimit(int64 ms) {
 }
 
 int64 QoreSandboxManager::getCPUTimeLimit() const {
-    return sandbox_intersection_limit<int64>(this, cpu_time_limit.load(), &QoreSandboxManager::getCPUTimeLimit);
+    return sandbox_intersection_limit<int64>(*this, cpu_time_limit.load(), &QoreSandboxManager::getCPUTimeLimit);
 }
 
 void QoreSandboxManager::setMemoryLimit(int64 bytes) {
@@ -1853,7 +1860,7 @@ void QoreSandboxManager::setMemoryLimit(int64 bytes) {
 }
 
 int64 QoreSandboxManager::getMemoryLimit() const {
-    return sandbox_intersection_limit<int64>(this, mem_account->limit.load(std::memory_order_relaxed),
+    return sandbox_intersection_limit<int64>(*this, mem_account->limit.load(std::memory_order_relaxed),
         &QoreSandboxManager::getMemoryLimit);
 }
 
@@ -1866,7 +1873,7 @@ void QoreSandboxManager::setMaxStackSize(int64 bytes) {
 }
 
 int64 QoreSandboxManager::getMaxStackSize() const {
-    return sandbox_intersection_limit<int64>(this, max_stack_size.load(), &QoreSandboxManager::getMaxStackSize);
+    return sandbox_intersection_limit<int64>(*this, max_stack_size.load(), &QoreSandboxManager::getMaxStackSize);
 }
 
 bool QoreSandboxManager::networkRestricts() const {
@@ -2380,6 +2387,8 @@ void qore_program_private::getCreatorSandboxRefs(QoreSandboxManager*& creator, Q
 
 int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace) {
     QoreSandboxManager* old;
+    // a manager set or removed can make the Program's code restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     {
         AutoLocker al(sm_lock);
         QoreSandboxManager* cur = sandbox_manager.load(std::memory_order_relaxed);
@@ -2529,6 +2538,71 @@ bool qore_calling_class_is_restricted() {
     return cls && !cls->sys && (cls->sandbox_ctx || cls->isRestrictedCode());
 }
 
+namespace {
+//! the restriction epoch of the process (qore#7303): starts at 1, so that 0 is never a valid epoch
+std::atomic<int64> qore_restriction_epoch_value{1};
+}
+
+int64 qore_restriction_epoch() {
+    return qore_restriction_epoch_value.load(std::memory_order_acquire);
+}
+
+#ifdef DEBUG
+namespace {
+// the pause of a change of state that can make code restricted after its first change of the epoch (tests only):
+// 0: no pause, 1: the next change pauses, 2: a change is paused
+std::mutex dbg_restriction_change_lock;
+std::condition_variable dbg_restriction_change_cond;
+int dbg_restriction_change_state = 0;
+// the Qore thread whose next change pauses
+int dbg_restriction_change_tid = 0;
+// the number of checks made by the checks that give an epoch (tests only)
+std::atomic<int64> dbg_restriction_checks{0};
+}
+
+void qore_dbg_restriction_change_pause() {
+    std::unique_lock<std::mutex> lck(dbg_restriction_change_lock);
+    if (dbg_restriction_change_state != 1 || dbg_restriction_change_tid != q_gettid()) {
+        return;
+    }
+    dbg_restriction_change_state = 2;
+    dbg_restriction_change_cond.notify_all();
+    dbg_restriction_change_cond.wait(lck, [] () { return dbg_restriction_change_state != 2; });
+}
+
+void qore_dbg_restriction_change_arm(int tid) {
+    std::lock_guard<std::mutex> lck(dbg_restriction_change_lock);
+    dbg_restriction_change_state = 1;
+    dbg_restriction_change_tid = tid;
+}
+
+bool qore_dbg_restriction_change_wait_paused(int64 timeout_ms) {
+    std::unique_lock<std::mutex> lck(dbg_restriction_change_lock);
+    return dbg_restriction_change_cond.wait_for(lck, std::chrono::milliseconds(timeout_ms),
+        [] () { return dbg_restriction_change_state == 2; });
+}
+
+void qore_dbg_restriction_change_resume() {
+    std::lock_guard<std::mutex> lck(dbg_restriction_change_lock);
+    dbg_restriction_change_state = 0;
+    dbg_restriction_change_cond.notify_all();
+}
+
+void qore_dbg_restriction_check_inc() {
+    dbg_restriction_checks.fetch_add(1, std::memory_order_relaxed);
+}
+
+int64 qore_dbg_restriction_check_count() {
+    return dbg_restriction_checks.load(std::memory_order_relaxed);
+}
+#endif
+
+void qore_restriction_epoch_bump() {
+    // release: the state changes before the bump can be seen by a reader that sees the new epoch; acquire: the bump
+    // is ordered after the state changes that come before it in the writer (QoreRestrictionChangeHelper)
+    qore_restriction_epoch_value.fetch_add(1, std::memory_order_acq_rel);
+}
+
 bool qore_program_is_restricted(const QoreProgram* pgm) {
     // fails closed: true if the sandboxes cannot be resolved
     return qore_program_restricted_state(pgm) != 0;
@@ -2655,6 +2729,8 @@ bool qore_add_sandbox_to_slot(QoreThreadLock& lock, std::atomic<QoreSandboxManag
 
 void qore_program_private::addCreatorSandbox(QoreSandboxManager* sm, QoreSandboxManager* policy_sm) {
     assert(sm || policy_sm);
+    // the sandbox of the code that created the Program or added code to it can make its code restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     // after a manager is published, also when the other one cannot be combined: a thread that finds the new
     // generation finds it (see ProgramThreadCountContextHelper::sandboxChainClear())
     bool changed = false;
@@ -2693,7 +2769,11 @@ int qore_program_private::getParseCreatorSandbox(QoreParseCreatorSandbox& pcs, E
     }
     pcs.sandboxed = true;
     pcs.restricted = qore_caller_has_restricted_code();
-    setSandboxedFlag();
+    {
+        // the Program is sandboxed from now on (qore#7303)
+        QoreRestrictionChangeHelper rch;
+        setSandboxedFlag();
+    }
     try {
         qore_caller_sandbox_refs(pcs.sm, pcs.policy);
     } catch (std::bad_alloc&) {
@@ -2755,24 +2835,74 @@ int qore_program_private::pendCreatorSandbox(QoreParseCreatorSandbox& pcs, Excep
     return 0;
 }
 
-void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink) {
+void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator) {
     QoreSandboxManager* sm;
     QoreSandboxManager* creator_sm;
     QoreSandboxManager* creator_policy;
+    QoreSandboxManager* old_retired_sm = nullptr;
+    QoreSandboxManager* old_retired_policy = nullptr;
+    // a sandboxed Program whose managers are gone is restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     {
         AutoLocker al(sm_lock);
         sm = sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_sm = creator_sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_policy = creator_policy_manager.exchange(nullptr, std::memory_order_acq_rel);
         any_sandbox_manager.store(false, std::memory_order_release);
+        // the managers that an earlier teardown kept are released in any case; they are replaced if this one keeps
+        // the creator's (qore#7028)
+        old_retired_sm = retired_creator_sandbox;
+        old_retired_policy = retired_creator_policy;
+        if (keep_creator) {
+            retired_creator_sandbox = creator_sm;
+            retired_creator_policy = creator_policy;
+            creator_sm = nullptr;
+            creator_policy = nullptr;
+        } else {
+            retired_creator_sandbox = nullptr;
+            retired_creator_policy = nullptr;
+        }
     }
     // outside the lock: a release can destroy a manager
-    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy}) {
+    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy, old_retired_sm, old_retired_policy}) {
         if (m) {
             m->deref(xsink);
         }
     }
     dropPendingCreatorSandbox();
+}
+
+void qore_program_private::releaseRetiredCreatorSandbox(ExceptionSink* xsink) {
+    QoreSandboxManager* sm;
+    QoreSandboxManager* policy;
+    {
+        AutoLocker al(sm_lock);
+        sm = retired_creator_sandbox;
+        policy = retired_creator_policy;
+        retired_creator_sandbox = nullptr;
+        retired_creator_policy = nullptr;
+    }
+    // outside the lock: a release can destroy a manager
+    for (QoreSandboxManager* m : {sm, policy}) {
+        if (m) {
+            m->deref(xsink);
+        }
+    }
+}
+
+void qore_program_private::getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
+    getCreatorSandboxRefs(creator, policy);
+    if (creator || policy) {
+        return;
+    }
+    // in the teardown, the managers that it kept: the live ones are released then (qore#7028)
+    AutoLocker al(sm_lock);
+    if (retired_creator_sandbox && retired_creator_sandbox->optRef()) {
+        creator = retired_creator_sandbox;
+    }
+    if (retired_creator_policy && retired_creator_policy->optRef()) {
+        policy = retired_creator_policy;
+    }
 }
 
 bool qore_program_private::pendingCreatorSandboxIsRestricted() const {
@@ -2810,8 +2940,11 @@ int qore_program_private::commitPendingCreatorSandbox(ExceptionSink* xsink) {
     dropPendingCreatorSandbox();
     commit_restricted_caller = restricted;
     // restricted code commits code with no restricting sandbox that the Program keeps: restricted for good
-    // (qore#7737); set only when the code is committed, so a parse that fails or is rolled back does not mark it
+    // (qore#7737); set only when the code is committed, so a parse that fails or is rolled back does not mark it.  The
+    // mark makes the Program and its classes restricted (qore#7303); the sandbox attached for the code changed the
+    // epoch in addCreatorSandbox(), and the classes that the commit commits are new
     if (mark) {
+        QoreRestrictionChangeHelper rch;
         restricted_marked.store(true, std::memory_order_release);
     }
     return 0;
@@ -2828,6 +2961,7 @@ bool qore_program_is_sandboxed(const QoreProgram* pgm) {
 }
 
 void qore_program_mark_sandboxed(QoreProgram& pgm) {
+    QoreRestrictionChangeHelper rch;
     qore_program_private::get(pgm)->setSandboxedFlag();
 }
 
@@ -3106,6 +3240,21 @@ QoreSandboxManagerHelper::QoreSandboxManagerHelper(QoreProgram* pgm) {
     } else {
         ptr = nullptr;
     }
+}
+
+QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram* pgm, QoreSandboxManager** policy) {
+    QoreSandboxManager* creator = nullptr;
+    QoreSandboxManager* creator_policy = nullptr;
+    if (pgm) {
+        // both managers, read together under the Program's lock (qore#7028)
+        qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getKeptCreatorSandboxRefs(creator, creator_policy);
+    }
+    if (policy) {
+        *policy = creator_policy;
+    } else if (creator_policy) {
+        creator_policy->deref();
+    }
+    return creator;
 }
 
 QoreSandboxManagerHelper::~QoreSandboxManagerHelper() {

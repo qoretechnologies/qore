@@ -1,6 +1,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
+include("${CMAKE_CURRENT_LIST_DIR}/QoreStampedCommand.cmake")
+
 # Installed AOT consumers must not inherit the package builder's compiler
 # wrappers, package notes, or environment-dependent linker settings.
 set(QORE_AOT_LINK_FLAGS "" CACHE STRING "Additional linker flags for AOT consumers (independent of Qore build flags)")
@@ -76,9 +78,10 @@ function(qore_generate_aot_link_config output base dynamic static)
         list(APPEND dependencies "${inputs}/${kind}-count")
     endforeach()
     set(writer "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/QoreWriteAOTLinkConfig.cmake")
-    add_custom_command(OUTPUT "${output}"
+    # The writer rewrites the configuration only when its content changes, so that what depends on it is not built
+    # again for nothing; the targets that read it reach it through qore-aot-link-config (see QoreStampedCommand.cmake)
+    qore_stamped_command_target(qore-aot-link-config STAMP "${output}.stamp" BYPRODUCTS "${output}"
         COMMAND "${CMAKE_COMMAND}" "-DINPUT=${inputs}" "-DOUTPUT=${output}" -P "${writer}"
         DEPENDS ${dependencies} "${writer}"
-        COMMENT "Generating portable AOT linker configuration" VERBATIM)
-    add_custom_target(qore-aot-link-config DEPENDS "${output}")
+        COMMENT "Generating portable AOT linker configuration")
 endfunction()

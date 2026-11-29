@@ -558,6 +558,33 @@ DLLLOCAL void qore_dbg_parse_scope_begin(QoreProgram* pgm, const char* kind);
 DLLLOCAL void qore_dbg_parse_scope_end(QoreProgram* pgm, const char* kind);
 #endif
 
+//! Refuses a value of \a pgm that code restricted from external information fetched by name (a global variable, the
+//! result of an expression) if it holds code of a Program that may read external information and that is not the
+//! calling code's own (qore#7693)
+/** Code is a closure, a call reference or an object (whose methods are code), also in a hash or a list, or through a
+    weak reference.  Such code, called later by the restricted code, would run in its Program and answer its requests
+    of information for the host: a value that the host's code hands out is the host's choice, but one fetched by name
+    is the borrower's, so it fails closed.
+
+    @return 0 if the value may be given, -1 if \c SANDBOX-ACCESS-ERROR was raised
+*/
+DLLLOCAL int qore_program_check_fetched_code_value(const QoreProgram* pgm, const QoreValue& val, const char* what,
+        ExceptionSink* xsink);
+
+//! Refuses code that code restricted from external information writes (an expression, source parsed into the
+//! Program) in \a pgm if the Program is not restricted from it itself and is not the calling code's own (qore#7693)
+/** The code, written by the restricted code, would run as the Program's code: what it returns or its side effects
+    (code of the Program stored in a container of the restricted code, passed to its callback) could hand out code
+    that answers for the host, which no check of a value can see; it fails closed.
+
+    @param pgm the Program that the code would be compiled into
+    @param what the action refused, for the message (ex: "create an expression")
+    @param xsink for the exception
+
+    @return 0 if the code may be created, -1 if \c SANDBOX-ACCESS-ERROR was raised
+*/
+DLLLOCAL int qore_program_check_code_creation(const QoreProgram* pgm, const char* what, ExceptionSink* xsink);
+
 #ifdef DEBUG
 //! test hook: called with the Program's lock held when its teardown waits for a batch JIT compile's hold (qore#5874)
 DLLLOCAL void qore_program_dbg_teardown_waits_for_compile_hold();
@@ -1651,6 +1678,16 @@ public:
         the code that created it does.  Written with \c creator_sandbox_manager.
     */
     std::atomic<QoreSandboxManager*> creator_policy_manager{nullptr};
+
+    //! the manager of the creator's sandbox that the teardown of the Program kept (referenced), or nullptr
+    /** Set by releaseSandboxManagers() with \c keep_creator from \c creator_sandbox_manager, and released by
+        releaseRetiredCreatorSandbox() after del() or by any later releaseSandboxManagers(); read only by
+        getKeptCreatorSandboxRefs() (qore_program_get_creator_sandbox()), so it governs no code.  Written and read
+        under \c sm_lock (qore#7028)
+    */
+    QoreSandboxManager* retired_creator_sandbox = nullptr;
+    //! the policy manager that the teardown kept with \c retired_creator_sandbox (referenced), or nullptr
+    QoreSandboxManager* retired_creator_policy = nullptr;
 
     //! the sandbox of the code that parsed the pending code of the Program (referenced), or nullptr
     /** Set by a parse entry point for sandboxed code (pendCreatorSandbox()) once the parse may go ahead, attached to
@@ -2967,7 +3004,23 @@ public:
     DLLLOCAL void dropPendingCreatorSandbox();
 
     //! Releases every sandbox manager of the Program; when it is cleared, and when it is destroyed without being so
-    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink);
+    /** @param keep_creator keeps the references to the managers of the code that created the Program (\c
+        retired_creator_sandbox and \c retired_creator_policy) for qore_program_get_creator_sandbox() until
+        releaseRetiredCreatorSandbox() releases them, once the data that modules keep in the Program has been released
+        (del()); they govern nothing from now on, as when they are released.  The managers that an earlier call kept
+        are released by a call without it
+    */
+    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator = false);
+
+    //! Releases the managers of the creator's sandbox that releaseSandboxManagers() kept, if any (qore#7028)
+    DLLLOCAL void releaseRetiredCreatorSandbox(ExceptionSink* xsink);
+
+    //! Returns references to both managers of the creator's sandbox for qore_program_get_creator_sandbox()
+    /** As getCreatorSandboxRefs(), and in the teardown of the Program, after its managers were released, the managers
+        that releaseSandboxManagers() kept (qore#7028): a module that asks while its data in the Program is released
+        finds the creator's sandbox of a Program that has one
+    */
+    DLLLOCAL void getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy);
 
     //! Attaches the sandbox of the pending code to the Program; called with the parse lock held before the commit
     /** @return 0 for OK, -1 if it could not be attached for lack of memory (an exception is raised in \a xsink): the
@@ -4330,6 +4383,44 @@ public:
         return checkParseIntern(xsink);
     }
 
+    //! Restores the parse and warning sinks that startParsing() replaced when the scope of the parse ends (issue #7928)
+    /** The sinks belong to the caller of the parse, normally on its stack: a sink left set after the parse would be
+        used by code that runs later and reports to it (getParseExceptionSink(), as the run-time construction of a
+        NewObjectCallNode in the initialization of a binary module does), which would write into the memory of a frame
+        that has ended.  The parse paths clear the sinks themselves where the parse ends; this restores the sinks that
+        were set when the scope was entered (none, or those of an enclosing parse of the same Program, whose caller's
+        frame is still active) on every way out, a return or a C++ exception, once arm() has been called after
+        startParsing().  Declared before the ParseStartGuard of the parse, which it outlives.
+    */
+    class ParseSinkScope {
+    public:
+        DLLLOCAL ParseSinkScope(qore_program_private_base& pp) : pp(pp), old_parse_sink(pp.parseSink),
+                old_warn_sink(pp.warnSink) {
+        }
+
+        DLLLOCAL ~ParseSinkScope() {
+            if (armed) {
+                pp.parseSink = old_parse_sink;
+                pp.warnSink = old_warn_sink;
+            }
+        }
+
+        //! called once startParsing() has set the sinks
+        DLLLOCAL void arm() {
+            armed = true;
+        }
+
+        ParseSinkScope(const ParseSinkScope&) = delete;
+        ParseSinkScope& operator=(const ParseSinkScope&) = delete;
+
+    private:
+        qore_program_private_base& pp;
+        //! the sinks when the scope was entered
+        ExceptionSink* old_parse_sink;
+        ExceptionSink* old_warn_sink;
+        bool armed = false;
+    };
+
     //! Clears parsing_in_progress if a parse that set it with beginParse() does not start or ends with an exception
     /** Once the parse has started (handOver()), it manages the flag itself: a parse commit or a rollback clears it
         (the rollback only with PO_ALLOW_REPARSE; see internParseRollback()), and code that is parsed with
@@ -4357,9 +4448,7 @@ public:
                     xsink.clear();
                 } catch (...) {
                 }
-#ifdef DEBUG
                 pp.parseSink = nullptr;
-#endif
                 return;
             }
             // a parse that has not started (or parseFile() for a file with no code) has nothing to commit or roll back
@@ -4428,20 +4517,20 @@ public:
             return -1;
         }
 
+        ParseSinkScope sink_scope(*this);
         ParseStartGuard psg(*this);
         if (beginParse(xsink, psg) || pendCreatorSandbox(pcs, xsink)) {
             return -1;
         }
 
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         psg.handOver();
         int rc = internParsePending(xsink, code, label, orig_src, offset);
         addExceptionDiagnostics(xsink);
         warnSink = nullptr;
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         return rc;
     }
 
@@ -4492,12 +4581,14 @@ public:
             return -1;
         }
 
+        ParseSinkScope sink_scope(*this);
         ParseStartGuard psg(*this);
         if (beginParse(xsink, psg)) {
             return -1;
         }
 
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // finalize parsing, back out or commit all changes
         psg.handOver();
@@ -4510,9 +4601,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
         // release program-level parse lock
         return rc;
@@ -4579,12 +4668,14 @@ public:
                 return;
             }
 
+            ParseSinkScope sink_scope(*this);
             ParseStartGuard psg(*this);
             if (beginParse(xsink, psg, nested) || pendCreatorSandbox(pcs, xsink)) {
                 return;
             }
 
             startParsing(xsink, wS, wm);
+            sink_scope.arm();
 
             // save this file name for storage in the parse tree and deletion
             // when the QoreProgram object is deleted
@@ -4627,9 +4718,7 @@ public:
             }
             addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
             parseSink = nullptr;
-#endif
             warnSink = nullptr;
             // read with the parse lock held, which is released below
             skipped = only_first_except && exceptions_raised > 1 ? exceptions_raised : 0;
@@ -4690,12 +4779,14 @@ public:
             return;
         }
 
+        ParseSinkScope sink_scope(*this);
         ParseStartGuard psg(*this);
         if (beginParse(xsink, psg) || pendCreatorSandbox(pcs, xsink)) {
             return;
         }
 
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // parse text given
         psg.handOver();
@@ -4708,9 +4799,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
     }
 
@@ -4795,8 +4884,10 @@ public:
             return -1;
         }
 
+        ParseSinkScope sink_scope(*this);
         NonStandardParseFlagHelper nspfh(*this);
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // parse text given
         if (!internParsePending(xsink, code, label, orig_src, offset, false)) {
@@ -4806,9 +4897,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
         return *xsink ? -1 : 0;
     }
@@ -4896,8 +4985,10 @@ public:
         exp_code.append(code);
         exp_code += ");";
 
+        ParseSinkScope sink_scope(*this);
         NonStandardParseFlagHelper nspfh(*this);
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // parse text given; the Program had no code pending, so the parse state ends with the expression's parse
         if (!internParsePending(xsink, exp_code, label, orig_src, offset, false)) {
@@ -4911,9 +5002,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
 
         expression_mode = false;
@@ -5170,6 +5259,13 @@ public:
     }
 
     DLLLOCAL void doTopLevelInstantiation(ThreadLocalProgramData& tlpd) {
+        // the variables are instantiated at the base of the thread's stack of local variables in the Program, where
+        // the top-level code finds them; an entry made while a function of the Program runs in the thread (the
+        // callbacks of a debugger that a constant's initializer attaches, for example) leaves them for a later entry,
+        // as they would be instantiated in the frame of that function and dropped with it (qore#5860)
+        if (tlpd.lvstack.getFrameCount() >= 0) {
+            return;
+        }
         // instantiate top-level vars for this thread
         const LVList* lvl = sb.getLVList();
         if (lvl) {

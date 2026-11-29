@@ -3,6 +3,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 # test-exec-mode: children - its checks run in child qore processes started without an execution mode
+# test-platform: macos - the allocators of the Arrow memory pools of the dataframe module's native library
 
 %modern
 %no-child-restrictions
@@ -14,27 +15,40 @@
 
 %exec-class ParquetMemoryPoolTest
 
-#! issue #6171: Parquet and Arrow IPC reads and writes allocate from the module's Arrow memory pool only
-/** The module gives Arrow the system memory pool; the Parquet file reader, the Parquet column writers and the IPC
-    readers took Arrow's default pool instead (default_reader_properties(), WriterProperties::Builder and
-    IpcReadOptions::Defaults() all default to it), which is mimalloc or jemalloc in most Arrow builds, and so did
-    the Arrow schema that store_schema writes (arrow::ipc::SerializeSchema() ignores the pool it is given).  With
-    mimalloc, valgrind reported an "Invalid free()" for every block of that pool: it intercepts free() in
-    libmimalloc, and mi_free() is the same function there, while mi_malloc_aligned() is not intercepted.
+#! issues #6171 and #6210: Parquet and Arrow IPC reads and writes allocate from Arrow's default memory pool only
+/** The module allocates every Arrow and Parquet buffer from Arrow's default memory pool (arrow::default_memory_pool()),
+    which is the only pool that Arrow uses where it is given no pool or ignores the one given (the Arrow schema that
+    store_schema writes, for example), so that the module allocates from one pool.  The child script writes, reads
+    and round-trips data through every path that allocates from a pool, and prints the allocations from the pool of
+    each backend that the Arrow library supports; the test checks, with each backend made the default by
+    \c ARROW_DEFAULT_MEMORY_POOL and with the default of the Arrow build, that the script allocates from the default
+    pool and from no other.  Where the Arrow library supports one backend only (the system allocator, as in the
+    Fedora packages of Arrow), the default pool is the only pool, and the test cannot tell the pools apart.
 
-    The child script writes, reads and round-trips data through every such path; the test checks its results and,
-    when valgrind is available, that valgrind reports no error in it.
+    The child script also checks that the stored Arrow schema is written (a duration column is read back as
+    durations with it and as integers without it), and that a Program restricted with PO_NO_EXTERNAL_INFO cannot
+    use the pool statistics or the list of backends, which are external information, in its code or by name at run
+    time, while one without the restriction can.
+
+    valgrind cannot follow the memory of mimalloc, the default of the Debian and Ubuntu Arrow packages (it intercepts
+    free() in libmimalloc, where mi_free() is the same function, but not mi_malloc_aligned(), and so reports an
+    "Invalid free()" for every block of the pool), so the valgrind case runs the script with
+    \c ARROW_DEFAULT_MEMORY_POOL=system, as every valgrind run of code that uses Parquet or Arrow IPC must.
 */
 class ParquetMemoryPoolTest inherits QUnit::Test {
     public {
         const Expected = "whole: 200 rows, score sum 29850.0\n"
             "part: 100 rows, first id 150, columns [\"name\", \"id\"]\n"
             "schema: 200 rows, dtypes [\"int64\", \"string\", \"float64\", \"bool\"]\n"
+            "stored schema: durations [<time: 1 hour>, <time: 2 minutes>, <time: 3 seconds>], without it "
+                "[3600000000, 120000000, 3000000]\n"
             "ipc: 200 rows, last name name-3\n";
     }
 
     private {
         string qore_bin;
+        # the library path of the child processes
+        string lib_env;
         string env;
         string script;
     }
@@ -42,21 +56,94 @@ class ParquetMemoryPoolTest inherits QUnit::Test {
     constructor() : QUnit::Test("Parquet memory pool", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        env = sprintf("env -u DEBUGINFOD_URLS LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        env = "env -u DEBUGINFOD_URLS " + lib_env;
         script = get_script_dir() + "/data/parquet-memory-pool.q";
 
         addTestCase("results", \resultsTest());
+        addTestCase("backends", \backendsTest());
         addTestCase("valgrind", \valgrindTest());
         set_return_value(main());
     }
 
-    #! the child script reads back what it writes
+    #! the child script reads back what it writes, and allocates from the default pool of the Arrow build only
     private resultsTest() {
+        string out = runScript();
+        assertEq(Expected, out.substr(0, Expected.size()), out);
+        checkPools(out);
+    }
+
+    #! with each backend that the Arrow library supports made the default, the script allocates from it only
+    private backendsTest() {
+        list<string> backends = getBackends(runScript());
+        assertTrue(backends.contains("system"), sprintf("%y", backends));
+        foreach string backend in (backends) {
+            string out = runScript(backend);
+            assertEq(Expected, out.substr(0, Expected.size()), out);
+            checkPools(out, backend);
+        }
+    }
+
+    #! runs the child script, with the backend given as Arrow's default if any, and returns its output
+    private string runScript(*string backend) {
         TmpDir tmp("parquet-memory-pool");
         int rc;
-        string out = backquote(sprintf("%s %s -b %s %s 2>&1", env, qore_bin, script, tmp.path), \rc);
+        string child_env = backend
+            ? sprintf("%s ARROW_DEFAULT_MEMORY_POOL=%s", env, backend)
+            : "env -u DEBUGINFOD_URLS -u ARROW_DEFAULT_MEMORY_POOL " + lib_env;
+        string out = backquote(sprintf("%s %s -b %s %s 2>&1", child_env, qore_bin, script, tmp.path), \rc);
         assertEq(0, rc, "the child script ends normally: " + out);
-        assertEq(Expected, out);
+        return out;
+    }
+
+    #! returns the backends that the child script reports the Arrow library supports
+    private list<string> getBackends(string out) {
+        *string backends = (out =~ x/^backends: ([\w,]+)$/m)[0];
+        assertTrue(exists backends, out);
+        return backends.split(",");
+    }
+
+    #! checks that the child script allocated from the default pool (that of the backend given, if any) only
+    private checkPools(string out, *string backend) {
+        *string default_backend = (out =~ x/^default: (\w+)$/m)[0];
+        assertTrue(exists default_backend, out);
+        if (backend) {
+            assertEq(backend, default_backend, "ARROW_DEFAULT_MEMORY_POOL is honoured");
+        }
+        list<string> backends = getBackends(out);
+        assertTrue(backends.contains(default_backend), out);
+        # the pool statistics are consistent, and a backend that Arrow does not support is reported as such
+        assertRegex("(?m)^system pool: system, 0 <= bytes in use <= bytes in total: True$", out);
+        assertRegex("(?m)^unsupported backend: DATAFRAME-ERROR: Arrow memory pool backend 'no-such-allocator' is "
+            "not supported by this Arrow build", out);
+        # the pool statistics and the backends are external information
+        foreach string method in (("getArrowMemoryPoolInfo", "getArrowMemoryBackends")) {
+            assertRegex(sprintf("(?m)^unrestricted %s: %s$", method,
+                method == "getArrowMemoryPoolInfo" ? "hash" : "list"), out);
+            assertRegex(sprintf("(?m)^restricted %s: PARSE-EXCEPTION: .*'DataFrame::%s\\(\\)'.*functional domain: "
+                "EXTERNAL_INFO \\(restricted by PO_NO_EXTERNAL_INFO\\)$", method, method), out);
+            assertRegex(sprintf("(?m)^unrestricted %s at run time: %s$", method,
+                method == "getArrowMemoryPoolInfo" ? "hash" : "list"), out);
+            assertRegex(sprintf("(?m)^restricted %s at run time: INVALID-FUNCTION-ACCESS: .*DataFrame::%s\\(.*"
+                "functional domain: EXTERNAL_INFO \\(restricted by PO_NO_EXTERNAL_INFO\\)$", method, method), out);
+        }
+
+        hash<string, list<int>> pools;
+        list<auto> fields = (out =~ x/^pool (\w+): (-?\d+) allocations, (-?\d+) bytes$/mg) ?? ();
+        for (int i = 0; i < fields.size(); i += 3) {
+            pools{fields[i]} = (fields[i + 1].toInt(), fields[i + 2].toInt());
+        }
+        assertEq(backends, keys pools, out);
+        foreach hash<auto> i in (pools.pairIterator()) {
+            if (i.key == default_backend) {
+                # the script writes and reads 200 rows several times: hundreds of allocations, tens of kilobytes
+                assertGt(100, i.value[0], sprintf("allocations from the default pool %y", i.key));
+                assertGt(10000, i.value[1], sprintf("bytes allocated from the default pool %y", i.key));
+            } else {
+                assertEq((0, 0), i.value, sprintf("allocations and bytes from pool %y, which is not the default",
+                    i.key));
+            }
+        }
     }
 
     #! valgrind reports no error in the child script
@@ -73,11 +160,14 @@ class ParquetMemoryPoolTest inherits QUnit::Test {
         # valgrind cannot run AVX-512 instructions, which Arrow selects at run time on a CPU that has them (its
         # bit-unpacking routines, for example); ARROW_USER_SIMD_LEVEL limits that choice to AVX2, which valgrind runs
         # (it only lowers the level that Arrow detects, so a CPU without AVX2 is unaffected), issue #6375
-        string out = backquote(sprintf("%s QORE_PCRE2_NO_JIT=1 ARROW_USER_SIMD_LEVEL=AVX2 %s --leak-check=no "
+        # valgrind cannot follow the memory of mimalloc or jemalloc (see above)
+        string out = backquote(sprintf("%s QORE_PCRE2_NO_JIT=1 ARROW_USER_SIMD_LEVEL=AVX2 "
+            "ARROW_DEFAULT_MEMORY_POOL=system %s --leak-check=no "
             "--error-exitcode=99 %s -b %s %s 2>&1", env, valgrind, qore_bin, script, tmp.path), \rc);
         assertEq(0, rc, "valgrind reports no error: " + out);
         assertRegex("ERROR SUMMARY: 0 errors", out, "valgrind reports no error");
         assertTrue(out.find(Expected) >= 0, "the child script reads back what it writes: " + out);
+        checkPools(out, "system");
     }
 
     #! returns the path of valgrind, if it is in the PATH

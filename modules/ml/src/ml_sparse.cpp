@@ -27,6 +27,38 @@
 
 #include "ml_sparse.h"
 
+#include <cmath>
+#include <new>
+
+//! Converts the row or column of a triplet to an index of a dimension of the given size
+/** An index is an integer in the range of the dimension; a float value is one when it is finite and integral.
+
+    @return 0 if OK, -1 if an \c ML-SPARSE-ERROR exception was raised
+*/
+static int sparseTripletIndex(QoreValue v, int size, size_t i, const char* what, int& out, ExceptionSink* xsink) {
+    int64 idx;
+    qore_type_t t = v.getType();
+    if (t == NT_FLOAT || t == NT_NUMBER) {
+        double d = v.getAsFloat();
+        if (!std::isfinite(d) || d != std::trunc(d) || d < 0 || d >= size) {
+            xsink->raiseException("ML-SPARSE-ERROR",
+                "triplet element %zu has a %s index that is not an integer in the range 0..%d", i, what, size - 1);
+            return -1;
+        }
+        idx = static_cast<int64>(d);
+    } else {
+        idx = v.getAsBigInt();
+    }
+    if (idx < 0 || idx >= size) {
+        xsink->raiseException("ML-SPARSE-ERROR",
+            "triplet element %zu has a %s index of " QLLD " that is outside the range 0..%d", i, what, (int64)idx,
+            size - 1);
+        return -1;
+    }
+    out = static_cast<int>(idx);
+    return 0;
+}
+
 SparseMatrixXd denseToSparse(const MatrixXd& dense, double threshold) {
     std::vector<Eigen::Triplet<double>> triplets;
 
@@ -83,25 +115,29 @@ SparseMatrixXd qoreTripletListToSparse(int rows, int cols,
                 return SparseMatrixXd(0, 0);
             }
 
-            int r = static_cast<int>(rv.getAsBigInt());
-            int c = static_cast<int>(cv.getAsBigInt());
-            double v = vv.getAsFloat();
-
-            if (r < 0 || r >= rows || c < 0 || c >= cols) {
-                xsink->raiseException("ML-SPARSE-ERROR",
-                    "triplet element %zu has out-of-bounds indices (%d, %d) for matrix of size (%d, %d)",
-                    i, r, c, rows, cols);
+            // each index must be in the range of its dimension, before it is narrowed to the index type
+            int r, c;
+            if (sparseTripletIndex(rv, rows, i, "row", r, xsink)
+                || sparseTripletIndex(cv, cols, i, "column", c, xsink)) {
                 return SparseMatrixXd(0, 0);
             }
+            double v = vv.getAsFloat();
 
             eigen_triplets.emplace_back(r, c, v);
         }
     }
 
-    SparseMatrixXd sparse(rows, cols);
-    sparse.setFromTriplets(eigen_triplets.begin(), eigen_triplets.end());
-    sparse.makeCompressed();
-    return sparse;
+    // the dimensions are given by the caller, so the index arrays of the matrix are not bounded by the data
+    try {
+        SparseMatrixXd sparse(rows, cols);
+        sparse.setFromTriplets(eigen_triplets.begin(), eigen_triplets.end());
+        sparse.makeCompressed();
+        return sparse;
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-SPARSE-ERROR", "not enough memory for a sparse matrix of %d rows and %d columns",
+            rows, cols);
+        return SparseMatrixXd(0, 0);
+    }
 }
 
 QoreListNode* sparseToQoreTripletList(const SparseMatrixXd& sparse,

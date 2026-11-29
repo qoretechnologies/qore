@@ -84,6 +84,11 @@ module MysqlSqlUtil {
     To use other types, use the \c "native_type" @ref SqlUtil::AbstractTable::ColumnDescOptions "column description option" with the
     native MySQL type name instead (under the \c "driver" and \c "mysql" keys for schemas supporting multiple databases).
 
+    With a \c BIGINT \c UNSIGNED key, upserts and \c delete_others compare a float with the integer that the
+    server stores in the current SQL mode. To supply the exact maximum (18446744073709551615), use a Qore
+    \c number or a decimal string. MySQL 8 rejects the float immediately below 2^64 (18446744073709549568)
+    in strict mode and stores the maximum in non-strict mode. MariaDB stores that float exactly.
+
     @subsection mysql_column_notnull NOT NULL Constraints on MySQL
 
     MySQL currently does not support firing "before insert" or "before update" triggers before constraints are checked, so in other databases
@@ -2995,7 +3000,7 @@ end";
                     case "integer":
                     case "bigint": {
                         bool unsigned = (row.column_type =~ /unsigned/i);
-                        type = unsigned ? "unsigned" : "signed";
+                        type = unsigned ? (dt == "bigint" ? "bigint unsigned" : "unsigned") : "signed";
                         if (!exists clamp) {
                             clamp = !isStrictSqlMode();
                         }
@@ -3043,6 +3048,19 @@ end";
             # an integer type with the range of the column to clamp the value to (issue #6689)
             *string range = (type =~ x/@(.*)$/)[0];
             string base = range ? type.substr(0, type.find("@")) : type;
+            if (base == "bigint unsigned") {
+                # MySQL's unsigned CAST of a DOUBLE saturates at 2^63. A direct cast to DECIMAL loses digits (#6696).
+                if (val.typeCode() == NT_FLOAT && val >= 9223372036854775808.0) {
+                    # MySQL 8 rejects even the last double below 2^64 in strict mode, or clamps it to UINT64_MAX.
+                    # MariaDB stores that double exactly. Both servers reject or clamp from 2^64 onwards.
+                    if (val >= 18446744073709551616.0 || (val == 18446744073709549568.0
+                            && ds.getServerVersion() >= 80000 && ds.getServerVersion() < 100000)) {
+                        return range ? "clamped unsigned double" : "out-of-range unsigned double";
+                    }
+                    return "high unsigned double";
+                }
+                base = "unsigned";
+            }
             if (base != "signed" && base != "unsigned") {
                 return type;
             }
@@ -3064,7 +3082,7 @@ end";
             if (val.typeCode() != NT_FLOAT && val.typeCode() != NT_INT) {
                 return "decimal(65,0)";
             }
-            return type;
+            return base;
         }
 
         #! returns the SQL expression that converts a key value to the type of its column (issues #6635, #6689)
@@ -3073,6 +3091,18 @@ end";
             converted to \c decimal(65,0), a float (\c "double@...") rounded to the nearest integer first, ties to even
         */
         private string getKeyCastExpr(string expr, string type) {
+            switch (type) {
+                case "high unsigned double":
+                    # Every double in [2^63, 2^64) is even. Its half is below 2^63, where the unsigned cast is
+                    # exact; the integer multiplication restores the original key without a floating-point comparison.
+                    return sprintf("(cast(%s * 0.5e0 as unsigned) * 2)", expr);
+                case "clamped unsigned double":
+                case "out-of-range unsigned double":
+                    # Keep the bind placeholder. A strict lookup must match no key; an insert will give MySQL's
+                    # out-of-range error. A non-strict lookup must match the key that the insert stored.
+                    return sprintf("case when %s is not null then %s end", expr,
+                        type == "clamped unsigned double" ? "18446744073709551615" : "null");
+            }
             int i = type.find("@");
             if (i < 0) {
                 return sprintf("cast(%s as %s)", expr, type);

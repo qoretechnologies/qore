@@ -338,6 +338,14 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     The blocking methods and the poll operations returned by @ref startPollSendRecv() deliver the same body for
     the same response.
 
+    A text body that is not valid in its character encoding is checked (since %Qore 3.0; issue #6554), also in a
+    response with an error status: a body of HTML or other text (or a body without a \c Content-Type) is given in
+    \c ISO-8859-1 with its bytes unchanged, as the declared charset of a page is often wrong, and a body of a
+    structured type (JSON, YAML, XML, form data, server-sent events, CSS, JavaScript) raises
+    \c INVALID-ENCODING, as its data cannot be parsed; the RestClient module, which is built on this class, does the
+    same.  A response header field value that is not valid UTF-8 is given in \c ISO-8859-1, as the obs-text of
+    RFC 9110.
+
     @since %Qore 3.0
 
     @section httpclient_early_response Responses Sent Before the Request Was Read
@@ -3293,6 +3301,9 @@ HTTPClient::setURL(string url) [flags=NAMED_ARGS] {
 *string url = httpclient.getURL();
     @endcode
 
+    @note an IPv6 host is given in brackets and the path of a UNIX domain socket with every reserved character
+    URL-encoded, so that the URL is not ambiguous (since %Qore 3.0; issue #7236)
+
     @see getSafeURL()
  */
 *string HTTPClient::getURL(int code = URL_NORMAL) [flags=CONSTANT,NAMED_ARGS] {
@@ -3363,6 +3374,9 @@ nothing HTTPClient::setProxyURL(string url) [flags=NAMED_ARGS] {
 *string proxy_url = httpclient.getProxyURL();
     @endcode
 
+    @note an IPv6 host is given in brackets and the path of a UNIX domain socket with every reserved character
+    URL-encoded, so that the URL is not ambiguous (since %Qore 3.0; issue #7236)
+
     @see getSafeProxyURL()
 
     @since %Qore 3.0 the \a code parameter
@@ -3379,6 +3393,9 @@ nothing HTTPClient::setProxyURL(string url) [flags=NAMED_ARGS] {
     @code{.py}
 *string url = httpclient.getSafeProxyURL();
     @endcode
+
+    @note an IPv6 host is given in brackets and the path of a UNIX domain socket with every reserved character
+    URL-encoded, so that the URL is not ambiguous (since %Qore 3.0; issue #7236)
 
     @see getProxyURL()
 

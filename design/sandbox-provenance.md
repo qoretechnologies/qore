@@ -267,7 +267,15 @@ code, has `qore_object_private::capability_origin` set; so does an object that a
 (nested lending). The flag is computed with the creation origin in `qore_capture_sandbox_provenance()`;
 `qore_creation_by_lending_code()` requires a non-module Program on the stack, or a capability frame that is newer
 (by grant `seq`) than the innermost module initialization barrier, so the state that a library creates in its
-initialization, also in a first load inside a lent method, or for nobody is not lent.
+initialization, also in a first load inside a lent method, or for nobody is not lent. A module that is not library
+code (loaded by its path or found through a module path that a Program added) has no barrier when unrestricted code
+loads it, as its code runs with the restrictions of that code; every `QoreModuleInitSandboxBarrierHelper` therefore
+also marks the load and initialization of any module with its `QoreModuleStateInitMarker` member, which sets
+`ThreadData::module_init_seq` (a `grant_seq` number, saved and restored, with no allocation). As every barrier is set
+by such a helper just after its mark, the mark also stands for the innermost barrier: `qore_creation_by_lending_code()`
+reads only the mark, and treats one newer than the innermost capability frame as it treated a barrier: the objects
+created then are the module's state, which every Program that requires the module reaches, and are not lent
+(qore#7870).
 
 The grant is not set per call: `ProgramThreadCountContextHelper::set()` with the receiver (the method-call entry points:
 `CodeEvaluationHelper`, the JIT fast method paths and the IR interpreter's inline method calls) pushes a
@@ -303,6 +311,23 @@ Program is not counted, the provenance frames from the one innermost at entry do
 `QORE_GRANT_LENT_DOMAINS` (file system, network, external information) are lent; the other domains and the loading
 of native code are decided as without it. The user-facing text is `sandbox_lent_objects` in
 doxygen/lang/222_sandboxing.dox.tmpl. Tests: examples/test/qore/security/caller-restriction-capability.qtest.
+
+Ownership rule (qore#7945): restricted or sandboxed code works with its own connections and their clients and with what
+trusted code lends it: for code that may not receive the host's secrets, `get_connection*()` use only the caller-scoped
+provider modules (qore#6844; in Qorus, its own group's connections), while other restricted code is trusted with the
+host's registered connections; a borrower sees exactly what it is lent, so a lent object's configuration or credentials
+reaching its borrower is not a cross-owner leak.  Security triage of such a report first establishes a concrete
+cross-owner scenario (who owns the object, which restricted code borrows it, why the borrower must not read it) before
+any core change (a member read filter, redaction of lent objects) is considered.  What a lent object holds without
+lending it stays with its owner: a data provider does not give restricted code that it is lent the connection that it
+was created from, while restricted code that created the provider gets it: the provider records its creator
+(`SandboxManager::getCallerProgramId()` in a transient member initializer, which also runs at deserialization: the
+code that deserializes it owns it; a copy keeps it; a GCS or SendCloud child gets it, a Mailgun child, whose key comes
+from a client that can be lent, has none), and each getter calls
+`AbstractConnection::checkCallerMayReceiveConnection()` (returns False for unrestricted code; refuses non-owners that
+only parse options restrict, which `checkSecretAccess()` lets through) and, if it returns True,
+`SandboxManager::checkSecretAccess()` itself (code that a sandbox restricts; a helper in between would make the check
+see library code as the caller).  User-facing text: `sandbox_lent_ownership`.
 
 The state of a lent object is withheld as for sandboxed code (qore#7983): `QoreSerializationCaller::restricts()`, the
 one rule of formatting (`QoreObject::getAsString()`) and of serialization and deserialization (qore#7146), also takes
