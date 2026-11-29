@@ -3460,14 +3460,7 @@ public class HttpAsyncSocketIoController {
             try {
                 submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
             } catch (hash<ExceptionInfo> ex) {
-                # the listening socket was deleted after the test above (qore#8017): the listener accepts no more,
-                # also if this was its last accept operation
-                if (ex.err == "HTTP-ACCEPT-POLL-ERROR" || ex.err == "OBJECT-ALREADY-DELETED") {
-                    stopAcceptingOfDeleted(owner, "listening socket");
-                } else {
-                    log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s",
-                        owner, ex.err, ex.desc);
-                }
+                endFailedAcceptReplenish(ex, owner);
             }
         } else {
             log(LoggerLevel::WARN, "NOT REPLENISHING accept for owner=%s (has_listener=%y cnt=%d)",
@@ -3498,6 +3491,22 @@ public class HttpAsyncSocketIoController {
             };
         }
         handleAcceptComplete(linfo, output);
+    }
+
+    #! Handles the failure of the submission of an accept operation that replaces a completed one
+    /** A listening socket that was deleted after the test of handleAcceptResult() (qore#8017) stops the listener's
+        accepts, also if this was its last accept operation; another error is logged.  A method of its own, so that
+        its code is out of the path of every accept
+
+        @param ex the error of the submission
+        @param owner the hash that the listener is registered with
+    */
+    private:internal endFailedAcceptReplenish(hash<ExceptionInfo> ex, string owner) {
+        if (ex.err == "HTTP-ACCEPT-POLL-ERROR" || ex.err == "OBJECT-ALREADY-DELETED") {
+            stopAcceptingOfDeleted(owner, "listening socket");
+        } else {
+            log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner, ex.err, ex.desc);
+        }
     }
 
     #! Handles the result of an accept of a listener whose async target was deleted (qore#8011)
