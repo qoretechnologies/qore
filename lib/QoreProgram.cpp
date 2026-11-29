@@ -1980,8 +1980,10 @@ QoreValue qore_program_private_base::getProcessInfoValue(const Var* v) const {
     if (v == env_var) {
         return ENV ? QoreValue(ENV->copy()) : QoreValue(new QoreHashNode(autoTypeInfo));
     }
+    // an application that embeds the library without a command line (qore_setup_argv() is not called) has no
+    // ARGV and no QORE_ARGV: the variables, whose type is a list, get an empty list
     QoreListNode* l = v == argv_var ? ARGV : QORE_ARGV;
-    return l ? QoreValue(l->copy()) : QoreValue();
+    return l ? QoreValue(l->copy()) : QoreValue(new QoreListNode(stringTypeInfo));
 }
 
 void qore_program_private_base::fillProcessInfoVars() {

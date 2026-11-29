@@ -991,7 +991,8 @@ public:
     DLLLOCAL QoreValue getRestrictedProcessInfoValue(const Var* v) const;
 
     //! returns the value that a process-information variable has in a Program created without the restriction of
-    //! external information: a copy of the process's \c ENV, \c ARGV or \c QORE_ARGV
+    //! external information: a copy of the process's \c ENV, \c ARGV or \c QORE_ARGV, or an empty list for
+    //! \c ARGV and \c QORE_ARGV if the process has none (qore_setup_argv() was not called)
     DLLLOCAL QoreValue getProcessInfoValue(const Var* v) const;
 
     //! gives the process-information variables the values that they have in a Program created without the

@@ -26,8 +26,8 @@ string sub run_program(string label, int po) {
     p.setExecMode(Modes{mode});
     try {
         p.loadModule(mod);
-        p.parse(sprintf("string sub t() { return %s::get_info(%y) + \" own ENV=\" + (ENV.%s ?? \"-\") "
-            "+ \" own ARGV=\" + ARGV.size(); }", ns, VarName, VarName), label);
+        p.parse(sprintf("string sub t() { return %s::get_info() + \" own ENV=\" + (ENV.%s ?? \"-\") "
+            "+ \" own ARGV=\" + ARGV.size(); }", ns, VarName), label);
         return sprintf("%s: %s", label, p.callFunction("t"));
     } catch (hash<ExceptionInfo> ex) {
         return sprintf("%s: %s: %s", label, ex.err, ex.desc);

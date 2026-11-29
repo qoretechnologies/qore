@@ -13,6 +13,7 @@
 %requires FsUtil
 %requires Util
 %requires ../../../TestInterpreter.qm
+%requires ../../../QoreBuildTree.qm
 
 %exec-class ModuleDomainsProcessInfoTest
 
@@ -66,6 +67,7 @@ class ModuleDomainsProcessInfoTest inherits QUnit::Test {
             \testDeclaredAot());
         addTestCase("a library module not declaring EXTERNAL_INFO keeps the restriction", \testUndeclared());
         addTestCase("a module loaded by its path keeps the restriction", \testByPath());
+        addTestCase("an application that embeds the library without a command line", \testEmbeddedHost());
         set_return_value(main());
     }
 
@@ -142,6 +144,35 @@ class ModuleDomainsProcessInfoTest inherits QUnit::Test {
         # the module's Program is restricted from external information if a restricted Program loads it first
         check("restricted-first", "Q6954NoInfo", "Q6954NoInfo", fixture_dir, Empty, "undeclared");
         check("unrestricted-first", "Q6954NoInfo", "Q6954NoInfo", fixture_dir, processValues(), "undeclared");
+    }
+
+    #! an application that embeds the library and never gives it a command line (qore_setup_argv()): the process has
+    #! no ARGV and no QORE_ARGV, and the module's variables get empty lists without an exception
+    testEmbeddedHost() {
+        string cxx = ENV.CXX ?? "c++";
+        if (!trim(backquote("command -v " + shellQuote(cxx) + " || true"))) {
+            testSkip(sprintf("no C++ compiler %y to build the test driver; set CXX to use another one", cxx));
+        }
+        string root = normalize_dir(get_script_dir() + "/../../../../..");
+        string driver = tmp.path + "/embedded-host";
+        *list<*string> m = (Qore::CFLAGS =~ x/(-mmacosx-version-min=\S+)/);
+        list<string> flags = (m ? (m[0],) : ()) + QoreBuildTree::sanitizer_flags(libqore_dir);
+        int rc;
+        # -Wl,-rpath lets the driver find libqore on macOS, where LD_LIBRARY_PATH means nothing
+        string out = backquote(sprintf("%s -std=c++20 -g -I%s -I%s %s -L%s -Wl,-rpath,%s -lqore -ldl %s -o %s 2>&1",
+            shellQuote(cxx), shellQuote(root + "/include"), shellQuote(libqore_dir + "/include"),
+            shellQuote(fixture_dir + "/embedded-host.cpp"), shellQuote(libqore_dir), shellQuote(libqore_dir),
+            (map shellQuote($1), flags).join(" "), shellQuote(driver)), \rc);
+        assertEq(0, rc, "the driver must build: " + out);
+        string err_path = tmp.path + "/embedded-host.err";
+        out = backquote(sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s "
+            "Q6954_PROCESS_INFO_VAR=%s %s 2>%s", shellQuote(libqore_dir), shellQuote(libqore_dir),
+            shellQuote(fixture_dir), DummyValue, shellQuote(driver), shellQuote(err_path)));
+        string err = ReadOnlyFile::readTextFile(err_path) ?? "";
+        string empty = sprintf("ENV=%s ARGV=0 QORE_ARGV=0", DummyValue);
+        assertEq("restricted: " + empty + "\nunrestricted: " + empty + "\n", out, "stderr: " + err);
+        # the module's variables were filled without an exception
+        assertEq("", err);
     }
 
     testByPath() {
