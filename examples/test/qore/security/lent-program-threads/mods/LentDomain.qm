@@ -1,0 +1,50 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module with a function that declares the external-information domain (see ../lent-program-threads.q)
+
+%modern
+
+module LentDomain {
+    version = "1.0";
+    desc = "a module for lent-program-threads.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LentDomain {
+    #! a function in the external-information domain: its caller is checked when it is entered
+    public string sub info() [dom=EXTERNAL_INFO] {
+        return "info";
+    }
+
+    #! a serializable class of the module holding data: Serializable keeps no private data for its objects
+    public class Ser inherits Serializable {
+        public {
+            int v = 3;
+        }
+    }
+
+    #! a Queue class of the module: the values in its queue are looked at as those of a Queue
+    public class ModQueue inherits Queue {
+    }
+
+    #! an object of the module: its methods check the restrictions of the code that created it as well
+    public class Obj {
+        public {
+            #! code that the object holds, which its methods can call
+            *code c;
+        }
+
+        #! calls the code that the object holds
+        auto run() {
+            return c ? c() : NOTHING;
+        }
+
+        #! returns whether the calling code is restricted from external information
+        bool restricted() {
+            return SandboxManager::isCallerRestricted(DOM_EXTERNAL_INFO);
+        }
+    }
+}

@@ -82,10 +82,11 @@ public class FileCopyDataProvider inherits FileDataProviderBase {
         checkReadOnly("copy");
         # everything read and written, also through the symbolic links that are followed, must be under the root
         # directory, also if the paths change after they were checked (qore#7821)
+        # relative to the root directory for code restricted from external information (qore#7954)
         return {
-            "target": runConfined(string sub () {
+            "target": getResponsePath(runConfined(string sub () {
                 return copy_path(req.source, req.target, req.follow_symlinks, req.overwrite);
-            }),
+            })),
         };
     }
 

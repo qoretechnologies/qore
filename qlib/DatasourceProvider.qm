@@ -33,6 +33,18 @@ module DatasourceProvider {
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
     license = "MIT";
+    init = sub () {
+        # the trusted build that loads the datasource provider modules of the environment, also for code restricted
+        # from external information (qore#7693); it can only be created by code that no sandbox governs and that may
+        # use the UNCONTROLLED_API domain (the method is called by name, so that any Program can load the module):
+        # without it, the modules are loaded directly, which such code cannot do (fail closed)
+        try {
+            Priv::provider_build = call_static_method("SandboxManager", "createTrustedBuildCall",
+                \Priv::load_provider_intern());
+        } catch (hash<ExceptionInfo> ex) {
+            # no build: the modules are loaded directly (fail closed for restricted callers)
+        }
+    };
 }
 
 /** @mainpage DatasourceProvider Module
@@ -194,7 +206,7 @@ string connstr = get_ds_string(str);
             list<string> pl = ENV.QORE_DATASOURCE_PROVIDERS.split(PathSep);
             foreach string mod in (pl) {
                 try {
-                    *string rv = try_get_ds_string(mod, str, host);
+                    *string rv = try_get_ds_string($#, mod, str, host);
                     if (exists rv) {
                         return rv;
                     }
@@ -243,7 +255,7 @@ string connstr = get_ds_string(str);
             list<string> pl = ENV.QORE_DATASOURCE_PROVIDERS.split(PathSep);
             foreach string mod in (pl) {
                 try {
-                    rv += try_get_ds_hash(mod, host);
+                    rv += try_get_ds_hash($#, mod, host);
                 } catch (hash<ExceptionInfo> ex) {
                     # see get_ds_string()
                     if (verbose && SandboxManager::isTerminalIoAllowed()) {
@@ -298,20 +310,42 @@ namespace Priv {
         }
     }
 
-    # loads the module in a Program of its own; for code that may not receive the host's secrets, returns the
-    # Program only for a module that resolves names for the calling code, and gives no error of the other modules,
-    # which are the host's (qore#6844)
-    *Program sub load_provider(string mod, string script_path, bool host) {
+    # the trusted build that loads a module of QORE_DATASOURCE_PROVIDERS (see the module's init); no value if the
+    # module was initialized under a sandbox or by a Program that may not use the UNCONTROLLED_API domain
+    our *code provider_build;
+
+    # loads the module of QORE_DATASOURCE_PROVIDERS at the given index into a Program of its own: called through
+    # provider_build, it builds only from the environment that the process started with (the module's ENV, which
+    # setenv() does not change); the caller gives only the index and the name it read there, which is compared
+    # (qore#7693)
+    Program sub load_provider_intern(int index, string mod) {
+        list<string> mods = ENV.QORE_DATASOURCE_PROVIDERS ? ENV.QORE_DATASOURCE_PROVIDERS.split(PathSep) : ();
+        if (index < 0 || index >= mods.size() || mods[index] != mod) {
+            throw "DATASOURCE-ERROR", sprintf("QORE_DATASOURCE_PROVIDERS has no module %y at index %d", mod, index);
+        }
         Program p();
+        p.loadModule(mods[index]);
+        return p;
+    }
+
+    # loads the module at the given index of QORE_DATASOURCE_PROVIDERS in a Program of its own
+    Program sub load_provider_build(int index, string mod) {
+        return provider_build ? call_function(provider_build, index, mod) : load_provider_intern(index, mod);
+    }
+
+    # loads the module at the given index of QORE_DATASOURCE_PROVIDERS in a Program of its own; for code that may not
+    # receive the host's secrets, returns the Program only for a module that resolves names for the calling code, and
+    # gives no error of the other modules, which are the host's (qore#6844)
+    *Program sub load_provider(int index, string mod, string script_path, bool host) {
         if (host) {
-            p.loadModule(mod);
+            Program p = load_provider_build(index, mod);
             # we cannot make the following call before the Program::loadModule() call or it will break loading
             # modules from relative paths
             p.setScriptPath(script_path);
             return p;
         }
         try {
-            p.loadModule(mod);
+            Program p = load_provider_build(index, mod);
             p.setScriptPath(script_path);
             if (is_caller_scoped(p)) {
                 return p;
@@ -323,16 +357,16 @@ namespace Priv {
 
     # returns the datasource string from the module; for code that may not receive the host's secrets, only from a
     # module that resolves names for the calling code, otherwise NOTHING
-    *string sub try_get_ds_string(string mod, string str, bool host) {
+    *string sub try_get_ds_string(int index, string mod, string str, bool host) {
         # the script path appears in exception locations (issue #6988)
-        *Program p = load_provider(mod, sprintf("Qore::DatasourceProvider(%s,%s)", mod, get_ds_desc(str)), host);
+        *Program p = load_provider(index, mod, sprintf("Qore::DatasourceProvider(%s,%s)", mod, get_ds_desc(str)), host);
         return p ? p.callFunction("get_mod_ds_string", str) : NOTHING;
     }
 
     # returns the datasource strings of the module; for code that may not receive the host's secrets, only those of
     # a module that resolves names for the calling code
-    *hash<string, string> sub try_get_ds_hash(string mod, bool host) {
-        *Program p = load_provider(mod, sprintf("Qore::DatasourceProvider(%s)", mod), host);
+    *hash<string, string> sub try_get_ds_hash(int index, string mod, bool host) {
+        *Program p = load_provider(index, mod, sprintf("Qore::DatasourceProvider(%s)", mod), host);
         return p ? p.callFunction("get_mod_ds_hash") : NOTHING;
     }
 }
