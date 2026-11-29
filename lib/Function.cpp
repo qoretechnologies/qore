@@ -1938,6 +1938,55 @@ static QORE_INTERN_ALWAYS_INLINE int check_sandbox_uncontrolled_api(const QoreFu
     return check_sandbox_restricted_builtin(func, variant, functionality, xsink);
 }
 
+// returns the domain bits of \a dom that the parse options \a po do not allow (QDOM_DEFAULT if all are allowed)
+static int64 qore_denied_domains(int64 dom, const QoreParseOptions& po);
+
+int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, const char* member,
+        ExceptionSink* xsink) {
+    assert(domain);
+    assert(xsink);
+    // the restrictions of the code that makes the access, as for a builtin method of the class whose variant is
+    // found when the call is made (QoreFunction::runtimeFindVariant()); the uncontrolled API domain of a class that
+    // another Program owns is not checked against them, as for a method call of the class, which enters that Program:
+    // its objects that the code holds are capabilities of that Program (qore#7543); a sandbox that governs the code
+    // still refuses it (below)
+    int64 caller_domain = domain;
+    if ((caller_domain & QDOM_UNCONTROLLED_API)
+            && qore_class_private::get(cls)->ownedByOtherProgramForCall(getProgram())) {
+        caller_domain &= ~QDOM_UNCONTROLLED_API;
+    }
+    if (int64 denied = caller_domain ? qore_denied_domains(caller_domain, runtime_get_parse_options()) : 0) {
+        std::string class_path = cls.getNamespacePath(true);
+        if (member) {
+            xsink->raiseException("INVALID-FUNCTION-ACCESS", "parse options do not allow access to builtin member "
+                "'%s::%s'; functional domain: %s", class_path.c_str(), member,
+                qore_describe_source_domains(denied).c_str());
+        } else {
+            xsink->raiseException("INVALID-FUNCTION-ACCESS", "parse options do not allow access to a builtin static "
+                "variable of class '%s'; functional domain: %s", class_path.c_str(),
+                qore_describe_source_domains(denied).c_str());
+        }
+        return -1;
+    }
+    // as check_sandbox_restricted_builtin() for a builtin method of the class
+    if ((domain & QDOM_EXTERNAL_INFO) && qore_lent_program_refuses_external_info_builtin()) {
+        std::string class_path = cls.getNamespacePath(true);
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code restricted from "
+            "external information cannot access %s%s%s of builtin class '%s'; functional domain: EXTERNAL_INFO",
+            member ? "member '" : "a static variable", member ? member : "", member ? "'" : "", class_path.c_str());
+        return -1;
+    }
+    if ((domain & QDOM_UNCONTROLLED_API)
+            && !qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)) {
+        std::string class_path = cls.getNamespacePath(true);
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the sandbox that governs the calling code does not allow "
+            "access to %s%s%s of uncontrolled API class '%s' (see SandboxManager::setUncontrolledApiPolicy())",
+            member ? "member '" : "a static variable", member ? member : "", member ? "'" : "", class_path.c_str());
+        return -1;
+    }
+    return 0;
+}
+
 #ifdef DEBUG
 thread_local bool qore_dbg_runtime_chosen_variant = false;
 #endif

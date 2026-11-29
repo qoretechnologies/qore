@@ -1623,6 +1623,26 @@ typedef std::map<const qore_class_private*, const qore_class_private*> cls_conte
 // list of inherited member info data structures for initialization
 typedef std::deque<const QoreMemberInfo*> member_info_list_t;
 
+//! Refuses the builtin code of a class with functional domains that serves a member access (qore#8026)
+/** The accessors of a declared member held in external storage (QoreClass::addBuiltinMemberWithAccessors()), the
+    member write gate of a class (QoreClass::setMemberWriteGate()) and the accessors of a static variable
+    (QoreClass::addBuiltinStaticVarWithAccessors()) are builtin code of the class that registered them, which a member
+    access runs as a method call runs a builtin method of the class; the access is decided as such a call is, by the
+    functional domains of that class (\a domain): against the runtime parse options of the code that makes the access,
+    the restriction from external information of a host Program called for a borrower, and a sandbox that governs the
+    code and refuses uncontrolled APIs (as check_sandbox_restricted_builtin() in Function.cpp decides for a method)
+
+    @param domain the functional domains of the class; must not be QDOM_DEFAULT (the callers test it first, so that
+    the accesses of the classes without domains cost a test)
+    @param cls the class, for the error message
+    @param member the name of the member, or nullptr for a static variable
+    @param xsink for the INVALID-FUNCTION-ACCESS exception that a refused access raises
+
+    @return 0 if the access may proceed, -1 if it is refused (an exception was raised)
+*/
+DLLLOCAL int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, const char* member,
+        ExceptionSink* xsink);
+
 //! the accessors of a declared member whose value is held in external storage owned by a module
 /** shared by the declaring class's member and every copy inherited by a subclass; the module data is released when
     the last of them is destroyed
@@ -2151,6 +2171,10 @@ public:
     //! reads the value from external storage; returns a new reference
     DLLLOCAL QoreValue getAccessorValue(ExceptionSink* xsink) const {
         assert(get_cb && cb_cls);
+        // the accessor is builtin code of the class: refused as a builtin static method of the class is (qore#8026)
+        if (checkAccessorDomain(xsink)) {
+            return QoreValue();
+        }
         ValueHolder rv(get_cb(*cb_cls, cb_data, xsink), xsink);
         if (*xsink) {
             return QoreValue();
@@ -2168,7 +2192,20 @@ public:
     //! writes the value to external storage, taking ownership of \a v
     DLLLOCAL void setAccessorValue(QoreValue v, ExceptionSink* xsink) const {
         assert(set_cb && cb_cls);
+        // the accessor takes ownership of the value, which a refused write releases (qore#8026)
+        if (checkAccessorDomain(xsink)) {
+            v.discard(xsink);
+            return;
+        }
         set_cb(*cb_cls, cb_data, v, xsink);
+    }
+
+    //! refuses the accessors to code that may not run the builtin code of the class (qore#8026)
+    /** see qore_check_builtin_member_code_domain(); @return 0 for OK, -1 if refused (an exception was raised)
+    */
+    DLLLOCAL int checkAccessorDomain(ExceptionSink* xsink) const {
+        int64 domain = cb_cls->getDomain();
+        return domain ? qore_check_builtin_member_code_domain(domain, *cb_cls, nullptr, xsink) : 0;
     }
 
     //! returns the value without raising exceptions: NOTHING if the calling Program cannot access the variable
@@ -3731,6 +3768,25 @@ public:
 
     DLLLOCAL QoreValue evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
         QoreMemberWriteOp operation, ExceptionSink* xsink) const;
+
+    //! returns the class that registered the member write gate of the class: the class or one of its base classes
+    /** @return the class, or nullptr if it is not found (never expected)
+    */
+    DLLLOCAL const qore_class_private* getMemberWriteGateClass() const;
+
+    //! refuses the builtin code of \a code_cls that serves a member access as a builtin method call is refused
+    /** The isolation of the tenants of a trusted build for the provenance of the object (applied by \a provenance)
+        and the functional domains of \a code_cls (see qore_check_builtin_member_code_domain(); qore#8026)
+
+        @param code_cls the class that declares the accessors or registered the write gate
+        @param provenance the object's provenance, applied for the access
+        @param mem the name of the member
+        @param xsink for the exception of a refused access
+
+        @return 0 if the access may proceed, -1 if it is refused (an exception was raised)
+    */
+    DLLLOCAL static int checkExternalMemberCode(const qore_class_private& code_cls,
+            const QoreSandboxProvenanceHelper& provenance, const char* mem, ExceptionSink* xsink);
 
     //! returns the declaration of a member whose value is held in external storage, or nullptr
     DLLLOCAL const QoreMemberInfo* findAccessorMember(const char* mem) const {
@@ -6340,6 +6396,14 @@ public:
     DLLLOCAL bool ownedByProgramForCall(const QoreProgram* pgm) const {
         return !released_spgm_id.load() && ownedByProgram(pgm);
     }
+
+    //! Returns true if a Program other than \a pgm owns the class (see ownedByProgram()) and has not released it
+    /** The objects of such a class that the code of \a pgm holds are capabilities of the owner: a method call of the
+        class enters the owner, and the uncontrolled API domain of the class is not checked against the caller's parse
+        options (see ownedByProgramForCall(), qore#7543), while a call in the owner itself is checked against its own;
+        a member access of the class decides as such a call does (qore_check_builtin_member_code_domain(), qore#8026)
+    */
+    DLLLOCAL bool ownedByOtherProgramForCall(const QoreProgram* pgm) const;
 
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const;

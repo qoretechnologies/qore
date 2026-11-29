@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - sandbox and parse-option refusal of the builtin code of a binary module's classes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "uncontrolledprobe" test module (uncontrolled-api/uncontrolledprobe-module.cpp) is built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and is not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires uncontrolledprobe
+%requires restrictedbuiltinprobe
+%requires QUnit
+
+%exec-class MemberAccessorDomainTest
+
+#! A Qore class of trusted code that inherits a builtin class whose builtin code serves its members
+class UserFieldProbe inherits UncontrolledProbe::FieldProbe {
+}
+
+#! Tests that the builtin code that serves a member access is decided as a builtin method call of its class (qore#8026)
+/** The accessors of a declared member held in external storage, the member write gate of a class and the accessors
+    of a static variable are builtin code of the class that registered them, as the field accessors of the Java
+    classes of the jni module are.  Code that may not call a builtin method of the class, because a sandbox that
+    governs it refuses uncontrolled APIs or because its parse options restrict a functional domain of the class, may
+    not run that code through a member access of an object that trusted code handed to it either; trusted code, a
+    sandbox that allows uncontrolled APIs and code without the restriction may.
+*/
+public class MemberAccessorDomainTest inherits QUnit::Test {
+    public {
+        #! the code of the restricted Programs, which receives the objects from trusted code; each function returns
+        #! the result or the error
+        const Source = "
+auto sub run(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a declared member held in external storage
+auto sub read_field(object o) { return run(auto sub () { return o.field; }); }
+auto sub write_field(object o) { return run(auto sub () { o.field = 10; return \"written\"; }); }
+auto sub add_field(object o) { return run(auto sub () { o.field += 5; return \"written\"; }); }
+auto sub remove_field(object o) { return run(auto sub () { remove o.field; return \"removed\"; }); }
+auto sub ref_field(object o) { return run(auto sub () { reference r = \\o.field; r = 11; return \"written\"; }); }
+# an undeclared member written through the member write gate
+auto sub write_gated(object o) { return run(auto sub () { o.dyn = 20; return \"written\"; }); }
+auto sub remove_gated(object o) { return run(auto sub () { remove o.dyn; return \"removed\"; }); }
+auto sub delete_field(object o) { return run(auto sub () { delete o.field; return \"deleted\"; }); }
+auto sub delete_gated(object o) { return run(auto sub () { delete o.dyn; return \"deleted\"; }); }
+";
+
+        #! the code of the sandboxed Programs that names the classes: static variables and typed objects
+        const NamedSource = "
+auto sub read_static() { return run(auto sub () { return UncontrolledProbe::FieldProbe::sfield; }); }
+auto sub write_static() { return run(auto sub () { UncontrolledProbe::FieldProbe::sfield = 30; return \"written\"; }); }
+auto sub add_static() { return run(auto sub () { UncontrolledProbe::FieldProbe::sfield += 1; return \"written\"; }); }
+auto sub read_typed(UncontrolledProbe::FieldProbe o) { return run(auto sub () { return o.field; }); }
+auto sub write_typed(UncontrolledProbe::FieldProbe o) { return run(auto sub () { o.field = 12; return \"written\"; }); }
+";
+
+        #! the functions of Source and the results when they are allowed
+        const MemberCalls = {
+            "read_field": 1,
+            "write_field": "written",
+            "add_field": "written",
+            "remove_field": "removed",
+            "ref_field": "written",
+            "write_gated": "written",
+            "remove_gated": "removed",
+            "delete_field": "deleted",
+            "delete_gated": "deleted",
+        };
+
+        #! the functions of Source for a member held in external storage only
+        const FieldCalls = MemberCalls - ("write_gated", "remove_gated", "delete_gated");
+
+        #! the functions of NamedSource that take an object and the results when they are allowed
+        const TypedCalls = {
+            "read_typed": 1,
+            "write_typed": "written",
+        };
+
+        #! the functions of NamedSource for the static variable and the results when they are allowed
+        const StaticCalls = {
+            "read_static": 2,
+            "write_static": "written",
+            "add_static": "written",
+        };
+
+        const Refused = "INVALID-FUNCTION-ACCESS";
+
+        #! the execution modes of the restricted Programs; a Program created at run time does not take the
+        #! --exec-mode of the process
+        const Modes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+    }
+
+    private {
+        #! the execution mode of the restricted Programs of the test case that runs
+        ExecMode mode;
+    }
+
+    constructor() : Test("Member accessor domains", "1.0") {
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            ExecMode m = i.value;
+            string n = i.key + ": ";
+            addTestCase(n + "a sandbox that refuses uncontrolled APIs", sub () { mode = m; sandboxRefusedTest(); });
+            addTestCase(n + "a sandbox that allows uncontrolled APIs", sub () { mode = m; sandboxAllowedTest(); });
+            addTestCase(n + "parse options that restrict the domain of the class",
+                sub () { mode = m; parseOptionRefusedTest(); });
+            addTestCase(n + "parse options that do not restrict the domain of the class",
+                sub () { mode = m; parseOptionAllowedTest(); });
+            addTestCase(n + "a class that a Program owns", sub () { mode = m; ownedClassTest(); });
+        }
+        addTestCase("trusted code", \trustedTest());
+        set_return_value(main());
+    }
+
+    #! Returns a Program with Source and a sandbox with the given uncontrolled API policy
+    private Program getSandboxProgram(bool allow) {
+        Program p(PO_MODERN);
+        p.setExecMode(mode);
+        SandboxManager sm();
+        if (allow) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        p.setSandboxManager(sm);
+        p.parse(Source + NamedSource, "member-accessor-domains-sandbox");
+        return p;
+    }
+
+    #! Returns a Program with Source and the given parse options
+    private Program getRestrictedProgram(int po) {
+        Program p(PO_MODERN | po);
+        p.setExecMode(mode);
+        p.parse(Source, "member-accessor-domains-restricted");
+        return p;
+    }
+
+    #! Calls each function with a new object of the class and checks that its builtin member code does not run
+    private checkRefused(Program p, code factory, hash<auto> calls, string label) {
+        foreach string call in (keys calls) {
+            object o = factory();
+            int calls_before = UncontrolledProbe::SideEffect::fieldCalls();
+            assertEq(Refused, p.callFunction(call, o), label + ": " + call);
+            assertEq(calls_before, UncontrolledProbe::SideEffect::fieldCalls(),
+                label + ": " + call + ": no builtin member code ran");
+            # the storage is unchanged
+            assertEq(1, o.field, label + ": " + call + ": the member is unchanged");
+        }
+    }
+
+    #! Calls each function with a new object of the class and checks that its builtin member code runs
+    private checkAllowed(Program p, code factory, hash<auto> calls, string label) {
+        foreach hash<auto> i in (calls.pairIterator()) {
+            object o = factory();
+            int calls_before = UncontrolledProbe::SideEffect::fieldCalls();
+            assertEq(i.value, p.callFunction(i.key, o), label + ": " + i.key);
+            assertGt(calls_before, UncontrolledProbe::SideEffect::fieldCalls(),
+                label + ": " + i.key + ": the builtin member code ran");
+        }
+    }
+
+    sandboxRefusedTest() {
+        Program p = getSandboxProgram(False);
+        # the objects are created by trusted code, which no sandbox governs
+        checkRefused(p, \newFieldProbe(), MemberCalls, "refusing sandbox");
+        checkRefused(p, \newFieldProbe(), TypedCalls, "refusing sandbox, typed");
+        foreach string call in (keys StaticCalls) {
+            int calls_before = UncontrolledProbe::SideEffect::fieldCalls();
+            int value = UncontrolledProbe::FieldProbe::sfield;
+            assertEq(Refused, p.callFunction(call), "refusing sandbox: " + call);
+            assertEq(calls_before + 1, UncontrolledProbe::SideEffect::fieldCalls(),
+                "refusing sandbox: " + call + ": only the trusted read ran");
+            assertEq(value, UncontrolledProbe::FieldProbe::sfield, "refusing sandbox: " + call + ": unchanged");
+        }
+        # a builtin subclass inherits the member, the write gate and the domain of the class
+        checkRefused(p, object sub () { return new UncontrolledProbe::FieldProbeChild(); }, MemberCalls,
+            "refusing sandbox, builtin subclass");
+        # the builtin code of the class serves the members of a Qore subclass that trusted code declares
+        checkRefused(p, object sub () { return new UserFieldProbe(); }, MemberCalls,
+            "refusing sandbox, user subclass");
+        # the class of the filesystem domain is not an uncontrolled API: the sandbox does not refuse it
+        checkAllowed(p, \newFsFieldProbe(), MemberCalls, "refusing sandbox, fs");
+    }
+
+    ownedClassTest() {
+        # a builtin class that the Program of this test owns (as a Java class of the jni module): its objects are
+        # capabilities of this Program for the uncontrolled API domain, as with its methods (qore#7543), while a
+        # sandbox that refuses uncontrolled APIs and the other domains of the class are checked against the code
+        hash<auto> cases = {
+            "PO_NO_UNCONTROLLED_APIS, uncontrolled class": (getRestrictedProgram(PO_NO_UNCONTROLLED_APIS), False,
+                True),
+            "PO_NO_UNCONTROLLED_APIS, mixed class": (getRestrictedProgram(PO_NO_UNCONTROLLED_APIS), True, True),
+            "PO_NO_FILESYSTEM, mixed class": (getRestrictedProgram(PO_NO_FILESYSTEM), True, False),
+            "PO_NO_FILESYSTEM, uncontrolled class": (getRestrictedProgram(PO_NO_FILESYSTEM), False, True),
+            "refusing sandbox, uncontrolled class": (getSandboxProgram(False), False, False),
+            "allowing sandbox, uncontrolled class": (getSandboxProgram(True), False, True),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            Program p = i.value[0];
+            bool fs = i.value[1];
+            bool allowed = i.value[2];
+            foreach hash<auto> c in (FieldCalls.pairIterator()) {
+                object o = RestrictedBuiltinProbe::makeField(fs);
+                assertEq(allowed ? c.value : Refused, p.callFunction(c.key, o), i.key + ": " + c.key);
+                if (!allowed) {
+                    assertEq(1, o.field, i.key + ": " + c.key + ": the member is unchanged");
+                }
+            }
+        }
+        # a class that the restricted Program owns itself is checked against its own options, as a method call of
+        # the class in that Program is
+        Program p(PO_MODERN | PO_NO_UNCONTROLLED_APIS);
+        p.setExecMode(mode);
+        p.parse(Source + "auto sub self_owned() { return read_field(RestrictedBuiltinProbe::makeField(False)); }",
+            "member-accessor-domains-self-owned");
+        assertEq(Refused, p.callFunction("self_owned"), "PO_NO_UNCONTROLLED_APIS, a class of its own");
+    }
+
+    sandboxAllowedTest() {
+        Program p = getSandboxProgram(True);
+        checkAllowed(p, \newFieldProbe(), MemberCalls, "allowing sandbox");
+        checkAllowed(p, \newFieldProbe(), TypedCalls, "allowing sandbox, typed");
+        UncontrolledProbe::FieldProbe::sfield = 2;
+        foreach hash<auto> i in (StaticCalls.pairIterator()) {
+            int calls_before = UncontrolledProbe::SideEffect::fieldCalls();
+            assertEq(i.value, p.callFunction(i.key), "allowing sandbox: " + i.key);
+            assertGt(calls_before, UncontrolledProbe::SideEffect::fieldCalls(),
+                "allowing sandbox: " + i.key + ": the accessor ran");
+        }
+        assertEq(31, UncontrolledProbe::FieldProbe::sfield, "allowing sandbox: the static variable was written");
+        UncontrolledProbe::FieldProbe::sfield = 2;
+    }
+
+    parseOptionRefusedTest() {
+        checkRefused(getRestrictedProgram(PO_NO_FILESYSTEM), \newFsFieldProbe(), MemberCalls, "PO_NO_FILESYSTEM");
+        checkRefused(getRestrictedProgram(PO_NO_UNCONTROLLED_APIS), \newFieldProbe(), MemberCalls,
+            "PO_NO_UNCONTROLLED_APIS");
+    }
+
+    parseOptionAllowedTest() {
+        # each restriction leaves the class of the other domain alone
+        checkAllowed(getRestrictedProgram(PO_NO_FILESYSTEM), \newFieldProbe(), MemberCalls,
+            "PO_NO_FILESYSTEM, uncontrolled class");
+        checkAllowed(getRestrictedProgram(PO_NO_UNCONTROLLED_APIS), \newFsFieldProbe(), MemberCalls,
+            "PO_NO_UNCONTROLLED_APIS, fs class");
+        # no restriction
+        checkAllowed(getRestrictedProgram(0), \newFsFieldProbe(), MemberCalls, "unrestricted, fs class");
+    }
+
+    #! creates an object of the class of the uncontrolled-API domain in trusted code
+    private static object newFieldProbe() {
+        return new UncontrolledProbe::FieldProbe();
+    }
+
+    #! creates an object of the class of the filesystem domain in trusted code
+    private static object newFsFieldProbe() {
+        return new UncontrolledProbe::FsFieldProbe();
+    }
+
+    trustedTest() {
+        foreach hash<auto> i in ({"FieldProbe": \newFieldProbe(), "FsFieldProbe": \newFsFieldProbe()}.pairIterator()) {
+            string cls = i.key;
+            object o = i.value();
+            int calls_before = UncontrolledProbe::SideEffect::fieldCalls();
+            assertEq(1, o.field, cls + ": read");
+            o.field = 3;
+            o.field += 2;
+            assertEq(5, o.field, cls + ": written");
+            o.dyn = 4;
+            assertEq(4, remove o.dyn, cls + ": the write gate stored and removed the value");
+            assertEq(calls_before + 7, UncontrolledProbe::SideEffect::fieldCalls(), cls + ": the accessor calls");
+        }
+        int value = UncontrolledProbe::FsFieldProbe::sfield;
+        UncontrolledProbe::FsFieldProbe::sfield = value + 1;
+        assertEq(value + 1, UncontrolledProbe::FsFieldProbe::sfield, "the static variable");
+    }
+}
