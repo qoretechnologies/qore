@@ -360,9 +360,14 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   (`ThreadPool::submit()`'s third argument, which the pool keeps in C++ with the task): the callback calls
   `HttpHandlerHandoff::abortDispatch()`, which takes the work item and calls the body with `aborting_dispatch` set,
   in that thread only, so a body that a task runs never takes it for an abort: the body ends the dispatch as for a
-  failed `saveDispatchContext()` (the request is not handled and its connection is closed). The callback calls no
-  task: another task (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is
-  released with nothing done. The runner of a dispatch whose run raises an exception calls `abortDispatch()` too:
+  failed `saveDispatchContext()` (the request is not handled and its connection is closed). `submitToHandlerPool()`
+  gives its handoff as the cancel data too (qore#7011): the callback runs its work item with
+  `HttpHandlerHandoff::runAborted()`, without the pool (whose object can have been deleted, so without its active
+  count), as for a task whose controller was deleted (below): an HTTP/2 or HTTP/3 request cancels its preparation and
+  releases its stream without running its handler, and any other body, code that must run once, runs. The callback
+  calls no task: a task that a subclass of the controller submitted itself, with no handoff, is released with nothing
+  done. The controller's own stops never cancel: they stop the pool with `stopWait()`, which runs the queued tasks.
+  The runner of a dispatch whose run raises an exception calls `abortDispatch()` too:
   when the run took the work item, it ended the dispatch, the abort finds nothing and the exception is raised again;
   when it did not, its runner could not call the controller, which was deleted: the abort ends the dispatch, and the
   `OBJECT-ALREADY-DELETED` exception of the call, the expected end of such a task, is not raised as an unhandled
