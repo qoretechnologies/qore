@@ -8689,21 +8689,27 @@ static const QoreStackLocation* qore_innermost_builtin_frame(ThreadData* td) {
     return (own && own->getCallType() == CT_BUILTIN) ? own : nullptr;
 }
 
+//! Returns true if \a pred is true for a Program that takes part in the builtin call whose frame is the innermost one
+//! on the thread of \a td, or if the code that made the call is not known; defined below
+static bool qore_builtin_call_has_program(ThreadData* td, bool (*pred)(const QoreProgram*));
+
+//! Returns true if \a pgm is sandboxed (for qore_builtin_call_has_program())
+static bool qore_builtin_call_program_is_sandboxed(const QoreProgram* pgm) {
+    return qore_program_private::isSandboxed(pgm);
+}
+
 bool qore_builtin_caller_is_sandboxed() {
     ThreadData* td = thread_data.get();
     if (!td) {
         return false;
     }
-    // the innermost frame is the builtin's own frame, whose Program is that of the code that calls it; fails closed
-    // without it
-    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
-    if (!own) {
-        return true;
-    }
-    // code compiled in a sandboxed Program that runs in another Program is sandboxed code (qore#7202); its frame
-    // records the Program that it runs in
-    return qore_program_private::isSandboxed(own->getProgram()) || qore_program_private::isSandboxed(td->current_pgm)
-        || qore_program_private::isSandboxed(qore_foreign_calling_code_program());
+    // the Programs of the code that made the call: of the builtin's own frame and of the builtins that called it, and
+    // of the code that called them (a builtin that another builtin called in another Program, through
+    // Program::callFunction() or call_function() through it, records that Program in its frame, which is not the code
+    // that made the call, qore#7907), and the Program that compiled foreign calling code (qore#7202); fails closed if
+    // the code that made the call is not known
+    return qore_builtin_call_has_program(td, qore_builtin_call_program_is_sandboxed)
+        || qore_program_private::isSandboxed(td->current_pgm);
 }
 
 bool qore_builtin_caller_is_restricted() {
@@ -8711,25 +8717,24 @@ bool qore_builtin_caller_is_restricted() {
     if (!td) {
         return false;
     }
-    // as qore_builtin_caller_is_sandboxed(), where only a restricted Program counts (qore#7737); fails closed without
-    // the builtin's own frame
-    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
-    if (!own) {
-        return true;
+    // as qore_builtin_caller_is_sandboxed(), where only a restricted Program counts (qore#7737), and the class of the
+    // calling code, as for qore_caller_is_restricted()
+    return qore_builtin_call_has_program(td, qore_program_is_restricted) || qore_program_is_restricted(td->current_pgm)
+        || qore_calling_class_is_restricted();
+}
+
+bool qore_builtin_call_has_restricted_program() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return false;
     }
-    // and the class of the calling code, as for qore_caller_is_restricted(); code compiled in a restricted Program that
-    // runs in another Program is restricted code (qore#7202); its frame records the Program that it runs in
-    return qore_program_is_restricted(own->getProgram()) || qore_program_is_restricted(td->current_pgm)
-        || qore_program_is_restricted(qore_foreign_calling_code_program()) || qore_calling_class_is_restricted();
+    return qore_builtin_call_has_program(td, qore_program_is_restricted);
 }
 
 QoreProgram* qore_builtin_caller_program() {
-    ThreadData* td = thread_data.get();
-    if (!td) {
-        return nullptr;
-    }
-    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
-    return own ? own->getProgram() : nullptr;
+    // the Program of the code that made the call, by the rule of the call-site API (qore#7028, qore#7907); nullptr if
+    // it is not established so
+    return qore_get_builtin_call_site_program();
 }
 
 //! Collects the managers that \a sm is made of: its members if it is a composition, otherwise itself
@@ -8905,6 +8910,90 @@ QoreProgram* qore_get_builtin_call_site_program() {
         return (start && qore_provenance_exceeds_program(*start, pgm)) ? nullptr : pgm;
     }
     return qore_frame_called_by_code(caller) ? pgm : nullptr;
+}
+
+//! Returns true if the frame \a f ends a run of builtin frames as the frame of the code that made the call: the
+//! frame of user code, the frame of the expression of a background operator, or none (the first call of a thread)
+static bool qore_builtin_run_ends_in_code(const ThreadData* td, const QoreStackLocation* f) {
+    return !f || f == td->bg_expr_frame || f->getCallType() == CT_USER;
+}
+
+//! Returns true if \a pred is true for a Program that takes part in the builtin call whose frame is the innermost one
+//! on the thread of \a td, or if the code that made the call is not known (qore#7907)
+/** The Programs that take part in the call: the Program that each frame of the run of builtin frames from the
+    builtin's own frame records (a builtin that another builtin called in another Program, through
+    Program::callFunction() or call_function() through it, records that Program; the outermost builtin frame of the
+    run records the Program of the code that called the run), the Program of the expression of a background operator
+    that called the run, and the Program that compiled foreign calling code (qore#7202).  Each of them counts, so the
+    code that made the call counts in any case; the frame of the user code that called the run records the Program of
+    the code that called it, which does not count (qore#6737).
+
+    Fails closed (true) as qore_get_builtin_call_site_program() does: without the builtin's own frame, when the call
+    site is lost, when the sandbox provenance of a call reference or closure that a frame of the run or of the calling
+    code entered does not govern a Program of the call, when the background thread inherited a sandbox from the code
+    that started it that does not govern one, and when the run ends in a frame of another type (qore#7028)
+*/
+static bool qore_builtin_call_has_program(ThreadData* td, bool (*pred)(const QoreProgram*)) {
+    assert(td);
+    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
+    if (!own || td->call_site_lost) {
+        return true;
+    }
+    if (pred(qore_foreign_calling_code_program())) {
+        return true;
+    }
+    // the run of builtin frames, and the frame that called it
+    const QoreStackLocation* end = own;
+    while (true) {
+        if (pred(end->getProgram())) {
+            return true;
+        }
+        const QoreStackLocation* next = end->getNext();
+        if (!next || next->getCallType() != CT_BUILTIN || next == td->bg_expr_frame) {
+            break;
+        }
+        end = next;
+    }
+    // the frame of the code that called the run: the outermost builtin frame of the run records the Program of that
+    // code; the
+    // frame of user code records the Program of the code that called it, which does not count (qore#6737)
+    const QoreStackLocation* code = end->getNext();
+    if (!qore_builtin_run_ends_in_code(td, code)) {
+        return true;
+    }
+    bool bg = code && code == td->bg_expr_frame;
+    // the frame of the expression of a background operator records the Program that the expression runs in
+    if (bg && pred(code->getProgram())) {
+        return true;
+    }
+    const QoreStackLocation* pgm_stop = bg ? code->getNext() : code;
+    // the provenance of the call references and closures that the frames of the run and of the calling code entered,
+    // for every Program of the call
+    if (!td->call_site_records.empty()) {
+        const QoreStackLocation* stop = code ? code->getNext() : nullptr;
+        // (the Program of the builtin's own frame once for the frames that record it, as most frames of a run do)
+        for (const QoreStackLocation* p = own; p != pgm_stop; p = p->getNext()) {
+            if (p != own && p->getProgram() == own->getProgram()) {
+                continue;
+            }
+            for (const QoreStackLocation* c = own; c != stop; c = c->getNext()) {
+                if (qore_called_provenance_exceeds_program(td, c->getNext(), p->getProgram())) {
+                    return true;
+                }
+            }
+        }
+    }
+    // and the sandbox that a background thread inherited from the code that started it
+    if (bg) {
+        if (const QoreSandboxContext* start = td->thread_start_sandbox_context) {
+            for (const QoreStackLocation* p = own; p != pgm_stop; p = p->getNext()) {
+                if (qore_provenance_exceeds_program(*start, p->getProgram())) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 bool qore_caller_of_builtin_caller_is_library_code() {
