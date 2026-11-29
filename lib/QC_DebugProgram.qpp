@@ -382,6 +382,34 @@ nothing DebugProgram::onRunExit(ProgramControl[QoreProgram] program, int[doc] st
    self->evalMethod("onExit", args, xsink);
 }
 
+//! Executed when the runtime has a warning for the debugger about a program that it debugs
+/** The default implementation writes \c "warning: " and \a desc to stderr; a debugger that has a protocol of its own
+    overrides it to report the warning to its clients (see @ref debugging_warnings).
+
+    The warning that a debugger is attached while code compiled with @ref command_line_qcc "qcc" without
+    \c -g is loaded in the program (\c AOT-CODE-WITHOUT-DEBUGGING) is given once for the program: in
+    the thread that calls @ref Qore::DebugProgram::addProgram() "addProgram()", when the program has such code; for
+    code that is loaded while the debugger is attached, at the next debugger event of the program (a step, the entry
+    or exit of a function, an exception, an exit or the attach of a thread), in the thread of that event.  A warning
+    that is not given yet when the program is removed from the debugger, or is deleted, is not given then; the next
+    debugger that the program is added to gets it.
+
+    @param program the program being debugged
+    @param err the warning code (\c AOT-CODE-WITHOUT-DEBUGGING)
+    @param desc the description of the warning
+    @param info more information about the warning (\c AOT-CODE-WITHOUT-DEBUGGING: \c label, the label of the binary
+    compiled without debugging)
+
+    @note An exception that this method raises is raised by @ref Qore::DebugProgram::addProgram() "addProgram()" when
+    the warning is given there, and is discarded when it is given at a debugger event, as it would be raised to the
+    debugged code
+
+    @since %Qore 3.0
+ */
+nothing DebugProgram::onWarning(ProgramControl[QoreProgram] program, string[doc] err, string desc, hash<auto>[doc] info) [flags=NAMED_ARGS] {
+   fprintf(stderr, "warning: %s\n", desc->c_str());
+}
+
 //! Break particular program thread
 /**
   * @param program the program to interrupt

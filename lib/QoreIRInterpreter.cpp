@@ -450,8 +450,9 @@ static const QoreTypeInfo* substituteRuntimeTypeParams(const QoreTypeInfo* typeI
 //! local of the call (qore#6627)
 /** Wraps the set that QoreIRInterpreter::execute() is given; when that set is the function's own
     (QoreIRFunction::cached_pre_instantiated), the lookups probe QoreIRFunction::cached_pre_instantiated_probe, which
-    QoreIRFunction::setCachedPreInstantiated() built from the same set, instead of hashing into it; a debug build
-    checks that both give the same answer
+    QoreIRFunction::setCachedPreInstantiated() built from the same set, keyed by the locals' declaration numbers, so
+    that a lookup costs the same in every heap layout (qore#7924), instead of hashing into it; a debug build checks
+    that both give the same answer
 */
 class IRPreInstantiated {
 public:
@@ -462,10 +463,11 @@ public:
         probe = n_probe;
     }
 
-    //! returns 1 if the local is pre-instantiated, 0 if not
+    //! returns 1 if the local, which may not be null, is pre-instantiated, 0 if not
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE size_t count(const LocalVar* lv) const {
         if (probe) {
-            bool rv = probe->contains(lv);
+            assert(lv);
+            bool rv = probe->contains(lv, lv->getDeclarationSeq());
             assert(rv == (set->count(lv) > 0));
             return rv ? 1 : 0;
         }
@@ -978,10 +980,13 @@ QoreValue QoreIRInterpreter::evalComparison(QoreIROpcode op, const QoreValue& le
         case QoreIROpcode::CmpFloat: {
             double l = left.getAsFloat();
             double r = right.getAsFloat();
+            // the side of the NaN is named as the AST interpreter names it, the left side first
+            // (QoreLogicalComparisonOperatorNode::doComparison())
             if (std::isnan(l) || std::isnan(r)) {
                 if (xsink) {
-                    xsink->raiseException("NAN-COMPARE-ERROR",
-                        "NaN in floating-point comparison for logical comparison operator");
+                    xsink->raiseException("NAN-COMPARE-ERROR", std::isnan(l)
+                        ? "NaN in floating-point value on left hand side of logical comparison operator"
+                        : "NaN in floating-point value on right hand side of logical comparison operator");
                 }
                 return QoreValue();
             }
@@ -1770,7 +1775,8 @@ private:
     allocates and frees a node for each, so this is an open-addressing hash set over a power-of-two table with linear
     probing and tombstones: an erase marks the entry, and the table is rebuilt in place only when it fills up.  The
     table belongs to a pooled call frame (IRCallFrame), whose clear() keeps the capacity, so a loop that declares a
-    local runs without malloc.
+    local runs without malloc.  A local's entry is found from its declaration number (Fibonacci hashing, see
+    QoreIRLocalProbeSet), not from its address, so that a probe costs the same in every heap layout (qore#7924).
 */
 class IRLocalVarSet {
 public:
@@ -1782,7 +1788,7 @@ public:
             grow();
         }
         size_t mask = table.size() - 1;
-        size_t i = hash(var) & mask;
+        size_t i = hash(var);
         const LocalVar** tomb = nullptr;
         while (true) {
             const LocalVar* e = table[i];
@@ -1855,14 +1861,17 @@ private:
     size_t used = 0;
     //! the locals in the set
     size_t count_ = 0;
+    //! 64 - log2 of the size of the table (if it has entries)
+    unsigned shift = 64;
 
     DLLLOCAL static const LocalVar* tombstone() {
         return reinterpret_cast<const LocalVar*>(static_cast<uintptr_t>(1));
     }
 
-    DLLLOCAL static size_t hash(const LocalVar* var) {
-        uintptr_t v = reinterpret_cast<uintptr_t>(var);
-        return static_cast<size_t>((v >> 4) ^ (v >> 13));
+    //! returns the entry of \a var in the table, which has entries
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE size_t hash(const LocalVar* var) const {
+        assert(shift < 64);
+        return static_cast<size_t>((var->getDeclarationSeq() * QoreIRLocalProbeSet::Multipliers[0]) >> shift);
     }
 
     DLLLOCAL const LocalVar** find(const LocalVar* var) {
@@ -1870,7 +1879,7 @@ private:
             return nullptr;
         }
         size_t mask = table.size() - 1;
-        size_t i = hash(var) & mask;
+        size_t i = hash(var);
         while (true) {
             const LocalVar* e = table[i];
             if (e == var) {
@@ -1889,9 +1898,16 @@ private:
         if ((count_ + 1) * 2 > size) {
             size *= 2;
         }
+        assert(size >= 16 && !(size & (size - 1)));
+        std::vector<const LocalVar*> new_table(size, nullptr);
         std::vector<const LocalVar*> old;
         old.swap(table);
-        table.assign(size, nullptr);
+        table.swap(new_table);
+        unsigned bits = 0;
+        while ((static_cast<size_t>(1) << bits) < size) {
+            ++bits;
+        }
+        shift = 64 - bits;
         used = 0;
         count_ = 0;
         for (const LocalVar* e : old) {
@@ -1923,30 +1939,13 @@ struct IRActiveIterator {
     //! false for the iterator of a functional operator in an expression (see
     //! QoreIRInstruction::restore_on_exception_exit), true for that of a foreach statement
     bool foreach = true;
+    //! the values that the frame's exit on an exception releases before the iterator, or nullptr (a fold's
+    //! accumulator and element: QoreIRIteratorCreateInstruction::exit_release_values, qore#7930)
+    const std::vector<QoreIRValue>* exit_release_values = nullptr;
+    //! the temporaries of a fold's expression, which the frame's exit releases before the exit_release_values, or
+    //! nullptr (QoreIRIteratorCreateInstruction::exit_release_temps, qore#7976)
+    const std::vector<QoreIRValue>* exit_release_temps = nullptr;
 };
-
-//! Releases the iterators of the functional operators of the expressions that an exception leaves, last created first
-/** The AST interpreter releases an operator's functional iterator, which holds its source, while the exception unwinds
-    the operator, before the statement's temporaries and before the handlers of the blocks left run (qore#5670); the
-    iterators of foreach statements are released at their places among the locals (see releaseActiveIteratorsFrom()).
-    Only an exception calls it, so it is kept out of the interpreter's loop (see restoreOpenImplicitContexts()).
-*/
-static __attribute__((noinline, cold)) void releaseOperatorIterators(
-        std::unordered_map<FunctionalOperatorInterface*, IRActiveIterator>& iters) {
-    std::vector<std::pair<FunctionalOperatorInterface*, uint64_t>> released;
-    for (const auto& entry : iters) {
-        if (!entry.second.foreach) {
-            released.emplace_back(entry.first, entry.second.seq);
-        }
-    }
-    std::sort(released.begin(), released.end(), [](const auto& a, const auto& b) {
-        return a.second > b.second;
-    });
-    for (auto& [iter, seq] : released) {
-        iters.erase(iter);
-        delete iter;
-    }
-}
 
 //! Restores the implicit arguments and elements open at \a inst that the frame's exit restores at the point \a when,
 //! innermost first (see QoreIRInterpreter::execute())
@@ -1960,14 +1959,22 @@ static __attribute__((noinline, cold)) void releaseOperatorIterators(
 */
 template <typename Values>
 static __attribute__((noinline, cold)) void restoreOpenImplicitContexts(const QoreIRFunction& func,
-        const QoreIRInstruction* inst, Values& values, QoreIRExceptionExitRestore when, ExceptionSink* xsink) {
+        const QoreIRInstruction* inst, Values& values, QoreIRExceptionExitRestore when, ExceptionSink* xsink,
+        const QoreIRInstruction* resume = nullptr) {
     assert(when != QoreIRExceptionExitRestore::None);
     auto it = func.interpreter_open_implicit_contexts.find(inst);
     if (it == func.interpreter_open_implicit_contexts.end()) {
         return;
     }
+    auto enclosing = resume ? func.interpreter_open_implicit_contexts.find(resume)
+        : func.interpreter_open_implicit_contexts.end();
     for (size_t i = it->second.size(); i > 0; --i) {
         const QoreIRInstruction* push = it->second[i - 1];
+        // A dismissal leaves the contexts opened by the statement. Its enclosing contexts still belong to the caller.
+        if (enclosing != func.interpreter_open_implicit_contexts.end()
+                && std::find(enclosing->second.begin(), enclosing->second.end(), push) != enclosing->second.end()) {
+            continue;
+        }
         if (push->restore_on_exception_exit != when) {
             continue;
         }
@@ -2018,16 +2025,42 @@ struct IRCatchEntry {
     size_t scope_depth;
 };
 
+//! The state of the debugger's events of a frame of QoreIRInterpreter::execute() (#5795)
+/** One object, so that the debugger's helpers of the frame, which are expanded where they are called, add no state
+    of their own to the frame; the work that a debugger needs is done by the functions below, out of line
+*/
+struct QoreIRDebugFrameState {
+    //! the current statement of the frame while a debugger is attached, set by its DebugStatement instructions; the
+    //! runtime statement of the thread is set by the frames of its calls too, and code without debug events, such as
+    //! a closure that runs inline, clears it without setting it back
+    const AbstractStatement* frame_stmt = nullptr;
+    //! the exception whose event the frame made; it is not reported again by the frame
+    const QoreException* exc_reported = nullptr;
+    //! Statement whose just-dismissed event may resume in this frame.
+    const AbstractStatement* dismissed_stmt = nullptr;
+    //! true if the debugger dismissed the exception where the frame cannot continue (see exitAfterUnwind())
+    bool exit_dismissed = false;
+    //! true once the function's exit event was made
+    bool function_exit_done = false;
+    //! true once a DebugStatement with nesting ran in the frame: the statements that it is in are in its pooled frame
+    //! (IRCallFrame::dbg_nest), which a call reset then (see QoreIRDebugNest); a flag, beside the others, so that the
+    //! state costs a call no more than before
+    bool nest_used = false;
+};
+
 //! A statement that a frame is in, for the debugger's exception events of the statements that an exception leaves
 //! (#5816)
 struct QoreIRDebugNestEntry {
     //! the statement; nullptr if not known, as for the statements around the point where a debugger attached
     const AbstractStatement* stmt = nullptr;
+    const QoreIRDebugStatementInstruction* step = nullptr;
     //! the number of scopes of the frame (scope_stack) at its start
     size_t scope_depth = 0;
     //! the number of temp scope marks of the frame (temp_cleanup_marks) at its start: the statement's own temp scope,
     //! if it has one, is the next one (qore#6626)
     size_t mark_depth = 0;
+    //! Iterators created by this statement start at this sequence number.
+    uint64_t first_iterator = 0;
     //! Number of active catches when this statement began.
     size_t catch_depth = 0;
     //! the depth and the QORE_IR_DEBUG_NEST_* flags of the statement
@@ -2045,6 +2078,9 @@ struct QoreIRDebugNestEntry {
     handlers ran), until a try statement catches it, as with the AST interpreter.
 */
 struct QoreIRDebugNest {
+    //! An enclosing event identifies its exact entry even if nested statements share a source location.
+    int dismissed_depth = -1;
+    std::vector<std::string>* cleanup_log = nullptr;
     std::vector<QoreIRDebugNestEntry> entries;
     std::vector<IRCatchEntry>* catches = nullptr;
     //! the function of the frame and its pre-instantiated locals, for the release of the locals of a block (#5921)
@@ -2058,6 +2094,7 @@ struct QoreIRDebugNest {
 
     DLLLOCAL void reset() {
         entries.clear();
+        dismissed_depth = -1;
         catches = nullptr;
         chain = -1;
         last_end = QoreIRDebugNestEntry();
@@ -2286,6 +2323,11 @@ struct IRCallFrame {
     //! the statements that the frame is in while a debugger is attached (#5816); reset when first used in a call; last,
     //! so that the members used in every call keep their offsets
     QoreIRDebugNest dbg_nest;
+    QoreIRDebugFrameState debug_state;
+    // The debugger records depths into these stacks and can resume while their enclosing entries remain live.
+    std::vector<IRCatchEntry> catches;
+    std::vector<IRScopeEntry> scopes;
+    std::unordered_map<uint32_t, int32_t> weak_load_temp_slots;
     //! a release in a reflective frame (QoreIRFunction::reflective_frame) may have run a destructor that replaced a
     //! local by name: the next instruction invalidates the caches of the locals (qore#7646); set and read only by a
     //! reflective frame (and on an exception branch), and not reset for a call: a value left by an earlier call of the
@@ -2535,9 +2577,8 @@ static QoreListNode* buildArgListFromIROperands(
     if (first >= end) {
         return nullptr;
     }
-    QoreListNode* arg_list = new QoreListNode(autoTypeInfo);
+    QoreListNode* arg_list = qore_list_private::newReserved(autoTypeInfo, end - first);
     qore_list_private* priv = qore_list_private::get(*arg_list);
-    priv->reserve(end - first);
     for (size_t i = first; i < end; ++i) {
         QoreValue val = getIRValue(values, operands[i]);
         if (val.needsRef()) {
@@ -2617,10 +2658,10 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreParseListNode* pargs = sfcn->getParseArgs();
         const QoreListNode* sargs = sfcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
+        // held until the call node takes it: an allocation that fails releases it (qore#7466)
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
         SetSelfFunctionCallNode* call_node =
-            new SetSelfFunctionCallNode(*sfcn, arg_list);
+            new SetSelfFunctionCallNode(*sfcn, arg_list.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         // do_op_background() runs a copy; releasing the node releases its reference to the object as well
         QoreValue(call_node).discard(xsink);
@@ -2631,9 +2672,8 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreParseListNode* pargs = fcn->getParseArgs();
         const QoreListNode* fargs = fcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (fargs ? fargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
-        FunctionCallNode* call_node = fcn->copyWithArgs(arg_list);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
+        FunctionCallNode* call_node = fcn->copyWithArgs(arg_list.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
@@ -2643,9 +2683,8 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreParseListNode* pargs = smcn->getParseArgs();
         const QoreListNode* sargs = smcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
-        StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
+        StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
@@ -2656,29 +2695,22 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         if (!m) {
             return {false, QoreValue()};
         }
-        QoreValue recv = getIRValue(values, operands[0]);
-        if (recv.needsRef()) {
-            recv.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 1, nargs_ops, values);
-        MethodCallNode* new_m = new MethodCallNode(*m, arg_list);
+        // the receiver's reference, the arguments and the method call are held until the call node takes them
+        ValueHolder recv(getIRValue(values, operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
+        ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(*m, arg_list.release()), xsink);
         QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(devn->loc, recv, new_m);
+            new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
     }
     // background callref(args) — call-ref pre-evaluated in operand 0
     if (auto* crcn = qore_get_call_reference_call_node(inner)) {
-        QoreValue callee = getIRValue(values, operands[0]);
-        if (callee.needsRef()) {
-            callee.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 1, nargs_ops, values);
+        ValueHolder callee(getIRValue(values, operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
         CallReferenceCallNode* call_node =
-            new CallReferenceCallNode(crcn->loc, callee, arg_list);
+            new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release());
         // a named call keeps the names of its arguments
         call_node->setRuntimeArgNames(crcn->getRuntimeArgNames());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
@@ -2697,15 +2729,15 @@ static std::pair<bool, QoreValue> runBackgroundMetadata(
     }
 
     if (bg_inst->kind == QoreIRBackgroundKind::DotEval) {
-        QoreValue recv = getIRValue(values, bg_inst->operands[0]);
-        if (recv.needsRef()) {
-            recv.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(bg_inst->operands, 1, bg_inst->operands.size(), values);
-        MethodCallNode* new_m = new MethodCallNode(&loc_builtin, strdup(bg_inst->name.c_str()), arg_list);
+        // the receiver's reference, the arguments and the method call are held until the call node takes them: an
+        // allocation that fails releases them (qore#7466)
+        ValueHolder recv(getIRValue(values, bg_inst->operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(
+            buildArgListFromIROperands(bg_inst->operands, 1, bg_inst->operands.size(), values), xsink);
+        ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(&loc_builtin, strdup(bg_inst->name.c_str()),
+            arg_list.release()), xsink);
         QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(&loc_builtin, recv, new_m);
+            new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
@@ -2736,6 +2768,101 @@ static bool removeAllCleanupEntries(IRCleanupSlots& cleanup, uint32_t id) {
 static bool hasCleanupEntry(const IRCleanupSlots& cleanup, uint32_t id) {
     return cleanup.contains(id);
 }
+
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+//! Releases the active iterators of one kind created from \a first on (IRActiveIterator::seq), last created first
+/** The iterators of the functional operators of the expressions that an exception leaves (\a foreach false, from 0):
+    the AST interpreter releases an operator's functional iterator, which holds its source, while the exception unwinds
+    the operator, before the statement's temporaries and before the handlers of the blocks left run (qore#5670); the
+    iterators of foreach statements are released at their places among the locals (see releaseActiveIteratorsFrom()).
+    A debugger's dismissal of a statement releases the iterators that the statement created, of both kinds
+    (qore_ir_dismiss_call()).  Only an exception or a dismissal calls it, so it is kept out of the interpreter's loop
+    (see restoreOpenImplicitContexts()).
+
+    The AST interpreter's fold releases its argument list, the accumulator and then the element, before its functional
+    iterator: the values of a fold's loop that the iterator gives (IRActiveIterator::exit_release_values) are released
+    before it, as ReleaseOwnedTemp releases a temporary, so that the temporaries' release finds no entry for them
+    (qore#7930).  The temporaries of the fold's expression (IRActiveIterator::exit_release_temps: the source of an
+    inner fold, a temporary that a method is called on), which the AST interpreter releases while the exception
+    unwinds the expression, are released before them, in the order in which the frame's exit releases the temporaries
+    of a statement (qore_ir_order_exception_release() with \a release_groups, qore#7976).  A value that a
+    weak-reference load holds (weak_load_temp_slots) is left to the release of the temporaries, which ends its
+    weak-load entry too, as ReleaseOwnedTemp leaves it (a frame goes on running after a dismissal)
+*/
+static __attribute__((noinline, cold)) void releaseStatementIterators(IRCallFrame& f, bool foreach, uint64_t first,
+        IRValueSlots& values, const std::vector<uint32_t>& release_groups, ExceptionSink* xsink) {
+    std::unordered_map<FunctionalOperatorInterface*, IRActiveIterator>& iters = f.active_iterators;
+    std::vector<std::pair<uint64_t, FunctionalOperatorInterface*>> released;
+    for (const auto& entry : iters) {
+        if (entry.second.foreach == foreach && entry.second.seq >= first) {
+            released.emplace_back(entry.second.seq, entry.first);
+        }
+    }
+    std::sort(released.begin(), released.end(), [](const auto& a, const auto& b) {
+        return a.first > b.first;
+    });
+    // returns true if the frame holds a reference to the value in its slot that ReleaseOwnedTemp would release here
+    auto releasable = [&](uint32_t id) -> bool {
+        return id < values.size() && values[id].needsRef() && hasCleanupEntry(f.cleanup, id)
+            && !f.weak_load_temp_slots.count(id)
+            && !(id < f.borrowed_temp_remaining.size() && f.borrowed_temp_remaining[id] > 0);
+    };
+    // releases the value in the slot \a id as ReleaseOwnedTemp does; a destructor's exception is added to the one that
+    // is raised
+    auto release = [&](uint32_t id) {
+        qore_ir_remove_released_temp(f.cleanup, id);
+        QoreValue rv = values[id];
+        values[id] = QoreValue();
+        // the reference of a return that the frame holds for the value is released with it, as ReleaseOwnedTemp
+        // releases it (#5992)
+        f.locals_slot_cache.releaseHeldReturn(rv, xsink);
+        rv.discard(xsink);
+    };
+    std::vector<uint32_t> temp_ids;
+    std::vector<size_t> order;
+    for (auto& [seq, iter] : released) {
+        auto i = iters.find(iter);
+        assert(i != iters.end());
+        const std::vector<QoreIRValue>* exit_temps = i->second.exit_release_temps;
+        const std::vector<QoreIRValue>* exit_values = i->second.exit_release_values;
+        if (exit_temps) {
+            // the temporaries of each temp scope, which an invalid value ends, the scopes last opened first
+            for (auto start = exit_temps->begin(), end = exit_temps->end(); start != end;) {
+                auto scope_end = std::find_if(start, end, [](const QoreIRValue& v) { return !v.isValid(); });
+                // without the memory to order them, the temporaries are left to the frame's cleanup, which releases
+                // them all the same
+                try {
+                    temp_ids.clear();
+                    for (auto v = start; v != scope_end; ++v) {
+                        if (releasable(v->id)) {
+                            temp_ids.push_back(v->id);
+                        }
+                    }
+                    qore_ir_order_exception_release(release_groups, temp_ids.data(), temp_ids.size(), order);
+                } catch (const std::bad_alloc&) {
+                    order.clear();
+                }
+                for (size_t k : order) {
+                    // a release can run a destructor, which leaves the frame's slots as they are
+                    if (releasable(temp_ids[k])) {
+                        release(temp_ids[k]);
+                    }
+                }
+                start = scope_end == end ? end : scope_end + 1;
+            }
+        }
+        if (exit_values) {
+            for (const QoreIRValue& v : *exit_values) {
+                if (releasable(v.id)) {
+                    release(v.id);
+                }
+            }
+        }
+        iters.erase(i);
+        delete iter;
+    }
+}
+#endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 //! Takes the reference that the container operand \a vid of a container store owns
@@ -2773,6 +2900,38 @@ static inline void setValueSlotDirect(IRValueSlots& values, uint32_t id, QoreVal
     values[id] = new_val;
 }
 
+//! SetImplicitArgv with two operands: sets (accumulator, element) of a foldl or foldr expression as the implicit
+//! arguments in a spare list of the thread (qore#5809)
+/** The list keeps its declared element type (auto, qore#7914); the reference of a value at its last use is taken
+    over, as the list that the fold built before took it; the old arguments are borrowed, as by PushImplicitArg, as
+    the thread's context does not change hands until the PopImplicitArg that restores them runs.  Kept out of the
+    interpreter's loop, whose code the compiler generated worse for every instruction with it inline.
+*/
+static QORE_INTERN_NOINLINE void qore_ir_set_implicit_args2(const QoreIRInstruction* inst, IRValueSlots& values,
+        IRCleanupSlots& cleanup, const std::vector<uint32_t>& value_use_counts, ExceptionSink* xsink) {
+    assert(inst->operands.size() == 2);
+    QoreValue push_vals[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        QoreIRValue operand = inst->operands[i];
+        bool transfer_owned_operand = operand.isValid()
+            && (!i || operand.id != inst->operands[0].id)
+            && operand.id < values.size()
+            && operand.id < value_use_counts.size()
+            && value_use_counts[operand.id] == 1
+            && values[operand.id].hasNode()
+            && removeCleanupEntry(cleanup, operand.id);
+        if (transfer_owned_operand) {
+            push_vals[i] = values[operand.id];
+            values[operand.id] = QoreValue();
+        } else {
+            QoreValue value = getIRValue(values, operand);
+            push_vals[i] = value.needsRef() ? value.refSelf() : value;
+        }
+    }
+    const QoreListNode* old_argv = thread_push_two_implicit_args(push_vals[0], push_vals[1], true, xsink);
+    setValueSlotDirect(values, inst->result.id, QoreValue(const_cast<QoreListNode*>(old_argv)));
+}
+
 // Sets a value slot, discarding any previous value to prevent leaks in loops.
 // Each slot holds a +1 reference (from new, refSelf, or call result), so
 // discarding on overwrite is safe — SSA guarantees the old value is from a
@@ -2783,6 +2942,50 @@ static inline void setValueSlot(IRValueSlots& values,
     assert(id < values.size());
     values[id].discard(xsink);
     values[id] = new_val;
+}
+
+//! Executes the remove of a local that keeps its value in its slot (qore#7791)
+/** The value is moved out of the slot, which is left without a value, as the AST interpreter moves it out of the
+    variable (qore_ir_remove_storage_value()), and becomes the instruction's result, or is released when the result is
+    not used (a remove statement, qore#6823); the value of the local's initializer that the frame still holds is
+    released first, as for the remove of a variable on the runtime stack.  Out of line, so that the frame of
+    QoreIRInterpreter::execute() holds none of its state.  The caller releases the slots of earlier loads of the local
+    first.
+
+    @return true if an exception was raised
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_exec_remove_slot_local(IRCallFrame& frame, IRValueSlots& values,
+        const QoreIRLValuePathInstruction* path_inst, ExceptionSink* xsink) {
+    uint32_t sid = path_inst->lvalue_slot_id;
+    if (sid < frame.local_init_slots.size() && frame.local_init_slots[sid] != UINT32_MAX) {
+        uint32_t init_slot = frame.local_init_slots[sid];
+        if (init_slot < values.size()) {
+            removeCleanupEntry(frame.cleanup, init_slot);
+            values[init_slot].discard(xsink);
+            values[init_slot] = QoreValue();
+        }
+        frame.local_init_slots[sid] = UINT32_MAX;
+    }
+    // raw slot: the remove takes the stored value itself out of the slot; qore_ir_remove_storage_value() follows a
+    // stored reference and ends the real reference of an object, as LocalVarValue::remove() does
+    QoreValue res = qore_ir_remove_storage_value(frame.locals_slot_cache.storage(sid),
+        frame.locals_slot_cache.isRealSlot(sid), xsink);
+    // the slot holds the value of the local, also when it is NOTHING
+    if (sid < frame.locals_instantiated.size()) {
+        frame.locals_instantiated[sid] = true;
+    }
+    if (sid < frame.locals_lvar_cache.size()) {
+        frame.locals_lvar_cache[sid] = nullptr;
+    }
+    if (path_inst->result.isValid() && !*xsink) {
+        setValueSlot(values, path_inst->result.id, res, xsink);
+        if (res.needsRef()) {
+            frame.cleanup.push_back(path_inst->result.id);
+        }
+    } else {
+        res.discard(xsink);
+    }
+    return static_cast<bool>(*xsink);
 }
 
 //! Executes ReadReferenceThrough: the referenced value of a reference element, or the value itself (qore#6662)
@@ -2971,7 +3174,7 @@ static bool qore_ir_type_may_hold_reference(const QoreTypeInfo* ti) {
 static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
         std::vector<const LocalVar*>& locals_ordered,
         const IRPreInstantiated* pre_instantiated = nullptr,
-        const std::unordered_set<const void*>* function_own_locals = nullptr,
+        const QoreIRLocalProbeSet* function_own_locals = nullptr,
         IRLocalVarSet* locally_uninstantiated = nullptr) {
     if (!var) {
         return;
@@ -2981,8 +3184,7 @@ static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
     // params accessed from an on_exit handler body).  These are already on the
     // thread-local stack from the calling scope and must NOT be re-instantiated
     // (which would shadow the existing value with NOTHING) or tracked for cleanup.
-    if (function_own_locals
-            && !function_own_locals->count(reinterpret_cast<const void*>(var))) {
+    if (function_own_locals && !function_own_locals->contains(var, var->getDeclarationSeq())) {
         return;
     }
     if (locals.insert(var)) {
@@ -3829,7 +4031,7 @@ static void updateLocalVarFromLvalue(
         const QoreValue& lvalue,
         const QoreValue& value, ExceptionSink* xsink,
         const IRPreInstantiated* pre_instantiated = nullptr,
-        const std::unordered_set<const void*>* function_own_locals = nullptr,
+        const QoreIRLocalProbeSet* function_own_locals = nullptr,
         IRLocalVarSet* locally_uninstantiated = nullptr,
         const std::unordered_map<const LocalVar*, uint32_t>* local_var_slots = nullptr,
         std::vector<QoreValue>* locals_slot_cache_ptr = nullptr) {
@@ -3864,9 +4066,9 @@ static void updateLocalVarFromLvalue(
 
 static QoreListNode* buildArgList(const IRValueSlots& values,
         const std::vector<QoreIRValue>& operands, size_t start_index, ExceptionSink* xsink) {
-    QoreListNode* args = new QoreListNode(autoTypeInfo);
+    // the list's storage is allocated before it takes references of its own (qore#7466)
+    QoreListNode* args = qore_list_private::newReserved(autoTypeInfo, operands.size() - start_index);
     qore_list_private* priv = qore_list_private::get(*args);
-    priv->reserve(operands.size() - start_index);
     for (size_t i = start_index; i < operands.size(); ++i) {
         QoreValue val = getIRValue(values, operands[i]);
         QoreValue stored = val.needsRef() ? val.refSelf() : val;
@@ -4136,6 +4338,19 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
     for (const auto& block : func.blocks) {
         for (size_t inst_pos = 0; inst_pos < block->instructions.size(); ++inst_pos) {
             const QoreIRInstruction* inst = block->instructions[inst_pos].get();
+            if (!func.source_statement_ends.empty()) {
+                auto ends = func.source_statement_ends.find(inst);
+                if (ends != func.source_statement_ends.end()) {
+                    for (const auto& end : ends->second) {
+                        func.interpreter_dismiss_targets.emplace(end.id, std::make_pair(block.get(), inst_pos));
+                    }
+                }
+            }
+            if (auto* end = qore_ir_inst_cast<const QoreIRDebugStatementInstruction*>(inst)) {
+                if ((end->nest_flags & QORE_IR_DEBUG_NEST_END) && end->dismiss_id) {
+                    func.interpreter_dismiss_targets.emplace(end->dismiss_id, std::make_pair(block.get(), inst_pos));
+                }
+            }
             if (qore_ir_is_exception_only_release(*inst)) {
                 continue;
             }
@@ -4416,6 +4631,26 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
     for (size_t i = 0; i < counts.size() && i < reused_call_args.size(); ++i) {
         if (reused_call_args[i]) {
             ++counts[i];
+        }
+    }
+    // the elements of a fold that the frame's exit releases before the fold's iterator count one use more, for that
+    // release: an element stays in its slot when the fold's expression gives it to a call (f($2)), as the AST
+    // interpreter's argument list keeps it while the call runs; given to the call, a raise in it released the element
+    // in the callee's frame, before the accumulator (qore#7930).  The accumulator given to a call is released by the
+    // callee before the element, as in the AST interpreter, and stays consumed, so that a callee can change it in
+    // place (QoreIRIteratorCreateInstruction::exit_release_values)
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(inst.get());
+            if (!create) {
+                continue;
+            }
+            for (const QoreIRValue& v : create->exit_release_values) {
+                if (v.isValid() && v.id < counts.size() && def_inst[v.id]
+                        && def_inst[v.id]->opcode == QoreIROpcode::IteratorNext) {
+                    ++counts[v.id];
+                }
+            }
         }
     }
     std::vector<uint8_t> observable_temps;
@@ -4958,7 +5193,19 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
                 }
             }
         }
-        func.interpreter_function_own_locals = std::move(own_locals);
+        // keyed by the locals' declaration numbers, so that a lookup costs the same in every heap layout (qore#7924)
+        std::vector<QoreIRLocalProbeSet::Member> members;
+        members.reserve(own_locals.size());
+        for (const void* p : own_locals) {
+            // every entry is a local (see QoreIRFunction::pre_instantiated_locals); a null one is no local
+            if (!p) {
+                continue;
+            }
+            members.push_back({p, static_cast<const LocalVar*>(p)->getDeclarationSeq()});
+        }
+        QoreIRLocalProbeSet own_locals_table;
+        own_locals_table.build(members);
+        func.interpreter_function_own_locals.swap(own_locals_table);
     }
     func.interpreter_return_protected_slots = std::move(return_protected_slots);
     func.interpreter_cross_block_slots = std::move(cross_block_slots);
@@ -10473,27 +10720,25 @@ static int executeOnBlockExitHandlers(std::vector<IROnBlockExitHandler>& handler
 #define QORE_IR_LAMBDA_NOINLINE
 #endif
 
-#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
-//! The state of the debugger's events of a frame of QoreIRInterpreter::execute() (#5795)
-/** One object, so that the debugger's helpers of the frame, which are expanded where they are called, add no state
-    of their own to the frame; the work that a debugger needs is done by the functions below, out of line
+/** For the definition of QoreIRInterpreter::execute() only: no loop alignment in its code (qore#7922).  GCC aligns
+    the labels of the dispatch loop that jumps reach most often, the fetch of the next instruction and the code after
+    the switch, to 16 bytes, and the code that falls through into them (the entry of a block, the case placed last
+    before the code after the switch) then executes the padding: up to 2 nops per pass, 5 to 49 instructions per
+    iteration of the benchmark loops, which changed with any unrelated change of the function's code.  Jump
+    alignment, whose padding is never executed, is kept.  GCC only: clang aligns no label of this function that code
+    falls through into on arm64, and has no per-function option.  Not a #pragma GCC optimize region: it gives the
+    option to the lambdas of the function too, which the templates instantiated with them outside the region then
+    cannot inline ("optimization level attribute mismatch"); the attribute of the function alone changes nothing but
+    its alignment
 */
-struct QoreIRDebugFrameState {
-    //! the current statement of the frame while a debugger is attached, set by its DebugStatement instructions; the
-    //! runtime statement of the thread is set by the frames of its calls too, and code without debug events, such as
-    //! a closure that runs inline, clears it without setting it back
-    const AbstractStatement* frame_stmt = nullptr;
-    //! the exception whose event the frame made; it is not reported again by the frame
-    const QoreException* exc_reported = nullptr;
-    //! true if the debugger dismissed the exception where the frame cannot continue (see exitAfterUnwind())
-    bool exit_dismissed = false;
-    //! true once the function's exit event was made
-    bool function_exit_done = false;
-    //! true once a DebugStatement with nesting ran in the frame: the statements that it is in are in its pooled frame
-    //! (IRCallFrame::dbg_nest), which a call reset then (see QoreIRDebugNest); a flag, beside the others, so that the
-    //! state costs a call no more than before
-    bool nest_used = false;
-};
+#if defined(__GNUC__) && !defined(__clang__)
+#define QORE_IR_DISPATCH_NO_LOOP_ALIGN __attribute__((optimize("align-loops=1")))
+#else
+#define QORE_IR_DISPATCH_NO_LOOP_ALIGN
+#endif
+
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+
 
 //! The statements that the running frame of the thread is in
 /** The frames of a thread are pushed and popped in order (QoreIRInterpreter::execute()), so the frame whose code runs is
@@ -10509,18 +10754,23 @@ static QoreIRDebugNest& qore_ir_dbg_frame_nest() {
 //! Records the statement of a DebugStatement instruction in the statements that the frame is in
 static QORE_INTERN_NOINLINE void qore_ir_dbg_nest_statement(QoreIRDebugFrameState& st,
         const QoreIRDebugStatementInstruction* inst, const AbstractStatement* stmt, size_t scope_depth,
-        size_t mark_depth, std::vector<IRCatchEntry>& catches) {
+        size_t mark_depth, uint64_t first_iterator, std::vector<IRCatchEntry>& catches, const QoreIRFunction& func,
+        std::vector<std::string>* cleanup_log) {
     QoreIRDebugNest& n = qore_ir_dbg_frame_nest();
     if (!st.nest_used) {
         n.reset();
+        n.func = &func;
+        n.cleanup_log = cleanup_log;
         st.nest_used = true;
     }
     std::vector<QoreIRDebugNestEntry>& entries = n.entries;
     entries.resize(static_cast<size_t>(inst->nest_depth) + 1);
     QoreIRDebugNestEntry& e = entries.back();
     e.stmt = stmt;
+    e.step = inst;
     e.scope_depth = scope_depth;
     e.mark_depth = mark_depth;
+    e.first_iterator = first_iterator;
     n.catches = &catches;
     e.catch_depth = catches.size();
     e.depth = inst->nest_depth;
@@ -10553,145 +10803,23 @@ static QORE_INTERN_NOINLINE void qore_ir_dbg_nest_block(QoreIRDebugFrameState& s
 //! The end of a statement (QORE_IR_DEBUG_NEST_END): the frame is in the statement that contains it, which an exception
 //! raised after it, as in a loop's condition, is reported for
 static QORE_INTERN_NOINLINE void qore_ir_dbg_statement_end(QoreIRDebugFrameState& st,
-        const QoreIRDebugStatementInstruction* inst, const AbstractStatement** stmt_ptr) {
+        uint16_t depth, const AbstractStatement** stmt_ptr) {
     QoreIRDebugNest& n = qore_ir_dbg_frame_nest();
     std::vector<QoreIRDebugNestEntry>& entries = n.entries;
-    if (entries.size() > inst->nest_depth) {
-        n.last_end = entries[inst->nest_depth];
-        entries.resize(inst->nest_depth);
+    if (entries.size() > depth) {
+        n.last_end = entries[depth];
+        entries.resize(depth);
         st.frame_stmt = entries.empty() ? nullptr : entries.back().stmt;
         *stmt_ptr = st.frame_stmt;
     }
 }
 
-//! Returns the number of temp scope marks of the frame when the given statement started, if it is one of the
-//! statements that the frame is in, or -1 (qore#6626)
-/** The statements nested in it that it ran before (the statements of a foreach body in an earlier iteration) are
-    still recorded after it: the innermost entry of the statement is searched from the innermost one outward
-*/
-static QORE_INTERN_NOINLINE ptrdiff_t qore_ir_dbg_statement_mark_depth(const QoreIRDebugFrameState& st,
-        const AbstractStatement* stmt) {
-    if (!st.nest_used || !stmt) {
-        return -1;
-    }
-    const QoreIRDebugNest& n = qore_ir_dbg_frame_nest();
-    for (size_t i = n.entries.size(); i > 0; --i) {
-        if (n.entries[i - 1].stmt == stmt) {
-            return static_cast<ptrdiff_t>(n.entries[i - 1].mark_depth);
-        }
-    }
-    return -1;
-}
-
-//! Finds the point where the code continues after a dismissed exception event of a call (qore#6626)
-/** As the AST interpreter continues after the statement whose exception it was: if the statement has a temp scope of
-    its own, whose mark records \a stmt_scope_id, the DiscardTemps that closes it (the instruction's temp_scope_id,
-    which pairs it with its PushTempMark), past the temp scopes opened in the statement, such as those of the elements
-    of a map, whose own DiscardTemps comes first; otherwise (code without the pairing, such as IR read from an AOT
-    module) the first DiscardTemps reached before a nested temp scope starts; with \a find_return, the return or throw
-    that ends a statement whose own temp scope ends without a DiscardTemps (a return or a throw statement).  The search
-    follows the normal edges from \a start; \a path is the blocks from \a start to the block of the target, whose
-    instructions before it are skipped.  Out of line, as only a debugger's dismissal runs it.
-*/
-static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_find_dismiss_target(QoreIRBasicBlock* start,
-        uint32_t stmt_scope_id, bool find_return, QoreIRBasicBlock*& target_block, size_t& target_ip,
-        std::vector<QoreIRBasicBlock*>& path) {
-    if (!start) {
-        return false;
-    }
-    // each block with the block that it was reached from
-    std::vector<std::pair<QoreIRBasicBlock*, QoreIRBasicBlock*>> stack{{start, nullptr}};
-    std::unordered_map<QoreIRBasicBlock*, QoreIRBasicBlock*> parent;
-    while (!stack.empty() && parent.size() < 1024) {
-        auto [b, from] = stack.back();
-        stack.pop_back();
-        if (!b || !parent.emplace(b, from).second) {
-            continue;
-        }
-        for (size_t i = 0; i < b->instructions.size(); ++i) {
-            QoreIRInstruction* candidate = b->instructions[i].get();
-            if (find_return ? (candidate->opcode == QoreIROpcode::Return
-                        || candidate->opcode == QoreIROpcode::ReturnNothing
-                        || candidate->opcode == QoreIROpcode::Throw
-                        || candidate->opcode == QoreIROpcode::Rethrow)
-                    : (candidate->opcode == QoreIROpcode::DiscardTemps
-                        && (!stmt_scope_id || candidate->temp_scope_id == stmt_scope_id))) {
-                target_block = b;
-                target_ip = i;
-                path.clear();
-                for (QoreIRBasicBlock* pb = b; pb; pb = parent[pb]) {
-                    path.push_back(pb);
-                }
-                std::reverse(path.begin(), path.end());
-                return true;
-            }
-            if (!stmt_scope_id && !find_return && (candidate->opcode == QoreIROpcode::PushTempMark
-                    || candidate->opcode == QoreIROpcode::PushTempMarkPair)) {
-                break;
-            }
-            // the block ends at its first terminator: the instructions after it never run (qore#6468); its normal
-            // successors are followed (every kind of branch, the loops of operators such as map, and the normal
-            // targets of the invokes)
-            const OpcodeInfo* oi = getOpcodeInfo(static_cast<uint16_t>(candidate->opcode));
-            if ((oi && oi->is_terminator) || i + 1 == b->instructions.size()) {
-                qore_ir_visit_successors(*candidate, [&](QoreIRBasicBlock* succ) {
-                    stack.emplace_back(succ, b);
-                });
-                break;
-            }
-        }
-    }
-    return false;
-}
-
-//! Skips the code between a dismissed exception event of a call and the point where the code continues (qore#6626)
-/** The implicit arguments and elements that the skipped code would restore are restored, innermost first (the pops
-    on the path whose push is not on it); the values that the skipped instructions define are added to \a to_clear,
-    so that the caller clears them and the code that continues reads defined values, except a value registered for
-    the release of a temp scope, which the DiscardTemps that releases it releases
-*/
-static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_skip_code(
-        const std::vector<QoreIRBasicBlock*>& path, const QoreIRBasicBlock* target_block, size_t target_ip,
-        IRValueSlots& values, const IRCleanupSlots& cleanup, ExceptionSink* xsink, std::vector<uint32_t>& to_clear) {
-    std::unordered_set<uint32_t> pushed;
-    for (QoreIRBasicBlock* pb : path) {
-        size_t end = pb == target_block ? target_ip : pb->instructions.size();
-        for (size_t k = 0; k < end; ++k) {
-            const QoreIRInstruction* si = pb->instructions[k].get();
-            switch (si->opcode) {
-                case QoreIROpcode::PushImplicitArg:
-                case QoreIROpcode::SetImplicitArgv:
-                case QoreIROpcode::PushImplicitElement:
-                    pushed.insert(si->result.id);
-                    break;
-                case QoreIROpcode::PopImplicitArg:
-                case QoreIROpcode::PopImplicitElement: {
-                    // the set of a foreach statement's next element (a second operand) restores nothing (qore#7379)
-                    if (si->operands.empty() || si->operands.size() > 1 || pushed.count(si->operands[0].id)
-                            || si->operands[0].id >= values.size()) {
-                        break;
-                    }
-                    QoreValue old_val = getIRValue(values, si->operands[0]);
-                    if (si->opcode == QoreIROpcode::PopImplicitElement) {
-                        save_implicit_element(static_cast<int>(old_val.getAsBigInt()));
-                    } else {
-                        // as PopImplicitArg does
-                        thread_pop_implicit_args(old_val.get<QoreListNode>(), xsink);
-                    }
-                    break;
-                }
-                default:
-                    break;
-            }
-        }
-    }
-    for (QoreIRBasicBlock* pb : path) {
-        size_t end = pb == target_block ? target_ip : pb->instructions.size();
-        for (size_t k = 0; k < end; ++k) {
-            QoreIRValue r = pb->instructions[k]->result;
-            if (r.isValid() && r.id < values.size() && !pushed.count(r.id) && !hasCleanupEntry(cleanup, r.id)) {
-                to_clear.push_back(r.id);
-            }
+static QORE_INTERN_NOINLINE void qore_ir_dbg_source_statement_ends(const QoreIRFunction& func,
+        const QoreIRInstruction* inst, QoreIRDebugFrameState& st, const AbstractStatement** stmt_ptr) {
+    auto ends = func.source_statement_ends.find(inst);
+    if (ends != func.source_statement_ends.end()) {
+        for (const auto& end : ends->second) {
+            qore_ir_dbg_statement_end(st, end.depth, stmt_ptr);
         }
     }
 }
@@ -10709,8 +10837,9 @@ struct QoreIRDismissCall {
     std::vector<std::string>* cleanup_log;
     //! the debugger's state of the frame
     QoreIRDebugFrameState* dbg_state;
-    //! the call whose exception event the debugger dismissed
-    const QoreIRInvokeInstruction* inv;
+    //! the instruction whose exception event the debugger dismissed: a call (an invoke), or an operation with an
+    //! exception target that raised (qore#7904)
+    const QoreIRInstruction* inst;
     //! the statement of the exception event
     const AbstractStatement* stmt;
     ExceptionSink* xsink;
@@ -10718,6 +10847,7 @@ struct QoreIRDismissCall {
     //! function ends
     QoreIRBasicBlock* block;
     size_t ip;
+    const QoreIRFunction& func;
 };
 
 //! Clears a slot as clearSlotForOverwrite() in QoreIRInterpreter::execute() does
@@ -10741,16 +10871,15 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_clear_slo
 }
 
 //! Releases the temps of the temp scope at the given index of the frame's marks, and the temp scopes opened after it,
-//! as cleanupToTempMark() in QoreIRInterpreter::execute() does for an exception (no_throw); the mark is kept if
-//! \a keep_mark
+//! as cleanupToTempMark() in QoreIRInterpreter::execute() does for an exception (no_throw)
 static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_release_temps(QoreIRDismissCall& dc,
-        size_t mark_index, bool keep_mark) {
+        size_t mark_index) {
     IRCallFrame& f = *dc.frame;
     // the dismissal's sink takes the exceptions of the destructors (the lambda falls back to a sink of its own only
     // without one)
     assert(dc.xsink);
     assert(mark_index < f.temp_cleanup_marks.size());
-    size_t cleanup_size = f.temp_cleanup_marks[mark_index].cleanup_size + (keep_mark ? 1 : 0);
+    size_t cleanup_size = f.temp_cleanup_marks[mark_index].cleanup_size;
     // the mark's sentinel is the entry at its size (qore#6569)
     assert(f.cleanup.isSentinel(f.temp_cleanup_marks[mark_index].cleanup_size));
     if (f.cleanup.size() > cleanup_size + 1) {
@@ -10781,78 +10910,106 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_release_t
             f.values[id] = QoreValue();
         }
     }
-    f.temp_cleanup_marks.erase(f.temp_cleanup_marks.begin() + mark_index + (keep_mark ? 1 : 0),
+    f.temp_cleanup_marks.erase(f.temp_cleanup_marks.begin() + mark_index,
         f.temp_cleanup_marks.end());
     f.ephemeral_weak_ref_slots.clear();
 }
 
-//! Dismisses the exception event of a call: the call gives no value, and the code continues after the statement
-//! (qore#6626)
-/** Out of line, with the frame's state passed explicitly, so that the interpreter's loop does not pay for it: only a
-    debugger's dismissal runs it.
-
-    The statement's own temp scope is found by the mark depth that the statement recorded when it started
-    (qore_ir_dbg_statement_mark_depth()), and the code continues at the DiscardTemps that closes it
-    (qore_ir_find_dismiss_target()); the statement's temporaries are released now, as the AST interpreter releases
-    them while the exception unwinds, before its event, so that the exceptions of their destructors are dismissed with
-    it.  A statement with a temp scope of its own whose end is not found (a return or a throw statement, whose scope
-    ends with the function's exit) ends the function, which returns no value, as a dismissed exception of a throw
-    statement does (#5825).  The restores of the skipped code are done and the values that it defines cleared
-    (qore_ir_dismiss_skip_code()).
-
-    @return true if the function ends: the caller unwinds the frame at dc.block / dc.ip (the return or throw reached,
-    whose open implicit contexts the frame's exit restores, or the call); false if the code continues at dc.block /
-    dc.ip
+//! Releases the state abandoned by a dismissed statement and resumes at its explicit end marker.
+/** A return has no following statement. A debugger attached after statement entry may also have no saved
+    statement boundary. In either case the frame ends through its ordinary cleanup path.
 */
-static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_dismiss_call(QoreIRDismissCall& dc) {
+static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_dismiss_call(QoreIRDismissCall& dc,
+        bool operator_contexts_restored = false) {
     IRCallFrame& f = *dc.frame;
-    QoreIRBasicBlock* dismiss_block = nullptr;
-    size_t dismiss_ip = 0;
-    std::vector<QoreIRBasicBlock*> dismiss_path;
-    ptrdiff_t stmt_marks = qore_ir_dbg_statement_mark_depth(*dc.dbg_state, dc.stmt);
-    size_t cur_marks = f.temp_cleanup_marks.size();
-    // the scope of the statement's own temp scope, if it has one and the scopes are paired
-    uint32_t stmt_scope_id = stmt_marks >= 0 && cur_marks > static_cast<size_t>(stmt_marks)
-        ? f.temp_cleanup_marks[static_cast<size_t>(stmt_marks)].scope_id : 0;
-    bool found = qore_ir_find_dismiss_target(dc.inv->normal_target, stmt_scope_id, false, dismiss_block, dismiss_ip,
-        dismiss_path);
-    bool exit_function = !found && stmt_scope_id;
-    bool exit_path = exit_function && qore_ir_find_dismiss_target(dc.inv->normal_target, 0, true, dismiss_block,
-        dismiss_ip, dismiss_path);
-    if (stmt_scope_id && (found || exit_function)) {
-        // the statement's mark stays for its DiscardTemps if the code continues there, and goes if the function ends
-        qore_ir_dismiss_release_temps(dc, static_cast<size_t>(stmt_marks), found);
-        if (*dc.xsink) {
-            dc.xsink->clear();
+    if (dc.dbg_state->nest_used) {
+        auto& entries = f.dbg_nest.entries;
+        int depth = f.dbg_nest.dismissed_depth;
+        f.dbg_nest.dismissed_depth = -1;
+        size_t count = depth >= 0 ? std::min(entries.size(), static_cast<size_t>(depth) + 1) : entries.size();
+        while (count) {
+            const auto* e = &entries[--count];
+            if (!e->step || e->stmt != dc.stmt) {
+                continue;
+            }
+            auto target = dc.func.interpreter_dismiss_targets.find(e->step->dismiss_id);
+            if ((e->flags & QORE_IR_DEBUG_DISMISS_RETURN) || target == dc.func.interpreter_dismiss_targets.end()) {
+                break;
+            }
+            IRValueSlots values{f.values};
+            const QoreIRInstruction* entry = e->step->folded_host ? e->step->folded_host : e->step;
+            if (!operator_contexts_restored) {
+                restoreOpenImplicitContexts(dc.func, dc.inst, values, QoreIRExceptionExitRestore::BeforeHandlers,
+                    dc.xsink, entry);
+            }
+            restoreOpenImplicitContexts(dc.func, dc.inst, values, QoreIRExceptionExitRestore::AfterHandlers,
+                dc.xsink, entry);
+            if (!f.active_iterators.empty()) {
+                releaseStatementIterators(f, false, e->first_iterator, values,
+                    dc.func.interpreter_exception_release_groups, dc.xsink);
+                releaseStatementIterators(f, true, e->first_iterator, values,
+                    dc.func.interpreter_exception_release_groups, dc.xsink);
+            }
+            if (f.temp_cleanup_marks.size() > e->mark_depth) {
+                qore_ir_dismiss_release_temps(dc, e->mark_depth);
+            }
+            if (dc.inst->result.isValid() && !hasCleanupEntry(f.cleanup, dc.inst->result.id)) {
+                qore_ir_dismiss_clear_slot(dc, dc.inst->result.id);
+            }
+            if (f.dbg_nest.catches) {
+                auto& catches = *f.dbg_nest.catches;
+                while (catches.size() > e->catch_depth) {
+                    auto entry = catches.back();
+                    catches.pop_back();
+                    if (entry.caught) {
+                        catch_swap_exception(entry.saved);
+                        entry.caught->del(dc.xsink);
+                    }
+                }
+            }
+            if (*dc.xsink) {
+                dc.xsink->clear();
+            }
+            dc.block = target->second.first;
+            dc.ip = target->second.second;
+            return false;
         }
     }
-    if (found || exit_path) {
-        std::vector<uint32_t> to_clear;
-        IRValueSlots values{f.values};
-        qore_ir_dismiss_skip_code(dismiss_path, dismiss_block, dismiss_ip, values, f.cleanup, dc.xsink, to_clear);
-        for (uint32_t id : to_clear) {
-            qore_ir_dismiss_clear_slot(dc, id);
+    dc.dbg_state->exit_dismissed = true;
+    return true;
+}
+
+//! Redispatch after leaving the instruction's C++ scopes, with its Qore frame and live locals preserved.
+struct ResumeDebuggerStatement {
+    QoreIRBasicBlock* block;
+    size_t ip;
+};
+
+//! A successful resumption also stops any in-progress scope unwind. Only a dismissed frame exit returns here.
+static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dbg_dismiss_statement(const QoreIRInstruction* inst,
+        const AbstractStatement* stmt, ExceptionSink* xsink, bool operator_contexts_restored = false) {
+    auto& pool = TlFramePool::get();
+    IRCallFrame& frame = *pool.frames[pool.top - 1];
+    if (frame.debug_state.nest_used) {
+        const auto& func = *frame.dbg_nest.func;
+        QoreIRDismissCall dc{&frame, &frame.weak_load_temp_slots, &func.interpreter_exception_release_groups,
+            frame.dbg_nest.cleanup_log, &frame.debug_state, inst, stmt, xsink, nullptr, 0, func};
+        if (!qore_ir_dismiss_call(dc, operator_contexts_restored)) {
+            frame.unwinding_function = nullptr;
+            frame.debug_state.exit_dismissed = false;
+            throw ResumeDebuggerStatement{dc.block, dc.ip};
         }
     }
-    if (dc.inv->result.isValid() && !hasCleanupEntry(f.cleanup, dc.inv->result.id)) {
-        qore_ir_dismiss_clear_slot(dc, dc.inv->result.id);
+    frame.debug_state.exit_dismissed = true;
+}
+
+static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dbg_resume_reported(QoreIRDebugFrameState& st,
+        QoreIRBasicBlock* block, size_t ip, ExceptionSink* xsink, bool enabled, bool restored) {
+    const AbstractStatement* stmt = st.dismissed_stmt;
+    st.dismissed_stmt = nullptr;
+    if (enabled && stmt && block && ip < block->instructions.size()) {
+        qore_ir_dbg_dismiss_statement(block->instructions[ip].get(), stmt, xsink, restored);
     }
-    if (exit_function) {
-        if (exit_path) {
-            dc.block = dismiss_block;
-            dc.ip = dismiss_ip;
-        }
-        dc.dbg_state->exit_dismissed = true;
-        return true;
-    }
-    if (found) {
-        dc.block = dismiss_block;
-        dc.ip = dismiss_ip;
-    } else {
-        dc.block = dc.inv->normal_target;
-        dc.ip = 0;
-    }
-    return false;
 }
 
 //! Starts the events of the statements that contain the given statement, whose exception event was made
@@ -10862,6 +11019,40 @@ static void qore_ir_dbg_start_chain(QoreIRDebugFrameState& st, const AbstractSta
     }
     QoreIRDebugNest& n = qore_ir_dbg_frame_nest();
     n.chain = !n.entries.empty() && n.entries.back().stmt == stmt ? static_cast<int>(n.entries.size()) - 2 : -1;
+}
+
+//! The work of QoreIRInterpreter::execute()'s raiseInFrame() for an operation with an exception target in its frame
+/** The exception event of a debugger that is attached is made first, once per exception: 2 if the debugger dismissed
+    the exception and the frame leaves through its unwind path (a dismissal that resumes a statement throws
+    ResumeDebuggerStatement out of qore_ir_dbg_dismiss_statement() instead, to the dispatch boundary of execute());
+    otherwise the temporaries that the exception leaves are released, and 1 is returned: the caller branches to the
+    instruction's exception target.  Out of line, as only exceptions run it, and with the frame's state as arguments
+    and the frame's lambdas by reference, so that execute() builds no closure object for it (qore#7904).
+*/
+template <typename GetStmt, typename Invalidate, typename CleanupToScope, typename BranchScope>
+static QORE_INTERN_NOINLINE int qore_ir_raise_in_frame(const QoreIRInstruction* raising, bool use_inst_scope,
+        bool debug_active, ExceptionSink* xsink, ThreadLocalProgramData* tlpd, IRCallFrame& frame,
+        GetStmt& get_exception_statement, Invalidate& invalidate_external_caches, CleanupToScope& cleanup_to_temp_scope,
+        BranchScope& exception_branch_temp_scope) {
+    QoreIRDebugFrameState& dbg_state = frame.debug_state;
+    if (debug_active && xsink && xsink->isException()
+            && dbg_state.exc_reported != qore_exception_sink_ops(xsink).getException()) [[unlikely]] {
+        const AbstractStatement* stmt = get_exception_statement(raising);
+        tlpd->dbgException(stmt, xsink);
+        dbg_state.exc_reported = *xsink ? qore_exception_sink_ops(xsink).getException() : nullptr;
+        if (*xsink) {
+            qore_ir_dbg_start_chain(dbg_state, stmt);
+        }
+        invalidate_external_caches();
+        if (!*xsink) {
+            qore_ir_dbg_dismiss_statement(raising, stmt, xsink);
+            return 2;
+        }
+    }
+    frame.reflective_release_pending = true;
+    cleanup_to_temp_scope(use_inst_scope ? raising->temp_scope_id : exception_branch_temp_scope(raising), true, false,
+        true);
+    return 1;
 }
 
 //! Starts the events of the statements that the frame is in, for an exception raised by the handlers of a block on its
@@ -10905,7 +11096,7 @@ static QORE_INTERN_NOINLINE void qore_ir_dbg_start_chain_innermost(QoreIRDebugFr
 
 //! Makes the exception events of the statements that contain the statement of the exception, as far as the scopes
 //! of the frame are closed
-/** @return true if events were made; a dismissal ends the function, which returns no value (see exitAfterUnwind())
+/** @return true if events were made; a dismissal records the enclosing statement whose boundary the caller restores
 */
 static QORE_INTERN_NOINLINE bool qore_ir_dbg_report_enclosing(QoreIRDebugFrameState& st,
         ThreadLocalProgramData* tlpd, ExceptionSink* xsink, size_t scope_size, int min_depth = 0) {
@@ -10967,9 +11158,11 @@ static QORE_INTERN_NOINLINE bool qore_ir_dbg_report_enclosing(QoreIRDebugFrameSt
             st.exc_reported = qore_exception_sink_ops(xsink).getException();
             continue;
         }
-        // the debugger dismissed the exception: the function ends, which returns no value (#5825)
+        // the caller resumes at the boundary of the statement whose event was dismissed
         st.exc_reported = nullptr;
         n.chain = -1;
+        n.dismissed_depth = e.depth;
+        st.dismissed_stmt = e.stmt;
         st.exit_dismissed = true;
         break;
     }
@@ -10993,8 +11186,9 @@ static QORE_INTERN_NOINLINE bool qore_ir_dbg_report_exception(QoreIRDebugFrameSt
         st.exc_reported = qore_exception_sink_ops(xsink).getException();
         qore_ir_dbg_start_chain(st, st.frame_stmt);
     } else {
-        // the debugger dismissed the exception: the function ends, which returns no value (#5825)
+        // the caller resumes at the boundary of the statement whose event was dismissed
         st.exc_reported = nullptr;
+        st.dismissed_stmt = st.frame_stmt;
         st.exit_dismissed = true;
     }
     return true;
@@ -11603,10 +11797,9 @@ DLLLOCAL QORE_IR_COLD_NOINLINE QoreValue irCallSelfMethodGiven(const IRConsumedC
     }
     // the argument list takes references of its own, and the references given to the call are released: the list
     // holds the last ones, which the call moves into its parameters, as the AST interpreter does
-    QoreListNode* arg_list = new QoreListNode(autoTypeInfo);
+    QoreListNode* arg_list = qore_list_private::newReserved(autoTypeInfo, nargs);
     {
         qore_list_private* priv = qore_list_private::get(*arg_list);
-        priv->reserve(nargs);
         for (int i = 0; i < nargs; ++i) {
             QoreValue val = fromBits(nanboxed_args[i]);
             priv->pushIntern(val.needsRef() ? val.refSelf() : val);
@@ -12169,6 +12362,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_per_instruction_hooks(const QoreIRFunct
     return invalidate;
 }
 
+QORE_IR_DISPATCH_NO_LOOP_ALIGN
 bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_value, ExceptionSink* xsink,
         std::vector<std::string>* cleanup_log, const std::vector<QoreValue>* args,
         const std::vector<QoreValue>* closure, const std::unordered_set<const LocalVar*>* pre_instantiated_set,
@@ -12606,13 +12800,18 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // registers an iterator that a foreach statement created with the instruction \a create_inst
     auto addActiveIterator = [&](FunctionalOperatorInterface* iter, const QoreIRInstruction* create_inst) {
         auto it = func.interpreter_iterator_slot_boundary.find(create_inst);
+        const auto* create = create_inst ? qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(create_inst)
+            : nullptr;
         active_iterators[iter] = IRActiveIterator{it != func.interpreter_iterator_slot_boundary.end()
             ? it->second : 0, iterator_seq++,
-            !create_inst || create_inst->restore_on_exception_exit == QoreIRExceptionExitRestore::None};
+            !create_inst || create_inst->restore_on_exception_exit == QoreIRExceptionExitRestore::None,
+            create && !create->exit_release_values.empty() ? &create->exit_release_values : nullptr,
+            create && !create->exit_release_temps.empty() ? &create->exit_release_temps : nullptr};
     };
     auto& on_block_exit_handlers = frame.on_block_exit_handlers;
     // Catch exception stack for rethrow support
-    std::vector<IRCatchEntry> catch_exception_stack;
+    auto& catch_exception_stack = frame.catches;
+    assert(catch_exception_stack.empty());
     // RAII cleanup for catch_exception_stack — ensures proper cleanup on all exit paths
     struct CatchStackCleanup {
         std::vector<IRCatchEntry>& stack;
@@ -12629,7 +12828,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         }
     } catch_stack_cleanup{catch_exception_stack, xsink};
     // Scope stack: one entry for each ScopeEnter; see IRScopeEntry
-    std::vector<IRScopeEntry> scope_stack;
+    auto& scope_stack = frame.scopes;
+    scope_stack.clear();
     auto preserveParentSlotForWriteback = [&](size_t slot_id) {
         // Dirty inherited parent slots must survive cache invalidation until
         // ParentSlotWriteback publishes them to the enclosing frame.
@@ -13028,7 +13228,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // them in pre_instantiated_locals.
     // Computed once with the function's analysis (see buildInterpreterAnalysis()): a copy per call allocated a
     // node for each local in every call
-    const std::unordered_set<const void*>* function_own_locals = &func.interpreter_function_own_locals;
+    const QoreIRLocalProbeSet* function_own_locals = &func.interpreter_function_own_locals;
 
     auto markParentLValueDirty = [&](const QoreIRLValueInstruction* lval_inst,
             const VarRefNode* lval_vrn) {
@@ -13318,7 +13518,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     };
     debug_active = can_debug && tlpd->runtimeCheck();
     // the state of the debugger's events of the frame (see QoreIRDebugFrameState)
-    QoreIRDebugFrameState dbg_state;
+    auto& dbg_state = frame.debug_state;
+    dbg_state = {};
     // the function's exit event, made once: after the handlers of the frame, as with the AST interpreter, also on an
     // exception (unwindForException()); a handler frame (on_exit, on_error and on_success code) has the events of its
     // statements, but not those of a function
@@ -13444,7 +13645,10 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // the runtime location that the frame stored last (QoreIRInstruction::stmt_loc)
     const QoreProgramLocation* last_stmt_loc = nullptr;
 
-    std::unordered_map<uint32_t, int32_t> weak_load_temp_slots;
+    auto& weak_load_temp_slots = frame.weak_load_temp_slots;
+    if (!weak_load_temp_slots.empty()) {
+        weak_load_temp_slots.clear();
+    }
     auto& borrowed_temp_remaining = frame.borrowed_temp_remaining;
     auto& borrowed_temp_active = frame.borrowed_temp_active;
     using TempCleanupMark = IRCallFrame::TempCleanupMark;
@@ -13716,21 +13920,33 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         return qore_ir_exception_branch_temp_scope(raising, temp_cleanup_marks);
     };
 
-    // Routes an exception that the given instruction raised to its handler in this frame, if it has one: the temps
-    // of the temp scopes that the exception leaves are released (see exceptionBranchTempScope()), and execution
-    // continues at the start of the handler block.  Returns false if the instruction has no handler in this frame; the caller
-    // then leaves the frame with the exception.
-    auto branchToExceptionTarget = [&](const QoreIRInstruction* raising) -> bool {
+    // Route an operation's exception to its in-frame handler. A debugger resumes a dismissed statement
+    // through the dispatch boundary. A dismissed return (2) and an unhandled exception (0) leave the frame.
+    // Expanded where it is called, and its work is done out of line by qore_ir_raise_in_frame(), which takes the
+    // frame's state as arguments: a lambda that is called out of line has a closure object in this frame, with a
+    // pointer for each variable that it captures (96 B here, which every level of a recursion of interpreted code
+    // pays; qore#7904)
+    auto raiseInFrame = [&](const QoreIRInstruction* raising, bool use_inst_scope = false) QORE_IR_LAMBDA_INLINE
+            -> int {
         if (!raising->exception_target) {
-            return false;
+            return 0;
         }
-        // the temporaries released for the handler can hold an object (see the reflective frame in the dispatch)
-        frame.reflective_release_pending = true;
-        cleanupToTempScope(exceptionBranchTempScope(raising), true, false, true);
-        prev_block = block;
-        block = raising->exception_target;
-        ip = 0;
-        return true;
+        int rc = qore_ir_raise_in_frame(raising, use_inst_scope, debug_active, xsink, tlpd, frame,
+            get_exception_statement, invalidateExternalCaches, cleanupToTempScope, exceptionBranchTempScope);
+        if (rc == 1) {
+            prev_block = block;
+            block = raising->exception_target;
+            ip = 0;
+        }
+        return rc;
+    };
+
+    // On dismissal, the caller either dispatches the continuation or leaves the frame through its
+    // existing unwind path (a dismissed return). An undismissed exception goes to the normal handler.
+    // Expanded where it is called, as raiseInFrame() is, so that it needs no closure object either
+    auto branchToExceptionTarget = [&](const QoreIRInstruction* raising, bool use_inst_scope = false)
+            QORE_IR_LAMBDA_INLINE -> bool {
+        return raiseInFrame(raising, use_inst_scope) == 1;
     };
 
     // Releases the temps of the statements of the given scope (the temp scopes opened after the scope was entered)
@@ -13749,20 +13965,25 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // AOT code and the frames that were running when the debugger attached.  The event is made where the exception
     // leaves the frame (unwindForException()) or reaches a handler in it (LandingPad, CatchException), once per
     // exception and frame, and the events of the statements that contain the current statement follow as their
-    // scopes are closed (dbgReportEnclosing(), #5816).  A debugger that dismisses the exception ends the function,
-    // which returns no value (see exitAfterUnwind()); the AST interpreter continues after the statement (#5825).
-    auto dbgReportException = [&]() QORE_IR_LAMBDA_INLINE {
+    // scopes are closed (dbgReportEnclosing(), #5816). Dismissal stops unwinding at the reported statement.
+    auto dbgReportException = [&](bool allow_resume = true) QORE_IR_LAMBDA_INLINE {
         // the debugger can set the local variables of the frame at the stop of the exception
         if (debug_active && qore_ir_dbg_report_exception(dbg_state, tlpd, xsink)) {
             invalidateExternalCaches();
+            if (dbg_state.dismissed_stmt) {
+                qore_ir_dbg_resume_reported(dbg_state, block, ip, xsink, allow_resume, false);
+            }
         }
     };
     // the exception events of the statements that contain the statement of the exception, as far as the scopes of the
     // frame are closed (see qore_ir_dbg_report_enclosing())
-    auto dbgReportEnclosing = [&]() QORE_IR_LAMBDA_INLINE {
+    auto dbgReportEnclosing = [&](bool allow_resume = true, bool restored = false) QORE_IR_LAMBDA_INLINE {
         if (debug_active) [[unlikely]] {
             if (qore_ir_dbg_report_enclosing(dbg_state, tlpd, xsink, scope_stack.size())) {
                 invalidateExternalCaches();
+                if (dbg_state.dismissed_stmt) {
+                    qore_ir_dbg_resume_reported(dbg_state, block, ip, xsink, allow_resume, restored);
+                }
             }
         }
     };
@@ -13802,11 +14023,10 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // While a debugger is attached, the exception event of the current statement comes first, and the function's
     // exit event follows the handlers, as with the AST interpreter.
     //
-    // A debugger that dismisses the exception ends the function, which returns no value (see exitAfterUnwind()); the AST
-    // interpreter continues after the statement (#5825).
+    // A dismissal resumes the frame at the statement boundary before the remaining scopes are unwound.
     auto unwindForException = [&func, &block, &ip, &values, &frame, &scope_stack, &releaseScopeTemps, &fireScopeExits,
             &dbgReportException, &dbgReportEnclosing, &dbgHandlerStatements, &dbgHandlerProgram, &dbgFunctionExit,
-            &debug_active, can_debug, tlpd, xsink, cleanup_log]() QORE_IR_LAMBDA_NOINLINE {
+            &debug_active, can_debug, tlpd, xsink, cleanup_log](bool allow_resume = true) QORE_IR_LAMBDA_NOINLINE {
         frame.unwinding_function = &func;
         // a debugger attached while the instruction that raised the exception ran, as in a call, gets the events of
         // the handlers that the exception runs, as with the AST interpreter and native code
@@ -13833,7 +14053,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         if (hold_returns) {
             qore_ir_hold_pending_returns(func, values, frame.locals_slot_cache);
         }
-        dbgReportException();
+        dbgReportException(allow_resume);
         // the instruction that left the frame, whose open implicit contexts are restored in two steps (see
         // restoreOpenImplicitContexts()); taken before the handlers run
         const QoreIRInstruction* exit_inst = !func.interpreter_open_implicit_contexts.empty() && block
@@ -13844,9 +14064,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             restoreOpenImplicitContexts(func, exit_inst, values, QoreIRExceptionExitRestore::BeforeHandlers, xsink);
         }
         if (!frame.active_iterators.empty()) {
-            releaseOperatorIterators(frame.active_iterators);
+            releaseStatementIterators(frame, false, 0, values, func.interpreter_exception_release_groups, xsink);
         }
-        dbgReportEnclosing();
+        dbgReportEnclosing(allow_resume, true);
         while (!scope_stack.empty()) {
             // the locals of a block without an exception path of its own are released after its handlers and before
             // the events of the statements that contain it, as the AST interpreter releases them (#5867)
@@ -13856,7 +14076,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             if (qore_ir_scope_records_locals(scope)) {
                 qore_ir_release_unwound_scope_locals(scope, xsink);
             }
-            dbgReportEnclosing();
+            dbgReportEnclosing(allow_resume, true);
         }
         // the catch blocks that the exception leaves with the frame and that no scope closed (a catch block with
         // no exit block, in no scope: see the lowering of TryStatement) are left before the locals and values of the
@@ -14014,6 +14234,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // catches, and the caller gets MEMORY-ALLOCATION-ERROR (qore#7466); a try block of the same function does not
     // catch it, as the dispatch of the instruction is left; the dispatch loop is not indented for the try block, which
     // adds no instruction to the path that does not fail, though GCC allocates its registers differently
+resume_debug_statement:
     try {
     while (block) {
         if (ip >= block->instructions.size()) {
@@ -14107,6 +14328,9 @@ next_instruction:
         // no locks) and only runs when can_debug is true.
         if (can_debug) {
             debug_active = tlpd->runtimeCheck();
+            if (debug_active && dbg_state.nest_used && !(xsink && *xsink)) [[unlikely]] {
+                qore_ir_dbg_source_statement_ends(func, inst, dbg_state, rl_cache.stmt_ptr);
+            }
         }
         if (inst->opcode == QoreIROpcode::DebugStatement && !debug_active) {
             // without a debugger, the step event of a statement is skipped without the rest of the dispatch; a
@@ -14501,10 +14725,9 @@ dispatch_folded_step_host:
                 // element_type is the element type (e.g., bool); QoreListNode wraps it to list<bool>
                 const QoreTypeInfo* elem_type = substituteRuntimeTypeParams(
                     inst->element_type ? inst->element_type : autoTypeInfo);
-                QoreListNode* list = new QoreListNode(elem_type);
-                if (capacity > 0) {
-                    qore_list_private::get(*list)->reserve(static_cast<size_t>(capacity));
-                }
+                QoreListNode* list = capacity > 0
+                    ? qore_list_private::newReserved(elem_type, static_cast<size_t>(capacity))
+                    : new QoreListNode(elem_type);
                 setOwnedValueSlot(values, cleanup, inst->result.id, QoreValue(list), xsink);
                 ++ip;
                 break;
@@ -14688,11 +14911,7 @@ dispatch_folded_step_host:
                     }
                 }
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -14716,11 +14935,7 @@ dispatch_folded_step_host:
                     getIRValue(values, inst->operands[4]).getAsBigInt(), xsink);
                 setValueSlotDirect(values, inst->result.id, QoreValue(new_state));
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -14740,11 +14955,7 @@ dispatch_folded_step_host:
                 if (qore_rt_check_cancel_every(getIRValue(values, inst->operands[0]).getAsBigInt(),
                         getIRValue(values, inst->operands[1]).getAsBigInt(),
                         getIRValue(values, inst->operands[2]).getAsBigInt(), xsink)) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -14757,11 +14968,7 @@ dispatch_folded_step_host:
             case QoreIROpcode::CheckRangeBound: {
                 if (qore_rt_check_range_bound(toBits(getIRValue(values, inst->operands[0])),
                         getIRValue(values, inst->operands[1]).getAsBigInt(), xsink)) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -14806,11 +15013,7 @@ dispatch_folded_step_host:
                     ? toBits(getIRValue(values, inst->operands[3])) : toBits(QoreValue());
                 if (qore_rt_selector_iterator_feed(iter, getIRValue(values, inst->operands[1]).getAsBigInt(),
                         toBits(getIRValue(values, inst->operands[2])), second_bits, xsink)) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -14838,11 +15041,7 @@ dispatch_folded_step_host:
                     values.vec.data(), inst->operands.data() + first + 2, static_cast<int32_t>(count), xsink));
                 if (xsink && *xsink) {
                     assert(res.isNothing());
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -14866,11 +15065,7 @@ dispatch_folded_step_host:
                     getIRValue(values, inst->operands[2]).getAsBigInt(), xsink);
                 setValueSlotDirect(values, inst->result.id, QoreValue(new_state));
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -14950,11 +15145,7 @@ dispatch_folded_step_host:
                 if (xsink && *xsink) {
                     // a result of a call whose given argument raised an exception when it was released
                     result.discard(xsink);
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -15008,16 +15199,12 @@ dispatch_folded_step_host:
                 }
                 if (xsink && *xsink) {
                     // an encoding conversion error goes to the instruction's handler in this frame, if any
-                    if (inst->exception_target) {
-                        cleanupToTempScope(inst->temp_scope_id, true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst, true)) {
                         break;
                     }
                     unwindForException();
                     cleanupLocalCaches();
-                    return false;
+                    return exitAfterUnwind();
                 }
                 setOwnedValueSlot(values, cleanup, inst->result.id, QoreValue(result), xsink);
                 ++ip;
@@ -15082,11 +15269,7 @@ dispatch_folded_step_host:
                 QoreValue temp = val;
                 temp.discard(inst->opcode == QoreIROpcode::DecrefNoThrow ? nullptr : xsink);
                 if (inst->opcode == QoreIROpcode::Decref && xsink && *xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -15102,16 +15285,12 @@ dispatch_folded_step_host:
                 // operands after the switch
                 if (inst->fused_call_check && !call_target_check_ok(inst->fused_call_check.get(), inst)) {
                     inst = inst->fused_call_check.get();
-                    if (inst->exception_target) {
-                        cleanupToTempScope(inst->temp_scope_id, true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst, true)) {
                         break;
                     }
                     unwindForException();
                     cleanupLocalCaches();
-                    return false;
+                    return exitAfterUnwind();
                 }
                 // Opcode guarantees instruction type; static_cast avoids RTTI overhead
                 auto* inv = static_cast<QoreIRInvokeInstruction*>(inst);
@@ -15301,20 +15480,8 @@ dispatch_folded_step_host:
                         // does not resume the failed expression's normal continuation.
                         if (!*xsink) [[unlikely]] {
                             // the call gives no value, and the code continues after the statement (qore#6626)
-                            // release_groups, not the address in func again: the interpreter computes the address
-                            // once for every call, and a second expression costs it a second copy
-                            QoreIRDismissCall dc{&frame, &weak_load_temp_slots, release_groups, cleanup_log,
-                                &dbg_state, inv, exc_stmt, xsink, block, ip};
-                            prev_block = block;
-                            bool exit_function = qore_ir_dismiss_call(dc);
-                            block = dc.block;
-                            ip = dc.ip;
-                            if (exit_function) {
-                                // the function ends as after the dismissal of an exception at a landing pad; the
-                                // call's call-site scope ends first, as on the way to a landing pad
-                                goto dbg_dismissed_exit;
-                            }
-                            break;
+                            qore_ir_dbg_dismiss_statement(inv, exc_stmt, xsink);
+                            goto dbg_dismissed_exit;
                         }
                     }
                     if (!inv->exception_target) {
@@ -15455,7 +15622,7 @@ dbg_dismissed_exit:
                         invalidateExternalCaches();
                         dbgHandlersRan();
                     }
-                    // the events of the statements that the closed scope was in (#5816); a dismissal ends the function
+                    // the events of the statements that the closed scope was in (#5816)
                     if (debug_active) [[unlikely]] {
                         dbgReportEnclosing();
                         if (dbg_state.exit_dismissed) {
@@ -16032,7 +16199,7 @@ load_local_done:
                         }
                         unwindForException();
                         cleanupLocalCaches();
-                        return false;
+                        return exitAfterUnwind();
                     }
                 }
                 ++ip;
@@ -16184,11 +16351,19 @@ load_local_done:
             case QoreIROpcode::HashKeyAccess:
             case QoreIROpcode::HashKeyAccessHash:
             case QoreIROpcode::HashKeyAccessHashGuarded: {
+                // an exception goes to the instruction's exception target, the handler of the try block of an access
+                // that can raise (QoreIRLowering::lowerHashObjectDereference(), qore#7904)
                 auto* hka_inst = static_cast<QoreIRHashKeyAccessInstruction*>(inst);
                 bool preserve_weak_result = isDotEvalOnlyBase(inst);
                 QoreValue raw_base = getIRValue(values, hka_inst->operands[0]);
                 QoreIROperandHolder base_holder(raw_base, xsink);
                 if (xsink && *xsink) {
+                    if (int rc = raiseInFrame(inst)) {
+                        if (rc == 2) {
+                            goto dbg_dismissed_exit;
+                        }
+                        break;
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -16203,6 +16378,12 @@ load_local_done:
                         out = qore_object_private::evalMember(o, hka_inst->key_name, xsink);
                     }
                     if (xsink && *xsink) {
+                        if (int rc = raiseInFrame(inst)) {
+                            if (rc == 2) {
+                                goto dbg_dismissed_exit;
+                            }
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -16213,6 +16394,12 @@ load_local_done:
                     if (h) {
                         out = h->getKeyValue(hka_inst->key_name.c_str(), xsink);
                         if (xsink && *xsink) {
+                            if (int rc = raiseInFrame(inst)) {
+                                if (rc == 2) {
+                                    goto dbg_dismissed_exit;
+                                }
+                                break;
+                            }
                             unwindForException();
                             cleanupLocalCaches();
                             return exitAfterUnwind();
@@ -16224,6 +16411,12 @@ load_local_done:
                     const QoreHashNode* h = base.get<const QoreHashNode>();
                     out = h->getKeyValue(hka_inst->key_name.c_str(), xsink);
                     if (xsink && *xsink) {
+                        if (int rc = raiseInFrame(inst)) {
+                            if (rc == 2) {
+                                goto dbg_dismissed_exit;
+                            }
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -16234,6 +16427,12 @@ load_local_done:
                     QoreObject* o = const_cast<QoreObject*>(base.get<const QoreObject>());
                     out = qore_object_private::evalMember(o, hka_inst->key_name, xsink);
                     if (xsink && *xsink) {
+                        if (int rc = raiseInFrame(inst)) {
+                            if (rc == 2) {
+                                goto dbg_dismissed_exit;
+                            }
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -16244,6 +16443,12 @@ load_local_done:
                     out = qore_ir_hash_key_access_through_reference(base, hka_inst->key_name.c_str(),
                         preserve_weak_result, xsink);
                     if (xsink && *xsink) {
+                        if (int rc = raiseInFrame(inst)) {
+                            if (rc == 2) {
+                                goto dbg_dismissed_exit;
+                            }
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -16255,6 +16460,12 @@ load_local_done:
                 if (!preserve_weak_result || qore_value_is_object_weak_reference(out)) {
                     evaluateOwnedWeakReferenceResult(out, xsink);
                     if (xsink && *xsink) {
+                        if (int rc = raiseInFrame(inst)) {
+                            if (rc == 2) {
+                                goto dbg_dismissed_exit;
+                            }
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -16295,7 +16506,7 @@ load_local_done:
             case QoreIROpcode::HashKeyStore: {
                 auto* hks_inst = static_cast<QoreIRHashKeyStoreInstruction*>(inst);
                 QoreValue hash_val = getIRValue(values, hks_inst->operands[0]);
-                QoreValue val      = getIRValue(values, hks_inst->operands[1]);
+                QoreValue val = qore_ordinary_assignment_source(getIRValue(values, hks_inst->operands[1]));
                 ValueHolder val_holder(val.refSelf(), xsink);
                 // every error exit of the store returns from this lambda, so that the exception is dispatched to an
                 // enclosing catch block by the common tail below; a false return aborts without an exception
@@ -16462,11 +16673,7 @@ load_local_done:
                     return exitAfterUnwind();
                 }
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -16479,7 +16686,7 @@ load_local_done:
             case QoreIROpcode::HashKeyStoreDynamic: {
                 auto* hksd_inst = static_cast<QoreIRHashKeyStoreDynamicInstruction*>(inst);
                 QoreValue hash_val = getIRValue(values, hksd_inst->operands[0]);
-                QoreValue val      = getIRValue(values, hksd_inst->operands[1]);
+                QoreValue val = qore_ordinary_assignment_source(getIRValue(values, hksd_inst->operands[1]));
                 QoreValue key_val  = getIRValue(values, hksd_inst->operands[2]);
                 ValueHolder val_holder(val.refSelf(), xsink);
                 // a list is a slice, which is not an lvalue; the store below then does nothing
@@ -16617,11 +16824,7 @@ load_local_done:
                 };
                 store_dynamic_key();
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -16660,7 +16863,7 @@ load_local_done:
             case QoreIROpcode::ListIndexStore: {
                 auto* lis_inst = static_cast<QoreIRListIndexStoreInstruction*>(inst);
                 QoreValue list_val = getIRValue(values, lis_inst->operands[0]);
-                QoreValue val      = getIRValue(values, lis_inst->operands[1]);
+                QoreValue val = qore_ordinary_assignment_source(getIRValue(values, lis_inst->operands[1]));
                 QoreValue idx_val  = getIRValue(values, lis_inst->operands[2]);
                 ValueHolder val_holder(val.refSelf(), xsink);
                 int64_t index = idx_val.getAsBigInt();
@@ -16771,7 +16974,7 @@ load_local_done:
                                 // a value of another type is checked after the list can be changed and after the
                                 // gap that the assignment would leave, as the AST interpreter checks it
                                 // (qore_list_private::getLValue(), qore#6631)
-                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())
+                                if (!QoreTypeInfo::storesValueUnchecked(vti, entry)
                                         && !qore_list_private::get(*l)->checkValid(xsink)
                                         && !qore_list_private::get(*l)->checkAssignmentGap(
                                             static_cast<size_t>(index), xsink)) {
@@ -16853,7 +17056,7 @@ load_local_done:
                             if (QoreTypeInfo::hasType(vti)) {
                                 // a value of another type is checked after the gap that the assignment would leave,
                                 // as the AST interpreter checks it (qore_list_private::getLValue(), qore#6631)
-                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())
+                                if (!QoreTypeInfo::storesValueUnchecked(vti, entry)
                                         && !qore_list_private::get(*new_l)->checkAssignmentGap(
                                             static_cast<size_t>(index), xsink)) {
                                     QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
@@ -16892,11 +17095,7 @@ load_local_done:
                     }
                 } while (false);
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -17269,11 +17468,7 @@ load_local_done:
                     toBits(list_val), mhk->key1.c_str(), xsink));
                 if (*xsink) {
                     out.discard(xsink);
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -17363,11 +17558,7 @@ load_local_done:
                 QoreValue out = fromBits(qore_rt_map_hash_key_offset_any(toBits(list_val),
                     mhk->key1.c_str(), offset, xsink));
                 if (*xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -17469,11 +17660,7 @@ load_local_done:
                     mhk->key1.c_str(), mhk->key2.c_str(), xsink));
                 if (xsink && *xsink) {
                     out.discard(xsink);
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -18178,11 +18365,7 @@ load_local_done:
                 }
                 // Do NOT discard key_val here - it's managed by the IR value map cleanup
                 if (*xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -18204,11 +18387,9 @@ load_local_done:
                     delete iter;
                     if (inst->exception_target) {
                         setValueSlotDirect(values, inst->result.id, QoreValue(static_cast<int64_t>(0)));
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
-                        break;
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
                     }
                     unwindForException();
                     cleanupLocalCaches();
@@ -18350,11 +18531,7 @@ load_local_done:
                         // the referenced lvalue can be another variable whose value a slot caches
                         cleanupLocalCaches();
                         if (xsink && *xsink) {
-                            if (inst->exception_target) {
-                                cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                                prev_block = block;
-                                block = inst->exception_target;
-                                ip = 0;
+                            if (branchToExceptionTarget(inst)) {
                                 break;
                             }
                             unwindForException();
@@ -18401,11 +18578,7 @@ load_local_done:
                         stored = qore_weak_share_copy(stored, xsink);
                     }
                     if (xsink && *xsink) {
-                        if (inst->exception_target) {
-                            cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                            prev_block = block;
-                            block = inst->exception_target;
-                            ip = 0;
+                        if (branchToExceptionTarget(inst)) {
                             break;
                         }
                         unwindForException();
@@ -18522,11 +18695,7 @@ load_local_done:
                     }
                     if (xsink && *xsink) {
                         res.discard(xsink);
-                        if (inst->exception_target) {
-                            cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                            prev_block = block;
-                            block = inst->exception_target;
-                            ip = 0;
+                        if (branchToExceptionTarget(inst)) {
                             break;
                         }
                         unwindForException();
@@ -18573,11 +18742,7 @@ load_local_done:
                         cleanupLocalCaches();
                     }
                     if (xsink && *xsink) {
-                        if (inst->exception_target) {
-                            cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                            prev_block = block;
-                            block = inst->exception_target;
-                            ip = 0;
+                        if (branchToExceptionTarget(inst)) {
                             break;
                         }
                         unwindForException();
@@ -18695,11 +18860,7 @@ load_local_done:
                     local_init_slots[local_inst->slot_id] = operand.id;
                 }
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -18732,7 +18893,8 @@ load_local_done:
                 static constinit QoreEnvFlag debug_uninst_env("QORE_DEBUG_UNINST");
                 const bool debug_uninst = debug_uninst_env.get();
                 if (debug_uninst) {
-                    bool ip2 = pre_instantiated && pre_instantiated->count(local_inst->local) > 0;
+                    bool ip2 = pre_instantiated && local_inst->local
+                        && pre_instantiated->count(local_inst->local) > 0;
                     fprintf(stderr, "UNINST: %s is_closure=%d slot=%d is_pre=%d\n",
                         local_inst->local ? local_inst->local->getName() : "null",
                         local_inst->is_closure, (int)local_inst->slot_id, ip2);
@@ -19151,11 +19313,7 @@ load_local_done:
                         && local_inst->local->isNoNarrowContainer()) {
                     no_narrow_holder = coerceIRLocalValue(local_inst->local, val, xsink, false, store_desc);
                     if (xsink && *xsink) {
-                        if (inst->exception_target) {
-                            cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                            prev_block = block;
-                            block = inst->exception_target;
-                            ip = 0;
+                        if (branchToExceptionTarget(inst)) {
                             break;
                         }
                         unwindForException();
@@ -19195,11 +19353,7 @@ load_local_done:
                     }
                 }
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -19282,11 +19436,7 @@ load_local_done:
                     }
                 }
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -19370,11 +19520,7 @@ load_local_done:
                     }
                 }
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -19435,6 +19581,11 @@ load_local_done:
                 break;
             }
             case QoreIROpcode::SetImplicitArgv: {
+                if (inst->operands.size() == 2) {
+                    qore_ir_set_implicit_args2(inst, values, cleanup, value_use_counts, xsink);
+                    ++ip;
+                    break;
+                }
                 QoreValue argv_val = getIRValue(values, inst->operands[0]);
                 // Save old context
                 const QoreListNode* old_argv = thread_get_implicit_args();
@@ -19493,13 +19644,7 @@ load_local_done:
                     ir_pointer_raise(reinterpret_cast<void*>(state), xsink);
                 }
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        // in-frame landing pad: drain by scope so enclosing-scope temps
-                        // survive; see design/ir-exception-branch-temp-scope.md
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -19515,13 +19660,7 @@ load_local_done:
                 QoreValue result = fromBits(qore_rt_context_ref_at(
                     cri->key.c_str(), cri->stack_offset, xsink));
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        // in-frame landing pad: drain by scope so enclosing-scope temps
-                        // survive; see design/ir-exception-branch-temp-scope.md
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -19538,13 +19677,7 @@ load_local_done:
             case QoreIROpcode::ContextRow: {
                 QoreValue result = fromBits(qore_rt_context_row(xsink));
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        // in-frame landing pad: drain by scope so enclosing-scope temps
-                        // survive; see design/ir-exception-branch-temp-scope.md
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -19587,13 +19720,7 @@ load_local_done:
                 QoreStringNode* str = backquoteEval(backquote_inst->command.c_str(), rc, xsink);
                 QoreValue result = str ? QoreValue(str) : QoreValue();
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        // in-frame landing pad: drain by scope so enclosing-scope temps
-                        // survive; see design/ir-exception-branch-temp-scope.md
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -19612,13 +19739,7 @@ load_local_done:
                 QoreValue result = fromBits(qore_rt_find_mode(toBits(find_inst->exp),
                     toBits(find_inst->find_exp), toBits(find_inst->where), find_inst->mode, xsink));
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        // in-frame landing pad: drain by scope so enclosing-scope temps
-                        // survive; see design/ir-exception-branch-temp-scope.md
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -19638,11 +19759,7 @@ load_local_done:
                 int rc = QoreIRInterpreter::execStatement(QoreIROpcode::Summarize, summarize_inst->stmt,
                     stmt_return, xsink);
                 if (rc || (xsink && *xsink)) {
-                    if (inst->exception_target && xsink && *xsink) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (xsink && *xsink && branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -19728,11 +19845,9 @@ load_local_done:
                         // in-frame landing pad: drain by scope so enclosing-scope temps
                         // survive; see design/ir-exception-branch-temp-scope.md
                         setValueSlotDirect(values, iter_inst->result.id, QoreValue(static_cast<int64_t>(0)));
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
-                        break;
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
                     }
                     unwindForException();
                     cleanupLocalCaches();
@@ -19774,11 +19889,7 @@ load_local_done:
                             : inst->opcode == QoreIROpcode::TypedForeachNextBool ? 2
                                 : inst->opcode == QoreIROpcode::TypedForeachNextString ? 3 : 0,
                         xsink);
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -19833,11 +19944,7 @@ load_local_done:
                         values[elem_id] = QoreValue();
                         elem.discard(xsink);
                         if (xsink && *xsink) {
-                            if (inst->exception_target) {
-                                cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                                prev_block = block;
-                                block = inst->exception_target;
-                                ip = 0;
+                            if (branchToExceptionTarget(inst)) {
                                 break;
                             }
                             unwindForException();
@@ -19868,16 +19975,12 @@ load_local_done:
                         }
                     }
                     if (raised) {
-                        if (inst->exception_target) {
-                            cleanupToTempScope(inst->temp_scope_id, true, false, true);
-                            prev_block = block;
-                            block = inst->exception_target;
-                            ip = 0;
+                        if (branchToExceptionTarget(inst, true)) {
                             break;
                         }
                         unwindForException();
                         cleanupLocalCaches();
-                        return false;
+                        return exitAfterUnwind();
                     }
                 }
                 ValueOptionalRefHolder val(xsink);
@@ -19894,11 +19997,9 @@ load_local_done:
                         if (!keep_iterator) {
                             setValueSlotDirect(values, iter_inst->iterator.id, QoreValue(static_cast<int64_t>(0)));
                         }
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
-                        break;
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
                     }
                     unwindForException();
                     cleanupLocalCaches();
@@ -19938,13 +20039,7 @@ load_local_done:
                     ir_pointer_raise(reinterpret_cast<void*>(state), xsink);
                 }
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        // in-frame landing pad: drain by scope so enclosing-scope temps
-                        // survive; see design/ir-exception-branch-temp-scope.md
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -19968,13 +20063,7 @@ load_local_done:
                 uint64_t entry = qore_rt_ref_foreach_get_entry(ir_value_handle(state_val), index_val.getAsBigInt(),
                     xsink);
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        // in-frame landing pad: drain by scope so enclosing-scope temps
-                        // survive; see design/ir-exception-branch-temp-scope.md
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -20125,8 +20214,11 @@ load_local_done:
                         if (qore_ir_dbg_report_enclosing(dbg_state, tlpd, xsink, scope_stack.size(),
                                 static_cast<QoreIRDebugStatementInstruction*>(inst)->nest_depth)) {
                             invalidateExternalCaches();
+                            if (dbg_state.dismissed_stmt) {
+                                qore_ir_dbg_resume_reported(dbg_state, block, ip, xsink, true, false);
+                            }
                         }
-                        // a dismissal ends the function, which returns no value (#5825)
+                        // A dismissed return ends the frame with no value.
                         if (dbg_state.exit_dismissed) {
                             unwindForException();
                             cleanupLocalCaches();
@@ -20147,7 +20239,7 @@ load_local_done:
                         // the statement ended: the frame is in the statement that contains it, which an exception
                         // raised after it, as in a loop's condition, is reported for
                         if (dbg_state.nest_used) {
-                            qore_ir_dbg_statement_end(dbg_state, dbg_inst, rl_cache.stmt_ptr);
+                            qore_ir_dbg_statement_end(dbg_state, dbg_inst->nest_depth, rl_cache.stmt_ptr);
                         }
                         ++ip;
                         break;
@@ -20179,7 +20271,8 @@ load_local_done:
                         // the statements that the frame is in, for the exception events (#5816)
                         if (dbg_inst->nest_flags & QORE_IR_DEBUG_NEST_VALID) {
                             qore_ir_dbg_nest_statement(dbg_state, dbg_inst, dbg_stmt,
-                                scope_stack.size(), temp_cleanup_marks.size(), catch_exception_stack);
+                                scope_stack.size(), temp_cleanup_marks.size(), iterator_seq, catch_exception_stack,
+                                func, cleanup_log);
                         }
                         int dbg_rc = tlpd->dbgStep(statements, dbg_stmt, xsink);
                         // the debugger can set the local variables of the frame while the thread is stopped,
@@ -20194,11 +20287,7 @@ load_local_done:
                         if (*xsink) {
                             // an exception raised by the debugger is raised by the statement, as with CheckException;
                             // the operation of a folded statement does not run
-                            if (inst->exception_target) {
-                                cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                                prev_block = block;
-                                block = inst->exception_target;
-                                ip = 0;
+                            if (branchToExceptionTarget(inst)) {
                                 break;
                             }
                             unwindForException();
@@ -20252,12 +20341,7 @@ load_local_done:
             }
             case QoreIROpcode::CheckException: {
                 if (xsink && *xsink) {
-                    if (inst->exception_target) {
-                        // the handler is in this frame: only the raising statement's temps are dead there
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -20351,11 +20435,7 @@ load_local_done:
                     // interpreter (QoreStatementTempScope): the statement's temps and its mark are gone; the scopes
                     // that the exception leaves among those that remain are released before the handler runs (see
                     // exceptionBranchTempScope())
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     return returnAfterUnhandledException();
@@ -20417,7 +20497,7 @@ load_local_done:
                         }
                         unwindForException();
                         cleanupLocalCaches();
-                        return false;
+                        return exitAfterUnwind();
                     }
                 }
                 // no exception check otherwise: the instruction also runs on the path of an exception, which stays
@@ -20449,7 +20529,7 @@ load_local_done:
                     }
                     unwindForException();
                     cleanupLocalCaches();
-                    return false;
+                    return exitAfterUnwind();
                 }
                 ++ip;
                 break;
@@ -20465,7 +20545,7 @@ load_local_done:
                     }
                     unwindForException();
                     cleanupLocalCaches();
-                    return false;
+                    return exitAfterUnwind();
                 }
                 ++ip;
                 break;
@@ -20474,17 +20554,12 @@ load_local_done:
                 // the target of a call is checked before its arguments are evaluated, as the AST interpreter checks
                 // it (issue #5784)
                 if (!call_target_check_ok(inst)) {
-                    if (inst->exception_target) {
-                        // the handler is in this frame: only the raising statement's temps are dead there
-                        cleanupToTempScope(inst->temp_scope_id, true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst, true)) {
                         break;
                     }
                     unwindForException();
                     cleanupLocalCaches();
-                    return false;
+                    return exitAfterUnwind();
                 }
                 ++ip;
                 break;
@@ -20512,12 +20587,7 @@ load_local_done:
                         if (value.hasNode() && !frame.cleanup.isReturnSlot(inst->operands.front().id)) {
                             frame.locals_slot_cache.holdReturn(value.refSelf());
                         }
-                        if (inst->exception_target) {
-                            // the handler is in this frame: only the raising statement's temps are dead there
-                            cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                            prev_block = block;
-                            block = inst->exception_target;
-                            ip = 0;
+                        if (branchToExceptionTarget(inst)) {
                             break;
                         }
                         unwindForException();
@@ -20612,11 +20682,7 @@ load_local_done:
                 if (xsink && *xsink) {
                     // a destructor raised: the scopes that the exception leaves among those that remain are
                     // released before the handler runs (see exceptionBranchTempScope())
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -20651,7 +20717,7 @@ load_local_done:
                 if (!scope_stack.empty()) {
                     // a scope closed on the path of an exception: the exception events of the statements in it come
                     // before its handlers run, as the AST interpreter makes them as the exception leaves each statement
-                    // of a block before the block's handlers run (#5816); a dismissal ends the function
+                    // of a block before the block's handlers run (#5816)
                     bool dbg_exception_before = false;
                     // the number of scopes with the closed one: the statements that it has started with it
                     size_t dbg_scope_size = 0;
@@ -20785,11 +20851,7 @@ load_local_done:
                         }
                         // If handler execution raised an exception, route to the
                         // ScopeExit instruction's exception_target (try/catch landing pad)
-                        if (xsink && *xsink && inst->exception_target) {
-                            cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                            prev_block = block;
-                            block = inst->exception_target;
-                            ip = 0;
+                        if (xsink && *xsink && branchToExceptionTarget(inst)) {
                             break;
                         }
                     }
@@ -20957,11 +21019,7 @@ load_local_done:
                 // out of line, so that the conversions add no code to this function's hot paths
                 int rc = qore_ir_checked_conversion(kind, getIRValue(values, inst->operands[0]), res, xsink);
                 if (!rc) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     return returnAfterUnhandledException();
@@ -21021,11 +21079,7 @@ load_local_done:
                 QoreValue val = getIRValue(values, inst->operands[0]);
                 QoreStringNode* str = AssertStatement::makeMessage(val, xsink);
                 if (!str) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     return returnAfterUnhandledException();
@@ -21284,8 +21338,12 @@ load_local_done:
                 if (xsink && *xsink) {
                     res.discard(xsink);
                     // an operation with a handler in this frame - such as a compound assignment to an element of a
-                    // fixed aggregate that qore_ir_scalar_replace_fixed_aggregates() replaced - raises there
-                    if (branchToExceptionTarget(inst)) {
+                    // fixed aggregate that qore_ir_scalar_replace_fixed_aggregates() replaced, or a comparison in a
+                    // try block - raises there
+                    if (int rc = raiseInFrame(inst)) {
+                        if (rc == 2) {
+                            goto dbg_dismissed_exit;
+                        }
                         break;
                     }
                     unwindForException();
@@ -21444,11 +21502,7 @@ load_local_done:
                         selector_bits.data(), string_index_char, xsink));
                     if (xsink && *xsink) {
                         res.discard(xsink);
-                        if (inst->exception_target) {
-                            cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                            prev_block = block;
-                            block = inst->exception_target;
-                            ip = 0;
+                        if (branchToExceptionTarget(inst)) {
                             break;
                         }
                         unwindForException();
@@ -21719,11 +21773,7 @@ load_local_done:
                 // mutating path_inst->path directly is a data race.
                 IRLVPath path_copy;
                 if (patchLVPathLocal(path_inst, path_copy)) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -21791,11 +21841,7 @@ load_local_done:
                 // lvh is now destructed — object lock released
                 if (assignment_failed || (xsink && *xsink)) {
                     res.discard(xsink);
-                    if (xsink && *xsink && inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (xsink && *xsink && branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -21831,11 +21877,7 @@ load_local_done:
                 // mutating path_inst->path directly is a data race.
                 IRLVPath path_copy;
                 if (patchLVPathLocal(path_inst, path_copy)) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -21871,11 +21913,7 @@ load_local_done:
                     // A rejected += operand can remain here; release it before the enclosing handlers and
                     // debugger exception event, as the AST does after releasing the lvalue lock.
                     rhs_holder = QoreValue();
-                    if (xsink && *xsink && inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (xsink && *xsink && branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -21906,6 +21944,28 @@ load_local_done:
                     cleanupLocalCaches();
                     return exitAfterUnwind();
                 }
+                // the remove of a local that keeps its value in its slot (qore#7791): the value is moved out of the
+                // slot, which is left without a value, as the AST interpreter moves it out of the variable
+                if (path_inst->unary_op == LVUnaryOp::Remove && path_inst->path.size() == 1
+                        && path_inst->path[0].kind == LVPathStepKind::LocalVar
+                        && path_inst->lvalue_slot_id < locals_ir_only.size() && locals_ir_only[path_inst->lvalue_slot_id]
+                        && path_inst->lvalue_slot_id < locals_slot_cache.size()) {
+                    // the interpreter's own references to the value (the slots of earlier loads of the local and the
+                    // value of its initializer) are released, as for the remove of a variable on the runtime stack
+                    clearLoadSlots(path_inst->lvalue_slot_id);
+                    bool raised = qore_ir_exec_remove_slot_local(frame, values, path_inst, xsink);
+                    markParentLValuePathDirty(path_inst);
+                    if (raised) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
+                    ++ip;
+                    break;
+                }
                 // Per-invocation private path copy; see patchLVPathLocal for why
                 // mutating path_inst->path directly is a data race.  This is the
                 // site where the race was first observed — under concurrent HTTP/2
@@ -21915,11 +21975,7 @@ load_local_done:
                 // QoreStringValueHelper::setup on the first (dangling) key_val.
                 IRLVPath path_copy;
                 if (patchLVPathLocal(path_inst, path_copy)) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -21969,11 +22025,7 @@ load_local_done:
                             cleanup.push_back(path_inst->result.id);
                         }
                         if (xsink && *xsink) {
-                            if (inst->exception_target) {
-                                cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                                prev_block = block;
-                                block = inst->exception_target;
-                                ip = 0;
+                            if (branchToExceptionTarget(inst)) {
                                 break;
                             }
                             unwindForException();
@@ -22524,11 +22576,7 @@ load_local_done:
                 if (run_unary()) {
                     res.discard(xsink);
                     res = QoreValue();
-                    if (xsink && *xsink && inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (xsink && *xsink && branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -22586,11 +22634,7 @@ load_local_done:
                 // mutating path_inst->path directly is a data race.
                 IRLVPath path_copy;
                 if (patchLVPathLocal(path_inst, path_copy)) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -22685,11 +22729,7 @@ load_local_done:
                 }
                 if (navigation_failed || (xsink && *xsink)) {
                     res.discard(xsink);
-                    if (xsink && *xsink && inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (xsink && *xsink && branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -22721,11 +22761,7 @@ load_local_done:
                 // mutating path_inst->path directly is a data race.
                 IRLVPath path_copy;
                 if (patchLVPathLocal(path_inst, path_copy)) {
-                    if (inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -22756,11 +22792,7 @@ load_local_done:
                 if (ternary_rc < 0) {
                     res.discard(xsink);
                     res = QoreValue();
-                    if (xsink && *xsink && inst->exception_target) {
-                        cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (xsink && *xsink && branchToExceptionTarget(inst)) {
                         break;
                     }
                     unwindForException();
@@ -23278,16 +23310,12 @@ load_local_done:
                 // operands after the switch
                 if (inst->fused_call_check && !call_target_check_ok(inst->fused_call_check.get(), inst)) {
                     inst = inst->fused_call_check.get();
-                    if (inst->exception_target) {
-                        cleanupToTempScope(inst->temp_scope_id, true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst, true)) {
                         break;
                     }
                     unwindForException();
                     cleanupLocalCaches();
-                    return false;
+                    return exitAfterUnwind();
                 }
             generic_call_checked:
                 // the call stack frame of the called code is located at the call
@@ -23497,16 +23525,12 @@ load_local_done:
                 // itself; a case of its own, so that the other calls of the generic call code test nothing more
                 if (inst->fused_call_check && !call_target_check_ok(inst->fused_call_check.get(), inst)) {
                     inst = inst->fused_call_check.get();
-                    if (inst->exception_target) {
-                        cleanupToTempScope(inst->temp_scope_id, true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst, true)) {
                         break;
                     }
                     unwindForException();
                     cleanupLocalCaches();
-                    return false;
+                    return exitAfterUnwind();
                 }
                 const SelfFunctionCallNode* self_call = qore_get_self_function_call_node(
                     static_cast<QoreIRExprInstruction*>(inst)->expr.getInternalNode());
@@ -23551,16 +23575,12 @@ load_local_done:
                 // operands after the switch
                 if (inst->fused_call_check && !call_target_check_ok(inst->fused_call_check.get(), inst)) {
                     inst = inst->fused_call_check.get();
-                    if (inst->exception_target) {
-                        cleanupToTempScope(inst->temp_scope_id, true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst, true)) {
                         break;
                     }
                     unwindForException();
                     cleanupLocalCaches();
-                    return false;
+                    return exitAfterUnwind();
                 }
                 // Direct method call for devirtualized final class methods
                 // the call stack frame of the called code is located at the call
@@ -23681,16 +23701,12 @@ load_local_done:
                 // operands after the switch
                 if (inst->fused_call_check && !call_target_check_ok(inst->fused_call_check.get(), inst)) {
                     inst = inst->fused_call_check.get();
-                    if (inst->exception_target) {
-                        cleanupToTempScope(inst->temp_scope_id, true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst, true)) {
                         break;
                     }
                     unwindForException();
                     cleanupLocalCaches();
-                    return false;
+                    return exitAfterUnwind();
                 }
                 // Direct method call with exception routing for devirtualized final class methods
                 // the call stack frame of the called code is located at the call
@@ -23833,16 +23849,12 @@ load_local_done:
                 // operands after the switch
                 if (inst->fused_call_check && !call_target_check_ok(inst->fused_call_check.get(), inst)) {
                     inst = inst->fused_call_check.get();
-                    if (inst->exception_target) {
-                        cleanupToTempScope(inst->temp_scope_id, true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst, true)) {
                         break;
                     }
                     unwindForException();
                     cleanupLocalCaches();
-                    return false;
+                    return exitAfterUnwind();
                 }
                 // Direct dot-eval method call with pre-evaluated base + args
                 // the call stack frame of the called code is located at the call
@@ -23921,16 +23933,12 @@ load_local_done:
                 // operands after the switch
                 if (inst->fused_call_check && !call_target_check_ok(inst->fused_call_check.get(), inst)) {
                     inst = inst->fused_call_check.get();
-                    if (inst->exception_target) {
-                        cleanupToTempScope(inst->temp_scope_id, true, false, true);
-                        prev_block = block;
-                        block = inst->exception_target;
-                        ip = 0;
+                    if (branchToExceptionTarget(inst, true)) {
                         break;
                     }
                     unwindForException();
                     cleanupLocalCaches();
-                    return false;
+                    return exitAfterUnwind();
                 }
                 // Direct dot-eval method call with exception routing
                 // the call stack frame of the called code is located at the call
@@ -24459,7 +24467,10 @@ load_local_done:
                     if (*xsink) {
                         qore_ir_dbg_start_chain(dbg_state, get_exception_statement(inst));
                     } else [[unlikely]] {
-                        // dismissed: the function ends, which returns no value (#5825)
+                        const auto* raised = static_cast<const QoreIRThrowInstruction*>(inst);
+                        if (raised->dismiss_target) {
+                            qore_ir_dbg_dismiss_statement(inst, get_exception_statement(inst), xsink);
+                        }
                         dbg_state.exit_dismissed = true;
                         unwindForException();
                         cleanupLocalCaches();
@@ -24539,7 +24550,10 @@ load_local_done:
                     if (*xsink) {
                         qore_ir_dbg_start_chain(dbg_state, get_exception_statement(inst));
                     } else [[unlikely]] {
-                        // dismissed: the function ends, which returns no value (#5825)
+                        const auto* raised = static_cast<const QoreIRThrowInstruction*>(inst);
+                        if (raised->dismiss_target) {
+                            qore_ir_dbg_dismiss_statement(inst, get_exception_statement(inst), xsink);
+                        }
                         dbg_state.exit_dismissed = true;
                         unwindForException();
                         cleanupLocalCaches();
@@ -24589,11 +24603,7 @@ load_local_done:
                             "<return statement>", no_value, xsink);
                         no_value.discard(xsink);
                         if (xsink && *xsink) {
-                            if (inst->exception_target) {
-                                cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                                prev_block = block;
-                                block = inst->exception_target;
-                                ip = 0;
+                            if (branchToExceptionTarget(inst)) {
                                 break;
                             }
                             unwindForException();
@@ -24741,12 +24751,14 @@ weak_receiver_raised:
             // the destructor of the object that a load kept for the call raised an exception, which the call raises
             // (qore#6590); the uses of its other operands are left, as on the path of any exception raised by an
             // instruction, for the release of the temps of the statement
-            if (inst->exception_target) {
-                cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
-                prev_block = current_block;
-                block = inst->exception_target;
-                ip = 0;
-            } else {
+            // Dispatch may already have advanced or branched. Attribute the failing release and its
+            // implicit contexts to the instruction whose operand was being retired.
+            block = current_block;
+            auto pos = std::find_if(block->instructions.begin(), block->instructions.end(),
+                [inst](const auto& entry) { return entry.get() == inst; });
+            assert(pos != block->instructions.end());
+            ip = static_cast<size_t>(pos - block->instructions.begin());
+            if (!branchToExceptionTarget(inst)) {
                 unwindForException();
                 cleanupLocalCaches();
                 return exitAfterUnwind();
@@ -24755,6 +24767,11 @@ weak_receiver_raised:
         } // end of current_block scope
 
     }
+    } catch (const ResumeDebuggerStatement& resume) {
+        prev_block = block;
+        block = resume.block;
+        ip = resume.ip;
+        goto resume_debug_statement;
     } catch (const std::bad_alloc&) {
         if (!xsink) {
             throw;
@@ -24769,7 +24786,7 @@ weak_receiver_raised:
             cleanupLocalCaches(false);
             return false;
         }
-        unwindForException();
+        unwindForException(false);
         cleanupLocalCaches(false);
         return exitAfterUnwind();
     }
@@ -24777,7 +24794,7 @@ weak_receiver_raised:
     if (xsink) {
         xsink->raiseException("IR-EXEC-ERROR", "executor reached invalid state");
     }
-    unwindForException();
+    unwindForException(false);
     cleanupLocalCaches(false);
     return false;
 }
@@ -26557,12 +26574,7 @@ static __attribute__((noinline)) QoreValue mergeObjectMembersUnlocked(LValueHelp
             qore_object_private::get(*o)->plusEquals(right.getInternalNode(), object_scan.vl, sdh, xsink);
         }
     }
-    // ValueHolder::release() converts opaque references to ordinary pointers. Transfer the full value instead.
-    QoreValue result;
-    if (!*xsink) {
-        result.swap(*target);
-    }
-    return result;
+    return *xsink ? QoreValue() : target.release();
 }
 
 // Direct compound assignment helpers — avoid allocating temporary AST operator nodes
@@ -27057,8 +27069,6 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_plus_equals_on(LValueHelper& v, Qor
     if (*xsink) {
         return -1;
     }
-    // the value with its reference as the operation gave it: ValueHolder::release() would convert an opaque reference
-    // (the target of an opaque store) to an ordinary pointer, which the value of the operator is not
     result.swap(*rv);
     return 0;
 }
@@ -27127,12 +27137,7 @@ static __attribute__((noinline)) QoreValue removeExternalObjectMembers(LValueHel
         LValueHelper object_scan(*o, xsink, LValueHelper::ObjectScan{});
         removeObjectMembers(object_scan, o, right, xsink);
     }
-    // ValueHolder::release() converts opaque references to ordinary pointers. Transfer the full value instead.
-    QoreValue result;
-    if (!*xsink) {
-        result.swap(*target);
-    }
-    return result;
+    return *xsink ? QoreValue() : target.release();
 }
 
 //! -= on an lvalue that holds a weak reference to an object: the members are removed from the object, as through the
@@ -27771,6 +27776,13 @@ QoreIRFunction::~QoreIRFunction() {
     for (auto* loc : owned_locations) {
         delete loc;
     }
+}
+
+void QoreIRFunction::setCachedPreInstantiated(std::unordered_set<const LocalVar*>* set) {
+    QoreIRLocalProbeSet::replaceSet(cached_pre_instantiated, cached_pre_instantiated_probe, set,
+        [](const LocalVar* lv) -> uint64_t {
+            return lv->getDeclarationSeq();
+        });
 }
 
 void QoreIRFunction::initGuardProfiles() {

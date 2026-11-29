@@ -3677,6 +3677,7 @@ any/{WS}+{WORD}{WSNL}*\(               {
                                             return TOK_ANY;
                                         }
 any/{WS}+{WORD}{WSNL}*[=,]             { yylval->string = strdup("any"); return IDENTIFIER; }
+any/{WS}+{WORD}{WSNL}*(:=|@=)          { yylval->string = strdup("any"); return IDENTIFIER; }
 any/{WS}+{WORD}{WSNL}*[;\)]            {
                                             if (scanner_should_return_streaming_any()) {
                                                 streaming_any_expression_context = false;

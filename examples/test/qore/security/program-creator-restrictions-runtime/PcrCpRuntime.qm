@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module in a directory that the process adds to the module path at run time (program-creator-restrictions-
+# modules.qtest, PcrEnvRuntimeChild.q): named as a connection provider module, it is not library code
+
+%modern
+
+module PcrCpRuntime {
+    version = "1.0";
+    desc = "a module of restricted code";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrCpRuntime {
+#! runs an external process: the module cannot be loaded by code restricted from external processes
+public string sub run() {
+    return backquote('true');
+}
+
+public hash<string, string> sub get_data_provider_map() {
+    return {};
+}
+}

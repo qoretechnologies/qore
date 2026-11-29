@@ -144,7 +144,8 @@ auto sub call(Program g) {
         # another reference to the object, which stays after it is deleted
         Program kept = deleted;
         delete deleted;
-        assertThrows("OBJECT-ALREADY-DELETED", \SandboxManager::callGoverned(), (sub () {}, kept),
+        # a deleted object is no value for the Program parameter (qore#7779)
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \SandboxManager::callGoverned(), (sub () {}, kept),
             "a deleted Program");
     }
 

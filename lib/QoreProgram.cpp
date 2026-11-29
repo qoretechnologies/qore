@@ -1117,9 +1117,76 @@ QoreStringNode* qore_get_caller_temp_dir() {
     return pgm ? qore_program_private::get(*pgm)->getTempDir() : nullptr;
 }
 
+qore_program_private::CallerCreationRestrictions qore_program_private::getCallerCreationRestrictions() {
+    CallerCreationRestrictions cr;
+    if (qore_caller_program_creation_restrictions(cr.restrictions, cr.lock)) {
+        // the calling code cannot be resolved: the Program has every restriction (fails closed)
+        cr.restrictions = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+            & ~QoreParseOptions(PO_IN_MODULE);
+        cr.lock = true;
+        cr.failed = true;
+    }
+    return cr;
+}
+
+thread_local const qore_program_private::CallerCreationRestrictions* qore_program_private::precomputed_cr = nullptr;
+
+int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
+    QoreParseOptions restrictions;
+    bool lock;
+    if (qore_caller_program_creation_restrictions(restrictions, lock)) {
+        xsink->raiseException("PROGRAM-ERROR", "the restrictions of the calling code could not be resolved, so no code "
+            "can be parsed in the Program for it");
+        return -1;
+    }
+    if (!restrictions) {
+        return 0;
+    }
+    // the check and the lock are one step with the changes of the options that are checked against the lock: the
+    // write lock before po_mutex (see po_mutex)
+    std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+    std::lock_guard<std::mutex> po_guard(po_mutex);
+    // the restrictions of the calling code that the Program's own options lack
+    if (restrictions & ~pwo.parse_options.loadShared()) {
+        xsink->raiseException("PROGRAM-ERROR", "the calling code has functional-domain restrictions that the Program "
+            "does not have, so no code can be parsed in the Program for it");
+        return -1;
+    }
+    // the code parsed for the calling code runs with the options of the Program: they keep the restrictions that the
+    // parse was checked against for good, as for a Program that such code creates; the Program of a module that was
+    // not locked before keeps its own syntax options, as with the lock of its loader (lockModuleCallerRestrictions())
+    if (!po_locked && module_program.load(std::memory_order_acquire)) {
+        po_module_caller_lock = true;
+    }
+    locked_restrictions |= restrictions;
+    po_locked = true;
+    return 0;
+}
+
+qore_program_private::CallerCreationRestrictions qore_program_private::takeCallerCreationRestrictions() {
+    if (precomputed_cr) {
+        // only this Program uses them: a Program that its construction creates resolves its own
+        CallerCreationRestrictions cr = *precomputed_cr;
+        precomputed_cr = nullptr;
+        return cr;
+    }
+    return getCallerCreationRestrictions();
+}
+
 qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
-        QoreProgram* p_pgm, const QoreParseOptions* p_parse_options, ExceptionSink* xsink)
-        : qore_program_private_base(n_pgm, n_parse_options, p_pgm, p_parse_options) {
+        QoreProgram* p_pgm, const QoreParseOptions* p_parse_options, ExceptionSink* xsink,
+        const CallerCreationRestrictions& cr)
+        : qore_program_private_base(n_pgm, applyCallerCreationRestrictions(n_parse_options, cr), p_pgm,
+            p_parse_options) {
+    // a Program created while restricted code is on the call stack, by whatever code (module or library code that
+    // the restricted code called, a thread or task that it started, a callback that it gave), takes and locks the
+    // restrictions of that code, as a Program that the code creates itself does (qore#7860); the base has them
+    // already, as the options that it was created with
+    if (cr.lock) {
+        assert((pwo.parse_options.loadShared() & cr.restrictions) == cr.restrictions);
+        locked_restrictions |= cr.restrictions;
+        po_locked = true;
+    }
     // a Program created with no Program running is a host Program, whose code is not restricted for time zones
     // (QoreTimeZoneManager::callerRestricted())
     tz_host = !qore_thread_current_program_if_any();
@@ -1189,6 +1256,12 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
     // the parent's external data is copied here rather than from setParent(), so that a module's
     // copy hook runs against a complete Program, as AbstractQoreProgramExternalData::copy()
     // documents; a failure is reported in xsink, and the caller deletes the Program (issue #6786)
+    if (cr.failed && xsink) {
+        // the caller deletes the Program, which is not used: no data of the parent is copied to it
+        ext_parent = nullptr;
+        xsink->raiseException("PROGRAM-ERROR", "the restrictions of the calling code could not be resolved, so no "
+            "Program can be created for it");
+    }
     copyExternalData(xsink);
     // a Program that code that is not trusted creates has no host: none of its defines was set by one (its parse
     // option defines included); the library modules that it loads have their own platform defines; code that a
@@ -1205,6 +1278,16 @@ void qore_program_private::deleteFailedChild(QoreProgram* pgm, ExceptionSink* xs
     ExceptionSink del_xsink;
     pgm->waitForTerminationAndDeref(&del_xsink);
     xsink->assimilate(del_xsink);
+}
+
+void qore_program_private_base::storeOwnParseOptions(const QoreParseOptions& po) {
+    // made before the store, so that a record that is checked once the change can be seen is checked again (see
+    // QoreRestrictionChangeHelper); only when the Program loses PO_NO_CHILD_PO_RESTRICTIONS (qore#7039)
+    std::optional<QoreRestrictionChangeHelper> rch;
+    if ((pwo.parse_options.loadShared() & PO_NO_CHILD_PO_RESTRICTIONS) && !(po & PO_NO_CHILD_PO_RESTRICTIONS)) {
+        rch.emplace();
+    }
+    pwo.parse_options = po;
 }
 
 void qore_program_private::markSandboxedParse() {
@@ -1947,6 +2030,14 @@ int64 qore_program_private_base::setModuleOwnDomainsIntern(int64 n_dom, bool app
         pwo.parse_options &= ~QoreParseOptions(removed);
         noteOwnOptionsChanged();
     }
+    // a module Program created with the restriction inherited from the Program loading it has empty
+    // process-information variables (initProcessInfoVars()); once its declared domains remove the restriction, they
+    // get the values that they have in a Program created without it, as the module's code reads them for every later
+    // caller, not only for the one that loaded it first (qore#6954); code restricted from external information still
+    // gets them empty (withholdProcessInfo())
+    if ((removed & PO_NO_EXTERNAL_INFO) && !restrictsExternalInfo()) {
+        fillProcessInfoVars();
+    }
     // the module's %ifdef directives see the options it has
     for (auto& i : pomaps.pomap) {
         if (i.first && (removed & i.first) == i.first) {
@@ -1965,6 +2056,41 @@ QoreValue qore_program_private_base::getRestrictedProcessInfoValue(const Var* v)
         return new QoreHashNode(autoTypeInfo);
     }
     return new QoreListNode(stringTypeInfo);
+}
+
+QoreValue qore_program_private_base::getProcessInfoValue(const Var* v) const {
+    assert(isProcessInfoVar(v));
+    if (v == env_var) {
+        return ENV ? QoreValue(ENV->copy()) : QoreValue(new QoreHashNode(autoTypeInfo));
+    }
+    // an application that embeds the library without a command line (qore_setup_argv() is not called) has no
+    // ARGV and no QORE_ARGV: the variables, whose type is a list, get an empty list
+    QoreListNode* l = v == argv_var ? ARGV : QORE_ARGV;
+    return l ? QoreValue(l->copy()) : QoreValue(new QoreListNode(stringTypeInfo));
+}
+
+void qore_program_private_base::fillProcessInfoVars() {
+    for (Var* v : {argv_var, qore_argv_var, env_var}) {
+        if (!v) {
+            continue;
+        }
+        ExceptionSink sink;
+        QoreValue old;
+        {
+            LValueHelper lvh(&sink);
+            if (!v->getLValue(lvh, false)) {
+                // the old value is held here, so that the assignment releases none under the variable's lock
+                old = lvh.getReferencedValue();
+                lvh.assign(getProcessInfoValue(v), "<process information>");
+            }
+        }
+        // the old value is released without the variable's lock: its release can run the code of destructors
+        parkProcessInfoValue(old);
+        if (sink) {
+            // no caller can take the exception: it is reported as an exception that nothing handles
+            sink.handleExceptions();
+        }
+    }
 }
 
 bool qore_program_private_base::withholdProcessInfo() const {
@@ -2276,6 +2402,11 @@ int qore_program_private_base::applyModulePathDirective(bool prepend, std::strin
         }
     }
 
+    // a directory that code that is not trusted adds is that code's choice, not one of the host's (qore#7908); not
+    // one that the source of a library module adds; marked before it is added, so that it is never searched unmarked
+    if (!qore_program_private::get(*pgm)->library_module && qore_program_code_is_untrusted(pgm)) {
+        tenant_module_paths.insert(expanded);
+    }
     if (prepend) {
         target.insert(target.begin(), std::move(expanded));
     } else {
@@ -2448,6 +2579,8 @@ bool qore_program_private::setThreadInit(const ResolvedCallReferenceNode* n_thr_
         // the init code runs for the code that set it, with its restrictions (qore#6844)
         std::swap(thr_init_po.caller_domain_restrictions, po.caller_domain_restrictions);
         std::swap(thr_init_po.lent_to_domain_restrictions, po.lent_to_domain_restrictions);
+        // and with the restrictions that a Program that it creates would take for it (qore#7039)
+        std::swap(thr_init_po.program_creation, po.program_creation);
         if (scan_holder) {
             scanValuesChangedIntern(program_code_needs_scan(*old), {thr_init});
         }
@@ -2567,6 +2700,19 @@ void qore_program_private_base::newProgram() {
 #endif
 }
 
+bool qore_program_private_base::libraryMayDefine(const char* name) const {
+    if (!strcmp(name, "QoreDebug")) {
+        return true;
+    }
+    for (const auto& i : pomaps.pomap) {
+        if (i.second && !strcmp(i.second, name)) {
+            return true;
+        }
+    }
+    QoreNamespace* ns = QoreNS ? QoreNS->findLocalNamespace("Option") : nullptr;
+    return ns && qore_ns_private::getConstantList(ns).inList(name);
+}
+
 void qore_program_private_base::setCreatorChain(const QoreProgram& creator) {
     assert(creator_ids.empty());
     // the creator chain: the creator first, then the Programs that created it
@@ -2677,6 +2823,8 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
     // design/qore-module-structure.md, "Module Search Path")
     prepended_module_paths = p_pgm->priv->prepended_module_paths;
     appended_module_paths = p_pgm->priv->appended_module_paths;
+    // the directories that code that is not trusted added stay its choice in the child (qore#7908)
+    tenant_module_paths = p_pgm->priv->tenant_module_paths;
 
     // the external data of the parent is copied after this Program is fully constructed; see
     // copyExternalData(), called from qore_program_private's constructor, which reads the parent's external data
@@ -4033,11 +4181,25 @@ void qore_program_private::getEffectiveModulePathLists(const QoreProgram* pgm, s
     }
 }
 
-void qore_program_private::inheritModulePathLists(QoreProgram& child, QoreProgram& parent) {
+void qore_program_private::inheritModulePathLists(QoreProgram& child, QoreProgram& parent, bool host_dirs_only) {
     // the lists that resolve modules for the parent in this thread, so that a source module loaded as a dependency
     // of an AOT module finds its own dependencies with the AOT module's directories too
     std::vector<std::string> prepended, appended;
     getEffectiveModulePathLists(&parent, prepended, appended);
+    const std::set<std::string>& tenant = parent.priv->tenant_module_paths;
+    if (host_dirs_only) {
+        // library code that code that is not trusted loads never searches the directories that that code added
+        // (qore#7908)
+        auto is_tenant = [&tenant] (const std::string& dir) -> bool {
+            return tenant.find(dir) != tenant.end();
+        };
+        prepended.erase(std::remove_if(prepended.begin(), prepended.end(), is_tenant), prepended.end());
+        appended.erase(std::remove_if(appended.begin(), appended.end(), is_tenant), appended.end());
+    } else {
+        // the directories that code that is not trusted added stay its choice in the module's Program (qore#7908);
+        // marked before they are added
+        child.priv->tenant_module_paths.insert(tenant.begin(), tenant.end());
+    }
     qore_append_unique_module_paths(child.priv->prepended_module_paths, prepended);
     qore_append_unique_module_paths(child.priv->appended_module_paths, appended);
 }
@@ -4366,6 +4528,7 @@ void qore_program_private::del(ExceptionSink* xsink) {
         std::swap(old_thr_init_po.override, thr_init_po.override);
         std::swap(old_thr_init_po.caller_domain_restrictions, thr_init_po.caller_domain_restrictions);
         std::swap(old_thr_init_po.lent_to_domain_restrictions, thr_init_po.lent_to_domain_restrictions);
+        std::swap(old_thr_init_po.program_creation, thr_init_po.program_creation);
     }
     if (old_thr_init) {
         old_thr_init->deref(xsink);
@@ -4505,6 +4668,15 @@ int qore_program_private::setGlobalVarValue(const char* name, QoreValue val, Exc
 
    if (!v) {
       xsink->raiseException("UNKNOWN-VARIABLE", "there is no global variable \"%s\"", name);
+      return -1;
+   }
+
+   // the process-information variables are external information, as for their reads (getGlobalVariableVal()):
+   // code restricted from external information cannot set those of a Program that may read external information,
+   // whose code reads them as the environment and arguments of the process (qore#8013)
+   if (isProcessInfoVar(v) && withholdProcessInfo()) {
+      xsink->raiseException("SANDBOX-ACCESS-ERROR", "code restricted from external information cannot set the "
+         "process-information variable \"%s\" of a Program that may read external information", v->getName());
       return -1;
    }
 
@@ -4687,11 +4859,38 @@ QoreHashNode* qore_program_private::getSourceIndicesIntern(name_section_sline_st
     return rv.release();
 }
 
+void qore_program_private::giveAotWarning(ExceptionSink* xsink) {
+    // once for the Program (qore#7676)
+    if (aot_warning_given.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+    AutoQoreCounterDec ad(&debug_program_counter, false);
+    qore_debug_program_private* p = getDebugProgram(ad);
+    if (!p) {
+        // the debugger was detached meanwhile: the next one gets the warning
+        aot_warning_given.store(false, std::memory_order_release);
+        return;
+    }
+    std::string label;
+    {
+        std::lock_guard<std::mutex> l(aot_without_debugging_lock);
+        label = aot_without_debugging_label;
+    }
+    QoreString desc;
+    desc.sprintf("a debugger is attached while code compiled without debugging (qcc -g) is loaded (%s): calls in it "
+        "may give no entry/exit events, and some of its functions cannot be stepped", label.c_str());
+    ReferenceHolder<QoreHashNode> info(new QoreHashNode(autoTypeInfo), nullptr);
+    info->setKeyValue("label", new QoreStringNode(label), nullptr);
+    p->onWarning(pgm, "AOT-CODE-WITHOUT-DEBUGGING", desc.c_str(), *info, xsink);
+}
+
 void qore_program_private::onAttach(DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     printd(5, "qore_program_private::onAttach() this: %p, dp: %p\n", this, p);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onAttach(pgm, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -4712,6 +4911,8 @@ void qore_program_private::onStep(const StatementBlock *blockStatement, const Ab
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onStep(pgm, blockStatement, statement, bkptId, flow, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -4722,6 +4923,8 @@ void qore_program_private::onFunctionEnter(const StatementBlock *statement, Debu
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onFunctionEnter(pgm, statement, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -4732,6 +4935,8 @@ void qore_program_private::onFunctionExit(const StatementBlock *statement, QoreV
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onFunctionExit(pgm, statement, returnValue, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -4742,6 +4947,8 @@ void qore_program_private::onException(const AbstractStatement *statement, Debug
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onException(pgm, statement, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -4752,6 +4959,8 @@ void qore_program_private::onExit(const StatementBlock *statement, QoreValue& re
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
     if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
         p->onExit(pgm, statement, returnValue, rs, rts, xsink);
     } else {
         rs = DBG_RS_DETACH;
@@ -5358,6 +5567,8 @@ void QoreProgram::lockOptions() {
     // a file with %push-parse-options end with it
     priv->locked_compat |= priv->pwo.parse_options.loadShared()
         & qore_program_private_base::modernIncompatibleOptions();
+    // a lock of all options, also in the Program of a module (qore#7860)
+    priv->po_module_caller_lock = false;
     priv->po_locked = true;
     // the restrictions that a file with %push-parse-options locks are kept after it: they are the Program's own from
     // now on (issue #6207)
@@ -5425,6 +5636,25 @@ void qore_program_private_base::lockCreatorRestrictions(QoreProgram& pgm, const 
     assert((pgm.priv->pwo.parse_options & restrictions) == restrictions);
     pgm.priv->locked_restrictions |= restrictions;
     pgm.priv->po_locked = true;
+}
+
+void qore_program_private_base::lockModuleCallerRestrictions(QoreProgram& pgm, const QoreParseOptions& restrictions,
+        bool was_locked) {
+    std::lock_guard<std::mutex> po_guard(pgm.priv->po_mutex);
+    // the module loader gave the Program the restrictions
+    assert((pgm.priv->pwo.parse_options & restrictions) == restrictions);
+    // a Program that was locked before the module was loaded into it keeps its lock of all options
+    if (!was_locked) {
+        pgm.priv->po_module_caller_lock = true;
+    }
+    if (restrictions) {
+        pgm.priv->locked_restrictions |= restrictions;
+        pgm.priv->po_locked = true;
+    }
+}
+
+bool qore_program_private_base::optionsLocked(const QoreProgram& pgm) {
+    return pgm.priv->po_locked;
 }
 
 // setExecClass() NOTE: string passed here will copied
@@ -7086,6 +7316,12 @@ void QoreDebugProgram::onException(QoreProgram *pgm, const AbstractStatement *st
 void QoreDebugProgram::onExit(QoreProgram *pgm, const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) {
 }
 
+void QoreDebugProgram::onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
+        ExceptionSink* xsink) {
+    // the warning as the runtime wrote it before qore#7789
+    fprintf(stderr, "warning: %s\n", desc);
+}
+
 void QoreDebugProgram::addProgram(QoreProgram *pgm, ExceptionSink* xsink) {
    printd(5, "QoreDebugProgram::addProgram(), this: %p, pgm: %p\n", this, pgm);
    priv->addProgram(pgm, xsink);
@@ -8224,15 +8460,31 @@ void qore_run_exit_hook(QoreExitHook& hook) {
 
 int64 qore_register_exit_hook(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
     // a hook runs, at the end of the process, with its Program's access and without a sandbox: the exit hooks are
-    // process-wide, so code that is sandboxed or acts for sandboxed code cannot register one, also through a policy
-    // barrier (as qore_check_process_wide_registration() decides, with the exception documented for this API)
-    if (qore_caller_is_sandboxed()) {
-        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered by code that is sandboxed or acts "
-            "for sandboxed code: the exit hooks are process-wide");
+    // process-wide, so code that is restricted or acts for restricted code cannot register one, also through a policy
+    // barrier (fails closed: restricted if the governing sandbox cannot be resolved) (qore#7745)
+    if (qore_caller_is_restricted()) {
+        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered by code that is restricted or "
+            "acts for restricted code: the exit hooks are process-wide");
         return -1;
     }
     QoreProgram* pgm = getProgram();
     assert(pgm);
+    // code that a trusted (governed) sandbox governs registers only a hook that runs without it: a hook that records
+    // the provenance of a sandbox or runs the code of a sandboxed Program, or a hook of a sandboxed Program (which runs
+    // in that Program, governed by its sandbox), would run with the sandbox's interrupts and limits at the end of the
+    // process (as qore_check_process_wide_registration_of() decides, with the exception documented for this API);
+    // fails closed
+    QoreValue hook_value(const_cast<ResolvedCallReferenceNode*>(code));
+    if (qore_caller_is_sandboxed() && (qore_program_is_sandboxed(pgm)
+            || !qore_process_wide_registration_of_allowed(&hook_value, 1))) {
+        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered by code that a sandbox governs, "
+            "unless library code registers it and it records no sandbox provenance and runs no code of a sandboxed "
+            "Program (see SandboxManager::callDetached()): the exit hooks are process-wide");
+        return -1;
+    }
+    // the options of the code that registers the hook, which it runs with: captured before the lock, as the capture
+    // walks the thread's stack (qore#7039); released after it if the hook is not registered
+    QoreThreadRuntimeParseOptions po = QoreThreadRuntimeParseOptions::capture();
     std::lock_guard<std::mutex> l(exit_hook_lock);
     if (exit_hooks_closed) {
         xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered after the exit hooks have run");
@@ -8247,7 +8499,7 @@ int64 qore_register_exit_hook(const ResolvedCallReferenceNode* code, ExceptionSi
     int64 id = ++exit_hook_seq;
     // taking the references cannot fail, and releasing them takes no lock
     pgm->depRef();
-    exit_hooks.push_back({id, pgm, code->refRefSelf(), QoreThreadRuntimeParseOptions::capture()});
+    exit_hooks.push_back({id, pgm, code->refRefSelf(), po});
     return id;
 }
 

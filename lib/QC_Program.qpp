@@ -1701,6 +1701,71 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     @ref PO_NO_CHILD_PO_RESTRICTIONS, so that its own children inherit them.  The ordinary children of a sandboxed
     Program that has @ref PO_NO_CHILD_PO_RESTRICTIONS get the options they are created with, as with any parent that
     has it; the sandbox's runtime policy governs their code in every case.
+    @anchor program_creator_restrictions
+    @par
+    A Program created while restricted code is on the call stack takes and locks the functional-domain restrictions
+    of that code in the same way, whatever code creates it: module or library code that the restricted code calls (a
+    module that compiles code or templates that its caller gives it, for example), code that the restricted code's
+    callbacks and objects run, and the threads and tasks that module code starts for it.  The restrictions of every
+    %Program on the call stack count, not only those of the nearest one, except those of a %Program with
+    @ref PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code, which could create such a Program
+    itself; a Program that takes them does not get @ref PO_NO_CHILD_PO_RESTRICTIONS.  The initialization of a library
+    module is not a call by the code that loads it, the code of a trusted build
+    (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") creates Programs
+    as the code that created the capability, and the Program of a library module has the restrictions of the %Program
+    that loads it first (see @ref module_parse_option_masks).  If the restrictions of the calling code cannot be
+    resolved, no Program is created.  The new Program also keeps the sandbox of the calling code (see @ref sandbox_provenance).
+    @par
+    For the same reason, no code is parsed in a Program that exists already (with Program::parse(),
+    Program::parsePending() or an @ref Qore::Expression "Expression" of the Program, for example) while code with a
+    functional-domain restriction that the Program's own options lack is on the call stack, by the same rule and with
+    the same exceptions: the parse raises \c PROGRAM-ERROR, also if the restrictions of the calling code cannot be
+    resolved.  A parse that goes on locks the parse options of the Program for good, with the restrictions of the
+    calling code, which the Program has already, as for a Program that such code creates: they cannot be removed
+    afterwards, and the holder of the Program object can no longer give it options that give more freedom or import
+    system code into it with the importSystem*() methods; the lock is taken before the code is parsed and is kept if
+    the parse fails.  Code parsed in a Program has its options at run time, also for its dynamic calls, so
+    no code that restricted code had parsed runs with fewer restrictions than that code.  The Program of a library
+    module (one found in a directory of library code) has the restrictions of the Program that loads it first, with the
+    module parse option masks applied (see @ref module_parse_option_masks); the Program of any other module (one that
+    its loader chose by its path or as source text) also takes and locks the restrictions of the code on the call
+    stack when it is loaded, which no mask strips; the module's parse directives still set its own options, except
+    the positive options that give code capabilities that the loading code may not have, which raise a parse
+    exception (@ref no-child-restrictions "%no-child-restrictions", @ref allow-injection "%allow-injection",
+    @ref allow-debugger "%allow-debugger", @ref enable-debug "%enable-debug", \c %allow-reparse and
+    @ref allow-opaque-references "%allow-opaque-references"): of the positive options, only
+    @ref allow-weak-references "%allow-weak-references", which changes only the syntax of code, can be set.  A
+    module that code with restrictions has loaded that way
+    (also by module or library code that it gives the path or the source) is its own: it cannot take the name of a
+    module of the module path.  A module directory that restricted code adds to its own module path (with
+    @ref prepend-module-path "%prepend-module-path" or @ref append-module-path "%append-module-path"), which the
+    Programs that it creates inherit, is that code's choice, also when trusted code parses the code, and wherever the
+    directory points: it is never a directory of library code (also when it is a subdirectory or another spelling of
+    one).  A module that the search for a name finds there cannot take the name of a module of the module path, and
+    one with a name of its own is the restricted Program's own, which no other Program gets (another restricted
+    Program that requires a module of that name from a directory of its own included), whatever code requests the
+    name: a parse directive of the Program (\c %requires, \c %try-module), trusted code that loads the module into the
+    Program, or a module that one of them loads.  The same holds for a module that a parse directive of the
+    restricted Program's source requests by its path (\c %requires or \c %try-module with a path): it is never
+    library code and is the Program's own.  Library code that trusted code loads for a restricted Program is loaded
+    as for the Program's own code: it does not search the directories that the Program's code added for its own
+    dependencies, while those that the host added stay available to it.  A module directory that the trusted code
+    itself added, and that the restricted Programs that it creates inherit, stays its choice, and a module that
+    trusted code loads into a restricted Program by its path (Program::loadModule()) is its own choice.  Directories
+    are recorded by the spelling that the directive gives: a restricted Program that adds a directory of library code
+    to its own module path no longer gets library modules found there by name.  The directories that a compiled
+    script or module restores for a restricted Program are recorded as the parse directives that they come from.
+    @par
+    The rule applies to the call stack of the code that creates the Program or parses the code: source that a module
+    takes from restricted code and compiles later, outside the call of that code (from a queue, a timer, a thread of
+    its own or a cache that it recompiles), is not compiled with the restrictions of that code.  A module compiles
+    such source within the call of the code that gives it, or applies the restrictions of that code itself, in a
+    Program created with them, or refuses the source (see @ref user_module_runtime_context); a way to capture the
+    restrictions of the calling code and to apply them later is an open issue
+    (<a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).  The same holds for data: the
+    initialization of a library module, which does not run for the code that loads it, must not load a module that
+    data that other code could set chooses (an environment variable, a path in a registry), as the module would be
+    loaded with no restrictions of that code.
  */
 qclass Program [arg=QoreProgram* p];
 
@@ -1741,6 +1806,8 @@ Program pgm();
     @ref Qore::Program "Program" and @ref sandbox_program_capability)
 
     @throw PROGRAM-OPTION-ERROR invalid parse options used
+    @throw PROGRAM-ERROR the restrictions of the calling code could not be resolved (see
+    @ref program_creator_restrictions)
 
     @note since %Qore 3.0, if a binary module cannot copy its data in the current %Program to the new %Program, the
     constructor raises the exception of the module, and no %Program is created
@@ -1751,6 +1818,9 @@ Program::constructor(softint parse_options = PO_DEFAULT, *bool independent)
         return;
     }
 
+    // the restrictions that the new Program takes from the code on the call stack are resolved with the options of
+    // its creator and parent, which are read once (issue #6176, qore#7860)
+    qore_program_private::CallerCreationRestrictionsHelper creation_restrictions;
     QoreProgram* creator = getProgram();
     // an independent Program has no parent, but it takes and locks the restrictions of the code that creates it as a
     // child would (see qore_program_private::restrictForCreator())
@@ -1807,6 +1877,8 @@ Program pgm(opts);
     @ref Qore::Program "Program" and @ref sandbox_program_capability)
 
     @throw PROGRAM-OPTION-ERROR invalid parse options used
+    @throw PROGRAM-ERROR the restrictions of the calling code could not be resolved (see
+    @ref program_creator_restrictions)
 
     @note if a binary module cannot copy its data in the current %Program to the new %Program, the constructor
     raises the exception of the module, and no %Program is created
@@ -1819,6 +1891,9 @@ Program::constructor(ParseOptions[QoreParseOptionsData] parse_options, *bool ind
     if (qore_program_private::checkSystemParseOptions(requested, xsink)) {
         return;
     }
+    // the restrictions that the new Program takes from the code on the call stack are resolved with the options of
+    // its creator and parent, which are read once (issue #6176, qore#7860)
+    qore_program_private::CallerCreationRestrictionsHelper creation_restrictions;
     QoreProgram* creator = getProgram();
     // as the constructor with integer options
     bool restricted = false;
@@ -1925,6 +2000,8 @@ while (wh) {
 
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has
     running threads
+    @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
+    stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
 
     @note A complete parse action (Program::parse() or Program::parseCommit()) can only be performed once; subsequent
     attempts to parse code into the same %Program object will fail with an exception.  If parsing fails due to a parse
@@ -1996,6 +2073,8 @@ pgm.parseCommit();
     - Qore::parse()
 
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has running threads
+    @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
+    stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
 
     @note A complete parse action (Program::parse() or Program::parseCommit()) can only be performed once; subsequent attempts to parse
     code into the same %Program object will fail with an exception.  If parsing fails due to a parse exception, the Program
@@ -4921,6 +5000,9 @@ pgm.setGlobalVarValue("a", 1);
     @param value the value to assign
 
     @throw UNKNOWN-VARIABLE the variable is not a global variable, or the variable name contains a NUL character (since %Qore 3.0)
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the variable is a
+    process-information variable (\c Qore::ARGV, \c Qore::QORE_ARGV, \c Qore::ENV) of a %Program that is not (since
+    %Qore 3.0; see @ref sandbox_program_process_information)
 
     @note other exceptions could be thrown if the value cannot be assigned to the given variable
 
@@ -5214,6 +5296,10 @@ code Program::getCallReference(string identifier) [flags=RET_VALUE_ONLY,NAMED_AR
 /** @param source The source to the expression
     @param label the label for the expression
 
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the Program is not
+    (see @ref sandbox_lent_program_information); checked first
+    @throw PROGRAM-ERROR code with functional-domain restrictions that the Program does not have is on the call stack,
+    or its restrictions could not be resolved (see @ref program_creator_restrictions)
     @throw EXPRESSION-ERROR the Program has code pending (@ref Qore::Program::parsePending() "Program::parsePending()"
     without @ref Qore::Program::parseCommit() "Program::parseCommit()" or
     @ref Qore::Program::parseRollback() "Program::parseRollback()"), or a parse of it was rolled back without

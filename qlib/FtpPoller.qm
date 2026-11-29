@@ -194,9 +194,9 @@ poller.waitStop();
 
     @section ftppollerentries Files and Other Entries of a Polled Directory
 
-    Only the regular files of a polled directory are polled.  The entries of the directory are listed with \c NLST,
-    and the type of each entry is taken from the long listing of the directory (\c LIST) where its format is
-    recognized (the Unix <tt>ls -l</tt> and the DOS formats; see
+    Only regular files are polled. When the server advertises \c MLST, the poller reads names and entry types with
+    @ref Qore::FtpClient::mlsd() "FtpClient::mlsd()". Otherwise names come from \c NLST and types from \c LIST
+    where its format is recognized (the Unix <tt>ls -l</tt> and the DOS formats; see
     @ref FtpPoller::FtpPoller::parseListLine() "FtpPoller::parseListLine()"):
     - a directory or a special file (a device, a pipe or a socket) is skipped by name and never retrieved
     - a regular file is polled with its modification time (\c MDTM) and its size (\c SIZE); if the server answers
@@ -223,6 +223,7 @@ poller.waitStop();
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
     @section ftppollerv2_2 Version 2.2
+    - uses the machine-readable type of each @ref ftppollerentries "directory entry" when the server advertises MLST
     - a subdirectory of a polled directory is skipped by its type in the server's listing, not polled as a file on a
       server that gives the modification time of a directory, and an entry that cannot be retrieved is skipped with
       an error instead of failing the poll, which delayed every file of the directory by the \c "error_delay"
@@ -1045,7 +1046,7 @@ public class FtpPoller {
     }
 
     #! returns a list of regular file hashes matching any file name mask set for the object
-    /** The entries of the directory are listed with \c NLST; the type of each entry is taken from the long listing
+    /** The entries and their types come from \c MLSD when available. Otherwise names come from \c NLST and types from the long listing
         of the directory (\c LIST) where its format is recognized (see parseListLine()), and only a regular file is
         polled: a directory, a special file or an entry that the server does not give the modification time or the
         size of is skipped by name (see @ref ftppollerentries)
@@ -1065,22 +1066,37 @@ public class FtpPoller {
             ftp.cwd(subdir);
         }
         list<string> fl;
-        {
+        hash<string, string> types = {};
+        bool machine_listing = exists ftp.getFeatures().MLST;
+        if (machine_listing) {
+            foreach hash<FtpEntryInfo> entry in (ftp.mlsd()) {
+                fl += entry.name;
+                if (*string type = entry.facts.type) {
+                    switch (type.lwr()) {
+                        case "file": types{entry.name} = EntryFile; break;
+                        case "dir":
+                        case "cdir":
+                        case "pdir": types{entry.name} = EntryDirectory; break;
+                        case /^os\.unix=s(?:ym)?link(?::|$)/: types{entry.name} = EntryLink; break;
+                        default: types{entry.name} = EntryOther;
+                    }
+                }
+            }
+        } else {
             *string nlst = ftp.nlst();
             if (!exists nlst) {
-                throw "FTP-ERROR", sprintf("no data returned from NLST command");
+                throw "FTP-ERROR", "no data returned from NLST command";
             }
             fl = nlst.split("\r\n");
         }
 
-        # remove all files that don't fit the mask
         if (mask) {
-            # apply regex filter to file list
             fl = map $1, fl, regex($1, mask, reopts);
         }
 
-        # the types of the entries, where the long listing gives them (issue #7995)
-        hash<string, string> types = fl ? getEntryTypes() : {};
+        if (!machine_listing && fl) {
+            types = getEntryTypes();
+        }
 
         # now get a list of info about file sizes and last modified timestamps
         list<hash<FtpPollerFileEventInfo>> l = ();

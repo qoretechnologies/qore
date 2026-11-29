@@ -25,6 +25,7 @@
 %modern
 
 %requires linenoise
+%requires Util
 
 module QoreHistory {
     version = "1.0";
