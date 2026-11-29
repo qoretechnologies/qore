@@ -329,6 +329,12 @@ DLLLOCAL QoreParseOptions qore_program_authored_restrictions_po(const QoreProgra
 
 //! Returns the functional-domain restrictions of the code that creates an object or call reference now (qore#6520)
 DLLLOCAL QoreParseOptions qore_creation_origin_restrictions();
+//! Records in \a ctx the restrictions that a Program that the code that creates an object now would create takes
+/** For the restrictions that an object of a builtin class records for its builtin methods (qore#7039): if the
+    restrictions of the calling code cannot be resolved, nothing is recorded, and the origin restrictions count (fails
+    closed); see QoreSandboxContext::program_creation_restrictions
+*/
+DLLLOCAL void qore_record_program_creation_restrictions(QoreSandboxContext& ctx);
 //! Captures a runtime call reference without changing the public subclass layout.
 DLLLOCAL void qore_capture_call_reference_provenance(const ResolvedCallReferenceNode* ref);
 DLLLOCAL void qore_release_call_reference_provenance(const ResolvedCallReferenceNode* ref);
