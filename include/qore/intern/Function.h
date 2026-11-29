@@ -1954,10 +1954,12 @@ protected:
     */
     DLLLOCAL void attemptIRLowering(const char* name, bool raise_on_failure = false,
             bool promote_to_ir = true) const;
+    //! @param enable_licm false for the private copy of a function that the JIT splits (qore#6379): hoisted values make
+    //! regions of the outliner fail
     DLLLOCAL QoreIRFunction* lowerIRFunction(const char* name, const std::string& unique_name,
             const QoreTypeInfo* specialization_receiver_type_info,
             const QoreTypeParamInstantiation* specialization_type_param_instantiation,
-            bool mark_failure, bool raise_on_failure) const;
+            bool mark_failure, bool raise_on_failure, bool enable_licm = true) const;
     DLLLOCAL QoreSpecializedIRRef getOrCreateSpecializedIR(const char* name,
             const QoreTypeInfo* receiver_type_info,
             const QoreTypeParamInstantiation* type_param_instantiation,

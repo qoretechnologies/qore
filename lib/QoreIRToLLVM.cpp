@@ -11245,6 +11245,9 @@ void QoreIRToLLVM::setDebugLocation(const QoreIRInstruction* inst) {
 
 llvm::BasicBlock* QoreIRToLLVM::getOrCreateJitDeoptBlock(llvm::Module& module,
         llvm::Function* llvm_func) {
+    // a split function, whose deopt block would return without uninstantiating the locals that it instantiated at
+    // its entry, never deoptimizes (qore_jit_split_function() refuses a function that can, qore#6379)
+    assert(!current_ir_func || current_ir_func->jit_entry_runtime_locals.empty());
     if (jit_deopt_block) {
         return jit_deopt_block;
     }

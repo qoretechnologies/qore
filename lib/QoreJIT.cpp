@@ -3672,14 +3672,23 @@ void QoreJIT::bgCompileThreadLoop() {
                 // a large function is split into bounded functions first (qore#6379), in its private IR, while the
                 // compile still lowers (BgCompilePhase::Lowering); one that cannot be split is compiled whole, within
                 // the budgets that apply to it then
+                bool split_failed = false;
                 if (work.split) {
                     std::string why;
-                    if (!qore_jit_split_function(*work.owned_ir_func, why) && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                        fprintf(stderr, "[BG-JIT] did not split '%s': %s\n", saved_func_name.c_str(), why.c_str());
+                    try {
+                        if (!qore_jit_split_function(*work.owned_ir_func, why) && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+                            fprintf(stderr, "[BG-JIT] did not split '%s': %s\n", saved_func_name.c_str(),
+                                why.c_str());
+                        }
+                    } catch (const std::exception& e) {
+                        // the private copy can be half transformed: it is not compiled, and the function stays on the
+                        // IR tier
+                        split_failed = true;
+                        error = std::string("the split of the function failed: ") + e.what();
                     }
                 }
                 // Single-function compilation
-                success = compileFunctionInternal(*work.ir_func, error, work.deopt_ptr);
+                success = !split_failed && compileFunctionInternal(*work.ir_func, error, work.deopt_ptr);
             }
             // a compile that ended before it published or discarded its result (a failure, or a function compiled
             // already) publishes the outcome unless it was detached
