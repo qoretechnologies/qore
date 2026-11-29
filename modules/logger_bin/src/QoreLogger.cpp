@@ -315,9 +315,11 @@ QoreListNode* QoreLogger::getAppenders(ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> rv(new QoreListNode(QC_LOGGERAPPENDER->getTypeInfo()), xsink);
     QoreAutoRWWriteLocker awl(lock);
     for (auto& i : appenders) {
-        rv->push(i.app->objectRefSelf(), xsink);
+        // a list that cannot be made (ex: no memory) gives no result (qore#7950)
+        if (rv->push(i.app->objectRefSelf(), xsink)) {
+            return nullptr;
+        }
     }
-    assert(!*xsink);
     return rv.release();
 }
 

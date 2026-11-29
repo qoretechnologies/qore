@@ -197,7 +197,20 @@ struct qore_list_private {
     DLLLOCAL QoreListNode* copy(const QoreTypeInfo* newComplexTypeInfo) const {
         QoreListNode* l = new QoreListNode;
         l->priv->complexTypeInfo = newComplexTypeInfo;
-        copyIntern(*l->priv);
+        return fillCopy(l);
+    }
+
+    //! copies the entries to \a l, a new list, and returns it
+    /** The storage of the copy is allocated before any entry is copied (copyIntern()): if it cannot be allocated
+        (std::bad_alloc), the new list, which is empty then, is released before the exception goes on (qore#7950)
+    */
+    DLLLOCAL QoreListNode* fillCopy(QoreListNode* l) const {
+        try {
+            copyIntern(*l->priv);
+        } catch (...) {
+            l->deref(nullptr);
+            throw;
+        }
         return l;
     }
 
@@ -221,13 +234,18 @@ struct qore_list_private {
     DLLLOCAL QoreListNode* copy(bool strip = false) const {
         // issue #2791 perform type stripping at the source
         if (!strip || !complexTypeInfo) {
-            QoreListNode* l = getCopy();
-            copyIntern(*l->priv);
+            QoreListNode* l = fillCopy(getCopy());
             copyFreedState(*l->priv);
             return l;
         }
         QoreListNode* l = new QoreListNode;
-        l->priv->reserve(length);
+        // the storage is allocated before any entry is copied: the new list is released if it cannot be (qore#7950)
+        try {
+            l->priv->reserve(length);
+        } catch (...) {
+            l->deref(nullptr);
+            throw;
+        }
         for (size_t i = 0; i < length; ++i) {
             l->priv->pushIntern(copy_strip_complex_types(entry[i]));
         }
@@ -238,9 +256,7 @@ struct qore_list_private {
     //! Returns a copy of the list to compute a new value from (ex: to sort), which can be changed also when the list
     //! was freed (see copyFreedState())
     DLLLOCAL QoreListNode* copyValue() const {
-        QoreListNode* l = getCopy();
-        copyIntern(*l->priv);
-        return l;
+        return fillCopy(getCopy());
     }
 
     DLLLOCAL void copyIntern(qore_list_private& l) const {
@@ -425,9 +441,14 @@ struct qore_list_private {
     DLLLOCAL int pushNative(QoreValue val, ExceptionSink* xsink) {
         ValueHolder holder(val, xsink);
         if (checkValNative(holder, xsink)) return -1;
-        // the storage is grown before the value is taken from the holder: memory that cannot be allocated releases the
-        // value with the holder and leaves the list unchanged (qore#7466, qore#7950)
-        return pushHeld(holder, xsink);
+        // the storage is grown before the value is taken from the holder: memory that cannot be allocated fails with
+        // std::bad_alloc as before, and the value is then released with the holder and the list left unchanged
+        // (qore#7466, qore#7950)
+        if (__builtin_expect(length + 1 >= allocated, 0)) {
+            growOrRaise(length + 1, nullptr);
+        }
+        pushIntern(holder.release());
+        return 0;
     }
 
     DLLLOCAL int mergeNative(const QoreListNode* list, ExceptionSink* xsink) {

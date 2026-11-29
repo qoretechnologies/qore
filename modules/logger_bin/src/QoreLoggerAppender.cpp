@@ -170,12 +170,10 @@ void QoreLoggerAppender::addFilter(ExceptionSink* xsink, const QoreObject* filte
     // the filters internal member is set to a new list, so that the garbage collector sees the change
     ReferenceHolder<QoreListNode> l(filters ? filters->copy() : new QoreListNode(QC_LOGGERFILTER->getTypeInfo()),
         xsink);
-    if (top) {
-        l->insert(filt.release(), xsink);
-    } else {
-        l->push(filt.release(), xsink);
+    // a list that cannot be made (ex: no memory) is not published
+    if (top ? l->insert(filt.release(), xsink) : l->push(filt.release(), xsink)) {
+        return;
     }
-    assert(!*xsink);
     setFiltersLocked(xsink, l.release(), displaced);
 }
 
