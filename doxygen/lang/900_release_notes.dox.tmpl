@@ -93,6 +93,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par libqore's Own Calls of Its Functions Cannot Be Interposed on Linux
+    On Linux, \c libqore is linked with \c -Bsymbolic-functions (except where jemalloc is linked into it on musl), so
+    its calls of its own exported functions are direct calls: a function of \c libqore that another object defines
+    (\c LD_PRELOAD, a module or an embedding program) no longer replaces it for \c libqore's own callers; calls from
+    other objects are unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7936">issue 7936</a>).
+
     @par Restricted Code Cannot Compile Code in Unrestricted Programs
     Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse code or load
     a module in a %Program not restricted from external information: a module or an application must restrict such a
