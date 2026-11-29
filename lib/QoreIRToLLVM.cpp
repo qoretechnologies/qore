@@ -11357,7 +11357,10 @@ void QoreIRToLLVM::reloadAllLocalsFromRuntime(llvm::Module& module, llvm::Functi
 void QoreIRToLLVM::invalidateLocalsForCallee(
         const BatchCalleeInfo& info, llvm::Module& module,
         llvm::Function* llvm_func, bool honor_reload_exempt) {
-    if (info.may_modify_runtime_locals) {
+    // the effect summary describes the callee that the call names; in a reflective frame
+    // (QoreIRFunction::reflective_frame), the code that the call runs (an override of a method, a destructor that it
+    // runs) can replace a local or a parameter by name with set_local_var_value() (qore#8030)
+    if (info.may_modify_runtime_locals || (current_ir_func && current_ir_func->reflective_frame)) {
         reloadAllLocalsFromRuntime(
             module, llvm_func, honor_reload_exempt);
         return;
