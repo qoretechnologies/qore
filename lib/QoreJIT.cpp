@@ -952,6 +952,38 @@ std::vector<uint8_t> qore_ir_get_fast_entry_param_rejects_nothing(
     return rejects;
 }
 
+std::vector<uint8_t> qore_ir_get_fast_entry_param_dead_value_checks(
+        const UserSignature* sig, const QoreIRFunction* ir_func) {
+    unsigned num_params = sig ? sig->numParams() : 0;
+    std::vector<uint8_t> checks(num_params, 0);
+    for (unsigned i = 0; i < num_params; ++i) {
+        if (i && !(i % 100)
+                && qore_check_cancel(nullptr, "IR fast-entry parameter dead-value metadata analysis")) {
+            // unknown: every argument that can be such a value is checked
+            return {};
+        }
+        const LocalVar* lv = sig->lv[i];
+        if (!lv) {
+            continue;
+        }
+        const QoreTypeInfo* ti = ir_func
+            ? ir_func->specializeType(lv->getTypeInfo()) : lv->getTypeInfo();
+        if (!QoreTypeInfo::hasType(ti)) {
+            // auto keeps the value
+            continue;
+        }
+        // a type that can take an object, a class type too (qore#7779)
+        if (QoreTypeInfo::parseReturns(ti, NT_OBJECT) != QTI_NOT_EQUAL) {
+            checks[i] |= QFE_DEAD_OBJECT;
+        }
+        if (QoreTypeInfo::parseReturns(ti, NT_LIST) != QTI_NOT_EQUAL
+                || QoreTypeInfo::parseReturns(ti, NT_HASH) != QTI_NOT_EQUAL) {
+            checks[i] |= QFE_FREED_CONTAINER;
+        }
+    }
+    return checks;
+}
+
 BatchCalleeReturnKind qore_ir_get_fast_entry_return_kind(
         const AbstractQoreFunctionVariant* variant, bool never_returns_nothing,
         const QoreIRFunction* ir_func) {
@@ -2043,8 +2075,9 @@ size_t QoreJIT::dbgGetCompiledFunctionCount() const {
 }
 #endif
 
-bool QoreJIT::compileFunctionInternal(const QoreIRFunction& func, std::string& error,
+bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string& error,
         void* deopt_counter, const std::string* symbol_name) {
+    const QoreIRFunction& func = source.nativeBody();
     // Copy func.name before any LLVM operations.
     // On Linux, LLVM 21's addIRModule()/lookup() can corrupt adjacent heap memory
     // (specifically the std::string::_M_string_length field) when compiling closures
@@ -2251,10 +2284,11 @@ static std::string qore_jit_fast_entry_abi_key(const BatchCalleeInfo& info) {
     return rv;
 }
 
-bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std::string& error,
+bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, std::string& error,
         void* root_deopt_counter,
         const std::vector<BatchCallee>& callees,
         QoreIRFunction* rewrite_root) {
+    const QoreIRFunction& root_func = source_root.nativeBody();
     // Copy root_func.name before any LLVM operations (same heap-corruption workaround
     // as compileFunctionInternal — see comment there for details).
     const std::string root_func_name = root_func.name;
@@ -2370,6 +2404,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
             const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
             info.param_kinds = qore_ir_get_fast_entry_param_kinds(*callee.ir_func, sig);
             info.param_rejects_nothing = qore_ir_get_fast_entry_param_rejects_nothing(sig);
+            info.param_dead_value_checks = qore_ir_get_fast_entry_param_dead_value_checks(sig);
         }
         // a callee eligible for neither has no fast entry
         info.ref_fast_entry = !info.approach_b_eligible && callee.ref_fast_entry;
@@ -2619,7 +2654,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
         fast_lowering.setBatchCallees(&batch_callee_map);
         fast_lowering.setSharedDebugInfo(&di_builder, di_cu);
         fast_lowering.setFastEntryMode(fast_name, &param_map, &param_kind_map,
-            nullptr, callee_info.return_kind, sig->getReturnTypeInfo());
+            nullptr, callee_info.return_kind, sig->getReturnTypeInfo(), sig->getParseLocation());
         return fast_lowering.lowerFunction(*callee.ir_func, *module, error);
     };
 
@@ -2926,7 +2961,13 @@ bool QoreJIT::executeWithFallback(const QoreIRFunction& func, QoreValue& return_
             // JIT-compiled code calls into normal Qore functions which manage
             // their own stack locations via CodeEvaluationHelper. Clearing
             // the stack breaks exception call stacks.
-            uint64_t result_bits = fn(xsink);
+            uint64_t result_bits;
+            try {
+                result_bits = fn(xsink);
+            } catch (const std::bad_alloc&) {
+                // native frames were left without their cleanup: the process ends (qore#7466)
+                qore_native_allocation_failure();
+            }
 
             // Reconstruct QoreValue from NaN-boxed bits
             QoreValue result;

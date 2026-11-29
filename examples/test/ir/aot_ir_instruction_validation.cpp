@@ -378,6 +378,13 @@ int main() {
     run("next implicit element set", O::PopImplicitElement, G::Base, {1, 2}, empty,
         "closes an entry of the implicit elements that is not the innermost one open on every path to it");
     run("implicit element with three operands", O::PopImplicitElement, G::Base, {1, 2, 3}, empty, arity);
+    // the set of a list as the implicit arguments, and of the two values of a fold's argument list (qore#5809): both
+    // are read; the verifier refuses a list that the function did not create, and takes the two values of a fold as
+    // they are; a third operand is refused when it is read
+    run("implicit argument list set", O::SetImplicitArgv, G::Base, {1}, empty,
+        "SetImplicitArgv changes a container that is not created by an instruction that creates its type");
+    run("implicit fold arguments set", O::SetImplicitArgv, G::Base, {1, 2}, empty);
+    run("implicit arguments with three operands", O::SetImplicitArgv, G::Base, {1, 2, 3}, empty, arity);
     // the exit restorations of the instructions (qore#7379): (block, instruction, kind) entries; the instruction under
     // test is the second of the block, after the constant of its operand
     auto exitRestore = [](uint16_t inst, uint32_t kind) -> Payload {
@@ -745,8 +752,9 @@ int main() {
             "invalid background helper callee -3");
     }
     // the v52 refusal, the three implicit element cases, the eight exit restoration cases and the six truncated tables
-    // of v53 (qore#7379), and the typed ReleaseOwnedTemp checks (qore#7022)
-    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 200
+    // of v53 (qore#7379), the typed ReleaseOwnedTemp checks (qore#7022), and the three implicit argument cases
+    // (qore#5809)
+    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 203
         : (QORE_AOT_BINARY_VERSION >= QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION ? 182 : 172);
     if (count != expected_count) {
         fprintf(stderr, "ran %u of %u expected checks for AOT format %u\n", count, expected_count,

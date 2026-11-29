@@ -27,6 +27,14 @@ map in loop: [[[1], null, [3]], ["p", "q"]]
 {a: 0, b: 1}
 10
 [1, 1, 1]
+map types: ["list<auto>", "list<auto>", "list<auto>", "list<auto>", "nothing"]
+captured types: ["list<auto>", "list<auto>", "list<auto>"]
+nested element type: list<int>
+select type: [1, 2, 3]
+map-select type: ["list<auto>", "list<auto>", "list<auto>"]
+stream type: 4
+fold types: list<auto> list<auto>
+materialized types: ["list<auto>", "list<auto>", "list<auto>"]
 fold literal:
 release f1f2
 release f1

@@ -522,13 +522,18 @@ nothing save_thread_data() [dom=THREAD_CONTROL;flags=RUNTIME_NOOP,OWN_PROGRAM_ST
 delete_thread_data("key1", "key2");
     @endcode
 
-    @note Apart from \c HASH-KEY-ERROR, this function does not throw any exceptions, however if an object is deleted
-    from the thread-local data hash, then it could throw an exception in its destructor
+    @note Apart from \c HASH-KEY-ERROR, \c SYSTEM-OBJECT-ERROR and \c SANDBOX-OBJECT-ACCESS-ERROR, this function does
+    not throw any exceptions, however if an object is deleted from the thread-local data hash, then it could throw an
+    exception in its destructor
 
     @see remove_thread_data() for a similar function that does not explicitly destroy objects in the thread-local data
     hash
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
+    @throw SYSTEM-OBJECT-ERROR a system constant object, such as @ref Qore::stdout "stdout", is never deleted, as with
+    the @ref delete "delete operator" (the key and the keys after it are left as they are)
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete an object that its sandbox did not create (the key
+    and the keys after it are left as they are); see @ref sandbox_object_ownership
 */
 nothing delete_thread_data(...) [dom=THREAD_CONTROL;flags=OWN_PROGRAM_STATE] {
     if (num_args(args))
@@ -545,13 +550,18 @@ nothing delete_thread_data(...) [dom=THREAD_CONTROL;flags=OWN_PROGRAM_STATE] {
 delete_thread_data(list_of_keys);
     @endcode
 
-    @note Apart from \c HASH-KEY-ERROR, this function does not throw any exceptions, however if an object is deleted
-    from the thread-local data hash, then it could throw an exception in its destructor
+    @note Apart from \c HASH-KEY-ERROR, \c SYSTEM-OBJECT-ERROR and \c SANDBOX-OBJECT-ACCESS-ERROR, this function does
+    not throw any exceptions, however if an object is deleted from the thread-local data hash, then it could throw an
+    exception in its destructor
 
     @see remove_thread_data() for a similar function that does not explicitly destroy objects in the thread-local data
     hash
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
+    @throw SYSTEM-OBJECT-ERROR a system constant object, such as @ref Qore::stdout "stdout", is never deleted, as with
+    the @ref delete "delete operator" (the key and the keys after it are left as they are)
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete an object that its sandbox did not create (the key
+    and the keys after it are left as they are); see @ref sandbox_object_ownership
 */
 nothing delete_thread_data(list<softstring> key_list) [flags=NAMED_ARGS,OWN_PROGRAM_STATE;dom=THREAD_CONTROL] {
     delete_thread_data_intern(key_list, xsink);
@@ -1248,7 +1258,7 @@ int stack_size = set_default_thread_stack_size(2 * 1024 * 1024);
     @throw SET-DEFAULT-THREAD-STACK-SIZE-ERROR an error occurred setting the default thread stack size, or the size
     is not larger than the stack that is reserved at the end of each thread's stack for the stack guard (80KB on
     x86_64 and aarch64), which would leave no stack for the thread to run code
-    @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the default
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the default
     thread stack size, which is process-wide and applies to the new threads of every caller (see
     @ref sandbox_process_wide_registries)
 
@@ -1261,7 +1271,7 @@ int stack_size = set_default_thread_stack_size(2 * 1024 * 1024);
 int set_default_thread_stack_size(int stack_size) [flags=NAMED_ARGS;dom=THREAD_CONTROL] {
     // the setting is process-wide and applies to the new threads of every caller: refused to sandboxed code (issue
     // #6746)
-    if (qore_check_process_wide_registration("change the default thread stack size", xsink)) {
+    if (qore_check_process_wide_registration_of("change the default thread stack size", nullptr, 0, xsink)) {
         return QoreValue();
     }
 #ifdef QORE_MANAGE_STACK

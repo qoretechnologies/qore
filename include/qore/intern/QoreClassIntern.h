@@ -146,6 +146,23 @@ DLLLOCAL extern std::atomic<int64> qore_param_class_check_steps;
 #define QORE_PARAM_CLASS_CHECK_STEP()
 #endif
 
+//! True once the code of a Program in the process is sandboxed (qore_program_private::sandboxed was set); never
+//! cleared
+/** Read without ordering by the writes of non-public object members (qore_object_private::checkMemberAccessGetTypeInfo())
+    before anything else of the sandboxed write rule is looked at (qore#6842): a process in which no code is sandboxed
+    pays a load and a branch for a write of a non-public member of another object than self, and nothing for one of
+    self.  Set before the Program's flag, so that code that finds the flag finds this set too.
+*/
+DLLLOCAL extern std::atomic<bool> qore_sandboxed_code_present;
+
+//! Returns true once code in the process is sandboxed (qore_sandboxed_code_present): the gate of the owner rules
+/** A plain load (relaxed) and a test that is predicted not taken, for the hot paths that the owner rules hook
+    (qore#6842, qore#7033, qore#7102): the code of the rules is in functions of its own (out of line and cold)
+*/
+static inline bool qore_sandboxed_code_active() {
+    return __builtin_expect(qore_sandboxed_code_present.load(std::memory_order_relaxed), 0);
+}
+
 //! Process-wide epoch incremented whenever a callable method table changes or a class or hashdecl is destroyed
 /** A dispatch cache keyed by class, hashdecl or type pointers matches only entries made in the current epoch: the
     increment at destruction makes every entry naming the destroyed metadata stale before its memory can be reused
@@ -228,9 +245,21 @@ typedef std::map<std::string, AbstractMethod*> amap_t;
 
 struct AbstractMethodMap : amap_t {
     DLLLOCAL AbstractMethodMap(const AbstractMethodMap& old) : relaxed_match(old.relaxed_match) {
-        for (auto& i : old) {
-            assert(!i.second->vlist.empty());
-            insert(amap_t::value_type(i.first, new AbstractMethod(*(i.second))));
+        // the destructor does not run if the constructor fails: the methods copied are freed here (qore#7708)
+        try {
+            for (auto& i : old) {
+                assert(!i.second->vlist.empty());
+                QORE_CLASS_COPY_FAULT_POINT();
+                std::unique_ptr<AbstractMethod> m(new AbstractMethod(*(i.second)));
+                insert(amap_t::value_type(i.first, m.get()));
+                m.release();
+            }
+        } catch (...) {
+            for (auto& i : *this) {
+                delete i.second;
+            }
+            clear();
+            throw;
         }
     }
 
@@ -375,6 +404,16 @@ public:
 
     DLLLOCAL bool isFinal() const {
         return final;
+    }
+
+    //! returns true if no other variant can be called in place of this one by a call that resolved it at parse time
+    /** A final variant cannot be overridden; a \c private:internal variant that is not abstract is called by its own
+        class only and always as it is, also on an object of a subclass that declares a method of the same name (an
+        unqualified self call and a call on another object alike), so a call of it can be made directly (qore#7798);
+        an abstract one is implemented by subclasses
+    */
+    DLLLOCAL bool isNonOverridable() const {
+        return final || (access == Internal && !abstract);
     }
 
     DLLLOCAL bool isConstMethod() const {
@@ -592,8 +631,8 @@ public:
         MethodFunctionBase* mf = static_cast<MethodFunctionBase*>(f);
 
         signature.resolve();
-        // parseResolve and push current return type on stack
-        ParseCodeInfoHelper rtih(mf->getName(), signature.getReturnTypeInfo());
+        // parseResolve and push current return type on stack; the variant is the code being parsed (qore#6843)
+        ParseCodeInfoHelper rtih(mf->getName(), signature.getReturnTypeInfo(), this);
 
         // the implicit arguments of the body are those of its own call; a read of them outside any operator that sets
         // them is noted (qore#5805)
@@ -628,6 +667,13 @@ private:
         not synchronized puts on the stack (issue #5852)
     */
     DLLLOCAL QORE_INTERN_NOINLINE QoreValue evalSynchronizedMethod(QoreObject* self, CodeEvaluationHelper& ceh,
+            ExceptionSink* xsink) const;
+
+    //! evaluates a method while code in the process is sandboxed: checks the sandboxed rule of non-public method
+    //! calls first (qore#7102)
+    /** Outlined from evalMethod(), so that its frame is as before the rule
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue evalCheckedMethod(QoreObject* self, CodeEvaluationHelper& ceh,
             ExceptionSink* xsink) const;
 };
 
@@ -1860,13 +1906,47 @@ private:
     DLLLOCAL QoreMemberInfo(const QoreMemberInfo& old, const qore_class_private* cls, ClassAccess cls_access);
 };
 
+#ifdef DEBUG
+//! the test hook that the copy of a static variable calls with the read lock of the source variable held (qore#7843)
+/** Called with the source variable; see qore_dbg_set_static_var_copy_hook()
+*/
+DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
+
+//! the test hook that the first-run initialization of a static variable calls (qore#7876)
+/** Called with the variable and the phase: 0 after the initializer is evaluated, before its value is stored, with no
+    lock of the variable held; 1 while the value is stored, with the write lock of the variable held; 2 when a first
+    access is about to wait for the initializer that another thread runs (qore#7880); 3 when the initializer starts,
+    with the variable's initialization gate held (qore#7880).  See qore_dbg_set_static_var_init_hook()
+*/
+DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
+#endif
+
 class QoreVarInfo : public QoreMemberInfoBaseAccess {
 public:
     mutable QoreVarRWLock rwl;
     QoreLValueGeneric val;
     bool finalized;
-    // flag telling if the static var has been evaluated
-    bool eval_init = false;
+    //! set once the variable has been initialized: its initial value is stored (qore#7876)
+    /** Set under the write lock of the variable together with the value (see assignInitFiltered()), so that a copy
+        made under the read lock (the import copy of the class) sees either an uninitialized variable or its initial
+        value; read without the lock by the fast path of an access, which then reads the value under the lock
+    */
+    std::atomic<bool> eval_init{false};
+    //! the gate of the first-run initialization (qore#7880)
+    /** Held by the thread that runs the initializer; a concurrent first access waits for it instead of running the
+        initializer itself, as for a C++ function-local static.  A recursive lock with deadlock detection: an
+        initializer that reads its own variable does not reach it (see evalInit()), and a cycle of initializers in
+        different threads raises THREAD-DEADLOCK instead of hanging
+    */
+    mutable VRMutex init_gate;
+    //! the number of runs of the initializer that ended, guarded by init_gate (qore#7880)
+    std::atomic<uint64_t> init_runs{0};
+    //! the exceptions of the last run of the initializer that failed, which a first access that waited for it gets;
+    //! guarded by init_gate (qore#7880)
+    /** Kept, with the values of the exceptions (their descriptions and arguments), until a later run succeeds or the
+        variable is destroyed
+    */
+    QoreException* init_failure = nullptr;
     // flag telling if the initial value was provided by a builtin class rather than a Qore initializer
     bool builtin_value = false;
     //! set when the variable's value is held in external storage owned by a module
@@ -1904,12 +1984,12 @@ public:
         QoreMemberInfoBaseAccess(loc, n_typeinfo, n_parseTypeInfo, e, n_access), finalized(false) {
     }
 
+    //! Copies the variable, its value read under the read lock of \a old (qore#7843)
+    /** The copy of a class imported into another Program copies its static variables while the code of the source
+        Program can assign them; the value is read and referenced with the lock held, as getReferencedValue() does.
+    */
     DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access = Public)
-            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized), eval_init(old.eval_init),
-            builtin_value(old.builtin_value),
-            // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
-            // not copied, since the module data belongs to the variable the module registered
-            get_cb(old.get_cb), set_cb(old.set_cb), cb_data(old.cb_data), cb_cls(old.cb_cls) {
+            : QoreVarInfo(old, n_access, CopyReadLock(old)) {
     }
 
     //! Makes the parse initialization of the static variable of a builtin class (parseInit()), when it is added
@@ -1928,8 +2008,12 @@ public:
 
     DLLLOCAL ~QoreVarInfo() {
         assert(!val.hasValue());
+        setInitFailure(nullptr);
         delete trusted_module.load(std::memory_order_relaxed);
     }
+
+    //! Replaces the exceptions of the last failed run of the initializer (qore#7880); \a e is taken over
+    DLLLOCAL void setInitFailure(QoreException* e);
 
     //! Records that the variable belongs to a class of a trusted module; the first record is kept
     /** @param pgm_id the ID of the module's Program
@@ -1963,7 +2047,37 @@ public:
     */
     DLLLOCAL int checkTrustedModuleWriter(const QoreProgram* writer, ExceptionSink* xsink) const;
 
+#ifdef DEBUG
+    //! Replaces the value of the variable with \a v if its write lock is free; for tests (qore#7843)
+    /** @return true if the value was replaced; false if the lock is held, in which case \a v is released
+    */
+    DLLLOCAL bool dbgTryReplaceValue(QoreValue v, ExceptionSink* xsink);
+#endif
+
 private:
+    //! Holds the read lock of the variable copied for the whole copy (qore#7843)
+    struct CopyReadLock {
+        QoreAutoVarRWReadLocker al;
+
+        DLLLOCAL explicit CopyReadLock(const QoreVarInfo& old) : al(old.rwl) {
+#ifdef DEBUG
+            if (void (*hook)(const void*) = qore_static_var_copy_hook.load(std::memory_order_acquire)) {
+                hook(&old);
+            }
+#endif
+        }
+    };
+
+    //! Copies the variable with the read lock of \a old held by \a lock, which lives until the copy is made
+    DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access, const CopyReadLock&)
+            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized),
+            eval_init(old.eval_init.load(std::memory_order_relaxed)),
+            builtin_value(old.builtin_value),
+            // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
+            // not copied, since the module data belongs to the variable the module registered
+            get_cb(old.get_cb), set_cb(old.set_cb), cb_data(old.cb_data), cb_cls(old.cb_cls) {
+    }
+
     DLLLOCAL int checkTrustedModuleWriteIntern(const TrustedModuleStatic& tm, LValueHelper& lvh) const;
     //! Returns true if the current code may not write the variable of a class of a trusted module
     DLLLOCAL bool trustedModuleWriteRestricted(const TrustedModuleStatic& tm) const;
@@ -1991,7 +2105,11 @@ public:
 
         @return 0 for OK, -1 if an exception was raised
     */
-    DLLLOCAL int assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink);
+    /** @param from_initializer true when called by evalInit() with the value of the initializer: the value is then
+        stored only if the variable is not initialized and its value has not been released, and the variable is
+        marked initialized with it (qore#7876)
+    */
+    DLLLOCAL int assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink, bool from_initializer = false);
 
 #ifdef DEBUG
     DLLLOCAL void del() {
@@ -2081,7 +2199,7 @@ public:
             // back through the accessor when the lvalue is released
             return lvh.setStaticVarAccessorLValue(*this);
         }
-        if (!eval_init && evalInit(name, lvh.vl.xsink)) {
+        if (!eval_init.load(std::memory_order_acquire) && evalInit(name, lvh.vl.xsink)) {
             return -1;
         }
         lvh.setAndLock(rwl);
@@ -2113,7 +2231,7 @@ public:
         if (get_cb) {
             return getAccessorValue(xsink);
         }
-        if (!eval_init && evalInit(name, xsink)) {
+        if (!eval_init.load(std::memory_order_acquire) && evalInit(name, xsink)) {
             return QoreValue();
         }
         QoreAutoVarRWReadLocker al(rwl);
@@ -3172,8 +3290,19 @@ public:
             has_internal_inheritance(old.has_internal_inheritance) {
         assert(old.valid);
         reserve(old.size());
-        for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i)
-            push_back(new BCNode(*(*i)));
+        // the destructor does not run if the constructor fails: the nodes copied are freed here (qore#7708)
+        try {
+            for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
+                QORE_CLASS_COPY_FAULT_POINT();
+                push_back(new BCNode(*(*i)));
+            }
+        } catch (...) {
+            for (BCNode* n : *this) {
+                delete n;
+            }
+            clear();
+            throw;
+        }
     }
 
     DLLLOCAL ~BCList() {
@@ -3278,12 +3407,7 @@ public:
 
     //! resolves the copies of the base classes; the classes of the replaced entries of the list of ancestors, whose
     //! references the caller takes over, are added to \a released (see BCSMList::resolveCopy())
-    /**
-        Known limitation (qore#7704; not reachable today, as QoreClassList::resolveCopy() has no callers): when the
-        copies of a whole namespace are resolved, a copy B' of a class B whose parent class A is not complete yet is
-        registered with A (the class of the source Program), while resolveCopy() repoints the base classes of B' to
-        the copy A' of A, which was copied before A got its later base classes: when the ancestry of A is complete,
-        B' is rebuilt from A', so B' never gets the later ancestors of A, and A' itself never closes.
+    /** Only called for a class whose ancestry is final (see qore_class_private::checkResolveCopy())
     */
     DLLLOCAL void resolveCopy(std::vector<QoreClass*>& released);
 
@@ -3291,8 +3415,12 @@ public:
     //! substituted in \a v's signature (issue #5773)
     //! @param access the access of the variant returned in the method of the class that has it (qore#7277)
     //! a private:internal edge of a parent class is not followed: the class does not reach that class (qore#7316)
+    //! @param implementer the class whose abstract variant is implemented: a private variant that it cannot use (one
+    //! of a class that trusted code declared, for a class that sandboxed code declared; see
+    //! qore_class_private::sandboxDeniesPrivateAccess()) does not implement it (qore#7651)
     DLLLOCAL MethodVariantBase* matchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
-            ClassAccess& access, const QoreTypeInfo* receiver = nullptr) const;
+            ClassAccess& access, const QoreTypeInfo* receiver = nullptr,
+            const qore_class_private* implementer = nullptr) const;
 
     // runtime version for dynamically-created classes (e.g., JNI classes)
     DLLLOCAL MethodVariantBase* runtimeMatchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
@@ -3564,6 +3692,40 @@ DLLLOCAL inline std::mutex& qore_class_data_lock(const void* p) {
     return qore_class_data_locks[(reinterpret_cast<uintptr_t>(p) >> 6) % QoreClassDataLockCount].m;
 }
 
+//! True if the class's own call of the constructor of its base class (its base class constructor initializer) may
+//! select a private constructor of a class that trusted code declared in a class that sandboxed code declared
+/** False: such a constructor is \c private:internal for the class as every other private declaration of the trusted
+    class is; the variant search selects the constructor that it selects for any subclass, and a private one is
+    refused with a parse error that tells the host to give the trusted class a constructor that is not private
+    (qore_class_private::parseCheckSandboxBaseConstructor(); qore#6843)
+*/
+constexpr bool QoreSandboxBaseInitializerPrivateCtor = false;
+
+//! The private variants of a class that trusted code declared that a variant search may select in a class context
+//! that sandboxed code declared (qore#6843)
+/** Only the call of the base class's version of a method by its override can select such a variant, and only the
+    variant that the override overrides, on its own object (with QoreSandboxBaseInitializerPrivateCtor, also the
+    class's own call of the constructor of its base class, which may then select any constructor of the base class, as
+    it constructs its own object).  The setting is made for the variant search of such a call only: not for the parse
+    or the evaluation of its arguments, nor for the code that the call runs.
+*/
+struct QoreSandboxSuperCall {
+    //! the one variant of the base class's method that the override overrides
+    const AbstractQoreFunctionVariant* variant = nullptr;
+    //! the constructor of the base class whose variants the class's own base class constructor call may select
+    const QoreMethod* constructor = nullptr;
+    //! at run time: the object of the call, which must be the object of the override
+    const QoreObject* self = nullptr;
+};
+
+//! The private variants that the variant search of a call being parsed may select (see QoreSandboxSuperCall)
+struct QoreSandboxSuperCallPending {
+    //! the call node whose variant search may select them
+    const void* node = nullptr;
+    //! the private variants that it may select
+    QoreSandboxSuperCall sc;
+};
+
 class qore_class_private {
     template <class> friend class QoreTypeOwnerOf;
 public:
@@ -3589,7 +3751,7 @@ public:
     const QoreProgramLocation* loc; // location of declaration
     std::string name;               // the name of the class
     std::string path;               // the full namespace path for the class
-    QoreClass* cls;                 // parent class
+    QoreClass* cls = nullptr;       // parent class
     //! parent namespace; cleared by namespaceDeleted() when that namespace is destroyed
     /** A class can outlive its namespace: the namespace tree is destroyed with the owning
         Program's data (qore_program_private::del()), while an object of the class keeps only a
@@ -3598,6 +3760,9 @@ public:
     */
     qore_ns_private* ns = nullptr;
     BCList* scl = nullptr;          // base class list
+    //! whether a base class of the class, at any level, is a builtin class: -1 not known yet, 0 no, 1 yes; known once
+    //! the class is committed, when its hierarchy no longer changes (see hasBuiltinAncestor(); qore#7039)
+    mutable std::atomic<signed char> builtin_ancestor_state{-1};
     //! whether a base class has the code of another Program (see spansPrograms()): 0 if not known yet, 1 if not, 2 if
     //! so; the hierarchy does not change once objects of the class exist
     mutable std::atomic<signed char> spans_programs_cache{0};
@@ -3906,6 +4071,18 @@ public:
     QoreClassTypeInfo* typeInfo = nullptr;
     QoreClassOrNothingTypeInfo* orNothingTypeInfo = nullptr;
 
+    //! The class that this class is injected in place of (Program::importClass() with injection), referenced by this
+    //! class (qore#7664)
+    /** The Program that owns that class can be deleted before this class, whose type checks still compare it with
+        that class; the reference is released when this class is destroyed (~qore_class_private()).  While it is held,
+        the deletion of that Program keeps that class as a survivor, with the declarations that it names, as for any
+        declaration referenced from outside the Program (QoreTypeOwnerBatch).  Set when the class is made: by the
+        import constructor, whose class is new, so that no class reaches it; or by the AOT loader, which refuses a
+        class that a class reaches through the classes that it references (the classes that they are injected in place
+        of, their base classes and import sources) once the base classes of all the blobs loaded together, and of the
+        source compiled with them, are attached, also when the load or the compile fails after base classes were
+        attached (QoreAOTBinaryDeserializer::checkClassInjectionCycles())
+    */
     const qore_class_private* injectedClass = nullptr;
 
     //! The class that this class was imported from in another Program, referenced by this class (issue #5790)
@@ -3999,6 +4176,16 @@ public:
     // if the souorce program should be dereference when the class is destroyed
     bool deref_source_program = true;
 
+    //! true if the class holds a dependency reference (qore_program_private::depRef()) on its source Program
+    /** A builtin class that a module creates for a Program with QoreBuiltinClass(QoreProgram*, ...) and does not add to
+        a namespace of the Program is held only by its objects, so nothing clears its source Program when that Program
+        is deleted (qore#7797).  The dependency reference keeps the Program's memory allocated for as long as the class
+        exists: a call of a method of the class finds that the Program has been deleted and raises PROGRAM-ERROR (see
+        getSourceProgramForCallSlow()), and the address cannot be reused for another Program that would then be taken
+        for the class's source Program (see ownedByProgram()).  Mutually exclusive with deref_source_program.
+    */
+    bool dep_source_program = false;
+
     //! true if sandboxed code declared the class: when the class was committed, a sandbox that does not trust its code
     //! governed its Program (qore#6843, qore#7635)
     /** Its code has no private access to the members and methods that a class that trusted code declared declares
@@ -4047,8 +4234,15 @@ public:
     DLLLOCAL qore_class_private(QoreClass* n_cls, std::string&& nme, std::string&& path, int64 dom = QDOM_DEFAULT,
             QoreClassTypeInfo* n_typeinfo = nullptr);
 
-    // only called while the parse lock for the QoreProgram owning "old" is held
-    // called for injected classes only
+    //! makes the import copy of a class (Program::importClass())
+    /** Only called while the parse lock for the QoreProgram owning \a old is held.
+
+        Strong exception guarantee (qore#7708): if the copy fails (an allocation, or the copy of the class's managed
+        user data), the parts made are released, and \a old and what it references are as they were: the
+        \c new_copy pointers of \a old and of the functions of its methods, the reference counts of \a old, of its
+        source Program and of \a injectedClass, and the registry of ancestries (relinkCopiedAncestry() undoes its own
+        changes).
+    */
     DLLLOCAL qore_class_private(const qore_class_private& old, qore_ns_private* ns, QoreProgram* spgm,
             const char* nme, bool inject, const qore_class_private* injectedClass, q_setpub_t set_pub);
 
@@ -4283,26 +4477,36 @@ public:
         @param ns_data true if the holder releases its reference to the static variables (data_refs), i.e. it has
         not deleted its class data with deleteClassData()
         @param in_del true if called from the destructor of the class object
+        @param xsink if not nullptr, the sink for the exceptions of the release of the last references, which then
+        allocates no sink: a caller that releases a class while an exception unwinds (qore#7841) makes it before
 
         @return true if the class was deleted
     */
-    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false) {
+    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false, ExceptionSink* xsink = nullptr) {
         if (ns_const && const_refs.ROdereference()) {
             // constants may not be empty when deleting an uninitialized user class
             if (!constlist.empty()) {
-                constlist.deleteAll(nullptr);
+                constlist.deleteAll(xsink);
             }
         }
         // the values are released before the variables, as for deleteClassData(); exceptions raised by the
-        // destructors are reported when each sink goes out of scope, as no caller has a sink here
+        // destructors are reported when each sink goes out of scope, unless the caller gives one
         if (ns_vars && var_refs.ROdereference()) {
             // the key-value data is released with the values, also for a class without static variables
-            ExceptionSink xsink;
-            releaseVarValues(&xsink);
+            if (xsink) {
+                releaseVarValues(xsink);
+            } else {
+                ExceptionSink local_xsink;
+                releaseVarValues(&local_xsink);
+            }
         }
         if (ns_data && data_refs.ROdereference() && !vars.empty()) {
-            ExceptionSink xsink;
-            vars.del(&xsink);
+            if (xsink) {
+                vars.del(xsink);
+            } else {
+                ExceptionSink local_xsink;
+                vars.del(&local_xsink);
+            }
         }
 
         if (refs.ROdereference()) {
@@ -4346,9 +4550,11 @@ public:
     /** Deletes the wrapper when the last pointer reference is released; see refClass() for the pointer
         reference contract, and deref() for the other arguments.  A holder releasing a Program's references
         (\a ns_data) also releases the reference to the values that the wrapper itself still holds, if any (see
-        takeWrapperVarRef()); \a ns_vars is a reference that the caller (a class list entry) took over.
+        takeWrapperVarRef()); \a ns_vars is a reference that the caller (a class list entry) took over; \a xsink as
+        for deref().
     */
-    DLLLOCAL static void derefClass(QoreClass& qc, bool ns_const, bool ns_vars, bool ns_data) {
+    DLLLOCAL static void derefClass(QoreClass& qc, bool ns_const, bool ns_vars, bool ns_data,
+            ExceptionSink* xsink = nullptr) {
         qore_class_private* priv = qc.priv;
         if (ns_data && priv->takeWrapperVarRef(qc)) {
             assert(!ns_vars);
@@ -4377,7 +4583,7 @@ public:
             }
         }
 
-        priv->deref(ns_const, ns_vars, ns_data);
+        priv->deref(ns_const, ns_vars, ns_data, false, xsink);
         if (del) {
             delete &qc;
         }
@@ -4508,16 +4714,25 @@ public:
     //! resolves the copies of the base classes and of the classes in the method lists after all namespaces and classes
     //! of a Program have been copied
     /** The copies of the base classes are resolved first, then the base classes and the list of ancestors of this
-        class are changed with the lock of the registry of ancestries held if the class is registered with a parent
-        class (qore#7614), and the classes replaced are released without it.
+        class are changed, and the classes replaced are released.
 
-        Known limitation (qore#7704; not reachable today, as QoreClassList::resolveCopy() has no callers): when the
-        copies of a whole namespace are resolved, a copy B' of a class B whose parent class A is not complete yet is
-        registered with A (the class of the source Program), while resolveCopy() repoints the base classes of B' to
-        the copy A' of A, which was copied before A got its later base classes: when the ancestry of A is complete,
-        B' is rebuilt from A', so B' never gets the later ancestors of A, and A' itself never closes.
+        The ancestry of the class and of the copies of its base classes must be final (checked by the caller with
+        checkResolveCopy()): a copy is then registered with no parent class in the registry of ancestries, and no
+        other thread completes its ancestry while it is resolved (qore#7704).
     */
     DLLLOCAL void resolveCopy();
+
+    //! checks that the copy can be resolved with resolveCopy(); raises \c CLASS-COPY-ERROR and returns -1 if not
+    /** A copy whose ancestry is not final, or one of the copies of its base classes, which resolveCopy() resolves with
+        it, cannot be resolved (qore#7704): the copy of a class whose parent class A is not complete yet is registered
+        with A, the class of the source Program, while its resolution repoints its base classes to the copy A' of A,
+        which was copied before A got its later base classes; so it would be rebuilt from A' when the ancestry of A is
+        complete, without the later ancestors of A, and A' itself, a copy of a class that was not closed, never
+        closes.  The classes must then be copied again once their ancestries are complete.
+
+        @return 0 if the copy can be resolved, -1 if \c CLASS-COPY-ERROR was raised
+    */
+    DLLLOCAL int checkResolveCopy(ExceptionSink* xsink) const;
 
     DLLLOCAL void setUserData(const void* n_ptr) {
         assert(!ptr);
@@ -5754,10 +5969,14 @@ public:
             QoreProgram* expected = const_cast<QoreProgram*>(pgm);
             bool taken;
             {
+                // a class whose sandboxed source Program is released is restricted from now on (qore#7303): the state
+                // is decided once, and the restriction epoch changes only when it can make the class restricted
+                const bool sandboxed = qore_program_is_sandboxed(pgm);
+                std::unique_ptr<QoreRestrictionChangeHelper> rch(sandboxed ? new QoreRestrictionChangeHelper : nullptr);
                 // see getReferencedSourceProgram()
                 std::lock_guard<std::mutex> al(dataLock());
                 released_spgm_id.store(pgm->getProgramId());
-                released_sandboxed.store(qore_program_is_sandboxed(pgm));
+                released_sandboxed.store(sandboxed);
                 taken = spgm.compare_exchange_strong(expected, nullptr);
             }
             if (taken) {
@@ -5769,17 +5988,33 @@ public:
         }
         if (deref_data && data_refs.ROdereference()) {
             vars.del(xsink);
-            QoreProgram* p;
-            {
-                // see getReferencedSourceProgram()
-                std::lock_guard<std::mutex> al(dataLock());
-                p = spgm.load();
-                if (p) {
-                    released_spgm_id.store(p->getProgramId());
-                    released_sandboxed.store(qore_program_is_sandboxed(p));
-                    p = spgm.exchange(nullptr);
+            QoreProgram* p = nullptr;
+            // a class whose sandboxed source Program is released is restricted from now on (qore#7303); the state is
+            // decided once, and the restriction epoch changes only when it can make the class restricted, before the
+            // state is stored and outside dataLock() (a change of state can be paused between its changes of the
+            // epoch in a debug build, and the lock must not be held then): if the release can restrict the class, the
+            // epoch changes and the release is decided again under the lock
+            std::unique_ptr<QoreRestrictionChangeHelper> rch;
+            while (true) {
+                {
+                    // see getReferencedSourceProgram()
+                    std::lock_guard<std::mutex> al(dataLock());
+                    QoreProgram* cur = spgm.load();
+                    if (!cur) {
+                        break;
+                    }
+                    const bool sandboxed = qore_program_is_sandboxed(cur);
+                    if (!sandboxed || rch) {
+                        released_spgm_id.store(cur->getProgramId());
+                        released_sandboxed.store(sandboxed);
+                        p = spgm.exchange(nullptr);
+                        break;
+                    }
                 }
+                rch.reset(new QoreRestrictionChangeHelper);
             }
+            // the epoch changes again once the state is stored, before the Program is released (as above)
+            rch.reset();
             if (p) {
                 // see above
                 qore_bump_method_dispatch_epoch();
@@ -5877,6 +6112,56 @@ public:
     DLLLOCAL static int parseCheckSandboxPrivateAccess(const QoreProgramLocation* loc, const qore_class_private* decl,
             const qore_class_private* class_ctx, const char* kind, const char* what);
 
+    //! Returns the variant of \a m that the method variant parsed now overrides, if the call of \a m being parsed is
+    //! the call of the base class's version of the method by its override in the class context (qore#6843)
+    /** The variant is the one of \a m with the parameter types of the variant whose code is parsed, which must be a
+        variant of the method of the class context of the same name; it is the only variant of \a m that the call
+        can select if it is private for a class context that sandboxed code declared.  Returns nullptr if the call is
+        not such a call.
+    */
+    DLLLOCAL static const AbstractQoreFunctionVariant* parseGetSandboxSuperVariant(const QoreMethod* m,
+            const qore_class_private* class_ctx);
+
+    //! Returns how this class reaches \a target: 0 not at all, 1 only through the private inheritance of a class that
+    //! trusted code declared, 2 otherwise (qore#6843)
+    /** A method of \a target that this class reaches only through the private inheritance of a class that trusted
+        code declared is private for the code of a class that sandboxed code declared
+
+        @param target the class to reach
+        @param restricted true if the path to this class already went through such an inheritance
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int sandboxPathAccess(const qore_class_private& target, bool restricted) const;
+
+    //! Returns true if the variant search made now in this thread may select the private variant \a v in a class
+    //! context that sandboxed code declared (see QoreSandboxSuperCall)
+    DLLLOCAL static bool isSandboxSuperCallVariant(const AbstractQoreFunctionVariant* v);
+
+    //! Returns true if the call made now in this thread on \a self may call the private variant \a v that its run
+    //! time variant search selected in a class context that sandboxed code declared; the permission is then used up
+    //! (see QoreSandboxSuperCall)
+    DLLLOCAL static bool runtimeTakeSandboxSuperCall(const AbstractQoreFunctionVariant* v, const QoreObject* self);
+
+    //! Sets the private variants that the variant search made now in this thread may select; returns the previous
+    //! setting
+    DLLLOCAL static QoreSandboxSuperCall setSandboxSuperCall(const QoreSandboxSuperCall& sc);
+
+    //! Sets the private variants that the variant search of the call \a node, parsed now, may select; returns the
+    //! previous setting (see QoreSandboxSuperCallParseHelper)
+    DLLLOCAL static QoreSandboxSuperCallPending setSandboxSuperCallPending(const QoreSandboxSuperCallPending& p);
+
+    //! Returns the private variants that the variant search of the call \a node may select (see
+    //! QoreSandboxSuperCallParseHelper), or no variant if \a node is not the call that set them
+    DLLLOCAL static QoreSandboxSuperCall getSandboxSuperCallPending(const void* node);
+
+    //! Raises a parse error if \a v, the constructor variant that the base class constructor call of the class
+    //! context selected, is a private constructor of a class that trusted code declared and the class context was
+    //! declared by sandboxed code (qore#6843); returns -1 if an error was raised, 0 if not
+    /** The error tells the host to give the base class a constructor that is not private; see
+        QoreSandboxBaseInitializerPrivateCtor
+    */
+    DLLLOCAL static int parseCheckSandboxBaseConstructor(const QoreProgramLocation* loc,
+            const AbstractQoreFunctionVariant* v, const qore_class_private* class_ctx);
+
     //! Raises a parse error if the parse class context cannot call the private method \a m that a parse-time lookup
     //! found (qore#6843); returns -1 if an error was raised, 0 if not
     /** An abstract method is looked up at run time, which checks the implementation called.
@@ -5885,10 +6170,12 @@ public:
         @param m the method found
         @param class_ctx the class context of the call
         @param base_call true if \a m is called on the object of the code (a call of a method of the class or of a
-        base class); then a normal method that the class context declares itself, which overrides \a m, can call it
+        base class); then the override of \a m can call it (see parseGetSandboxSuperVariant())
+        @param objclass the class of the object of the call, if not the class context: a public method that it reaches
+        only through the private inheritance of a class that trusted code declared cannot be called either
     */
     DLLLOCAL static int parseCheckSandboxMethodAccess(const QoreProgramLocation* loc, const QoreMethod* m,
-            const qore_class_private* class_ctx, bool base_call);
+            const qore_class_private* class_ctx, bool base_call, const qore_class_private* objclass = nullptr);
 
     //! Sets sandbox_serial_state and sandbox_deserial_refused when the class is committed (qore#7146)
     DLLLOCAL void initSandboxSerialization();
@@ -6100,6 +6387,13 @@ public:
     */
     DLLLOCAL void markMultiPathAncestors() const;
 
+    //! returns true if the class is a builtin class or a base class of it, at any level, is one (qore#7039)
+    /** The methods that the class inherits from a builtin class run builtin code where the code that created the
+        object is not on the stack, as those of an object of a builtin class do; the answer is cached once the class
+        is committed
+    */
+    DLLLOCAL bool isOrHasBuiltinAncestor() const;
+
     //! initializes the members of an object with the source Programs of their classes entered; see initMembers()
     DLLLOCAL int initMembersEntered(QoreObject& o, bool& need_scan, const QoreClassSourceProgramInfo& spgm_info,
             ExceptionSink* xsink) const;
@@ -6117,10 +6411,19 @@ public:
             const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
 
     //! Releases the source Program of the class, which has been taken from spgm
+    /** Releases the strong reference (deref_source_program) or the dependency reference (dep_source_program) that the
+        class holds on its source Program, exactly once: the caller has taken the Program from spgm, so no other path
+        can release it again (qore#7890)
+    */
     DLLLOCAL void releaseSourceProgram(QoreProgram* p, ExceptionSink* xsink) {
         assert(p);
+        // the two kinds of reference are mutually exclusive
+        assert(!deref_source_program || !dep_source_program);
         if (deref_source_program) {
             p->deref(xsink);
+        } else if (dep_source_program) {
+            dep_source_program = false;
+            p->depDeref();
         }
     }
 
@@ -6176,6 +6479,15 @@ public:
         qore_get_method_pgm_context()); not the copy of a class of another namespace, such as a builtin class (#6791)
     */
     DLLLOCAL bool ownedByProgram(const QoreProgram* pgm) const;
+
+    //! Returns true if the class is owned by \a pgm for a method call that runs in \a pgm
+    /** As ownedByProgram(), but false once the source Program has released the class
+        (qore_class_private::deleteClassData()): its namespace is destroyed with the Program, possibly in another
+        thread, and is not read then, as in qore_get_method_pgm_context() (qore#7543)
+    */
+    DLLLOCAL bool ownedByProgramForCall(const QoreProgram* pgm) const {
+        return !released_spgm_id.load() && ownedByProgram(pgm);
+    }
 
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const;
@@ -7075,11 +7387,10 @@ public:
         again from the base classes of the copy, which are those of the source Program, and the copy is registered
         with each of them whose ancestry is not final; if this fails, the registration is undone.
 
-        Known limitation (qore#7704; not reachable today, as QoreClassList::resolveCopy() has no callers): when the
-        copies of a whole namespace are resolved, a copy B' of a class B whose parent class A is not complete yet is
-        registered with A (the class of the source Program), while resolveCopy() repoints the base classes of B' to
-        the copy A' of A, which was copied before A got its later base classes: when the ancestry of A is complete,
-        B' is rebuilt from A', so B' never gets the later ancestors of A, and A' itself never closes.
+        A copy of the whole namespace whose copies are registered so, or that has the copy of a class whose ancestry
+        was not final, is not resolved (qore#7704; see checkResolveCopy()): the copy B' of a class B whose parent
+        class A is not complete yet would be repointed to the copy A' of A, which never gets the later base classes
+        of A.
     */
     DLLLOCAL void relinkCopiedAncestry(const qore_class_private& old);
 
@@ -7563,6 +7874,11 @@ protected:
         if (import_source) {
             refs.push_back(&import_source->type_owner);
         }
+        // the class that this class is injected in place of, so that the scan of the survivors that only each other
+        // keep counts the reference (qore#7664)
+        if (injectedClass) {
+            refs.push_back(&const_cast<qore_class_private*>(injectedClass)->type_owner);
+        }
     }
 
     DLLLOCAL void refTypeOwner() {
@@ -7808,6 +8124,11 @@ public:
     //! returns the declaration sequence number of the method
     DLLLOCAL static uint64_t getDeclSeq(const QoreMethod& m) {
         return m.priv->decl_seq;
+    }
+
+    //! returns the function of the method
+    DLLLOCAL static const MethodFunctionBase* getMethodFunction(const QoreMethod& m) {
+        return m.priv->func;
     }
 
     DLLLOCAL ~qore_method_private() {
@@ -8302,6 +8623,37 @@ public:
 private:
     std::vector<qore_class_private*> classes;
     std::vector<qore_class_private*>* prev;
+};
+
+//! Sets the private variants that the variant search made in its scope may select (see QoreSandboxSuperCall)
+class QoreSandboxSuperCallHelper {
+public:
+    DLLLOCAL QoreSandboxSuperCallHelper(const QoreSandboxSuperCall& sc)
+            : old(qore_class_private::setSandboxSuperCall(sc)) {
+    }
+
+    DLLLOCAL ~QoreSandboxSuperCallHelper() {
+        qore_class_private::setSandboxSuperCall(old);
+    }
+
+private:
+    QoreSandboxSuperCall old;
+};
+
+//! Sets the private variants that the variant search of a call being parsed may select: only the search of that call
+//! (FunctionCallBase::parseArgsVariant()), after its arguments are parsed, uses them (qore#6843)
+class QoreSandboxSuperCallParseHelper {
+public:
+    DLLLOCAL QoreSandboxSuperCallParseHelper(const void* node, const QoreSandboxSuperCall& sc)
+            : old(qore_class_private::setSandboxSuperCallPending({node, sc})) {
+    }
+
+    DLLLOCAL ~QoreSandboxSuperCallParseHelper() {
+        qore_class_private::setSandboxSuperCallPending(old);
+    }
+
+private:
+    QoreSandboxSuperCallPending old;
 };
 
 #endif

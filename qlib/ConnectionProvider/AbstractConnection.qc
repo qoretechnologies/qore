@@ -606,7 +606,7 @@ conn.checkSandboxAccess(True);
     */
     static setPostProcessing(*code callback) [dom=PROCESS_CONTROL] {
         # process-wide: it runs for every caller, of other tenants and of trusted code (qore#6749)
-        SandboxManager::checkProcessWideRegistration("set the default post-processing code of connections");
+        SandboxManager::checkProcessWideRegistrationOf("set the default post-processing code of connections", callback);
         ConnectionPostProcessing::callback = callback;
     }
 
@@ -1060,9 +1060,12 @@ conn.checkSandboxAccess(True);
         (the base class implementation throws this; subclasses override @ref getAsyncImpl()
         to provide the async variant)
         @throw PERMISSION-DENIED the async client is, or creates, an \c HttpClientIo connection manager (the async
-        clients of HTTP and REST connections, for example), and the calling code is restricted from the \c NETWORK
-        functional domain: the manager is created for the calling code, also with a connection that unrestricted code
-        created (see the \c HttpClientIo module's restricted callers section)
+        clients of HTTP and REST connections, for example), and the calling code is a restricted borrower of the
+        connection, that is it is restricted from the \c NETWORK functional domain, or a sandbox that refuses
+        uncontrolled APIs governs it and it is not the program of the connection's creator: the manager is the
+        creator's, bound to the creator's target, so the borrower never owns what the connection's options give it
+        (the proxy credentials, the cookies, the client's options), and the connection's current target and proxy must
+        be the creator's (qore#7262, qore#7862)
 
         @since ConnectionProvider 2.2
 
@@ -1077,8 +1080,14 @@ conn.checkSandboxAccess(True);
         # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
         # restricted code that runs while it calls (a callback, for example) can take the connection's
         *HttpClientIo::HttpClientCreatorProofGrant grant;
-        if (SandboxManager::isLentToRestricted(DOM_NETWORK) && creator_proof) {
-            grant = creator_proof.grantNext();
+        if (isRestrictedBorrower()) {
+            # the connection's members, which the borrower can change, name the target that the async client is created
+            # for: it is the creator's, or the borrower would build its own client for another target with the
+            # connection's options and own it (qore#7862)
+            checkLentAsyncTarget();
+            if (creator_proof) {
+                grant = creator_proof.grantNext();
+            }
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (see getLentTargetSource(); qore#7327)
@@ -1415,6 +1424,19 @@ conn.checkSandboxAccess(True);
     private checkLentClientTarget() {
     }
 
+    #! Called by getAsync() for a restricted borrower before the connection's async client is created (qore#7862)
+    /** A connection class whose async client is, or creates, an @ref HttpClientIo::HttpClientConnectionManager
+        "HttpClientConnectionManager" checks with checkLentNetworkTarget() the target and the proxy that the client is
+        created for from the connection's members, which a restricted borrower can change; this implementation checks
+        nothing
+
+        @throw PERMISSION-DENIED the target or the proxy is not the one that the connection's creator gave
+
+        @since %ConnectionProvider 3.1
+    */
+    private checkLentAsyncTarget() {
+    }
+
     #! Returns @ref True if the clients of the connection are bound to its creator's target by a rule of their own
     /** The clients of an HTTP-based connection are bound to the target of the connection's creator by its creator
         proof (see checkLentClientTarget()): restricted code that is lent the connection may change the members of
@@ -1446,6 +1468,28 @@ conn.checkSandboxAccess(True);
         # a location option can also name a remote location, which the connection's module code reads apart from its
         # bound clients, so they are confined for code restricted from the NETWORK domain as well
         return hasCreatorBoundClients() && SandboxManager::isLentToRestricted(DOM_FILESYSTEM | DOM_NETWORK);
+    }
+
+    #! Returns @ref True if the calling code is a restricted borrower of the connection (qore#7862)
+    /** That is if it is restricted from the \c NETWORK functional domain, or if a sandbox that refuses uncontrolled APIs
+        governs it (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") and it is not the
+        program of the connection's creator: restricted code that created the connection uses it as its own.  The client or
+        the connection manager that the connection creates for a restricted borrower is the creator's, bound to the
+        creator's target (see getAsync() and HttpClientIo::HttpClientCreatorProof), so the borrower never becomes the
+        owner of the connection's secrets (the options of its client, the proxy credentials and the cookies of its
+        manager)
+
+        @since %ConnectionProvider 3.1
+    */
+    final private bool isRestrictedBorrower() {
+        if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            return True;
+        }
+        if (!SandboxManager::isRestricted()) {
+            return False;
+        }
+        *int caller = SandboxManager::getCallerProgramId();
+        return !creator_proof || !exists caller || caller != creator_proof.getOwnerProgramId();
     }
 
     #! Returns the functional domains that the code that is lent the connection is confined for
@@ -1680,6 +1724,22 @@ conn.checkSandboxAccess(True);
         return self;
     }
 
+    #! Copies the connection: a copy that code restricted from the \c NETWORK domain makes has no creator proof
+    /** The creator proof (see @ref creator_proof) is the proof of the code that created the connection: a copy that
+        code that could not take a proof of its own makes (also of a connection that was lent to it) has none, so the
+        clients that the copy creates are that code's own, which are refused when they create their connection
+        managers, and the copy does not grant the creator's proof to the clients created while its methods run; a copy
+        that unrestricted code makes keeps it, and so do the private copies that the connection makes for restricted
+        code that was lent it, from which its clients are created (qore#7302 with qore#7499)
+
+        @since %ConnectionProvider 3.1
+    */
+    copy() {
+        if (creator_proof && SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            remove creator_proof;
+        }
+    }
+
     #! Returns a private copy of the connection with the file path options that its creator set
     private:internal AbstractConnection getLentFilePathCopy(list<string> fpo) {
         # test hook (a debug build of the library only; see dbgSetLentTargetHook())
@@ -1687,6 +1747,8 @@ conn.checkSandboxAccess(True);
             dbg_lent_target_hook(self);
         }
         AbstractConnection c = copy();
+        # the private copy creates the connection's clients: it keeps the creator's proof (see copy())
+        c.creator_proof = creator_proof;
         c.setLentFilePathOptions(fpo, creator_target);
         return c;
     }
@@ -1706,6 +1768,8 @@ conn.checkSandboxAccess(True);
             dbg_lent_target_hook(self);
         }
         AbstractConnection c = copy();
+        # the private copy creates the connection's clients: it keeps the creator's proof (see copy())
+        c.creator_proof = creator_proof;
         c.setLentTarget(creator_target);
         return c;
     }
@@ -1737,11 +1801,13 @@ conn.checkSandboxAccess(True);
 
         @param hook the hook, called with the connection before its private copy is made, or @ref nothing to remove it
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
     */
     static dbgSetLentTargetHook(*code<nothing(AbstractConnection)> hook) [dom=PROCESS_CONTROL] {
         # the method's functional domain refuses a caller restricted from process control
-        SandboxManager::checkProcessWideRegistration("set the lent-target hook of connections");
+        SandboxManager::checkProcessWideRegistrationOf("set the lent-target hook of connections", hook);
         dbg_lent_target_hook = hook;
     }
     #! @endcond
@@ -1770,6 +1836,22 @@ conn.checkSandboxAccess(True);
         if (!SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             return;
         }
+        checkBorrowerTarget(url, proxy_url);
+    }
+
+    #! Raises an exception if the target or the proxy is not the one that the connection's creator gave (qore#7862)
+    /** For the code that checks the target that a client is created for for a restricted borrower of the connection
+        (see isRestrictedBorrower() and checkLentAsyncTarget()); checkLentNetworkTarget() does it for code restricted
+        from the \c NETWORK domain
+
+        @param url the URL that the client connects to (an \c http or \c https URL)
+        @param proxy_url the URL of the client's proxy, if any
+
+        @throw PERMISSION-DENIED the connection's creator proof does not allow the target or the proxy
+
+        @since %ConnectionProvider 3.1
+    */
+    final private checkBorrowerTarget(string url, *string proxy_url) {
         # the origin (TLS or not, canonical host, port; the schemes that are mapped to HTTP, such as ws and rest, as
         # their clients map them) and the proxy are derived as for the proof itself; an invalid URL allows nothing
         if (!creator_proof || !creator_proof.allowsUrl(url, proxy_url)) {

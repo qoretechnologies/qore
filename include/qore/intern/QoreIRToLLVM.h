@@ -100,6 +100,21 @@ DLLLOCAL bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const 
 //! the handlers: no element index, which is an int, has this value
 constexpr int64_t QORE_IR_NO_DEFERRED_ELEMENT = INT64_MIN;
 
+//! The calls of AOT code that check whether a debugger is attached before they call a fast entry (qore#7676)
+/** A call through a fast entry or a summary of the callee does not report the call to a debugger, so while one is
+    attached such a call is made by the runtime call path, which does.  The check is debug support that costs
+    performance, so it is emitted only in code compiled with debugging (qcc -g).
+*/
+enum class AOTDebuggerChecks : uint8_t {
+    //! code compiled without debugging: no call checks; a debugger can miss the entry and exit of its calls
+    None,
+    //! code with debugging of a Program that cannot be debugged (PO_NO_DEBUGGING): only its calls into another
+    //! module's Program check
+    CrossModule,
+    //! code with debugging of a Program that can be debugged: every call that a debugger must see checks
+    All,
+};
+
 //! Returns the terminator of a block, or nullptr if it has none yet
 /** LLVM 23 changed getTerminator(): it no longer returns nullptr for a block whose last instruction is not a
     terminator (it asserts the block is well formed, and returns its last instruction in a release build of LLVM), and
@@ -190,6 +205,14 @@ public:
         aot_direct_closure_fast_entry = direct_closure_fast_entry;
     }
 
+    //! Sets which calls of the AOT code check whether a debugger is attached (qore#7676)
+    /** AOTDebuggerChecks::All is the default; AOT compilation sets it for each Program (aotDebuggerChecks() in
+        QoreAOT.cpp)
+    */
+    void setAOTDebuggerChecks(AOTDebuggerChecks checks) {
+        aot_debugger_checks = checks;
+    }
+
     //! Sets the name of the native function generated for the IR function, if not its own name
     /** Lets a function be compiled again under another symbol without changing the IR function, which is shared by
         every thread running it.
@@ -244,13 +267,16 @@ public:
     //! @param return_kind native or boxed fast-entry return ABI
     //! @param return_type the declared return type from the signature; a fast entry applies it to its return
     //! values itself, since it is called directly instead of through a runtime helper that applies it
+    //! @param signature_loc the location of the signature, which locates the error of a missing return value of a
+    //! type that rejects NOTHING, as the caller of a standard entry does (UserVariantBase::evalIntern(), qore#7787)
     void setFastEntryMode(const std::string& name,
             const std::unordered_map<const void*, llvm::Value*>* args,
             const std::unordered_map<const void*, BatchCalleeParamKind>* arg_kinds = nullptr,
             const std::unordered_set<const void*>* borrowed_args = nullptr,
             BatchCalleeReturnKind return_kind = BatchCalleeReturnKind::Boxed,
-            const QoreTypeInfo* return_type = nullptr) {
+            const QoreTypeInfo* return_type = nullptr, const QoreProgramLocation* signature_loc = nullptr) {
         fast_entry_name = name;
+        fast_entry_signature_loc = signature_loc;
         fast_entry_args = args;
         fast_entry_arg_kinds = arg_kinds;
         fast_entry_borrowed_args = borrowed_args;
@@ -274,13 +300,16 @@ public:
             const FunctionEntry* fe = nullptr,
             const std::vector<BatchCalleeParamKind>* param_kinds = nullptr,
             const std::vector<uint8_t>* param_rejects_nothing = nullptr,
-            BatchCalleeReturnKind return_kind = BatchCalleeReturnKind::Boxed) {
+            BatchCalleeReturnKind return_kind = BatchCalleeReturnKind::Boxed,
+            const std::vector<uint8_t>* param_dead_value_checks = nullptr) {
         aot_self_recursive_fast_entry = name;
         aot_self_recursive_fe = fe;
         aot_self_recursive_param_kinds = param_kinds ? *param_kinds
             : std::vector<BatchCalleeParamKind>();
         aot_self_recursive_param_rejects_nothing = param_rejects_nothing
             ? *param_rejects_nothing : std::vector<uint8_t>();
+        aot_self_recursive_param_dead_value_checks = param_dead_value_checks
+            ? *param_dead_value_checks : std::vector<uint8_t>();
         aot_self_recursive_return_kind = return_kind;
     }
 
@@ -326,8 +355,18 @@ private:
     // The ExceptionSink* parameter for the current function
     llvm::Value* xsink_arg = nullptr;
 
+    //! the state of the inline cancellation polls of the function that cancel_poll_func names (emitLoopCancelPoll()):
+    //! the stack slots that hold the addresses of the two words that a poll reads, and the QoreCancelPollWords that
+    //! qore_rt_check_cancel_poll() fills; made in the entry block of the function by its first poll
+    llvm::Function* cancel_poll_func = nullptr;
+    llvm::AllocaInst* cancel_poll_bits_slot = nullptr;
+    llvm::AllocaInst* cancel_poll_count_slot = nullptr;
+    llvm::AllocaInst* cancel_poll_words = nullptr;
+
     // AOT mode: emit _aot helper calls with slot indices instead of embedded pointers
     bool aot_mode = false;
+    //! The calls that check whether a debugger is attached (see setAOTDebuggerChecks())
+    AOTDebuggerChecks aot_debugger_checks = AOTDebuggerChecks::All;
     const AOTSlotMap* aot_slots = nullptr;
     llvm::Value* aot_ctx_arg = nullptr;   //!< QoreAOTContext* first parameter in AOT mode
     //! the current object (NaN-boxed), read at the start of the function by the first check of a call through self
@@ -448,6 +487,8 @@ private:
     bool fast_entry_rejects_nothing_return = false;
     //! the declared return type of a fast entry
     const QoreTypeInfo* fast_entry_return_type = nullptr;
+    //! the location of the signature of a fast entry, of the error of a missing return value (qore#7787)
+    const QoreProgramLocation* fast_entry_signature_loc = nullptr;
 
     // AOT self-recursive fast entry: when set, self-recursive CallDirect in AOT mode
     // emits direct LLVM calls to this function instead of qore_rt_call_direct_aot.
@@ -460,6 +501,9 @@ private:
     const FunctionEntry* aot_self_recursive_fe = nullptr;
     std::vector<BatchCalleeParamKind> aot_self_recursive_param_kinds;
     std::vector<uint8_t> aot_self_recursive_param_rejects_nothing;
+    //! The values that the parameters of the self-recursive fast entry take as no value (empty: unknown, every
+    //! argument that can be one is checked; BatchCalleeInfo::param_dead_value_checks)
+    std::vector<uint8_t> aot_self_recursive_param_dead_value_checks;
     BatchCalleeReturnKind aot_self_recursive_return_kind = BatchCalleeReturnKind::Boxed;
 
     // IR builder
@@ -932,13 +976,59 @@ private:
         registered first, and takes a number of instructions in the number of skipped entries and not in \a count
         (qore#5989).
         @param skip the indexes of the entries not to release, in any order
+
+        Each call is recorded in exit_cleanup_calls, so that inlineExitCleanupCalls() can replace it with the inline
+        sequence once the function is lowered.
     */
     void emitCleanupArrayRunSkipping(llvm::Module& module, CleanupFrameTable& table, const char* name,
         unsigned count, std::vector<unsigned> skip);
 
+    //! A call of qore_rt_cleanup_run_frame() that releases temporaries at an exit (emitCleanupArrayRunSkipping())
+    struct ExitCleanupCall {
+        //! the call
+        llvm::CallInst* call;
+        //! true for a call of emitInvokeCleanup() (invoke_cleanup_table), false for one of
+        //! emitExitStatementCleanup() (exit_temp_cleanup_table)
+        bool invoke;
+        //! the first entry of the table that the call releases
+        unsigned first;
+        //! the number of entries that it releases, from the last
+        unsigned count;
+    };
+    //! the calls of qore_rt_cleanup_run_frame() that release temporaries at the exits of the function being lowered
+    std::vector<ExitCleanupCall> exit_cleanup_calls;
+
+    //! Replaces the calls of exit_cleanup_calls with the inline release of their entries, if that is cheap enough
+    /** At an exit, the call reads every entry of its table, about 18 instructions for each temporary, also at a
+        return taken before any temporary holds a value, while the inline sequence of a promoted slot folds away
+        there; but the slots that a table covers are slots of the cleanup frame, in memory, so the inline sequence
+        is a gain only when no other code reads the tables (qore#7905).  The calls are therefore emitted at the exits
+        of a function with 32 or more temporaries, which bounds the code of a function with many exits
+        (qore#5989), and replaced here, once the function is lowered, when they are the only code that reads
+        invoke_cleanup_table and exit_temp_cleanup_table (no qore_rt_cleanup_release_frame_slots() call of an
+        exception edge does), the inline sequences, one release for each entry of each call, do not exceed
+        getCleanupPhiBudget() (0 replaces them in any case), the function is no initializer (of a constant, a
+        static or global variable or a module), which runs once, and the function is optimized: a function compiled
+        without optimization (getBigFunctionThreshold()) keeps every instruction of the inline sequences, and their
+        blocks must not make it one.  The tables are then not made, and SROA promotes the slots.
+
+        QORE_IR_OPT_STATS prints the choice for each function (temp-exit-cleanup), with the reason that a function
+        keeps the calls: budget, init, other-reads, optnone, big-fn (the inline sequences would make it optnone),
+        slot (a slot that is no entry-block alloca of the function) or cancelled.
+    */
+    void inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func);
+
+    //! Returns the number of LLVM blocks from which a function is compiled without optimization
+    //! (QORE_AOT_BIG_FN_THRESHOLD, which qcc sets from --big-fn-threshold), or 0 if none is
+    static size_t getBigFunctionThreshold();
+
+    //! Emits the release of the temporary of the slot \a alloca_ptr of the inline sequence of emitInvokeCleanup()
+    void emitInvokeSlotRelease(llvm::Value* alloca_ptr, llvm::FunctionCallee decref);
+
     // The slots of invoke_result_allocas, as a table of the cleanup frame.  Large
     // functions use qore_rt_cleanup_run_frame() to avoid emitting thousands
-    // of load/decref/store triples at every cleanup exit.
+    // of load/decref/store triples at every cleanup exit, unless the inline
+    // sequences are cheap enough (inlineExitCleanupCalls()).
     CleanupFrameTable invoke_cleanup_table;
     unsigned invoke_cleanup_array_capacity = 0;
     unsigned invoke_cleanup_array_count = 0;
@@ -948,7 +1038,8 @@ private:
     // (emitExitStatementCleanup()); emitted inline, that is a load/store/decref triple per temporary of the whole
     // function at every exit, so a function with many statements and many exits (ex: a large switch whose cases
     // return) grew quadratically -- 3.9 million LLVM instructions and over 6 GiB of compile memory for 1600
-    // returning cases.  Large functions release them with one qore_rt_cleanup_run_frame() call instead.
+    // returning cases.  Large functions release them with one qore_rt_cleanup_run_frame() call instead, unless the
+    // inline sequences are cheap enough (inlineExitCleanupCalls()).
     CleanupFrameTable exit_temp_cleanup_table;
     unsigned exit_temp_cleanup_array_count = 0;
     bool exit_temp_cleanup_array_overflow = false;
@@ -1118,6 +1209,13 @@ private:
     //! Constructor-result slots cleared by ReleaseOwnedTemp. A later statement cleanup on a path that
     //! skipped the release still owns the object until that cleanup (#6657).
     std::unordered_set<llvm::Value*> released_constructor_slots;
+    //! The cleanup slots of each argument cleanup array that buildArgCleanupArray() made (null for an argument that
+    //! gives no slot, or one given only when it holds its value: a select), by the array
+    std::unordered_map<llvm::Value*, std::vector<llvm::Value*>> arg_cleanup_array_slots;
+    //! Cleanup slots given to a call that a fast path makes without the runtime and a cold fallback makes through it
+    //! (giveFallbackArgCleanupCopies()): the fast path empties them, the fallback leaves them as the runtime does,
+    //! and the release of a slot tests it inline, so that LLVM removes the release from the fast path (qore#7850)
+    std::unordered_set<llvm::Value*> fallback_given_cleanup_slots;
     //! Cleanup allocas that the call that uses their value clears when it returns (the slots of the reads of foreach
     //! variables that keep the object of a weak reference for a call, qore#6594): they hold a value only between the
     //! read and the call, so only an exception edge or an exit releases them, not the end of the statement
@@ -1771,6 +1869,49 @@ private:
             const FastEntryTakeOver* take_over = nullptr,
             const AbstractQoreFunctionVariant* ref_fast_variant = nullptr);
 
+    //! Returns the argument cleanup array to give to the cold call through the runtime of a call that a fast path makes
+    //! without it, which cannot unwind: an array of slots of its own, holding the values of @a arg_cleanups' slots
+    /** The address of a cleanup slot given to the runtime escapes the function, and LLVM then keeps the slot, its
+        stores and its release on the fast path too (qore#7850).  Returns @a arg_cleanups itself for an array that
+        buildArgCleanupArray() did not make or makes only when a read through a reference holds its value (it may be
+        null).  The release of a copied slot tests it inline (fallback_given_cleanup_slots, emitCleanupSlotRelease()).
+
+        @param copied_slots [out] each slot and its copy, which restoreFallbackArgCleanupCopies() copies back after
+        the call
+    */
+    DLLLOCAL llvm::Value* giveFallbackArgCleanupCopies(llvm::Function* llvm_func, llvm::Value* arg_cleanups,
+            int nargs, std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>>& copied_slots);
+
+    //! Copies back the slots that giveFallbackArgCleanupCopies() gave to a call, after it
+    DLLLOCAL void restoreFallbackArgCleanupCopies(
+            const std::vector<std::pair<llvm::Value*, llvm::AllocaInst*>>& copied_slots);
+
+    //! Emits a call through a context-independent fast entry or its body summary that is made only while no debugger
+    //! is attached (qore#7676)
+    /** @a emit_fast emits the call without the runtime in the block that the check of the debugger leads to while no
+        debugger is attached, and returns its result in the return kind of @a callee_info's fast entry, or nullptr with
+        @a error set; it sets its argument to true if the call cannot raise an exception.  While a debugger is
+        attached, the call is made through @a fallback_name or, with @a has_arg_cleanups, through
+        @a fallback_consume_name, which reports it; if the fast call cannot raise, that call's exception is checked
+        right after it, as the code after the call checks none: by branching to the exception edge of
+        @a exception_target, the exception target of an Invoke, or else with emitExceptionCheck().
+
+        @param fast_nothrow [out] true if the call made without the runtime cannot raise an exception
+        @param fast_guard if not nullptr, an i1 that must also be true for the call to be made without the runtime,
+        such as the live-value checks of its arguments (emitFastEntryLiveGuards(), qore#7850): otherwise the call is
+        made through the runtime, which binds the arguments as a generic call does, also when the Program cannot be
+        debugged
+
+        @return the result in the return kind of the fast entry, or nullptr with @a error set
+    */
+    llvm::Value* emitAotDebuggerGuardedFastCall(llvm::Module& module, llvm::Function* llvm_func,
+            const QoreIRInstruction* inst, int32_t slot, const BatchCalleeInfo& callee_info,
+            const std::vector<llvm::Value*>& raw_args, const std::vector<uint32_t>& raw_arg_ids,
+            const std::vector<llvm::Value*>& boxed_args, llvm::Value* arg_cleanups, int nargs,
+            bool has_arg_cleanups, const char* fallback_name, const char* fallback_consume_name,
+            llvm::BasicBlock* exception_target, const std::function<llvm::Value*(bool&)>& emit_fast,
+            bool& fast_nothrow, std::string& error, llvm::Value* fast_guard = nullptr);
+
     //! Emits the entry into the Program of another module's function before its native call (qore#6035)
     /** qore_rt_enter_cross_module_call() enters the Program with the state that the runtime call path sets up
         (qore_rt_call_direct_aot()); the insert point is then the block of the call.
@@ -1796,6 +1937,15 @@ private:
         qore_ir_fast_entry_args_need_no_binding(); the check of a date argument for a date<absolute> or date<relative>
         parameter that the fast entry does not check (#5730)
     */
+    //! Returns @a can_use_fast_entry ANDed with the live-value checks of the arguments of a call that need one
+    //! (fastEntryArgumentNeedsLiveGuard(): a deleted object or a freed list or hash is no value for the parameter,
+    //! qore#7760), so that a JIT call keeps its direct call of the fast entry for live values
+    llvm::Value* emitFastEntryLiveGuards(llvm::Module& module, llvm::Value* can_use_fast_entry,
+            const BatchCalleeInfo& info, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args);
+    //! true if no argument of a call needs the NOTHING check of fastEntryArgumentNeedsNothingGuard() and one needs
+    //! the live-value check of fastEntryArgumentNeedsLiveGuard(), which emitFastEntryLiveGuards() emits
+    bool fastEntryArgsNeedOnlyLiveGuards(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids) const;
     llvm::Value* emitFastEntryDateKindGuards(llvm::Module& module, llvm::Value* can_use_fast_entry,
             const std::vector<uint8_t>& date_kind_guards, const std::vector<llvm::Value*>& raw_args,
             const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args);
@@ -1886,6 +2036,14 @@ private:
             const AbstractQoreFunctionVariant* variant, llvm::Module& module,
             BatchCalleeReturnKind& return_kind);
 
+    //! Emits the call of qore_rt_restriction_epoch() in place of SandboxManager::getRestrictionEpoch() (qore#7856)
+    llvm::Value* emitRestrictionEpoch(llvm::Module& module);
+
+    //! Loads the member of self of a LoadSelfMember site through the site's cache (qore#7856)
+    /** @param for_call true for a value used only as the base of a method call (qore_rt_load_self_member_for_call())
+    */
+    llvm::Value* emitLoadSelfMember(llvm::Value* member_name, bool for_call, llvm::Module& module);
+
     // Load an imported exact explicit-object getter in its declared scalar representation.
     llvm::Value* emitAOTObjectGetter(const BatchCalleeInfo& info,
             const AbstractQoreFunctionVariant* variant, int32_t slot,
@@ -1912,6 +2070,21 @@ private:
     */
     bool fastEntryArgumentNeedsNothingGuard(const BatchCalleeInfo& callee_info, unsigned index,
             uint32_t value_id) const;
+    //! true if the argument of a fast entry is checked before the call for a value that is no value for the
+    //! parameter's type: a list or hash freed under a weak reference, or a deleted object (qore#7760)
+    /** The type of the argument, which the parameter accepts unchecked, does not describe that state.  A list or hash
+        is checked only if it can be read through a weak reference (a value that the function makes, the result of a
+        call, whose return type is checked, and the read of a local that is never assigned with := or from the
+        elements of a container are not); an object, which any reference can see deleted, is checked unless it is a
+        new object; either only if the parameter's type takes it as no value (BatchCalleeInfo::param_dead_value_checks;
+        always if that is not known), so the other calls pay nothing; buildAotFastEntryArgs() boxes such an argument
+        and emitAotBatchFastEntryOrFallback() checks it, and the generic call of a failed check raises the parameter's
+        error or converts the value
+    */
+    bool fastEntryArgumentNeedsLiveGuard(const BatchCalleeInfo& callee_info, unsigned index, uint32_t value_id) const;
+    //! true if an argument of a call, given as IR operands, needs the check of fastEntryArgumentNeedsLiveGuard()
+    bool fastEntryOperandsNeedLiveGuard(const BatchCalleeInfo& info, const std::vector<QoreIRValue>& operands,
+            int arg_start, int nargs) const;
     BatchCalleeParamKind getFastEntryArgKind(const void* key) const;
     llvm::Value* getFastEntryCallArgument(const BatchCalleeInfo& info,
             unsigned index, const std::vector<llvm::Value*>& raw_args,
@@ -1923,6 +2096,9 @@ private:
     llvm::Constant* getNothingReturnValue() const;
     //! Emits the declared return type's conversion of a returned value, or of a missing return value when
     //! @p boxed is null, and returns the converted NaN-boxed value; the result is released by invoke cleanup
+    /** The error of a missing return value is located at the signature of the fast entry
+        (fast_entry_signature_loc), as the caller of a standard entry locates it (qore#7787).
+    */
     llvm::Value* emitReturnTypeConversion(llvm::Module& module, llvm::Function* llvm_func,
             const QoreIRInstruction* inst, llvm::Value* boxed, const QoreTypeInfo* return_type);
     //! Converts a NaN-boxed return value to the fast-entry return ABI
@@ -2816,6 +2992,15 @@ private:
     */
     void emitExceptionBranch(llvm::Module& module, llvm::Function* llvm_func,
             const QoreIRInstruction* inst, bool force_function_error, llvm::Value* pending = nullptr);
+    //! Emits the cancellation check of the branch \a inst into a block that starts an iteration of a loop statement,
+    //! with the label \a operation, and its exception check
+    /** The check is an inline poll of the thread's cancellation word and of the count of requested sandbox
+        interrupts, which calls qore_rt_check_cancel_poll() only when one of them is set; the first poll of an
+        invocation finds the words unresolved and calls it as well (see "Inline polls of native code" in
+        design/cooperative-cancellation.md)
+    */
+    void emitLoopCancelPoll(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+            const char* operation);
 
     // Emit the in-place debug-step hook (issue #5352) at a DebugBlock (synthetic=true,
     // block-entry → dbgSyntheticBlockStep) or DebugStatement (synthetic=false,
@@ -3204,6 +3389,70 @@ private:
             llvm::Function* llvm_func, llvm::Value*& args_array, int& nargs,
             std::string& error);
 
+    //! Returns true if AOT code calls the call reference of \a inst (a CallClosureDirect or its invoke form, whose
+    //! target is not known) through the call-reference entry of its function first (qore#5578)
+    DLLLOCAL bool callRefEntryCallEligible(const QoreIRInstruction* inst) const;
+
+    //! Emits the call of \a inst through a call-reference entry with no argument or one native argument, if it has
+    //! that shape (qore#5578)
+    /** Calls qore_rt_call_ref_value_<a>_v1() with the native argument, and if it made no call, the generic call path
+        (qore_rt_call_closure_fast()) with the argument boxed in the fallback block, which releases it there; the two
+        NaN-boxed results, which the caller owns, are joined.
+
+        @param result set to the joined result, or left nullptr if the call does not have that shape (nothing is emitted)
+        @param closure_helpers true if the generic call path is made by qore_rt_call_closure_0() or
+        qore_rt_call_closure_1(), as the invoke form of the call makes it, instead of qore_rt_call_closure_fast()
+
+        @return false on error
+    */
+    DLLLOCAL bool emitScalarCallRefEntryCall(const QoreIRInstruction* inst, llvm::Value* ref_boxed,
+            llvm::Module& module, llvm::Function* llvm_func, llvm::Value*& result, std::string& error,
+            bool closure_helpers = false);
+
+    //! Emits the call of \a inst through a call-reference entry with no argument or one native argument giving a native
+    //! value, when its value is stored into a native local of that kind (qore#5578)
+    /** Applies when \a next, the instruction after the call in its block, is the only use of the call's value: a plain
+        store into a native int, float or bool local of exactly that type.  Calls qore_rt_call_ref_<r>_<a>_v1(), and
+        if it made no call, the generic call path (qore_rt_call_closure_fast()), whose NaN-boxed value is then checked
+        and converted with the local's type there, as the store would check and convert it (the value of the kind
+        as it is, any other value with qore_rt_coerce_value_by_type_path_aot()), and released; the native values are
+        joined, so the store takes a native value, as from a direct call of a native fast entry.
+
+        @param result set to the joined native value, or left nullptr if the call does not have that shape (nothing
+        is emitted)
+        @param kind set to the kind of the native value
+
+        @return false on error
+    */
+    DLLLOCAL bool emitNativeStoreCallRefEntryCall(const QoreIRInstruction* inst, const QoreIRInstruction* next,
+            llvm::Value* ref_boxed, llvm::Module& module, llvm::Function* llvm_func, llvm::Value*& result,
+            BatchCalleeReturnKind& kind, std::string& error);
+
+    //! Emits the call of \a inst through a call-reference entry with NaN-boxed arguments (qore#5578)
+    /** Calls qore_rt_call_ref_boxed_v1() and, if it made no call, the generic call path (qore_rt_call_closure_fast())
+        with the same arguments, and returns the joined NaN-boxed result, which the caller owns.
+
+        @param arg_cleanups nullptr, or the cleanup slots of the temporaries that the call gives to the callee
+        (buildArgCleanupArray()): the helper (qore_rt_call_ref_boxed_given_v1()) releases them in the frame of the call
+        that it makes, and the generic call path (qore_rt_call_closure_fast_consume_args()) takes them over otherwise;
+        an array that the call gives only when a read through a reference holds its value (nullable_arg_cleanups) is
+        tested first, and the call is made as one that gives nothing without it
+        @param cleanups_given true if \a arg_cleanups is known to be given (the branch of emitGivenOrPlainCall() that
+        gives it)
+    */
+    DLLLOCAL llvm::Value* emitBoxedCallRefEntryCall(llvm::Value* ref_boxed, llvm::Value* args_array, int nargs,
+            llvm::Value* arg_cleanups, llvm::Module& module, llvm::Function* llvm_func, bool cleanups_given = false);
+
+    //! Returns the entry-block slot of the result of a call through a call-reference entry
+    DLLLOCAL llvm::AllocaInst* getCallRefEntryResultSlot(llvm::Function* llvm_func);
+    //! the slot of getCallRefEntryResultSlot(), or nullptr
+    llvm::AllocaInst* callref_entry_result_slot = nullptr;
+    //! Returns the entry-block slot that owns the value that the conversion of the generic call's value in
+    //! emitNativeStoreCallRefEntryCall() gives, which is released at once
+    DLLLOCAL llvm::AllocaInst* getCallRefEntryCoerceCleanupSlot(llvm::Function* llvm_func);
+    //! the slot of getCallRefEntryCoerceCleanupSlot(), or nullptr
+    llvm::AllocaInst* callref_entry_coerce_cleanup_slot = nullptr;
+
     // Emit the assigned branch of an argument-taking string pseudo-method
     // whose statically typed operands may still contain NOTHING.  Leaves the
     // builder on the generic fallback block when a fast path was emitted.
@@ -3358,8 +3607,10 @@ private:
     // Fast-path: if bits are equal and not a float → return true/false
     // For floats with equal bits, check NaN (NaN !== NaN).
     // is_eq=true for EqHard (===), false for NeHard (!==).
-    llvm::Value* emitHardEqualityFastPath(bool is_eq, llvm::Value* lhs, llvm::Value* rhs,
-            llvm::Function* llvm_func, llvm::Module& module);
+    // An exception that the helper raises (it returns NOTHING then) branches to the instruction's exception target,
+    // which is the handler of a try block for a comparison in one (qore#7904)
+    llvm::Value* emitHardEqualityFastPath(bool is_eq, const QoreIRInstruction* inst, llvm::Value* lhs,
+            llvm::Value* rhs, llvm::Function* llvm_func, llvm::Module& module);
 
     //! Emit a forward-iteration fold loop over a list.
     //! @param inst the IR instruction (for result id + operand)

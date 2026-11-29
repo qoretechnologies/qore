@@ -331,9 +331,9 @@ int qore_ir_verify_released_operand(const QoreIRInstruction& inst, QoreIRVerifyR
         case QoreIROpcode::ExceptionResume:
         // PopImplicitArg is not a release of its operand: it releases the arguments that the thread holds (those that the
         // push set) and makes the saved ones (its operand) current again without taking the reference of the operand's
-        // slot, which SetImplicitArgv gives the frame and a ReleaseOwnedTemp releases after the pop; a second restore
-        // from the same value, which would release the arguments that the first one restored, is refused by the stack
-        // of the implicit arguments (qore_ir_verify_stack_effect())
+        // slot (the push borrows them, except a SetImplicitArgv of a list, whose slot a ReleaseOwnedTemp releases after
+        // the pop); a second restore from the same value, which would release the arguments that the first one
+        // restored, is refused by the stack of the implicit arguments (qore_ir_verify_stack_effect())
         case QoreIROpcode::Decref:
         case QoreIROpcode::DecrefNoThrow:
             kind = QoreIRVerifyRelease::Object;
@@ -348,14 +348,19 @@ int qore_ir_verify_released_operand(const QoreIRInstruction& inst, QoreIRVerifyR
 //! interpreter or the JIT take the value as a container of that type without a check of its type; nullptr otherwise
 /** The lowering creates the list that it appends to, stores to or sets the length of, the list that it sets as the
     implicit arguments, and the hash that it sets keys of, with the instruction that creates it, in the same function
-    (QoreIRLowering: map, select, hash map and the implicit arguments of a fold or a call reference): the value is
-    the result of that instruction, never a phi or a value of another kind.
+    (QoreIRLowering: map, select, hash map and the implicit arguments of a call reference): the value is the result
+    of that instruction, never a phi or a value of another kind.  A SetImplicitArgv with two operands (the implicit
+    arguments of a fold) changes no container of the function (qore#5809).
 */
-const std::vector<QoreIROpcode>* qore_ir_verify_container_definers(QoreIROpcode opcode) {
+const std::vector<QoreIROpcode>* qore_ir_verify_container_definers(const QoreIRInstruction& inst) {
     static const std::vector<QoreIROpcode> lists = {QoreIROpcode::CreateEmptyList, QoreIROpcode::CreateSizedList,
         QoreIROpcode::MakeList};
     static const std::vector<QoreIROpcode> hashes = {QoreIROpcode::MakeHash};
-    switch (opcode) {
+    // a SetImplicitArgv with two operands sets the values themselves in a list of its own (qore#5809)
+    if (inst.opcode == QoreIROpcode::SetImplicitArgv && inst.operands.size() == 2) {
+        return nullptr;
+    }
+    switch (inst.opcode) {
         // QoreValue::get<QoreListNode>() without a check (the interpreter, qore_rt_list_append(),
         // qore_rt_set_implicit_argv(), qore_rt_list_set_length_unchecked()), and the stores of the JIT to the entries
         // of a typed list that it created
@@ -1683,7 +1688,7 @@ bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& err
             if (insts[pos]->result.isValid()) {
                 defs[insts[pos]->result.id] = {b, static_cast<uint32_t>(pos)};
             }
-            if (qore_ir_verify_container_definers(insts[pos]->opcode) && !insts[pos]->operands.empty()) {
+            if (qore_ir_verify_container_definers(*insts[pos]) && !insts[pos]->operands.empty()) {
                 changed_containers.insert(insts[pos]->operands[0].id);
             }
         }
@@ -1840,7 +1845,13 @@ bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& err
             }
             // the container that the instruction changes is one that the function creates, of the type that the
             // interpreter and the JIT take it as without a check
-            if (const std::vector<QoreIROpcode>* definers = qore_ir_verify_container_definers(inst.opcode)) {
+            // a SetImplicitArgv sets a list (one operand) or the two values of a fold's argument list (qore#5809)
+            if (inst.opcode == QoreIROpcode::SetImplicitArgv && (inst.operands.empty() || inst.operands.size() > 2)) {
+                error = "malformed IR: SetImplicitArgv has " + std::to_string(inst.operands.size())
+                    + " operands, not 1 or 2" + where(b, pos);
+                return false;
+            }
+            if (const std::vector<QoreIROpcode>* definers = qore_ir_verify_container_definers(inst)) {
                 auto it = inst.operands.empty() ? defs.end() : defs.find(inst.operands[0].id);
                 const QoreIRInstruction* def = it == defs.end() ? nullptr
                     : func.blocks[it->second.block]->instructions[it->second.pos].get();
@@ -2031,6 +2042,15 @@ bool QoreIRVerifier::verify(const QoreIRFunction& func, std::string& error) {
                 }
             } else {
                 saw_non_phi = true;
+            }
+            // CallIndirect is reserved: no lowering emits it (call references use CallClosureDirect), and neither the
+            // IR interpreter nor the LLVM lowering executes it
+            const QoreIRInvokeInstruction* reserved_invoke = inst->opcode == QoreIROpcode::Invoke
+                ? qore_ir_inst_cast<const QoreIRInvokeInstruction*>(inst.get()) : nullptr;
+            if (inst->opcode == QoreIROpcode::CallIndirect
+                    || (reserved_invoke && reserved_invoke->invoke_opcode == QoreIROpcode::CallIndirect)) {
+                error = "reserved opcode CallIndirect (297) in block '" + block->name + "'";
+                return false;
             }
             if (inst->opcode == QoreIROpcode::Invoke) {
                 auto* invoke_inst = qore_ir_inst_cast<const QoreIRInvokeInstruction*>(inst.get());
@@ -3164,7 +3184,21 @@ static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
                 case QoreIROpcode::RangeSliceFloat:
                     return inv->operands.size() >= 3 ? nullptr : &inv->expr;
 
+                // a unary or binary computation and a hash key access are evaluated from their operands by the IR
+                // interpreter (evalInvoke()) and by the LLVM lowering of an invoke, as outside a try block, where
+                // their instructions have no expression to walk (see the default case of the plain opcodes below):
+                // the expression is metadata, and a local that they read (as the catch variable "ex" in ex.err) does
+                // not become AST-visible because the instruction is in a try block (qore#7798)
+                case QoreIROpcode::HashKeyAccess:
+                case QoreIROpcode::HashKeyAccessInt:
+                    return inv->operands.empty() ? &inv->expr : nullptr;
+
                 default:
+                    if (!isLValueOp(inv->invoke_opcode)
+                            && ((isBinaryInvokeOpcode(inv->invoke_opcode) && inv->operands.size() >= 2)
+                                || (isUnaryInvokeOpcode(inv->invoke_opcode) && !inv->operands.empty()))) {
+                        return nullptr;
+                    }
                     return &inv->expr;
             }
         }
@@ -4019,6 +4053,21 @@ bool QoreIRFunction::collectHandlerBodyLocals(const StatementBlock* code,
     return !unknown_node_found;
 }
 
+//! Returns true if a body local that a remove expression removes itself can keep its IR storage (qore#7791)
+/** The engines move the value out of the local's IR storage, as the AST interpreter moves it out of the variable
+    (LocalVarValue::remove()), and leave the storage without a value; a local whose type has a native representation
+    in the engines' storage (a plain int, float or bool), which cannot hold NOTHING, keeps the runtime path, as does a
+    local of a reference type, a closure-bound, top-level, read-only local and \c self
+*/
+static bool qore_ir_remove_root_keeps_storage(const LocalVar* lv) {
+    if (!lv || lv->closureUse() || lv->isTopLevel() || lv->isSelf() || lv->isReadOnly()) {
+        return false;
+    }
+    const QoreTypeInfo* ti = lv->getTypeInfo();
+    return !QoreTypeInfo::isReference(ti) && !QoreTypeInfo::isPlainType(ti, NT_INT)
+        && !QoreTypeInfo::isPlainType(ti, NT_FLOAT) && !QoreTypeInfo::isPlainType(ti, NT_BOOLEAN);
+}
+
 void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
     // the write inventories are recomputed: the take-over analysis cached from them for the AOT IR is computed again
     // when it is needed (see take_over_params_state)
@@ -4031,9 +4080,12 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
     reference_slot_locals.clear();
     real_reference_locals.clear();
     real_reference_ir_only_locals.clear();
+    remove_slot_locals.clear();
     cow_container_locals.clear();
     lvalue_path_locals.clear();
     std::unordered_set<const void*> ensure_unique_roots;
+    // the body locals that a remove expression removes itself, which keep their IR storage if they have one (qore#7791)
+    std::unordered_set<const void*> remove_roots;
     weak_store_locals.clear();
     element_store_locals.clear();
     stored_locals.clear();
@@ -4164,6 +4216,18 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
                                 ensure_unique_roots.insert(step.ref_ptr);
                                 continue;
                             }
+                        }
+                        // the remove of a body local itself (qore#7791) does not move the local to the runtime stack
+                        // either: the local keeps its IR storage if it has one, and the engines move the value out of
+                        // that storage (see qore_ir_remove_root_keeps_storage())
+                        if (pi->path.size() == 1 && step.kind == LVPathStepKind::LocalVar
+                                && pi->unary_op == LVUnaryOp::Remove && inst->opcode == QoreIROpcode::LValuePathUnary
+                                && handler_body_local_keys.count(step.ref_ptr)
+                                && qore_ir_remove_root_keeps_storage(static_cast<const LocalVar*>(step.ref_ptr))) {
+                            remove_roots.insert(step.ref_ptr);
+                            // the remove writes the local
+                            stored_locals.insert(step.ref_ptr);
+                            continue;
                         }
                         lvalue_path_locals.insert(step.ref_ptr);
                     }
@@ -4398,6 +4462,12 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
             printd(5, "  local '%s' (%p): lvalue path (non-IR-only)\n", lv->getName(), key);
             continue;
         }
+        // the variable of a foreach loop is assigned each element as it is, also a reference, which a remove of the
+        // variable removes the referenced lvalue of: the root of a remove keeps the runtime path then (qore#7791)
+        if (remove_roots.count(key) && element_store_locals.count(key)) {
+            printd(5, "  local '%s' (%p): removed foreach variable (non-IR-only)\n", lv->getName(), key);
+            continue;
+        }
         // Weak (":=") store targets are assigned through LValueHelper, which
         // resolves the variable on the runtime local stack; LocalVar::getLValue()
         // fails for a local that was never instantiated there.
@@ -4437,9 +4507,11 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
             // writes through (see reference_slot_locals); no variable of the function can be the referenced
             // lvalue, as a reference to one is created only by \var in the function.  The variable of a foreach
             // loop, assigned each element as it is, keeps the runtime path.
+            // the root of a remove keeps the runtime path: its storage would hold a reference, whose referenced
+            // lvalue the remove removes (qore#7791)
             if (!reference_created && !QoreTypeInfo::isReference(lv->getTypeInfo()) && !lv->isTopLevel()
                     && body_local_keys.count(key) && reference_store_locals.count(key)
-                    && !element_store_locals.count(key)) {
+                    && !element_store_locals.count(key) && !remove_roots.count(key)) {
                 printd(5, "  local '%s' (%p): reference slot (IR storage)\n", lv->getName(), key);
                 reference_slot_locals.insert(key);
                 continue;
@@ -4459,8 +4531,14 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
             }
             continue;
         }
-        printd(5, "  local '%s' (%p): IR-ONLY\n", lv->getName(), key);
-        ir_only_locals.insert(key);
+        if (remove_roots.count(key)) {
+            // removed itself: IR storage, outside the IR-only set (see remove_slot_locals, qore#7791)
+            printd(5, "  local '%s' (%p): removed local (IR storage)\n", lv->getName(), key);
+            remove_slot_locals.insert(key);
+        } else {
+            printd(5, "  local '%s' (%p): IR-ONLY\n", lv->getName(), key);
+            ir_only_locals.insert(key);
+        }
         // a body local of no type can hold an object, which then has a real reference from its storage, as on the
         // runtime stack (see real_reference_ir_only_locals)
         const QoreTypeInfo* lti = lv->getTypeInfo();
@@ -4476,6 +4554,15 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
             lvalue_path_locals.insert(key);
             ast_referenced_locals.insert(key);
         }
+    }
+    // the same for the root of a remove (qore#7791); a root with IR storage never holds a reference there: it is not a
+    // reference slot local, nor the variable of a foreach loop
+    for (const void* key : remove_roots) {
+        if (!hasIRStorage(key)) {
+            lvalue_path_locals.insert(key);
+            ast_referenced_locals.insert(key);
+        }
+        assert(!reference_slot_locals.count(key));
     }
 
     // the handlers' locals that keep their value in IR storage: those that are on the runtime stack are found there by

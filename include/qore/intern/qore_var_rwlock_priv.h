@@ -188,13 +188,16 @@ public:
     }
 
     //! tries to grab the read lock; does not block if unsuccessful; returns 0 if successful
+    /** The write lock held by the current thread is busy as well, unlike for rdlock(), which would wait for itself:
+        code that cannot know whether its thread holds the lock (the value visitors of the registration checks, which
+        run Qore code that can be called with the lock held) tries it and fails closed (qore#7848)
+    */
     DLLLOCAL int tryrdlock() {
         if (tryReadFast()) {
             return 0;
         }
 
         AutoLocker al(l);
-        assert(write_tid != q_gettid());
         if (write_tid != -1) {
             return -1;
         }

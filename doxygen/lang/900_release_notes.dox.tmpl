@@ -102,6 +102,23 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par A Deleted Object or a Freed Weak Container Is No Value for a Type
+    A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
+    error otherwise (ex: a class type), also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof
+    (see @ref type_deleted_values; <a href="https://github.com/qoretechnologies/qore/issues/7760">issue 7760</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/7779">7779</a>).
+
+    @par Builtin APIs Raise RUNTIME-OVERLOAD-ERROR for a Deleted Object as a Class-Typed Argument
+    A builtin function or method with a class-typed parameter raises \c RUNTIME-OVERLOAD-ERROR for a deleted object
+    given for it, where it raised \c OBJECT-ALREADY-DELETED before, and @ref Qore::EventLoop::poll() "EventLoop::poll()"
+    leaves out an object deleted while it is polled (see @ref type_deleted_values;
+    <a href="https://github.com/qoretechnologies/qore/issues/7779">issue 7779</a>).
+
+    @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
+    @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
+    128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its
+    own process (busybox \c sh, Alpine), where they gave -1 before (<a href="https://github.com/qoretechnologies/qore/issues/7912">issue 7912</a>).
+
     @par Data Provider Labels Are in Sentence Case
     @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders a display name
     in sentence case in English and without a locale (ex: \c "max_tokens_per_request" -> \c "Max tokens per request"),
@@ -133,12 +150,18 @@
     elevates explicitly; embedding applications must check the host APIs that they export to sandboxed code (see
     @ref sandbox_host_code_application; <a href="https://github.com/qoretechnologies/qore/issues/7148">issue 7148</a>).
 
+    @par An Object Merged Into Another Object Gives the Members That the Merging Code May Read
+    The @ref plus_equals_operator "+= operator" with an object operand gives the target the source object's private
+    members only in the code of its class or of a class with private access to it, as the other reads of a whole object
+    do; code outside the class that relied on copying them gets the public members only
+    (<a href="https://github.com/qoretechnologies/qore/issues/7657">issue 7657</a>).
+
     @par Sandboxed Code Serializes and Deserializes Only the Public State of Trusted Classes
     Code with sandboxed callers cannot serialize (\c SERIALIZATION-ERROR), show with \c %%y or set by
     deserialization the non-public state of classes declared by trusted code that it has no private access to, unless
-    a class inherits @ref Qore::SandboxSerializable "SandboxSerializable"; trusted hosts use
-    @ref Qore::Program::serialize() "Program::serialize()" and @ref Qore::Program::deserialize() "Program::deserialize()",
-    and a class parsed before its %Program got a sandbox counts as trusted (see @ref sandbox_serialization).
+    a class inherits @ref Qore::SandboxSerializable "SandboxSerializable"; trusted code uses
+    @ref Qore::Program::serialize() "Program::serialize()" or the trusted forms of @ref Qore::Serializable "Serializable",
+    and a class parsed before its %Program got a sandbox counts as trusted (see @ref sandbox_trusted_serialization).
 
     @par Operators Change the Container of a Weak Reference Held by Their Lvalue
     The operators that change an lvalue's list or hash (+=, hash -=, push, unshift, pop, shift, splice, extract, trim,
@@ -152,11 +175,23 @@
     when its handler opts in; an unfiltered stream request of such code is refused (see
     @ref httpserverutil_request_credentials and @ref rest_request_credentials).
 
+    @par Stream Requests Are Served Only in the Dispatch of an HTTP Server
+    A stream request is served only in the dispatch of an @ref HttpServer::HttpServer "HttpServer" or of a host with
+    @ref HttpServer::AbstractHttpRequestHandler::claimHostDispatch() "claimHostDispatch()", and the code that serves it
+    for restricted code gets a placeholder in place of the socket of an HTTP/1.x connection (see
+    @ref httpserverutil_request_credentials).
+
     @par A Weak Assignment That Would Reference a Converted Copy Is an Error
     A @ref weak_assignment_operator "weak assignment (:=)" of a hash or a list to an lvalue whose type converts it to a
     copy (ex: a <tt>hash&lt;string, int&gt;</tt> to a \c hash lvalue) is refused (see @ref weak_assignment_conversion;
     <a href="https://github.com/qoretechnologies/qore/issues/7237">issue 7237</a>,
     <a href="https://github.com/qoretechnologies/qore/issues/7572">issue 7572</a>).
+
+    @par A Weak Assignment That a softlist Lvalue Would Wrap in a New List Is an Error
+    A @ref weak_assignment_operator "weak assignment (:=)" of a value that is not a list, or of
+    @ref nothing "NOTHING" or @ref null "NULL", to a \c softlist lvalue, which made it a new list that the weak
+    reference designated, is refused (see @ref weak_assignment_wrap;
+    <a href="https://github.com/qoretechnologies/qore/issues/7619">issue 7619</a>).
 
     @par A Separated Module Is Refused for the Warnings Found When It Is Committed
     A @ref separated_modules "separated module" whose code raises a warning of its warning mask when it is committed
@@ -308,6 +343,13 @@
     same exceptions with full paths (see @ref no-external-info "%no-external-info";
     <a href="https://github.com/qoretechnologies/qore/issues/7507">issue 7507</a>).
 
+    @par Code Restricted From External Information Gets Dir and realpath() Paths Relative to the Current Directory
+    @ref Qore::Dir "Dir" paths, the names of files opened with it, its errors and @ref Qore::realpath() "realpath()"
+    give code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" a path that derives from the
+    process's current directory relative to it (ex: \c "./sub"), as it may not read that directory (see
+    @ref sandbox_fs_dir_cwd;
+    <a href="https://github.com/qoretechnologies/qore/issues/7662">issue 7662</a>).
+
     @par Code Restricted From External Information Gets No Process Arguments or Environment
     \c Qore::ARGV, \c Qore::QORE_ARGV and \c Qore::ENV are empty in a %Program restricted with
     @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", also when it inherits the restriction or gets it later, and
@@ -358,10 +400,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/6772">issue 6772</a>).
 
     @par The Handler of an HTTP/1.x Request Gets a Socket of Its Request
-    An HTTP/1.x handler declared by restricted code (code that a sandbox refusing uncontrolled APIs governs), or that
-    asks for it, gets a socket for its own request only, and aborts the connection with
-    @ref HttpServer::http_abort_connection() "http_abort_connection()"; the connection's socket that other handlers
-    get is refused to restricted code (see @ref httpserver_handler_socket; issues
+    An HTTP/1.x handler declared by restricted code (code that a sandbox refusing uncontrolled APIs governs), that
+    asks for it, or that serves a listener that restricted code added gets a socket for its own request only; the
+    connection's socket is refused to restricted code (see @ref httpserver_handler_socket and
+    @ref HttpServer::http_abort_connection() "http_abort_connection()"; issues
     <a href="https://github.com/qoretechnologies/qore/issues/7305">7305</a>, <a href="https://github.com/qoretechnologies/qore/issues/7338">7338</a>,
     <a href="https://github.com/qoretechnologies/qore/issues/7577">7577</a>).
 
@@ -412,9 +454,9 @@
     (see @ref sandbox_module_state; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
 
     @par Classes Declared by Sandboxed Code Have No Private Access to Trusted Classes
-    A class declared by code that its sandbox restricts cannot use the private declarations of a class declared by
-    trusted code but can override them and call an overridden method's base version; library classes give their
-    subclasses final public methods, so a subclass method with one of their names and signatures must be renamed
+    A class declared by code that its sandbox restricts cannot use the private declarations, private constructors
+    included, of a class declared by trusted code but can override them and call an overridden method's base version;
+    library classes give their subclasses final public methods, so a subclass method with their signature is renamed
     (@ref sandboxed_class_private_access; <a href="https://github.com/qoretechnologies/qore/issues/6843">issue 6843</a>).
 
     @par The Shared State of Standard Module Classes Is Not Visible to Subclasses
@@ -905,15 +947,15 @@
     A program or module built with @ref qcc_tool "qcc" can hand a temporary argument directly to a method that
     reassigns its parameter and requires a runtime supporting the new AOT format (issue #6860).
 
-    @par Binary Modules Implement Module API 2.3
-    Every external binary module must be rebuilt for module API 2.3, which registers its metadata with a
+    @par Binary Modules Implement Module API 2.4
+    Every external binary module must be rebuilt for module API 2.4, which registers its metadata with a
     \c {name}_qore_module_desc() function, reports initialization errors as exceptions, covers all public ABI
     changes of %Qore 3.0 and lets a module command handler judge the code that issues a command
     (\c QoreModuleCommandContext); the reflection functions \c qore_type_get_code_param_types() and
     \c qore_type_get_type_arguments() have forms that copy the types to a vector that the caller gives (issue #6419;
     feature macros \c _QORE_HAS_CODE_PARAM_TYPES_BY_REF and \c _QORE_HAS_TYPE_ARGUMENTS_BY_REF), and their deprecated
-    one-argument forms stay exported for modules built with the earlier module API 2.3 headers (issue #6936); a module
-    built for another module API (such as 2.0, 2.1 or 2.2) is not found by
+    one-argument forms stay exported (issue #6936). Value holders preserve opaque references across transfers
+    (issue #6049). A module built for another module API (such as 2.2 or 2.3) is not found by
     its feature name, and the \c LOAD-MODULE-ERROR exception names its file.  See "Developing Qore Modules" in the C++ API documentation.
 
     @par AsyncSocketIo 3.0 Requires an Owner for Each Operation and Has No exec() Method
@@ -1533,7 +1575,29 @@
     directory creates a @ref FileDataProvider::FileDataProvider "FileDataProvider" itself
     (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
 
+    @par The File Poller of a Filesystem Connection Polls the Connection's Directory
+    The \c "filepoller" data provider of a @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
+    raises \c DATA-PROVIDER-ERROR for a \c path constructor option that names another directory than the
+    connection's: code that polled another directory with it uses a connection to that directory
+    (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Debuggers Get the Runtime's Warnings
+    @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
+    that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
+    clients, \c qdbg shows and the VS Code adapter shows in the debug console (see @ref debugging_warnings).
+
+
+    @par Direct Module Requirements in the Module Hash
+    @ref Qore::get_module_hash() "get_module_hash()" reports the direct requirements of each module as
+    \c required-modules, and the reexports of a compiled module as \c reexported-modules as for its source
+    (<a href="https://github.com/qoretechnologies/qore/issues/7796">issue 7796</a>).
+
+    @par Shared Objects in Binary Modules
+    Binary modules mark the objects that they keep for every %Program as shared, check changes and callbacks and
+    update them in an update scope with a C++ API (\c qore_share_object(), \c qore_update_shared_object() and their
+    relatives; see @ref interruptible_io_sandbox_shared_objects;
+    <a href="https://github.com/qoretechnologies/qore/issues/7669">issue 7669</a>).
 
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
@@ -1546,13 +1610,21 @@
     takes neither the sandbox nor the restrictions of that caller (see @ref sandbox_lazy_shared_values;
     <a href="https://github.com/qoretechnologies/qore/issues/7684">issue 7684</a>).
 
+    @par The Temporary Directory of a Program
+    @ref Qore::Program::setTempDir() "Program::setTempDir()" sets the directory that
+    @ref Util::tmp_location() "tmp_location()" and the library's temporary files use for the code of a %Program,
+    also code restricted from external information (see @ref sandbox_temp_dir;
+    <a href="https://github.com/qoretechnologies/qore/issues/7656">issue 7656</a>).
+
     @par Restricted Programs
     @ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()" tells whether a
     sandbox that does not trust its code governs the %Program of the class of an object, as
     @ref Qore::SandboxManager::isRestricted() "isRestricted()" does for the calling code (see
     @ref sandbox_restricts).
     @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "SandboxManager::isCodeFromRestrictedProgram()" does
-    the same for the %Program of a call reference or a closure
+    the same for the %Program of a call reference or a closure; with
+    @ref Qore::SandboxManager::getRestrictionEpoch() "SandboxManager::getRestrictionEpoch()" library code keeps an
+    answer that code is trusted until a change of state could restrict it
     (<a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>).
 
     @par Trusted (Governed) and Restricting Sandbox Managers
@@ -1560,6 +1632,12 @@
     capabilities, deferral) apply only to code that a restricting sandbox governs, also code acting for it, which cannot
     send @ref Qore::Program::issueModuleCmd() "module commands" to another Program; trusting sandboxes keep interrupts,
     limits and I/O policies (@ref sandbox_manager_classes; <a href="https://github.com/qoretechnologies/qore/issues/7737">issue 7737</a>).
+
+    @par Process-Wide Registrations by Trusted (Governed) Code
+    Code that a trusted (governed) sandbox governs registers process-wide values that it creates in
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" in the registries of the library and of
+    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()")
+    (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>).
 
     @par Configurable Exception Report Limit
     @ref exception_report_limit "QORE_EXCEPTION_REPORT_LIMIT" controls how many chained exceptions appear in an
@@ -1772,6 +1850,12 @@
     user modules (<tt>.qmod</tt>), objects and archives; standard user modules are installed
     @ref aot_modules "AOT-compiled", and non-modern code keeps @ref exec_mode_ast "AST" execution.  LLVM 16 or later
     is required; see @ref execution_modes "Execution Modes".
+
+    @par Debug Support of AOT-Compiled Code Is Compiled with qcc -g
+    AOT-compiled code gets the debug support that costs performance (call events for a debugger attached at any time,
+    stepping into calls at -O0) only with @ref aot_debugging "qcc -g", which standard modules get only with
+    \c QORE_QMOD_DEBUGGING; a debugger attached to a Program with code compiled without it gets a warning once
+    (<a href="https://github.com/qoretechnologies/qore/issues/7676">issue 7676</a>).
 
     @par New Required Libraries and Async Networking Stack
     Building %Qore requires Brotli, Zstd, LZ4, Eigen3, ICU, libprotobuf, Kerberos 5 (GSSAPI) and LibYAML, and the
@@ -2084,6 +2168,28 @@
     sandboxed code as well, and the SSH registry does not give it its providers
     (<a href="https://github.com/qoretechnologies/qore/issues/6744">issue 6744</a>).
 
+    @par Sandbox Enforcement Levels
+    A sandbox isolates tenants (\c QSEL_TENANT_ISOLATION, the default) or only checks code safety
+    (\c QSEL_CODE_SAFETY), as its creator sets with @ref Qore::SandboxManager::setEnforcementLevel() (parse define
+    and C++ macro \c QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL); see @ref sandbox_enforcement_level.
+
+    @par Sandboxed Code Changes Only the Objects That Its Sandbox Created
+    At tenant isolation, sandboxed code cannot delete or write non-public members of objects its sandbox did not
+    create, setters check @ref Qore::SandboxManager::checkObjectOwnedByCaller(), and trusted code hands objects over
+    with @ref Qore::SandboxManager::transferObjectToCaller(); see @ref sandbox_object_ownership
+    (<a href="https://github.com/qoretechnologies/qore/issues/6842">issue 6842</a>).
+
+    @par Sandboxed Code Reads Only the Non-Public State of the Objects That Its Sandbox Created
+    At tenant isolation, the code of a class that sandboxed code declared cannot read a non-public member of an object
+    that its sandbox did not create, whole-object reads show it the public members only, and a copy keeps the source's
+    ownership; see @ref sandbox_object_ownership
+    (<a href="https://github.com/qoretechnologies/qore/issues/7033">issue 7033</a>).
+
+    @par Sandboxed Code Calls Only the Public Methods of the Objects That Other Code Created
+    At tenant isolation, the code of a class that sandboxed code declared cannot call a non-public method of an object
+    that its sandbox did not create, and binary modules check owners with the new \c qore_check_caller_owns_object();
+    see @ref sandbox_object_ownership (<a href="https://github.com/qoretechnologies/qore/issues/7102">issue 7102</a>).
+
     @par Process-Wide Singletons Refuse Sandboxed Code
     Sandboxed code cannot change the process-wide default thread stack size or logger start time, and does not get
     the global loggers of the data provider modules; see
@@ -2100,6 +2206,12 @@
     pool tasks, to record the owner of an object it creates: @ref Qore::SandboxManager::getCallerProgramId(), and
     \c qore_get_caller_program_id() and \c qore_get_caller_program() in the C++ API (\c QORE_HAVE_CALLER_PROGRAM)
     (<a href="https://github.com/qoretechnologies/qore/issues/6852">issue 6852</a>).
+
+    @par The Immediate Caller of Library Code
+    @ref Qore::SandboxManager::getImmediateCaller() and @ref Qore::SandboxManager::isImmediateCallerModule() tell
+    library code which code called it immediately (module code that serves its caller, or a callback of restricted
+    code), so that it hands a capability only to code of a given module; see @ref sandbox_immediate_caller
+    (<a href="https://github.com/qoretechnologies/qore/issues/7302">issue 7302</a>).
 
     @par The Tenant of an Object's Class
     Library code can identify the sandboxed %Program whose code declares the class of an object, to mark what such an
@@ -2415,6 +2527,8 @@
       - an error while a polled file is handled (ex: an observer that refuses the file event) keeps the file for the
         next poll instead of stopping polling (see @ref filepollererrors;
         <a href="https://github.com/qoretechnologies/qore/issues/6400">issue 6400</a>)
+      - delivers only the files under the polled directory by their real paths (see @ref filepoller_confinement)
+        (<a href="https://github.com/qoretechnologies/qore/issues/7873">issue 7873</a>)
       - see @ref file_poller_2_1 for all changes
 
     - @ref fixedlengthutilintro "FixedLengthUtil" module
@@ -2549,6 +2663,8 @@
       - the \c transcribe-audio action and the Conversations API, replacing the deprecated Assistants API
       - the \c multipart/form-data boundary of a file upload is random
         (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
+      - the conversation context store of a provider is changed only by its owner, under tenant isolation
+        (<a href="https://github.com/qoretechnologies/qore/issues/7035">issue 7035</a>)
       - see @ref openaidataprovider_v1_7 for all changes
 
     - @ref openairestclientintro "OpenAiRestClient" module
@@ -2631,6 +2747,8 @@
         asynchronous client of a connection that awaits authorization is created without logging in (see
         @ref restclientv2_7 for every change in behavior;
         <a href="https://github.com/qoretechnologies/qore/issues/6906">issue 6906</a>)
+      - the public \c getLogger() of the clients returns the logger only to the owner of the client, under tenant
+        isolation (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
@@ -3112,9 +3230,16 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a @ref Qore::Program "Program" created while restricted code is on the call stack takes and locks the
+      functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a
+      Program with fewer restrictions (@ref program_creator_restrictions;
+      <a href="https://github.com/qoretechnologies/qore/issues/7860">issue 7860</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
+    - <tt>cmake --install --prefix</tt> installs every file below the given prefix, and the installed
+      \c QoreConfig.cmake and \c aot-link.conf name the paths of that prefix; most files went to the prefix given at
+      configure time (<a href="https://github.com/qoretechnologies/qore/issues/7849">issue 7849</a>)
     - a child process that a thread other than the main thread created with @ref fork() "fork()" ends when its last
       thread that %Qore started ends; the signal handling thread and the library's other helper threads kept it
       running (<a href="https://github.com/qoretechnologies/qore/issues/7613">issue 7613</a>)
@@ -3122,12 +3247,30 @@
       directories that do not distinguish case, names through links to directories, case variants of Windows time zone
       names), such as those in data, no longer add a time zone each without bound
       (@ref time_zone_region_spellings; <a href="https://github.com/qoretechnologies/qore/issues/7592">issue 7592</a>)
+    - a second @ref user_module_declarations "module declaration" in a user module is a parse error at that
+      declaration instead of aborting a debug build, or replacing the module's name in a release build
+      (<a href="https://github.com/qoretechnologies/qore/issues/7794">issue 7794</a>)
+    - a binary module file that was cut short (a partial write or a bad copy) is refused on Linux with
+      \c LOAD-MODULE-ERROR, or replaced by its source module, before it is mapped, and no longer ends the process with
+      \c SIGBUS in \c dlopen() (see @ref aot_module_source_fallback;
+      <a href="https://github.com/qoretechnologies/qore/issues/7804">issue 7804</a>)
+    - fixed a memory-safety issue with a class injected with @ref Qore::Program::importClass() "Program::importClass()",
+      which now keeps the class that it replaces for as long as it exists; a compiled program or module in which a
+      class is injected in place of itself, directly or through other classes, is no longer loaded
+      (<a href="https://github.com/qoretechnologies/qore/issues/7664">issue 7664</a>)
+    - the code of a host @ref Qore::Program "Program" that code restricted from external information calls through the
+      Program object answers the requests of information of the host as for that code
+      (@ref sandbox_lent_program_information;
+      <a href="https://github.com/qoretechnologies/qore/issues/7678">issue 7678</a>)
     - storing a value whose @ref reference_complex_type "reference" elements need a type check of the variables they
       refer to (ex: <tt>o.r = (\\x,)</tt> with \c r declared as <tt>list<reference<int>></tt>) no longer deadlocks when
       two threads store into targets referring to each other, or hangs when the reference refers to the target's own
       object or variable: the references are bound with no lock held (issue #7391)
     - the \c %%E field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" without a variable name
       (\c %%E instead of \c %%E{NAME}) formats as an empty string instead of crashing the process.
+    - the @ref plus_equals_operator "+= operator" merges only the members of an object that the merging code may read
+      into another object, where it gave code outside the class the source object's private members
+      (<a href="https://github.com/qoretechnologies/qore/issues/7657">issue 7657</a>)
     - an object that a signal handler deletes is marked as being destroyed, so that a second deletion while its
       destructor runs is refused with \c DOUBLE-DELETE-EXCEPTION instead of running the destructor again
       (@ref signal_handler_object_deletion; <a href="https://github.com/qoretechnologies/qore/issues/7509">issue
@@ -3153,6 +3296,9 @@
       as a class created from Java by the \c jni module) gets the ancestors that the parent class gets afterwards,
       so that its objects are instances of them and keep their private data
       (<a href="https://github.com/qoretechnologies/qore/issues/7614">issue 7614</a>)
+    - an import of a class with @ref Qore::Program::importClass() "Program::importClass()" that fails to allocate
+      memory no longer leaks the parts of the copy made, and leaves the source class unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>)
     - @ref Qore::Serializable "Serializable" did not apply the member access of the classes declared by trusted code to
       sandboxed code, which could read and set their non-public state through serialization (see
       @ref sandbox_serialization; <a href="https://github.com/qoretechnologies/qore/issues/7146">issue 7146</a>)
@@ -3163,9 +3309,9 @@
       setups of restricted code get the request without its credentials and without the objects of the server, such
       as its logger (@ref httpserverutil_request_credentials;
       <a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>)
-    - the code of a restricted %Program that a trusted HTTP request handler calls with the request (MCP resource
-      readers, prompt handlers and tools, ONE Record authorizers, DPQL and REPL WebSocket authentication callbacks and
-      WebUtil templates) gets the request without its credentials (@ref httpserverutil_request_credentials;
+    - the code of a restricted %Program that a trusted HTTP request handler calls with the request (its authenticator,
+      MCP readers, prompts and tools, GraphQL resolvers, ONE Record authorizers, DPQL and REPL WebSocket authentication
+      callbacks and WebUtil templates) gets it without its credentials (@ref httpserverutil_request_credentials;
       <a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>)
     - the @ref push "push" and @ref unshift "unshift" operators whose operand is the lvalue's own list (\c push l, l)
       add the value that the list had, as \c += does; they added the changed list to itself, and \c unshift failed an
@@ -3174,6 +3320,12 @@
       which are now freed with their Program only once nothing, also in another Program, uses them (issues
       <a href="https://github.com/qoretechnologies/qore/issues/7540">7540</a>, <a href="https://github.com/qoretechnologies/qore/issues/7649">7649</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/7680">7680</a>)
+    - on Windows, @ref Qore::Dir::mkdir() "Dir::mkdir()", @ref Qore::Dir::rmdir() "Dir::rmdir()",
+      @ref Qore::Dir::openFile() "Dir::openFile()", @ref Qore::Dir::openDir() "Dir::openDir()" and
+      @ref Qore::Dir::removeFile() "Dir::removeFile()" refuse a name with either directory separator (slash or backslash), and the
+      @ref sandbox_filesystem "sandbox file-system policy" checks the path that is created or removed; a name starting
+      with a slash was checked as an absolute path but used in the directory of the object
+      (<a href="https://github.com/qoretechnologies/qore/issues/7662">issue 7662</a>)
     - Type mismatch and member access errors identify same-named classes by their @ref namespace_paths "namespace
       paths", including a program's root class and a class in a Qore sub-namespace (issue #7378).
     - fixed a memory-safety issue with a child @ref Qore::Program "Program" that outlives its parent: the parent's
@@ -3203,12 +3355,12 @@
       loaded with code that the same module in a single file is refused for, and its parse-time warnings were errors
       also for @ref Qore::load_module_warn() "load_module_warn()" (see @ref user_modules;
       <a href="https://github.com/qoretechnologies/qore/issues/7324">issue 7324</a>)
-    - @ref Qore::SQL::Datasource::getPort() "Datasource::getPort()" returns the port configured for the next
-      connection, including after a port change on an open datasource.
-    - memory that cannot be allocated fails a call of builtin code (in the AST mode also a statement) with a catchable
-      \c MEMORY-ALLOCATION-ERROR exception and leaves the string or list that could not grow unchanged, where the
+    - memory that cannot be allocated fails a call of builtin code or an operation that grows a list or a string, in
+      every execution mode and in compiled code, with a catchable \c MEMORY-ALLOCATION-ERROR exception, where the
       process ended with a segmentation fault or \c std::terminate() (@ref exception_memory "allocation failures";
       <a href="https://github.com/qoretechnologies/qore/issues/7466">issue 7466</a>)
+    - @ref Qore::SQL::Datasource::getPort() "Datasource::getPort()" returns the port configured for the next
+      connection, including after a port change on an open datasource.
     - an object or a closure of a recursive graph read through a weak reference while another thread decides to collect
       the graph keeps the whole graph, instead of the graph being collected while the value is held (see
       @ref closure_var_collection; <a href="https://github.com/qoretechnologies/qore/issues/7556">issue 7556</a>)
@@ -3460,6 +3612,10 @@
       links and concurrent path changes, with the new
       @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()"; see
       @ref filedataprovider_root_lock (<a href="https://github.com/qoretechnologies/qore/issues/7821">issue 7821</a>)
+    - security fix: a file poller (also the \c filepoller data provider of a file connection) delivers only the files
+      under its directory by their real paths, also against a concurrent change of a path, and its directory cannot
+      be changed by code restricted from the file system; see @ref filepoller_confinement
+      (<a href="https://github.com/qoretechnologies/qore/issues/7873">issue 7873</a>)
     - \c qcc refuses a user module for the warnings that the module loader refuses it for, with the loader's
       diagnostics, so that a module that \c qcc compiles also loads from source (see @ref qcc_module_warnings;
       issue #7314)
@@ -3729,6 +3885,10 @@
       handler leaves on a server thread (its persistence, its close notification and its user thread context) is
       kept for that handler only, so that a handler of another tenant that runs on the same thread later neither sees
       nor uses it (see @ref httputil1_6 and @ref http1_7; issue #6847)
+    - @ref httpserverutilintro "HttpServerUtil" module: a request to a handler whose authenticator was deleted fails
+      closed with an error response instead of being served without authentication, in every handler family (see
+      @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "AbstractHttpRequestHandler::authenticateRequest()";
+      issue #7903)
     - \c UNREFERENCED-VARIABLE warnings ignored the code's own warning directives when the code was committed, and
       qcc and qore could disagree; a @ref disable-warning "%disable-warning" or @ref enable-warning "%enable-warning"
       directive now applies to the variables declared after it (issue #6589)
@@ -5042,6 +5202,10 @@
       constructor and @ref Qore::ProgramControl::createEvalProgram() "ProgramControl::createEvalProgram()" raise the
       module's exception, where the C++ exception of the module escaped from the creation of a registered %Program
       (<a href="https://github.com/qoretechnologies/qore/issues/6786">issue 6786</a>)
+    - @ref Qore::delete_thread_data() "delete_thread_data()" and the C++ API's \c QoreHashNode::deleteKey() and
+      \c QoreObject::deleteMemberValue() raise \c SYSTEM-OBJECT-ERROR for a system constant object such as
+      @ref Qore::stdout "stdout", as the @ref delete "delete operator" does, where they deleted it
+      (<a href="https://github.com/qoretechnologies/qore/issues/6842">issue 6842</a>)
     - sandboxed code cannot change the data types, data fields and REST schemas that library modules share with every
       %Program of the process, nor change the members of a REST or AsyncAPI schema or of another
       @ref sandbox_shared_objects "shared object" or delete it, whose classes update the state that they build from

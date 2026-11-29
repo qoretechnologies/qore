@@ -54,6 +54,8 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 
+#include <sys/stat.h>
+
 // returns -1 and raises SANDBOX-ACCESS-ERROR if the calling code may not serialize or deserialize for the Program with
 // the full state of the classes that trusted code declared (qore#7146)
 static int qore_program_check_trusted_serialization(QoreProgram* p, const char* api, ExceptionSink* xsink) {
@@ -1664,7 +1666,9 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     %Program and are not carried into another %Program that its code calls.  Only the runtime policy of a
     @ref Qore::SandboxManager "SandboxManager" follows the caller, and what is created for a sandboxed caller keeps
     its sandbox as provenance (see @ref sandbox_provenance).  A host must therefore not give tenant or sandboxed
-    code a Program object with more freedom than the tenant itself has; see @ref sandbox_program_capability.
+    code a Program object with more freedom than the tenant itself has; see @ref sandbox_program_capability.  The
+    requests of information of the host that the %Program's code makes for code restricted from external information
+    are answered as for that code (see @ref sandbox_lent_program_information).
 
     @ref qore_classes "Classes", @ref constants "constants", @ref qore_namespaces "namespaces", @ref qore_functions "functions", and
     @ref global_variables "global variables" are only inherited into child Program objects if they are declared @ref mod_public "public"
@@ -1697,6 +1701,54 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     @ref PO_NO_CHILD_PO_RESTRICTIONS, so that its own children inherit them.  The ordinary children of a sandboxed
     Program that has @ref PO_NO_CHILD_PO_RESTRICTIONS get the options they are created with, as with any parent that
     has it; the sandbox's runtime policy governs their code in every case.
+    @anchor program_creator_restrictions
+    @par
+    A Program created while restricted code is on the call stack takes and locks the functional-domain restrictions
+    of that code in the same way, whatever code creates it: module or library code that the restricted code calls (a
+    module that compiles code or templates that its caller gives it, for example), code that the restricted code's
+    callbacks and objects run, and the threads and tasks that module code starts for it.  The restrictions of every
+    %Program on the call stack count, not only those of the nearest one, except those of a %Program with
+    @ref PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code, which could create such a Program
+    itself; a Program that takes them does not get @ref PO_NO_CHILD_PO_RESTRICTIONS.  The initialization of a library
+    module is not a call by the code that loads it, the code of a trusted build
+    (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") creates Programs
+    as the code that created the capability, and the Program of a library module has the restrictions of the %Program
+    that loads it first (see @ref module_parse_option_masks).  If the restrictions of the calling code cannot be
+    resolved, no Program is created.  The new Program also keeps the sandbox of the calling code (see @ref sandbox_provenance).
+    @par
+    For the same reason, no code is parsed in a Program that exists already (with Program::parse(),
+    Program::parsePending() or an @ref Qore::Expression "Expression" of the Program, for example) while code with a
+    functional-domain restriction that the Program's own options lack is on the call stack, by the same rule and with
+    the same exceptions: the parse raises \c PROGRAM-ERROR, also if the restrictions of the calling code cannot be
+    resolved.  A parse that goes on locks the parse options of the Program for good, with the restrictions of the
+    calling code, which the Program has already, as for a Program that such code creates: they cannot be removed
+    afterwards, and the holder of the Program object can no longer give it options that give more freedom or import
+    system code into it with the importSystem*() methods; the lock is taken before the code is parsed and is kept if
+    the parse fails.  Code parsed in a Program has its options at run time, also for its dynamic calls, so
+    no code that restricted code had parsed runs with fewer restrictions than that code.  The Program of a library
+    module (one found in a directory of library code) has the restrictions of the Program that loads it first, with the
+    module parse option masks applied (see @ref module_parse_option_masks); the Program of any other module (one that
+    its loader chose by its path or as source text) also takes and locks the restrictions of the code on the call
+    stack when it is loaded, which no mask strips; the module's parse directives still set its own options, except
+    the positive options that give code capabilities that the loading code may not have, which raise a parse
+    exception (@ref no-child-restrictions "%no-child-restrictions", @ref allow-injection "%allow-injection",
+    @ref allow-debugger "%allow-debugger", @ref enable-debug "%enable-debug", \c %allow-reparse and
+    @ref allow-opaque-references "%allow-opaque-references"): of the positive options, only
+    @ref allow-weak-references "%allow-weak-references", which changes only the syntax of code, can be set.  A
+    module that code with restrictions has loaded that way
+    (also by module or library code that it gives the path or the source) is its own: it cannot take the name of a
+    module of the module path.
+    @par
+    The rule applies to the call stack of the code that creates the Program or parses the code: source that a module
+    takes from restricted code and compiles later, outside the call of that code (from a queue, a timer, a thread of
+    its own or a cache that it recompiles), is not compiled with the restrictions of that code.  A module compiles
+    such source within the call of the code that gives it, or applies the restrictions of that code itself, in a
+    Program created with them, or refuses the source (see @ref user_module_runtime_context); a way to capture the
+    restrictions of the calling code and to apply them later is an open issue
+    (<a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).  The same holds for data: the
+    initialization of a library module, which does not run for the code that loads it, must not load a module that
+    data that other code could set chooses (an environment variable, a path in a registry), as the module would be
+    loaded with no restrictions of that code.
  */
 qclass Program [arg=QoreProgram* p];
 
@@ -1737,6 +1789,8 @@ Program pgm();
     @ref Qore::Program "Program" and @ref sandbox_program_capability)
 
     @throw PROGRAM-OPTION-ERROR invalid parse options used
+    @throw PROGRAM-ERROR the restrictions of the calling code could not be resolved (see
+    @ref program_creator_restrictions)
 
     @note since %Qore 3.0, if a binary module cannot copy its data in the current %Program to the new %Program, the
     constructor raises the exception of the module, and no %Program is created
@@ -1747,6 +1801,9 @@ Program::constructor(softint parse_options = PO_DEFAULT, *bool independent)
         return;
     }
 
+    // the restrictions that the new Program takes from the code on the call stack are resolved with the options of
+    // its creator and parent, which are read once (issue #6176, qore#7860)
+    qore_program_private::CallerCreationRestrictionsHelper creation_restrictions;
     QoreProgram* creator = getProgram();
     // an independent Program has no parent, but it takes and locks the restrictions of the code that creates it as a
     // child would (see qore_program_private::restrictForCreator())
@@ -1803,6 +1860,8 @@ Program pgm(opts);
     @ref Qore::Program "Program" and @ref sandbox_program_capability)
 
     @throw PROGRAM-OPTION-ERROR invalid parse options used
+    @throw PROGRAM-ERROR the restrictions of the calling code could not be resolved (see
+    @ref program_creator_restrictions)
 
     @note if a binary module cannot copy its data in the current %Program to the new %Program, the constructor
     raises the exception of the module, and no %Program is created
@@ -1815,6 +1874,9 @@ Program::constructor(ParseOptions[QoreParseOptionsData] parse_options, *bool ind
     if (qore_program_private::checkSystemParseOptions(requested, xsink)) {
         return;
     }
+    // the restrictions that the new Program takes from the code on the call stack are resolved with the options of
+    // its creator and parent, which are read once (issue #6176, qore#7860)
+    qore_program_private::CallerCreationRestrictionsHelper creation_restrictions;
     QoreProgram* creator = getProgram();
     // as the constructor with integer options
     bool restricted = false;
@@ -1921,6 +1983,8 @@ while (wh) {
 
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has
     running threads
+    @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
+    stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
 
     @note A complete parse action (Program::parse() or Program::parseCommit()) can only be performed once; subsequent
     attempts to parse code into the same %Program object will fail with an exception.  If parsing fails due to a parse
@@ -1985,6 +2049,8 @@ pgm.parseCommit();
     - Qore::parse()
 
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has running threads
+    @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
+    stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
 
     @note A complete parse action (Program::parse() or Program::parseCommit()) can only be performed once; subsequent attempts to parse
     code into the same %Program object will fail with an exception.  If parsing fails due to a parse exception, the Program
@@ -2237,6 +2303,12 @@ auto Program::callFunction(string name, ...) {
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
+    // the Program's code answers the requests of information of the host as a caller restricted from external
+    // information would (qore#7678)
+    QoreLentProgramInfoHelper lent_info(p, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the name is looked up as a C string, which would be cut at a NUL character and name another function
     if (q_check_no_nul(name->c_str(), name->size(), "function name", "function names", "NO-FUNCTION", xsink)) {
         return QoreValue();
@@ -2278,6 +2350,12 @@ auto result = pgm.callFunctionArgs("func_name", (arg1, arg2));
 auto Program::callFunctionArgs(string function_name, *softlist<auto> arguments) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the Program's code answers the requests of information of the host as a caller restricted from external
+    // information would (qore#7678)
+    QoreLentProgramInfoHelper lent_info(p, xsink);
+    if (*xsink) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another function
@@ -2334,6 +2412,12 @@ auto Program::callStaticMethod(string class_name, string method, ...) {
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
+    // the Program's code answers the requests of information of the host as a caller restricted from external
+    // information would (qore#7678)
+    QoreLentProgramInfoHelper lent_info(p, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     ReferenceHolder<QoreListNode> call_args(xsink);
     // if there are arguments to pass
     if (num_args(args) > 2) {
@@ -2388,6 +2472,12 @@ auto Program::callStaticMethodArgs(
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
+    // the Program's code answers the requests of information of the host as a caller restricted from external
+    // information would (qore#7678)
+    QoreLentProgramInfoHelper lent_info(p, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     return q_call_static_method_args(p, class_name, method_name, arguments, xsink);
 }
 
@@ -2437,6 +2527,12 @@ pgm.run();
 auto Program::run() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the Program's code answers the requests of information of the host as a caller restricted from external
+    // information would (qore#7678)
+    QoreLentProgramInfoHelper lent_info(p, xsink);
+    if (*xsink) {
         return QoreValue();
     }
     return p->run(xsink);
@@ -2664,7 +2760,10 @@ nothing Program::importGlobalVariable(
     the Program must have @ref Qore::PO_ALLOW_INJECTION set. When the injection relates two classes, a sandboxed
     caller or one restricted from a functional domain may only relate classes declared by its own Program.
     Rebuild older compiled programs with a current compiler so a restricted caller can establish ownership of
-    classes declared in those programs.
+    classes declared in those programs.  The injected class keeps the class that it is injected in place of, with
+    the declarations that that class names, for as long as the injected class exists, also when the
+    @ref Qore::Program "Program" that declares that class is deleted first: the type checks of the injected class's
+    objects still compare it with that class (since %Qore 3.0)
     @param module_visibility see @ref import_visibility_constants for valid values
 
     @par Example:
@@ -3421,6 +3520,9 @@ binary bin = pgm.serialize(val);
     for example the arguments of a call that the %Program makes through the host, that it delivers with
     @ref Qore::Program::deserialize() "Program::deserialize()"; the host must not give the serialized data to sandboxed
     code.  The %Program is the one that the value comes from; the value is serialized in the calling code's context.
+    The non-public members of an object that has the provenance of a sandbox are given too (see
+    @ref sandbox_object_ownership); the data keeps no provenance, so the host treats data that it produced while
+    serving a sandbox as that sandbox's data.
 
     @param value the value to serialize
     @param flags optional @ref qore_serialization_flags "serialization flags" as a bitfield
@@ -3456,6 +3558,9 @@ hash<SerializationInfo> h = pgm.serializeToData(val);
     for example the arguments of a call that the %Program makes through the host, that it delivers with
     @ref Qore::Program::deserialize() "Program::deserialize()"; the host must not give the serialized data to sandboxed
     code.  The %Program is the one that the value comes from; the value is serialized in the calling code's context.
+    The non-public members of an object that has the provenance of a sandbox are given too (see
+    @ref sandbox_object_ownership); the data keeps no provenance, so the host treats data that it produced while
+    serving a sandbox as that sandbox's data.
 
     @param value the value to serialize
     @param flags optional @ref qore_serialization_flags "serialization flags" as a bitfield
@@ -3474,6 +3579,96 @@ hash<SerializationInfo> Program::serializeToData(auto value, *int flags) [flags=
         return QoreValue();
     }
     return QoreSerializable::serializeToDataTrusted(value, flags, xsink);
+}
+
+//! Sets or clears the temporary directory of the %Program
+/** @ref Util::tmp_location() "tmp_location()" returns this directory to the code of the %Program, and the library
+    code that creates temporary files and directories for that code without being given a directory
+    (ex: @ref FsUtil::TmpDir "TmpDir") uses it, instead of the directory of the environment (\c TMPDIR) or the
+    platform default; this lets a host choose where code that may not read its environment
+    (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") puts its temporary files (see @ref sandbox_temp_dir)
+
+    @param dir the absolute path of an existing directory, which is kept as given (symbolic links are not resolved,
+    so the code of the %Program learns no other path of the host from it); @ref nothing to clear the directory, so
+    that the directory of the environment or the platform default is used again
+
+    @par Example:
+    @code{.py}
+pgm.setTempDir("/var/lib/myapp/tenant1/tmp");
+    @endcode
+
+    @note A %Program created by the code of this %Program takes its directory when it is created; one created by module
+    code takes none, as the module may keep it for all of its callers
+    @note Setting the directory grants no access to it: for a sandboxed %Program, the host allows it in the file system
+    policy of the %Program's sandbox (see @ref sandbox_temp_dir); if the code of the %Program cannot write to it when
+    it asks for it, @ref Util::tmp_location() "tmp_location()" raises an exception instead of using another directory
+
+    @throw SANDBOX-ACCESS-ERROR sandboxed code, or code whose functional domains are restricted, cannot set the
+    temporary directory of a %Program
+    @throw PROGRAM-TEMP-DIR-ERROR the path is not absolute, contains a NUL character, or is not an existing directory
+
+    @see Program::getTempDir()
+
+    @since Qore 3.0
+ */
+nothing Program::setTempDir(*string dir) [flags=NAMED_ARGS] {
+    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
+    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the host chooses the directory: restricted code could otherwise move its own temporary files, or those of a
+    // Program that it can reach (one lent to it included), to a directory of its choice (qore#7656)
+    if (qore_caller_is_sandboxed() || qore_calling_code_is_untrusted()) {
+        return xsink->raiseException("SANDBOX-ACCESS-ERROR", "sandboxed code, or code whose functional domains are "
+            "restricted, cannot set the temporary directory of a Program");
+    }
+    if (!dir) {
+        qore_program_private::get(*p)->setTempDir(nullptr);
+        return QoreValue();
+    }
+    if (q_check_path(*dir, "PROGRAM-TEMP-DIR-ERROR", xsink)) {
+        return QoreValue();
+    }
+    if (!q_absolute_path(dir->c_str())) {
+        return xsink->raiseException("PROGRAM-TEMP-DIR-ERROR", "the temporary directory of a Program must be an "
+            "absolute path; got: '%s'", dir->c_str());
+    }
+    // the directory is checked without trailing separators, which stat() refuses on Windows (except for a drive's root)
+    std::string check(dir->c_str());
+#ifdef _Q_WINDOWS
+    while (check.size() > 3 && (check.back() == '\\' || check.back() == '/')) {
+        check.pop_back();
+    }
+#endif
+    struct stat sbuf;
+    if (stat(check.c_str(), &sbuf) || !S_ISDIR(sbuf.st_mode)) {
+        return xsink->raiseException("PROGRAM-TEMP-DIR-ERROR", "the temporary directory of a Program must be an "
+            "existing directory; '%s' is not", dir->c_str());
+    }
+    qore_program_private::get(*p)->setTempDir(dir->c_str());
+}
+
+//! Returns the temporary directory of the %Program, if any
+/** @return the directory set with Program::setTempDir() or taken from the %Program that created this %Program, or
+    @ref nothing if it has none
+
+    @par Example:
+    @code{.py}
+*string dir = pgm.getTempDir();
+    @endcode
+
+    @note The code of the %Program gets its directory with @ref Util::tmp_location() "tmp_location()" (see
+    SandboxManager::callerTempDir()); this method gives a path of the host to the holder of the %Program object, so it
+    is not available to code restricted from external information
+
+    @since Qore 3.0
+ */
+*string Program::getTempDir() [dom=EXTERNAL_INFO; flags=CONSTANT] {
+    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
+    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    return qore_program_private::get(*p)->getTempDir();
 }
 
 //! Sets the sandbox manager for the program to enforce security restrictions
@@ -3862,6 +4057,7 @@ pgm.loadUserModuleWithProgram("MyModule", p);
 
     @throw LOAD-MODULE-ERROR module cannot be loaded: binary modules cannot be loaded in @ref Qore::Program "Program" containers, module defines symbols already defined in the target object, etc
     @throw LOAD-MODULE-ERROR the module name contains a NUL character; see @ref path_nul_characters
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot take over a @ref Qore::Program "Program" object that its sandbox did not create; see @ref sandbox_object_ownership
     @throw SANDBOX-ISOLATION-ERROR in a trusted build that sandboxed code called, the container is a %Program of another
     @ref sandbox_isolation_domains "isolation domain"; its object is not deleted then
 
@@ -3919,6 +4115,7 @@ pgm.loadUserModuleWithProgram("MyModule", p);
 
     @throw LOAD-MODULE-ERROR module cannot be loaded: binary modules cannot be loaded in @ref Qore::Program "Program" containers, module defines symbols already defined in the target object, etc
     @throw LOAD-MODULE-ERROR the module name contains a NUL character; see @ref path_nul_characters
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot take over a @ref Qore::Program "Program" object that its sandbox did not create; see @ref sandbox_object_ownership
     @throw SANDBOX-ISOLATION-ERROR in a trusted build that sandboxed code called, the container is a %Program of another
     @ref sandbox_isolation_domains "isolation domain"; its object is not deleted then
 
@@ -3971,6 +4168,7 @@ pgm.loadUserModuleWithProgram("MyModule", p);
 
     @throw LOAD-MODULE-ERROR module cannot be loaded: binary modules cannot be loaded in @ref Qore::Program "Program" containers, etc
     @throw LOAD-MODULE-ERROR the module name contains a NUL character; see @ref path_nul_characters
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete a @ref Qore::Program "Program" object that its sandbox did not create; see @ref sandbox_object_ownership
 
     @note
     - it is not an error to set the \a reinject argument to @ref True "True" when the given module has not already been loaded
@@ -4000,6 +4198,10 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
     if (QoreModuleManager::checkModuleName(*module_name, xsink)) {
         return QoreValue();
     }
+    // the call deletes the Program object: only code that may delete it can make the call (qore#6842)
+    if (qore_check_object_delete(*self, "delete", xsink)) {
+        return QoreValue();
+    }
     // remove the QoreProgram private data from the object
     printd(5, "Program::loadApplyToUserModule pgm: %p, pgmid: " QLLD ", self: %p\n", p, (int64)p->getProgramId(), self);
     // the reference that the object held is given to the module
@@ -4026,6 +4228,7 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
 
     @throw LOAD-MODULE-ERROR module cannot be loaded: binary modules cannot be loaded in @ref Qore::Program "Program" containers, etc
     @throw LOAD-MODULE-ERROR the module name contains a NUL character; see @ref path_nul_characters
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete a @ref Qore::Program "Program" object that its sandbox did not create; see @ref sandbox_object_ownership
 
     @note
     - it is not an error to set the \a reinject argument to @ref True "True" when the given module has not already been loaded
@@ -4055,6 +4258,10 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
     if (QoreModuleManager::checkModuleName(*module_name, xsink)) {
         return QoreValue();
     }
+    // the call deletes the Program object: only code that may delete it can make the call (qore#6842)
+    if (qore_check_object_delete(*self, "delete", xsink)) {
+        return QoreValue();
+    }
     // remove the QoreProgram private data from the object
     printd(5, "Program::loadApplyToUserModule pgm: %p, pgmid: " QLLD ", self: %p\n", p, (int64)p->getProgramId(), self);
     // the reference that the object held is given to the module
@@ -4082,6 +4289,7 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
 
     @throw LOAD-MODULE-ERROR module cannot be loaded: binary modules cannot be loaded in @ref Qore::Program "Program" containers, etc
     @throw LOAD-MODULE-ERROR the module name contains a NUL character; see @ref path_nul_characters
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete a @ref Qore::Program "Program" object that its sandbox did not create; see @ref sandbox_object_ownership
 
     @note
     - after this call the Program object will be owned by the user module and will no longer be valid, so any accesses to the object after this call will result in an exception
@@ -4109,6 +4317,10 @@ Program::loadApplyToPrivateUserModule(
     if (QoreModuleManager::checkModuleName(*module_name, xsink)) {
         return QoreValue();
     }
+    // the call deletes the Program object: only code that may delete it can make the call (qore#6842)
+    if (qore_check_object_delete(*self, "delete", xsink)) {
+        return QoreValue();
+    }
     // remove the QoreProgram private data from the object
     printd(5, "Program::loadApplyToPrivateUserModule pgm: %p, pgmid: " QLLD ", self: %p\n", p, (int64)p->getProgramId(), self);
     // the reference that the object held is given to the module
@@ -4133,6 +4345,7 @@ Program::loadApplyToPrivateUserModule(
 
     @throw LOAD-MODULE-ERROR module cannot be loaded: binary modules cannot be loaded in @ref Qore::Program "Program" containers, etc
     @throw LOAD-MODULE-ERROR the module name contains a NUL character; see @ref path_nul_characters
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete a @ref Qore::Program "Program" object that its sandbox did not create; see @ref sandbox_object_ownership
 
     @note
     - after this call the Program object will be owned by the user module and will no longer be valid, so any accesses to the object after this call will result in an exception
@@ -4158,6 +4371,10 @@ Program::loadApplyToPrivateUserModule(
         return QoreValue();
     }
     if (QoreModuleManager::checkModuleName(*module_name, xsink)) {
+        return QoreValue();
+    }
+    // the call deletes the Program object: only code that may delete it can make the call (qore#6842)
+    if (qore_check_object_delete(*self, "delete", xsink)) {
         return QoreValue();
     }
     // remove the QoreProgram private data from the object
@@ -4874,7 +5091,10 @@ code Program::getCallReference(string identifier) [flags=RET_VALUE_ONLY,NAMED_AR
     QoreProgramContextHelper pch(p);
     // the identifier is resolved in the Program, not as a method of the Program object, which is the stack object
     // of this method (issue #5863)
-    return get_call_reference_intern(nullptr, identifier, xsink);
+    QoreValue rv = get_call_reference_intern(nullptr, identifier, xsink);
+    // the calls of a reference that the Program object gives are recorded as its methods' calls are (qore#7678)
+    qore_call_reference_set_lent_program(rv);
+    return rv;
 }
 
 //! returns an expression object for the given source code

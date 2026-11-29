@@ -1,0 +1,157 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class SandboxLazyBuilderProvenanceTest
+
+#! The publication of a process-shared lazy value that the host creates with a builder of governed code (qore#7838)
+/** A builder that code which a trusted (governed) sandbox governs created, or whose code is the code of a sandboxed
+    Program, runs governed whoever creates the lazy value: the value that it returns is checked in depth when it is
+    published, as the value of a lazy value that such code created is (qore#7745).  A value that holds a closure of the
+    governed Program in a private member of an object of the host is refused; one that holds only data is published;
+    a value that the host builds with its own builder is checked as before, so that one that holds a logger is
+    published.
+*/
+
+#! a host class whose private member holds a value that its caller gives it
+class HostHolder {
+    private {
+        auto p;
+    }
+
+    setPrivate(auto v) {
+        p = v;
+    }
+
+    auto getPrivate() {
+        return p;
+    }
+}
+
+#! the objects of the host that exist before the tenant's builders run
+our HostHolder holder;
+
+#! the host gives its caller its existing holder object
+HostHolder sub host_holder() {
+    return holder;
+}
+
+#! the host creates a builder of its own code for its caller, which puts \a v into its holder object
+code sub host_builder(auto v) {
+    return HostHolder sub () {
+        holder.setPrivate(v);
+        return holder;
+    };
+}
+
+class SandboxLazyBuilderProvenanceTest inherits QUnit::Test {
+    public {
+        #! the code of the tenant: each function returns a builder for the host
+        const TenantSource = "
+#! a builder of the tenant that puts a closure of the tenant into the host's object
+code sub own_builder() {
+    return sub () {
+        object o = host_holder();
+        o.setPrivate(sub () {});
+        return o;
+    };
+}
+
+#! a builder of the tenant created detached from its sandbox: its code is still the tenant's
+code sub own_detached_builder() {
+    return SandboxManager::callDetached(sub () {
+        return sub () {
+            object o = host_holder();
+            o.setPrivate(sub () {});
+            return o;
+        };
+    });
+}
+
+#! a builder of the host that the tenant's code created, with a closure of the tenant
+code sub host_created_builder() {
+    return host_builder(sub () {});
+}
+
+#! a builder of the tenant that puts only data into the host's object
+code sub own_data_builder() {
+    return sub () {
+        object o = host_holder();
+        o.setPrivate({'a': (1, 'two')});
+        return o;
+    };
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxLazyBuilderProvenanceTest", "1.0") {
+        addTestCase("a governed builder's value is checked in depth", \governedBuilderTest());
+        addTestCase("a governed builder's data is published", \governedDataTest());
+        addTestCase("a host builder's value is checked as before", \hostBuilderTest());
+        set_return_value(main());
+    }
+
+    #! returns a new tenant Program with a trusted (governed) manager
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_holder", "host_builder")) {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns a new trusted (governed) manager
+    private static SandboxManager manager() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        return sm;
+    }
+
+    governedBuilderTest() {
+        SandboxManager sm = manager();
+        Program p = tenant(sm);
+        foreach string func in (("own_builder", "own_detached_builder", "host_created_builder")) {
+            holder = new HostHolder();
+            code builder = p.callFunction(func);
+            # the host creates the lazy value
+            LazySharedValue v(builder, True);
+            assertTrue(v.isProcessShared(), func);
+            assertThrows("SHARED-INIT-ERROR", \v.get(), NOTHING, func);
+            # a value that failed is not published: the next call builds it again and fails again
+            assertThrows("SHARED-INIT-ERROR", \v.get(), NOTHING, func + ": again");
+        }
+        remove holder;
+    }
+
+    governedDataTest() {
+        SandboxManager sm = manager();
+        Program p = tenant(sm);
+        holder = new HostHolder();
+        LazySharedValue v(p.callFunction("own_data_builder"), True);
+        assertEq(holder, v.get());
+        assertEq({"a": (1, "two")}, holder.getPrivate());
+        remove holder;
+    }
+
+    #! the host's own builder creates an object that holds a logger, whose private data the check in depth cannot see:
+    #! published
+    hostBuilderTest() {
+        LazySharedValue v(HostHolder sub () {
+            HostHolder h();
+            h.setPrivate(new Logger("q7838-lazy"));
+            return h;
+        }, True);
+        assertEq("Logger", v.get().getPrivate().className());
+    }
+}

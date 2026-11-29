@@ -46,7 +46,9 @@ NAME = re.compile(r"^(register|deregister|unregister|tryRegister|set[A-Z]\w*(Loo
 CHECK = re.compile(r"isSandboxed\(\)|checkRegistration\(|checkSharedRegistration\(|checkChildRegistration\(|"
                    r"mayRegisterShared\(|checkChange\(|checkPublishedIndexChange\(|checkNotGoverned\(|"
                    r"checkNotSandboxed\(|"
-                   r"checkProcessWideRegistration\(|isProcessWideRegistrationAllowed\(")
+                   r"checkProcessWideRegistration(Of)?\(|isProcessWideRegistrationAllowed(For)?\(|"
+                   r"checkRegistrationOf\(|checkSharedRegistrationOf\(|mayRegisterSharedValue\(|"
+                   r"checkNotRestricted\(")
 
 #! the child data provider registries: a child class that one caller registers is created for every caller that
 #! browses the provider, with that caller's connection, so these mutators must refuse sandboxed callers themselves

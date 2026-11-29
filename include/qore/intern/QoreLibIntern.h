@@ -694,7 +694,9 @@ DLLLOCAL int64 q_get_list_create_count();
 
 //! Returns the number of cancellation checks (qore_check_cancel()) that the current thread has made
 /** Code that checks for cancellation at a fixed interval of the work it does makes a number of checks that grows
-    with that work, so tests use the count to verify how the work grows; see dbg_get_cancel_check_count().
+    with that work, so tests use the count to verify how the work grows; see dbg_get_cancel_check_count().  The
+    inline polls of native loops are not counted, only the full checks they make (see "Inline polls of native code"
+    in design/cooperative-cancellation.md).
 */
 DLLLOCAL int64 q_get_cancel_check_count();
 
@@ -1213,6 +1215,12 @@ DLLLOCAL QoreValue qore_value_with_copy(const QoreValue& v, AbstractQoreNode* co
     @return the value replaced, or NOTHING if the node was unique
 */
 DLLLOCAL QoreValue qore_value_copy_on_write(QoreValue& v);
+
+//! Returns a borrowed RHS for an ordinary hash key or list element assignment
+/** The source keeps its reference and registration. The store takes its own reference to the target. */
+inline QoreValue qore_ordinary_assignment_source(QoreValue value) {
+    return value.isOpaque() ? QoreValue(value.getInternalNode()) : value;
+}
 
 //! Returns the value that a weak assignment holds of its source while it resolves its target (qore#7405)
 /** A list or a hash, which an lvalue holds, is held through a weak reference: a strong reference of the assignment's
@@ -3146,5 +3154,9 @@ public:
 private:
     bool old;
 };
+
+// the inline check of the state of a list or hash that the fast path of parameters makes (QoreTypeInfo.h): the
+// private data of lists and hashes is complete here (qore#7760)
+#include "qore/intern/QoreContainerFreed.h"
 
 #endif

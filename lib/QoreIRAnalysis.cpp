@@ -946,7 +946,8 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
             }
             if (inst->exception_target) {
                 enqueue(inst->exception_target);
-            } else if (!state.empty()) {
+            }
+            if (!state.empty()) {
                 open.emplace(inst, state);
             }
         }
@@ -1356,8 +1357,9 @@ bool qore_ir_instruction_may_invalidate_caller_caches(
         case QoreIROpcode::InvokeSimError:
         case QoreIROpcode::OnBlockExit:
         case QoreIROpcode::ScopeExit:
-        // the release of a value that a handler handed over can run a destructor (#6137)
+        // the release of a value that a handler handed over can run a destructor (#6137, qore#7625)
         case QoreIROpcode::ReleaseHandedOverReturn:
+        case QoreIROpcode::HandlerAbandonReturn:
         case QoreIROpcode::Backquote:
             return true;
 
@@ -1660,8 +1662,9 @@ static bool qore_ir_is_non_overridable_method_call(const QoreIRInstruction& inst
     if (QORE_ENV_IS_SET("QORE_DISABLE_IR_FINAL_METHOD_DEVIRTUALIZATION")) {
         return false;
     }
+    // a final variant, or a private:internal one, which is never called virtually (qore#7798)
     const auto* method_variant = dynamic_cast<const MethodVariantBase*>(variant);
-    return method_variant && method_variant->isFinal();
+    return method_variant && method_variant->isNonOverridable();
 }
 
 static bool qore_ir_is_read_only_list_use(const QoreIRInstruction& inst,
@@ -2403,6 +2406,10 @@ void qore_ir_visit_successors(const QoreIRInstruction& inst, const QoreIRBlockVi
     };
 
     switch (inst.opcode) {
+        case QoreIROpcode::Throw:
+        case QoreIROpcode::Rethrow:
+            visit(static_cast<const QoreIRThrowInstruction&>(inst).dismiss_target);
+            break;
         case QoreIROpcode::Br:
             visit(static_cast<const QoreIRBranchInstruction&>(inst).target);
             break;
@@ -2865,6 +2872,33 @@ static bool qore_ir_can_fold_debug_step(const QoreIRDebugStatementInstruction& d
         }
         default:
             return false;
+    }
+}
+
+void qore_ir_compact_source_statement_ends(QoreIRFunction& func) {
+    if (!func.source_dpgm_addr || func.emit_debug_statements) {
+        return;
+    }
+    for (auto& block : func.blocks) {
+        auto& insts = block->instructions;
+        std::vector<QoreIRFunction::StatementEnd> pending;
+        size_t out = 0;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            auto* end = qore_ir_inst_cast<QoreIRDebugStatementInstruction*>(insts[i].get());
+            if (end && (end->nest_flags & QORE_IR_DEBUG_NEST_END)) {
+                pending.push_back({end->dismiss_id, end->nest_depth});
+                continue;
+            }
+            if (!pending.empty()) {
+                func.source_statement_ends[insts[i].get()].swap(pending);
+            }
+            if (out != i) {
+                insts[out] = std::move(insts[i]);
+            }
+            ++out;
+        }
+        assert(pending.empty());  // the terminator follows any statement ends in the block
+        insts.resize(out);
     }
 }
 
@@ -7616,8 +7650,9 @@ static bool qore_ir_may_mutate_unknown_local(QoreIROpcode opcode) {
         case QoreIROpcode::InvokeSimError:
         case QoreIROpcode::OnBlockExit:
         case QoreIROpcode::ScopeExit:
-        // the release of a value that a handler handed over can run a destructor (#6137)
+        // the release of a value that a handler handed over can run a destructor (#6137, qore#7625)
         case QoreIROpcode::ReleaseHandedOverReturn:
+        case QoreIROpcode::HandlerAbandonReturn:
         case QoreIROpcode::Backquote:
         case QoreIROpcode::StoreLValue:
         case QoreIROpcode::PreIncLValue:
@@ -8724,6 +8759,10 @@ static bool qore_ir_is_borrowed_list_element_consumer(const QoreIRInstruction& i
             return inst.operands.size() == 1 && inst.operands[0].id == value_id;
         case QoreIROpcode::ListAppend:
             return inst.operands.size() == 2 && inst.operands[1].id == value_id;
+        case QoreIROpcode::SetImplicitArgv:
+            // with two operands, the values of a fold's implicit argument list, which takes references of its own,
+            // like ListAppend (qore#5809)
+            return inst.operands.size() == 2 && (inst.operands[0].id == value_id || inst.operands[1].id == value_id);
         case QoreIROpcode::ListSetValue:
             return inst.operands.size() == 3 && inst.operands[2].id == value_id;
         case QoreIROpcode::HashSetKeyValue:
@@ -17288,6 +17327,30 @@ static bool qore_ir_analysis_conversion_accepts_type(bool int_conversion, const 
 }
 
 
+//! Returns true if a specialized opcode cannot raise an exception: an opcode that the registry says cannot raise, or a
+//! comparison of native ints or floats other than the spaceship comparison of floats, which raises for a NaN
+//! (QoreIRInterpreter::evalComparison(); their native code has no exception check)
+static bool qore_ir_specialized_opcode_cannot_raise(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::EqInt:
+        case QoreIROpcode::NeInt:
+        case QoreIROpcode::LtInt:
+        case QoreIROpcode::LeInt:
+        case QoreIROpcode::GtInt:
+        case QoreIROpcode::GeInt:
+        case QoreIROpcode::CmpInt:
+        case QoreIROpcode::EqFloat:
+        case QoreIROpcode::NeFloat:
+        case QoreIROpcode::LtFloat:
+        case QoreIROpcode::LeFloat:
+        case QoreIROpcode::GtFloat:
+        case QoreIROpcode::GeFloat:
+            return true;
+        default:
+            return !getOpcodeMayThrowException(static_cast<int>(op));
+    }
+}
+
 size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
         size_t* exception_edges_elided) {
     size_t specialized = 0;
@@ -17573,6 +17636,49 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
         }
     };
 
+    // removes the incoming values of a block from the phis of a block that it no longer branches to, as the exception
+    // edge that an elision removed was its only edge there
+    auto repair_removed_edge_phis = [&](const QoreIRBasicBlock* from, QoreIRBasicBlock* removed_target) {
+        for (const auto& target_inst : removed_target->instructions) {
+            (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi repair");
+            if (target_inst->opcode != QoreIROpcode::Phi) {
+                continue;
+            }
+            auto& phi = static_cast<QoreIRPhiInstruction&>(*target_inst);
+            phi.incoming.erase(std::remove_if(phi.incoming.begin(), phi.incoming.end(),
+                [&](const QoreIRPhiIncoming& incoming) {
+                    (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi removal");
+                    return incoming.block == from;
+                }), phi.incoming.end());
+            phi.operands.clear();
+            phi.operands.reserve(phi.incoming.size());
+            for (const QoreIRPhiIncoming& incoming : phi.incoming) {
+                (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi operand repair");
+                phi.operands.push_back(incoming.value);
+            }
+        }
+    };
+    // true if a block still has an edge to a block: an exception target of one of its instructions, or a successor of
+    // its terminator
+    auto block_reaches = [&](const QoreIRBasicBlock* from, const QoreIRBasicBlock* target) {
+        bool found = false;
+        for (const auto& i : from->instructions) {
+            (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge edge check");
+            const auto* throw_inst = i ? qore_ir_inst_cast<const QoreIRThrowInstruction*>(i.get()) : nullptr;
+            if (i && (i->exception_target == target || (throw_inst && throw_inst->exception_target == target))) {
+                found = true;
+                break;
+            }
+        }
+        if (!found && !from->instructions.empty() && from->instructions.back()) {
+            qore_ir_visit_successors(*from->instructions.back(), [&](QoreIRBasicBlock* succ) {
+                if (succ == target) {
+                    found = true;
+                }
+            });
+        }
+        return found;
+    };
     for (const auto& block : func.blocks) {
         std::unordered_map<const LocalVar*, QoreIRValueFacts> local_facts;
         for (size_t inst_index = 0;
@@ -17644,47 +17750,31 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
                     if (exception_edges_elided) {
                         ++*exception_edges_elided;
                     }
+                    // the block can keep another edge to the handler: an operation before the invoke that keeps its
+                    // exception target (a comparison or a member read in a try block, qore#7904)
                     if (removed_target
-                            && removed_target != normal_target) {
-                        for (const auto& target_inst :
-                                removed_target->instructions) {
-                            (void)qore_ir_analysis_cancelled(check_count,
-                                "IR late exception-edge phi repair");
-                            if (target_inst->opcode
-                                    != QoreIROpcode::Phi) {
-                                continue;
-                            }
-                            auto& phi =
-                                static_cast<QoreIRPhiInstruction&>(
-                                    *target_inst);
-                            phi.incoming.erase(std::remove_if(
-                                phi.incoming.begin(),
-                                phi.incoming.end(),
-                                [&](const QoreIRPhiIncoming& incoming) {
-                                    (void)qore_ir_analysis_cancelled(
-                                        check_count,
-                                        "IR late exception-edge"
-                                        " phi removal");
-                                    return incoming.block == block.get();
-                                }), phi.incoming.end());
-                            phi.operands.clear();
-                            phi.operands.reserve(
-                                phi.incoming.size());
-                            for (const QoreIRPhiIncoming& incoming :
-                                    phi.incoming) {
-                                (void)qore_ir_analysis_cancelled(
-                                    check_count,
-                                    "IR late exception-edge"
-                                    " phi operand repair");
-                                phi.operands.push_back(
-                                    incoming.value);
-                            }
-                        }
+                            && removed_target != normal_target
+                            && !block_reaches(block.get(), removed_target)) {
+                        repair_removed_edge_phis(block.get(), removed_target);
                     }
                     continue;
                 }
             }
+            QoreIROpcode before_opcode = inst->opcode;
             specialize_instruction(inst);
+            // an operation that a try block gave the handler as its exception target (a comparison, qore#7904) and
+            // that the specialization made one that cannot raise loses the edge, as an invoke does above
+            if (inst->exception_target && inst->opcode != before_opcode && late_exception_edge_elision
+                    && qore_ir_specialized_opcode_cannot_raise(inst->opcode)) {
+                QoreIRBasicBlock* removed_target = inst->exception_target;
+                inst->exception_target = nullptr;
+                if (exception_edges_elided) {
+                    ++*exception_edges_elided;
+                }
+                if (!block_reaches(block.get(), removed_target)) {
+                    repair_removed_edge_phis(block.get(), removed_target);
+                }
+            }
 
             if (inst->opcode == QoreIROpcode::StoreLocal) {
                 const auto* store =
@@ -19248,8 +19338,10 @@ size_t qore_ir_fuse_string_producer_consumers(QoreIRFunction& func,
         }
         const auto* method =
             static_cast<const QoreIRDotEvalMethodDirectInstruction*>(consumer);
+        // a call of index(), rindex() or substr() is not fused as the pseudo-method, whose runtime functions raise in
+        // the pseudo-method's frame (qore#7711)
         if (!method->pseudo || method->has_ref_args || !method->qc
-                || strcmp(method->qc->getName(), "<string>")) {
+                || strcmp(method->qc->getName(), "<string>") || qore_ir_is_string_function_form(*method)) {
             return false;
         }
         QoreIRIntrinsic intrinsic = method->intrinsic;
@@ -21397,4 +21489,116 @@ const std::vector<uint32_t>* qore_ir_exception_catch_returns(const QoreIRFunctio
         }
     }
     return nullptr;
+}
+
+// the release analysis of reflective frames (QoreIRFunction::reflective_frame, qore#7646)
+
+// documented in QoreIRAnalysis.h
+bool qore_ir_lvalue_type_may_hold_object(const QoreTypeInfo* ti) {
+    if (const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti)) {
+        return qore_ir_type_may_hold_object(target);
+    }
+    return qore_ir_type_may_hold_object(ti);
+}
+
+//! Returns true if the variable of an lvalue expression can hold a value that may hold an object
+/** A local of the function counts with its declared type, or the type that it refers to for a reference; any other
+    variable, and an expression without a variable, as possibly holding an object.
+*/
+static bool qore_ir_var_ref_may_hold_object(const VarRefNode* var) {
+    if (!var) {
+        return true;
+    }
+    switch (var->getType()) {
+        case VT_LOCAL:
+        case VT_LOCAL_TS:
+        case VT_CLOSURE:
+            return !var->ref.id || qore_ir_lvalue_type_may_hold_object(var->ref.id->getTypeInfo());
+        case VT_GLOBAL:
+            return !var->ref.var || qore_ir_lvalue_type_may_hold_object(var->ref.var->getTypeInfo());
+        default:
+            return true;
+    }
+}
+
+// documented in QoreIRAnalysis.h
+bool qore_ir_instruction_may_release_object(const QoreIRInstruction* inst) {
+    if (!inst) {
+        return true;
+    }
+    switch (inst->opcode) {
+        case QoreIROpcode::StoreLocal:
+        case QoreIROpcode::StoreClosure:
+        case QoreIROpcode::UninstantiateLocal: {
+            const auto* store = static_cast<const QoreIRLocalInstruction*>(inst);
+            return !store->local || store->is_ref || qore_ir_lvalue_type_may_hold_object(store->local->getTypeInfo());
+        }
+        case QoreIROpcode::StoreGlobal:
+        case QoreIROpcode::StoreThreadLocal: {
+            const auto* store = static_cast<const QoreIRVarInstruction*>(inst);
+            return !store->var || qore_ir_lvalue_type_may_hold_object(store->var->getTypeInfo());
+        }
+        case QoreIROpcode::LValuePathAssign:
+        case QoreIROpcode::LValuePathCompound:
+        case QoreIROpcode::LValuePathUnary:
+        case QoreIROpcode::LValuePathBinaryMut:
+        case QoreIROpcode::LValuePathTernary: {
+            const auto* path = static_cast<const QoreIRLValuePathInstruction*>(inst);
+            if (path->path.empty()) {
+                return true;
+            }
+            const LVPathStep& root = path->path.front();
+            const QoreTypeInfo* type = root.type_info;
+            if (root.kind == LVPathStepKind::LocalVar && root.ref_ptr) {
+                type = reinterpret_cast<const LocalVar*>(root.ref_ptr)->getTypeInfo();
+            }
+            return !type || qore_ir_lvalue_type_may_hold_object(type);
+        }
+        case QoreIROpcode::HashKeyStore: {
+            const auto* store = static_cast<const QoreIRHashKeyStoreInstruction*>(inst);
+            return store->container_lv ? qore_ir_lvalue_type_may_hold_object(store->container_lv->getTypeInfo())
+                : qore_ir_var_ref_may_hold_object(store->container);
+        }
+        case QoreIROpcode::HashKeyStoreDynamic: {
+            const auto* store = static_cast<const QoreIRHashKeyStoreDynamicInstruction*>(inst);
+            return store->container_lv ? qore_ir_lvalue_type_may_hold_object(store->container_lv->getTypeInfo())
+                : qore_ir_var_ref_may_hold_object(store->container);
+        }
+        case QoreIROpcode::ListIndexStore: {
+            const auto* store = static_cast<const QoreIRListIndexStoreInstruction*>(inst);
+            return store->container_lv ? qore_ir_lvalue_type_may_hold_object(store->container_lv->getTypeInfo())
+                : qore_ir_var_ref_may_hold_object(store->container);
+        }
+        case QoreIROpcode::StoreLValue:
+        case QoreIROpcode::PreIncLValue:
+        case QoreIROpcode::PreDecLValue:
+        case QoreIROpcode::PostIncLValue:
+        case QoreIROpcode::PostDecLValue:
+        case QoreIROpcode::AddAssignLValue:
+        case QoreIROpcode::SubAssignLValue:
+        case QoreIROpcode::MulAssignLValue:
+        case QoreIROpcode::DivAssignLValue:
+        case QoreIROpcode::ModAssignLValue:
+        case QoreIROpcode::AndAssignLValue:
+        case QoreIROpcode::OrAssignLValue:
+        case QoreIROpcode::XorAssignLValue:
+        case QoreIROpcode::ShlAssignLValue:
+        case QoreIROpcode::ShrAssignLValue:
+        case QoreIROpcode::ShiftLValue:
+        case QoreIROpcode::PopAny:
+        case QoreIROpcode::SpliceLValue:
+            return qore_ir_var_ref_may_hold_object(extractLValueBaseVarRef(
+                static_cast<const QoreIRLValueInstruction*>(inst)->lvalue));
+        // the expression forms of the removing and assigning operators carry no lvalue that the analysis can type
+        case QoreIROpcode::ExtractAny:
+        case QoreIROpcode::ExtractList:
+        case QoreIROpcode::RemoveAny:
+        case QoreIROpcode::RemoveList:
+        case QoreIROpcode::RemoveHash:
+        case QoreIROpcode::RemoveObject:
+        case QoreIROpcode::ListAssignAny:
+            return true;
+        default:
+            return false;
+    }
 }

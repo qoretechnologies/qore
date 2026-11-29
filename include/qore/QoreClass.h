@@ -974,7 +974,7 @@ public:
         it, and retaining it would make every method call on the class switch the runtime Program context into
         that unrelated Program.  A module that deliberately binds a builtin class to a Program must therefore
         assign it after this call - which is what QoreBuiltinClass(QoreProgram*, const char*, const char*,
-        int64) does.
+        int64) does.  The reference that the class holds on the Program that it clears is released (qore#7890).
     */
     DLLEXPORT void setSystem();
 
@@ -1774,7 +1774,13 @@ class QoreBuiltinClass : public QoreClass {
 public:
     //! Creates the object and marks it as a builtin class
     /** Also marks the source program for the class, however the source program's reference count is not increased
-        in this call, and in the destructor no dereference is made either
+        in this call, and in the destructor no dereference is made either.  The class holds a dependency reference
+        on the Program (see QoreProgram::depRef()) that it releases when the class is destroyed: a class that is not
+        added to a namespace of the Program is held only by its objects, which can outlive the Program, and a call of
+        a method of the class after the Program has been deleted raises a \c PROGRAM-ERROR exception, as it does for
+        a class that the Program declared (qore#7797).  QoreNamespace::addSystemClass() clears the source Program of
+        the class and releases the dependency reference with it (qore#7890): a class in a namespace of the Program is
+        released with the Program's namespace
 
         @since %Qore 1.0
     */

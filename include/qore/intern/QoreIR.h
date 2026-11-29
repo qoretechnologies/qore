@@ -35,9 +35,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -507,7 +510,8 @@ enum class QoreIROpcode : uint16_t {
     LoadImplicitElement = 273,  // Load $# (current element index in map/select)
     // Context setup/teardown for functional operators (map, select, foldl, etc.)
     PushImplicitArg     = 274,  // Push value as $1, result = old context for restoration
-    SetImplicitArgv     = 275,  // Set list directly as implicit args (for foldl $1/$2)
+    SetImplicitArgv     = 275,  // Set list directly as implicit args; with two operands, the values of a fold's
+                                // (accumulator, element) list, set in a spare list of the thread (qore#5809)
     PopImplicitArg      = 276,  // Restore previous $1 context (operand = old context)
     PushImplicitElement = 277,  // Push index as $#, result = old element for restoration
     // Restore previous $# context (operand = old element); with a second operand, the result of the
@@ -1180,8 +1184,28 @@ enum class QoreIROpcode : uint16_t {
         qore_rt_read_reference_local().
     */
     ReadReferenceThrough = 446,
+    /** Releases what the run of a handler compiled as a function of its own has handed over to the function that it
+        runs for (QoreIROpcode::HandlerReturn) when a debugger's break or continue request abandons the return of the
+        block that it leaves, in the debug IR of AOT code (qore#7625)
 
-    // NOTE: When adding new opcodes, assign the next sequential ID (447, 448, ...)
+        No result.  Emitted only on the paths of a debugger's requests (QoreIRBasicBlock::debug_flow) in the body of a
+        handler (QoreIRFunction::handler_body) of a function with them (QoreIRFunction::hasDebugFlowPaths()), where the
+        block that the request leaves decides it, when its handlers have run, as the AST interpreter's block releases
+        the return at once (StatementBlock::requestTakenInFunction()): the end of the request of the last handler
+        lowered inline at the exit of the block in the cleanups of a return statement, and the path of a ScopeExit
+        past the inline cap in those cleanups.  With no operands, the function takes the request (a loop or a switch
+        statement of the body): the return is abandoned.  With one operand, the request (RC_BREAK or RC_CONTINUE, an
+        integer constant), it leaves the function: the run of the handler decides (QoreHandlerRunContext::takes_request),
+        and the instruction gives the request to the frame that runs the handler (qore_ir_set_handler_flow()), as the
+        path, which ends the handler with the scope's return path, is not the path of a return request.
+        If the run has handed values over and the request abandons them, the run releases what they left in the
+        function that takes them and rolls its count back (qore_handler_abandon_return()).  The release can raise an
+        exception (a destructor), which the IR interpreter takes to the instruction's exception target.  Native code
+        has no paths: the instruction does not occur there.
+    */
+    HandlerAbandonReturn = 447,
+
+    // NOTE: When adding new opcodes, assign the next sequential ID (448, 449, ...)
     // QORE_IR_MAX_OPCODE is derived automatically from the last enum value below.
 };
 
@@ -1190,8 +1214,8 @@ enum class QoreIROpcode : uint16_t {
 //! static_assert guards that will break when this value changes, forcing
 //! review of their dispatch switches.
 constexpr uint16_t QORE_IR_MAX_OPCODE
-    = static_cast<uint16_t>(QoreIROpcode::ReadReferenceThrough);
-static_assert(QORE_IR_MAX_OPCODE == 446, "QORE_IR_MAX_OPCODE changed — update this assertion and "
+    = static_cast<uint16_t>(QoreIROpcode::HandlerAbandonReturn);
+static_assert(QORE_IR_MAX_OPCODE == 447, "QORE_IR_MAX_OPCODE changed — update this assertion and "
     "verify binary format compatibility");
 
 //! Returns the Any comparison of a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin), or \a op itself
@@ -1223,6 +1247,49 @@ inline QoreIROpcode qore_ir_plugin_comparison_opcode(QoreIROpcode op) {
 //! Returns true for a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin)
 inline bool qore_ir_is_plugin_comparison_opcode(QoreIROpcode op) {
     return qore_ir_plugin_comparison_base_opcode(op) != op;
+}
+
+//! Returns true for a comparison that a try block lowers as its plain instruction with an exception target
+/** Instead of an invoke: every execution mode branches to the exception target when the instruction raises (the IR
+    interpreter's binary operations, and the exception check of the native code of each comparison), so that the
+    comparison keeps its inline paths and its native boolean result in a try block (qore#7904)
+*/
+inline bool qore_ir_comparison_takes_exception_target(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::EqInt:
+        case QoreIROpcode::EqFloat:
+        case QoreIROpcode::EqString:
+        case QoreIROpcode::EqAny:
+        case QoreIROpcode::NeInt:
+        case QoreIROpcode::NeFloat:
+        case QoreIROpcode::NeString:
+        case QoreIROpcode::NeAny:
+        case QoreIROpcode::EqHard:
+        case QoreIROpcode::NeHard:
+        case QoreIROpcode::LtInt:
+        case QoreIROpcode::LtFloat:
+        case QoreIROpcode::LtString:
+        case QoreIROpcode::LtAny:
+        case QoreIROpcode::LeInt:
+        case QoreIROpcode::LeFloat:
+        case QoreIROpcode::LeString:
+        case QoreIROpcode::LeAny:
+        case QoreIROpcode::GtInt:
+        case QoreIROpcode::GtFloat:
+        case QoreIROpcode::GtString:
+        case QoreIROpcode::GtAny:
+        case QoreIROpcode::GeInt:
+        case QoreIROpcode::GeFloat:
+        case QoreIROpcode::GeString:
+        case QoreIROpcode::GeAny:
+        case QoreIROpcode::CmpInt:
+        case QoreIROpcode::CmpFloat:
+        case QoreIROpcode::CmpString:
+        case QoreIROpcode::CmpAny:
+            return true;
+        default:
+            return qore_ir_is_plugin_comparison_opcode(op);
+    }
 }
 
 //! The flags of QoreIROpcode::ListSelectorStep (operands[2])
@@ -1394,6 +1461,13 @@ enum class QoreIRValueOwnership : uint8_t {
 //! Parse- and IR-derived facts attached to an SSA value.
 struct QoreIRValueFacts {
     const QoreTypeInfo* type_info = nullptr;
+    //! a type that the value is known to have exactly, as the value of an lvalue of this declared type (qore#7856)
+    /** Set for the value of a member of self whose declared type is one that an assignment leaves such a value
+        unchanged with (see qore_ir_store_type_is_exact()): a store to a local of the identical type needs no
+        conversion.  Unlike \c type_info, which the other optimizations read, it is read only by that store; it is not
+        propagated through a phi.
+    */
+    const QoreTypeInfo* exact_lvalue_type = nullptr;
     QoreIRAssignedState assigned_state = QoreIRAssignedState::Unknown;
     QoreIRValueRepresentation representation = QoreIRValueRepresentation::Unknown;
     QoreIRListDensity list_density = QoreIRListDensity::Unknown;
@@ -1838,6 +1912,10 @@ constexpr uint8_t QORE_IR_DEBUG_NEST_END = 0x08;
 //! statements of the block that the exception leaves (those at its depth and deeper), as the AST interpreter makes
 //! them before the block releases its locals (#5954); it makes no event of its own
 constexpr uint8_t QORE_IR_DEBUG_NEST_UNWIND = 0x10;
+//! This step or statement end carries a function-local dismissal continuation number.
+constexpr uint8_t QORE_IR_DEBUG_DISMISS_CONTINUATION = 0x20;
+//! Dismissing an exception of this return statement returns NOTHING from the frame.
+constexpr uint8_t QORE_IR_DEBUG_DISMISS_RETURN = 0x40;
 
 //! The locals of a block, for the debugger's release of the locals of a block that an exception leaves (#5921)
 struct QoreIRDebugBlockLocals {
@@ -1890,12 +1968,22 @@ struct QoreIRDebugFlowTargets {
             return false;
         }
         return target == return_target || qore_ir_debug_flow_entry_path(target) == qore_ir_debug_flow_entry_path(
-            return_target);
+            return_target) || qore_ir_debug_flow_same_branch(target, return_target)
+            || qore_ir_debug_flow_path_leaves(qore_ir_debug_flow_entry_path(target));
     }
 
 private:
     //! returns the block that the entry block of a request branches to
     DLLLOCAL static const QoreIRBasicBlock* qore_ir_debug_flow_entry_path(const QoreIRBasicBlock* entry);
+    //! returns true if the code of a request, from \a path, leaves the function although it is not the path of a
+    //! return request: the path of a break or a continue that leaves a handler compiled as a function of its own,
+    //! whose code releases what the handler run handed over if the run takes the request (QoreIROpcode::
+    //! HandlerAbandonReturn with the request as its operand, qore#7625)
+    DLLLOCAL static bool qore_ir_debug_flow_path_leaves(const QoreIRBasicBlock* path);
+    //! returns true if the entry blocks \a a and \a b are each one conditional branch on the same value to the same
+    //! blocks: the entries of a ScopeExit past the inline cap whose handlers can hand a value over, for requests that
+    //! go on alike (QoreIRLowering::setReplacingScopeExitFlowTargets(), qore#7625)
+    DLLLOCAL static bool qore_ir_debug_flow_same_branch(const QoreIRBasicBlock* a, const QoreIRBasicBlock* b);
 };
 
 //! Records a debugger's request \a rc at a step event of a handler that ends the handler (RC_RETURN, RC_BREAK or
@@ -1935,6 +2023,7 @@ public:
         from the innermost, as with the AST interpreter: the statements that a frame is in are the statements of its
         last DebugStatement instructions at each depth up to that of the current statement
     */
+    uint32_t dismiss_id = 0;
     uint16_t nest_depth = 0;
     //! QORE_IR_DEBUG_NEST_* flags; QORE_IR_DEBUG_NEST_VALID is not set if the nesting is not known (AOT debug IR
     //! before format version 26)
@@ -2413,6 +2502,8 @@ public:
     }
 
     QoreIRBasicBlock* exception_target = nullptr;
+    //! Fallthrough of a source throw/rethrow when a debugger dismisses its exception.
+    QoreIRBasicBlock* dismiss_target = nullptr;
     //! Number of active catch scopes to clean up (for Rethrow only)
     int catch_depth = 0;
     //! True for synthetic rethrows (e.g. foreach ref cleanup) that just propagate the
@@ -2804,6 +2895,18 @@ public:
     // LValuePathBinaryMut: operands[0] = RHS value; dynamic key/index operands follow
     // LValuePathTernary:   operands[0..2] = offset, length, replacement; dynamic key/index follow
 };
+
+//! Returns true if an lvalue path operation is += or -= on an element of a local variable (qore#5578)
+/** <tt>local[index] += value</tt> or <tt>local[index] -= value</tt>: the shape that native code makes with
+    qore_rt_lv_path_int_list_compound() when the local is declared \c list<int> (see design/qore-ir-spec.md, "In-place
+    integer list element compound assignment").
+*/
+DLLLOCAL inline bool qore_ir_is_int_list_compound_shape(const QoreIRLValuePathInstruction& inst) {
+    return inst.opcode == QoreIROpcode::LValuePathCompound
+        && (inst.compound_op == LVCompoundOp::AddAssign || inst.compound_op == LVCompoundOp::SubAssign)
+        && inst.path.size() == 2 && inst.path[0].kind == LVPathStepKind::LocalVar
+        && inst.path[1].kind == LVPathStepKind::ListIndex;
+}
 
 //! Shared LValuePathUnary slice-terminal-step executors, called from both
 //! the IR interpreter (QoreIRInterpreter.cpp) and the JIT runtime helper
@@ -4765,56 +4868,316 @@ struct IRTakeOverParam {
 };
 
 
-//! An immutable set of locals in an open-addressing table with linear probing, for lookups on the hot path of the IR
-//! interpreter (qore#6627): a lookup is an inlined probe, without the node chase and the out-of-line call of a
-//! std::unordered_set
+//! An immutable set of locals in an open-addressing table, for lookups on the hot path of the IR interpreter
+//! (qore#6627), keyed by the locals' declaration numbers (LocalVar::getDeclarationSeq()), so that where a member lies
+//! in the table, and so what a lookup costs, does not depend on the addresses of the locals (qore#7924)
+/** The table holds pointers and never dereferences them: build() takes each member with its key, and contains() takes
+    the key of the pointer that it looks up, so the table is usable without LocalVar, which this header only declares.
+
+    The slot of a key \c k is <tt>(k * mult) >> shift</tt> (Fibonacci hashing) in a table of
+    <tt>2^(64 - shift)</tt> slots.  For \c n members, build() tries the table sizes \c m, \c 2m and \c 4m, where \c m
+    is the smallest power of 2 that is at least <tt>max(8, 2n)</tt>, each with the multipliers of Multipliers in
+    order, and keeps the first combination in which no two members share a slot: the table is then perfect, and a
+    lookup is one load and one compare, for a member as for a non-member.  When no combination is perfect (very large
+    or sparse sets of keys, or two members with the same key, as LocalVar's copy constructor copies it), the members
+    are placed by linear probing in the order of their keys, in the table of size \c m with the first multiplier, and
+    a lookup probes until it finds the pointer or an empty slot (the table is at most half full).  Either way, the
+    table depends only on the keys, except for the order of members whose keys are equal, which is that of their
+    addresses.
+
+    Membership is decided by comparing pointers: a pointer that is not a member is not found, even with a member's key.
+*/
 class QoreIRLocalProbeSet {
 public:
-    //! builds the table from \a set, replacing what it held
-    DLLLOCAL void build(const std::unordered_set<const LocalVar*>& set) {
-        size_t size = 8;
-        // at most half full, so that a probe is short
-        while (size < set.size() * 2) {
-            size *= 2;
-        }
-        table.assign(size, nullptr);
-        for (const LocalVar* lv : set) {
-            if (!lv) {
-                continue;
+    //! A member of the set and its key
+    struct Member {
+        //! the member, skipped by build() if null
+        const void* ptr;
+        //! the key of the member (for a local: LocalVar::getDeclarationSeq())
+        uint64_t key;
+    };
+
+    //! The number of multipliers that build() tries for each table size
+    static constexpr unsigned NumMultipliers = 4;
+    //! The multipliers that build() tries, in order: odd 64-bit constants, the first 2^64 divided by the golden ratio
+    static constexpr uint64_t Multipliers[NumMultipliers] = {
+        0x9e3779b97f4a7c15ull, 0xc2b2ae3d27d4eb4full, 0x165667b19e3779f9ull, 0xd6e8feb86659fd93ull,
+    };
+    //! The number of times that build() doubles the base table size \c m at most: it tries \c m, \c 2m and \c 4m
+    static constexpr unsigned MaxGrowthShift = 2;
+    //! The smallest table size of a set with members
+    static constexpr size_t MinSize = 8;
+
+    QoreIRLocalProbeSet() = default;
+    // the set owns its table; it is only built, swapped and cleared
+    QoreIRLocalProbeSet(const QoreIRLocalProbeSet&) = delete;
+    QoreIRLocalProbeSet& operator=(const QoreIRLocalProbeSet&) = delete;
+
+    //! Builds the table from \a count members at \a members, replacing what it held; null members are skipped, and a
+    //! member given more than once is a member once
+    /** Strong guarantee: if an allocation fails, std::bad_alloc is thrown and the table is unchanged
+
+        @param members the members with their keys; a member must always be given with the same key
+        @param count the number of members at \a members
+    */
+    DLLLOCAL void build(const Member* members, size_t count) {
+        std::vector<Member> sorted;
+        sorted.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            if (members[i].ptr) {
+                sorted.push_back(members[i]);
             }
-            size_t i = hash(lv) & (size - 1);
-            while (table[i] && table[i] != lv) {
-                i = (i + 1) & (size - 1);
-            }
-            table[i] = lv;
         }
+        // the order of the keys, for a placement that does not depend on the order of the members given; members
+        // with equal keys are ordered by their addresses
+        std::sort(sorted.begin(), sorted.end(), [](const Member& a, const Member& b) -> bool {
+            if (a.key != b.key) {
+                return a.key < b.key;
+            }
+            return std::less<const void*>()(a.ptr, b.ptr);
+        });
+        sorted.erase(std::unique(sorted.begin(), sorted.end(), [](const Member& a, const Member& b) -> bool {
+            return a.ptr == b.ptr;
+        }), sorted.end());
+#ifdef DEBUG
+        // a member is given with one key only
+        {
+            std::vector<const void*> ptrs;
+            ptrs.reserve(sorted.size());
+            for (const Member& m : sorted) {
+                ptrs.push_back(m.ptr);
+            }
+            std::sort(ptrs.begin(), ptrs.end(), std::less<const void*>());
+            assert(std::adjacent_find(ptrs.begin(), ptrs.end()) == ptrs.end());
+        }
+#endif
+
+        size_t n = sorted.size();
+        if (!n) {
+            clear();
+            return;
+        }
+        // a table of more than 2^(bits + MaxGrowthShift) slots cannot be allocated
+        if (n > (static_cast<size_t>(1) << (sizeof(size_t) * 8 - 3 - MaxGrowthShift))) {
+            throw std::bad_alloc();
+        }
+        unsigned base_bits = 3;
+        while ((static_cast<size_t>(1) << base_bits) < n * 2) {
+            ++base_bits;
+        }
+        assert((static_cast<size_t>(1) << base_bits) >= MinSize);
+
+        QoreIRLocalProbeSet result;
+        for (unsigned g = 0; g <= MaxGrowthShift; ++g) {
+            unsigned bits = base_bits + g;
+            size_t size = static_cast<size_t>(1) << bits;
+            std::unique_ptr<const void*[]> table(new const void*[size]);
+            for (unsigned mi = 0; mi < NumMultipliers; ++mi) {
+                std::fill(table.get(), table.get() + size, nullptr);
+                uint8_t shift = static_cast<uint8_t>(64 - bits);
+                bool perfect = true;
+                for (const Member& m : sorted) {
+                    size_t i = static_cast<size_t>((m.key * Multipliers[mi]) >> shift);
+                    if (table[i]) {
+                        perfect = false;
+                        break;
+                    }
+                    table[i] = m.ptr;
+                }
+                if (perfect) {
+                    result.set(std::move(table), bits, mi, true, n);
+                    swap(result);
+                    return;
+                }
+            }
+        }
+
+        // no perfect combination: linear probing in the order of the keys in the base size with the first multiplier
+        size_t size = static_cast<size_t>(1) << base_bits;
+        std::unique_ptr<const void*[]> table(new const void*[size]());
+        uint8_t shift = static_cast<uint8_t>(64 - base_bits);
+        size_t mask = size - 1;
+        for (const Member& m : sorted) {
+            size_t i = static_cast<size_t>((m.key * Multipliers[0]) >> shift);
+            while (table[i]) {
+                assert(table[i] != m.ptr);
+                i = (i + 1) & mask;
+            }
+            table[i] = m.ptr;
+        }
+        result.set(std::move(table), base_bits, 0, false, n);
+        swap(result);
     }
 
-    //! empties the table
-    DLLLOCAL void clear() {
-        table.clear();
+    //! Builds the table from \a members, replacing what it held; see build(const Member*, size_t)
+    DLLLOCAL void build(const std::vector<Member>& members) {
+        build(members.data(), members.size());
     }
 
-    //! returns true if \a lv is in the set
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool contains(const LocalVar* lv) const {
-        if (table.empty() || !lv) {
-            return false;
+    //! Replaces the set that \a owned_set points to (which is deleted) with \a set, and the table \a probe built
+    //! from it with one built from \a set, with the key of each member given by \a key_of
+    /** Strong guarantee: the new table is built before anything is replaced, so if an allocation fails,
+        std::bad_alloc is thrown, \a set is deleted, and \a owned_set and \a probe are unchanged; null members of
+        \a set are not in the table.  QoreIRFunction::setCachedPreInstantiated() replaces its set of locals with it.
+
+        @param owned_set the set that is replaced, owned by the caller: deleted and replaced by \a set
+        @param probe the table built from \a owned_set: replaced by one built from \a set
+        @param set the new set, owned from now on (also if an exception is thrown); may be null for no set
+        @param key_of a function returning the key (a uint64_t) of a non-null member of \a set
+    */
+    template <typename T, typename KeyOf>
+    DLLLOCAL static void replaceSet(const std::unordered_set<const T*>*& owned_set, QoreIRLocalProbeSet& probe,
+            std::unordered_set<const T*>* set, KeyOf key_of) {
+        // a set cannot replace itself: it would be deleted
+        assert(!set || set != owned_set);
+        // owned from now on: deleted if the table cannot be built
+        std::unique_ptr<std::unordered_set<const T*>> new_set(set);
+        QoreIRLocalProbeSet new_probe;
+        if (set) {
+            std::vector<Member> members;
+            members.reserve(set->size());
+            for (const T* p : *set) {
+                if (p) {
+                    members.push_back({p, key_of(p)});
+                }
+            }
+            new_probe.build(members);
         }
-        size_t mask = table.size() - 1;
-        for (size_t i = hash(lv) & mask; table[i]; i = (i + 1) & mask) {
-            if (table[i] == lv) {
+        // nothing below throws: the set and its table are replaced together
+        probe.swap(new_probe);
+        delete owned_set;
+        owned_set = new_set.release();
+    }
+
+    //! Empties the set
+    DLLLOCAL void clear() noexcept {
+        QoreIRLocalProbeSet empty;
+        swap(empty);
+    }
+
+    //! Exchanges the contents of this set with those of \a other
+    DLLLOCAL void swap(QoreIRLocalProbeSet& other) noexcept {
+        storage.swap(other.storage);
+        std::swap(slots, other.slots);
+        std::swap(mult, other.mult);
+        std::swap(mask, other.mask);
+        std::swap(members, other.members);
+        std::swap(shift, other.shift);
+        std::swap(mult_index, other.mult_index);
+        std::swap(perfect, other.perfect);
+    }
+
+    //! Returns true if \a p is in the set
+    /** @param p the pointer to look up; may not be null
+        @param key the key of \a p (for a local: LocalVar::getDeclarationSeq())
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool contains(const void* p, uint64_t key) const {
+        assert(p);
+        size_t i = slotIndex(key);
+        if (perfect) {
+            return slots[i] == p;
+        }
+        return probe(p, i);
+    }
+
+    //! Returns the number of members
+    DLLLOCAL size_t size() const {
+        return members;
+    }
+
+    //! Returns the number of slots of the table (for tests)
+    DLLLOCAL size_t tableSize() const {
+        return mask + 1;
+    }
+
+    //! Returns true if each member is in the slot of its key, so that a lookup reads one slot (for tests)
+    DLLLOCAL bool isPerfect() const {
+        return perfect;
+    }
+
+    //! Returns the index in Multipliers of the multiplier of the table (for tests)
+    DLLLOCAL unsigned multiplierIndex() const {
+        return mult_index;
+    }
+
+    //! Returns the slot of \a p, or tableSize() if it is not a member (for tests)
+    DLLLOCAL size_t slotOf(const void* p, uint64_t key) const {
+        assert(p);
+        size_t i = slotIndex(key);
+        if (perfect) {
+            return slots[i] == p ? i : tableSize();
+        }
+        for (; slots[i]; i = (i + 1) & mask) {
+            if (slots[i] == p) {
+                return i;
+            }
+        }
+        return tableSize();
+    }
+
+    //! Returns the number of slots that contains() reads to look up \a p (for tests)
+    DLLLOCAL size_t probeCount(const void* p, uint64_t key) const {
+        assert(p);
+        size_t i = slotIndex(key);
+        if (perfect) {
+            return 1;
+        }
+        size_t rv = 1;
+        for (; slots[i] && slots[i] != p; i = (i + 1) & mask) {
+            ++rv;
+        }
+        return rv;
+    }
+
+private:
+    //! The table of a set without members: one empty slot, which every key maps to (mult is 0)
+    static constexpr const void* EmptySlots[1] = { nullptr };
+
+    //! the table, if the set has members
+    std::unique_ptr<const void*[]> storage;
+    //! the table: storage, or EmptySlots
+    const void* const* slots = EmptySlots;
+    //! the multiplier of the keys
+    uint64_t mult = 0;
+    //! the number of slots - 1
+    size_t mask = 0;
+    //! the number of members
+    size_t members = 0;
+    //! 64 - log2 of the number of slots
+    uint8_t shift = 63;
+    //! the index of mult in Multipliers
+    uint8_t mult_index = 0;
+    //! true if each member is in the slot of its key
+    bool perfect = true;
+
+    //! sets the table of a set built by build()
+    DLLLOCAL void set(std::unique_ptr<const void*[]>&& table, unsigned bits, unsigned mi, bool n_perfect,
+            size_t n) noexcept {
+        assert(bits >= 3 && bits < 64);
+        assert(mi < NumMultipliers);
+        storage = std::move(table);
+        slots = storage.get();
+        mult = Multipliers[mi];
+        mask = (static_cast<size_t>(1) << bits) - 1;
+        members = n;
+        shift = static_cast<uint8_t>(64 - bits);
+        mult_index = static_cast<uint8_t>(mi);
+        perfect = n_perfect;
+    }
+
+    //! returns the slot of \a key
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE size_t slotIndex(uint64_t key) const {
+        return static_cast<size_t>((key * mult) >> shift);
+    }
+
+    //! looks up \a p in a table that is not perfect, from slot \a i
+    DLLLOCAL bool probe(const void* p, size_t i) const {
+        for (; slots[i]; i = (i + 1) & mask) {
+            if (slots[i] == p) {
                 return true;
             }
         }
         return false;
-    }
-
-private:
-    std::vector<const LocalVar*> table;
-
-    DLLLOCAL static size_t hash(const LocalVar* lv) {
-        uintptr_t a = reinterpret_cast<uintptr_t>(lv);
-        return static_cast<size_t>((a >> 4) ^ (a >> 13));
     }
 };
 
@@ -5021,6 +5384,26 @@ public:
         Program's statement index at runtime.
     */
     bool emit_debug_statements = false;
+    //! AOT native variant lowering leaves out edges that only a debugger can take.
+    bool native_throw_terminates = false;
+    //! The interpreter graph has a source throw with a dismissal-only fallthrough.
+    bool has_throw_dismissal = false;
+    //! Source functions with that fallthrough own a separately lowered graph for native compilation.
+    std::unique_ptr<QoreIRFunction> native_throw_body;
+    const QoreIRFunction& nativeBody() const { return native_throw_body ? *native_throw_body : *this; }
+    //! Last number assigned to a statement and its fallthrough point during lowering.
+    uint32_t next_dismiss_id = 0;
+    //! True if the lowering keeps the calls of the functions that it otherwise makes pseudo-method instructions of
+    //! (substr(), index(), rindex() and the one-argument string functions; qore#7733)
+    /** Set for the separately lowered debug IR of AOT code (see aotLowerUnrewrittenDebugIR() in QoreAOT.cpp): such an
+        instruction holds the function call as its expression, which the serialized IR does not keep, so the IR
+        interpreter would run the pseudo-method and its exceptions would have the pseudo-method's frame.
+    */
+    bool lower_call_forms_for_debug_ir = false;
+    //! True if serialized IR needs different call forms or the debugger fallthrough of a source throw.
+    /** The AOT compiler then lowers the function's debug IR separately (qore#7733).
+    */
+    bool needs_separate_debug_ir = false;
     //! Returns true if the step events of the function get the paths of a debugger's flow requests (#6201)
     /** Only the debug IR of AOT code has them (QoreIRDebugFlowTargets): new calls of it run that IR in the IR
         interpreter while a debugger is attached (UserVariantBase::materializeAOTDebugIR()).  Code lowered from the
@@ -5180,22 +5563,21 @@ public:
     // set is not changed afterwards, only replaced
     const std::unordered_set<const LocalVar*>* cached_pre_instantiated = nullptr;
 
-    //! The locals of cached_pre_instantiated in an open-addressing table, which the IR interpreter probes for each
-    //! local of a call instead of hashing into the std::unordered_set (qore#6627); built with the set, by
-    //! setCachedPreInstantiated(), and so always holding the same locals
+    //! The locals of cached_pre_instantiated in an open-addressing table keyed by their declaration numbers, which the
+    //! IR interpreter probes for each local of a call instead of hashing into the std::unordered_set (qore#6627,
+    //! qore#7924); built with the set, by setCachedPreInstantiated(), and so always holding the same locals
     QoreIRLocalProbeSet cached_pre_instantiated_probe;
 
     //! Replaces cached_pre_instantiated (which is deleted) with \a set, owned by the function from now on, and builds
-    //! cached_pre_instantiated_probe from it
-    DLLLOCAL void setCachedPreInstantiated(std::unordered_set<const LocalVar*>* set) {
-        delete cached_pre_instantiated;
-        cached_pre_instantiated = set;
-        if (set) {
-            cached_pre_instantiated_probe.build(*set);
-        } else {
-            cached_pre_instantiated_probe.clear();
-        }
-    }
+    //! cached_pre_instantiated_probe from it, keyed by the locals' declaration numbers (qore#7924)
+    /** Strong guarantee (QoreIRLocalProbeSet::replaceSet()): the table is built before anything is replaced, so if an
+        allocation fails, std::bad_alloc is thrown, \a set is deleted, and the previous set and its table are
+        unchanged.
+
+        Defined in QoreIRInterpreter.cpp, as it reads the locals' declaration numbers and this header only declares
+        LocalVar
+    */
+    DLLLOCAL void setCachedPreInstantiated(std::unordered_set<const LocalVar*>* set);
 
     //! The locals whose values the native code of the AOT-compiled function keeps in native storage, with their
     //! QORE_AOT_LOCAL_SLOT_NATIVE_* flags (see QoreAOTBinary.h)
@@ -5270,6 +5652,15 @@ public:
         call site is compiled or first made, so that no call pays for it.
     */
     bool needs_call_frame = false;
+
+    //! true if the code of the function runs in a Program that allows the debugger, so that the code that it calls
+    //! (a callee, or a destructor that a release runs) can replace its locals and parameters by name with
+    //! set_local_var_value()
+    /** The execution tiers then read the variables again after such code, as they read them again after a debugger's
+        step event: the JIT creates the reload epoch of the function at its entry, and the IR interpreter and the JIT
+        reload the locals after a release that can run a destructor (qore#7646)
+    */
+    bool reflective_frame = false;
 
     // Set of LocalVar* (as void*) that are only accessed by LoadLocal/StoreLocal
     // in fully-lowered IR code — never referenced by Invoke expression subtrees,
@@ -5367,6 +5758,16 @@ public:
     */
     std::unordered_set<const void*> real_reference_ir_only_locals;
 
+    //! Body locals that would be IR-only but for a remove of the local itself, which keep their value in IR storage
+    /** The remove of a body local itself (\c remove x) is an lvalue path operation, which the engines make on the
+        local's IR storage: they move the value out of the storage and leave it without a value, as the AST interpreter
+        moves it out of the variable (qore_ir_remove_storage_value(), qore#7791).  These locals are not in
+        ir_only_locals, so that the IR optimizations keyed on that set, which take an IR-only local to be read and
+        written only by the instructions of locals (LoadLocal, StoreLocal), leave them alone; the engines store them as
+        IR-only locals (see hasIRStorage()).  Such a local of no type is in real_reference_ir_only_locals too.
+    */
+    std::unordered_set<const void*> remove_slot_locals;
+
     //! Returns true if the object a local holds has a real reference from its IR storage (see real_reference_locals
     //! and real_reference_ir_only_locals)
     bool hasRealReferenceStorage(const void* key) const {
@@ -5375,7 +5776,8 @@ public:
 
     //! Returns true if a local keeps its value in IR storage only and has none on the runtime stack
     bool hasIRStorage(const void* key) const {
-        return ir_only_locals.count(key) || reference_slot_locals.count(key) || real_reference_locals.count(key);
+        return ir_only_locals.count(key) || reference_slot_locals.count(key) || real_reference_locals.count(key)
+            || remove_slot_locals.count(key);
     }
 
     // Locals referenced by AST expression subtrees retained in otherwise
@@ -5564,7 +5966,7 @@ public:
     //! instantiating/uninstantiating body locals on the thread-local stack.
     bool areAllBodyLocalsIROnly() const {
         return !all_body_locals.empty() && (!ir_only_locals.empty() || !reference_slot_locals.empty()
-                || !real_reference_locals.empty())
+                || !real_reference_locals.empty() || !remove_slot_locals.empty())
             && std::all_of(all_body_locals.begin(), all_body_locals.end(),
                 [this](const LocalVar* lv) {
                     return hasIRStorage(reinterpret_cast<const void*>(lv));
@@ -5658,6 +6060,14 @@ public:
     //! restores them (see qore_ir_find_open_implicit_contexts())
     mutable std::unordered_map<const QoreIRInstruction*, std::vector<const QoreIRInstruction*>>
         interpreter_open_implicit_contexts;
+    struct StatementEnd {
+        uint32_t id;
+        uint16_t depth;
+    };
+    //! In source IR, statement ends run before their host only when a debugger is attached.
+    std::unordered_map<const QoreIRInstruction*, std::vector<StatementEnd>> source_statement_ends;
+    //! Position of each statement end that can be reached by dismissing a debugger exception event.
+    mutable std::unordered_map<uint32_t, std::pair<QoreIRBasicBlock*, size_t>> interpreter_dismiss_targets;
     mutable std::vector<int32_t> interpreter_operand_use_counts;
     //! Non-zero for a value loaded from a local (LoadLocal, LoadClosure) that is the receiver of a call
     //! (qore_ir_call_receiver_id()) and is used only as the base of dot-eval calls (interpreter_dot_eval_only_bases):
@@ -5684,8 +6094,9 @@ public:
     //! loop variable and the locals declared before the statement (see IRActiveIterator in QoreIRInterpreter.cpp)
     std::unordered_map<const QoreIRInstruction*, uint32_t> interpreter_iterator_slot_boundary;
     //! The locals the function owns (QoreIRFunction::pre_instantiated_locals and every body local), which the
-    //! interpreter tells from the variables of an enclosing scope
-    mutable std::unordered_set<const void*> interpreter_function_own_locals;
+    //! interpreter tells from the variables of an enclosing scope; keyed by the locals' declaration numbers
+    //! (qore#7924)
+    mutable QoreIRLocalProbeSet interpreter_function_own_locals;
     //! Non-zero for the values of LoadLocal instructions that borrow their IR-only local's value if it is an object:
     //! the only use is the base of a method call in the same block with no write to the local before it
     mutable std::vector<uint8_t> interpreter_borrowed_bases;
@@ -5901,6 +6312,44 @@ inline QoreIRCodeBlocks qore_ir_code_blocks(const QoreIRFunction& func) {
 //! Check if an opcode is a block terminator (transfers control flow)
 inline bool isTerminator(QoreIROpcode op) {
     return getOpcodeIsTerminator(static_cast<int>(op));
+}
+
+//! true if a pseudo-method call instruction is the call of a function that the lowering made as the call of a <string>
+//! pseudo-method (substr(), index() or rindex() of a string, see QoreIRLowering): its expression is the function call
+/** An exception of the call has the frame of the function, not of the pseudo-method (qore#7711): the code generator and
+    the IR interpreter make its fast path with the function's ordinary call for an exception, and no summary or fusion
+    whose runtime function makes the pseudo-method's takes it.  An instruction read from serialized IR has no
+    expression (qore#7733).
+*/
+template <typename Instruction>
+inline bool qore_ir_is_string_function_form(const Instruction& inst) {
+    // the functions that the lowering makes as calls of other pseudo-methods, such as strlen(), raise nothing
+    if (!inst.pseudo || !inst.fallback_method_name || !inst.expr.hasNode()
+            || (inst.intrinsic != QoreIRIntrinsic::StringFind && inst.intrinsic != QoreIRIntrinsic::StringRFind
+                && inst.intrinsic != QoreIRIntrinsic::StringSubstr)) {
+        return false;
+    }
+    qore_type_t t = inst.expr.getInternalNode()->getType();
+    return t == NT_FUNCTION_CALL || t == NT_PROGRAM_FUNC_CALL;
+}
+
+//! returns true if \a inst, list.string.join or list.string.join.identity-map, is a call of join() rather than of
+//! <list>::join(), so that an exception has the frame of the function (qore#7731)
+/** The form is known from the expression of the instruction, which an IR function serialized for debugging does not
+    keep (qore#7733).
+*/
+inline bool qore_ir_is_list_join_function_form(const QoreIRInstruction* inst) {
+    const QoreValue* expr = nullptr;
+    if (auto* e = qore_ir_inst_cast<const QoreIRExprInstruction*>(inst)) {
+        expr = &e->expr;
+    } else if (auto* i = qore_ir_inst_cast<const QoreIRInvokeInstruction*>(inst)) {
+        expr = &i->expr;
+    }
+    if (!expr || !expr->hasNode()) {
+        return false;
+    }
+    qore_type_t t = expr->getInternalNode()->getType();
+    return t == NT_FUNCTION_CALL || t == NT_PROGRAM_FUNC_CALL;
 }
 
 #endif

@@ -1331,6 +1331,39 @@ static const QoreClass* qoreAOTFindClassInMap(
     return nullptr;
 }
 
+//! Returns true if \a target is \a from or is reached from it through the references that classes hold on other
+//! classes: the class that a class is injected in place of, its base classes and the source of an imported class
+/** A class injected in place of a class that reaches it would keep both alive for ever (qore#7664)
+*/
+static bool qoreAOTClassReaches(const qore_class_private* from, const qore_class_private* target) {
+    std::vector<const qore_class_private*> work{from};
+    std::unordered_set<const qore_class_private*> seen;
+    while (!work.empty()) {
+        const qore_class_private* p = work.back();
+        work.pop_back();
+        if (p == target) {
+            return true;
+        }
+        if (!seen.insert(p).second) {
+            continue;
+        }
+        if (p->injectedClass) {
+            work.push_back(p->injectedClass);
+        }
+        if (p->import_source) {
+            work.push_back(p->import_source);
+        }
+        if (p->scl) {
+            for (const BCNode* bcn : *p->scl) {
+                if (bcn->sclass) {
+                    work.push_back(qore_class_private::get(*bcn->sclass));
+                }
+            }
+        }
+    }
+    return false;
+}
+
 static void qoreAOTAddClassLookupAliases(
         std::unordered_map<std::string, QoreClass*>& class_map,
         QoreClass* qc) {
@@ -9757,6 +9790,8 @@ bool serializeSymbolIndex(QoreAOTBinaryWriter& writer, qore_ns_private* root_ns,
     context.emplace_back("symbol_index_version", std::to_string(QORE_AOT_SYMBOL_INDEX_VERSION));
     context.emplace_back("feature_flags", aotHashHex(writer.feature_flags));
     context.emplace_back("max_opcode_id", std::to_string(QORE_IR_MAX_OPCODE));
+    // compiled with debugging (qcc -g; qore#7676): a change of the choice changes the compile and declaration contracts
+    context.emplace_back("debugging", QORE_ENV_IS_SET("QORE_AOT_DEBUGGING") ? "1" : "0");
     context.emplace_back("module_filter", module_name ? module_name : "");
     context.emplace_back("compile_file", qore_aot_map_source_path(compile_file));
     context.emplace_back("compile_file_count", std::to_string(compile_files ? compile_files->size() : 0));
@@ -10968,6 +11003,7 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
     //   bit  2 = signature literally has the `...` ellipsis (sig->hasVarargs())
     //   bit  3 = callable type-parameter declarations follow parse options
     //   bit  4 = the declared functional domains (i64) follow the parse options (v33)
+    //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED; v55, qore#7899)
     //   bit 15 = format marker: "bits 2+ are meaningful" (new-format qmod)
     //
     // Bits 0 and 2 together let the reader separate two distinct
@@ -11018,6 +11054,14 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
     int64 declared_domain = uvb ? uvb->getDeclaredDomain() : QDOM_DEFAULT;
     if (declared_domain) {
         flags |= 0x0010;
+    }
+    // bit 5: the variant is declared deprecated: a call to it from code parsed against the image gives the same
+    // DEPRECATED warning as a call to the variant parsed from source (qore#7899); written only into images of a
+    // format that has it (v55)
+    if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_DEPRECATED_VARIANT_VERSION) {
+        if (v->getFlags() & QCF_DEPRECATED) {
+            flags |= QORE_AOT_SIG_FLAG_DEPRECATED;
+        }
     }
     writer.writeU16(flags);
 
@@ -11881,7 +11925,29 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
             writer.writeBytes(empty_hash, SH_SIZE);
         }
         if ((writer.feature_flags & QORE_AOT_FEAT_CLASS_INJECTION) != 0) {
-            writer.writeStringRef(priv->injectedClass ? priv->injectedClass->path.c_str() : "");
+            std::string injected_path = priv->injectedClass ? priv->injectedClass->path : std::string();
+#ifdef DEBUG
+            // test hook: "<class>=<path>[,<class>=<path>...]" writes each named class as injected in place of the
+            // class at the path given, as a damaged or crafted image can, so that a test checks what the loader
+            // accepts and refuses (qore#7664)
+            if (QoreEnvironmentValue injected_holder("QORE_AOT_TEST_INJECTED_CLASS"); injected_holder.c_str()) {
+                std::string spec = injected_holder.c_str();
+                size_t start = 0;
+                while (start <= spec.size()) {
+                    size_t end = spec.find(',', start);
+                    if (end == std::string::npos) {
+                        end = spec.size();
+                    }
+                    std::string entry = spec.substr(start, end - start);
+                    size_t eq = entry.find('=');
+                    if (eq != std::string::npos && entry.compare(0, eq, priv->name) == 0) {
+                        injected_path = entry.substr(eq + 1);
+                    }
+                    start = end + 1;
+                }
+            }
+#endif
+            writer.writeStringRef(injected_path.c_str());
         }
         if ((writer.feature_flags & QORE_AOT_FEAT_CLASS_TYPE_PARAMS) != 0) {
             uint32_t type_param_count = static_cast<uint32_t>(priv->getTypeParamCount());
@@ -12256,7 +12322,18 @@ static void writeTypedefsSection(QoreAOTBinaryWriter& writer, const AOTSerialize
 
     for (auto& ti : state.typedefs) {
         writer.writeStringRef(ti.name.c_str());
+#ifdef DEBUG
+        // test hook: writes the typedef named with a type that no Program has, so that the type resolution of the
+        // image fails after its base classes are attached (qore#7664)
+        if (QoreEnvironmentValue unresolved_holder("QORE_AOT_TEST_UNRESOLVED_TYPEDEF");
+                unresolved_holder.c_str() && ti.name == unresolved_holder.c_str()) {
+            writer.writeStringRef("QoreAOTTestUnresolvedType");
+        } else {
+            writeTypePathRef(writer, ti.typeInfo);
+        }
+#else
         writeTypePathRef(writer, ti.typeInfo);
+#endif
         writer.writeU32(ti.ns_idx);
         writer.writeU8(ti.pub ? 1 : 0);
     }
@@ -13041,6 +13118,8 @@ QoreIRFunction* lowerClosureForSerialization(const UserClosureVariant* variant, 
     // it has the debugger's events of its statements, as the debug IR of a function (#5816); without a debugger, the
     // closure runs its native code
     ir->emit_debug_statements = pgm && qore_program_private::get(*pgm)->checkAllowDebugging(nullptr);
+    // the calls that the serialized IR cannot express as pseudo-method instructions stay calls (qore#7733)
+    ir->lower_call_forms_for_debug_ir = true;
     QoreParseContext parse_context(pgm);
     QoreIRLowering lowering(builder, &parse_context);
     // the object of the calls through self in a closure created in a method (issue #5823)
@@ -13388,6 +13467,19 @@ const QoreProgramLocation* qore_aot_closure_location(const UserClosureFunction* 
         return b->loc;
     }
     return const_cast<UserVariantBase*>(uvb)->getUserSignature()->getParseLocation();
+}
+
+void qore_aot_write_closure_locations(QoreAOTBinaryWriter& writer, const UserClosureFunction* ucf) {
+    if (writer.omit_source_locations) {
+        qore_aot_write_source_location(writer, nullptr);
+        qore_aot_write_source_location(writer, nullptr);
+        return;
+    }
+    qore_aot_write_source_location(writer, qore_aot_closure_location(ucf));
+    const AbstractQoreFunctionVariant* variant = ucf ? ucf->first() : nullptr;
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    qore_aot_write_source_location(writer, uvb
+        ? const_cast<UserVariantBase*>(uvb)->getUserSignature()->getParseLocation() : nullptr);
 }
 
 //! Classify and write a QoreValue expression in AOTExprKind format, without the source location of a call
@@ -14752,9 +14844,8 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
                     // slot carries the native key when one is available.
                     writer.writeStringRef("");
                 }
-                // the location of the closure (see v26)
-                qore_aot_write_source_location(writer, writer.omit_source_locations ? nullptr
-                    : qore_aot_closure_location(ucf));
+                // the locations of the closure's block (see v26) and signature (see v54)
+                qore_aot_write_closure_locations(writer, ucf);
 
                 // Write return type
                 writeTypePathRef(writer, sig->getReturnTypeInfo());
@@ -17348,10 +17439,15 @@ bool QoreAOTBinaryDeserializer::rebuildRootIndexes(std::string& error, IndexPhas
 }
 
 bool QoreAOTBinaryDeserializer::resolveTypesAndMembers(std::string& error) {
-    if (!registerConstantShellsPhase(error)
-            || !resolveTypes(error)
-            || !resolveConstants(error)
-            || !resolveStaticsAndConstants(error)) {
+    bool ok = registerConstantShellsPhase(error) && resolveTypes(error);
+    // the class injections are checked once the base classes are attached, also if the type resolution failed after
+    // attaching some of them, so that no refused class keeps its reference; the first error is reported (a batch of
+    // blobs checks them once the type resolution of all of its blobs is done; see QoreAOTBinaryMultiDeserializer)
+    std::string injection_error;
+    if (!checkClassInjectionCycles(ok ? error : injection_error)) {
+        ok = false;
+    }
+    if (!ok || !resolveConstants(error) || !resolveStaticsAndConstants(error)) {
         return false;
     }
     if (!rebuildRootIndexes(error, IndexPhase::TypeAndValue)) {
@@ -18544,11 +18640,53 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
                     + std::string(class_list[i]->getName()) + "'";
                 return false;
             }
-            qore_class_private::get(*class_list[i])->injectedClass = qore_class_private::get(*injected);
+            qore_class_private* cpriv = qore_class_private::get(*class_list[i]);
+            const qore_class_private* ipriv = qore_class_private::get(*injected);
+            // the class references the class that it is injected in place of (qore#7664): a class is never injected
+            // in place of itself, nor in place of a class that reaches it, which would keep the classes alive for
+            // ever; the base classes are not resolved yet, so the classes are checked again with them in
+            // checkClassInjectionCycles()
+            if (qoreAOTClassReaches(ipriv, cpriv)) {
+                error = "AOT class '" + std::string(class_list[i]->getName())
+                    + "' cannot be injected in place of '" + std::string(class_injected_paths[i].c_str())
+                    + "': the injection leads back to the class itself";
+                return false;
+            }
+            assert(!cpriv->injectedClass);
+            if (cpriv->injectedClass) {
+                const_cast<qore_class_private*>(cpriv->injectedClass)->deref(false, false, false);
+            }
+            ipriv->ref();
+            cpriv->injectedClass = ipriv;
         }
     }
 
     return true;
+}
+
+bool QoreAOTBinaryDeserializer::checkClassInjectionCycles(std::string& error) {
+    // every class that leads back to itself releases its reference before the image is refused, so that none of
+    // them keeps its classes alive for ever (qore#7664); only the injected classes are walked, so there is no
+    // cancellation point: a cancelled check would leave the references of the classes not checked yet
+    bool ok = true;
+    for (uint32_t i = 0; i < class_list.size(); ++i) {
+        if (!class_list[i] || preexisting_classes.count(i)) {
+            continue;
+        }
+        qore_class_private* cpriv = qore_class_private::get(*class_list[i]);
+        const qore_class_private* ipriv = cpriv->injectedClass;
+        if (!ipriv || !qoreAOTClassReaches(ipriv, cpriv)) {
+            continue;
+        }
+        if (ok) {
+            error = "AOT class '" + std::string(class_list[i]->getName()) + "' cannot be injected in place of '"
+                + ipriv->path + "': the injection leads back to the class itself";
+            ok = false;
+        }
+        cpriv->injectedClass = nullptr;
+        const_cast<qore_class_private*>(ipriv)->deref(false, false, false);
+    }
+    return ok;
 }
 
 bool QoreAOTBinaryDeserializer::resolveClassBases(std::string& error) {
@@ -20682,6 +20820,7 @@ static bool readAndSetupVariantSignature(
         UserVariantBase* uvb,
         bool& sig_has_ellipsis,
         bool& needs_extra_args_flag,
+        bool& deprecated,
         int& entry_first_line,
         int& entry_last_line,
         QoreParseOptions& variant_parse_options,
@@ -20712,6 +20851,8 @@ static bool readAndSetupVariantSignature(
     //   bit  1 = is_user
     //   bit  2 = signature literally has `...` (sig->hasVarargs())
     //   bit  3 = callable type-parameter declarations follow parse options
+    //   bit  4 = the declared functional domains follow the parse options
+    //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED, returned in deprecated)
     //   bit 15 = new-format marker — bits 2+ are meaningful
     //
     // Pre-marker qmods used bit 0 as the OR of both concepts, and
@@ -20723,6 +20864,8 @@ static bool readAndSetupVariantSignature(
     bool bit0 = (sig_flags & 0x0001) != 0;
     bool bit2 = (sig_flags & 0x0004) != 0;
     bool has_callable_type_params = reader.getHeader().version >= 10 && (sig_flags & 0x0008);
+    deprecated = new_format && reader.getHeader().version >= QORE_AOT_DEPRECATED_VARIANT_VERSION
+        && (sig_flags & QORE_AOT_SIG_FLAG_DEPRECATED) != 0;
     if (new_format) {
         // bit 2 tells us precisely whether the signature had `...`;
         // bit 0 - bit 2 is the QCF_USES_EXTRA_ARGS flag alone.
@@ -21275,6 +21418,7 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
 
             bool sig_has_ellipsis = false;
             bool needs_extra_args_flag = false;
+            bool deprecated = false;
             int entry_first_line = 0;
             int entry_last_line = 0;
             QoreParseOptions variant_parse_options;
@@ -21282,7 +21426,7 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
                 uses_type_table ? &type_table_resolved : nullptr;
             const std::vector<const char*>* tp = uses_type_table ? &type_table_paths : nullptr;
             if (!readAndSetupVariantSignature(reader, type_resolver, pgm, ptr, end,
-                    ufv, sig_has_ellipsis, needs_extra_args_flag, entry_first_line,
+                    ufv, sig_has_ellipsis, needs_extra_args_flag, deprecated, entry_first_line,
                     entry_last_line, variant_parse_options, error, nullptr, tt, tp)
                     || qore_aot_section_overrun(bounds, "FUNCTIONS", error)) {
                 // variant ownership transfers to addPendingVariant or cleanup
@@ -21302,6 +21446,10 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
             // can still route callers passing extra args here.
             if (needs_extra_args_flag) {
                 ufv->setFlag(QCF_USES_EXTRA_ARGS);
+            }
+            // a call to a deprecated variant gives a DEPRECATED warning as with the source (qore#7899)
+            if (deprecated) {
+                ufv->setFlag(QCF_DEPRECATED);
             }
 
             // since v25 the variant flags record whether each variant is exported (a function can have public and
@@ -21480,6 +21628,7 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
 
             bool sig_has_ellipsis = false;
             bool needs_extra_args_flag = false;
+            bool deprecated = false;
             int entry_first_line = 0;
             int entry_last_line = 0;
             QoreParseOptions variant_parse_options;
@@ -21491,7 +21640,7 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
                 uses_type_table ? &type_table_resolved : nullptr;
             const std::vector<const char*>* tp = uses_type_table ? &type_table_paths : nullptr;
             if (!readAndSetupVariantSignature(reader, type_resolver, pgm, ptr, end,
-                    umv, sig_has_ellipsis, needs_extra_args_flag, entry_first_line,
+                    umv, sig_has_ellipsis, needs_extra_args_flag, deprecated, entry_first_line,
                     entry_last_line, variant_parse_options, error, qc, tt, tp)
                     || qore_aot_section_overrun(bounds, "METHODS", error)) {
                 delete mvb;
@@ -21510,6 +21659,10 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
             // rethrow $1.err, ...`).
             if (needs_extra_args_flag) {
                 mvb->setFlag(QCF_USES_EXTRA_ARGS);
+            }
+            // a call to a deprecated method variant gives a DEPRECATED warning as with the source (qore#7899)
+            if (deprecated) {
+                mvb->setFlag(QCF_DEPRECATED);
             }
 
             // Collect BCA (Base Class Constructor Arguments) raw blob data

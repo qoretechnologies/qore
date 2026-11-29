@@ -69,6 +69,11 @@ enum class QoreStringCaseConsumer : int32_t {
     RFind,
 };
 
+//! added to a QoreStringCaseConsumer given to qore_rt_pseudo_string_case_consume_native_noguard() for a consumer that
+//! is the call of index() or rindex() that the lowering made as the call of find() or rfind(): an exception has the
+//! function's frame (qore#7711)
+constexpr int32_t QORE_STRING_CASE_CONSUMER_FUNCTION = 0x10;
+
 //! The date kind check of a date<absolute>/date<relative> parameter (qore_rt_date_kind_matches()); 0: no check
 enum QoreDateKindGuardFlags : uint8_t {
     QORE_DATE_KIND_GUARD_ABSOLUTE = 1, //!< the value must be an absolute date
@@ -192,6 +197,11 @@ uint64_t qore_rt_unique_container(uint64_t val);
     shared container is replaced by a copy in the variable of the slot; a value of another type is left as it is
 */
 void qore_rt_unique_local_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink);
+
+//! Removes the value of a local variable on the runtime stack, as the remove operator on the variable (qore#7791)
+uint64_t qore_rt_remove_local(LocalVar* var, ExceptionSink* xsink);
+//! qore_rt_remove_local() for the local of an AOT local slot
+uint64_t qore_rt_remove_local_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink);
 
 //! Returns the operand of a weak assignment from a local with IR storage after its unique step (qore#7405)
 /** The value passed is borrowed; the value returned has a reference of its own: a weak reference to a list or a hash,
@@ -521,9 +531,17 @@ uint64_t qore_rt_coerce_return(const QoreTypeInfo* ti, uint64_t value, uint64_t*
 
 //! Applies the declared return type to a missing return value in a fast entry, as for a block without a return
 //! statement
-/** @return the converted value, which is also stored in @p cleanup when given
+/** @param ti the declared return type
+    @param loc the location of the signature of the code, which locates the error raised for a type that rejects
+    NOTHING, as the caller of a standard entry does (UserVariantBase::evalIntern(), qore#7787); if null, the error
+    has the runtime location
+    @param cleanup if not null, receives the converted value
+    @param xsink receives the error
+
+    @return the converted value, which is also stored in @p cleanup when given
 */
-uint64_t qore_rt_coerce_nothing_return(const QoreTypeInfo* ti, uint64_t* cleanup, ExceptionSink* xsink);
+uint64_t qore_rt_coerce_nothing_return(const QoreTypeInfo* ti, const QoreProgramLocation* loc, uint64_t* cleanup,
+        ExceptionSink* xsink);
 
 //! Check if a NaN-boxed QoreValue is an int; returns 1 if int, 0 otherwise
 int64_t qore_rt_guard_int(uint64_t val);
@@ -590,6 +608,22 @@ void qore_rt_assign_local_throwing(LocalVar* var, uint64_t value, ExceptionSink*
 //! This avoids double-coercion for complex-typed locals.
 void qore_rt_assign_local_no_coerce(LocalVar* var, uint64_t value, ExceptionSink* xsink);
 void qore_rt_assign_local_no_coerce_throwing(LocalVar* var, uint64_t value, ExceptionSink* xsink);
+
+//! The coercion and the assignment of the store of a push to a list<int> local on the runtime stack (qore#5578)
+/** The store that follows <tt>push local, value</tt> (QoreIRInstruction::list_push_local_cow) to a local declared
+    \c list<int>: the coercion keeps a list of that type as it is, without the generic conversion, and the assignment
+    does nothing when the variable holds the list already (the push changed it in place); any other value is coerced
+    and assigned as with qore_rt_coerce_value() and qore_rt_assign_local_no_coerce_eval_weak()
+*/
+uint64_t qore_rt_coerce_int_list_value(const QoreTypeInfo* ti, uint64_t value, uint64_t* cleanup_ptr,
+    ExceptionSink* xsink);
+uint64_t qore_rt_coerce_int_list_value_aot(QoreAOTContext* ctx, int32_t local_idx, uint64_t value,
+    uint64_t* cleanup_ptr, ExceptionSink* xsink);
+void qore_rt_assign_int_list_local(LocalVar* var, uint64_t value, ExceptionSink* xsink);
+void qore_rt_assign_int_list_local_throwing(LocalVar* var, uint64_t value, ExceptionSink* xsink);
+void qore_rt_assign_int_list_local_aot(QoreAOTContext* ctx, int32_t idx, uint64_t val, ExceptionSink* xsink);
+void qore_rt_assign_int_list_local_aot_throwing(QoreAOTContext* ctx, int32_t idx, uint64_t val,
+    ExceptionSink* xsink);
 
 //! Publish a compiled local alloca value to the runtime local stack before
 //! executing deferred handlers.  This intentionally ignores any pre-existing
@@ -726,6 +760,9 @@ uint64_t qore_rt_element_local_replace(uint64_t old_value, uint64_t value, Excep
 uint64_t qore_rt_element_local_replace_real(uint64_t old_value, uint64_t value, ExceptionSink* xsink);
 //! Releases the value that the native cache of an object local holds, with its real reference
 void qore_rt_object_slot_release(uint64_t value, ExceptionSink* xsink);
+//! Takes the real reference that the native cache of an object local gave the object it held, which the remove
+//! operator moved out of the cache (qore#7791)
+void qore_rt_object_slot_unmark(uint64_t value);
 //! Stores a value in the native cache of an object local, marking its object with a real reference
 void qore_rt_object_slot_replace(uint64_t old_value, uint64_t value, ExceptionSink* xsink);
 
@@ -1257,6 +1294,60 @@ int64_t qore_rt_load_self_getter_bool_typed_aot(QoreAOTContext* ctx, const char*
 //! Load a member for use as a method-call base; preserves raw weak-reference results.
 uint64_t qore_rt_load_self_member_for_call(const char* member_name, ExceptionSink* xsink);
 
+//! Returns the restriction epoch that the calling code gets, as SandboxManager::getRestrictionEpoch() does (qore#7856)
+/** JIT and AOT code calls it in place of the static method (see qore_ir_is_restriction_epoch_call() in
+    lib/QoreIRToLLVM.cpp): a plain call with a native result, which raises nothing; 0 for restricted code
+*/
+int64_t qore_rt_restriction_epoch();
+
+//! The cache of one LoadSelfMember site of JIT or AOT code: the class-side resolution of the member (qore#7856)
+/** The layout is that of the zero-initialized LLVM global that QoreIRToLLVM::emitLoadSelfMember() emits for the
+    site: <tt>[QORE_SELF_MEMBER_SITE_CACHE_WORDS x i64]</tt>, in the image's writable data, so it needs no slot in the
+    AOT context and no change of the AOT image format.  Each entry is published with a sequence lock: \c seq is odd
+    while a thread writes the entry, and a reader that sees it change ignores the entry.  An entry is identified by
+    the instance serial of the object's class and of the class context (qore_class_private::getInstanceSerial()),
+    which no other class ever has, so an entry never matches a class created later at the address of a destroyed
+    one, nor the class of another Program that uses the same image; an empty entry has class serial 0, which no
+    class has.  See qore_rt_load_self_member_cached().
+*/
+struct QoreSelfMemberSiteCache {
+    static constexpr unsigned Entries = 4;
+    struct Entry {
+        //! the sequence lock of the entry: odd while it is written
+        uint64_t seq;
+        //! the instance serial of the object's class; 0 for an empty entry
+        uint64_t class_serial;
+        //! the instance serial of the class context; 0 for none
+        uint64_t ctx_serial;
+        //! the class context of the member's data (qore_class_private::runtimeGetMemberContext()), or nullptr
+        const void* member_class_ctx;
+        //! the hash of the member name in the key map of the object's data
+        uint64_t key_hash;
+    };
+    Entry entries[Entries];
+    //! the entry that a fill replaces when all are taken
+    uint64_t next;
+};
+
+//! the size of a QoreSelfMemberSiteCache in 64-bit words
+constexpr unsigned QORE_SELF_MEMBER_SITE_CACHE_WORDS = sizeof(QoreSelfMemberSiteCache) / sizeof(uint64_t);
+static_assert(sizeof(QoreSelfMemberSiteCache) % sizeof(uint64_t) == 0, "the site cache is a whole number of words");
+static_assert(alignof(QoreSelfMemberSiteCache) == alignof(uint64_t), "the site cache is aligned as an i64 array");
+
+//! As qore_rt_load_self_member(), with the class-side resolution of the member cached in the site's cache
+/** The value read and the exceptions raised are those of qore_rt_load_self_member(): a hit skips the member gate test
+    (an entry is only made for a member that the object's class declares, which the gate never reads), the
+    resolution of the member's class context and the hashing of its name; the access of the object's data (the
+    accessor member test, the read lock, the deleted object check and the lookup) is made as before.  A miss, or a
+    member that cannot be cached, takes the path of qore_rt_load_self_member().
+*/
+uint64_t qore_rt_load_self_member_cached(const char* member_name, QoreSelfMemberSiteCache* cache,
+        ExceptionSink* xsink);
+
+//! As qore_rt_load_self_member_for_call(), with the site cache of qore_rt_load_self_member_cached()
+uint64_t qore_rt_load_self_member_for_call_cached(const char* member_name, QoreSelfMemberSiteCache* cache,
+        ExceptionSink* xsink);
+
 //! Load a static class variable by class path and variable name; returns NaN-boxed QoreValue
 uint64_t qore_rt_load_static_var(QoreVarInfo* vi, const char* var_name, ExceptionSink* xsink);
 uint64_t qore_rt_load_static_var_for_call(QoreVarInfo* vi, const char* var_name, ExceptionSink* xsink);
@@ -1693,14 +1784,19 @@ uint64_t qore_rt_list_string_join_checked(uint64_t separator, uint64_t list,
 uint64_t qore_rt_list_string_join_identity_map_checked(uint64_t separator, uint64_t list,
         ExceptionSink* xsink);
 
+//! qore_rt_list_string_join_checked() and qore_rt_list_string_join_identity_map_checked() for a call of join(): an
+//! exception has the frame of join() (qore#7731)
+uint64_t qore_fast_join_list(uint64_t separator, uint64_t list, ExceptionSink* xsink);
+uint64_t qore_fast_join_list_identity_map(uint64_t separator, uint64_t list, ExceptionSink* xsink);
+
 //! Start and extend an accumulator owned exclusively by fused string-join IR.
 uint64_t qore_rt_string_join_start(uint64_t first, uint64_t separator, uint64_t value,
         ExceptionSink* xsink);
 uint64_t qore_rt_string_join_append(uint64_t accumulator, uint64_t separator, uint64_t value,
         ExceptionSink* xsink);
 
-//! Start a pseudo-method join accumulator using the separator's encoding.
-uint64_t qore_rt_string_method_join_start(uint64_t unused, uint64_t separator, uint64_t value,
+//! Start, extend and finish the join of a fused <list>::join() of a map (see the definition).
+uint64_t qore_rt_string_method_join_start(uint64_t first, uint64_t separator, uint64_t value,
         ExceptionSink* xsink);
 
 //! Format an exact list<int> with fixed %d metadata and join it in one pass.
@@ -1792,6 +1888,27 @@ int64_t qore_rt_list_append_element(uint64_t list_val, uint64_t value_val, int64
 //! \a point; with a positive drop \a limit, the count is the number skipped below the limit and the number after
 //! the skipped ones otherwise; returns 1 if an exception was raised.  See QoreIROpcode::CheckCancelEvery.
 int64_t qore_rt_check_cancel_every(int64_t count, int64_t point, int64_t limit, ExceptionSink* xsink);
+
+//! The two words that the inline cancellation poll of native code reads where a loop statement starts an iteration
+/** While both are 0, no cancellation, sandbox limit or program interrupt is pending for the thread, and
+    qore_check_cancel() would return false; any other value makes the poll call qore_rt_check_cancel_poll(), which
+    makes the check.  Native code reads both with 32-bit atomic loads (see "Inline polls of native code" in
+    design/cooperative-cancellation.md); the addresses stay valid for the rest of the native invocation that got them
+    on the thread that got them.
+*/
+struct QoreCancelPollWords {
+    //! the cancellation request bits of the thread (ThreadEntry::cancel_requested), or a word that is never 0
+    const std::atomic<unsigned>* thread_bits;
+    //! the number of sandbox managers with an interrupt requested (qore_sandbox_interrupt_count)
+    const std::atomic<int>* interrupt_count;
+};
+
+//! The cancellation check of a loop statement's iteration in native code, when its inline poll found a word set
+/** Checks as qore_check_cancel() does, with \a operation as the label, and stores the words that the poll of the
+    calling native invocation reads from now on in \a words (see QoreCancelPollWords); an exception is raised in
+    \a xsink.
+*/
+void qore_rt_check_cancel_poll(ExceptionSink* xsink, const char* operation, QoreCancelPollWords* words);
 
 //! Raises RANGE-ERROR if \a bound_val, the QoreIRRangeBound \a which of a range operator, is NOTHING; returns 1 if
 //! an exception was raised.  See QoreIROpcode::CheckRangeBound.
@@ -2018,6 +2135,15 @@ uint64_t qore_rt_coerce_value_weak_aot(QoreAOTContext* ctx, int32_t local_idx, u
         uint64_t* cleanup_ptr, ExceptionSink* xsink);
 uint64_t qore_rt_coerce_value_weak_aot_throwing(QoreAOTContext* ctx, int32_t local_idx, uint64_t value,
         uint64_t* cleanup_ptr, ExceptionSink* xsink);
+// the coercion of the value of an opaque assignment to a local, as of a weak one (qore#7619)
+uint64_t qore_rt_coerce_value_opaque(const QoreTypeInfo* ti, uint64_t value, uint64_t* cleanup_ptr,
+        ExceptionSink* xsink);
+uint64_t qore_rt_coerce_value_opaque_throwing(const QoreTypeInfo* ti, uint64_t value, uint64_t* cleanup_ptr,
+        ExceptionSink* xsink);
+uint64_t qore_rt_coerce_value_opaque_aot(QoreAOTContext* ctx, int32_t local_idx, uint64_t value,
+        uint64_t* cleanup_ptr, ExceptionSink* xsink);
+uint64_t qore_rt_coerce_value_opaque_aot_throwing(QoreAOTContext* ctx, int32_t local_idx, uint64_t value,
+        uint64_t* cleanup_ptr, ExceptionSink* xsink);
 
 // the store helpers of the assignment of an element to the variable of a foreach loop (see JITRuntime.cpp)
 uint64_t qore_rt_coerce_value_foreach(const QoreTypeInfo* ti, uint64_t value, uint64_t* cleanup_ptr,
@@ -2211,6 +2337,21 @@ uint64_t qore_rt_lv_path_compound(QoreIRLValuePathInstruction* inst, uint64_t* d
     uint64_t rhs_bits, ExceptionSink* xsink);
 uint64_t qore_rt_lv_path_compound_consume(QoreIRLValuePathInstruction* inst, uint64_t* dyn_vals,
     uint64_t rhs_bits, ExceptionSink* xsink);
+//! Applies += or -= to an element of a list<int> local with a native index (qore#5578)
+/** For an instruction of qore_ir_is_int_list_compound_shape() whose local is declared \c list<int>.  An inline integer
+    element of a list that only the variable holds is changed in place; any other case is made by the generic path, as
+    qore_rt_lv_path_compound() (or qore_rt_lv_path_compound_consume() with \a consume_rhs) makes it.
+
+    @param inst the lvalue path instruction
+    @param index the index of the element: the value of the path's dynamic index operand, or its constant index
+    @param rhs_bits the operand
+    @param consume_rhs nonzero if the reference to the operand passes to this function in every case
+    @param xsink for exceptions
+
+    @return the value of the element after the operation (an owned reference), NOTHING on exception
+*/
+uint64_t qore_rt_lv_path_int_list_compound(QoreIRLValuePathInstruction* inst, int64_t index, uint64_t rhs_bits,
+    int32_t consume_rhs, ExceptionSink* xsink);
 uint64_t qore_rt_self_member_compound_consume(const char* member_name, int32_t compound_op,
     uint64_t rhs_bits, ExceptionSink* xsink);
 uint64_t qore_rt_lv_path_unary(QoreIRLValuePathInstruction* inst, uint64_t* dyn_vals,
@@ -2231,6 +2372,9 @@ uint64_t qore_rt_lv_path_compound_aot(QoreAOTContext* ctx, int32_t slot, uint64_
     uint64_t rhs_bits, ExceptionSink* xsink);
 uint64_t qore_rt_lv_path_compound_consume_aot(QoreAOTContext* ctx, int32_t slot, uint64_t* dyn_vals,
     uint64_t rhs_bits, ExceptionSink* xsink);
+//! The AOT counterpart of qore_rt_lv_path_int_list_compound(); the instruction is the path of \a slot
+uint64_t qore_rt_lv_path_int_list_compound_aot(QoreAOTContext* ctx, int32_t slot, int64_t index, uint64_t rhs_bits,
+    int32_t consume_rhs, ExceptionSink* xsink);
 uint64_t qore_rt_lv_path_unary_aot(QoreAOTContext* ctx, int32_t slot, uint64_t* dyn_vals,
     ExceptionSink* xsink);
 uint64_t qore_rt_lv_path_binary_mut_aot(QoreAOTContext* ctx, int32_t slot, uint64_t* dyn_vals,
@@ -2306,6 +2450,54 @@ constexpr size_t QORE_RT_CROSS_MODULE_CALL_STATE_ALIGN = 16;
 QoreAOTContext* qore_rt_try_get_cross_module_fast_entry(QoreAOTContext* ctx, int32_t slot,
     const char* fast_symbol, const void** fast_fn);
 
+//! Calls a reference to an AOT function or an AOT closure through its call-reference entry (qore#5578)
+/** The helpers qore_rt_call_ref_<r>_<a>_v1() take no argument (\c 0) or one argument of a native kind (\c int,
+    \c float or \c bool, the latter as 0 or 1) and give a native value (\c int, \c float, \c bool as 0 or 1) or a
+    NaN-boxed value (\c value, which the caller owns).  qore_rt_call_ref_boxed_v1() takes NaN-boxed arguments, which
+    stay the caller's, and gives a NaN-boxed value.
+
+    The call is made only if the value is a plain reference to a user function or a plain closure whose variant has a
+    call-reference entry (UserVariantBase::getAOTCallRefEntry()) taking parameters of the kinds of the arguments and
+    returning a value of the kind of the result (any kind for a NaN-boxed result), and the checks of every call through
+    a reference without the generic call path pass (qore_rt_admit_function_reference() for a function, the checks of
+    qore_rt_call_ref_closure_t() for a closure, which also reads its captured values); the callee runs in the caller's
+    Program or in a module's, which the helper enters as for a direct call of another module's function; the helper
+    then pushes the frame of the call, calls the entry with the AOT context of the variant in the callee's Program,
+    pops the frame and returns 1, with an exception in \a xsink if the callee raised one.
+
+    @return 1 if the call was made (or refused with an exception, as the generic call path refuses it), with its value
+    in \a result; 0 if nothing was done (\a result is not written), and the caller makes the call through the generic
+    call path (qore_rt_call_closure_fast()); 2 (the helpers with a native result only) if the call was made through an
+    entry that returns a NaN-boxed value, which the caller owns and converts, in the bits of \a result (NOTHING if the
+    callee raised an exception)
+*/
+int qore_rt_call_ref_int_0_v1(uint64_t ref_bits, int64_t* result, ExceptionSink* xsink);
+int qore_rt_call_ref_int_int_v1(uint64_t ref_bits, int64_t a0, int64_t* result, ExceptionSink* xsink);
+int qore_rt_call_ref_int_float_v1(uint64_t ref_bits, double a0, int64_t* result, ExceptionSink* xsink);
+int qore_rt_call_ref_int_bool_v1(uint64_t ref_bits, int64_t a0, int64_t* result, ExceptionSink* xsink);
+int qore_rt_call_ref_float_0_v1(uint64_t ref_bits, double* result, ExceptionSink* xsink);
+int qore_rt_call_ref_float_int_v1(uint64_t ref_bits, int64_t a0, double* result, ExceptionSink* xsink);
+int qore_rt_call_ref_float_float_v1(uint64_t ref_bits, double a0, double* result, ExceptionSink* xsink);
+int qore_rt_call_ref_float_bool_v1(uint64_t ref_bits, int64_t a0, double* result, ExceptionSink* xsink);
+int qore_rt_call_ref_bool_0_v1(uint64_t ref_bits, int64_t* result, ExceptionSink* xsink);
+int qore_rt_call_ref_bool_int_v1(uint64_t ref_bits, int64_t a0, int64_t* result, ExceptionSink* xsink);
+int qore_rt_call_ref_bool_float_v1(uint64_t ref_bits, double a0, int64_t* result, ExceptionSink* xsink);
+int qore_rt_call_ref_bool_bool_v1(uint64_t ref_bits, int64_t a0, int64_t* result, ExceptionSink* xsink);
+int qore_rt_call_ref_value_0_v1(uint64_t ref_bits, uint64_t* result, ExceptionSink* xsink);
+int qore_rt_call_ref_value_int_v1(uint64_t ref_bits, int64_t a0, uint64_t* result, ExceptionSink* xsink);
+int qore_rt_call_ref_value_float_v1(uint64_t ref_bits, double a0, uint64_t* result, ExceptionSink* xsink);
+int qore_rt_call_ref_value_bool_v1(uint64_t ref_bits, int64_t a0, uint64_t* result, ExceptionSink* xsink);
+//! qore_rt_call_ref_<r>_<a>_v1() for NaN-boxed arguments and result
+int qore_rt_call_ref_boxed_v1(uint64_t ref_bits, const uint64_t* args, int nargs, uint64_t* result,
+    ExceptionSink* xsink);
+//! qore_rt_call_ref_boxed_v1() for a call that gives the cleanup slots of the temporaries among its arguments
+/** The entry borrows them; they are released in the frame of the call once it returns, unless an exception is pending
+    (the caller releases them then, after the value); a refused call releases them; if nothing was done (0), they are
+    untouched, for the generic call path (qore_rt_call_closure_fast_consume_args()); the same for a closure
+*/
+int qore_rt_call_ref_boxed_given_v1(uint64_t ref_bits, const uint64_t* args, uint64_t** arg_cleanups, int nargs,
+    uint64_t* result, ExceptionSink* xsink);
+
 //! Enters the Program of the callee of a native call of another module's function (qore#6035)
 /** Builds the call's state in \a state_buf (QORE_RT_CROSS_MODULE_CALL_STATE_SIZE bytes): the Program that runs the
     function, its entry, and the runtime parse options of its module's code, as qore_rt_call_direct_aot() sets them;
@@ -2324,6 +2516,9 @@ int qore_rt_object_is_valid(uint64_t value);
 //! Returns true when a value passes the date kind check @a flags (QoreDateKindGuardFlags) of a date<absolute> or
 //! date<relative> parameter; never raises.  Guards the native fast entry of a call with a date argument (#5730).
 int qore_rt_date_kind_matches(uint64_t value, int32_t flags);
+//! Returns 0 for a deleted object or a list or hash freed under a weak reference, which is no value for a type
+//! (qore#7760), else 1
+int qore_rt_value_is_live(uint64_t value);
 //! Raises OBJECT-ALREADY-DELETED unless the method-call receiver is valid.
 void qore_rt_check_valid_object_call_receiver(uint64_t value,
         ExceptionSink* xsink);
@@ -2425,11 +2620,6 @@ uint64_t qore_rt_call_method_fast(const QoreMethod* method, const AbstractQoreFu
 uint64_t qore_rt_call_method_fast_consume_args(const QoreMethod* method,
     const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups,
     int nargs, ExceptionSink* xsink);
-
-//! Fast call reference/closure call — takes the pre-evaluated call reference value and
-//! pre-evaluated args (both NaN-boxed). Calls ResolvedCallReferenceNode::execValue() directly,
-//! bypassing the dynamic_cast chain and AST node copy in qore_rt_call_with_args().
-uint64_t qore_rt_call_ref_fast(uint64_t ref_bits, uint64_t* args, int nargs, ExceptionSink* xsink);
 
 //! Fast function call with explicit target function pointer — used for multi-function LLVM
 //! module compilation where the callee's native code address is known at compile time.
@@ -2573,6 +2763,26 @@ uint64_t qore_rt_pseudo_string_lwr_noguard(uint64_t val_bits, ExceptionSink* xsi
 //! Fast no-guard pseudo-method: <string>::upr() for assigned string bases.
 uint64_t qore_rt_pseudo_string_upr_noguard(uint64_t val_bits, ExceptionSink* xsink);
 
+//! The fast path of tolower() for an argument proven to be an assigned string; an exception has the frame of tolower()
+uint64_t qore_fast_tolower_string(uint64_t val_bits, ExceptionSink* xsink);
+
+//! The fast path of toupper() for an argument proven to be an assigned string; an exception has the frame of toupper()
+uint64_t qore_fast_toupper_string(uint64_t val_bits, ExceptionSink* xsink);
+
+//! Fast no-guard pseudo-method: <string>::length() for assigned string bases; raises INVALID-ENCODING for text that is
+//! not valid in its encoding, in the frame of <string>::length()
+uint64_t qore_rt_pseudo_string_length_xsink_noguard(uint64_t val_bits, ExceptionSink* xsink);
+
+//! The fast path of substr() for a string argument proven to be assigned; an exception has the frame of substr()
+uint64_t qore_fast_substr_string(uint64_t val_bits, int64_t start, int64_t length, int32_t has_length,
+    ExceptionSink* xsink);
+
+//! The fast path of index() for assigned string arguments; an exception has the frame of index()
+uint64_t qore_fast_index_string(uint64_t val_bits, uint64_t substring_bits, int64_t offset, ExceptionSink* xsink);
+
+//! The fast path of rindex() for assigned string arguments; an exception has the frame of rindex()
+uint64_t qore_fast_rindex_string(uint64_t val_bits, uint64_t substring_bits, int64_t offset, ExceptionSink* xsink);
+
 //! Measure an assigned string after lower/upper-case conversion without retaining the result.
 int64_t qore_rt_pseudo_string_case_measure_native_noguard(uint64_t val_bits,
     int32_t upper, int32_t characters, ExceptionSink* xsink);
@@ -2675,6 +2885,44 @@ uint64_t qore_rt_pseudo_list_bool_guarded_aot(QoreAOTContext* ctx, int32_t slot,
 //! AOT guarded fast path for no-arg <list>::first() and <list>::last() pseudo-methods.
 uint64_t qore_rt_pseudo_list_value_guarded_aot(QoreAOTContext* ctx, int32_t slot, uint64_t base_bits,
     int32_t last, ExceptionSink* xsink);
+
+//! AOT call of the canonical <string>::split(string) variant with its defaults (lib/QoreAOTStringRuntime.cpp)
+/** @param ctx the AOT context of the caller
+    @param slot the slot of the call, whose prelinked target is the canonical variant
+    @param base_bits the receiver, borrowed
+    @param separator_bits the separator, borrowed
+    @param arg_cleanups the cleanup slots of the caller's temporary arguments, or nullptr; the caller clears them
+    after the call
+    @param xsink for exceptions
+
+    @return the list of the fields (an owned reference), or NOTHING if an exception was raised
+
+    A string receiver and separator (also a short string or a string enum member) are split as the builtin splits
+    them, in the builtin's frame, without an argument list; any other operand, and a call while a Program has a
+    debugger or with QORE_AOT_DISABLE_PRELINKED_CALLS set, takes the ordinary call
+    (qore_rt_dot_eval_pseudo_method_direct_aot_consume_args()), which takes the argument over
+*/
+uint64_t qore_rt_pseudo_string_split_guarded_aot(QoreAOTContext* ctx, int32_t slot, uint64_t base_bits,
+    uint64_t separator_bits, uint64_t** arg_cleanups, ExceptionSink* xsink);
+
+//! AOT call of the canonical trim(string, *string) variant with one argument (lib/QoreAOTStringRuntime.cpp)
+/** @param ctx the AOT context of the caller
+    @param slot the slot of the call, whose prelinked target is the canonical variant
+    @param value_bits the argument, borrowed
+    @param arg_cleanups the cleanup slots of the caller's temporary arguments, or nullptr; the caller clears them
+    after the call
+    @param xsink for exceptions
+
+    @return the trimmed copy of the string (an owned reference), or NOTHING if an exception was raised
+
+    A string argument (also a short string or a string enum member) is trimmed as the builtin trims it, in the
+    builtin's frame, without an argument list, if the call's Program is the thread's current Program; any other
+    argument or Program, and a call while a Program has a debugger or with QORE_AOT_DISABLE_PRELINKED_CALLS set,
+    takes the ordinary call
+    (qore_rt_call_direct_aot_consume_args()), which takes the argument over
+*/
+uint64_t qore_rt_string_trim_guarded_aot(QoreAOTContext* ctx, int32_t slot, uint64_t value_bits,
+    uint64_t** arg_cleanups, ExceptionSink* xsink);
 
 //! Direct static method call with pre-evaluated arguments — builds QoreListNode.
 //! Calls qore_method_private::eval() with nullptr for self.

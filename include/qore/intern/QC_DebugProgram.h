@@ -237,6 +237,39 @@ public:
       }
       v.discard(&xsink2);
    }
+   //! calls DebugProgram::onWarning() (qore#7789)
+   DLLLOCAL virtual void onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
+         ExceptionSink* xsink) override {
+      // a Program whose last reference has been released is being removed from the debugger; nothing is called
+      QoreObject* pgm_obj = qore_program_private::getProgramControl(pgm);
+      if (!pgm_obj) {
+         return;
+      }
+      ExceptionSink xsink2;
+      ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink2);
+      args->push(pgm_obj, nullptr);
+      args->push(new QoreStringNode(err), nullptr);
+      args->push(new QoreStringNode(desc), nullptr);
+      args->push(info ? info->hashRefSelf() : new QoreHashNode(autoTypeInfo), nullptr);
+      {
+         // as for the other callbacks (see callMethod()): the code of the debugger runs with the cancellation of the
+         // thread deferred, unless it is restricted, and with the options of the debugger object's Program
+         assert(qo->getProgram());
+         std::optional<QoreCancelDeferralHelper> cdh;
+         if (!qore_program_is_restricted(qo->getProgram())) {
+            cdh.emplace();
+         }
+         QoreCallbackCallerHelper caller(qo->getProgram());
+         qo->evalMethod("onWarning", *args, &xsink2);
+      }
+      // raised to the code that added the Program to the debugger; discarded at a debugger event (no xsink)
+      if (xsink && xsink2) {
+         xsink->assimilate(xsink2);
+      } else {
+         xsink2.clear();
+      }
+   }
+
    DLLLOCAL virtual void onExit(QoreProgram *pgm, const StatementBlock *blockStatement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) override {
       ExceptionSink xsink2;
       QoreValue params[2];

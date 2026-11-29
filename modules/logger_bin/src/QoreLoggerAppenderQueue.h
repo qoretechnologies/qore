@@ -37,6 +37,14 @@ constexpr int64 LOGGER_QUEUE_DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 
 class QoreLoggerAppenderQueue : public AbstractPrivateData {
 public:
+    //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
+    /** The lock is only tried: if it is held (also by the current thread, which can run Qore code with it held), the
+        values cannot be read safely now and nullptr is returned, so that the object is refused (fails closed)
+
+        @return a new list of the values (referenced), or nullptr if they cannot be read now
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck();
+
     //! Constructor with unlimited memory (backwards compatible)
     DLLLOCAL QoreLoggerAppenderQueue(QoreObject* self, QoreObject* qobj, QoreQueue& q)
             : self(self), qobj(qobj), q(q), max_bytes(-1), current_bytes(0) {
@@ -98,5 +106,8 @@ protected:
     QoreThreadLock byte_lock;           //!< Lock for byte limit coordination
     QoreCondition byte_cond;            //!< Condition for waiting on byte limit
 };
+
+//! the private data visitor of the class (qore#7848)
+DLLLOCAL QoreListNode* qore_logger_appender_queue_check_values(AbstractPrivateData* pd);
 
 #endif

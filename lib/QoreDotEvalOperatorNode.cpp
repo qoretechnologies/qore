@@ -344,11 +344,29 @@ int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& par
                 class_ctx = nullptr;
             }
             meth = qore_class_private::get(*const_cast<QoreClass*>(nqc))->parseFindAnyMethod(mname, class_ctx);
+            // a normal method of a parent class found for a class whose abstract methods, once resolved, can give it
+            // a method of the name: the call calls that method (qore#7411)
+            bool bind_pending = meth && strcmp(mname, "copy") && !meth->isStatic()
+                && !qore_class_private::get(*meth->getClass())->sameClass(*qore_class_private::get(*nqc))
+                && !qore_class_private::parseCalledAsOwnMethod(*meth, class_ctx)
+                && qore_class_private::get(*nqc)->parseAbstractMethodPending(mname);
             // a class that sandboxed code declared cannot call the private methods of a class that trusted code
-            // declared (qore#6843)
-            if (meth && strcmp(mname, "copy")
-                    && qore_class_private::parseCheckSandboxMethodAccess(loc, meth, class_ctx, false)) {
-                return -1;
+            // declared (qore#6843): the method that the call calls is checked, as for a call through an object of the
+            // class, so once the abstract methods are resolved if they can give the class a method of the name
+            // (qore#7644); a named call checks it when it is bound below
+            if (meth && strcmp(mname, "copy")) {
+                if (!bind_pending) {
+                    if (parseCheckBindMethodAccess(meth, *nqc)) {
+                        return -1;
+                    }
+                } else if (!named_args) {
+                    QoreDeferredMethodBindContext ctx(parse_context);
+                    qore_root_ns_private::get(*getRootNS())->parseDeferMethodBind(this,
+                        [this, ctx, nqc, meth]() mutable -> int {
+                            QoreDeferredMethodBindScope scope(ctx);
+                            return parseCheckBindMethodAccess(parseFindPendingBindMethod(*nqc, meth), *nqc);
+                        });
+                }
             }
             if (qore_class_private::parseNeedsReceiverDispatch(*nqc, meth)) {
                 return parseReceiverDispatch(parse_context, *nqc, *meth, typeInfo, readonly_receiver, err);
@@ -369,10 +387,7 @@ int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& par
                 parse_context.typeInfo = nullptr;
                 // a normal method of a parent class found for a class whose abstract methods, once resolved, can give
                 // it a method of the name: the names are bound once they are resolved (qore#7411)
-                if (!meth->isStatic()
-                        && !qore_class_private::get(*meth->getClass())->sameClass(*qore_class_private::get(*nqc))
-                        && !qore_class_private::parseCalledAsOwnMethod(*meth, class_ctx)
-                        && qore_class_private::get(*nqc)->parseAbstractMethodPending(mname)) {
+                if (bind_pending) {
                     QoreParseCallArgs call_args;
                     if (m->parseInitCallArgs(parse_context, call_args) && !err) {
                         err = -1;
@@ -382,17 +397,14 @@ int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& par
                     qore_root_ns_private::get(*getRootNS())->parseDeferMethodBind(this,
                         [this, ctx, call_args = std::move(call_args), nqc, meth, readonly_receiver]() mutable -> int {
                             QoreDeferredMethodBindScope scope(ctx);
-                            // the method that the call calls now that the abstract methods are resolved, found as when
-                            // the call was parsed
-                            qore_class_private* bind_class_ctx = parse_get_class_priv();
-                            if (bind_class_ctx
-                                    && !qore_class_private::parseCheckPrivateClassAccess(*nqc, bind_class_ctx)) {
-                                bind_class_ctx = nullptr;
+                            // the method that the call calls now that the abstract methods are resolved
+                            const QoreMethod* bm = parseFindPendingBindMethod(*nqc, meth);
+                            // the method that the call calls is checked, as by parseBindMethod() (qore#7644)
+                            if (parseCheckBindMethodAccess(bm, *nqc)) {
+                                return -1;
                             }
-                            const QoreMethod* nm = qore_class_private::get(*const_cast<QoreClass*>(nqc))
-                                ->parseFindAnyMethod(m->getName(), bind_class_ctx);
-                            return parseBindOrNothingNamedCall(scope.parse_context, nqc,
-                                nm && !nm->isStatic() ? nm : meth, readonly_receiver, &call_args, 0);
+                            return parseBindOrNothingNamedCall(scope.parse_context, nqc, bm, readonly_receiver,
+                                &call_args, 0);
                         });
                     return err;
                 }
@@ -499,7 +511,7 @@ int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& par
     }
 
     if (qore_class_private::parseNeedsReceiverDispatch(*qc, meth)) {
-        if (!m->isPseudo() && qore_class_private::parseCheckSandboxMethodAccess(loc, meth, parse_get_class_priv(), false)) {
+        if (parseCheckBindMethodAccess(meth, *qc)) {
             return -1;
         }
         return parseReceiverDispatch(parse_context, *qc, *meth, typeInfo, readonly_receiver, err);
@@ -640,18 +652,21 @@ int QoreDotEvalOperatorNode::parseBindOrNothingNamedCall(QoreParseContext& parse
 
 int QoreDotEvalOperatorNode::parseDeferredMethodBind(QoreParseContext& parse_context, const QoreClass* qc,
         const QoreMethod* meth, bool readonly_receiver, QoreParseCallArgs& call_args) {
-    // the method that the call calls now that the abstract methods are resolved, found as when the call was parsed
+    return parseBindMethod(parse_context, qc, parseFindPendingBindMethod(*qc, meth), readonly_receiver, &call_args,
+        0);
+}
+
+const QoreMethod* QoreDotEvalOperatorNode::parseFindPendingBindMethod(const QoreClass& qc, const QoreMethod* meth)
+        const {
+    // found as when the call was parsed
     qore_class_private* class_ctx = parse_get_class_priv();
-    if (class_ctx && !qore_class_private::parseCheckPrivateClassAccess(*qc, class_ctx)) {
+    if (class_ctx && !qore_class_private::parseCheckPrivateClassAccess(qc, class_ctx)) {
         class_ctx = nullptr;
     }
-    const QoreMethod* nm = qore_class_private::get(*const_cast<QoreClass*>(qc))->parseFindAnyMethod(m->getName(),
+    const QoreMethod* nm = qore_class_private::get(const_cast<QoreClass&>(qc))->parseFindAnyMethod(m->getName(),
         class_ctx);
     // the call keeps the method found when it was parsed if the lookup finds no other normal method
-    if (nm && !nm->isStatic()) {
-        meth = nm;
-    }
-    return parseBindMethod(parse_context, qc, meth, readonly_receiver, &call_args, 0);
+    return nm && !nm->isStatic() ? nm : meth;
 }
 
 int QoreDotEvalOperatorNode::parseReceiverDispatch(QoreParseContext& parse_context, const QoreClass& receiver,
@@ -695,13 +710,21 @@ int QoreDotEvalOperatorNode::parseReceiverDispatch(QoreParseContext& parse_conte
     return err ? err : rc;
 }
 
+int QoreDotEvalOperatorNode::parseCheckBindMethodAccess(const QoreMethod* meth, const QoreClass& receiver) const {
+    if (!meth || m->isPseudo()) {
+        return 0;
+    }
+    return qore_class_private::parseCheckSandboxMethodAccess(loc, meth, parse_get_class_priv(), false,
+        qore_class_private::get(receiver));
+}
+
 int QoreDotEvalOperatorNode::parseBindMethod(QoreParseContext& parse_context, const QoreClass* qc,
         const QoreMethod* meth, bool readonly_receiver, QoreParseCallArgs* call_args, int err) {
     assert(meth);
     const char* mname = m->getName();
     // a class that sandboxed code declared cannot call the private methods of a class that trusted code declared, on
     // any object (qore#6843)
-    if (!m->isPseudo() && qore_class_private::parseCheckSandboxMethodAccess(loc, meth, parse_get_class_priv(), false)) {
+    if (parseCheckBindMethodAccess(meth, *qc)) {
         return -1;
     }
 

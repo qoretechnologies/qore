@@ -64,6 +64,14 @@ struct QoreIRRegionRecord {
     std::vector<QoreIRInstruction*> values;
 };
 
+//! Returns true if an assignment to an lvalue of the type leaves every value of an lvalue of the identical declared
+//! type unchanged, with no conversion and no check that depends on the context of the assignment (qore#7856)
+/** The or-nothing forms of \c object, of a hashdecl type and of a complex hash or list type (not a soft list),
+    without a type parameter; NOTHING passes such a type unchanged.  A store to a local of such a type of the value of
+    a member of self of the identical type needs no conversion (QoreIRValueFacts::exact_lvalue_type).
+*/
+DLLLOCAL bool qore_ir_store_type_is_exact(const QoreTypeInfo* ti);
+
 class QoreIRBuilder {
 public:
     explicit QoreIRBuilder(QoreIRFunction* func = nullptr);
@@ -307,6 +315,11 @@ public:
     // Context setup/teardown for functional operators
     QoreIRInstruction* createPushImplicitArg(QoreIRValue value, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createSetImplicitArgv(QoreIRValue argv_list, const QoreProgramLocation* loc = nullptr);
+    //! A SetImplicitArgv with two operands: sets (\a value0, \a value1) as the implicit argument list of a foldl or
+    //! foldr expression in one of the thread's spare lists (thread_push_two_implicit_args()); its result, the old
+    //! arguments, is borrowed, as that of PushImplicitArg (qore#5809)
+    QoreIRInstruction* createSetImplicitArgs(QoreIRValue value0, QoreIRValue value1,
+        const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPopImplicitArg(QoreIRValue old_context, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPushImplicitElement(QoreIRValue index, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPopImplicitElement(QoreIRValue old_element, const QoreProgramLocation* loc = nullptr);
@@ -367,6 +380,13 @@ public:
     //! @param variant resolved call variant providing the declared return type
     void setCallResultOwnership(QoreIRValue value,
         const AbstractQoreFunctionVariant* variant);
+    //! Gives the value of a member of self the facts of the member's declared type (qore#7856)
+    /** The value is boxed and owned; \c exact_lvalue_type is set if the type is one that an assignment leaves a value
+        of the type unchanged with (qore_ir_store_type_is_exact())
+        @param value SSA result value of a LoadSelfMember instruction or invoke
+        @param member_type the declared type of the member, as the parser resolved it, or nullptr
+    */
+    void setSelfMemberFacts(QoreIRValue value, const QoreTypeInfo* member_type);
     QoreIRPhiInstruction* createPhi(const std::vector<QoreIRPhiIncoming>& incoming,
         const QoreProgramLocation* loc = nullptr,
         QoreIRPhiValueKind value_kind = QoreIRPhiValueKind::QoreValue);
@@ -552,6 +572,10 @@ public:
     //! With a valid \a result, the form that only clears the result of a ScopeExit past the cap (#6552)
     QoreIRInstruction* createReleaseHandedOverReturn(const QoreProgramLocation* loc = nullptr,
         QoreIRValue result = QoreIRValue());
+    //! Releases what the handler run has handed over, on the path of a debugger's request that abandons the return
+    //! (QoreIROpcode::HandlerAbandonReturn, qore#7625): with \a rc (RC_BREAK or RC_CONTINUE) only if the run of the
+    //! handler takes the request, with 0 at once
+    QoreIRInstruction* createHandlerAbandonReturn(int rc, const QoreProgramLocation* loc = nullptr);
 
     //! Sets the parse options that the top-level code runs with from here on (QoreIROpcode::SetCodeParseOptions)
     QoreIRInstruction* createSetCodeParseOptions(const QoreParseOptions& po, const QoreProgramLocation* loc = nullptr);

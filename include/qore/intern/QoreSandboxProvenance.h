@@ -6,10 +6,12 @@
 
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreParseOptions.h>
+#include <string>
 #include <vector>
 
 class AbstractQoreNode;
 class ResolvedCallReferenceNode;
+class QoreObject;
 class QoreSandboxContext;
 
 //! Immutable intersections; the constituent managers remain live, referenced policies.
@@ -88,9 +90,147 @@ class QoreObject;
     builtin class: the functional-domain restrictions of the creating code are recorded too if the code runs where the
     creating code is not on the stack (see qore_creation_origin_for()) (qore#6520, qore#6844)
     @param spans true if a base class of the object's class has the code of another Program
+    @param capability if not nullptr, set to true if the object is a capability (see qore_creation_by_lending_code())
+    @param undetached if not nullptr and the creation is detached from trusting sandboxes (see
+    qore_sandbox_call_detached()), set to the referenced context that the creation would have recorded without it
+    (for the owner of an object, see qore_object_private::setCreatorOwnership(); qore#7745), else left unchanged
+    @param builtin_class true for an object of a builtin class (also one of a binary module): its methods run where
+    the code that creates it is not on the stack, so the restrictions of that code are recorded, and a builtin method
+    that checks its caller when it runs applies them (qore#7039); they are restrictions of the creating code's own, so
+    a detached call does not leave out the context that records them (qore#7745)
+
+    In a detached call (qore_sandbox_call_detached()), the trusting managers that governed its caller are left out of
+    the context that is returned (nullptr if nothing else is recorded); the context of restricted code, and of code
+    with restrictions of its own, is captured as outside of it (qore#7745)
 */
 DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr,
-    bool spans = false, bool* capability = nullptr);
+    bool spans = false, bool* capability = nullptr, QoreSandboxContext** undetached = nullptr,
+    bool builtin_class = false);
+
+//! Calls code whose creations do not record the trusting sandboxes that govern its caller (qore#7745)
+/** See SandboxManager::callDetached(): refused (\c SANDBOX-CAPABILITY-ERROR) to restricted code and when a sandbox
+    that governs the caller has an isolation domain (or is mixed), and fails closed if the sandboxes cannot be resolved.
+    The code runs governed as its caller is (interrupts, limits, accounting); only the provenance that objects and call
+    references created while it runs record leaves out the managers that governed the caller when it was entered.
+
+    @param code the code to call
+    @param args the arguments, or nullptr
+    @param xsink for exceptions
+
+    @return the value that \a code returns
+*/
+DLLLOCAL QoreValue qore_sandbox_call_detached(const ResolvedCallReferenceNode* code, const QoreListNode* args,
+    ExceptionSink* xsink);
+
+//! Runs code while the creations of the current thread leave out the given managers (qore#7745)
+/** For library code that runs a call detached from sandboxes that it decided are trusting (the build of a
+    process-shared lazy value, see QoreLazySharedBase): nothing is checked here
+*/
+class QoreSandboxDetachHelper {
+public:
+    //! Leaves out the managers that \a ctx records (referenced while the helper exists); \a ctx may be nullptr
+    DLLLOCAL QoreSandboxDetachHelper(const QoreSandboxContext* ctx);
+    DLLLOCAL ~QoreSandboxDetachHelper();
+
+    //! Returns true if \a sm, or every member of it if it is a composition, is left out by this or an outer helper
+    DLLLOCAL bool omits(const QoreSandboxManager* sm) const;
+
+    DLLLOCAL QoreSandboxDetachHelper(const QoreSandboxDetachHelper&) = delete;
+    DLLLOCAL QoreSandboxDetachHelper& operator=(const QoreSandboxDetachHelper&) = delete;
+
+private:
+    //! the context that holds the managers, referenced, or nullptr
+    const QoreSandboxContext* ctx = nullptr;
+    //! the managers left out (the members of compositions)
+    std::vector<const QoreSandboxManager*> managers;
+    //! the outer helper on the thread, or nullptr
+    const QoreSandboxDetachHelper* previous = nullptr;
+    //! true if the helper is on the thread's stack
+    bool pushed = false;
+
+    DLLLOCAL bool omitsOne(const QoreSandboxManager* sm) const;
+};
+
+//! Returns true if a value carries no sandbox provenance and no code of a sandboxed Program (qore#7745)
+/** The rule of the process-wide registrations of trusted (governed) code (see
+    qore_check_process_wide_registration_of()) and of the values that the build of a process-shared lazy value
+    publishes: an object or a call reference (also in lists and hashes, in the members of objects at every access
+    level and in the objects of method references; each visited once; fails closed for a value nested too deeply or
+    too large, or whose members cannot be read now) passes if it
+    records no sandbox provenance and no restrictions of the code that created it, and its code (an object's class, a
+    closure's, function's or method's code) is not the code of a sandboxed Program (D1: such code is governed by that
+    Program's sandbox whoever calls it)
+
+    @param v the value
+    @param desc if not nullptr and the value does not pass, set to a description of the value that does not
+
+    @return true if the value passes
+*/
+DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true);
+
+//! Returns true if qore_check_process_wide_registration_of() would allow the registration, without an exception
+//! (SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); fails closed
+DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values, size_t count);
+//! Returns true if the sandboxes that govern the current code governed the creation of an object (qore#6842)
+/** For sandboxed code: true if every sandbox manager that governs the current code (the members of a composition) is
+    one of those that governed the creation of the object, as recorded in its provenance \a creation (the
+    provenance that an object created now would record is compared, see qore_capture_sandbox_provenance()).  False if
+    no manager governs the current code (code that is sandboxed only by its Program's flag), if \a creation is
+    nullptr, or if \a owned is false (an object that no sandbox owns: one that trusted code created, also while it
+    served sandboxed code), and if the sandboxes cannot be resolved: it fails closed.  The caller decides that the
+    code is sandboxed.
+*/
+DLLLOCAL bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool owned);
+//! Returns true if the owner rules apply to the code that \a sm governs: its enforcement level is tenant isolation
+/** The owner rules are the rules that keep the objects that a sandbox's code created apart from the code of other
+    sandboxes: the sandboxed write and read rules of non-public members and the owner checks of
+    SandboxManager::checkObjectOwnedByCaller().  qore_sandbox_current_code_created() decides with the governing managers
+    that the rules apply to only, and code that no such manager governs owns every object.  The one place that decides
+    which sandboxes the rules apply to (QoreSandboxManager::setEnforcementLevel())
+*/
+DLLLOCAL bool qore_sandbox_owner_rules_apply(const QoreSandboxManager& sm);
+//! Returns true if the calling code may change an object as its owner: trusted code, or sandboxed code whose
+//! sandbox created the object (qore#6842)
+/** The caller is sandboxed as decided by qore_caller_is_sandboxed(); see qore_sandbox_current_code_created()
+*/
+DLLLOCAL bool qore_caller_created_object(const QoreObject& obj);
+//! Returns the context of the current code that an object whose provenance is \a creation is transferred to, or
+//! nullptr (qore#6842)
+/** Only for code that a sandbox at the enforcement level of tenant isolation governs, every such sandbox of which
+    \a creation names (the object was created while that code was served); the context is referenced for the caller
+    and keeps the functional-domain restrictions of \a creation.  Fails closed (nullptr) if the sandboxes cannot be
+    compared
+*/
+DLLLOCAL QoreSandboxContext* qore_sandbox_transfer_owner_context(const QoreSandboxContext* creation);
+//! Returns the provenance of an object that trusted class code creates in a method of an object that a sandbox owns
+//! (qore#6842)
+/** The object is owned as the object whose method creates it, whose owner context is \a owner: the result names the
+    sandboxes of \a owner and also those of \a creation, the provenance captured for the creating code, that \a owner
+    does not name (such as a sandbox at the enforcement level of code safety), so that the restrictions of the creating
+    code keep governing the object; the sandboxes at the enforcement level of tenant isolation of \a creation are
+    those of \a owner already (the rule applies only then), so the owner of the object is the same.  Keeps the
+    functional-domain restrictions of \a creation (qore#6520).  Returns \a owner referenced if it names every sandbox
+    of \a creation and has the same restrictions, otherwise a new referenced context; nullptr if an allocation fails
+*/
+DLLLOCAL QoreSandboxContext* qore_sandbox_owned_creation_context(const QoreSandboxContext* owner,
+    const QoreSandboxContext* creation);
+//! Returns the owner of an object that a sandbox owns but whose owner context could not be made (qore#7921)
+/** When qore_sandbox_owned_creation_context() fails, the object is given this owner, which names no sandbox manager:
+    no sandboxed caller at the enforcement level of tenant isolation created it (qore_sandbox_current_code_created()),
+    so the owner rules refuse it to every such caller, and the reads of the whole object are refused to trusted code
+    that serves sandboxed code, as for an object that another sandbox owns; only code that no sandbox governs (or only
+    sandboxes at the enforcement level of code safety) reads it as a whole.  An object created by trusted class code in
+    a method of such an object takes this owner as well, and such an object cannot be transferred.
+
+    A static context that is never freed, made without allocating: it is referenced and dereferenced as any owner
+    context (its reference count never drops to zero), so the code that releases owners needs no special case
+*/
+DLLLOCAL QoreSandboxContext* qore_sandbox_unrecorded_owner();
+#ifdef DEBUG
+//! Makes the next \a count calls of qore_sandbox_owned_creation_context() fail as if no memory could be allocated
+//! (debug builds, for tests; qore#7921)
+DLLLOCAL void qore_dbg_fail_next_owned_creation_contexts(int count);
+#endif
 //! Returns the functional-domain restrictions that an object or call reference created now records (qore#6844)
 /** Its code runs for the code that creates it: the restrictions of that code are recorded if the code that it runs
     is the code of a module (a library module or one loaded by its path, also when module code creates it), whose
@@ -144,6 +284,12 @@ DLLLOCAL bool qore_program_is_restricted(const QoreProgram* pgm);
 //! As qore_program_is_restricted(), but returns -1 if the sandboxes cannot be resolved for lack of memory, so that
 //! each caller fails closed in its own direction (qore#7737)
 DLLLOCAL int qore_program_restricted_state(const QoreProgram* pgm);
+//! Returns 1 if a sandbox with tenant isolation governs the given Program itself, 0 if none does (it is not sandboxed,
+//! or every sandbox that governs it has the level QSEL_CODE_SAFETY), -1 if its sandboxes cannot be resolved for lack
+//! of memory (qore#7146)
+/** A Program marked sandboxed whose sandboxes are gone or that has none is isolated (fails closed)
+*/
+DLLLOCAL int qore_program_tenant_isolated_state(const QoreProgram* pgm);
 //! Returns true and the ID of the Program of the class of the object in \a id if a sandbox governs that Program
 /** As qore_object_program_is_sandboxed(), for the code that identifies the tenant whose code declares the class of an
     object (SandboxManager::getSandboxedProgramId(); qore#7110): the Program that declares the class, or else the first

@@ -3879,7 +3879,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             rethrow "CREATE-CHILD-PROVIDER-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
         }
         AbstractDataProvider child = createChildProviderImpl(name, fields, child_create_options);
-        if (logger && !child.logger) {
+        # the logger is passed on only to a child that the caller may change (issue 6842)
+        if (logger && !child.logger && SandboxManager::isObjectOwnedByCaller(child)) {
             child.setLogger(logger);
         }
         return child;
@@ -4889,7 +4890,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         *AbstractDataProvider child = resolveChildProvider(name);
         if (child) {
             propagateGenericApiCallSuppression(child);
-            if (logger && !child.logger) {
+            # the logger is passed on only to a child that the caller may change (issue 6842)
+            if (logger && !child.logger && SandboxManager::isObjectOwnedByCaller(child)) {
                 child.setLogger(logger);
             }
         }
@@ -4917,7 +4919,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 getName(), getChildProviderNames());
         }
         propagateGenericApiCallSuppression(provider);
-        if (logger && !provider.logger) {
+        # the logger is passed on only to a child that the caller may change (issue 6842)
+        if (logger && !provider.logger && SandboxManager::isObjectOwnedByCaller(provider)) {
             provider.setLogger(logger);
         }
         return provider;
@@ -5024,14 +5027,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return @ref True if the builder was successfully set (first call) or if the same builder is being
         re-registered; @ref False if a different builder is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller: the builder would run on the threads of
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the callback records the provenance of a sandbox (qore#7745): the builder would run on the threads of
         other tenants and of trusted code
 
         @since DataProvider 3.5
     */
     static bool setGenericApiCallChildBuilder(code<*AbstractDataProvider(object)> builder) [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        AbstractDataProvider::checkNotSandboxed("set the generic API call child builder");
+        AbstractDataProvider::checkNotRestricted("set the generic API call child builder", builder);
         if (cb_build_generic_api_call_child) {
             return cb_build_generic_api_call_child == builder;
         }
@@ -5042,22 +5046,32 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Clears the registered generic API call child builder
     /** This method is primarily for testing purposes.
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the callback records the provenance of a sandbox (qore#7745)
 
         @since DataProvider 3.5
     */
     static clearGenericApiCallChildBuilder() [dom=PROCESS_CONTROL] {
-        AbstractDataProvider::checkNotSandboxed("clear the generic API call child builder");
+        AbstractDataProvider::checkNotRestricted("clear the generic API call child builder", NOTHING);
         delete cb_build_generic_api_call_child;
     }
 
-    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if a sandbox governs the caller, who cannot change a process-wide callback
-    /** Uses Qore::SandboxManager::isSandboxed(), which also sees a sandbox under a policy barrier and is not restricted
+    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if the caller cannot change a process-wide callback with the given value
+    /** Code that is restricted or acts for restricted code cannot change it, also under a policy barrier, and code
+        that a trusted (governed) sandbox governs cannot set a callback that records the provenance of a sandbox or
+        runs the code of a sandboxed Program, which would run with the sandbox's interrupts and limits for every later
+        caller (Qore::SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); it creates such callbacks in
+        Qore::SandboxManager::callDetached().  Fails closed.
+
+        @param what what the caller tried to do, for the error
+        @param value the callback or callbacks set; @ref nothing for a removal or a lock
     */
-    private:internal static checkNotSandboxed(string what) {
-        if (SandboxManager::isSandboxed()) {
-            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that a sandbox governs cannot %s: it would run on the "
-                "threads of other tenants and of trusted code", what);
+    private:internal static checkNotRestricted(string what, auto value) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
+                "%s, nor code that a sandbox governs with a callback that records the provenance of a sandbox or runs "
+                "the code of a sandboxed Program: it would run on the threads of other tenants and of trusted code",
+                what);
         }
     }
 
@@ -5110,7 +5124,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             path =~ s/^\/+//;
         }
         map provider = provider.getChildProviderEx($1), path.split("/");
-        if (logger && !provider.logger) {
+        # the logger is passed on only to a child that the caller may change (issue 6842)
+        if (logger && !provider.logger && SandboxManager::isObjectOwnedByCaller(provider)) {
             provider.setLogger(logger);
         }
         return provider;
@@ -6289,7 +6304,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @note after this call, callbacks cannot be changed
     */
     static bool setDynamicValueCallbacks() [dom=PROCESS_CONTROL] {
-        AbstractDataProvider::checkNotSandboxed("lock the dynamic value callbacks");
+        AbstractDataProvider::checkNotRestricted("lock the dynamic value callbacks", NOTHING);
         if (!AbstractDataProvider::checkCallbacks()) {
             return !exists cb_resolve_value;
         }
@@ -6884,7 +6899,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     */
     static bool setDynamicValueCallbacks(code value_needs_resolution, code resolve_value) [dom=PROCESS_CONTROL] {
         # process-wide callbacks run on the threads of every caller, of other tenants and of trusted code
-        AbstractDataProvider::checkNotSandboxed("set the dynamic value callbacks");
+        AbstractDataProvider::checkNotRestricted("set the dynamic value callbacks",
+            (value_needs_resolution, resolve_value));
         if (!AbstractDataProvider::checkCallbacks()) {
             return value_needs_resolution == cb_value_needs_resolution && resolve_value == cb_resolve_value;
         }
@@ -6919,7 +6935,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             *code<auto(*hash<auto>)> list_contexts,
             *code<auto(string, string, *hash<auto>)> list_values) [dom=PROCESS_CONTROL] {
         # process-wide callbacks run on the threads of every caller, of other tenants and of trusted code
-        AbstractDataProvider::checkNotSandboxed("set the template callbacks");
+        AbstractDataProvider::checkNotRestricted("set the template callbacks",
+            (expand, resolve_type, list_contexts, list_values));
         if (template_callbacks_locked) {
             return expand == cb_expand_template && resolve_type == cb_resolve_template_type
                 && list_contexts == cb_list_template_contexts && list_values == cb_list_template_values;
@@ -6938,7 +6955,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @since DataProvider 3.3
     */
     static clearTemplateCallbacks() [dom=PROCESS_CONTROL] {
-        AbstractDataProvider::checkNotSandboxed("clear the template callbacks");
+        AbstractDataProvider::checkNotRestricted("clear the template callbacks", NOTHING);
         template_callbacks_locked = False;
         delete cb_expand_template;
         delete cb_resolve_template_type;

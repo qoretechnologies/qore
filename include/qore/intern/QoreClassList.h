@@ -94,7 +94,11 @@ private:
     */
     bool ns_vars : 1;
 
-    DLLLOCAL void deleteAll();
+    //! releases the classes; \a xsink as for qore_class_private::deref()
+    DLLLOCAL void deleteAll(ExceptionSink* xsink = nullptr);
+
+    //! adds copies of the classes of \a old to the list (see the copy constructor)
+    DLLLOCAL void copyFrom(const QoreClassList& old, const QoreParseOptions& po, ExceptionSink& xsink);
 
     //! releases the references of a class added to the list after its data was released
     /** A class can be added while the Program's data is released or afterwards (by a runtime module load in a
@@ -104,11 +108,15 @@ private:
     */
     DLLLOCAL void releaseAdded(cl_rec_t& rec);
 
-    //! adds a copy of a class; \a vars is true if the copy may share the values of its static variables
+    //! inserts the entry of a copy of a class, which then holds the copy; can throw std::bad_alloc before that
     /** The entry takes over the copy's reference to the values, if it has one (see
-        qore_class_private::takeWrapperVarRef()), and releases it at once if \a vars is false
+        qore_class_private::takeWrapperVarRef()); the caller then calls finishInternal() with it
     */
-    DLLLOCAL void addInternal(QoreClass* ot, bool priv, bool vars);
+    DLLLOCAL cl_rec_t& insertInternal(QoreClass* ot, bool priv);
+
+    //! finishes adding a copy with insertInternal(); \a vars is true if the copy may share the values of its static
+    //! variables, or the entry releases its reference to them at once; can throw std::bad_alloc
+    DLLLOCAL void finishInternal(cl_rec_t& rec, bool vars);
 
     //! returns true if a copy of the class in the given entry of this list may share the values of its static variables
     /** see qore_class_private::var_refs
@@ -130,9 +138,38 @@ public:
     DLLLOCAL int importSystemClasses(const QoreClassList& source, qore_ns_private* ns, ExceptionSink* xsink);
 
     DLLLOCAL int add(QoreClass* ot);
+
+    //! an entry of the list allocated before the class that it is for is made (see reserve(); qore#7840)
+    typedef hm_qc_t::node_type reserved_t;
+
+    //! allocates an entry for a class that addReserved() adds; can throw std::bad_alloc
+    /** So that a class can be added after it is made without an allocation that could fail and leave it in no
+        container (qore#7840)
+    */
+    DLLLOCAL reserved_t reserve();
+
+    //! adds a class with an entry allocated by reserve(); the class must not be in the list
+    /** Allocates nothing: the entry takes over the reference to the values of the static variables that the class
+        holds (see qore_class_private::takeWrapperVarRef()).  The caller then calls finishAdd() for the class, which
+        can raise an exception (std::bad_alloc) when the class is in the list already.
+    */
+    DLLLOCAL void addReserved(reserved_t&& entry, QoreClass* oc);
+
+    //! finishes adding a class with addReserved(): releases the references of the class that the list does not hold
+    //! if the Program's data has been released (see releaseAdded())
+    DLLLOCAL void finishAdd(QoreClass& oc);
+
+    //! returns the entry of the class with the given name, or nullptr; for the tests of the debug builds
+    DLLLOCAL const cl_rec_t* findEntry(const char* name) const;
     DLLLOCAL QoreClass* find(const char* name);
     DLLLOCAL const QoreClass* find(const char* name) const;
-    DLLLOCAL void resolveCopy();
+    //! resolves the copies of the classes of a copied namespace (qore_class_private::resolveCopy())
+    /** Nothing is resolved if a copy cannot be (qore_class_private::checkResolveCopy(): a class copied while a parent
+        class in its hierarchy was still getting base classes; qore#7704)
+
+        @return 0 if the copies were resolved, -1 if \c CLASS-COPY-ERROR was raised
+    */
+    DLLLOCAL int resolveCopy(ExceptionSink* xsink);
     DLLLOCAL void parseResolveHierarchy();
     DLLLOCAL void parseResolveClassMembers();
     DLLLOCAL int parseInit();

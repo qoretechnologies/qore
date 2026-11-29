@@ -1,5 +1,5 @@
 # The binary module API (include/qore/ModuleManager.h) and the hash of the installed public headers that it
 # was recorded for: tools/qore-module-api-headers.py checks them (design/module-api-version.md); after a
 # decision about a header change, record them with: tools/qore-module-api-headers.py --update
-api 2.3
-sha256 21921ff70c4adfe332b056c92b16ceb6655aed59a4c2181eb3ca7403d85b4c89
+api 2.4
+sha256 f31102d9676d6e7de64fc184c707e76b23d92732d491b03af0a330af21f74bd2

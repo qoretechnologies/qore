@@ -1322,7 +1322,12 @@ AbstractDataProviderType output_type = action.output_type;
     own code, with its provenance, for a module that sandboxed code loaded by its path, whose value is private.  Such
     a value is the exception to the rule above: the builder that a module loaded under a sandbox registered runs
     later, on the thread of its first reader, which can be another tenant or trusted code, and the other readers wait
-    for it.
+    for it.  getLazyValue() gives a value only to the code of the %Program that registered it (the module's code, also
+    when it serves a caller of the module), not to the code of a caller, of another module or of a tenant, also when
+    the module's code calls that code back.  The check identifies the code that makes the call of getLazyValue(): a
+    call that the module's code makes for a caller, with a callable and arguments that the caller gives it (a call
+    reference to getLazyValue() itself, for example), is the module's call, so a module does not call a callable of a
+    caller with the caller's arguments if they can include the ID of one of its values (issue #7601).
 
     The deferred initialization of an application, pending or lazy, runs on one thread at a time: a thread that
     uses the application while another thread initializes it waits until the initialization has ended.  A thread
@@ -1668,8 +1673,12 @@ public class DataProviderActionCatalog {
         */
         static *code lazy_worker_start = DataProviderActionCatalog::initLazyWorker();
 
-        #! Lazy values: ID -> the value; see registerLazyValue()
-        static hash<string, LazySharedValue> lazy_values = {};
+        #! Lazy values: ID -> \c value (the @ref Qore::Thread::LazySharedValue "LazySharedValue") and \c owner; see
+        #! registerLazyValue()
+        /** \c owner is the ID of the Program of the code that registered the value, the only code that getLazyValue()
+            gives it to (qore#6843)
+        */
+        static hash<string, hash<auto>> lazy_values = {};
 
         #! The lazy values that each thread reads and that were not built when it started to: TID -> value IDs
         /** The innermost read is last; set under @ref init_lck, and removed without a lock.  A thread reading a value
@@ -1677,9 +1686,6 @@ public class DataProviderActionCatalog {
             cycle check of the waits for the initialization of apps follows these waits too (see waitReaches())
         */
         static hash<string, list<string>> value_reads = {};
-
-        #! The last lazy value ID
-        static int lazy_value_seq = 0;
 
 %ifdef QoreDebug
         #! The number of jobs queued for the catalog worker since the process started; for tests (debug builds only)
@@ -1838,23 +1844,29 @@ public class DataProviderActionCatalog {
         sandboxed code, or by code that may not create the worker's capability), \a init runs at once for every
         caller.
 
-        @throw DATA-PROVIDER-REGISTRATION-DENIED sandboxed code registers a pending app (since %DataProvider 3.12)
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
+        through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
+        the provenance of a sandbox or runs the code of a sandboxed Program (create it in
+        Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
 
         @since DataProvider 3.0
     */
     static registerPendingApp(string app, code init, *string module_context) [dom=PROCESS_CONTROL] {
-        # an app name taken by sandboxed code would be denied to the module that owns it
-        DataProviderSandboxState::checkRegistration("application", app);
+        # an app name taken by restricted code would be denied to the module that owns it; code that a sandbox governs
+        # registers only an initialization that records no sandbox (qore#7745)
+        DataProviderSandboxState::checkRegistrationOf("application", app, init);
         # without a catalog worker (see initLazyWorker()), and for code that a sandbox governs, the registration runs
         # now, on this thread, so that no code registered under a sandbox runs later on another thread, where it could
-        # block other tenants or trusted code
+        # block other tenants or trusted code; for code that a sandbox governs, detached from it (see runInitNow())
         if (!lazy_worker_start || DataProviderActionCatalog::isGoverned()) {
             DataProviderActionCatalog::checkNotPending(app);
-            DataProviderActionCatalog::doInit({
-                "init": init,
-                "kind": "app",
-                "app": app,
-                "module_context": module_context ?? DataProviderActionCatalog::registrationModulePath(),
+            DataProviderActionCatalog::runInitNow(sub () {
+                DataProviderActionCatalog::doInit({
+                    "init": init,
+                    "kind": "app",
+                    "app": app,
+                    "module_context": module_context ?? DataProviderActionCatalog::registrationModulePath(),
+                });
             });
             return;
         }
@@ -1902,22 +1914,28 @@ public class DataProviderActionCatalog {
         When the module has no catalog worker, \a init runs at once, on the calling thread (see registerPendingApp());
         sandboxed code cannot register a pending action (see registerAction())
 
-        @throw DATA-PROVIDER-REGISTRATION-DENIED the code registering the action is sandboxed (since %DataProvider 3.12)
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
+        through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
+        the provenance of a sandbox or runs the code of a sandboxed Program (create it in
+        Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
 
         @since DataProvider 3.0
     */
     static registerPendingAppAction(string app, string action, code init) [dom=PROCESS_CONTROL] {
-        DataProviderSandboxState::checkRegistration("action", app + "/" + action);
+        # code that a sandbox governs registers only an initialization that records no sandbox (qore#7745)
+        DataProviderSandboxState::checkRegistrationOf("action", app + "/" + action, init);
         # without a catalog worker, and for code that a sandbox governs, the registration runs now, on this thread
         # (see registerPendingApp())
         if (!lazy_worker_start || DataProviderActionCatalog::isGoverned()) {
             DataProviderActionCatalog::checkNotPending(app, action);
-            DataProviderActionCatalog::doInit({
-                "init": init,
-                "kind": "action",
-                "app": app,
-                "action": action,
-                "module_context": DataProviderActionCatalog::registrationModulePath(),
+            DataProviderActionCatalog::runInitNow(sub () {
+                DataProviderActionCatalog::doInit({
+                    "init": init,
+                    "kind": "action",
+                    "app": app,
+                    "action": action,
+                    "module_context": DataProviderActionCatalog::registrationModulePath(),
+                });
             });
             return;
         }
@@ -1977,8 +1995,10 @@ public class DataProviderActionCatalog {
         reader calls \a init again
 
         @throw APP-ERROR the application is not registered
-        @throw DATA-PROVIDER-REGISTRATION-DENIED the code making the registration is sandboxed (since %DataProvider
-        3.12)
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
+        through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
+        the provenance of a sandbox or runs the code of a sandboxed Program (create it in
+        Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
 
         @par Example
         @code{.py}
@@ -1995,7 +2015,8 @@ DataProviderActionCatalog::registerLazyAppActions(AppName, sub () {
         @since %DataProvider 3.11
     */
     static registerLazyAppActions(string app, code init) [dom=PROCESS_CONTROL] {
-        DataProviderSandboxState::checkRegistration("lazy action registration", app);
+        # code that a sandbox governs registers only an initialization that records no sandbox (qore#7745)
+        DataProviderSandboxState::checkRegistrationOf("lazy action registration", app, init);
         # without a catalog worker (see initLazyWorker()), and for code that a sandbox governs (a module that sandboxed
         # code loads, also under a policy barrier), the
         # registration runs now, on this thread, as it did when it was not lazy: no code registered under a sandbox
@@ -2006,12 +2027,14 @@ DataProviderActionCatalog::registerLazyAppActions(AppName, sub () {
                 throw "APP-ERROR", sprintf("cannot register lazy actions for application %y, which is not "
                     "registered", app);
             }
-            DataProviderActionCatalog::doInitIntern({
-                "init": init,
-                "kind": "app",
-                "app": app,
-                "module_context": DataProviderActionCatalog::registrationModulePath(),
-                "module_name": DataProviderActionCatalog::registrationModuleName(),
+            DataProviderActionCatalog::runInitNow(sub () {
+                DataProviderActionCatalog::doInitIntern({
+                    "init": init,
+                    "kind": "app",
+                    "app": app,
+                    "module_context": DataProviderActionCatalog::registrationModulePath(),
+                    "module_name": DataProviderActionCatalog::registrationModuleName(),
+                });
             });
             return;
         }
@@ -2073,17 +2096,23 @@ DataProviderActionCatalog::registerLazyAppActions(AppName, sub () {
         The API is for modules: a value can only be registered while a module is being loaded, and lives until the
         end of the process, as the module's Program does.
 
+        The value belongs to the code that registers it: getLazyValue() gives it only to code of the same %Program
+        (the module's code, also when it reads the value for a caller of the module), and the ID is a random number,
+        which the module keeps in a \c private:internal static member, so that no other code can name or read the
+        value (qore#6843).
+
         @param builder the code that builds the value; it takes no arguments.  An exception that it raises is raised
         to the reader that built it, and the next reader builds the value again
 
         @return the ID of the value, for getLazyValue()
 
-        @throw DATA-PROVIDER-LAZY-VALUE-ERROR no module is being loaded
+        @throw DATA-PROVIDER-LAZY-VALUE-ERROR no module is being loaded, or the %Program of the calling code cannot be
+        identified
 
         @par Example:
         @code{.py}
 class MyProvider {
-    private {
+    private:internal {
         static int request_type_id = DataProviderActionCatalog::registerLazyValue(
             \MyProvider::buildRequestType());
         static *MyRequestType request_type;
@@ -2107,18 +2136,41 @@ class MyProvider {
             throw "DATA-PROVIDER-LAZY-VALUE-ERROR", "a lazy value can only be registered while a module is being "
                 "loaded";
         }
+        # the value belongs to the Program of the code that registers it; fails closed if it cannot be identified
+        int owner = DataProviderActionCatalog::getDirectCallerProgramId();
+        if (!owner) {
+            throw "DATA-PROVIDER-LAZY-VALUE-ERROR", "the code that registers a lazy value cannot be identified";
+        }
         # built on its first read; private for a module that sandboxed code loaded by its path (see LazySharedValue)
-        LazySharedValue v(builder);
+        hash<auto> v = {"value": new LazySharedValue(builder), "owner": owner};
         int id;
         {
             AutoLock al(lazy_worker_lck);
-            id = ++lazy_value_seq;
+            # a random ID, which no other code can guess
+            do {
+                id = get_random_bytes(8).toHex().substr(0, 15).toInt(16);
+            } while (!id || lazy_values{id.toString()});
             lazy_values{id.toString()} = v;
         }
         # a module whose load fails removes its values with its other registrations (see ImplicitModuleTransaction)
         string key = id.toString();
         ImplicitModuleTransaction::add(sub () { DataProviderActionCatalog::removeLazyValue(key); });
         return id;
+    }
+
+    #! Returns the ID of the Program of the code that called the method of this class that calls this method, or 0 if
+    #! it cannot be identified
+    /** The frame of the call of that method on the thread's call stack is the frame of the code that called it; its
+        Program is the Program of that code (a module's, also when a module's code calls it for a caller of the
+        module, and in the initialization of a module loaded at run time; a tenant's for a tenant's code, also in a
+        subclass of a module's class and in a closure of the tenant that a module's code calls), as every execution
+        mode records it (qore#7289, qore#7394)
+    */
+    private:internal static int getDirectCallerProgramId() {
+        # the innermost frames are the call of get_caller_program_id(), the call of this method and the call of the
+        # method, whose Program is that of the code that made the call: only the Program ID of that frame is read,
+        # without building a CallStackInfo hash (qore#7564, qore#7581); fails closed if it has none
+        return get_caller_program_id(2) ?? 0;
     }
 
     #! Removes a lazy value of a module whose load failed
@@ -2137,7 +2189,9 @@ class MyProvider {
         @note A reader waits for a value that another thread builds, also when it is loading a module: a builder must
         not load a module that one of its readers can be loading
 
-        @throw DATA-PROVIDER-LAZY-VALUE-ERROR no value is registered with the ID
+        @throw DATA-PROVIDER-LAZY-VALUE-ERROR no value is registered with the ID by the code of the %Program of the
+        calling code (only the code of the %Program that registered a value can read it), or the %Program of the
+        calling code cannot be identified
         @throw SHARED-INIT-ERROR the value is needed by its own builder, directly or through other values; this
         error repeats on every read (see @ref Qore::Thread::LazySharedValue::get() "LazySharedValue::get()" for the
         other errors of the build)
@@ -2146,14 +2200,26 @@ class MyProvider {
         another order of the same reads can succeed, and a lazy registration that fails with it runs again for the
         next reader
 
+        @note The calling code is the code that makes the call of this method: a call that the code of the registering
+        module makes with a callable and arguments that another caller gives it, such as a call reference to this
+        method, is the module's call (see @ref dataprovider_lazy_actions)
+
         @since %DataProvider 3.11
     */
     static auto getLazyValue(int id) {
         string key = id.toString();
-        *LazySharedValue v = lazy_values{key};
-        if (!v) {
-            throw "DATA-PROVIDER-LAZY-VALUE-ERROR", sprintf("no lazy value is registered with ID %d", id);
+        *hash<auto> e = lazy_values{key};
+        # only the code of the Program that registered the value can read it; fails closed if the calling code cannot
+        # be identified, and gives the same error as for an unknown ID; the Program ID of the frame of the call of this
+        # method is read here, as reading it costs much less than the call of a helper (see
+        # getDirectCallerProgramId())
+        # (the owner of a registered value is never 0: registerLazyValue() refuses code that it cannot identify, and
+        # the ID of a frame without a Program is NOTHING, which no owner equals)
+        if (!e || e.owner != get_caller_program_id(1)) {
+            throw "DATA-PROVIDER-LAZY-VALUE-ERROR", sprintf("no lazy value is registered with ID %d for the calling "
+                "code", id);
         }
+        LazySharedValue v = e.value;
         if (v.isBuilt()) {
             return v.get();
         }
@@ -2276,17 +2342,19 @@ int id = DataProviderActionCatalog::addCatalogChangeListener(rearm);
 on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         @endcode
 
-        @throw DATA-PROVIDER-LISTENER-ERROR the caller is sandboxed or acts for sandboxed code (see
-        @ref sandbox_process_wide_registries)
+        @throw DATA-PROVIDER-LISTENER-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the listener records the provenance of a sandbox or runs the code of a sandboxed Program (create it in
+        Qore::SandboxManager::callDetached()) (see @ref sandbox_process_wide_registries)
 
         @since %DataProvider 3.11
     */
     static int addCatalogChangeListener(DataProviderCatalogChangeListener listener) [dom=PROCESS_CONTROL] {
         # a listener runs on the threads that change the catalog, of other tenants and of trusted code; decided as
-        # for every process-wide registry (see Qore::SandboxManager::checkProcessWideRegistration())
-        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
-            throw "DATA-PROVIDER-LISTENER-ERROR", "code that is sandboxed or acts for sandboxed code cannot add a "
-                "catalog change listener: it would run on the threads of other code that changes the catalog";
+        # for every process-wide registry (see Qore::SandboxManager::checkProcessWideRegistrationOf(); qore#7745)
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(listener)) {
+            throw "DATA-PROVIDER-LISTENER-ERROR", "code that is restricted or acts for restricted code cannot add a "
+                "catalog change listener, nor code that a sandbox governs one that records the provenance of a "
+                "sandbox: it would run on the threads of other code that changes the catalog";
         }
         # taken before the listener lock, which is never held while the catalog lock is taken
         int since = getCatalogRevision();
@@ -2311,7 +2379,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     */
     static bool removeCatalogChangeListener(int id) [dom=PROCESS_CONTROL] {
         # sandboxed code cannot add a listener, so it removes none: the listeners are trusted code's (qore#6747)
-        DataProviderSandboxState::checkRegistration("catalog change listener", id.toString(), True);
+        DataProviderSandboxState::checkRegistrationOf("catalog change listener", id.toString(), NOTHING, True);
         string key = id.toString();
         int tid = gettid();
         AutoLock al(listener_lck);
@@ -2621,7 +2689,14 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     static registerDiscoveryInventoryProvider(string name,
             code<list<hash<DataProviderDiscoveryExpectedIdentityInfo>>()> provider) [dom=PROCESS_CONTROL] {
         # it would run in every index build, and could take a provider name from trusted code
-        DataProviderSandboxState::checkRegistration("discovery inventory provider", name);
+        DataProviderSandboxState::checkRegistrationOf("discovery inventory provider", name, provider);
+        # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
+        if (DataProviderSandboxState::detachRegistration()) {
+            DataProviderSandboxState::runRegistration(sub () {
+                DataProviderActionCatalog::registerDiscoveryInventoryProvider(name, provider);
+            });
+            return;
+        }
         if (!name.val()) {
             throw "INVALID-ARGUMENT-ERROR",
                 "a discovery inventory provider name cannot be empty";
@@ -2690,7 +2765,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         @since %DataProvider 3.8
     */
     static deregisterDiscoveryInventoryProvider(string name) [dom=PROCESS_CONTROL] {
-        DataProviderSandboxState::checkRegistration("discovery inventory provider", name, True);
+        DataProviderSandboxState::checkRegistrationOf("discovery inventory provider", name, NOTHING, True);
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         if (!exists discovery_inventory_provider_map{name}) {
             return;
@@ -3401,12 +3476,19 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @param app the application to register
 
         @throw APP-ERROR missing or invalid attributes, app already registered
-        @throw DATA-PROVIDER-REGISTRATION-DENIED the code registering the app is sandboxed
-        (Qore::SandboxManager::isSandboxed()) (since %DataProvider 3.12)
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
+        through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
+        the provenance of a sandbox or runs the code of a sandboxed Program (create it in
+        Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
     */
     static registerApp(hash<DataProviderAppInfo> app) [dom=PROCESS_CONTROL] {
-        # an app name taken by sandboxed code would be denied to the module that owns it
-        DataProviderSandboxState::checkRegistration("application", app.name ?? "");
+        # an app name taken by restricted code would be denied to the module that owns it
+        DataProviderSandboxState::checkRegistrationOf("application", app.name ?? "", app);
+        # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
+        if (DataProviderSandboxState::detachRegistration()) {
+            DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerApp(app); });
+            return;
+        }
         # check for required keys
         if (*hash<auto> missing = RequiredAppKeys - keys app) {
             throw "APP-ERROR", sprintf("Application is missing the following required keys: %y (app: %y)",
@@ -3958,7 +4040,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     */
     static *hash<DataProviderAppInfo> deregisterDynamicApp(string name) [dom=PROCESS_CONTROL] {
         # sandboxed code would remove an app that it does not own from every caller
-        DataProviderSandboxState::checkRegistration("application", name, True);
+        DataProviderSandboxState::checkRegistrationOf("application", name, NOTHING, True);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", sprintf("Cannot remove app %y from a context with restricted process control",
@@ -4103,14 +4185,22 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @param action the action to register
 
         @throw ACTION-ERROR missing or invalid attributes, action already registered
-        @throw DATA-PROVIDER-REGISTRATION-DENIED the code registering the action is sandboxed, also through a policy
-        barrier or a system-policy capability (since %DataProvider 3.12)
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
+        through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
+        the provenance of a sandbox or runs the code of a sandboxed Program (create it in
+        Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
 
         The \c app and \c action attributes must be unique for every action registered
     */
     static registerAction(hash<DataProviderActionInfo> action) [dom=PROCESS_CONTROL] {
-        # an action registered by sandboxed code would be decided by the declarations of an app it does not own
-        DataProviderSandboxState::checkRegistration("action", sprintf("%s/%s", action.app ?? "", action.action ?? ""));
+        # an action registered by restricted code would be decided by the declarations of an app it does not own
+        DataProviderSandboxState::checkRegistrationOf("action", sprintf("%s/%s", action.app ?? "", action.action ?? ""),
+            action);
+        # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
+        if (DataProviderSandboxState::detachRegistration()) {
+            DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerAction(action); });
+            return;
+        }
         *string module_path = DataProviderActionCatalog::registrationModulePath();
 
         # check for required keys
@@ -5234,8 +5324,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getAppFileApi()
     */
     static registerAppFileApi(string app, hash<DataProviderFileApiInfo> info) [dom=PROCESS_CONTROL] {
-        # sandboxed code would attach a file API to an app that it does not own
-        DataProviderSandboxState::checkRegistration("file API", app);
+        # restricted code would attach a file API to an app that it does not own
+        DataProviderSandboxState::checkRegistrationOf("file API", app, info);
+        # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
+        if (DataProviderSandboxState::detachRegistration()) {
+            DataProviderSandboxState::runRegistration(sub () {
+                DataProviderActionCatalog::registerAppFileApi(app, info);
+            });
+            return;
+        }
         if (info.read_mode != DPFR_DATA && info.read_mode != DPFR_URL) {
             throw "FILE-API-ERROR", sprintf("application %y: read_mode %y is invalid; expecting %y or %y", app,
                 info.read_mode, DPFR_DATA, DPFR_URL);
@@ -5309,7 +5406,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @since %DataProvider 3.6
     */
     static *hash<DataProviderFileApiInfo> deregisterAppFileApi(string app) [dom=PROCESS_CONTROL] {
-        DataProviderSandboxState::checkRegistration("file API", app, True);
+        DataProviderSandboxState::checkRegistrationOf("file API", app, NOTHING, True);
         return DataProviderActionCatalog::removeAppFileApi(app);
     }
 
@@ -6729,6 +6826,21 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
     }
 
+    #! Runs a registration's initialization now, on this thread: for code that a sandbox governs, detached from it
+    /** The initialization, which the caller registered and which therefore records no sandbox (see
+        DataProviderSandboxState::checkRegistrationOf()), registers in the catalog values that every caller uses; for
+        code that a trusted (governed) sandbox governs it runs in Qore::SandboxManager::callDetached(), so that what it
+        creates does not record that sandbox, whose interrupts and limits would reach every later caller (qore#7745);
+        it still runs governed by it
+    */
+    private:internal static runInitNow(code c) {
+        if (DataProviderActionCatalog::isGoverned()) {
+            SandboxManager::callDetached(c);
+        } else {
+            c();
+        }
+    }
+
     #! Returns @ref True if a sandbox governs the current thread's code, also through a policy barrier
     /** Every decision the catalog makes on where code runs uses this: Qore::SandboxManager::isSandboxed() sees the
         sandbox of the code being served also under a policy barrier (Qore::SandboxManager::callWithSystemPolicy())
@@ -7187,8 +7299,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             _lazy_reg_id = save_reg;
             _trusted_deferred_init = save_deferred;
         }
-        # sandboxed code registers no deferred initialization, so this one was registered by trusted code, which may
-        # register also when a sandboxed reader runs it (see DataProviderSandboxState::checkRegistration())
+        # restricted code registers no deferred initialization, and code that a sandbox governs only one that records
+        # no sandbox (qore#7745), so this one is trusted code's or library code's, which may register also when a
+        # sandboxed reader runs it (see DataProviderSandboxState::checkRegistrationOf())
         _trusted_deferred_init = True;
         # set only for lazy action registrations; see replaceAction()
         _lazy_reg_id = h.reg_id;
@@ -7237,6 +7350,10 @@ thread_local *int _lazy_reg_id;
 
 #! True while the current thread runs a deferred initialization that trusted code registered; module-private
 thread_local *bool _trusted_deferred_init;
+
+#! True while the current thread runs a registration that the value-aware checks allowed for code that a trusted
+#! (governed) sandbox governs, detached from it (see DataProviderSandboxState::runRegistration()); module-private
+thread_local *bool _checked_registration;
 
 #! The lazy values that the current thread reads (\c "v:" + ID) and the apps that it initializes (\c "a:" + app),
 #! innermost last; see DataProviderActionCatalog::readLazyValue()

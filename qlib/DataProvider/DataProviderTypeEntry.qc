@@ -520,14 +520,14 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     /** @param n the new sequence start number, if the number is negative, negative IDs will be assigned
 
         @throw TYPE-ID-ERROR Cannot set the ID start after IDs have already been assigned
-        @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             sequence, which is process-wide (see @ref sandbox_process_wide_registries)
 
         @since DataProvider 3.0
     */
     static setEpheremalIdStart(int n) {
         # the sequence is process-wide (qore#6744)
-        SandboxManager::checkProcessWideRegistration("change the data provider type ID sequence");
+        SandboxManager::checkProcessWideRegistrationOf("change the data provider type ID sequence", NOTHING);
         int c = seq.getCurrent();
         if (c != 1) {
             throw "TYPE-ID-ERROR", sprintf("Cannot set sequence start; %d IDs have already been assigned", c);
