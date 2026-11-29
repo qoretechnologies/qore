@@ -1550,8 +1550,11 @@ const QoreNetworkSecurityManager& QoreSandboxManager::network() const {
 }
 
 // Enforcement views report the tightest positive constituent limit; zero means unlimited.
+// The manager is the one whose own limit is given (never null): its members are read with the overload for a manager,
+// as the null check of the one for a pointer, made after its own limit was read, gave GCC a path on which that limit
+// was read through a null pointer once the getters are inlined (qore#7936)
 template <typename T>
-static T sandbox_intersection_limit(const QoreSandboxManager* manager, T own,
+static T sandbox_intersection_limit(const QoreSandboxManager& manager, T own,
         T (QoreSandboxManager::*get)() const) {
     if (const auto* members = QoreSandboxComposition::members(manager)) {
         for (const auto* member : *members) {
@@ -1666,7 +1669,7 @@ void QoreSandboxManager::setMaxThreads(int count) {
 }
 
 int QoreSandboxManager::getMaxThreads() const {
-    return sandbox_intersection_limit<int>(this, max_threads.load(), &QoreSandboxManager::getMaxThreads);
+    return sandbox_intersection_limit<int>(*this, max_threads.load(), &QoreSandboxManager::getMaxThreads);
 }
 
 //! true once a sandbox has an isolation domain: until then no sandbox can be mixed (see
@@ -1837,7 +1840,7 @@ void QoreSandboxManager::setWallTimeLimit(int64 ms) {
 }
 
 int64 QoreSandboxManager::getWallTimeLimit() const {
-    return sandbox_intersection_limit<int64>(this, wall_time_limit.load(), &QoreSandboxManager::getWallTimeLimit);
+    return sandbox_intersection_limit<int64>(*this, wall_time_limit.load(), &QoreSandboxManager::getWallTimeLimit);
 }
 
 void QoreSandboxManager::setCPUTimeLimit(int64 ms) {
@@ -1845,7 +1848,7 @@ void QoreSandboxManager::setCPUTimeLimit(int64 ms) {
 }
 
 int64 QoreSandboxManager::getCPUTimeLimit() const {
-    return sandbox_intersection_limit<int64>(this, cpu_time_limit.load(), &QoreSandboxManager::getCPUTimeLimit);
+    return sandbox_intersection_limit<int64>(*this, cpu_time_limit.load(), &QoreSandboxManager::getCPUTimeLimit);
 }
 
 void QoreSandboxManager::setMemoryLimit(int64 bytes) {
@@ -1853,7 +1856,7 @@ void QoreSandboxManager::setMemoryLimit(int64 bytes) {
 }
 
 int64 QoreSandboxManager::getMemoryLimit() const {
-    return sandbox_intersection_limit<int64>(this, mem_account->limit.load(std::memory_order_relaxed),
+    return sandbox_intersection_limit<int64>(*this, mem_account->limit.load(std::memory_order_relaxed),
         &QoreSandboxManager::getMemoryLimit);
 }
 
@@ -1866,7 +1869,7 @@ void QoreSandboxManager::setMaxStackSize(int64 bytes) {
 }
 
 int64 QoreSandboxManager::getMaxStackSize() const {
-    return sandbox_intersection_limit<int64>(this, max_stack_size.load(), &QoreSandboxManager::getMaxStackSize);
+    return sandbox_intersection_limit<int64>(*this, max_stack_size.load(), &QoreSandboxManager::getMaxStackSize);
 }
 
 bool QoreSandboxManager::networkRestricts() const {
