@@ -18036,11 +18036,11 @@ static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const
     return false;
 }
 
+//! the check of qore_check_cancel_impl() when a request may be pending: out of line, as its frame (the strings of the
+//! exceptions that it raises) is not needed by the check that finds none
 template <bool check_sandbox>
-static bool qore_check_cancel_impl(ThreadData* td, ExceptionSink* xsink, const char* operation) {
-#ifdef DEBUG
-    ++cancel_check_count;
-#endif
+static QORE_INTERN_NOINLINE bool qore_check_cancel_pending(ThreadData* td, ExceptionSink* xsink,
+        const char* operation) {
     if (!qore_check_cancel_intern<check_sandbox>(td, xsink, operation)) {
         return false;
     }
@@ -18049,6 +18049,20 @@ static bool qore_check_cancel_impl(ThreadData* td, ExceptionSink* xsink, const c
         ++td->cancel_raise_count;
     }
     return true;
+}
+
+template <bool check_sandbox>
+static bool qore_check_cancel_impl(ThreadData* td, ExceptionSink* xsink, const char* operation) {
+#ifdef DEBUG
+    ++cancel_check_count;
+#endif
+    // no request of the thread and no interrupt requested of any manager: the check finds nothing (as
+    // qore_check_cancel_intern() would, which makes the same loads first), without its frame (qore#7936)
+    if (!thread_list.getCancelBits(td ? td->tid : 0)
+            && (!check_sandbox || !qore_sandbox_interrupt_count.load(std::memory_order_seq_cst))) {
+        return false;
+    }
+    return qore_check_cancel_pending<check_sandbox>(td, xsink, operation);
 }
 
 bool qore_check_cancel(ExceptionSink* xsink, const char* operation) {
