@@ -95,6 +95,7 @@ string sub dir_path(Dir d) {
         addTestCase("the user methods of a class of restricted code", \userMethodTest());
         addTestCase("the form of a path follows the code that gets it", \pathFormTest());
         addTestCase("the recorded restrictions", \recordedTest());
+        addTestCase("the parse restrictions of copies", \copyParseTest());
         set_return_value(main());
     }
 
@@ -175,6 +176,40 @@ string sub dir_path(Dir d) {
         assertTrue(tenant_made.copy().callerRestrictsDomain(DOM_EXTERNAL_INFO), "a copy of a restricted object");
         # a copy that the host makes of its own object has none
         assertFalse(host_made.copy().callerRestrictsDomain(DOM_EXTERNAL_INFO), "a copy of the host's object");
+    }
+
+    #! a copy keeps the copier's restrictions for the code that its builtin methods parse (issue #7039)
+    /** The creator of the source may lift the restrictions of its children (%no-child-restrictions), so the
+        restriction that it shares with the copier does not count for the source's parses; it counts for the copy,
+        whose copier may not lift it
+    */
+    copyParseTest() {
+        Program exempt(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        exempt.parse("%modern
+class XProbe inherits Qore::CppApiTest::ProgramContextProbe {
+}
+object sub make() {
+    return new Qore::CppApiTest::ProgramContextProbe();
+}
+object sub make_sub() {
+    return new XProbe();
+}", "exempt");
+        Program copier(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        copier.parse("%modern
+object sub copy_of(object o) {
+    return o.copy();
+}", "copier");
+        string code = "string sub f() { return backquote('echo parsed'); }";
+        foreach string make in ("make", "make_sub") {
+            object source = exempt.callFunction(make);
+            Program p(PO_NEW_STYLE);
+            source.parseInto(p, code, "source");
+            assertEq("parsed\n", p.callFunction("f"), make + ": the source's creator may lift the restriction");
+
+            object copy = copier.callFunction("copy_of", source);
+            Program p2(PO_NEW_STYLE);
+            assertThrows("PROGRAM-ERROR", \copy.parseInto(), (p2, code, "copy"), make + ": the copier's restriction");
+        }
     }
 
     #! the form of a path that a builtin method returns follows the code that gets it, not the object's creator

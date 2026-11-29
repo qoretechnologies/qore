@@ -180,6 +180,8 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
             builtin_origin_ctx.reset(new QoreSandboxContext(false));
             builtin_origin_ctx->origin_restrictions = origin;
             builtin_origin_ctx->builtin_origin = true;
+            // the restrictions for the Programs that the builtin methods create, as for the creating code (qore#7039)
+            qore_record_program_creation_restrictions(*builtin_origin_ctx);
         }
     }
     // in a detached call, the context that the creation would have recorded without it, for the owner (qore#7745)
@@ -2997,23 +2999,35 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
     // the restrictions of the code that copies an object of a builtin class, recorded when the copy was created (see
     // qore_capture_sandbox_provenance()), are kept with those of the source's creator: the copy's builtin methods run
     // where the copying code is not on the stack, as the source's do (qore#7039); its sandbox stays the source's
-    QoreParseOptions copier_origin = sandbox_provenance && theclass->isSystem()
-        ? sandbox_provenance->origin_restrictions & ~(src ? src->origin_restrictions : QoreParseOptions())
-        : QoreParseOptions();
+    // (and its restrictions for the Programs that the copy's builtin methods create, with the source's: a copier whose
+    // origin the source's covers can still have stricter ones)
+    QoreParseOptions copier_origin;
+    QoreParseOptions copier_creation;
+    const QoreParseOptions src_creation = src ? src->getProgramCreationRestrictions() : QoreParseOptions();
+    if (sandbox_provenance && theclass->isSystem()) {
+        copier_origin = sandbox_provenance->origin_restrictions
+            & ~(src ? src->origin_restrictions : QoreParseOptions());
+        copier_creation = sandbox_provenance->getProgramCreationRestrictions() & ~src_creation;
+    }
     // the same for the builtin origin of an object of a class that inherits a builtin class: the copier's (set when the
     // copy was created) with the source's; allocated before anything is changed
     std::unique_ptr<QoreSandboxContext> new_builtin_origin;
     QoreSandboxContext* src_bo = source.builtin_origin;
-    if (src_bo && builtin_origin && (builtin_origin->origin_restrictions & ~src_bo->origin_restrictions)) {
+    if (src_bo && builtin_origin && ((builtin_origin->origin_restrictions & ~src_bo->origin_restrictions)
+            || (builtin_origin->getProgramCreationRestrictions() & ~src_bo->getProgramCreationRestrictions()))) {
         new_builtin_origin.reset(new QoreSandboxContext(false));
         new_builtin_origin->origin_restrictions = src_bo->origin_restrictions | builtin_origin->origin_restrictions;
         new_builtin_origin->builtin_origin = true;
+        new_builtin_origin->setProgramCreationRestrictions(src_bo->getProgramCreationRestrictions()
+            | builtin_origin->getProgramCreationRestrictions());
     }
     QoreSandboxContext* prov;
-    if (copier_origin) {
+    if (copier_origin || copier_creation) {
         // allocated before anything is changed: std::bad_alloc leaves the copy as it was
         prov = new QoreSandboxContext(src, QoreSandboxContext::CopyGoverning::Copy);
         prov->origin_restrictions |= copier_origin;
+        // the restrictions of the source's creator and the copier for the creation of Programs (qore#7039)
+        prov->setProgramCreationRestrictions(src_creation | sandbox_provenance->getProgramCreationRestrictions());
     } else {
         prov = src;
         if (prov) {

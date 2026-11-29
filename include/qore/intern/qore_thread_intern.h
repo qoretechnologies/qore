@@ -1638,6 +1638,35 @@ public:
     //! only for the builtin code of the call that applied it, not for code that runs after a switch to another Program
     //! since (the object's own user methods that the builtin method calls back) (qore#7039)
     bool builtin_origin = false;
+    //! true if @ref program_creation_restrictions holds the restrictions for the creation of Programs (qore#7039)
+    bool program_creation_set = false;
+    //! The restrictions that a Program that the code that created an object of a builtin class would create takes
+    /** Recorded with the restrictions of that code (@ref origin_restrictions) for the object's builtin methods
+        (qore_record_program_creation_restrictions()): the creation of a Program and the parsing of code in one count
+        these instead (qore_caller_program_creation_restrictions()), as they would for that code itself: the
+        restrictions of a Program with PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code do not
+        count, as that code could create such a Program itself (qore#7039)
+    */
+    QoreParseOptions program_creation_restrictions;
+
+    //! Returns the restrictions that the creation of a Program or the parsing of code counts for this context
+    /** @ref program_creation_restrictions if recorded, otherwise @ref origin_restrictions (qore#7039)
+    */
+    DLLLOCAL const QoreParseOptions& getProgramCreationRestrictions() const {
+        return program_creation_set ? program_creation_restrictions : origin_restrictions;
+    }
+
+    //! Sets the restrictions for the creation of Programs (@ref program_creation_restrictions; qore#7039)
+    DLLLOCAL void setProgramCreationRestrictions(const QoreParseOptions& restrictions) {
+        program_creation_restrictions = restrictions;
+        program_creation_set = true;
+    }
+
+    //! Takes the restrictions for the creation of Programs that \a other records, or none (qore#7039)
+    DLLLOCAL void copyProgramCreationRestrictions(const QoreSandboxContext& other) {
+        program_creation_restrictions = other.program_creation_restrictions;
+        program_creation_set = other.program_creation_set;
+    }
     //! The generation of the work of the capturing code, for a continuation (runtime_get_thread_generation()), or 0
     /** The work that the context continues on another thread (a step or a callback of a poll operation, the callback
         of a timer) runs with it: a worker of the async I/O controller does not share one generation between the work
