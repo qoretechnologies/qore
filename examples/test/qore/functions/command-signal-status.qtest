@@ -17,13 +17,26 @@
     status of a command does not depend on the shell of the system.  The commands run the signalled process both
     ways on every system: as a child of the shell (a command after it keeps the shell from running it in its own
     process) and as the shell's own process (\c exec, and a shell that signals itself).
+
+    A signal that the process inherited as ignored (\c nohup ignores \c SIGHUP) cannot end the shell, which cannot
+    reset such a signal (POSIX), and backquote() and system() keep the dispositions that they inherited: the test
+    uses only the signals that the shell does not ignore (SIGKILL cannot be ignored), and runs itself once with
+    signals ignored on entry, which must give the same results.
 */
 class CommandSignalStatusTest inherits QUnit::Test {
+    private {
+        #! the signals used, once probed (see signals())
+        list<hash<auto>> sigs;
+    }
+
     constructor() : Test("CommandSignalStatusTest", "1.0") {
         addTestCase("a signal ends a child of the shell", \childOfShell());
         addTestCase("a signal ends the shell's own process", \shellProcess());
         addTestCase("the output before the signal is kept", \outputBeforeSignal());
         addTestCase("normal exits and failed commands", \normalExits());
+        if (!ENV.QORE_CMD_SIGNAL_STATUS_CHILD) {
+            addTestCase("independent of the dispositions that the process inherited", \inheritedDispositions());
+        }
         set_return_value(main());
     }
 
@@ -53,12 +66,27 @@ class CommandSignalStatusTest inherits QUnit::Test {
     #! the output that the command wrote before the signal ended it is returned with the status
     outputBeforeSignal() {
         int rc;
-        string out = backquote("echo before; exec sh -c 'kill -TERM $$'", \rc);
+        string out = backquote("echo before; exec sh -c 'kill -KILL $$'", \rc);
         assertEq("before\n", out);
-        assertEq(128 + SIGTERM, rc);
-        out = backquote("echo before; sh -c 'kill -TERM $$'; exit $?", \rc);
+        assertEq(128 + SIGKILL, rc);
+        out = backquote("echo before; sh -c 'kill -KILL $$'; exit $?", \rc);
         assertEq("before\n", out);
-        assertEq(128 + SIGTERM, rc);
+        assertEq(128 + SIGKILL, rc);
+    }
+
+    #! the test gives the same results when the signals that it uses are ignored on entry, as under \c nohup
+    inheritedDispositions() {
+        # the signals are ignored before the shell executes the test's own interpreter with the test (no execution
+        # mode: its checks are those of its own process)
+        string cmd = sprintf("trap '' HUP TERM ABRT INT; QORE_CMD_SIGNAL_STATUS_CHILD=1; "
+            "export QORE_CMD_SIGNAL_STATUS_CHILD; exec %s %s 2>&1", quote(QORE_ARGV[0]), quote(get_script_path()));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, out);
+        assertRegex("Ran 4 test cases, 4 succeeded", out);
+        # the child saw the signals ignored, and left them out (SIGHUP as under nohup; which of the others the
+        # library resets for the commands that it starts is its own choice)
+        assertRegex("ignored by the shell: ([A-Z]+, )*HUP(, [A-Z]+)*\n", out);
     }
 
     #! an exit status of a normal exit, also one above 128, is the status; a command that cannot be run gives the
@@ -83,14 +111,36 @@ class CommandSignalStatusTest inherits QUnit::Test {
         assertEq(126, sys(cmd), "system(), " + cmd);
     }
 
-    #! the signals that end a process by default; SIGABRT and SIGSEGV would dump core, which the commands disable
-    private static list<hash<auto>> signals() {
-        return (
-            {"name": "TERM", "num": SIGTERM},
-            {"name": "KILL", "num": SIGKILL},
-            {"name": "ABRT", "num": SIGABRT},
-            {"name": "HUP", "num": SIGHUP},
-        );
+    #! the signals that end a process by default and that the shell does not ignore; SIGABRT would dump core, which
+    #! the commands disable
+    /** A signal ignored on entry stays ignored in the shell, so it cannot end it: such a signal is left out, and
+        named once on stdout for inheritedDispositions().  SIGKILL cannot be ignored, so the list is never empty
+    */
+    private list<hash<auto>> signals() {
+        if (!sigs) {
+            list<string> ignored;
+            foreach hash<auto> s in ((
+                    {"name": "TERM", "num": SIGTERM},
+                    {"name": "KILL", "num": SIGKILL},
+                    {"name": "ABRT", "num": SIGABRT},
+                    {"name": "HUP", "num": SIGHUP},
+                    {"name": "INT", "num": SIGINT},
+                )) {
+                # a shell that ignores the signal goes on after signalling itself
+                int rc;
+                string out = backquote(sprintf("ulimit -c 0; kill -%s $$; echo alive", s.name), \rc);
+                if (out == "alive\n") {
+                    ignored += s.name;
+                    continue;
+                }
+                sigs += s;
+            }
+            assertTrue(exists (select sigs, $1.num == SIGKILL), "SIGKILL is never ignored");
+            if (ignored) {
+                printf("ignored by the shell: %s\n", sort(ignored).join(", "));
+            }
+        }
+        return sigs;
     }
 
     #! returns the exit status that backquote() gives the command, with no core dump; the command writes nothing
@@ -99,6 +149,11 @@ class CommandSignalStatusTest inherits QUnit::Test {
         string out = backquote("ulimit -c 0; " + cmd, \rc);
         assertEq("", out, "no output: " + cmd);
         return rc;
+    }
+
+    #! quotes a string for the shell
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
     }
 
     #! returns the exit status that system() gives the command, with no core dump

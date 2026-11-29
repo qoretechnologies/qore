@@ -11743,8 +11743,9 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
     /** The variant without the handler cannot tell whose connection it removes, so it is refused to code that may
         act only on what it owns (see checkAnyOwner()); such code calls removeExternalDedicatedSocket(softstring,
         AbstractHttpSocketHandlerInterface) with its own handler, as the standard socket handlers do.  Trusted code
-        that a sandbox without an isolation domain governs only for its resource limits, interrupts or I/O policy, and
-        code that is restricted only by the parse options of its Program, with no sandbox, may use it.
+        that only sandboxes at the @ref Qore::QSEL_CODE_SAFETY "code-safety" enforcement level govern (for their
+        resource limits, interrupts or I/O policy), and code that is restricted only by the parse options of its
+        Program, with no sandbox, may use it.
 
         @throw HTTPLISTENER-ACCESS-ERROR the calling code is restricted or the code of a tenant
     */
@@ -11797,8 +11798,8 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
     /** As removeExternalDedicatedSocket(softstring), the variant without the handler cannot tell whose session it
         closes, so it is refused to code that may act only on what it owns (see checkAnyOwner()); such code calls
         signalPersistentSessionClose(softstring, AbstractHttpRequestHandler) with its own handler.  As there, trusted
-        code that a sandbox without an isolation domain governs, and code that is restricted only by the parse options
-        of its Program, may use it.
+        code that only sandboxes at the @ref Qore::QSEL_CODE_SAFETY "code-safety" enforcement level govern, and code
+        that is restricted only by the parse options of its Program, may use it.
 
         @throw HTTPLISTENER-ACCESS-ERROR the calling code is restricted or the code of a tenant
     */
@@ -11820,12 +11821,16 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
         code that acts for it (a governing sandbox refuses uncontrolled APIs, see
         @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()", also through the sandbox that the
         thread carries for restricted code, see @ref Qore::SandboxManager::createsSharedObjects()
-        "SandboxManager::createsSharedObjects()"), and to the code of a tenant (a governing sandbox has an
-        @ref sandbox_isolation_domains "isolation domain", as @ref Qore::SandboxManager::getCallerIsolationDomain()
-        "SandboxManager::getCallerIsolationDomain()" resolves it), whose sandbox may allow uncontrolled APIs.  Trusted
-        code that a sandbox without an isolation domain governs only for its resource limits, interrupts or I/O policy
-        is allowed.  The check fails closed: code that the sandboxes of more than one tenant govern together belongs to
-        no tenant and is refused.
+        "SandboxManager::createsSharedObjects()"), and to the code of a tenant, whose sandbox may allow uncontrolled
+        APIs: code that the owner rules apply to, as for the other owner checks of the sandbox (a governing sandbox has
+        the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION", the default of a new sandbox,
+        with or without an @ref sandbox_isolation_domains "isolation domain"; see
+        @ref Qore::SandboxManager::isTenantIsolated() "SandboxManager::isTenantIsolated()" and
+        @ref sandbox_enforcement_level).  Trusted code that only sandboxes at the enforcement level
+        @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" govern (for their resource limits, interrupts or I/O policy) is
+        allowed, also with an isolation domain.  The strictest level of the sandboxes that govern the code decides, also
+        for code that the sandboxes of more than one tenant govern together, and the check fails closed: sandboxed code
+        that no sandbox manager governs is refused.
 
         @param what what the refused code can do instead, for the message of the exception
 
@@ -11834,18 +11839,9 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
     private:internal static checkAnyOwner(string what) {
         # isRestricted() first: createsSharedObjects() answers that the code is not restricted when its sandbox cannot
         # be resolved
-        bool refused = SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects();
-        if (!refused) {
-            try {
-                refused = exists SandboxManager::getCallerIsolationDomain();
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "SANDBOX-ISOLATION-ERROR") {
-                    rethrow;
-                }
-                refused = True;
-            }
-        }
-        if (refused) {
+        # the code of a tenant: the owner rules apply to it (qore#6842)
+        if (SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects()
+            || SandboxManager::isTenantIsolated()) {
             throw "HTTPLISTENER-ACCESS-ERROR", sprintf("restricted code and the code of a tenant can %s", what);
         }
     }
