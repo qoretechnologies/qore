@@ -1641,6 +1641,14 @@ public:
     //! lent object's method lends nothing to them, so the work continued for a borrower is still the borrower's for
     //! the checks that do not lend (qore#6844)
     QoreParseOptions lent_to_restrictions;
+    //! True if the capturing code ran as part of a lent Program call (QoreLentProgramInfoHelper): the work that the
+    //! context continues runs as part of it (qore#7693)
+    bool lent = false;
+    //! with \a lent, the host Program called (with a dependency reference), or nullptr if its record could not be
+    //! pushed (the work answers as for a borrower that is not known)
+    const QoreProgram* lent_target = nullptr;
+    //! with \a lent, the borrower's Program (with a dependency reference), or nullptr
+    const QoreProgram* lent_borrower = nullptr;
     //! True for a continuation that the module cleanup hands over (qore_module_cleanup_delegation() in the capturing
     //! thread): it can enter the Programs of the modules while the cleanup has closed them, applied with
     //! QoreModuleCleanupDelegateHelper (see qore_close_module_programs())
@@ -2484,13 +2492,20 @@ struct QoreThreadRuntimeParseOptions {
     //! true if the work that runs with the options is work of its own, which runs with a new generation: a thread
     //! that the capturing code starts, a handler that runs for every thread that enters a Program (qore#7010)
     bool new_work = false;
+    //! true if the capturing code ran in a host Program called for a borrower restricted from external information
+    //! (QoreLentProgramInfoHelper): the work runs as part of that call, and answers as the borrower would (qore#7693)
+    bool lent = false;
+    //! with \a lent, the host Program called; compared by identity only, with a dependency reference as above
+    const QoreProgram* lent_target = nullptr;
+    //! with \a lent, the Program of the borrower, or nullptr if none was identified (see QoreLentProgramInfoHelper)
+    const QoreProgram* lent_borrower = nullptr;
 
     DLLLOCAL QoreThreadRuntimeParseOptions() = default;
 
     DLLLOCAL QoreThreadRuntimeParseOptions(const QoreThreadRuntimeParseOptions& old) : po(old.po),
             override(old.override), caller_domain_restrictions(old.caller_domain_restrictions),
             lent_to_domain_restrictions(old.lent_to_domain_restrictions), work_gen(old.work_gen),
-            new_work(old.new_work) {
+            new_work(old.new_work), lent(old.lent), lent_target(old.lent_target), lent_borrower(old.lent_borrower) {
         refPrograms();
     }
 
@@ -2504,6 +2519,9 @@ struct QoreThreadRuntimeParseOptions {
             std::swap(lent_to_domain_restrictions, copy.lent_to_domain_restrictions);
             std::swap(work_gen, copy.work_gen);
             std::swap(new_work, copy.new_work);
+            std::swap(lent, copy.lent);
+            std::swap(lent_target, copy.lent_target);
+            std::swap(lent_borrower, copy.lent_borrower);
         }
         return *this;
     }
@@ -2536,7 +2554,24 @@ struct QoreThreadRuntimeParseOptions {
     */
     DLLLOCAL static QoreThreadRuntimeParseOptions captureForThread();
 
+    //! sets the record of a lent Program call that the work runs as part of, with references to its Programs; \a target
+    //! nullptr for a record that could not be pushed (qore#7693)
+    DLLLOCAL void setLentCall(const QoreProgram* target, const QoreProgram* borrower);
+
+    //! returns capture() with the record of the lent Program call that the capturing code runs in, if any: for work
+    //! that runs as part of that call (a task that it submits, a step of an operation that it starts), not for
+    //! callbacks that it registers for later events (qore#7693)
+    DLLLOCAL static QoreThreadRuntimeParseOptions captureWithLentCall();
+
+    //! returns captureForThread() with the record of the lent Program call that the capturing code runs in, if any:
+    //! a thread that the code starts runs as part of that call (qore#7693)
+    DLLLOCAL static QoreThreadRuntimeParseOptions captureForThreadWithLentCall();
+
 private:
+    //! sets the record of the lent Program call that the current code runs in, if any, with references to its
+    //! Programs
+    DLLLOCAL void addLentCall();
+
     DLLLOCAL void refPrograms();
     DLLLOCAL void derefPrograms();
 };
@@ -2662,6 +2697,12 @@ private:
     uint64_t old_caller_restrictions_gen = 0;
     //! the lent-to restrictions in effect before (ThreadData::thread_lent_to_restrictions)
     QoreParseOptions old_lent_to_restrictions;
+    //! true if the helper pushed the record of a lent Program call on the thread (qore#7693)
+    bool lent_pushed = false;
+    //! the host Program of the record pushed
+    const QoreProgram* lent_target = nullptr;
+    //! true if the helper could not push it, and counted it as a failed record instead (fails closed)
+    bool lent_failed = false;
     //! the generation of the work in effect before (see runtime_get_thread_generation())
     uint64_t old_work_gen = 0;
 

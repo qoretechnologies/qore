@@ -79,7 +79,8 @@ public class FileMkdirDataProvider inherits FileDataProviderBase {
         # (qore#7821)
         runConfined(sub () { mkdir(req.path, req.mode, True); });
         return {
-            "path": req.path,
+            # relative to the root directory for code restricted from external information (qore#7954)
+            "path": getResponsePath(req.path),
         };
     }
 

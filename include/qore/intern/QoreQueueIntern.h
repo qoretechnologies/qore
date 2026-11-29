@@ -389,6 +389,21 @@ public:
     DLLLOCAL static qore_queue_private* get(QoreQueue& q) {
         return q.priv;
     }
+
+    //! appends a reference to each value in the queue to \a vals, which the caller must release (qore#7693)
+    /** The vector's capacity is reserved first, so that no value is referenced that cannot be stored
+    */
+    DLLLOCAL void copyValues(std::vector<QoreValue>& vals) const {
+        AutoLocker al(&l);
+        int n = len.load(std::memory_order_relaxed);
+        if (n <= 0) {
+            return;
+        }
+        vals.reserve(vals.size() + n);
+        for (QoreQueueNode* i = head; i; i = i->next) {
+            vals.push_back(i->node.refSelf());
+        }
+    }
 };
 
 #endif // _QORE_QOREQUEUEINTERN_H
