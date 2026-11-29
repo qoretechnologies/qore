@@ -11994,8 +11994,22 @@ static const QoreProgram* qore_call_entered_program(const ResolvedCallReferenceN
     if (callback->getType() == NT_RUNTIME_CLOSURE) {
         return callback->getProgram();
     }
-    const ResolvedCallReferenceNodeIntern* r = dynamic_cast<const ResolvedCallReferenceNodeIntern*>(callback);
-    const QoreProgram* pgm = r ? r->getOriginCodeProgram() : nullptr;
+    // (without a dynamic_cast of the reference, which costs a type name comparison for the library's own classes)
+    const QoreProgram* pgm;
+    if (const QoreClass* cls = cf->getClass()) {
+        // the code of a method runs in the Program that defines its class (an override in a subclass that a call
+        // runs instead runs in the subclass's Program: its builtin calls are then judged, or report the Program of
+        // the calling code's own code)
+        pgm = cls->getSourceProgram();
+        if (!pgm) {
+            pgm = cls->getProgram();
+        }
+    } else {
+        // the code of a user function runs in the Program that defines it
+        const AbstractQoreFunctionVariant* v = cf->first();
+        const UserVariantBase* uvb = v ? v->getUserVariantBase() : nullptr;
+        pgm = uvb ? uvb->pgm : nullptr;
+    }
     return pgm ? pgm : caller_pgm;
 }
 
