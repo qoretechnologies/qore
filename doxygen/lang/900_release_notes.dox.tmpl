@@ -3174,6 +3174,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a Program whose parse options are locked accepts a parse directive or a
+      @ref Qore::Program::setParseOptions() "Program::setParseOptions()" call that only restates options in effect,
+      such as \c %allow-weak-references in a Program that allows weak references, as it changes nothing; any change
+      of a locked option is still refused (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
     - a call of a builtin method, or @ref Qore::Socket::poll() "Socket::poll()" on a @ref Qore::Socket "Socket" object,
       from another thread or from the destructor of a class inherited after the builtin class, while the object's
       destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another

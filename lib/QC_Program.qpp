@@ -2924,6 +2924,9 @@ list<string> Program::getParseOptionStringList() [flags=CONSTANT] {
 
 //! Sets parse options in the parse option mask for the Program object
 /** An \c OPTIONS-LOCKED exception is thrown if parse options have been locked (for example with Program::lockOptions())
+    and the options would be changed; options that are all in effect already, which the call does not change, may be
+    set also then, as a parse directive may restate them
+    (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
 
     @param parse_options A single @ref parse_options "parse option" or binary-or'ed combination of @ref parse_options "parse options" to set in the parse option mask for the object; the given argument will be combined with binary or with the existing parse option mask
 
@@ -3015,6 +3018,8 @@ bool Program::applySourceDefaults(string path) [flags=NAMED_ARGS] {
 
 //! Removes the given parse options to the current parse option mask
 /** An \c OPTIONS-LOCKED exception is thrown if parse options have been locked (for example with Program::lockOptions())
+    and the options would be changed; options that are not in effect, which the call does not change, may be disabled
+    also then (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
 
     @param parse_options A single @ref parse_options "parse option" or binary-or'ed combination of @ref parse_options "parse options" to unset in the parse option mask for the object; any bit set in this argument will be unset (ie zeroed out or combined with inverse binary and) in the Program's parse option mask
 
