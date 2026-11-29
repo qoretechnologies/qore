@@ -49,6 +49,12 @@ module DebugProgramControl {
     The %DebugProgramControl module provides common functionality for implementing debugger server utilities
 
     @subsection dc_v0_1_3 v0.1.3
+    - the warnings of the runtime about a debugged program are sent to the clients as \c "warning" events
+      (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning") with the \c pgmid, \c stamp, the warning code in
+      \c err, its description in \c desc and more information in \c info, as the warning that code compiled without
+      \c qcc \c -g is loaded (\c AOT-CODE-WITHOUT-DEBUGGING, with the \c label of the binary); without a client, the
+      warning is written to stderr (see @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()";
+      <a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
     - the end of the code of a program run is sent to the clients as an \c "exit" event
       (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Exit") with the value that @ref Qore::Program::run() "Program::run()"
       returns in \c result, the \c pgmid, \c tid and \c threadname of the thread that ran it, and \c stamp; the thread
@@ -3270,6 +3276,29 @@ public namespace DebugProgramControl {
 
         onExit(ProgramControl pgm, int statementId, reference result, reference rs, reference runToStatementId) {
             handleInterrupt('exit', pgm, \rs, \runToStatementId, statementId, "result", \result);
+        }
+
+        #! a warning of the runtime about a debugged program: the clients get a warning event (qore#7789)
+        /** without a client, it is written to stderr, as by the default implementation, so that it is not lost
+        */
+        onWarning(ProgramControl pgm, string err, string desc, hash<auto> info) {
+            if (!hasConnection()) {
+                DebugProgram::onWarning(pgm, err, desc, info);
+                return;
+            }
+            try {
+                broadcastDataImpl({
+                    'type': DebugResponseType::Event,
+                    'cmd': DebugEventCmd::Warning,
+                    'pgmid': pgm.getProgramId(),
+                    'stamp': now_us(),
+                    'err': err,
+                    'desc': desc,
+                    'info': info,
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # a client that cannot be reached does not get it
+            }
         }
 
         #! the code of a program run has ended: the clients get an exit event with its result; the thread does not stop

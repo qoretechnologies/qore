@@ -24,8 +24,9 @@ class Probe {
     }
 
     destructor() {
-        # a read takes the stand-in: empty, whatever members the hash has left
-        hash<auto> h = wh;
+        # a read takes the stand-in: empty, whatever members the hash has left; kept as it is by auto, as a hash type
+        # takes a freed hash as no value (qore#7760)
+        auto h = wh;
         printf("%s: read: size %d, keys %y, member a: %y\n", label, h.size(), keys h, h.a);
         printf("%s: weak read: size %d, member b: %y, exists c: %y\n", label, wh.size(), wh.b, exists wh.c);
         int n = 0;

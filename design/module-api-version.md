@@ -64,6 +64,10 @@ Adding new exported functions, or new types that old modules do not use, needs n
 
 `QoreExternalConstant::getDomain()` adds a nonvirtual accessor for reflection under API 2.3 (#7506).
 
+- 2.4 (Qore 3.0): value holders transfer an opaque tag together with its owned registration (#6049).
+  Modules compiled with the 2.3 inline `releaseAs()` would lose track of that registration when they
+  extract a raw node from the new library. Rebuild them with the matching headers.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

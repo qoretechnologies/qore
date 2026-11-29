@@ -46,7 +46,8 @@ qclass LoggerAppenderFile [
     ns=Qore::Logger;
     arg=QoreLoggerAppenderFile* a;
     vparent=LoggerAppenderWithLayout;
-    internal_members=File file,string fileName,*string encoding
+    internal_members=File file,string fileName,*string encoding;
+    values_visitor=qore_logger_appender_check_values
 ];
 
 //! Destroys the appender

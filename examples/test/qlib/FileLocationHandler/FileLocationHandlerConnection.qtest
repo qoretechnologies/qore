@@ -19,6 +19,7 @@
 %requires FileLocationLentReader
 %requires FsUtil
 %requires Util
+%requires ../../TestInterpreter.qm
 %requires QUnit
 
 %exec-class FileLocationHandlerConnectionTest
@@ -35,6 +36,10 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         const PasswordMarker = "sup3rs3cr3tpw";
 
         const FileContents = "line one\nline two\n";
+
+        #! the environment variable that tells the child process of restrictedCallerTest() that the host configured
+        #! the connection provider module by its module name
+        const ByNameVar = "QORE_TEST_FLH_PROVIDER_BY_NAME";
     }
 
     constructor() : Test("FileLocationHandlerConnection Test", "1.0") {
@@ -79,6 +84,10 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
     private setupConnectionProvider() {
         setenv("FLH_TEST_ROOT", tmp.path);
 
+        # the child process of restrictedCallerTest() has the module configured by its name in its environment
+        if (ENV{ByNameVar}) {
+            return;
+        }
         conn_pgm = new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
         conn_pgm.setGlobalVarValue("ENV", ENV + {
             "QORE_CONNECTION_PROVIDERS": get_script_dir() + "FileLocationTestConnectionProvider.qm",
@@ -167,9 +176,46 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertEq("01234", FileLocationHandler::getTextFileFromLocation(p("trunc.txt") + "{max_file_len=5}"));
     }
 
+    #! the restricted callers of restrictedCallerChecks() with a connection provider module that the host configured
+    /** By its path, the module is loaded by the code that asks for the connection, with its restrictions (see
+        program_creator_restrictions): a caller restricted from the file system gets no connection from it, the host's
+        code does.  By its module name, found in a directory of library code, it is loaded as the host's, also for
+        restricted callers: the checks run in a child process with this directory in its module path.
+    */
+    restrictedCallerTest() {
+        if (ENV{ByNameVar}) {
+            restrictedCallerChecks();
+            return;
+        }
+        makeFile("restricted.txt");
+        Program rp(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        rp.parse("%requires FileLocationHandler\nstring sub read(string loc) { try { "
+            "return FileLocationHandler::getTextFileFromLocation(loc); } catch (hash<ExceptionInfo> ex) { "
+            "return ex.err + \": \" + ex.desc; } }", "restricted-path");
+        assertRegex("^LOCATION-ERROR: .*PO_NO_FILESYSTEM", rp.callFunction("read", p("restricted.txt")));
+        assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(p("restricted.txt")));
+
+        string qore_bin = TestInterpreter::qore_interpreter();
+        list<string> opts = TestInterpreter::interpreter_options(get_script_path());
+        string vars = sprintf("%s=1 QORE_CONNECTION_PROVIDERS=FileLocationTestConnectionProvider QORE_MODULE_DIR=%s",
+            ByNameVar, shellQuote((get_script_dir(), normalize_dir(get_script_dir() + "../../../../qlib"),
+            ENV.QORE_MODULE_DIR ?? "").join(PathSep)));
+        string cmd = sprintf("%s %s %s %s --include=%s 2>&1; echo EXIT=$?", vars, shellQuote(qore_bin),
+            (map shellQuote($1), opts).join(" "), shellQuote(get_script_path()), shellQuote("restricted caller"));
+        string out = backquote(cmd);
+        # only restrictedCallerTest() runs, and succeeds
+        assertRegex("\nRan [0-9]+ test cases, 1 succeeded, [0-9]+ skipped \\(", out, out);
+        assertRegex("EXIT=0\n$", out, out);
+    }
+
+    #! quotes a value for the shell
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
     #! a caller restricted from the file system uses a conn location that the connection policy allows, as the
     #! connection decides, but not the file location that it resolves to, nor options that it adds itself (qore#6959)
-    restrictedCallerTest() {
+    restrictedCallerChecks() {
         makeFile("restricted.txt");
         string f = tmp.path + DirSep + "restricted.txt";
         Program rp(PO_NEW_STYLE | PO_NO_FILESYSTEM);

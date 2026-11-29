@@ -401,7 +401,7 @@ FunctionalOperatorInterface* QoreSquareBracketsRangeOperatorNode::getSliceIterat
         }
         assert(res->getType() == NT_LIST || res->getType() == NT_BUFFER);
         if (res->getType() == NT_LIST) {
-            return new QoreFunctionalListOperator(true, res.release().get<QoreListNode>(), xsink);
+            return new QoreFunctionalListOperator(true, res.releaseAs<QoreListNode>(), xsink);
         }
         value_type = single;
         return new QoreFunctionalSingleValueOperator(res.release(), xsink);
@@ -416,7 +416,7 @@ FunctionalOperatorInterface* QoreSquareBracketsRangeOperatorNode::getSliceIterat
     }
     if (res->getType() == NT_LIST) {
         value_type = list;
-        return new QoreFunctionalListOperator(true, res.release().get<QoreListNode>(), xsink);
+        return new QoreFunctionalListOperator(true, res.releaseAs<QoreListNode>(), xsink);
     }
     value_type = single;
     return new QoreFunctionalSingleValueOperator(res.release(), xsink);

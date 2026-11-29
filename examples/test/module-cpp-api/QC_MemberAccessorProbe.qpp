@@ -373,6 +373,19 @@ static bool MemberAccessorProbe::isOpaqueValue(auto value) [flags=CONSTANT] {
     return value.isOpaque();
 }
 
+//! Passes a borrowed or owned argument through optional and owning holders
+/** @param value the argument to transfer
+    @param owned whether the first holder takes a reference of its own
+    @return the value received by the final holder
+*/
+static auto MemberAccessorProbe::transferValue(auto value, bool owned) {
+    ValueOptionalRefHolder source(owned ? value.refSelf() : value, owned, xsink);
+    ValueOptionalRefHolder destination(xsink);
+    destination.takeValueFrom(source);
+    ValueHolder result(destination.takeReferencedValue(), xsink);
+    return result.release();
+}
+
 //! exercises removal, binding validity and reset/reuse through the public native reference API
 /** @param target the hash or object containing the member
     @param reuse_target an integer lvalue used after resetting the helper

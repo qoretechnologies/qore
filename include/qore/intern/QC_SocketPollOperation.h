@@ -680,7 +680,8 @@ protected:
                 // no poll info is returned with an exception: a step returns one or the other (#6525)
                 return nullptr;
             }
-            info->setKeyValue("socket", sock, xsink);
+            // a socket deleted while it is polled is kept as it is: the operation sees it closed (qore#7779)
+            qore_hash_private::setKeyValueAsStored(**info, "socket", sock, xsink);
         }
         return info.release();
     }

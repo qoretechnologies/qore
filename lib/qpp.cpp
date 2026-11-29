@@ -7859,10 +7859,15 @@ protected:
     mmap_t normal_mmap,            // normal method map
         static_mmap;               // static method map
 
+    //! the function that gives the Qore values that the private data of the class holds (qore#7745), or empty
+    std::string values_visitor;
+
     bool valid = true,
         upm = false,               // unset public member flag
         is_pseudo = false,
         is_final = false,
+        //! the private data of the class holds no Qore value, object or code (qore#7745)
+        no_qore_values = false,
         module_public = true,
         raw_accepts_parameterized = false,
         raw_construction_defaults_to_auto = false;
@@ -7979,6 +7984,14 @@ public:
                 continue;
             }
 
+            // the function that gives the Qore values that the private data holds, for the value-aware
+            // registration checks (qore#7745)
+            if (i->first == "values_visitor") {
+                values_visitor = i->second;
+                log(LL_DEBUG, "+ values_visitor: %s\n", values_visitor.c_str());
+                continue;
+            }
+
             // the guard function that every non-static method calls first, unless the method opts out with
             // [guard=none]: guard(self, <arg>, <kind>, xsink) returns non-zero after raising an exception (qore#7338)
             if (i->first == "guard") {
@@ -7998,6 +8011,11 @@ public:
                     }
                     if (l[i] == "final") {
                         is_final = true;
+                        continue;
+                    }
+                    // the private data holds no Qore value, object or code (qore#7745)
+                    if (l[i] == "noQoreValues") {
+                        no_qore_values = true;
                         continue;
                     }
                     error("class '%s' has unknown flag: '%s'\n", name.c_str(), l[i].c_str());
@@ -8544,6 +8562,15 @@ public:
 
         if (is_final)
             fprintf(fp, "\n    QC_%s->setFinal();\n", UC.c_str());
+
+        // how the value-aware registration checks judge the private data of the class (qore#7745)
+        if (no_qore_values) {
+            fprintf(fp, "\n    qore_class_set_private_data_value_free(QC_%s);\n", UC.c_str());
+        }
+        if (!values_visitor.empty()) {
+            fprintf(fp, "\n    qore_class_set_private_data_visitor(QC_%s, %s);\n", UC.c_str(),
+                values_visitor.c_str());
+        }
 
         for (mmap_t::const_iterator i = normal_mmap.begin(), e = normal_mmap.end(); i != e; ++i) {
             if (i->second->serializeNormalCppBinding(fp, lname.c_str(), UC.c_str())) {

@@ -1,0 +1,1535 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class SandboxDetachedRegistrationsTest
+
+#! Process-wide registrations by code that a trusted (governed) sandbox governs (qore#7745)
+/** Code that a trusted (governed) sandbox manager governs (one that allows uncontrolled APIs) creates the objects and
+    callbacks of library code that it registers in a process-wide registry in SandboxManager::callDetached(): they do
+    not record the manager as their provenance, so its interrupts and limits do not reach the later users of the
+    registry.  The value-aware registration checks refuse values that record a sandbox or run the code of a sandboxed
+    Program; restricted code is refused whatever it registers.  Each case runs in the code of a tenant Program with a
+    trusted manager and with a restricting manager; the host's code plays the library.
+*/
+
+#! an object of the host (library code): its methods have a cancellation point and grow its memory
+class HostBox {
+    public {
+        *string data;
+    }
+
+    string block() {
+        Mutex m();
+        m.lock();
+        m.unlock();
+        return "ran";
+    }
+
+    string grow() {
+        data = strmul("x", 32 * 1024 * 1024);
+        remove data;
+        return "grew";
+    }
+}
+
+#! a host class with a private member
+class HostSecret {
+    private {
+        string secret = "q7745-secret";
+    }
+}
+
+#! a host class whose members hold values that its caller gives it
+class HostHolder {
+    public {
+        auto v;
+    }
+
+    private {
+        auto p;
+    }
+
+    setPrivate(auto v) {
+        p = v;
+    }
+}
+
+#! a host class with a member of a builtin class whose private data holds no Qore value
+class HostMutexHolder {
+    public {
+        Mutex m();
+    }
+}
+
+#! a serializable host class with a private member
+class HostSerSecret inherits Serializable {
+    private {
+        string secret = "q7745-ser-secret";
+    }
+}
+
+#! a host class that creates an object in a method: the owned-creation path of the owner rule (qore#6842)
+class HostFactory {
+    HostBox make() {
+        return new HostBox();
+    }
+}
+
+#! the manager of the current case
+our *SandboxManager current_sm;
+#! a value that the tenant hands to the host
+our auto kept;
+#! a factory closure that restricted code created, and its Program
+our *code restricted_factory;
+our *Program restricted_pgm;
+
+#! the host keeps a value that the tenant gives it
+sub keep(auto v) {
+    kept = v;
+}
+
+#! the host creates an object of its own class for its caller
+HostBox sub host_new() {
+    return new HostBox();
+}
+
+#! the host creates a closure of its own code that captures what its caller gives it
+code sub host_wrap(auto v) {
+    return auto sub () { return v; };
+}
+
+#! the host creates a queue for its caller
+Queue sub host_queue() {
+    return new Queue();
+}
+
+#! the host creates a lazy value with the builder that its caller gives
+LazySharedValue sub host_lazy(code builder) {
+    return new LazySharedValue(builder);
+}
+
+#! the host creates a lazy value whose builder is the host's own code and builds data
+LazySharedValue sub host_lazy_data() {
+    LazySharedValue v(int sub () { return 1; });
+    v.get();
+    return v;
+}
+
+#! the host creates a tree map with data
+TreeMap sub host_treemap() {
+    TreeMap t();
+    t.put("/a", 1);
+    return t;
+}
+
+#! the host creates an object with a member of a value-free builtin class
+HostMutexHolder sub host_mutex_holder() {
+    return new HostMutexHolder();
+}
+
+#! the host creates an object whose member is a logger
+HostHolder sub host_logger_holder() {
+    HostHolder h();
+    h.v = new Logger("q7745");
+    return h;
+}
+
+#! the host creates an object whose member is a socket, whose private data has no visitor yet
+HostHolder sub host_socket_holder() {
+    HostHolder h();
+    h.v = new Socket();
+    return h;
+}
+
+#! objects of the host that exist before the tenant's lazy values are built
+our HostHolder lazy_holder;
+our Queue lazy_queue;
+our list<code> lazy_capture;
+
+#! the host gives its caller its existing holder object
+HostHolder sub host_lazy_holder() {
+    return lazy_holder;
+}
+
+#! the host gives its caller its existing queue
+Queue sub host_lazy_queue() {
+    return lazy_queue;
+}
+
+#! the host gives its caller the setter of a value that its existing closure captured
+code sub host_lazy_capture_set() {
+    return lazy_capture[1];
+}
+
+#! the host gives its caller its existing closure that returns the captured value
+code sub host_lazy_capture_get() {
+    return lazy_capture[0];
+}
+
+#! the host creates a holder object for its caller
+HostHolder sub host_holder() {
+    return new HostHolder();
+}
+
+#! the host creates a call reference to the method of a holder object
+code sub host_holder_ref(HostHolder h) {
+    return \h.setPrivate();
+}
+
+#! the host creates a call reference to a pseudo-method of a hash
+code sub host_pseudo_ref(hash<auto> h) {
+    return \h.size();
+}
+
+#! the host creates a factory object for its caller
+HostFactory sub host_factory() {
+    return new HostFactory();
+}
+
+#! the host creates a logger of library code for its caller
+Logger sub host_logger() {
+    return new Logger("q7745");
+}
+
+#! an appender of the host (qore#7848)
+class HostAppender inherits LoggerAppenderWithLayout {
+    constructor(LoggerLayout layout) : LoggerAppenderWithLayout("q7848", layout) {
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+}
+
+#! a layout of the host (qore#7848)
+class HostLayout inherits LoggerLayout {
+    string format(LoggerEvent event) {
+        return "";
+    }
+}
+
+#! what the registration in the destructor of a HostRegisteringLayout gave
+our *string locked_result;
+
+#! a layout of the host whose destructor registers its appender, which runs while the appender's lock is held
+class HostRegisteringLayout inherits LoggerLayout {
+    public {
+        *object app;
+    }
+
+    string format(LoggerEvent event) {
+        return "";
+    }
+
+    destructor() {
+        if (app) {
+            object a = remove app;
+            try {
+                set_app_registry("q7848-locked", a);
+                locked_result = "registered";
+            } catch (hash<ExceptionInfo> ex) {
+                locked_result = ex.err + ": " + ex.desc;
+            }
+        }
+    }
+}
+
+#! the host creates a logger with an appender and a layout of its own: data only (qore#7848)
+Logger sub host_logger_data() {
+    Logger l("q7848");
+    l.addAppender(new HostAppender(new HostLayout()));
+    return l;
+}
+
+#! the host creates a logger with an appender with the given layout (qore#7848)
+Logger sub host_logger_layout(LoggerLayout layout) {
+    Logger l("q7848");
+    l.addAppender(new HostAppender(layout));
+    return l;
+}
+
+#! the host creates a logger with the given appender (qore#7848)
+Logger sub host_logger_appender(LoggerAppender a) {
+    Logger l("q7848");
+    l.addAppender(a);
+    return l;
+}
+
+#! the host creates an appender whose layout registers it when it is destroyed (qore#7848)
+object sub host_locked_appender() {
+    HostRegisteringLayout old();
+    HostAppender a(old);
+    old.app = a;
+    return a;
+}
+
+#! the host creates a logger whose appender, with the given filter, was deleted: the logger keeps using its data
+Logger sub host_logger_deleted_appender(LoggerFilter f) {
+    Logger l("q7848");
+    HostAppender a(new HostLayout());
+    a.addFilter(f);
+    l.addAppender(a);
+    delete a;
+    return l;
+}
+
+#! a filter of the host
+class HostFilter inherits LoggerFilter {
+    int eval(LoggerEvent event) {
+        return NEUTRAL;
+    }
+}
+
+#! the host creates a filter for its caller (qore#7848)
+LoggerFilter sub host_filter() {
+    return new HostFilter();
+}
+
+#! the host creates a logger with an appender with a pattern layout (qore#7848)
+Logger sub host_logger_pattern() {
+    Logger l("q7848");
+    l.addAppender(new HostAppender(new LoggerLayoutPattern("%m%n")));
+    return l;
+}
+
+#! the host creates a log event with the given arguments (qore#7848)
+LoggerEvent sub host_event(*list<auto> args) {
+    return new LoggerEvent(new Logger("q7848"), LoggerLevel::getLevel(LoggerLevel::INFO), "message %y", args);
+}
+
+#! the host creates an appender queue (qore#7848)
+LoggerAppenderQueue sub host_appender_queue() {
+    return new LoggerAppenderQueue();
+}
+
+#! the host creates an object whose member is a file with no event queue (qore#7848)
+HostHolder sub host_file_holder() {
+    HostHolder h();
+    h.v = new File();
+    return h;
+}
+
+#! the host creates a file whose event queue has the given argument (qore#7848)
+HostHolder sub host_file_event_arg(auto arg) {
+    HostHolder h();
+    File f();
+    f.setEventQueue(new Queue(), arg);
+    h.v = f;
+    return h;
+}
+
+#! the event queues of the host's files, which it keeps to read their events (the values outlive the queue object)
+our list<Queue> file_event_queues;
+
+#! the host creates a file whose event queue holds the given value: the registered value reaches the queue only through
+#! the file's private data
+HostHolder sub host_file_event_queue(auto v) {
+    HostHolder h();
+    Queue q();
+    q.push(v);
+    push file_event_queues, q;
+    File f();
+    f.setEventQueue(q);
+    h.v = f;
+    return h;
+}
+
+#! the host creates a logger with a file appender (qore#7848)
+Logger sub host_logger_file() {
+    Logger l("q7848");
+    # the appender is not opened: no file is written
+    l.addAppender(new LoggerAppenderFile(new LoggerLayoutPattern("%m%n"), "/dev/null"));
+    return l;
+}
+
+#! the host creates a layout for its caller (qore#7848)
+LoggerLayout sub host_layout() {
+    return new HostLayout();
+}
+
+#! the host replaces the layout of its appender: the old layout is destroyed while the appender's lock is held
+nothing sub host_set_layout(object a, LoggerLayout layout) {
+    cast<HostAppender>(a).setLayout(layout);
+}
+
+#! the host creates a closure of its own code for its caller
+code sub host_closure() {
+    return string sub () {
+        Mutex m();
+        m.lock();
+        m.unlock();
+        return "closure ran";
+    };
+}
+
+#! the host formats an object for its caller: trusted code that reads the object as a whole for the caller
+string sub host_format(object o) {
+    return sprintf("%y", o);
+}
+
+#! the host requests the interrupt of the current sandbox
+sub interrupt_me() {
+    current_sm.requestInterrupt();
+}
+
+#! the host gives its caller the factory that restricted code created
+code sub host_restricted_factory() {
+    return restricted_factory;
+}
+
+#! the host registers an exit hook for its caller: library code, whose Program is not sandboxed
+int sub host_register_exit_hook(code hook) {
+    return register_exit_hook(hook);
+}
+
+#! the host removes an exit hook
+sub host_deregister_exit_hook(int id) {
+    deregister_exit_hook(id);
+}
+
+#! the debug hook that makes the next resolutions of the sandbox fail; only in debug builds
+sub fail_resolutions(int n) {
+%ifdef QoreDebug
+    call_function("dbg_sandbox_fail_next_resolutions", n);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_sandbox_fail_next_resolutions() is only available in debug builds";
+%endif
+}
+
+class SandboxDetachedRegistrationsTest inherits QUnit::Test {
+    public {
+        #! the modes of the tenant: a trusted manager and a restricting manager
+        const Modes = ("trusted", "restricting");
+
+        #! the code of the tenant
+        const TenantSource = "
+class TBox {}
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+string sub detached_object() {
+    return run(sub () {
+        set_app_registry('q7745-detached', SandboxManager::callDetached(sub () { return host_new(); }));
+        return 'registered';
+    });
+}
+
+string sub plain_object() {
+    return run(sub () { set_app_registry('q7745-plain', host_new()); return 'registered'; });
+}
+
+string sub data_setting() {
+    return run(sub () { set_app_registry('q7745-data', 1); return 'registered'; });
+}
+
+string sub own_closure() {
+    return run(sub () {
+        set_app_registry('q7745-own-closure', SandboxManager::callDetached(sub () { return sub () {}; }));
+        return 'registered';
+    });
+}
+
+string sub own_class() {
+    return run(sub () {
+        set_app_registry('q7745-own-class', SandboxManager::callDetached(sub () { return new TBox(); }));
+        return 'registered';
+    });
+}
+
+string sub host_closure_detached() {
+    return run(sub () {
+        set_app_registry('q7745-host-closure', SandboxManager::callDetached(sub () { return host_closure(); }));
+        return 'registered';
+    });
+}
+
+string sub in_list() {
+    return run(sub () {
+        set_app_registry('q7745-list', (1, SandboxManager::callDetached(sub () { return host_new(); }),
+            {'box': host_new()}));
+        return 'registered';
+    });
+}
+
+string sub restricted_provenance() {
+    return run(sub () {
+        set_app_registry('q7745-restricted', SandboxManager::callDetached(sub () {
+            return host_restricted_factory()();
+        }));
+        return 'registered';
+    });
+}
+
+string sub interrupted_inside() {
+    return run(sub () {
+        return SandboxManager::callDetached(sub () {
+            interrupt_me();
+            Mutex m();
+            m.lock();
+            return 'not interrupted';
+        });
+    });
+}
+
+string sub detached_args() {
+    return run(sub () {
+        return SandboxManager::callDetached(int sub (int a, int b) { return a + b; }, (1, 2));
+    });
+}
+
+string sub keep_plain() {
+    return run(sub () { keep(host_new()); return 'kept'; });
+}
+
+string sub keep_detached() {
+    return run(sub () { keep(SandboxManager::callDetached(sub () { return host_new(); })); return 'kept'; });
+}
+
+string sub keep_closure() {
+    return run(sub () { keep(host_closure()); return 'kept'; });
+}
+
+string sub keep_detached_closure() {
+    return run(sub () { keep(SandboxManager::callDetached(sub () { return host_closure(); })); return 'kept'; });
+}
+
+string sub signal_handler() {
+    return run(sub () {
+        set_signal_handler(SIGUSR2, SandboxManager::callDetached(sub () { return host_closure(); }));
+        remove_signal_handler(SIGUSR2);
+        return 'set';
+    });
+}
+
+string sub signal_handler_plain() {
+    return run(sub () { set_signal_handler(SIGUSR2, host_closure()); return 'set'; });
+}
+
+string sub thread_stack_size() {
+    return run(sub () { set_default_thread_stack_size(get_default_thread_stack_size()); return 'set'; });
+}
+
+string sub async_logger() {
+    return run(sub () {
+        set_async_io_logger(SandboxManager::callDetached(sub () { return host_logger(); }));
+        set_async_io_logger();
+        return 'set';
+    });
+}
+
+string sub async_logger_plain() {
+    return run(sub () { set_async_io_logger(host_logger()); return 'set'; });
+}
+
+string sub exit_hook() {
+    return run(sub () {
+        int id = host_register_exit_hook(SandboxManager::callDetached(sub () { return host_closure(); }));
+        host_deregister_exit_hook(id);
+        return 'registered';
+    });
+}
+
+string sub exit_hook_plain() {
+    return run(sub () { host_register_exit_hook(host_closure()); return 'registered'; });
+}
+
+string sub exit_hook_direct() {
+    return run(sub () {
+        int id = register_exit_hook(SandboxManager::callDetached(sub () { return host_closure(); }));
+        deregister_exit_hook(id);
+        return 'registered';
+    });
+}
+
+string sub system_object() {
+    return run(sub () { stderr.setCharset(stderr.getCharset()); return 'changed'; });
+}
+
+string sub lazy_value() {
+    return run(sub () {
+        LazySharedValue v(sub () { return host_new(); }, True);
+        keep(v.get());
+        return 'published';
+    });
+}
+
+string sub lazy_value_own_closure() {
+    return run(sub () {
+        LazySharedValue v(sub () { return sub () {}; }, True);
+        return v.get();
+    });
+}
+
+string sub lazy_map() {
+    return run(sub () {
+        LazySharedMap m(sub (string k) { return host_closure(); }, 0, True);
+        keep(m.get('a'));
+        return 'published';
+    });
+}
+
+string sub owned_detached() {
+    return run(sub () {
+        keep(SandboxManager::callDetached(sub () { return new HostBox(); }));
+        object b = kept_box();
+        delete b;
+        return 'deleted';
+    });
+}
+
+string sub owned_detached_factory() {
+    return run(sub () {
+        keep(SandboxManager::callDetached(sub () { return new HostFactory().make(); }));
+        object b = kept_box();
+        delete b;
+        return 'deleted';
+    });
+}
+
+string sub keep_owned() {
+    return run(sub () { keep(SandboxManager::callDetached(sub () { return new HostBox(); })); return 'kept'; });
+}
+
+string sub keep_owned_secret() {
+    return run(sub () { keep(SandboxManager::callDetached(sub () { return new HostSecret(); })); return 'kept'; });
+}
+
+string sub keep_owned_ser_secret() {
+    return run(sub () {
+        keep(SandboxManager::callDetached(sub () { return new HostSerSecret(); }));
+        return 'kept';
+    });
+}
+
+string sub serialize_kept() {
+    return run(sub () { return cast<Serializable>(kept_box()).serializeToData(); });
+}
+
+string sub format_kept() {
+    return host_format(kept_box());
+}
+
+string sub delete_kept() {
+    return run(sub () { object b = kept_box(); delete b; return 'deleted'; });
+}
+
+string sub resolution_failure() {
+    return run(sub () {
+        fail_resolutions(1000);
+        on_exit fail_resolutions(0);
+        return SandboxManager::callDetached(sub () { return 'ran'; });
+    });
+}
+
+string sub registration_resolution_failure() {
+    return run(sub () {
+        auto v = SandboxManager::callDetached(sub () { return host_new(); });
+        fail_resolutions(1000);
+        on_exit fail_resolutions(0);
+        set_app_registry('q7745-oom', v);
+        return 'registered';
+    });
+}
+
+string sub check_of() {
+    return run(sub () {
+        SandboxManager::checkProcessWideRegistrationOf('register a test value',
+            SandboxManager::callDetached(sub () { return host_new(); }));
+        SandboxManager::checkProcessWideRegistrationOf('change a test setting');
+        return SandboxManager::isProcessWideRegistrationAllowedFor(host_new()) + '/'
+            + SandboxManager::isProcessWideRegistrationAllowedFor(SandboxManager::callDetached(sub () {
+                return host_new(); }));
+    });
+}
+
+string sub member_closure() {
+    return run(sub () {
+        code c = sub () {};
+        object o = SandboxManager::callDetached(sub () { return host_holder(); });
+        o.v = c;
+        set_app_registry('q7745-member', o);
+        return 'registered';
+    });
+}
+
+string sub private_member_closure() {
+    return run(sub () {
+        code c = sub () {};
+        object o = SandboxManager::callDetached(sub () { return host_holder(); });
+        o.setPrivate(c);
+        set_app_registry('q7745-private-member', o);
+        return 'registered';
+    });
+}
+
+string sub method_ref_member_closure() {
+    return run(sub () {
+        code c = sub () {};
+        object o = SandboxManager::callDetached(sub () { return host_holder(); });
+        o.setPrivate(c);
+        set_app_registry('q7838-method-ref', SandboxManager::callDetached(sub () { return host_holder_ref(o); }));
+        return 'registered';
+    });
+}
+
+string sub method_ref_member_data() {
+    return run(sub () {
+        object o = SandboxManager::callDetached(sub () { return host_holder(); });
+        o.setPrivate({'a': 1});
+        set_app_registry('q7838-method-ref-data', SandboxManager::callDetached(sub () {
+            return host_holder_ref(o);
+        }));
+        return 'registered';
+    });
+}
+
+string sub pseudo_ref_closure() {
+    return run(sub () {
+        hash<auto> h = {'c': sub () {}};
+        set_app_registry('q7838-pseudo-ref', SandboxManager::callDetached(sub () { return host_pseudo_ref(h); }));
+        return 'registered';
+    });
+}
+
+string sub pseudo_ref_data() {
+    return run(sub () {
+        hash<auto> h = {'a': (1, 'two')};
+        set_app_registry('q7838-pseudo-ref-data', SandboxManager::callDetached(sub () { return host_pseudo_ref(h); }));
+        return 'registered';
+    });
+}
+
+string sub nested_member_closure() {
+    return run(sub () {
+        code c = sub () {};
+        list<object> l = SandboxManager::callDetached(sub () { return (host_holder(), host_holder()); });
+        l[0].v = l[1];
+        l[1].setPrivate({'c': c});
+        set_app_registry('q7745-nested-member', l[0]);
+        return 'registered';
+    });
+}
+
+string sub member_cycle() {
+    return run(sub () {
+        list<object> l = SandboxManager::callDetached(sub () { return (host_holder(), host_holder()); });
+        l[0].v = l[1];
+        l[1].setPrivate(l[0]);
+        l[1].v = (1, 'two', {'three': 3});
+        set_app_registry('q7745-cycle', l[0]);
+        # the cycle is broken so that the objects are released
+        set_app_registry('q7745-cycle');
+        remove l[1].v;
+        l[1].setPrivate();
+        return 'registered';
+    });
+}
+
+string sub captured_closure() {
+    return run(sub () {
+        code c = sub () {};
+        set_app_registry('q7745-captured', SandboxManager::callDetached(sub () { return host_wrap(c); }));
+        return 'registered';
+    });
+}
+
+string sub captured_nested_closure() {
+    return run(sub () {
+        code c = sub () {};
+        set_app_registry('q7745-captured-nested', SandboxManager::callDetached(sub () {
+            return host_wrap({'l': (1, c)});
+        }));
+        return 'registered';
+    });
+}
+
+string sub captured_data() {
+    return run(sub () {
+        set_app_registry('q7745-captured-data', SandboxManager::callDetached(sub () {
+            return host_wrap({'l': (1, 'two')});
+        }));
+        return 'registered';
+    });
+}
+
+string sub queue_closure() {
+    return run(sub () {
+        code c = sub () {};
+        object q = SandboxManager::callDetached(sub () { return host_queue(); });
+        q.push(c);
+        set_app_registry('q7745-queue', q);
+        return 'registered';
+    });
+}
+
+string sub queue_data() {
+    return run(sub () {
+        object q = SandboxManager::callDetached(sub () { return host_queue(); });
+        q.push({'a': 1});
+        set_app_registry('q7745-queue-data', q);
+        return 'registered';
+    });
+}
+
+string sub lazy_closure() {
+    return run(sub () {
+        code c = sub () { return 1; };
+        set_app_registry('q7745-lazy', SandboxManager::callDetached(sub () { return host_lazy(c); }));
+        return 'registered';
+    });
+}
+
+string sub lazy_data() {
+    return run(sub () {
+        set_app_registry('q7745-lazy-data', SandboxManager::callDetached(sub () { return host_lazy_data(); }));
+        return 'registered';
+    });
+}
+
+string sub unmarked_data() {
+    return run(sub () {
+        set_app_registry('q7745-treemap', SandboxManager::callDetached(sub () { return host_treemap(); }));
+        return 'registered';
+    });
+}
+
+string sub value_free_member() {
+    return run(sub () {
+        set_app_registry('q7745-mutex', SandboxManager::callDetached(sub () { return host_mutex_holder(); }));
+        return 'registered';
+    });
+}
+
+class TLayout inherits LoggerLayout {
+    string format(LoggerEvent event) {
+        return '';
+    }
+}
+
+class TAppender inherits LoggerAppender {
+    processEventImpl(int type, auto params) {
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+        return '';
+    }
+}
+
+string sub logger_data() {
+    return run(sub () {
+        set_app_registry('q7848-data', SandboxManager::callDetached(sub () { return host_logger_data(); }));
+        return 'registered';
+    });
+}
+
+string sub logger_tenant_layout() {
+    return run(sub () {
+        set_app_registry('q7848-tenant-layout', SandboxManager::callDetached(sub () {
+            return host_logger_layout(new TLayout());
+        }));
+        return 'registered';
+    });
+}
+
+string sub logger_tenant_appender() {
+    return run(sub () {
+        set_app_registry('q7848-tenant-appender', SandboxManager::callDetached(sub () {
+            return host_logger_appender(new TAppender());
+        }));
+        return 'registered';
+    });
+}
+
+string sub logger_locked() {
+    return run(sub () {
+        object a = SandboxManager::callDetached(sub () { return host_locked_appender(); });
+        LoggerLayout l = SandboxManager::callDetached(sub () { return host_layout(); });
+        host_set_layout(a, l);
+        # the same appender, with its lock free
+        set_app_registry('q7848-unlocked', a);
+        return 'registered';
+    });
+}
+
+class TFilter inherits LoggerFilter {
+    int eval(LoggerEvent event) {
+        return NEUTRAL;
+    }
+}
+
+string sub logger_deleted_tenant_filter() {
+    return run(sub () {
+        set_app_registry('q7848-deleted-tenant', SandboxManager::callDetached(sub () {
+            return host_logger_deleted_appender(new TFilter());
+        }));
+        return 'registered';
+    });
+}
+
+string sub logger_deleted_host_filter() {
+    return run(sub () {
+        set_app_registry('q7848-deleted-host', SandboxManager::callDetached(sub () {
+            return host_logger_deleted_appender(host_filter());
+        }));
+        return 'registered';
+    });
+}
+
+string sub logger_pattern() {
+    return run(sub () {
+        set_app_registry('q7848-pattern', SandboxManager::callDetached(sub () { return host_logger_pattern(); }));
+        return 'registered';
+    });
+}
+
+string sub event_data() {
+    return run(sub () {
+        set_app_registry('q7848-event-data', SandboxManager::callDetached(sub () {
+            return host_event((1, 'two', {'three': 3}));
+        }));
+        return 'registered';
+    });
+}
+
+string sub event_closure() {
+    return run(sub () {
+        set_app_registry('q7848-event-closure', SandboxManager::callDetached(sub () {
+            return host_event((sub () { return 1; },));
+        }));
+        return 'registered';
+    });
+}
+
+string sub appender_queue() {
+    return run(sub () {
+        set_app_registry('q7848-queue', SandboxManager::callDetached(sub () { return host_appender_queue(); }));
+        return 'registered';
+    });
+}
+
+string sub file_data() {
+    return run(sub () {
+        set_app_registry('q7848-file-data', SandboxManager::callDetached(sub () { return host_file_holder(); }));
+        return 'registered';
+    });
+}
+
+string sub file_tenant_arg() {
+    return run(sub () {
+        set_app_registry('q7848-file-arg', SandboxManager::callDetached(sub () {
+            return host_file_event_arg(sub () { return 1; });
+        }));
+        return 'registered';
+    });
+}
+
+string sub file_tenant_queue() {
+    return run(sub () {
+        set_app_registry('q7848-file-queue', SandboxManager::callDetached(sub () {
+            return host_file_event_queue(sub () { return 1; });
+        }));
+        return 'registered';
+    });
+}
+
+string sub file_tenant_refusal(string which) {
+    try {
+        set_app_registry('q7848-file-refusal', SandboxManager::callDetached(sub () {
+            code c = sub () { return 1; };
+            return which == 'arg' ? host_file_event_arg(c) : host_file_event_queue(c);
+        }));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+string sub file_data_queue() {
+    return run(sub () {
+        set_app_registry('q7848-file-data-queue', SandboxManager::callDetached(sub () {
+            return host_file_event_queue({'data': 1});
+        }));
+        return 'registered';
+    });
+}
+
+string sub logger_file() {
+    return run(sub () {
+        set_app_registry('q7848-logger-file', SandboxManager::callDetached(sub () { return host_logger_file(); }));
+        return 'registered';
+    });
+}
+
+string sub socket_member() {
+    try {
+        set_app_registry('q7848-socket-member', SandboxManager::callDetached(sub () {
+            return host_socket_holder();
+        }));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+string sub logger_member() {
+    try {
+        set_app_registry('q7745-logger-member', SandboxManager::callDetached(sub () {
+            return host_logger_holder();
+        }));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+string sub lazy_private_closure() {
+    return run(sub () {
+        LazySharedValue v(sub () {
+            object o = host_lazy_holder();
+            o.setPrivate(sub () {});
+            return o;
+        }, True);
+        keep(v.get());
+        return 'published';
+    });
+}
+
+string sub lazy_captured_closure() {
+    return run(sub () {
+        LazySharedValue v(sub () {
+            host_lazy_capture_set()(sub () {});
+            return host_lazy_capture_get();
+        }, True);
+        keep(v.get());
+        return 'published';
+    });
+}
+
+string sub lazy_queue_closure() {
+    return run(sub () {
+        LazySharedValue v(sub () {
+            object q = host_lazy_queue();
+            q.push(sub () {});
+            return q;
+        }, True);
+        keep(v.get());
+        return 'published';
+    });
+}
+
+string sub lazy_holder_data() {
+    return run(sub () {
+        LazySharedValue v(sub () {
+            object o = host_lazy_holder();
+            o.setPrivate({'a': (1, 'two')});
+            return o;
+        }, True);
+        keep(v.get());
+        return 'published';
+    });
+}
+
+string sub too_deep() {
+    return run(sub () {
+        list<auto> v = ();
+        for (int i = 0; i < 300; ++i) {
+            v = (v,);
+        }
+        set_app_registry('q7745-deep', v);
+        return 'registered';
+    });
+}
+
+string sub blacklist() {
+    return run(sub () { qore_add_module_to_blacklist('Q7745NoSuchModule'); return 'changed'; });
+}
+
+string sub check_of_plain() {
+    return run(sub () { SandboxManager::checkProcessWideRegistrationOf('register a test value', host_new()); });
+}
+
+string sub check_no_value() {
+    return run(sub () { SandboxManager::checkProcessWideRegistration('register a test value'); });
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxDetachedRegistrationsTest", "1.0") {
+        addTestCase("values created in callDetached() are registered", \detachedTest());
+        addTestCase("values that record a sandbox or run its Program's code are refused", \refusedValueTest());
+        addTestCase("restricted provenance is never left out", \restrictedProvenanceTest());
+        addTestCase("data-only settings follow the restricted classification", \dataTest());
+        addTestCase("the code in callDetached() stays governed", \governedInsideTest());
+        addTestCase("callDetached() is refused under an isolation domain", \isolationDomainTest());
+        addTestCase("interrupts do not reach the later users of detached values", \interruptTest());
+        addTestCase("limits are not charged to the later users of detached values", \limitTest());
+        addTestCase("builtin registries", \builtinRegistryTest());
+        addTestCase("exit hooks", \exitHookTest());
+        addTestCase("system objects", \systemObjectTest());
+        addTestCase("process-shared lazy values", \lazyValueTest());
+        addTestCase("the owner of a detached object", \ownerTest());
+        addTestCase("the non-public members of a detached object that a sandbox owns", \ownerReadTest());
+        addTestCase("the serialization of a detached object that a sandbox owns", \ownerSerializeTest());
+        addTestCase("the members of objects", \memberTest());
+        addTestCase("isolation domains and the module blacklist", \domainRegistrationTest());
+        addTestCase("the private data of builtin classes", \privateDataTest());
+        addTestCase("the private data of the Logger classes", \loggerVisitorTest());
+        addTestCase("the private data of a file", \fileVisitorTest());
+        addTestCase("the publication of lazy values of governed code", \lazyDeepTest());
+        addTestCase("the value-aware checks", \checkOfTest());
+        addTestCase("a sandbox that cannot be resolved fails closed", \resolutionFailureTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # restricted code creates a factory closure
+        SandboxManager sm = manager("restricting");
+        Program p(PO_NEW_STYLE);
+        p.importFunction("host_new");
+        p.setSandboxManager(sm);
+        p.parse("code sub factory() { return sub () { return host_new(); }; }", "restricted");
+        restricted_factory = p.callFunction("factory");
+        restricted_pgm = p;
+    }
+
+    #! returns a new manager for \a mode
+    private static SandboxManager manager(string mode, *int memory_limit, *string domain, *bool tenant_isolation) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (mode == "trusted") {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        if (memory_limit) {
+            sm.setMemoryLimit(memory_limit);
+        }
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        if (tenant_isolation) {
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        }
+        return sm;
+    }
+
+    #! returns a new tenant Program with the host's functions and \a sm
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("keep", "host_new", "host_factory", "host_closure", "interrupt_me",
+                "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_wrap", "host_queue", "host_lazy", "host_lazy_data", "host_treemap",
+                "host_mutex_holder", "host_logger_holder", "host_socket_holder", "host_logger_data", "host_logger_layout",
+                "host_logger_appender", "host_locked_appender", "host_layout", "host_set_layout",
+                "host_logger_deleted_appender", "host_filter", "host_logger_pattern", "host_event", "host_appender_queue",
+                "host_file_holder", "host_file_event_arg", "host_file_event_queue", "host_logger_file",
+                "host_lazy_holder", "host_lazy_queue", "host_lazy_capture_set",
+                "host_lazy_capture_get", "host_deregister_exit_hook", "fail_resolutions", "host_holder_ref", "host_pseudo_ref",
+                "kept_box")) {
+            p.importFunction(f);
+        }
+        p.importClass("HostBox");
+        p.importClass("HostFactory");
+        p.importClass("HostSecret");
+        p.importClass("HostSerSecret");
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! runs \a func in a new tenant Program for each mode; returns the result for each mode
+    private hash<auto> runAll(string func, *int memory_limit) {
+        hash<auto> rv;
+        foreach string mode in (Modes) {
+            current_sm = manager(mode, memory_limit);
+            Program p = tenant(current_sm);
+            rv{mode} = p.callFunction(func);
+            remove current_sm;
+        }
+        return rv;
+    }
+
+    #! checks that \a func gives \a trusted with a trusted manager and \a restricting with a restricting manager
+    private check(string func, string trusted, string restricting) {
+        hash<auto> rv = runAll(func);
+        assertEq(trusted, rv.trusted, func + ": trusted manager");
+        assertEq(restricting, rv.restricting, func + ": restricting manager");
+    }
+
+    detachedTest() {
+        check("detached_object", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq("HostBox", get_app_registry("q7745-detached").className());
+        check("host_closure_detached", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq("closure ran", get_app_registry("q7745-host-closure")());
+        check("detached_args", "3", "error: SANDBOX-CAPABILITY-ERROR");
+    }
+
+    refusedValueTest() {
+        # an object that records the trusted manager
+        check("plain_object", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
+        # the code of the governed Program: a closure and an object of one of its classes, also when created detached
+        check("own_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("own_class", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        # a list or hash that holds such a value
+        check("in_list", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7745-plain"));
+        assertNothing(get_app_registry("q7745-own-closure"));
+        assertNothing(get_app_registry("q7745-own-class"));
+        assertNothing(get_app_registry("q7745-list"));
+    }
+
+    #! an object that restricted code's closure creates in callDetached() keeps the restricted provenance
+    restrictedProvenanceTest() {
+        check("restricted_provenance", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7745-restricted"));
+    }
+
+    dataTest() {
+        check("data_setting", "\"registered\"", "error: SANDBOX-REGISTRATION-ERROR");
+        assertEq(1, get_app_registry("q7745-data"));
+        check("thread_stack_size", "\"set\"", "error: SANDBOX-REGISTRATION-ERROR");
+    }
+
+    governedInsideTest() {
+        check("interrupted_inside", "error: PROGRAM-INTERRUPTED", "error: SANDBOX-CAPABILITY-ERROR");
+    }
+
+    isolationDomainTest() {
+        current_sm = manager("trusted", NOTHING, "q7745-domain");
+        Program p = tenant(current_sm);
+        assertEq("error: SANDBOX-CAPABILITY-ERROR", p.callFunction("detached_object"));
+        assertEq("error: SANDBOX-CAPABILITY-ERROR", p.callFunction("detached_args"));
+        remove current_sm;
+    }
+
+    #! an object and a closure of library code that the tenant created: the manager's interrupt reaches the later
+    #! users of those that record it, not of those created in callDetached()
+    interruptTest() {
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        assertEq("\"kept\"", p.callFunction("keep_plain"));
+        current_sm.requestInterrupt();
+        assertThrows("PROGRAM-INTERRUPTED", \kept.block());
+        current_sm.clearInterrupt();
+        assertEq("\"kept\"", p.callFunction("keep_detached"));
+        current_sm.requestInterrupt();
+        assertEq("ran", kept.block());
+        current_sm.clearInterrupt();
+        assertEq("\"kept\"", p.callFunction("keep_closure"));
+        current_sm.requestInterrupt();
+        assertThrows("PROGRAM-INTERRUPTED", kept);
+        current_sm.clearInterrupt();
+        assertEq("\"kept\"", p.callFunction("keep_detached_closure"));
+        current_sm.requestInterrupt();
+        assertEq("closure ran", kept());
+        # and the registered value
+        assertEq("ran", get_app_registry("q7745-detached").block());
+        current_sm.clearInterrupt();
+        remove kept;
+        remove current_sm;
+    }
+
+    #! the memory limit of the manager is charged for the later users of an object that records it, not of one
+    #! created in callDetached()
+    limitTest() {
+        current_sm = manager("trusted", 4 * 1024 * 1024);
+        Program p = tenant(current_sm);
+        assertEq("\"kept\"", p.callFunction("keep_plain"));
+        assertThrows("SANDBOX-MEMORY-LIMIT", \kept.grow());
+        assertEq("\"kept\"", p.callFunction("keep_detached"));
+        int before = current_sm.getMemoryUsage();
+        assertEq("grew", kept.grow());
+        assertEq(before, current_sm.getMemoryUsage());
+        remove kept;
+        remove current_sm;
+    }
+
+    builtinRegistryTest() {
+        check("signal_handler", "\"set\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("signal_handler_plain", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
+        # a logger of the host is checked through the visitors of its private data (qore#7848)
+        check("async_logger", "\"set\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("async_logger_plain", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
+    }
+
+    exitHookTest() {
+        check("exit_hook", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("exit_hook_plain", "error: EXIT-HOOK-ERROR", "error: EXIT-HOOK-ERROR");
+        # a hook registered in the governed Program would run governed by its sandbox
+        check("exit_hook_direct", "error: EXIT-HOOK-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+    }
+
+    systemObjectTest() {
+        check("system_object", "\"changed\"", "error: SHARED-OBJECT-ERROR");
+    }
+
+    lazyValueTest() {
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        assertEq("\"published\"", p.callFunction("lazy_value"));
+        current_sm.requestInterrupt();
+        assertEq("ran", kept.block());
+        current_sm.clearInterrupt();
+        assertEq("\"published\"", p.callFunction("lazy_map"));
+        current_sm.requestInterrupt();
+        assertEq("closure ran", kept());
+        current_sm.clearInterrupt();
+        assertEq("error: SHARED-INIT-ERROR", p.callFunction("lazy_value_own_closure"));
+        remove kept;
+        remove current_sm;
+        # restricted code creates a private value, which is not process-shared
+        current_sm = manager("restricting");
+        p = tenant(current_sm);
+        assertEq("error: SANDBOX-CAPABILITY-ERROR", p.callFunction("lazy_value"));
+        remove current_sm;
+    }
+
+    #! an object created in callDetached() at tenant isolation is owned by the sandbox of the code that created it, also
+    #! one that host class code creates in a method of an object that the sandbox owns; another tenant cannot delete it
+    ownerTest() {
+        foreach string func in (("owned_detached", "owned_detached_factory")) {
+            current_sm = manager("trusted", NOTHING, NOTHING, True);
+            Program p = tenant(current_sm);
+            assertEq("\"deleted\"", p.callFunction(func), func + ": the owner deletes it");
+            # created again; another tenant at tenant isolation is refused
+            assertEq("\"kept\"", p.callFunction("keep_owned"), func);
+            SandboxManager other = manager("trusted", NOTHING, NOTHING, True);
+            Program p2 = tenant(other);
+            assertEq("error: SANDBOX-OBJECT-ACCESS-ERROR", p2.callFunction("delete_kept"), func + ": another tenant");
+            # the interrupt of the owner's manager does not reach the host's use of it
+            current_sm.requestInterrupt();
+            assertEq("ran", kept.block(), func + ": the host's use");
+            current_sm.clearInterrupt();
+            assertEq("\"deleted\"", p.callFunction("delete_kept"), func + ": the owner deletes it");
+            remove kept;
+            remove current_sm;
+        }
+    }
+
+    #! trusted code that formats an object for another tenant does not show it the non-public members of an object that
+    #! a tenant's sandbox owns, also one created in callDetached(), whose provenance does not name the sandbox
+    ownerReadTest() {
+        current_sm = manager("trusted", NOTHING, NOTHING, True);
+        Program p = tenant(current_sm);
+        assertEq("\"kept\"", p.callFunction("keep_owned_secret"));
+        assertRegex("q7745-secret", p.callFunction("format_kept"), "the owner's caller");
+        SandboxManager other = manager("trusted", NOTHING, NOTHING, True);
+        Program p2 = tenant(other);
+        assertNRegex("q7745-secret", p2.callFunction("format_kept"), "another tenant");
+        remove kept;
+        remove current_sm;
+    }
+
+    #! the method form of serialization judges a detached object that a sandbox owns by its owner: another tenant does
+    #! not get its non-public members, its owner and trusted host code do
+    ownerSerializeTest() {
+        current_sm = manager("trusted", NOTHING, NOTHING, True);
+        Program p = tenant(current_sm);
+        assertEq("\"kept\"", p.callFunction("keep_owned_ser_secret"));
+        assertRegex("q7745-ser-secret", p.callFunction("serialize_kept"), "the owner");
+        assertRegex("q7745-ser-secret", sprintf("%y", kept.serializeToData()), "trusted host code");
+        SandboxManager other = manager("trusted", NOTHING, NOTHING, True);
+        Program p2 = tenant(other);
+        # refused: the non-public state is not given to another tenant
+        assertEq("error: SERIALIZATION-ERROR", p2.callFunction("serialize_kept"), "another tenant");
+        remove kept;
+        remove current_sm;
+    }
+
+    #! the values that the members of objects hold, at every access level and nested, are checked as the value is
+    memberTest() {
+        check("member_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("private_member_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("nested_member_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7745-member"));
+        assertNothing(get_app_registry("q7745-private-member"));
+        assertNothing(get_app_registry("q7745-nested-member"));
+        # the values that a closure of library code captured: a closure of the governed Program, also nested, is
+        # refused; data passes
+        check("captured_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("captured_nested_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7745-captured"));
+        assertNothing(get_app_registry("q7745-captured-nested"));
+        check("captured_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq({"l": (1, "two")}, get_app_registry("q7745-captured-data")());
+        # the object of a method reference and the value of a pseudo-method reference (qore#7838)
+        check("method_ref_member_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("pseudo_ref_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7838-method-ref"));
+        assertNothing(get_app_registry("q7838-pseudo-ref"));
+        check("method_ref_member_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("pseudo_ref_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq(1, get_app_registry("q7838-pseudo-ref-data")());
+        # a cycle of objects without code passes
+        check("member_cycle", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        # a value too deep to be checked is refused (fails closed)
+        check("too_deep", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
+        assertNothing(get_app_registry("q7745-deep"));
+    }
+
+    #! the private data of builtin classes: a value-free class passes, a class with a visitor is checked by what it
+    #! holds, any other class is refused
+    privateDataTest() {
+        check("queue_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("queue_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("lazy_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("lazy_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("unmarked_data", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("value_free_member", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7745-queue"));
+        assertNothing(get_app_registry("q7745-lazy"));
+        assertNothing(get_app_registry("q7745-treemap"));
+        # an object with a logger: checked through the visitors of its private data (qore#7848)
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        assertEq("registered", p.callFunction("logger_member"));
+        assertEq("Logger", get_app_registry("q7745-logger-member").v.className());
+        # an object with a socket, whose private data has no visitor: refused, naming the class
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*builtin class 'Socket' that cannot be checked",
+            p.callFunction("socket_member"));
+        remove current_sm;
+        assertNothing(get_app_registry("q7848-socket-member"));
+    }
+
+    #! the private data of a file is checked with its visitor (qore#7848)
+    fileVisitorTest() {
+        check("file_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq("File", get_app_registry("q7848-file-data").v.className());
+        check("file_data_queue", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        # the argument of the file's events, and a value in its event queue, which only the file reaches
+        check("file_tenant_arg", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7848-file-arg"));
+        check("file_tenant_queue", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7848-file-queue"));
+        # refused for the closure that the visitor found, not because the file's data cannot be checked
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        foreach string which in (("arg", "queue")) {
+            string r = p.callFunction("file_tenant_refusal", which);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .* with a closure ", r, which);
+            assertFalse(r =~ /builtin class 'File' that cannot be checked/, which + ": " + r);
+        }
+        remove current_sm;
+        assertNothing(get_app_registry("q7848-file-refusal"));
+        # a logger with a file appender: its File is checked too
+        check("logger_file", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq("Logger", get_app_registry("q7848-logger-file").className());
+    }
+
+    #! the private data of the Logger classes is checked with their visitors (qore#7848)
+    loggerVisitorTest() {
+        # a logger of the host with an appender and a layout of the host: data only
+        check("logger_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        assertEq("Logger", get_app_registry("q7848-data").className());
+        # a layout or an appender of the governed Program's code
+        check("logger_tenant_layout", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7848-tenant-layout"));
+        check("logger_tenant_appender", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7848-tenant-appender"));
+        # an appender registered while its lock is held (by the current thread, in setLayout()) cannot be read: refused;
+        # with its lock free, the same appender is registered
+        locked_result = NOTHING;
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        assertEq("\"registered\"", p.callFunction("logger_locked"));
+        remove current_sm;
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*builtin class 'LoggerAppender.*' that cannot be checked",
+            locked_result ?? "");
+        assertNothing(get_app_registry("q7848-locked"));
+        assertEq("HostAppender", get_app_registry("q7848-unlocked").className());
+        # a logger whose appender object was deleted keeps using the appender's filters and layout, which the walk
+        # cannot read: refused, with a tenant's filter and also with only the host's
+        check("logger_deleted_tenant_filter", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("logger_deleted_host_filter", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7848-deleted-tenant"));
+        assertNothing(get_app_registry("q7848-deleted-host"));
+        # a pattern layout, an event and an appender queue have a rule for their private data (with none they were
+        # refused); a closure in an event's arguments is refused (it is in an internal member as well)
+        check("logger_pattern", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("event_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("event_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7848-event-closure"));
+        check("appender_queue", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+    }
+
+    #! a process-shared lazy value that code which a trusted (governed) sandbox governs created is checked in depth when
+    #! it is published, also when its build is not detached (under an isolation domain); a host's value keeps the
+    #! earlier rule
+    lazyDeepTest() {
+        foreach *string domain in ((NOTHING, "q7745-lazy-domain")) {
+            string what = domain ? "with a domain" : "without a domain";
+            foreach string func in (("lazy_private_closure", "lazy_captured_closure", "lazy_queue_closure")) {
+                lazy_holder = new HostHolder();
+                lazy_queue = new Queue();
+                auto v;
+                lazy_capture = (auto sub () { return v; }, sub (auto nv) { v = nv; });
+                current_sm = manager("trusted", NOTHING, domain);
+                Program p = tenant(current_sm);
+                assertEq("error: SHARED-INIT-ERROR", p.callFunction(func), func + " " + what);
+                remove current_sm;
+            }
+            lazy_holder = new HostHolder();
+            current_sm = manager("trusted", NOTHING, domain);
+            Program p = tenant(current_sm);
+            assertEq("\"published\"", p.callFunction("lazy_holder_data"), "data " + what);
+            remove current_sm;
+        }
+        remove kept;
+        remove lazy_holder;
+        remove lazy_queue;
+        remove lazy_capture;
+        # a value that the host created holds a logger: published
+        LazySharedValue hv(Logger sub () { return new Logger("q7745-lazy"); }, True);
+        assertEq("Logger", hv.get().className());
+    }
+
+    #! code that a sandbox with an isolation domain governs is refused every process-wide registration and setting,
+    #! also one without a value; the module blacklist, a security control of the host, is refused to code that any
+    #! sandbox governs
+    domainRegistrationTest() {
+        current_sm = manager("trusted", NOTHING, "q7745-domain");
+        Program p = tenant(current_sm);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("thread_stack_size"), "setting");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("data_setting"), "value");
+        assertEq("error: SHARED-OBJECT-ERROR", p.callFunction("system_object"), "system object");
+        remove current_sm;
+        check("blacklist", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
+        # without a domain, a setting is still allowed
+        check("thread_stack_size", "\"set\"", "error: SANDBOX-REGISTRATION-ERROR");
+    }
+
+    checkOfTest() {
+        check("check_of", "\"0/1\"", "error: SANDBOX-CAPABILITY-ERROR");
+        check("check_of_plain", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
+        # the no-value form refuses code that any sandbox governs
+        check("check_no_value", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
+    }
+
+    resolutionFailureTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_sandbox_fail_next_resolutions())");
+        }
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        assertEq("error: SANDBOX-CAPABILITY-ERROR", p.callFunction("resolution_failure"));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("registration_resolution_failure"));
+        assertNothing(get_app_registry("q7745-oom"));
+        remove current_sm;
+    }
+}
+
+#! the host gives its caller the object that it keeps
+object sub kept_box() {
+    return kept;
+}
