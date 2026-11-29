@@ -5868,8 +5868,8 @@ public class AbstractHttpRequestHandler {
     }
 
     #! Returns whether to keep the HTTP/1.x connection on its dedicated thread between persistent requests
-    /** The first persistent request dedicates a thread to the HTTP/1.x connection. All subsequent requests on that
-        connection run on this thread and are dispatched to their respective handlers. By default the thread is
+    /** The first persistent request dedicates a thread to the HTTP/1.x connection. The server queues subsequent requests
+        from that connection on the same thread, including requests without a session header. By default the thread is
         released when the handler clears persistence. Return @ref True to retain the thread across successive
         transactions until connection close, an explicit end-of-session request, or the idle timeout.
 

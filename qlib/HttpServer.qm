@@ -11176,8 +11176,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             phi.clear();
         }
 
-        # An HTTP/1.x handler can retain thread affinity between transactions on this connection. The dedicated
-        # thread dispatches each queued request to its own handler until the session ends.
+        # An HTTP/1.x handler can retain thread affinity between transactions on this connection. All requests on
+        # the connection continue to use its queue while the thread is dedicated.
         bool keep_connection_dedicated =
             phi.handler && phi.handler.keepPersistentConnectionDedicated();
 
