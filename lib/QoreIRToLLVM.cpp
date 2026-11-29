@@ -23401,6 +23401,22 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
                 return true;
             }
+            // A local's compiled cache and its runtime variable must see the same ordinary RHS. Keep the
+            // operand's original bits in its cleanup slot: taking a raw value must not steal a tagged reference.
+            if (linst->mode == AssignmentMode::Normal && !linst->foreach_assignment && !local_cow
+                    && !inst->paired_auto_add_store && nanboxed_values.count(inst->operands[0].id)) {
+                const QoreIRValueFacts* facts = current_ir_func
+                    ? current_ir_func->getValueFacts(inst->operands[0]) : nullptr;
+                if (!facts || !QoreTypeInfo::hasType(facts->type_info)
+                        || QoreTypeInfo::parseReturns(facts->type_info, NT_OBJECT) != QTI_NOT_EQUAL
+                        || QoreTypeInfo::parseReturns(facts->type_info, NT_HASH) != QTI_NOT_EQUAL
+                        || QoreTypeInfo::parseReturns(facts->type_info, NT_LIST) != QTI_NOT_EQUAL) {
+                    llvm::Value* opaque = builder->CreateICmpEQ(builder->CreateLShr(val, 52),
+                        llvm::ConstantInt::get(i64_type, TAG12_OPAQUE));
+                    llvm::Value* target = builder->CreateOr(builder->CreateAnd(val, PAYLOAD_MASK), TAG_POINTER);
+                    val = builder->CreateSelect(opaque, target, val, "assignment_value");
+                }
+            }
             bool is_native_int = native_int_locals.count(key) > 0;
             bool is_native_float = native_float_locals.count(key) > 0;
             bool is_native_bool = native_bool_locals.count(key) > 0;
@@ -42134,9 +42150,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             return true;
         }
         case QoreIROpcode::DebugStatement: {
-            // the start of the exception path of a block (QORE_IR_DEBUG_NEST_UNWIND) is no step: native code
-            // makes no exception events of enclosing statements (#5954)
-            if (static_cast<const QoreIRDebugStatementInstruction*>(inst)->nest_flags & QORE_IR_DEBUG_NEST_UNWIND) {
+            // Only statement entry is a native step. Unwind and end markers are interpreter bookkeeping.
+            if (static_cast<const QoreIRDebugStatementInstruction*>(inst)->nest_flags
+                    & (QORE_IR_DEBUG_NEST_UNWIND | QORE_IR_DEBUG_NEST_END)) {
                 return true;
             }
             // Issue #5352: the per-statement debug-step hook, so that JIT native code produces dbgStep events at

@@ -7702,7 +7702,7 @@ static uint64_t qore_rt_new_complex_from_value_consume_impl(const QoreTypeInfo* 
         // the hash of a new expression is a new hash, also when it is made from a hash freed under a weak reference
         // (qore#7199), as in the AST interpreter (qore_hash_private::newComplexHash())
         QoreHashNode* result = qore_hash_private::makeNewValid(qore_hash_private::newComplexHashFromHash(typeInfo,
-            holder.release().get<QoreHashNode>(), xsink, !(flags & QORE_RT_COMPLEX_INIT_PRECHECKED)));
+            holder.releaseAs<QoreHashNode>(), xsink, !(flags & QORE_RT_COMPLEX_INIT_PRECHECKED)));
         return toBits(result ? QoreValue(result) : QoreValue());
     }
     // the initializer is the list of the arguments of the constructor (issue #6172)
@@ -9742,7 +9742,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_hash_key_store_cow_impl(
         LocalVar* var, uint64_t hash_bits, const char* key,
         uint64_t value_bits, ExceptionSink* xsink, QoreValue* res) {
     QoreValue hv = fromBits(hash_bits);
-    QoreValue val = fromBits(value_bits);
+    QoreValue val = qore_ordinary_assignment_source(fromBits(value_bits));
     ValueHolder val_holder(val.refSelf(), xsink);
     if (hv.getType() == NT_HASH) {
         QoreHashNode* h = hv.get<QoreHashNode>();
@@ -9817,7 +9817,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_hash_key_store_cow_aot_impl(
         uint64_t hash_bits, const char* key,
         uint64_t value_bits, ExceptionSink* xsink, QoreValue* res) {
     QoreValue hv = fromBits(hash_bits);
-    QoreValue val = fromBits(value_bits);
+    QoreValue val = qore_ordinary_assignment_source(fromBits(value_bits));
     ValueHolder val_holder(val.refSelf(), xsink);
     if (hv.getType() == NT_HASH) {
         QoreHashNode* h = hv.get<QoreHashNode>();
@@ -9929,7 +9929,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_impl(
         LocalVar* var, uint64_t list_bits, int64_t index,
         uint64_t val_bits, ExceptionSink* xsink, QoreValue* res) {
     QoreValue lv = fromBits(list_bits);
-    QoreValue val = fromBits(val_bits);
+    QoreValue val = qore_ordinary_assignment_source(fromBits(val_bits));
     ValueHolder val_holder(val.refSelf(), xsink);
     bool negative_offsets = qore_compiled_code_negative_offsets();
 
@@ -10060,7 +10060,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_aot_impl(
         uint64_t list_bits, int64_t index,
         uint64_t val_bits, ExceptionSink* xsink, QoreValue* res) {
     QoreValue lv = fromBits(list_bits);
-    QoreValue val = fromBits(val_bits);
+    QoreValue val = qore_ordinary_assignment_source(fromBits(val_bits));
     ValueHolder val_holder(val.refSelf(), xsink);
     bool negative_offsets = qore_compiled_code_negative_offsets();
     if (lv.getType() == NT_LIST) {
@@ -21424,11 +21424,7 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lvalue_compound_with_bind_retry(LVCompoun
         if (*xsink) {
             return QoreValue();
         }
-        // the value with its reference as the operation gave it: ValueHolder::release() would convert an opaque
-        // reference (the target of an opaque store) to an ordinary pointer, which the value of the operator is not
-        QoreValue rv;
-        rv.swap(*res);
-        return rv;
+        return res.release();
     } while (retry.again());
     return QoreValue();
 }

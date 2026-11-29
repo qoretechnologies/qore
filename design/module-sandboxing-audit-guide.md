@@ -757,7 +757,7 @@ Audit checklist for a module with a command handler:
 - [ ] a command with process-wide effect is refused for every restricted issuer
 - [ ] nothing in the handler reads `getProgram()->getParseOptions()` to decide whether the issuer may do something
 - [ ] the restrictions are copied (not the context pointer) when another thread continues the command
-- [ ] the descriptor sets `cmd_caller_aware` only if `is_module_api_supported(2, 3)` when a library that implements
+- [ ] the descriptor sets `cmd_caller_aware` only if `is_module_api_supported(QORE_MODULE_API_MAJOR, QORE_MODULE_API_MINOR)` when a library that implements
   module API 2.2 or earlier may load the module (the API version is validated only after the descriptor has filled in
   the struct, which such a library creates without the field)
 

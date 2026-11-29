@@ -946,7 +946,8 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
             }
             if (inst->exception_target) {
                 enqueue(inst->exception_target);
-            } else if (!state.empty()) {
+            }
+            if (!state.empty()) {
                 open.emplace(inst, state);
             }
         }
@@ -2405,6 +2406,10 @@ void qore_ir_visit_successors(const QoreIRInstruction& inst, const QoreIRBlockVi
     };
 
     switch (inst.opcode) {
+        case QoreIROpcode::Throw:
+        case QoreIROpcode::Rethrow:
+            visit(static_cast<const QoreIRThrowInstruction&>(inst).dismiss_target);
+            break;
         case QoreIROpcode::Br:
             visit(static_cast<const QoreIRBranchInstruction&>(inst).target);
             break;
@@ -2867,6 +2872,33 @@ static bool qore_ir_can_fold_debug_step(const QoreIRDebugStatementInstruction& d
         }
         default:
             return false;
+    }
+}
+
+void qore_ir_compact_source_statement_ends(QoreIRFunction& func) {
+    if (!func.source_dpgm_addr || func.emit_debug_statements) {
+        return;
+    }
+    for (auto& block : func.blocks) {
+        auto& insts = block->instructions;
+        std::vector<QoreIRFunction::StatementEnd> pending;
+        size_t out = 0;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            auto* end = qore_ir_inst_cast<QoreIRDebugStatementInstruction*>(insts[i].get());
+            if (end && (end->nest_flags & QORE_IR_DEBUG_NEST_END)) {
+                pending.push_back({end->dismiss_id, end->nest_depth});
+                continue;
+            }
+            if (!pending.empty()) {
+                func.source_statement_ends[insts[i].get()].swap(pending);
+            }
+            if (out != i) {
+                insts[out] = std::move(insts[i]);
+            }
+            ++out;
+        }
+        assert(pending.empty());  // the terminator follows any statement ends in the block
+        insts.resize(out);
     }
 }
 

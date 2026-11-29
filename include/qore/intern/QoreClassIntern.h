@@ -3415,8 +3415,12 @@ public:
     //! substituted in \a v's signature (issue #5773)
     //! @param access the access of the variant returned in the method of the class that has it (qore#7277)
     //! a private:internal edge of a parent class is not followed: the class does not reach that class (qore#7316)
+    //! @param implementer the class whose abstract variant is implemented: a private variant that it cannot use (one
+    //! of a class that trusted code declared, for a class that sandboxed code declared; see
+    //! qore_class_private::sandboxDeniesPrivateAccess()) does not implement it (qore#7651)
     DLLLOCAL MethodVariantBase* matchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
-            ClassAccess& access, const QoreTypeInfo* receiver = nullptr) const;
+            ClassAccess& access, const QoreTypeInfo* receiver = nullptr,
+            const qore_class_private* implementer = nullptr) const;
 
     // runtime version for dynamically-created classes (e.g., JNI classes)
     DLLLOCAL MethodVariantBase* runtimeMatchNonAbstractVariant(const std::string& name, MethodVariantBase* v,

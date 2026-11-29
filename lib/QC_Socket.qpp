@@ -510,7 +510,7 @@ static int socket_exec_run_http_trailer_callback(const ResolvedCallReferenceNode
         case NT_NOTHING:
             break;
         case NT_HASH:
-            trailer = rv.release().get<QoreHashNode>();
+            trailer = rv.releaseAs<QoreHashNode>();
             break;
         default:
             xsink->raiseException("HTTP-TRAILER-ERROR", "chunked callback returned type '%s'; expecting 'hash' "
@@ -1701,7 +1701,7 @@ static QoreHashNode* socket_exec_read_http_chunked_body(QoreObject* self, QoreSo
                 "expected hash output from async chunked body read operation, got '%s'", rv->getFullTypeName());
             return nullptr;
         }
-        return rv.release().get<QoreHashNode>();
+        return rv.releaseAs<QoreHashNode>();
     }
 
     my_socket_priv* priv = my_socket_priv::getPriv(*s);
@@ -1844,7 +1844,7 @@ static QoreHashNode* socket_exec_read_server_sent_event(QoreObject* self, QoreSo
             "expected hash output from async SSE read operation, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 static int check_response_code(int status_code, ExceptionSink* xsink) {
