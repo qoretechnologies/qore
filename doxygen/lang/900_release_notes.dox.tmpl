@@ -99,6 +99,16 @@
     @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", also where it may control the process (see
     @ref sandbox_program_process_information; <a href="https://github.com/qoretechnologies/qore/issues/8013">issue 8013</a>).
 
+    @par Util Does Not Hand Its Functional Domains to Restricted Callers
+    @ref utilintro "Util"'s network retrieval functions are in the \c NETWORK domain; local files and
+    @ref Util::tmp_location() "tmp_location()" raise \c PERMISSION-DENIED for code restricted from the file system,
+    as does \c %EVAL= for code restricted from embedded logic (see @ref util_3_0).
+
+    @par Util's serialize_to_string() Quotes Strings That Would Not Be Read Back As They Are
+    @ref Util::serialize_to_string() "serialize_to_string()" writes in quotes the strings and hash keys that
+    @ref Util::parse_to_qore_value() "parse_to_qore_value()" would read as another value (ex: \c "123"), and raises
+    \c SERIALIZATION-ERROR for one with both quote characters (see @ref util_3_0).
+
     @par Restricted Code Cannot Compile Code in Unrestricted Programs
     Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse code or load
     a module in a %Program not restricted from external information: a module or an application must restrict such a
@@ -2783,6 +2793,14 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - a %Program restricted from the network, the file system, external information, embedded logic or reflection
+        can load the module first, as it declares those functional domains (see @ref util_3_0)
+      - @ref Util::serialize_to_string() "serialize_to_string()" quotes the strings and hash keys that
+        @ref Util::parse_to_qore_value() "parse_to_qore_value()" would not read back as they are, so that they are
+        never evaluated, read from a file or converted, and raises \c SERIALIZATION-ERROR for one with both quote
+        characters (see @ref util_3_0)
+      - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads a quoted empty string at the start of the text
+        (ex: <tt>("",)</tt>) as an empty string instead of no value (see @ref util_3_0)
       - @ref Util::serialize_to_string() "serialize_to_string()" preserves one-element lists on a round trip
         through @ref Util::parse_to_qore_value() "parse_to_qore_value()"
         (<a href="https://github.com/qoretechnologies/qore/issues/7901">issue 7901</a>)

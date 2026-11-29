@@ -1,0 +1,112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Hl7v2Util
+%requires EdifactUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class UtilEvalCallersTest
+
+#! the serializer of the EDIFACT directory cache, which a subclass can call
+class EdifactCacheSerializer inherits EdifactUtil::EdifactDirectoryCache {
+    constructor(string root) : EdifactUtil::EdifactDirectoryCache(root) {
+    }
+
+    string serialize(auto val) {
+        return serializeCacheValue(val);
+    }
+}
+
+#! %EVAL= is never evaluated for code restricted from embedded logic (qore#6954)
+/** Util::parse_to_qore_value() evaluates an expression given with \c %EVAL= in a Program of its own; code restricted
+    from embedded logic (\c PO_NO_EMBEDDED_LOGIC) gets \c PERMISSION-DENIED for a string with such an expression that
+    it gives, directly or through the qlib modules that parse its strings: the \c headers option of a REST
+    connection that it creates, a data provider factory string, a DPQL literal and the options of a file location.
+    A string that the unrestricted creator of an object fixed is parsed when the object is created, by its creator, so
+    a REST connection configured so works when it is lent to restricted code.  The serializers of the HL7 v2 schemas
+    and the EDIFACT directory cache never write a string as an expression (Util::serialize_to_string(): see
+    qlib/Util/serialize_to_string.qtest).
+*/
+class UtilEvalCallersTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string child;
+        TmpDir tmp("qore-util-eval-callers-");
+
+        const Modes = ("ast", "ir", "jit");
+
+        #! the output of the child
+        const Expected = "direct=PERMISSION-DENIED:EMBEDDED_LOGIC
+direct.hash=PERMISSION-DENIED:EMBEDDED_LOGIC
+call_function=PERMISSION-DENIED:EMBEDDED_LOGIC
+yaml=PERMISSION-DENIED:EMBEDDED_LOGIC
+rest.headers=PERMISSION-DENIED:EMBEDDED_LOGIC
+dataprovider.factory=PERMISSION-DENIED:EMBEDDED_LOGIC
+dpql=PERMISSION-DENIED:EMBEDDED_LOGIC
+location.option=PERMISSION-DENIED:EMBEDDED_LOGIC
+lent.creator_headers={X-Q6954: \"creator\"}
+str=\"%EVAL=1+2\"
+u.direct=3
+u.direct.hash={a: 3}
+";
+    }
+
+    constructor() : QUnit::Test("UtilEvalCallersTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        child = normalize_dir(get_script_dir()) + "/util-eval-callers/eval-child.q";
+        addTestCase("restricted callers", \testRestricted());
+        addTestCase("serializers", \testSerializers());
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    testRestricted() {
+        string file = tmp.path + "/f.txt";
+        File f();
+        f.open2(file, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("q6954");
+        f.close();
+        foreach string mode in (Modes) {
+            string err_path = sprintf("%s/%s.err", tmp.path, mode);
+            string out = backquote(sprintf("env LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b "
+                "--enable-debug %s %s %s 2>%s", shellQuote(libqore_dir), shellQuote(libqore_dir),
+                shellQuote(libqore_dir), shellQuote(qore_bin), shellQuote(child), mode, shellQuote(file),
+                shellQuote(err_path)));
+            string label = mode;
+            if (out != Expected) {
+                label += "; stderr: " + (ReadOnlyFile::readTextFile(err_path) ?? "").substr(0, 4000);
+            }
+            assertEq(Expected, out, label);
+        }
+    }
+
+    #! the serializers of other qlib modules that write values that parse_to_qore_value() reads never write a string as
+    #! an expression; Util::serialize_to_string()'s round trips are in qlib/Util/serialize_to_string.qtest
+    testSerializers() {
+        foreach auto val in ("%EVAL=1+2", "%STR=x", {"a": "%EVAL=1+2"}, ("%EVAL=1+2",), ("%EVAL=1+2", "%STR=y"),
+                {"a": ("%EVAL=1+2",)}) {
+            # the serializer of HL7 v2 schemas quotes every string
+            string hl7 = Hl7v2Util::Hl7v2SchemaValueSerializer::serialize(val);
+            assertFalse(hl7 =~ /^%EVAL=/, sprintf("hl7 %y: %y", val, hl7));
+            assertEq(val, Hl7v2Util::Hl7v2SchemaValueSerializer::deserialize(hl7), sprintf("hl7 %y", val));
+            # so does the EDIFACT directory cache
+            string edi = new EdifactCacheSerializer(tmp.path + "/edifact").serialize(val);
+            assertFalse(edi =~ /^%EVAL=/, sprintf("edifact %y: %y", val, edi));
+            assertEq(-1, edi.find("=%EVAL="), sprintf("edifact %y: %y", val, edi));
+        }
+    }
+}
