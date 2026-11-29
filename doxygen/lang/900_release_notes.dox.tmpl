@@ -3185,6 +3185,10 @@
     - on macOS, the error of a binary module that the dynamic loader refuses, and the warning of a source module loaded
       instead, are given on one line: dyld's message continued on indented lines
       (<a href="https://github.com/qoretechnologies/qore/issues/8039">issue 8039</a>)
+    - the deregistration hooks of a @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"
+      (@ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl() "deregisterConnectionImpl()") no longer
+      see the connection that ended in getConnectionIds() and sendAll(); a stop still waits for them
+      (<a href="https://github.com/qoretechnologies/qore/issues/8042">issue 8042</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
