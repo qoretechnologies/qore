@@ -654,6 +654,14 @@ QoreHashNode* QoreSerializable::serializeToDataIntern(const QoreValue val, QoreI
 
 imap_t::iterator QoreSerializable::serializeObjectToIndex(const QoreObject& obj,
         QoreInternalSerializationContext& context, ExceptionSink* xsink) {
+    // with QSF_DATA_ONLY, an object is rejected before any code of its class runs and before it is indexed
+    // (qore#7973); every path to an object (values, weak references, serialization contexts) comes here first
+    if (context.flags & QSF_DATA_ONLY) [[unlikely]] {
+        xsink->raiseException("SERIALIZATION-ERROR", "cannot serialize an object of class '%s' with "
+            "QSF_DATA_ONLY: the flag serializes only data and rejects objects", obj.getClassName());
+        return context.imap.end();
+    }
+
     // see if object is in index
     QoreString str;
     qore_get_ptr_hash(str, &obj);

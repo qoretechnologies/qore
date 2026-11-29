@@ -3534,7 +3534,8 @@ binary bin = pgm.serialize(val);
     @param value the value to serialize
     @param flags optional @ref qore_serialization_flags "serialization flags" as a bitfield
 
-    @throw SERIALIZATION-ERROR the value cannot be serialized
+    @throw SERIALIZATION-ERROR the value cannot be serialized, also when it holds an object and
+    @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see @ref serializable_data_only)
     @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed or acts for sandboxed code, or sandboxed code invokes
     the method through a call reference (see @ref sandbox_serialization); only trusted code can call this method
 
@@ -3572,7 +3573,8 @@ hash<SerializationInfo> h = pgm.serializeToData(val);
     @param value the value to serialize
     @param flags optional @ref qore_serialization_flags "serialization flags" as a bitfield
 
-    @throw SERIALIZATION-ERROR the value cannot be serialized
+    @throw SERIALIZATION-ERROR the value cannot be serialized, also when it holds an object and
+    @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see @ref serializable_data_only)
     @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed or acts for sandboxed code, or sandboxed code invokes
     the method through a call reference (see @ref sandbox_serialization); only trusted code can call this method
 

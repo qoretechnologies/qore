@@ -1529,6 +1529,11 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
+    @par Data-Only Serialization
+    The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
+    \c SERIALIZATION-ERROR before any code of its class runs, so the data never represents an object (see
+    @ref serializable_data_only; <a href="https://github.com/qoretechnologies/qore/issues/7973">issue 7973</a>).
+
     @par Direct Module Requirements in the Module Hash
     @ref Qore::get_module_hash() "get_module_hash()" reports the direct requirements of each module as
     \c required-modules, and the reexports of a compiled module as \c reexported-modules as for its source
