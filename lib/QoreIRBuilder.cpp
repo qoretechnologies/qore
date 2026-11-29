@@ -163,9 +163,26 @@ static void qore_ir_refine_binary_int_range(QoreIRFunction* func,
     func->setValueFacts(result, facts);
 }
 
+bool qore_ir_method_call_may_run_override(const QoreMethod* method, const AbstractQoreFunctionVariant* variant) {
+    if (method && (method->isStatic() || method->getClass()->isFinal())) {
+        return false;
+    }
+    const MethodVariantBase* mvb = variant ? variant->getMethodVariantBase() : nullptr;
+    if (!mvb) {
+        return true;
+    }
+    if (mvb->isNonOverridable()) {
+        return false;
+    }
+    const QoreClass* qc = mvb->getClass();
+    return !qc || !qc->isFinal();
+}
+
 void QoreIRBuilder::setCallResultOwnership(QoreIRValue value,
-        const AbstractQoreFunctionVariant* variant) {
-    const QoreTypeInfo* type_info = variant ? variant->getReturnTypeInfo() : nullptr;
+        const AbstractQoreFunctionVariant* variant, const QoreMethod* method) {
+    // the declared return type of a method does not bind an override, which can return any value (qore#8037)
+    const QoreTypeInfo* type_info = variant && !(method && qore_ir_method_call_may_run_override(method, variant))
+        ? variant->getReturnTypeInfo() : nullptr;
     const QoreTypeInfo* value_type = type_info ? qore_get_value_type(type_info) : nullptr;
     QoreIRValueFacts facts;
     facts.type_info = type_info;
@@ -1363,7 +1380,7 @@ QoreIRCallMethodDirectInstruction* QoreIRBuilder::createCallMethodDirect(const Q
     inst->loc = loc;
     inst->result = func->createValue();
     inst->operands = args;
-    setCallResultOwnership(inst->result, variant);
+    setCallResultOwnership(inst->result, variant, method);
     // Check if any argument is a reference type (may be modified by callee)
     inst->has_ref_args = checkRefArgs(variant);
     return inst;
@@ -1378,7 +1395,7 @@ QoreIRInvokeMethodDirectInstruction* QoreIRBuilder::createInvokeMethodDirect(con
     inst->loc = loc;
     inst->result = func->createValue();
     inst->operands = args;
-    setCallResultOwnership(inst->result, variant);
+    setCallResultOwnership(inst->result, variant, method);
     // Check if any argument is a reference type (may be modified by callee)
     inst->has_ref_args = checkRefArgs(variant);
     return inst;

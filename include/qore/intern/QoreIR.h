@@ -109,6 +109,17 @@ class AbstractQoreNode;
 */
 DLLLOCAL bool qore_ir_local_may_hold_reference(const LocalVar* lv);
 
+//! returns true if a call of the method variant can run an override of it
+/** The declared return type of a method does not bind an override, which can return any value, so the result of such
+    a call has no type that the code can rely on (qore#8037); a static method, a final or \c private:internal one and
+    a method of a final class have no override
+
+    @param method the method, if known
+    @param variant the variant that the call resolved
+*/
+DLLLOCAL bool qore_ir_method_call_may_run_override(const QoreMethod* method,
+        const AbstractQoreFunctionVariant* variant);
+
 //! Returns true if \a lv is written anywhere in \a ir_func
 /** Combines the StoreLocal inventory with the lvalue-path, COW-container and weak-store
     inventories, which together cover every way IR can assign a local.

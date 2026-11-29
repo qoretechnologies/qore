@@ -18373,6 +18373,35 @@ static bool qore_ir_conversion_accepts_type(QoreIROpcode opcode, const QoreTypeI
     result only when it knows the types of the operands); a conversion that is chosen by the parse type would convert
     that buffer as a bool (qore#6264)
 */
+//! returns true if the value of the expression can be that of a method call: obj.m(), self.m() and m() in a class,
+//! also as a branch of ?:, ?? or ?*
+/** The declared return type of a method does not bind an override, which can return any value, so the parse-time
+    type of such an expression does not prove the type of its value (qore#8037)
+*/
+static bool qore_ir_is_method_call(const QoreValue& expr, int depth = 0) {
+    const AbstractQoreNode* node = expr.hasNode() ? expr.getInternalNode() : nullptr;
+    if (!node) {
+        return false;
+    }
+    if (depth > 8) {
+        // not followed further: taken to be one
+        return true;
+    }
+    if (dynamic_cast<const QoreDotEvalOperatorNode*>(node) || dynamic_cast<const SelfFunctionCallNode*>(node)) {
+        return true;
+    }
+    if (auto* q = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
+        return qore_ir_is_method_call(q->get(1), depth + 1) || qore_ir_is_method_call(q->get(2), depth + 1);
+    }
+    if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(node)) {
+        return qore_ir_is_method_call(nc->getLeft(), depth + 1) || qore_ir_is_method_call(nc->getRight(), depth + 1);
+    }
+    if (auto* vc = dynamic_cast<const QoreValueCoalescingOperatorNode*>(node)) {
+        return qore_ir_is_method_call(vc->getLeft(), depth + 1) || qore_ir_is_method_call(vc->getRight(), depth + 1);
+    }
+    return false;
+}
+
 static bool qore_ir_comparison_may_give_buffer(const QoreValue& expr) {
     const AbstractQoreNode* node = expr.getInternalNode();
     if (!node) {
@@ -18449,8 +18478,11 @@ QoreIRValue QoreIRLowering::lowerBuiltinTypeConversion(const QoreValue& expr, st
         // the type of a local variable as the parse analysis guarantees it, otherwise the parse-time type of the
         // expression (e.g. "-i" for an int i)
         const QoreTypeInfo* arg_type = getGuaranteedTypeForValue(&arg, nullptr);
-        checked = !qore_ir_conversion_accepts_type(opcode, arg_type)
-            && !qore_ir_conversion_accepts_type(opcode, getExprTypeInfo(arg));
+        // the declared return type of a method does not bind an override, which can return any value: the result of
+        // a method call (obj.m(), self.m() or m() in a class) is checked as well (qore#8037)
+        checked = (!qore_ir_conversion_accepts_type(opcode, arg_type)
+                && !qore_ir_conversion_accepts_type(opcode, getExprTypeInfo(arg)))
+            || qore_ir_is_method_call(arg);
         // a comparison of operands that can be buffers is typed bool but gives a buffer for a buffer operand, which
         // the builtin does not accept (qore#6264)
         if (!checked && qore_ir_comparison_may_give_buffer(arg)) {
