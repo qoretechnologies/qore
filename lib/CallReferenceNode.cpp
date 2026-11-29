@@ -111,8 +111,15 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
         // could not be resolved, the origin restrictions that it adds count (fails closed); as merged for a copy of
         // an object (see qore_object_private::setCopyProvenance()); merged before the registry is locked, as it can
         // allocate (the context is not yet applied by any call)
-        QoreProgramCreationRecord merged = QoreProgramCreationRecord::merge(existing->program_creation,
-            existing->origin_restrictions, creation, origin);
+        // (if the lists of exemptions cannot be merged, no record is kept: all of the origin restrictions count, with
+        // no exemption; fails closed)
+        QoreProgramCreationRecord merged;
+        try {
+            merged = QoreProgramCreationRecord::merge(existing->program_creation, existing->origin_restrictions,
+                creation, origin);
+        } catch (std::bad_alloc&) {
+            merged = QoreProgramCreationRecord();
+        }
         std::unique_lock<std::shared_mutex> lock(registry.mutex);
         existing->program_creation = std::move(merged);
         existing->origin_restrictions |= origin;

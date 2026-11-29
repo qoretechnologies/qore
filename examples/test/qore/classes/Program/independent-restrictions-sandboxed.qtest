@@ -248,6 +248,8 @@ nothing sub submit(ThreadPool tp, code c) {
             \notSandboxedLaterSandboxed());
         addTestCase("module code for code that may lift restrictions governed by a trusted manager",
             \notSandboxedGovernedModuleCode());
+        addTestCase("what code that may lift restrictions made, used after the creator lost "
+            "%no-child-restrictions", \notSandboxedOptionRemoved());
         addTestCase("sandboxed code that may lift restrictions cannot create an independent Program without them",
             \sandboxed());
         addTestCase("sandboxed code without restrictions cannot give an independent Program more freedom",
@@ -529,6 +531,40 @@ bool sub call_in_thread(code c) { return on_thread(c); }", "calls");
             "builtin object call": "PARSE-EXCEPTION",
             "pool task": "PARSE-EXCEPTION",
         }, after, "after the creator was sandboxed");
+    }
+
+    #! what a creator that may lift restrictions made for other code before, used by that code after the creator lost
+    #! PO_NO_CHILD_PO_RESTRICTIONS (Program::disableParseOptions(), Program::replaceParseOptions()): the Programs
+    #! created take the creator's restrictions (qore#7039)
+    /** The removal of the option changes the restriction epoch, so the records that leave out the creator's
+        restrictions are checked again when they are used
+    */
+    notSandboxedOptionRemoved() {
+        foreach string how in ("disable", "replace") {
+            # what such a creator makes creates Programs with the options given (this changes the epoch)
+            {
+                Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+                code c = creator.callFunction("get_module_escape_closure");
+                object o = creator.callFunction("module_object_new");
+                assertEq({"module closure": "escaped", "module object": "escaped"},
+                    {"module closure": c(), "module object": o.escape()}, how + ": with the option");
+            }
+            # nothing changes the epoch between the records and their use but the removal of the option
+            Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+            code c = creator.callFunction("get_module_escape_closure");
+            object o = creator.callFunction("module_object_new");
+            int epoch = SandboxManager::getRestrictionEpoch();
+            if (how == "disable") {
+                creator.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+            } else {
+                creator.replaceParseOptions(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+            }
+            int after = SandboxManager::getRestrictionEpoch();
+            assertFalse(creator.getFullParseOptions().hasAll(PO_NO_CHILD_PO_RESTRICTIONS), how + ": removed");
+            assertEq({"module closure": "PARSE-EXCEPTION", "module object": "PARSE-EXCEPTION"},
+                {"module closure": c(), "module object": o.escape()}, how + ": after the removal");
+            assertNeq(epoch, after, how + ": the removal changes the epoch");
+        }
     }
 
     #! a creator that may lift restrictions governed by a trusted manager: its own code creates Programs with the

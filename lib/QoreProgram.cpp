@@ -1262,6 +1262,16 @@ void qore_program_private::deleteFailedChild(QoreProgram* pgm, ExceptionSink* xs
     xsink->assimilate(del_xsink);
 }
 
+void qore_program_private_base::storeOwnParseOptions(const QoreParseOptions& po) {
+    // made before the store, so that a record that is checked once the change can be seen is checked again (see
+    // QoreRestrictionChangeHelper); only when the Program loses PO_NO_CHILD_PO_RESTRICTIONS (qore#7039)
+    std::optional<QoreRestrictionChangeHelper> rch;
+    if ((pwo.parse_options.loadShared() & PO_NO_CHILD_PO_RESTRICTIONS) && !(po & PO_NO_CHILD_PO_RESTRICTIONS)) {
+        rch.emplace();
+    }
+    pwo.parse_options = po;
+}
+
 void qore_program_private::markSandboxedParse() {
     // the flag is never cleared, so a Program that is sandboxed already needs no lookup; the sandbox of the code that
     // is parsed is attached when the code is committed (see getParseCreatorSandbox())
