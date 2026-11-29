@@ -112,6 +112,8 @@ enum QoreRegisteredMarkReason : int {
     QRMR_BUSY,
     //! another thread changed the member written while the thread waited for the lock of an object of the value
     QRMR_CHANGED,
+    //! another walk marked the object again while the thread read it on demand (qore#7882)
+    QRMR_CONCURRENT,
 };
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)

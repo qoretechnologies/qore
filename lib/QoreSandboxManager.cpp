@@ -3770,6 +3770,8 @@ private:
     //! the containers and call references that the walk of the contents of one value or object visited, which are
     //! visited again if it is walked again (see walkContents()), or nullptr
     std::vector<const void*>* seen_log = nullptr;
+    //! the storage of the log of walkContents(), reused
+    std::vector<const void*> log_storage;
     //! the object whose write lock the thread holds while the walk runs, or nullptr; see run()
     const qore_object_private* locked = nullptr;
     //! true if the thread holds a lock while the walk runs, so that it waits for no lock; see run()
@@ -3882,12 +3884,13 @@ private:
         found stay marked and queued)
     */
     int walkContents(const std::vector<QoreValue>& start) {
-        // the log is needed only when the walk can stop for a lock (no_wait)
-        std::unique_ptr<std::vector<const void*>> log;
+        // the log is needed only when the walk can stop for a lock (no_wait); its storage is reused
+        std::vector<const void*>* log = nullptr;
         if (no_wait) {
-            log.reset(new std::vector<const void*>);
+            log_storage.clear();
+            log = &log_storage;
         }
-        seen_log = log.get();
+        seen_log = log;
         struct LogHelper {
             std::vector<const void*>*& seen_log;
             ~LogHelper() {
@@ -4536,6 +4539,8 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
                 "it cannot release to wait for it";
         case QRMR_CHANGED:
             return "changed meanwhile";
+        case QRMR_CONCURRENT:
+            return "busy: another walk marks the object now; the change can be made again";
         case QRMR_OUT_OF_MEMORY:
         default:
             return "out of memory";

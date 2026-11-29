@@ -230,6 +230,9 @@ int sub decision_of(code c) {
         addTestCase("a governed push to a queue that a failed store marked", \pendingQueuePushTest());
         addTestCase("the event queue of a file registered meanwhile", \fileRegisteredMeanwhileTest());
         addTestCase("a logger whose lock another thread holds", \loggerBusyTest());
+        addTestCase("an object that holds nothing that the walk reads", \fastPathTest());
+        addTestCase("a governed assignment of a member of an object that a failed store marked",
+            \pendingMemberAssignTest());
         set_return_value(main());
     }
 
@@ -717,7 +720,8 @@ int sub decision_of(code c) {
         HostBox below();
         hb.v = below;
         # the host store fails once it has marked the queue and the logger, for another object of the value, which the
-        # walk reads first: the queue, which holds nothing that the walk reads, is done at once; the logger is not read
+        # walk reads first: the queue and the logger are left unread, pending (with the contents hook set, a queue is
+        # not done at once; see fastPathTest())
         host_set_contents_hook(bool sub (object o) { return o == hb; });
         on_exit host_set_contents_hook();
         assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { h.v = (q, lg, hb); });
@@ -793,5 +797,64 @@ int sub decision_of(code c) {
         loggerBusyCheck("LoggerLayoutPattern", new LoggerLayoutPattern("%m"));
         loggerBusyCheck("LoggerEvent", new LoggerEvent("fqcn", "category", LoggerLevel::getLevel("INFO"),
             "message"));
+    }
+
+    fastPathTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(key("fast-path"), h);
+        Queue q();
+        Logger lg("fast-path");
+        # the host store fails for the logger, whose lock another thread holds; the queue, which holds nothing that the
+        # walk reads, was marked done at once, and the logger stays pending
+        *hash<ExceptionInfo> err;
+        call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+            runInThread(sub () {
+                try {
+                    h.v = (q, lg);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+            });
+        });
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
+        assertEq(1, h.v, "the store was not made");
+        assertTrue(SandboxManager::isRegisteredObject(q));
+        assertFalse(call_function("dbg_registered_pending", q), "the queue is done at once");
+        assertTrue(call_function("dbg_registered_pending", lg), "the logger is pending");
+    }
+
+    pendingMemberAssignTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(key("pending-member"), h);
+        HostHolder hobj();
+        Logger lg("pending-member");
+        p.callFunction("keep", "hobj", hobj);
+        # the host store fails for the logger, read first; hobj is left marked and unread (pending)
+        *hash<ExceptionInfo> err;
+        call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+            runInThread(sub () {
+                try {
+                    h.v = (hobj, lg);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+            });
+        });
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
+        assertTrue(call_function("dbg_registered_pending", hobj), "pending");
+        # a governed assignment of a member of hobj reads it on demand first, with its lock released, and is then
+        # checked as a change of a registered object
+        assertEq("changed", p.callFunction("set_n", "hobj", 5));
+        assertEq(5, hobj.n);
+        assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
     }
 }

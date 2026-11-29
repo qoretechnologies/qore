@@ -226,14 +226,28 @@ string sub merge_registered(string key, hash<auto> h) {
         # the result of the store made before the registration (serializable; see qore_registered_object_mark_store())
         Queue q1();
         Queue q2();
+        bool registered;
         code reg = sub () {
-            q1.get();
+            try {
+                q1.get(60000);
+            } catch (hash<ExceptionInfo> ex) {
+                # the hook was not called: nothing is registered
+                return;
+            }
             set_app_registry(k, probe);
+            registered = True;
             q2.push(1);
         };
         background reg();
-        probe.setBeforeStore(sub () { q1.push(1); q2.get(); });
+        bool hook_called;
+        probe.setBeforeStore(sub () { hook_called = True; q1.push(1); q2.get(60000); });
         assertEq("changed", p.callFunction("gate_store", probe, "meanwhile"));
+        if (!hook_called) {
+            # the registering thread ends on its own timeout
+            q1.push(0);
+        }
+        assertTrue(hook_called, "the gate ran the hook before it stored the value");
+        assertTrue(registered, "the probe was registered meanwhile");
         assertTrue(SandboxManager::isRegisteredObject(probe));
         object t = p.getGlobalVariable("kept").meanwhile;
         assertTrue(SandboxManager::isRegisteredObject(t), "the tenant's object stored is marked");

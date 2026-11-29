@@ -3632,9 +3632,17 @@ void LValueHelper::finishRegisteredWrite() {
     std::string desc;
     bool ok;
     try {
-        ok = rw.governed
-            ? qore_registered_change_passes(*rw.slot, rw.temp, &desc)
-            : !markRegisteredWrite(rw);
+        if (rw.governed) {
+            if (rw.target_pending && completeRegisteredWriteTarget(rw)) {
+                // the exception was raised
+                ok = false;
+                rw.governed_raised = true;
+            } else {
+                ok = qore_registered_change_passes(*rw.slot, rw.temp, &desc);
+            }
+        } else {
+            ok = !markRegisteredWrite(rw);
+        }
     } catch (...) {
         ok = false;
         if (!rw.governed) {
@@ -3660,7 +3668,7 @@ void LValueHelper::finishRegisteredWrite() {
     // refused: the member keeps its value, and the copy, with what the operation changed in it, is released after
     // the lvalue's locks; the object counts and the scan of the object are those of the unchanged member
     // (the exception of a change of code that no sandbox governs was raised by markRegisteredWrite())
-    if (rw.governed) {
+    if (rw.governed && !rw.governed_raised) {
         try {
             std::string what = "change member '" + rw.member + "' of";
             rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);
@@ -3770,6 +3778,48 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
     }
 }
 
+int LValueHelper::completeRegisteredWriteTarget(RegisteredMemberWrite& rw) {
+    std::string what = "change member '" + rw.member + "' of";
+    QoreVarRWLock* l = qore_auto_vlock_ops(&vl).getRWL();
+    if (l != static_cast<QoreVarRWLock*>(&rw.obj->rml)) {
+        // believed unreachable, as for markRegisteredWrite(); fails closed
+        assert(false);
+        rw.obj->raiseRegisteredPendingError(what.c_str(), vl.xsink);
+        return -1;
+    }
+    // the object stays referenced while its lock is released, and no walk runs with it held
+    ReferenceHolder<QoreObject> self(rw.obj->obj, vl.xsink);
+    rw.obj->obj->ref();
+    l->unlock();
+    int rc = rw.obj->completePendingForGoverned(rw.obj->obj, what.c_str(), vl.xsink);
+    qore_var_rwlock_ops(l).wrlock();
+    if (rc) {
+        return -1;
+    }
+    if (rw.obj->status == OS_DELETED) {
+        qore_raise_deleted_object(vl.xsink, "write attempted to member \"%s\" in an already-deleted object",
+            rw.member.c_str());
+        return -1;
+    }
+    if (rw.obj->registeredSlotHolds(rw.member.c_str(), rw.slot, rw.orig)) {
+        return 0;
+    }
+    // the member was changed meanwhile: a plain assignment is checked against the value that the member holds now; a
+    // change computed from the value that it held is refused (as in markRegisteredWrite())
+    if (assignment_only && qv == &rw.temp) {
+        if (QoreValue* slot = rw.obj->registeredSlotRebind(rw.member.c_str(), rw.slot_hash)) {
+            rw.slot = slot;
+            before = needs_scan(*slot);
+            return 0;
+        }
+    }
+    QoreRegisteredMarkFailure fail;
+    fail.reason = QRMR_CHANGED;
+    fail.class_name = "the object (its contents were read on demand)";
+    qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
+    return -1;
+}
+
 bool LValueHelper::checkRegisteredGateWrite() {
     RegisteredMemberWrite& rw = *registered_write;
     if (rw.slot || rw.obj != qore_object_private::get(**member_lvalue->object)) {
@@ -3781,6 +3831,14 @@ bool LValueHelper::checkRegisteredGateWrite() {
     }
     // this runs in the destructor: an allocation failure refuses the change (fails closed) and raises no C++ exception
     try {
+        // an object whose contents were still to be read is read on demand first; the lvalue's locks are released
+        // here, as the setter runs without them (qore#7882)
+        if (rw.target_pending) {
+            std::string what = "change member '" + rw.member + "' of";
+            if (rw.obj->completePendingForGoverned(rw.obj->obj, what.c_str(), vl.xsink)) {
+                return true;
+            }
+        }
         std::string desc;
         // rw.temp holds the value that the getter gave when the lvalue was bound (see setMemberWriteGateLValue())
         if (qore_registered_change_passes(rw.temp, *member_lvalue->value, &desc)) {

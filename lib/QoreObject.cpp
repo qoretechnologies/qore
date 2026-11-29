@@ -1414,11 +1414,19 @@ int qore_object_private::completePendingForGoverned(const QoreObject* o, const c
     if (!isRegisteredContentsPending()) [[likely]] {
         return 0;
     }
-    // a walk of the object, which reads it again and marks what it holds; with the limits of the governed caller
+    // a walk of the object, which reads it again and marks what it holds; with the limits of the governed caller.  A
+    // walk of another thread that marks the object again right after (pending until it ends) is waited for once by
+    // another walk; if it is still running then, the change is refused with that reason
     QoreValue v(const_cast<QoreObject*>(o));
     QoreRegisteredMarkFailure fail;
-    if (!qore_sandbox_mark_registered_values(&v, 1, true, fail, xsink) && !isRegisteredContentsPending()) {
-        return 0;
+    for (int i = 0; i < 2; ++i) {
+        if (qore_sandbox_mark_registered_values(&v, 1, true, fail, xsink)) {
+            break;
+        }
+        if (!isRegisteredContentsPending()) {
+            return 0;
+        }
+        fail.reason = QRMR_CONCURRENT;
     }
     if (what) {
         try {
@@ -1444,7 +1452,9 @@ void qore_object_private::raiseRegisteredPendingError(const char* what, Exceptio
     }
     xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s an object of class "
         "'%s' now: a process-wide registration accepted the object, and what it holds is not all marked as registered "
-        "yet", what, theclass->getName());
+        "yet (a store of host code that reached it failed, or another walk marks it now); the change can be made "
+        "again once a walk has read it, which a builtin method of the object or a store of host code that reaches it "
+        "makes", what, theclass->getName());
 }
 
 void qore_object_private::raiseRegisteredChangeError(const char* what, const char* reason,
@@ -1502,11 +1512,12 @@ int qore_object_private::checkRegisteredChange(int kind, const QoreValue* values
     // still running) is read now, with the limits of the governed caller; it is changed by no governed code if that
     // walk cannot finish either.  The values of the change that are such objects are read too (qore#7882).  Called by
     // the builtin methods first, with no lock held
-    if (completePendingForGoverned(obj, what, xsink)) {
-        return -1;
-    }
+    // (an attach with no value is refused whatever the object's state)
     if (kind == QRCK_ATTACH && !count) {
         raiseRegisteredChangeError(what, nullptr, xsink);
+        return -1;
+    }
+    if (completePendingForGoverned(obj, what, xsink)) {
         return -1;
     }
     for (size_t i = 0; i < count; ++i) {
@@ -1557,15 +1568,6 @@ int qore_object_private::checkSharedLValueChangeIntern(const char* mem, LValueHe
     if (decision == 2 || (!decision && for_remove)) {
         return 0;
     }
-    // a registered object whose contents are still to be read: refused to code that a sandbox governs until a walk has
-    // read them (qore#7882)
-    if (decision && isRegisteredContentsPending()) {
-        std::string what = "change member '";
-        what += mem ? mem : "";
-        what += "' of";
-        raiseRegisteredPendingError(what.c_str(), xsink);
-        return -1;
-    }
     // what a registered object uses is not removed by code that a sandbox governs
     if (decision < 0 || for_remove) {
         std::string what = "change member '";
@@ -1577,6 +1579,11 @@ int qore_object_private::checkSharedLValueChangeIntern(const char* mem, LValueHe
     // the new value is known when the lvalue ends: it is checked (trusted, governed, code) or its objects are marked
     // (code that no sandbox governs) then
     lvh.setRegisteredWrite(const_cast<qore_object_private*>(this), mem, decision == 1);
+    // a registered object whose contents are still to be read is read on demand before the change of governed code is
+    // checked, once the lvalue ends, with the object's lock released, as no walk can run with it held (qore#7882)
+    if (decision == 1 && isRegisteredContentsPending()) {
+        lvh.registered_write->target_pending = true;
+    }
     return 0;
 }
 
@@ -3976,22 +3983,17 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
                 what += "' of";
                 raiseRegisteredChangeError(what.c_str(), nullptr, xsink);
                 return;
-            } else if (registered == 1) {
-                // an object whose contents are still to be read, and an object of the value that is, are read first,
-                // with no lock held and the limits of the governed caller (qore#7882)
+            } else if (registered == 1 && isRegisteredContentsPending()) {
+                // an object whose contents are still to be read is not read here: a builtin class can call this with
+                // a lock of its own held, which no walk may run under; its methods read it first, with no lock held
+                // (qore_check_registered_object_change()), so that this is reached only if a walk marked it since
+                // (qore#7882)
+                val.discard(xsink);
                 std::string what = "change member '";
                 what += key;
                 what += "' of";
-                if (completePendingForGoverned(obj, what.c_str(), xsink)) {
-                    val.discard(xsink);
-                    return;
-                }
-                if (val.getType() == NT_OBJECT) {
-                    ExceptionSink vxs;
-                    qore_object_private::get(*val.get<const QoreObject>())->completePendingForGoverned(
-                        val.get<const QoreObject>(), nullptr, &vxs);
-                    vxs.clear();
-                }
+                raiseRegisteredPendingError(what.c_str(), xsink);
+                return;
             }
         } else if (isShared() && checkSharedChangeIntern(key, xsink, false)) {
             val.discard(xsink);

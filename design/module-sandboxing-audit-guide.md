@@ -629,7 +629,7 @@ Further rules of the generic path:
     leave the set.  Refused for good, not busy: the private data of an `AbstractPollableIoObjectBase` that is not a
     `File`, and a `Logger` with an appender or parent that was deleted.  The visitors that wait for their lock:
     `Queue`, `LazySharedValue`, `LazySharedMap` and the event argument of `File` (all held only briefly, with no Qore
-    code run)  `File` does not refuse: its visitor reads the event argument with a small lock of its
+    code run).  `File` does not refuse: its visitor reads the event argument with a small lock of its
     own (`qore_qf_private::event_m`), taken only briefly and never across I/O, not with the lock that a read holds
     while it blocks; it also gives the values that its event queue holds, which only the file reaches (qore#7848),
     with the queue's lock, which a queue holds only briefly (it releases values with it released)
@@ -645,11 +645,13 @@ Further rules of the generic path:
   be read as one that is not registered).  A governed change of such an object first reads it on demand, with a walk
   that the governed caller's sandbox limits stop (`qore_object_private::completePendingForGoverned()`), and is
   refused only if that walk cannot finish: the builtin mutators (`qore_check_registered_object_change()`, called
-  first with no lock held; also for the object values of the change), the C++ member-write API and the merges whose
-  lvalue holds no lock.  A member write of an lvalue, whose check runs with the object's lock held, where no walk
-  can run, refuses a governed change of an object that is still pending until a later walk reads it (the next
-  governed builtin change or C++ member write of the object, or a host walk that reaches it).  This applies to
-  over-marked objects of the tenant too.  A host walk that reaches over-marked objects reads them again in
+  first with no lock held; also for the object values of the change), a member write of an lvalue (read with the
+  object's lock released, once the lvalue ends, as for the waits of the walk of host code), and the merges whose
+  lvalue holds no lock.  The C++ member-write API does not read it (a builtin class can call it with a lock of its
+  own held, under which no walk may run): it refuses the change, naming the remedy (a builtin method of the object,
+  or a store of host code that reaches it, reads it); it is reached so only if a walk marked the object after the
+  method's own check.  This applies to over-marked objects of the tenant too.  A host walk that reaches over-marked
+  objects reads them again in
   full, so a tenant that makes walks fail can make later walks that reach the same graph re-read it; that cost is
   bounded by the graph that the tenant allocated, and paid per walk.  Everything that can refuse the change
   is decided before the walk (the shared and registered rules, the type of the member, the routing to a setter);
