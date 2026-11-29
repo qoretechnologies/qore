@@ -202,6 +202,11 @@ public:
         deref();
     }
 
+    //! Dereferences the scope for the watchdog unless the reference is its last; see QoreTimedEvent
+    DLLLOCAL bool derefEventNotLast() override {
+        return derefNotLast(refs);
+    }
+
     //! Wins the request of the deadline; see QoreTimedEvent
     DLLLOCAL int64 onEvent(int64 now) override;
 

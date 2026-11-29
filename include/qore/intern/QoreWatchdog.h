@@ -32,6 +32,7 @@
 #ifndef _QORE_INTERN_QOREWATCHDOG_H
 #define _QORE_INTERN_QOREWATCHDOG_H
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <pthread.h>
@@ -56,6 +57,11 @@ public:
 
     //! Dereferences an event referenced with tryRefEvent(); called without the watchdog lock
     DLLLOCAL virtual void derefEvent() = 0;
+
+    //! Dereferences an event referenced with tryRefEvent() unless the reference is its last; returns true if done
+    /** Called with the watchdog lock held; must take no lock (see derefNotLast())
+    */
+    DLLLOCAL virtual bool derefEventNotLast() = 0;
 
     //! Handles the event's time; called with the watchdog lock held and the event referenced
     /** Must take no lock: the watchdog lock is a leaf.  Work that needs another lock (setting a thread's cancellation
@@ -82,6 +88,17 @@ public:
 
 protected:
     DLLLOCAL QoreTimedEvent() = default;
+
+    //! Drops a reference of \a refs unless it is the last; returns true if dropped; takes no lock
+    DLLLOCAL static bool derefNotLast(std::atomic<int>& refs) {
+        int count = refs.load(std::memory_order_relaxed);
+        while (count > 1) {
+            if (refs.compare_exchange_weak(count, count - 1, std::memory_order_release, std::memory_order_relaxed)) {
+                return true;
+            }
+        }
+        return false;
+    }
     DLLLOCAL ~QoreTimedEvent() = default;
 
     DLLLOCAL QoreTimedEvent(const QoreTimedEvent&) = delete;
@@ -163,6 +180,9 @@ private:
     //! the events handled by onEvent() that the thread has not fired yet, referenced; changed under lck, so that a
     //! child created with fork() finds the events whose references it must drop (see afterFork())
     std::vector<QoreTimedEvent*> firing;
+    //! the event that the thread fires, referenced, until the reference is dropped; changed under lck, so that a child
+    //! created with fork() can drop the reference (see afterFork())
+    QoreTimedEvent* in_flight = nullptr;
     pthread_t native_id{};
     pid_t started_pid = 0;
     bool started = false;

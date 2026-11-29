@@ -104,8 +104,13 @@ cancellation scopes (see "Cancellation scopes" in design/cooperative-cancellatio
   event signals it. This is event-driven: there is no polling interval;
 - the map holds no reference: at an event's time the thread references it with `tryRefEvent()` (an event whose last
   reference is gone waits in its destructor for the lock to remove itself, and is skipped), calls `onEvent(now)` under
-  the lock, which returns the time of the next event or 0 for none, then releases the lock and calls `fireEvent()` and
-  `derefEvent()`;
+  the lock, which returns the time of the next event or 0 for none, then releases the lock and calls `fireEvent()`,
+  in the order of the events' times;
+- the references that the thread holds are always in `firing` (handled, not fired yet) or `in_flight` (being fired),
+  both changed under the lock, so that `afterFork()` drops them in a child created with `fork()`; a reference that is
+  not the event's last is dropped under the lock (`derefEventNotLast()`, an atomic decrement that takes no lock), the
+  last one without it (`derefEvent()`, as the destructor takes the lock), so only an event that nothing else
+  references can be left unfreed in a child created in that window;
 - a budget's `onEvent()` measures the CPU time of its threads (a CPU check that finds time left returns the next
   check), or at expiry sets `expired` and copies the attached TIDs under the watchdog lock; its `fireEvent()` then,
   under `thread_list.lck`, sets the **limit bit** in each thread's cancellation word and wakes the thread with the
