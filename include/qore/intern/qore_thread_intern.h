@@ -3047,6 +3047,15 @@ class QoreFunction;
 */
 DLLLOCAL bool qore_receiver_caller_is_restricted(const QoreObject* receiver);
 
+//! Returns true if the calling code is restricted from a functional domain that the host lends with an object
+//! (file system, network or external information; qore#7052), as qore_caller_lent_to_restricts_domain() sees it: a
+//! method of a lent object lends nothing to it, so the code that the object was lent to counts (qore#7983)
+/** Decides whether the non-public state of an object that trusted code lent is withheld from the code that serializes
+    or formats it, as it is from sandboxed code (see QoreSerializationCaller::restricts()).  Costs a flag test in a
+    process where no Program ever restricted a functional domain (qore_program_restrictions_seen)
+*/
+DLLLOCAL bool qore_caller_restricts_lent_domain();
+
 //! As qore_receiver_caller_is_restricted(), for any sandboxed code (qore_caller_is_sandboxed()), as the owner rule of
 //! the non-public members of objects (qore#7033) decides; fails closed
 DLLLOCAL bool qore_receiver_caller_is_sandboxed(const QoreObject* receiver);
