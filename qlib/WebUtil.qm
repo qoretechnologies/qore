@@ -91,7 +91,12 @@ module WebUtil {
     template only grow (see
     @ref WebUtil::StaticTextTemplateBase::getTemplateRestrictions() "getTemplateRestrictions()").  The restrictions
     that a template name was first compiled with therefore stay with that name for good, also when code with fewer
-    restrictions compiles it later (it fails closed).  A @ref WebUtil::TemplateFileManager "TemplateFileManager" keeps
+    restrictions compiles it later (it fails closed).  A template that code restricted by its parse options renders
+    or adds first is compiled while that code is on the stack, so its @ref Qore::Program "Program" takes that
+    code's restrictions, as every Program created then does (see @ref program_creator_restrictions), and
+    the template name keeps them for every later caller, trusted code too.  An application whose trusted code needs
+    templates with more freedom than restricted code that renders templates may have therefore gives that code a
+    template manager (or @ref WebUtil::FileHandler "FileHandler") of its own.  A @ref WebUtil::TemplateFileManager "TemplateFileManager" keeps
     the restrictions of a template that it removes (see @ref WebUtil::TemplateFileManager::purge() "purge()") only if
     the template was compiled: a name whose template never compiled leaves no record, so that names that fail do not
     make the record grow.
@@ -585,15 +590,20 @@ public class StaticTextTemplateBase {
 
     #! returns the restrictions of a template Program: its parse options without the options that give more freedom
     #! and the options of style
-    /** @param p the template Program
+    /** @param p the template Program; a Program that was deleted is no value (it cannot be read)
 
         @return the restricting parse options of \a p
 
-        @throw TEMPLATE-ERROR the options of \a p cannot be read
+        @throw TEMPLATE-ERROR the options of \a p cannot be read, also if \a p is no value or was deleted
 
         @since WebUtil 1.9
     */
-    static int getTemplateRestrictions(Program p) {
+    static int getTemplateRestrictions(*Program p) {
+        # a deleted object is no value for a class type (qore#7760): its restrictions cannot be read
+        if (!p) {
+            throw "TEMPLATE-ERROR", "the restrictions of the template Program to replace cannot be read: the "
+                "Program was deleted";
+        }
         int po;
         try {
             po = p.getParseOptions();

@@ -342,11 +342,15 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
             {"name": "file", "src": sprintf("{{ ReadOnlyFile::readTextFile(%y) }}", secret_path), "out": Secret,
                 "err": "ReadOnlyFile"},
         );
+        # how the template is compiled first: by trusted code ("trusted"), by trusted code with setup code that
+        # restricts the first Program ("restricted"), or by the restricted tenant, whose restrictions a Program that
+        # is created while its code is on the stack takes (qore#7860), with no restricting setup code ("tenant")
         foreach hash<auto> s in (sources) {
-            foreach bool restricted_first in ((False, True)) {
-                string mode = (restricted_first ? "restricted first " : "trusted first ") + s.name;
-                # the first template Program gets restrictions, as the Program that restricted code compiles first
-                bool first = restricted_first;
+            foreach string first_by in (("trusted", "restricted", "tenant")) {
+                string mode = first_by + " first " + s.name;
+                bool restricted_first = first_by != "trusted";
+                # the first template Program gets restrictions from its setup code
+                bool first = first_by == "restricted";
                 RestrictedFirstTemplateFileManager tfm(sub (Program p) {
                     if (first) {
                         p.setParseOptions(PO_NO_EXTERNAL_PROCESS | PO_NO_FILESYSTEM);
@@ -355,7 +359,11 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
                 });
                 date mtime = now_us();
                 writeFile(path, "<p>FIRST-7857</p>");
-                assertEq("<p>FIRST-7857</p>", tenant.callFunction("render_first", tfm, path, mtime), mode);
+                if (first_by == "tenant") {
+                    assertEq("<p>FIRST-7857</p>", tenant.callFunction("render_first", tfm, path, mtime), mode);
+                } else {
+                    assertEq("<p>FIRST-7857</p>", tfm.render("recompile.qhtml", path, mtime, {}).body, mode);
+                }
 
                 # trusted code renders the template after the file was changed to use an excluded domain
                 writeFile(path, s.src);
