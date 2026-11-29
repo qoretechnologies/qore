@@ -1,0 +1,195 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The host code of a SandboxManager::callGoverned() call owns the objects that it creates in the call (issue #8054):
+# the governed Program's sandbox owns them, as it owns those of its own code, so the host code changes the logger of a
+# LoggerWrapper that it creates there, also in a method of a host object (as Qorus creates a data provider in a
+# governed call and gives it its logger), and the governed Program's own code does too.  It owns no other object: not
+# one that a tenant created, one created in a governed call of another sandbox, one created before the call, nor one
+# that host code creates for a sandboxed caller in a composition with the caller's sandbox (#6842).
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerWrapperGovernedOwnerTest
+
+#! a host class of a data provider with a logger
+class Prov inherits LoggerWrapper {
+}
+
+#! returns "ok" or the exception code of a change of the logger of \a w
+string sub set_logger(LoggerWrapper w) {
+    try {
+        w.setLogger(new Logger("x"));
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! the results of the owner checks of \a w by the code that runs now
+hash<auto> sub check(LoggerWrapper w) {
+    return {
+        "owned": SandboxManager::isObjectOwnedByCaller(w),
+        "setLogger": set_logger(w),
+    };
+}
+
+#! creates an object and checks it, in the code that runs now
+hash<auto> sub create_and_check() {
+    Prov p();
+    return check(p) + {"obj": p};
+}
+
+#! a host object that makes a governed call in its method, as Qorus does (SandboxedConnectionCall::runGoverned())
+class HostCaller {
+    hash<auto> run(Program governing) {
+        return SandboxManager::callGoverned(hash<auto> sub () {
+            Prov p();
+            return check(p) + {"obj": p};
+        }, governing);
+    }
+}
+
+#! the host's composed call that a sandboxed caller makes: creates an object in the composition (#6842)
+hash<auto> sub host_composed(Program governed) {
+    return SandboxManager::callGovernedComposed(\create_and_check(), governed);
+}
+
+#! the code of a governing Program (a tenant)
+const TenantSource = "%modern
+%requires Logger
+
+LoggerWrapper sub make() {
+    return new LoggerWrapper();
+}
+
+hash<auto> sub check_obj(LoggerWrapper w) {
+    return check(w);
+}
+
+hash<auto> sub composed(Program governed) {
+    return host_composed(governed);
+}
+
+hash<auto> sub composed_cap(code cap, Program governed) {
+    return cap(governed);
+}
+";
+
+class LoggerWrapperGovernedOwnerTest inherits QUnit::Test {
+    public {
+        #! the result of the checks of an object that the code owns
+        const Owned = {"owned": True, "setLogger": "ok"};
+        #! the result of the checks of an object that the code does not own
+        const NotOwned = {"owned": False, "setLogger": "SANDBOX-OBJECT-ACCESS-ERROR"};
+    }
+
+    private {
+        #! a system-policy capability of the host's composed call, whose policy the caller's sandbox does not restrict
+        code cap_composed;
+    }
+
+    constructor() : QUnit::Test("LoggerWrapper governed owner", "1.0", \ARGV) {
+        # registered during trusted startup, before any sandboxed code runs
+        cap_composed = SandboxManager::createSystemPolicyCall(\host_composed());
+        addTestCase("objects created in a governed call", \createdTest());
+        addTestCase("objects that the governed call does not own", \notOwnedTest());
+        addTestCase("a composition with a sandboxed caller", \composedTest());
+        set_return_value(main());
+    }
+
+    #! returns a tenant with its own sandbox, which imports the host's functions
+    private static Program tenant() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        foreach string f in (("check", "set_logger", "host_composed")) {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns the result of the checks without the object
+    private static hash<auto> result(hash<auto> h) {
+        return h - "obj";
+    }
+
+    createdTest() {
+        Program governing = tenant();
+
+        # the reproduction of the issue: a closure of the host
+        hash<auto> r = SandboxManager::callGoverned(hash<auto> sub () {
+            Prov p();
+            return check(p) + {"obj": p};
+        }, governing);
+        assertEq(Owned, result(r), "a closure of the host");
+        # the governed Program's own code owns it too: it was created for its sandbox
+        assertEq(Owned, governing.callFunction("check_obj", r.obj), "the governed Program on the object");
+
+        # a function of the host
+        r = SandboxManager::callGoverned(\create_and_check(), governing);
+        assertEq(Owned, result(r), "a function of the host");
+
+        # a closure in a method of a host object, which no sandbox owns
+        r = (new HostCaller()).run(governing);
+        assertEq(Owned, result(r), "a closure in a method of a host object");
+        assertEq(Owned, governing.callFunction("check_obj", r.obj), "the governed Program on the method's object");
+
+        # a later governed call of the same sandbox owns it as well
+        assertEq(Owned, SandboxManager::callGoverned(\check(), governing, r.obj), "a later governed call");
+
+        # trusted code outside the call changes any object
+        assertEq(Owned, check(r.obj), "trusted code");
+    }
+
+    notOwnedTest() {
+        Program governing = tenant();
+        Program other = tenant();
+
+        # an object that a tenant created
+        LoggerWrapper tenant_obj = other.callFunction("make");
+        assertEq(Owned, other.callFunction("check_obj", tenant_obj), "the tenant on its own object");
+        assertEq(NotOwned, SandboxManager::callGoverned(\check(), governing, tenant_obj), "a tenant's object");
+
+        # an object created in a governed call of another sandbox
+        hash<auto> r = SandboxManager::callGoverned(\create_and_check(), other);
+        assertEq(Owned, result(r), "the other governed call on its object");
+        assertEq(NotOwned, SandboxManager::callGoverned(\check(), governing, r.obj),
+            "an object of another governed call");
+        assertEq(NotOwned, governing.callFunction("check_obj", r.obj), "the governed Program on the object of the "
+            "other governed call");
+
+        # an object created before the call
+        Prov before();
+        assertEq(NotOwned, SandboxManager::callGoverned(\check(), governing, before), "an object created before");
+        assertEq(NotOwned, governing.callFunction("check_obj", before), "the governed Program on the host's object");
+        assertEq(Owned, check(before), "trusted code on its own object");
+    }
+
+    #! host code that serves a sandboxed caller in a composition with its sandbox creates objects that no sandbox owns
+    composedTest() {
+        Program caller = tenant();
+        Program governed(PO_NEW_STYLE);
+        governed.setSandboxManager(new SandboxManager());
+        hash<auto> r = caller.callFunction("composed", governed);
+        assertEq(NotOwned, result(r), "the host code in the composition");
+        assertEq(NotOwned, caller.callFunction("check_obj", r.obj), "the sandboxed caller on the object");
+        assertEq(NotOwned, SandboxManager::callGoverned(\check(), governed, r.obj), "the governed sandbox");
+
+        # also in a system-policy capability, which masks the policy of the caller's sandbox
+        r = caller.callFunction("composed_cap", cap_composed, governed);
+        assertEq(NotOwned, result(r), "the host code in the composition of a capability");
+        assertEq(NotOwned, caller.callFunction("check_obj", r.obj), "the sandboxed caller on the capability's object");
+
+        # a composition made by trusted code (no sandbox governs it) is the governed sandbox's call
+        r = SandboxManager::callGovernedComposed(\create_and_check(), governed);
+        assertEq(Owned, result(r), "a composition made by trusted code");
+    }
+}

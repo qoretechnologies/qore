@@ -1050,8 +1050,13 @@ authenticate();
     method or destructor of an object that the sandbox owns while that code served the sandbox (the new object is
     owned as that object is, and the sandboxes that governed the creating code, such as one at the enforcement level
     of code safety, keep governing it; not in a static method or a function, nor in a method of another object, nor
-    while the code serves another sandbox or no sandbox).  An object that trusted code creates
-    while it serves sandboxed code, such as a shared object that it creates lazily for its first caller, is governed
+    while the code serves another sandbox or no sandbox).  The host code of a
+    @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()" call (and the module code that it
+    calls) creates its objects for the governed %Program's sandbox, which owns them as it owns those of its own code,
+    except in a method of an object that another sandbox owns; so does a
+    @ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()" call made by code that
+    no sandbox governs, but not one that host code makes while it serves sandboxed code.  An object that trusted code
+    creates while it serves sandboxed code, such as a shared object that it creates lazily for its first caller, is governed
     by that code's sandbox but owned by no sandbox.  Trusted code that creates an object for the sandboxed code that
     it serves hands it over with
     @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()" (in C++:

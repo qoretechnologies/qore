@@ -1104,6 +1104,10 @@ public:
     //! the Program of the host code that made the SandboxManager::callGoverned() call: the application applies to its
     //! code and to module code, not to the code of another Program that the factory calls
     const QoreProgram* governed_host_pgm = nullptr;
+    //! true if the sandbox of the governed Program of the SandboxManager::callGoverned() call owns the objects that
+    //! the host code creates in it (see qore_governed_call_owns_creation()): not for a composition with a sandbox that
+    //! governs the calling code, whose host code serves sandboxed code (qore#8054)
+    bool governed_call_owns = false;
     //! the generation of thread_caller_restrictions: changed each time it is set, restored with it
     uint64_t thread_caller_restrictions_gen = 0;
     // the restrictions of the code that started the thread (thread_caller_restrictions) and their generation that
@@ -12562,21 +12566,24 @@ namespace {
 //! sets the application of a SandboxManager::callGoverned() call for its duration (see ThreadData::governed_app_pgm_id)
 class QoreGovernedAppHelper {
 public:
-    QoreGovernedAppHelper(ThreadData* td, qore_program_id_t id) : td(td), old(td->governed_app_pgm_id),
-            old_host(td->governed_host_pgm) {
+    QoreGovernedAppHelper(ThreadData* td, qore_program_id_t id, bool owns) : td(td), old(td->governed_app_pgm_id),
+            old_host(td->governed_host_pgm), old_owns(td->governed_call_owns) {
         td->governed_app_pgm_id = id;
         td->governed_host_pgm = td->current_pgm;
+        td->governed_call_owns = owns;
     }
 
     ~QoreGovernedAppHelper() {
         td->governed_app_pgm_id = old;
         td->governed_host_pgm = old_host;
+        td->governed_call_owns = old_owns;
     }
 
 private:
     ThreadData* td;
     qore_program_id_t old;
     const QoreProgram* old_host;
+    bool old_owns;
 };
 }
 
@@ -12665,6 +12672,11 @@ static QoreValue qore_sandbox_call_governed_intern(const ResolvedCallReferenceNo
     // a policy governs the calling code: not where no sandbox governs it, nor in a system-policy capability, whose
     // policy is masked; the composition then keeps its application (qore#7962)
     const bool caller_policy = compose && holder.ctx->policy_manager;
+    // the governed Program's sandbox owns the objects that the host code creates in the call, as it owns those that its
+    // own code creates (qore#8054): not in a composition with a sandbox that governs the calling code (also one whose
+    // policy a system-policy capability masks), which is host code that serves sandboxed code, whose objects no sandbox
+    // owns
+    const bool owns = !compose || (!holder.ctx->manager && !holder.ctx->policy_manager);
     if (compose) {
         // the composition of the sandbox that governs the calling code, for each purpose as the context captured it
         // (the governance of the code, and its policy checks with the barrier rules of the enforcement), and the
@@ -12741,7 +12753,7 @@ static QoreValue qore_sandbox_call_governed_intern(const ResolvedCallReferenceNo
     td->sandbox_budgets.enter(td->tid, sm, &budget_helper);
     // the work that it starts belongs to the application of the governed Program, or of the calling code for a
     // composition that keeps it
-    QoreGovernedAppHelper app_helper(td, keep_caller ? holder.ctx->app_id : governed->getProgramId());
+    QoreGovernedAppHelper app_helper(td, keep_caller ? holder.ctx->app_id : governed->getProgramId(), owns);
     return factory->execValue(args, xsink);
 }
 
@@ -13680,6 +13692,11 @@ bool runtime_module_call_inherits_caller_restrictions(ThreadData* td, const Qore
 static bool qore_governed_app_applies(ThreadData* td, const QoreProgram* pgm) {
     return td->governed_app_pgm_id
         && (!pgm || pgm == td->governed_host_pgm || qore_program_is_module_inline(pgm));
+}
+
+bool qore_governed_call_owns_creation() {
+    ThreadData* td = thread_data.get();
+    return td && td->governed_call_owns && qore_governed_app_applies(td, td->current_pgm);
 }
 
 qore_program_id_t runtime_get_module_call_app_id(const QoreProgram* caller_pgm) {

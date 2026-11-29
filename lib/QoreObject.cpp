@@ -290,19 +290,19 @@ void qore_operator_delete_object(QoreObject* o, ExceptionSink* xsink) {
 // a sandbox owns, if the code on the call stack is that sandbox's (it owns the object), whose ownership and provenance
 // the new object takes (returned in \a owner_provenance); not a static method or a function, which has no object of
 // its own, nor a method of another object, whose own object decides, nor a method of an object that the sandbox that
-// the code serves does not own
+// the code serves does not own; or the host code of a SandboxManager::callGoverned() call, outside a method of an object
+// that a sandbox owns (qore_governed_call_owns_creation(), qore#8054)
 bool qore_creator_is_sandbox_owner(const QoreSandboxContext*& owner_provenance) {
     QoreProgram* pgm = getProgram();
     if (pgm && qore_program_is_sandboxed(pgm)) {
         return true;
     }
     const QoreObject* self = runtime_get_stack_object();
-    if (!self) {
-        return false;
-    }
-    const QoreSandboxContext* self_owner = qore_object_private::get(*self)->getSandboxOwner();
+    const QoreSandboxContext* self_owner = self ? qore_object_private::get(*self)->getSandboxOwner() : nullptr;
     if (!self_owner) {
-        return false;
+        // the host code of a SandboxManager::callGoverned() call creates its objects for the governed Program's
+        // sandbox, which governs their creation: that sandbox owns them, as it owns those of its own code (qore#8054)
+        return qore_governed_call_owns_creation();
     }
     // an object whose owner could not be recorded (qore_sandbox_unrecorded_owner()) matches no caller: what trusted
     // class code creates in its methods while sandboxed code exists takes that owner too (fails closed, qore#7921)
