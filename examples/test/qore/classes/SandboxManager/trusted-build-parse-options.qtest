@@ -23,7 +23,7 @@ our Program g_host;
 
 # compiles code that reads the environment into the host's Program and runs it (qore#7693)
 string sub leakHost() {
-    g_host.parsePending('string sub f() { return sprintf(\"%y\", getenv(\"HOME\")); }', 'x');
+    g_host.parsePending('string sub f() { return sprintf(\"%y\", getenv(\"QORE_TEST_8014_PROBE\")); }', 'x');
     g_host.parseCommit();
     return g_host.callFunction('f');
 }
@@ -31,7 +31,7 @@ string sub leakHost() {
 # creates a Program of its own that reads the environment: it inherits the creator's restrictions
 string sub leakChild() {
     Program c(PO_NEW_STYLE);
-    c.parse('string sub f() { return sprintf(\"%y\", getenv(\"HOME\")); }', 'c');
+    c.parse('string sub f() { return sprintf(\"%y\", getenv(\"QORE_TEST_8014_PROBE\")); }', 'c');
     return c.callFunction('f');
 }
 
