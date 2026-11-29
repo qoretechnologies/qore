@@ -159,11 +159,17 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         the object that is judged alone; fails closed
     */
     private:internal bool executorIsRestricted() {
-        GraphQLExecutor ex = executor;
+        *GraphQLExecutor ex;
         int object_epoch;
         int code_epoch;
         bool restricted;
         try {
+            # read in the try block: a deleted executor is no value for its class type, and fails closed as when the
+            # check raises (the operation then fails on the deleted executor, as with a kept decision)
+            ex = executor;
+            if (!ex) {
+                throw "GRAPHQL-EXECUTOR-DELETED", "the executor of the handler was deleted";
+            }
             restricted = SandboxManager::isFromRestrictedProgram(ex, \object_epoch)
                 || ex.runsRestrictedCode(\code_epoch);
         } catch (hash<ExceptionInfo> e) {

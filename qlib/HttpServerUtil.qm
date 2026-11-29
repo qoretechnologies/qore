@@ -6066,11 +6066,13 @@ public class AbstractHttpRequestHandler {
     */
     private:internal *hash<HttpResponseInfo> authenticateUncheckedRequest(HttpListenerInterface listener,
             hash<auto> hdr, reference<hash<auto>> cx) {
-        # the authenticator is read once: the decision and the call are for the same object
-        *AbstractAuthenticator authenticator = auth;
+        # the authenticator is read once: the decision and the call are for the same object; it is read without a
+        # class type first, as a deleted object is no value for one (it would be read as no authenticator)
+        auto configured = auth;
+        *AbstractAuthenticator authenticator = configured;
         if (!authenticator) {
             # a deleted object is falsy but exists: a handler whose authenticator was deleted fails closed
-            if (exists authenticator) {
+            if (exists configured) {
                 AbstractHttpRequestHandler::throwAuthenticatorDeleted(cx);
             }
             listener.log("Handler %y: no authentication required", cx.handler_name);
@@ -6646,8 +6648,11 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         *HttpPlatformAuthentication mark;
         on_exit delete mark;
         # the authenticator is read once for the request: a change of the handler's member while the request is
-        # authenticated or served (by the code of the handler) does not change how it is authenticated or filtered
-        *AbstractAuthenticator authenticator = auth;
+        # authenticated or served (by the code of the handler) does not change how it is authenticated or filtered; it
+        # is read without a class type first, as a deleted object is no value for one (it would be read as no
+        # authenticator)
+        auto configured = auth;
+        *AbstractAuthenticator authenticator = configured;
         bool trusted;
         if (authenticator) {
             try {
@@ -6655,7 +6660,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             } catch (hash<ExceptionInfo> ex) {
                 trusted = False;
             }
-        } else if (exists authenticator) {
+        } else if (exists configured) {
             # a deleted authenticator fails closed before the handler's own code gets the request
             AbstractHttpRequestHandler::throwAuthenticatorDeleted(cx);
         }
@@ -6671,7 +6676,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         }
         # the filter of the request for the handler's code, for the rest of the request (see
         # withholdCredentialsForDispatch())
-        changes = (changes ?? {}) + {"filter_options": getRequestFilterOptionsFor(authenticator)};
+        changes = (changes ?? {}) + {"filter_options": getRequestFilterOptionsFor(configured)};
         # the handler's own code gets the request without its credentials
         hash<HttpFilteredRequestInfo> filtered = withholdCredentialsForDispatch(cx, hdr, changes);
         hash<auto> fcx = filtered.cx;
@@ -7001,10 +7006,15 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     }
 
     #! returns the options of the filter of this handler with the given authenticator, which is read once
-    private:internal hash<HttpRequestFilterOptions> getRequestFilterOptionsFor(*AbstractAuthenticator authenticator) {
+    /** The argument is not of a class type: a deleted authenticator is no value for one, and counts as an
+        authenticator here (its credentials are withheld), as it fails closed when it authenticates
+    */
+    private:internal hash<HttpRequestFilterOptions> getRequestFilterOptionsFor(auto configured) {
+        *AbstractAuthenticator authenticator = configured;
         hash<HttpRequestFilterOptions> opts = <HttpRequestFilterOptions>{
-            # the handler's authenticator consumed the credentials that it reads, unless it accepts every request
-            "platform_authenticated": exists authenticator && !(authenticator instanceof PermissiveAuthenticator),
+            # the handler's authenticator consumed the credentials that it reads, unless it accepts every request; a
+            # deleted one (no value for the class type of authenticator) counts as one
+            "platform_authenticated": exists configured && !(authenticator instanceof PermissiveAuthenticator),
             "own_headers": request_credential_headers,
         };
         # the authorization context that the authenticator of trusted code sets
