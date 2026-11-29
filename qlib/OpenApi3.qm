@@ -866,13 +866,14 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
     private:internal {
         #! True if the code that created the schema may read local files (qore#6980): the files of the external
         #! references of the schema are read only then, also when a reference is resolved later for other code, such
-        #! as the code that the host lends the schema to
+        #! as the code that the host lends the schema to; transient: the code that deserializes the schema decides
         transient bool ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
 
         #! The external references that the document itself names (qore#6980), also in the files of its external
         #! references: only they are read with the access of the code that created the schema; a reference that
-        #! other code gives to a method of the schema is read only if that code may read the file itself
-        transient hash<string, bool> own_ext_refs = {};
+        #! other code gives to a method of the schema is read only if that code may read the file itself; serialized
+        #! with the document, which a deserialized schema does not parse again
+        hash<string, bool> own_ext_refs = {};
     }
 
     #! Adds the external references and discriminator mappings that a parsed document names (qore#6980)
@@ -880,14 +881,18 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         switch (v.typeCode()) {
             case NT_HASH:
                 foreach hash<auto> i in (v.pairIterator()) {
-                    if (i.key == "$ref" && i.value.typeCode() == NT_STRING) {
-                        if (i.value !~ /^#/) {
+                    if (i.key == "$ref") {
+                        if (i.value.typeCode() == NT_STRING && i.value !~ /^#/) {
                             refs{i.value} = True;
                         }
-                    } else if (i.key == "mapping" && i.value.typeCode() == NT_HASH) {
-                        map refs{$1} = True, i.value.iterator(), $1.typeCode() == NT_STRING && $1 !~ /^#/;
-                        OpenApi3Schema::addExtRefs(i.value, \refs);
                     } else {
+                        # a mapping value that is a reference (a bare name is a schema of the document); the key may
+                        # also be the name of a property
+                        if (i.key == "discriminator" && i.value.typeCode() == NT_HASH
+                            && i.value.mapping.typeCode() == NT_HASH) {
+                            map refs{$1} = True, i.value.mapping.iterator(),
+                                $1.typeCode() == NT_STRING && $1 =~ /[\/#:]/ && $1 !~ /^#/;
+                        }
                         OpenApi3Schema::addExtRefs(i.value, \refs);
                     }
                 }
@@ -1956,6 +1961,13 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         #! get file content
         string content;
 
+        # a reference that the document does not name is the calling code's input (qore#6980), also for an
+        # import callback, which reads it with the access of the code that gave the callback
+        bool own_ref = own_ext_refs{refstr} ?? False;
+        if (!own_ref) {
+            check_caller_file_access(sprintf("the external reference %y", refstr));
+        }
+
         if (try_import)
             content = call_function(try_import, ext_ref);
         else {
@@ -1973,19 +1985,16 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
                 throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: the code "
                     "that created the schema is restricted from the FILESYSTEM functional domain", ext_ref);
             }
-            # a reference that the document does not name is the calling code's input
-            if (!own_ext_refs{refstr}) {
-                check_caller_file_access(sprintf("the file %y of the external reference", ext_ref));
-            }
             content = ReadOnlyFile::readTextFile(ext_ref);
         }
 
         hash<auto> h = OpenApi3Loader::parseSchemaContent(ext_ref, content);
         # the references of the file of a reference of the document are the document's as well
-        if (!try_import && own_ext_refs{refstr}) {
-            hash<string, bool> refs = own_ext_refs;
+        if (own_ref) {
+            hash<string, bool> refs = {};
             OpenApi3Schema::addExtRefs(h, \refs);
-            own_ext_refs = refs;
+            # one key at a time: a concurrent resolution adds its own
+            map own_ext_refs{$1} = True, keys refs;
         }
         if (int_ref) {
             if (!h.hasKey(int_ref))
@@ -2247,6 +2256,9 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
+        # a transient member is initialized here, after the members, as this method is defined: the code that
+        # deserializes the schema decides whether the files of its references are read (qore#6980)
+        ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
         if (SandboxManager::createsSharedObjects()) {
             remove typemap;
         }

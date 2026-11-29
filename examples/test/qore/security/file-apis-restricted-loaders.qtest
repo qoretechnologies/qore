@@ -113,6 +113,13 @@ string sub discriminate(OpenApi3::OpenApi3Schema s) {
 string sub resolve(object s, string ref) {
     return run(sub () { s.resolveSchemaObject(\"x\", ref, {}); });
 }
+# deserializes a schema and resolves its discriminator branches
+string sub deserialize_discriminate(binary data) {
+    return run(sub () {
+        OpenApi3::OpenApi3Schema s = Serializable::deserialize(data);
+        s.getSchemaObjectAt(\"#/components/schemas/Pet\").getDataType();
+    });
+}
 string sub discriminate_own(string spec) {
     return run(sub () {
         OpenApi3::OpenApi3Schema s = OpenApi3::OpenApi3Loader::fromString(spec, True);
@@ -297,6 +304,49 @@ string sub cache_release(string root, string release) {
             assertEq("ok", nofs.callFunction("resolve", o, ref), "lent schema: a reference of the document " + k);
             assertEq("ok", unr.callFunction("resolve", o, dir + "/secret.json#/Secret"),
                 "unrestricted: a reference of the caller " + k);
+        }
+
+        # a reference of the document under a property whose name is that of an extension or example keyword
+        {
+            FileApisRestrictedLoadersTest::writeFile(dir + "/ext2.json", make_json({"Other": {"type": "string"}}));
+            string ref2 = dir + "/ext2.json#/Other";
+            OpenApi3::OpenApi3Schema sx = OpenApi3::OpenApi3Loader::fromString(make_json({"openapi": "3.0.0",
+                "info": {"title": "t", "version": "1"}, "paths": {}, "components": {"schemas": {"Holder": {
+                    "type": "object", "properties": {"x-holder": {"$ref": ref2}, "example": {"$ref": ref2}},
+                }}},
+            }), True);
+            assertEq("ok", nofs.callFunction("resolve", sx, ref2), "lent schema: a reference under an x- property "
+                + mode);
+        }
+
+        # an import callback of the host is given only the references of the document for the code that the schema is
+        # lent to
+        {
+            list<string> imported = ();
+            code imp = string sub (string name) {
+                push imported, name;
+                return make_json({"Thing": {"type": "object"}, "Secret": {"type": "string"}});
+            };
+            OpenApi3::OpenApi3Schema si = OpenApi3::OpenApi3Loader::fromString(openapi3, True, {"try_import": imp});
+            int n = imported.size();
+            assertEq("PERMISSION-DENIED", nofs.callFunction("resolve", si, "other.json#/Secret"),
+                "lent schema with an import callback: a reference of the borrower " + mode);
+            assertEq(n, imported.size(), "lent schema with an import callback: nothing imported " + mode);
+            assertEq("ok", nofs.callFunction("resolve", si, ref), "lent schema with an import callback: a reference "
+                "of the document " + mode);
+        }
+
+        # a schema of the host that was serialized and deserialized keeps the references of its document
+        {
+            OpenApi3::OpenApi3Schema sd = Serializable::deserialize(Serializable::serialize(
+                OpenApi3::OpenApi3Loader::fromString(disc, True)));
+            assertEq("ok", nofs.callFunction("discriminate", sd), "deserialized lent schema discriminator " + mode);
+            # the code that deserializes a schema decides
+            binary data = Serializable::serialize(OpenApi3::OpenApi3Loader::fromString(disc, True));
+            assertEq("PERMISSION-DENIED", nofs.callFunction("deserialize_discriminate", data),
+                "schema deserialized by restricted code " + mode);
+            assertEq("ok", unr.callFunction("deserialize_discriminate", data),
+                "schema deserialized by unrestricted code " + mode);
         }
     }
 
