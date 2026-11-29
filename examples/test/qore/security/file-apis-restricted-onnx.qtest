@@ -92,7 +92,11 @@ string sub registry_quantize(AbstractModelRegistryBackend backend, string name, 
 }
 # catalogs that the host created with a search path and lent
 string sub lent_connection_catalog(DataProvider::ConnectionPresentationCatalog c) {
-    return run(sub () { c.projectScheme({\"display_name\": \"x\", \"short_desc\": \"x\", \"desc\": \"x\"}); });
+    # a field with a reference to a message of a catalog in another language: the catalog is built when it is used
+    return run(sub () { c.projectScheme({\"display_name\": \"Bonjour\", \"short_desc\": \"x\", \"desc\": \"x\",
+        \"presentation_source_locale\": \"fr\", \"presentation_sources\": {\"display_name\": {
+            \"domain\": \"data-provider.UW9yZQ\", \"message_id\": \"x\", \"source_locale\": \"fr\",
+            \"source\": \"Bonjour\"}}}); });
 }
 string sub lent_embedding_catalog(DataProvider::DataProviderPresentationEmbeddingCatalog c) {
     return run(sub () { c.projectActionDocuments({\"app\": \"x\", \"action\": \"y\", \"display_name\": \"y\",
@@ -192,7 +196,8 @@ string sub catalog(string what, *hash<auto> opts) {
         foreach string key in (("optimized_model_filepath", "profile_file_prefix")) {
             string target = dir + "/escape-" + key;
             string rv = nofs.callFunction("registry_session_file", backend, "m", key, target);
-            assertNeq("ok", rv, "restricted registry session option " + key + " " + mode);
+            # refused by the file-system root of the registry's scratch directory
+            assertEq("FILESYSTEM-ACCESS-DENIED", rv, "restricted registry session option " + key + " " + mode);
             assertFalse(path_exists(target), "restricted registry session option " + key + ": nothing written "
                 + mode);
             assertEq(0, glob(target + "*").size(), "restricted registry session option " + key + ": no file "
@@ -229,11 +234,9 @@ string sub catalog(string what, *hash<auto> opts) {
         # catalogs that the host created with a search path and lent build their catalogs for the code that they are
         # lent to
         DataProvider::ConnectionPresentationCatalog cc("en", {"search_path": (dir,)});
-        assertNeq("PERMISSION-DENIED", nofs.callFunction("lent_connection_catalog", cc), "lent connection catalog "
-            + mode);
+        assertEq("ok", nofs.callFunction("lent_connection_catalog", cc), "lent connection catalog " + mode);
         DataProvider::DataProviderPresentationEmbeddingCatalog ec({"name": "x"}, {"search_path": (dir,)});
-        assertNeq("PERMISSION-DENIED", nofs.callFunction("lent_embedding_catalog", ec), "lent embedding catalog "
-            + mode);
+        assertEq("ok", nofs.callFunction("lent_embedding_catalog", ec), "lent embedding catalog " + mode);
     }
 
     #! returns a Program of the given kind
