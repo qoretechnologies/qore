@@ -17961,8 +17961,12 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
         // from EH adapters. Keep their bodies check-based so they always
         // return with xsink populated; the call site then either branches to
         // its Qore exception target or translates the failure to C++ unwind.
+        // An outlined helper (a region of a function body or an operand of an init expression) is called by its
+        // coordinator with a plain call followed by the exception check of the call (CallAOTHelper), which has no
+        // landing pad: an exception that left the helper by C++ unwinding would also leave the coordinator, and skip
+        // its handlers, catch blocks and the release of its locals, so the helper's body is check-based too (qore#8077)
         aot_eh_enabled = !env_no_eh && env_explicit_eh && aot_mode
-            && fast_entry_name.empty();
+            && fast_entry_name.empty() && func.aot_symbol_owner.empty();
         if (aot_eh_enabled && env_eh_max_calls > 0) {
             int call_like = 0;
             for (const auto& block : func.blocks) {
