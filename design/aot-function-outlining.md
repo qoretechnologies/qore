@@ -340,7 +340,14 @@ This generalizes the existing Phase 1.5 init-expression outliner
   too, qore#6651), releases its locals in their declaration
   order (the coordinator's `all_body_locals` order), and an exception in
   it whose handler's temp scope is the coordinator's leaves every temp
-  scope of the helper.  An exit of the helper on an exception returns
+  scope of the helper.  A handler scope is the coordinator's when a
+  `PushTempMark` of the coordinator (`value_facts_owner`) opens it
+  (`QoreIRToLLVM::isCoordinatorTempScope()`): the handler of the body of
+  a functional operator that runs with its implicit arguments records a
+  scope that no mark opens, and an exception there releases only the
+  raising instruction's own scope, as in the function, so that the
+  implicit arguments are restored and the element is released before
+  the operator's partial result (qore#6379).  An exit of the helper on an exception returns
   the value of a return of the helper that the exception interrupted
   (`outline_held_return`) instead of releasing it, and the coordinator
   holds the call's result as the value of its own return until after

@@ -8895,7 +8895,7 @@ void UserVariantBase::buildCallName() const {
 QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::string& unique_name,
         const QoreTypeInfo* specialization_receiver_type_info,
         const QoreTypeParamInstantiation* specialization_type_param_instantiation,
-        bool mark_failure, bool raise_on_failure, bool native_throw_terminates) const {
+        bool mark_failure, bool raise_on_failure, bool native_throw_terminates, bool enable_licm) const {
     assert(pgm);
     assert(statements);
 
@@ -9144,7 +9144,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     QoreIRFoldContext fold_context;
     fold_context.target = QoreIRFoldTarget::Runtime;
     fold_context.pgm = func->pgm;
-    qore_ir_optimize(*func, &optimization_stats, /*enable_licm=*/true, fold_context);
+    qore_ir_optimize(*func, &optimization_stats, enable_licm, fold_context);
     if (!QoreIRVerifier::verify(*func, error)) {
         if (mark_failure) {
             ir_lower_failed = true;
@@ -9277,7 +9277,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
 
     if (func->has_throw_dismissal) {
         func->native_throw_body.reset(lowerIRFunction(name, unique_name, specialization_receiver_type_info,
-            specialization_type_param_instantiation, mark_failure, raise_on_failure, true));
+            specialization_type_param_instantiation, mark_failure, raise_on_failure, true, enable_licm));
         if (!func->native_throw_body) {
             delete func;
             return nullptr;
@@ -9603,6 +9603,29 @@ bool QoreProgramCodeHolds::holdVariant(const AbstractQoreFunctionVariant* varian
 // Collect direct and transitive callees from an IR function's direct calls and
 // eligible nonmethod closure definitions.
 // Returns a vector of BatchCallee entries for callees that have cached IR.
+//! Returns true if the function \a ir is split into bounded functions for its native compilation (qore#6379)
+/** By default the functions that the budgets keep on the IR tier: those of at least
+    QoreJIT::getSplitMinIRInstructions() IR instructions, and those over QoreJIT::getMaxJITHandlerCost(); none over
+    QoreJIT::getMaxSplitIRInstructions().  The same predicate keeps such a function out of the batches of its callers
+    (collectBatchCallees())
+*/
+static bool jit_split_candidate(const QoreIRFunction& ir) {
+    const size_t split_min = static_cast<size_t>(QoreJIT::getSplitMinIRInstructions());
+    if (!split_min) {
+        return false;
+    }
+    const size_t count = ir.getInstructionCount();
+    const size_t split_max = static_cast<size_t>(QoreJIT::getMaxSplitIRInstructions());
+    if (split_max && count > split_max) {
+        return false;
+    }
+    if (count >= split_min) {
+        return true;
+    }
+    const size_t handler_budget = static_cast<size_t>(QoreJIT::getMaxJITHandlerCost());
+    return handler_budget && ir.getHandlerCostEstimate() > handler_budget;
+}
+
 static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunction& func,
         QoreProgram* root_pgm, QoreProgramCodeHolds& callee_pgms) {
     constexpr size_t MAX_TRANSITIVE_BATCH_CALLEES = 64;
@@ -9728,6 +9751,12 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     continue;
                 }
 
+                // a function that is split is compiled alone (qore#6379): folded into a batch, it would be compiled
+                // whole
+                if (jit_split_candidate(*callee_ir)) {
+                    continue;
+                }
+
                 // Include callees even if already JIT-compiled — the batch module
                 // can emit direct LLVM calls to the callee's in-module function,
                 // bypassing the qore_rt_call_fast() runtime dispatch overhead.
@@ -9785,6 +9814,36 @@ void UserVariantBase::attemptJITCompilation() const {
     // compilation work that costs far more than it returns; see QoreJIT::getMaxJITIRInstructions().
     const size_t jit_ir_budget = static_cast<size_t>(QoreJIT::getMaxJITIRInstructions());
     const size_t instruction_count = ir->getInstructionCount();
+
+    // a large function is compiled alone, split into bounded functions (qore#6379): its private copy of the IR, which
+    // the split transforms, is lowered here, as the private IR of a batch is; the budgets apply to the functions of
+    // the split when it is compiled (QoreJIT::compileFunctionInternal()).  By default the functions that the budgets
+    // below keep on the IR tier are split: those over the IR budget, and those over the handler budget (qore#6104)
+    std::shared_ptr<QoreIRFunction> split_ir;
+    if (statements && jit_split_candidate(*ir)) {
+        // without loop-invariant code motion, which hoists values that a region cannot take in, as for the
+        // candidates of the outlining of qcc; lowered as the body that native code is compiled from (ir is the
+        // native body of a function with a throw-dismissal fallthrough), so that the copy has no native body of its
+        // own, which QoreJIT::compileFunctionInternal() would compile instead of the split copy
+        split_ir.reset(lowerIRFunction(ir->getDisplayName().c_str(), ir->name, nullptr, nullptr, false, false,
+            /*native_throw_terminates=*/ir->native_throw_terminates, /*enable_licm=*/false));
+        assert(!split_ir || !split_ir->native_throw_body);
+    }
+    if (split_ir) {
+        const AbstractQoreFunctionVariant* split_variant = dynamic_cast<const AbstractQoreFunctionVariant*>(this);
+        if (!split_variant) {
+            jit_compile_state.store(2, std::memory_order_release);
+            jit_compile_failed.store(true, std::memory_order_release);
+            return;
+        }
+        if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+            fprintf(stderr, "[BG-JIT] splitting '%s' (%zu IR instructions)\n", ir->name.c_str(), instruction_count);
+        }
+        QoreJIT::instance().enqueueBgCompile(split_variant, ir, getDeoptCounterPtr(), nullptr, std::move(split_ir),
+            std::function<void()>(), true);
+        return;
+    }
+
     if (jit_ir_budget && instruction_count > jit_ir_budget) {
         // Mark the decision complete so OSR and invocation thresholds cannot repeatedly resubmit
         // the same oversized function.

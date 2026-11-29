@@ -3886,6 +3886,18 @@ void QoreIRToLLVM::emitAssignedClosureLocalInstantiation(const LocalVar* root_lo
 void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* llvm_func) {
     llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
     llvm::IRBuilder<> storage(entry, entry->begin());
+    // the coordinator of a split function instantiates the locals that its helpers share and that the wrapper does not
+    // (QoreIRFunction::jit_entry_runtime_locals, qore#6379) first, before the entry loads of its pre-instantiated
+    // locals below, which read them; they are uninstantiated last (see emitLocalUninstantiation())
+    if (!aot_mode && current_ir_func && !current_ir_func->jit_entry_runtime_locals.empty()) {
+        auto inst_fn = module.getOrInsertFunction("qore_rt_instantiate_local",
+                llvm::FunctionType::get(void_type, {ptr_type}, false));
+        llvm::IRBuilder<> first(locals_entry, locals_entry->getFirstInsertionPt());
+        for (LocalVar* var : current_ir_func->jit_entry_runtime_locals) {
+            llvm::Value* var_ptr = llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(var));
+            first.CreateCall(inst_fn, {first.CreateIntToPtr(var_ptr, ptr_type)});
+        }
+    }
     // Only an admitted native invocation owns its parameter references. The guard and debugger
     // forwarding path return without the body's local cleanup.
     llvm::IRBuilder<> init(locals_entry->getTerminator());
@@ -4608,6 +4620,15 @@ void QoreIRToLLVM::emitLocalUninstantiationIntern(llvm::Module& module) {
                     reinterpret_cast<uint64_t>(*it));
             llvm::Value* var_as_ptr = builder->CreateIntToPtr(var_ptr, ptr_type);
             builder->CreateCall(helper, {var_as_ptr, xsink_arg});
+        }
+        // the locals that the coordinator of a split function instantiated at its entry, in the reverse order
+        // (see preCreateLocalAllocas())
+        if (current_ir_func) {
+            const std::vector<LocalVar*>& runtime_locals = current_ir_func->jit_entry_runtime_locals;
+            for (auto it = runtime_locals.rbegin(); it != runtime_locals.rend(); ++it) {
+                llvm::Value* var_ptr = llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(*it));
+                builder->CreateCall(helper, {builder->CreateIntToPtr(var_ptr, ptr_type), xsink_arg});
+            }
         }
     }
 }
@@ -6107,6 +6128,17 @@ llvm::FunctionType* QoreIRToLLVM::aotBodyFunctionType(bool takes_body_entry_loca
     return llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false);
 }
 
+// documented in QoreIRToLLVM.h
+llvm::FunctionType* QoreIRToLLVM::outlinedBodyFunctionType(bool takes_body_entry_location) const {
+    if (aot_mode) {
+        return aotBodyFunctionType(takes_body_entry_location);
+    }
+    if (takes_body_entry_location) {
+        return llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type}, false);
+    }
+    return llvm::FunctionType::get(i64_type, {ptr_type}, false);
+}
+
 void QoreIRToLLVM::captureBodyEntryLocation() {
     if (!body_entry_loc) {
         // Capture before any statement changes the location. Generate the entry loads only for a function
@@ -6552,7 +6584,7 @@ bool QoreIRToLLVM::shouldShareReturnTail(const QoreIRFunction& func) const {
             }
             if (inst->opcode == QoreIROpcode::Return || inst->opcode == QoreIROpcode::ReturnNothing) {
                 // the signal of an outlined helper's return is set at each return
-                if (aot_mode && static_cast<const QoreIRReturnInstruction*>(inst.get())->outline_signal) {
+                if (static_cast<const QoreIRReturnInstruction*>(inst.get())->outline_signal) {
                     return false;
                 }
                 ++returns;
@@ -6710,6 +6742,11 @@ void QoreIRToLLVM::emitExitStatementCleanup(llvm::Module& module, bool pending_s
     }
 }
 
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::isCoordinatorTempScope(uint32_t scope_id) const {
+    return !current_ir_func || !current_ir_func->value_facts_owner || coordinator_temp_scope_ids.count(scope_id);
+}
+
 llvm::BasicBlock* QoreIRToLLVM::getExceptionEdgeTarget(llvm::Module& module, llvm::Function* llvm_func,
         const QoreIRInstruction* inst, llvm::BasicBlock* handler) {
     // an instruction that closes its temp scope (DiscardTemps, DiscardTempsKeep) raises when a temporary's destructor
@@ -6727,8 +6764,11 @@ llvm::BasicBlock* QoreIRToLLVM::getExceptionEdgeTarget(llvm::Module& module, llv
     }
     size_t mark_index = marks.size();
     // an outlined function-body helper opens none of the temp scopes of the coordinator: a handler's temp scope that
-    // is not among its marks is one that the coordinator opened before the call, which every temp scope of the helper
-    // is nested in (qore#6650)
+    // is not among its marks and that the coordinator opens is one that the coordinator opened before the call, which
+    // every temp scope of the helper is nested in (qore#6650); a scope that no mark opens (the handler of the code of
+    // a functional operator that runs with its implicit arguments, which restores them before the operator's values
+    // and the statement's temporaries are released) is not open in the whole function either, and the exception
+    // releases the raising instruction's own scope, as there (qore#6379)
     const bool outlined_helper = current_ir_func && !current_ir_func->aot_symbol_owner.empty();
     if (scope_closed) {
         // the first scope after the handler's, below the innermost one left
@@ -6739,7 +6779,7 @@ llvm::BasicBlock* QoreIRToLLVM::getExceptionEdgeTarget(llvm::Module& module, llv
                 break;
             }
         }
-        if (!i && handler_scope_id && outlined_helper) {
+        if (!i && handler_scope_id && outlined_helper && isCoordinatorTempScope(handler_scope_id)) {
             // every remaining scope of the helper
             mark_index = 1;
         } else if (!handler_scope_id || !i || i == marks.size()) {
@@ -6772,7 +6812,7 @@ llvm::BasicBlock* QoreIRToLLVM::getExceptionEdgeTarget(llvm::Module& module, llv
                     break;
                 }
             }
-            if (!found && outlined_helper) {
+            if (!found && outlined_helper && isCoordinatorTempScope(handler_scope_id)) {
                 mark_index = 0;
             }
         }
@@ -11372,6 +11412,9 @@ void QoreIRToLLVM::setDebugLocation(const QoreIRInstruction* inst) {
 
 llvm::BasicBlock* QoreIRToLLVM::getOrCreateJitDeoptBlock(llvm::Module& module,
         llvm::Function* llvm_func) {
+    // a split function, whose deopt block would return without uninstantiating the locals that it instantiated at
+    // its entry, never deoptimizes (qore_jit_split_function() refuses a function that can, qore#6379)
+    assert(!current_ir_func || current_ir_func->jit_entry_runtime_locals.empty());
     if (jit_deopt_block) {
         return jit_deopt_block;
     }
@@ -17584,6 +17627,20 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     deferred_element_restore = nullptr;
     outline_held_return = nullptr;
     outline_transfer_held = false;
+    coordinator_temp_scope_ids.clear();
+    if (!func.aot_symbol_owner.empty() && func.value_facts_owner) {
+        // the temp scopes that the coordinator of the outlined helper opens (see isCoordinatorTempScope())
+        for (const auto& block : func.value_facts_owner->blocks) {
+            for (const auto& inst : block->instructions) {
+                if (inst->opcode == QoreIROpcode::PushTempMark) {
+                    coordinator_temp_scope_ids.insert(inst->temp_scope_id);
+                } else if (inst->opcode == QoreIROpcode::PushTempMarkPair) {
+                    coordinator_temp_scope_ids.insert(inst->temp_scope_id);
+                    coordinator_temp_scope_ids.insert(inst->unwind_inner_temp_scope_id);
+                }
+            }
+        }
+    }
     handler_return_handed = nullptr;
     handler_return_hold_sites.clear();
     {
@@ -17606,7 +17663,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                     // interrupts the return of that value, which is kept as the value of a Return is (#6762); a family
                     // of its own, as the value taken can be another one
                     returned.push_back(inst->operands.front().id);
-                } else if (aot_mode && inst->opcode == QoreIROpcode::CallAOTHelper && inst->result.isValid()
+                } else if (inst->opcode == QoreIROpcode::CallAOTHelper && inst->result.isValid()
                         && static_cast<const QoreIRCallAOTHelperInstruction*>(inst.get())->function_body) {
                     // the result of an outlined helper's call on an exception is the value of an interrupted return
                     // (or of a handler's return) that the helper hands over (see outline_held_return), even where
@@ -17764,11 +17821,8 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     if (!llvm_func) {
         // Function not forward-declared — create it now
         llvm::FunctionType* fn_type;
-        if (aot_mode) {
-            fn_type = aotBodyFunctionType(func.takes_body_entry_location);
-        } else {
-            fn_type = llvm::FunctionType::get(i64_type, {ptr_type}, false);
-        }
+        // a JIT function takes the body's entry location only as a helper of a split function (qore#6379)
+        fn_type = outlinedBodyFunctionType(func.takes_body_entry_location);
         llvm_func = llvm::Function::Create(fn_type, llvm::Function::ExternalLinkage,
                 fn_name, module);
     }
@@ -18669,7 +18723,8 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
         // an outlined helper with in-region returns of a value or with handlers that can return a value hands the
         // value of an interrupted return, or the value of a handler's return that replaced it, over to its
         // coordinator (see outline_held_return)
-        if (aot_mode && !func.aot_symbol_owner.empty()) {
+        // (AOT code, and the JIT helpers of a split function, qore#6379)
+        if (!func.aot_symbol_owner.empty()) {
             // also the value that handlers run out of line past the inline cap hand over to a return (#6137)
             bool signaled = (has_on_block_exit_handlers && qore_ir_handlers_return_value(func))
                 || qore_ir_has_handed_over_return(func);
@@ -18804,6 +18859,9 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
             if (has_helper_calls || has_on_block_exit_handlers) {
                 getOrCreateLocalReloadEpoch(llvm_func);
             }
+        } else if (!func.jit_split_helpers.empty()) {
+            // the coordinator of a function split before its JIT compilation (qore#6379)
+            getOrCreateLocalReloadEpoch(llvm_func);
         }
     }
 
@@ -18830,8 +18888,10 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
         native_call_thread_data = load_slot(0, "thread_data");
         loc_cache_ptr = load_slot(1, "loc_ptr");
         stmt_cache_ptr = load_slot(2, "stmt_ptr");
-        body_entry_loc = func.takes_body_entry_location ? llvm_func->getArg(2) : nullptr;
-        body_entry_stmt = func.takes_body_entry_location ? llvm_func->getArg(3) : nullptr;
+        // after (ctx, xsink) in AOT code, after xsink in the JIT helper of a split function (qore#6379)
+        const unsigned body_entry_arg = aot_mode ? 2 : 1;
+        body_entry_loc = func.takes_body_entry_location ? llvm_func->getArg(body_entry_arg) : nullptr;
+        body_entry_stmt = func.takes_body_entry_location ? llvm_func->getArg(body_entry_arg + 1) : nullptr;
         // the call site follows the runtime location in the thread's data (qore_call_site_slot())
         call_site_cache_ptr = builder->CreateConstInBoundsGEP1_32(ptr_type, loc_cache_ptr, 1, "call_site_ptr");
         // in a function of a debuggable program, the current statement is set by the step hook of each statement
@@ -26127,7 +26187,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // Outlined-helper return token: set immediately before the ret so
             // no user code (destructors/handlers above) can run between the
             // signal and the coordinator's consume after the call returns.
-            if (aot_mode && ret->outline_signal) {
+            if (ret->outline_signal) {
                 auto signal_fn = module.getOrInsertFunction(
                     "qore_rt_outline_signal_return",
                     llvm::FunctionType::get(void_type, {}, false));
@@ -26189,8 +26249,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             emitInvokeCleanup(module);
             emitLocalUninstantiation(module);
             // Outlined-helper return token — see the Return case above
-            if (aot_mode && static_cast<const QoreIRReturnInstruction*>(
-                    inst)->outline_signal) {
+            if (static_cast<const QoreIRReturnInstruction*>(inst)->outline_signal) {
                 auto signal_fn = module.getOrInsertFunction(
                     "qore_rt_outline_signal_return",
                     llvm::FunctionType::get(void_type, {}, false));
@@ -42638,12 +42697,17 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         // exception through the same xsink-based mechanism used by
         // other AOT helper calls.
         case QoreIROpcode::CallAOTHelper: {
-            // outlined code is AOT native code only, which takes no debugger's flow requests (#6201)
-            assert(aot_mode);
+            // outlined code is native code only, which takes no debugger's flow requests (#6201): AOT code, and the
+            // JIT code of a function split before its compilation, whose private IR has no such paths (qore#6379)
+            assert(aot_mode || (current_ir_func && !current_ir_func->jit_split_helpers.empty()));
             const auto* cah = static_cast<const QoreIRCallAOTHelperInstruction*>(inst);
             auto helper = module.getOrInsertFunction(cah->helper_name,
-                aotBodyFunctionType(cah->takes_body_entry_location));
-            llvm::SmallVector<llvm::Value*, 4> args{aot_ctx_arg, xsink_arg};
+                outlinedBodyFunctionType(cah->takes_body_entry_location));
+            llvm::SmallVector<llvm::Value*, 4> args;
+            if (aot_mode) {
+                args.push_back(aot_ctx_arg);
+            }
+            args.push_back(xsink_arg);
             if (cah->takes_body_entry_location) {
                 captureBodyEntryLocation();
                 args.push_back(body_entry_loc);

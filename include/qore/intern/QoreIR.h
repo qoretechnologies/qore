@@ -131,6 +131,16 @@ DLLLOCAL bool qore_ir_collect_handler_written_locals(const QoreIRFunction& ir_fu
 */
 DLLLOCAL bool qore_ir_function_may_deopt(const QoreIRFunction& ir_func);
 
+//! Splits the large function \a fn into a coordinator and bounded helpers before its JIT compilation (qore#6379)
+/** Outlines regions of \a fn, a private copy of a function's IR, with the outliner of qcc (lib/QoreAOT.cpp,
+    design/aot-function-outlining.md): \a fn becomes the coordinator, which calls its helpers
+    (QoreIRFunction::jit_split_helpers), and its QoreIRFunction::ast_visible_body_locals gives the body locals that the
+    wrapper of its native code instantiates, which include the IR-only locals that a helper shares with it.
+
+    @return true if the function was split; false with the reason in \a why if not, when \a fn is unchanged
+*/
+DLLLOCAL bool qore_jit_split_function(QoreIRFunction& fn, std::string& why);
+
 //! Sets QoreIRFunction::param_take_over of \a ir_func for the \a num_params parameters \a params of its signature
 /** The AST interpreter's parameter takes the caller's temporary argument over (UserVariantBase::setupCall()), so a
     write to the parameter releases the argument, and the destructor of an object that the caller no longer holds runs
@@ -5258,6 +5268,15 @@ public:
         return cost == 1 ? 0 : cost;
     }
 
+    //! Forgets the sizes that getInstructionCount() and getHandlerCostEstimate() memoized
+    /** For a function whose blocks a transform changed, which no other thread reads: the private copy of a function's
+        IR that the JIT splits (qore_jit_split_function())
+    */
+    void resetSizeCaches() {
+        cached_instruction_count.store(0, std::memory_order_relaxed);
+        cached_handler_cost.store(0, std::memory_order_relaxed);
+    }
+
     QoreIRBasicBlock* createBlock(const std::string& block_name) {
         auto block = std::make_unique<QoreIRBasicBlock>(block_name);
         QoreIRBasicBlock* ptr = block.get();
@@ -5324,7 +5343,9 @@ public:
     //! @param value SSA value to query
     //! @return facts for @p value, or nullptr when no fact slot exists
     const QoreIRValueFacts* getValueFacts(QoreIRValue value) const {
-        return value.isValid() && value.id < value_facts.size() ? &value_facts[value.id] : nullptr;
+        // an outlined helper's instructions keep the values of its coordinator, and their facts
+        const std::vector<QoreIRValueFacts>& facts = value_facts_owner ? value_facts_owner->value_facts : value_facts;
+        return value.isValid() && value.id < facts.size() ? &facts[value.id] : nullptr;
     }
 
     const std::string& getDisplayName() const {
@@ -5357,6 +5378,19 @@ public:
     std::string aot_symbol_owner;
     //! Transient native helper signature, set only when the helper releases one of its owner's root locals.
     bool takes_body_entry_location = false;
+    //! the helpers of a function split before its JIT compilation (qore_jit_split_function(), qore#6379)
+    /** Owned by the coordinator, the private copy of the function's IR, as long as the native code compiled from them
+        exists (see UserVariantBase::jit_owned_ir)
+    */
+    std::vector<std::unique_ptr<QoreIRFunction>> jit_split_helpers;
+    //! the locals that the JIT code of the coordinator of a split function instantiates at its entry and uninstantiates
+    //! at its exits, in their declaration order (qore#6379)
+    /** The IR-only locals that a helper shares with its coordinator are on the runtime stack in both, and the wrapper of
+        the native code (UserVariantBase::evalTiered(), execJITWithDeopt()) instantiates only the body locals that the
+        published IR keeps there: the coordinator instantiates these itself, and the coordinator and the helpers read
+        them as pre-instantiated locals
+    */
+    std::vector<LocalVar*> jit_entry_runtime_locals;
     //! the count of the on_block_exit handlers lowered for this function; numbers their names deterministically
     uint32_t handler_name_seq = 0;
     //! Source QoreFunction this IR was lowered from.
@@ -5456,6 +5490,14 @@ public:
     /** AOT persists the optimized instruction stream; deserialized functions
         can conservatively operate without these facts. */
     std::vector<QoreIRValueFacts> value_facts{1};
+    //! the function whose value facts are those of this one: the coordinator of an outlined helper
+    /** The facts carry the semantics of the values, not only optimizations: a value with a native representation has
+        no owner in the statement that reads it, and the IR forwards it to later statements (qore#7372); without the
+        facts, the helper's native code read such a value from a local as a value borrowed from it, which a later write
+        to the local released before its use.  The coordinator outlives the lowering of its helpers (AOT and JIT,
+        qore#6379)
+    */
+    const QoreIRFunction* value_facts_owner = nullptr;
 
     //! LoadLocal values positively proven assigned and exact boxed by CFG analysis.
     /** This is intentionally separate from value_facts: parse-derived facts can

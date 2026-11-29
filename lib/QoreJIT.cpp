@@ -1730,6 +1730,39 @@ static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Modu
     return false;
 }
 
+//! Returns false when a function of the lowered \a module of a split function is larger than
+//! QoreJIT::getMaxJITLLVMInstructions() (qore#6379)
+/** The code generation of a module costs more than linearly in the size of its largest function, not in the size of
+    the module: the module of a function split into \a helpers helpers is checked by the size of its largest function
+*/
+static bool jit_check_llvm_function_budget(const std::string& func_name, const llvm::Module& module, size_t helpers,
+        std::string& error) {
+    size_t largest = 0;
+    for (const llvm::Function& f : module) {
+        // not a cancellation point: this only sums the sizes of the module's functions, bounded by the module's size
+        if (!f.isDeclaration()) {
+            largest = std::max(largest, static_cast<size_t>(f.getInstructionCount()));
+        }
+    }
+    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+        fprintf(stderr, "[JIT] split '%s' into %zu functions (largest %zu LLVM instructions; module %zu)\n",
+            func_name.c_str(), helpers + 1, largest, static_cast<size_t>(module.getInstructionCount()));
+    }
+    const size_t budget = static_cast<size_t>(QoreJIT::getMaxJITLLVMInstructions());
+    if (!budget || largest <= budget) {
+        return true;
+    }
+    error = "function '" + func_name + "' is too large for native compilation (a function of its split has "
+        + std::to_string(largest) + " LLVM instructions; limit " + std::to_string(budget)
+        + "); it remains on the IR tier";
+    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+        fprintf(stderr, "[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %zu LLVM instructions in a "
+            "function; limit %zu)\n", func_name.c_str(), largest, budget);
+    }
+    printd(2, "QoreJIT: %s\n", error.c_str());
+    return false;
+}
+
 static bool jit_check_size_budget(const std::string& func_name, size_t instruction_count,
         std::string& error) {
     const size_t budget = static_cast<size_t>(QoreJIT::getMaxJITIRInstructions());
@@ -2099,15 +2132,38 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
         }
     }
 
+    // a function split into bounded functions (qore_jit_split_function(), qore#6379) has the budgets for each of them
+    const std::vector<std::unique_ptr<QoreIRFunction>>& split_helpers = func.jit_split_helpers;
+    // taken before the lowering ends: a teardown can free the IR afterwards (see bgEndLowering())
+    const size_t split_helper_count = split_helpers.size();
     if (!jit_check_size_budget(func_name, func.getInstructionCount(), error)
             || !jit_check_handler_budget(func_name, func.getHandlerCostEstimate(), error)) {
         return false;
+    }
+    for (const auto& helper : split_helpers) {
+        if (!jit_check_size_budget(helper->name, helper->getInstructionCount(), error)
+                || !jit_check_handler_budget(helper->name, helper->getHandlerCostEstimate(), error)) {
+            return false;
+        }
     }
 
     // Create a new LLVM context and module for this compilation
     auto ctx = std::make_unique<llvm::LLVMContext>();
     auto module = std::make_unique<llvm::Module>("qore_jit_" + func_name, *ctx);
     module->setDataLayout(jit->getDataLayout());
+
+    // the helpers of a split function are lowered first, so that the calls of the coordinator bind to their
+    // definitions, and are never inlined: inlined, they would make the function that the split bounds again
+    for (const auto& helper : split_helpers) {
+        // the lowering is destroyed before the module goes to the JIT, as for the coordinator below
+        QoreIRToLLVM lowering(*ctx);
+        if (!lowering.lowerFunction(*helper, *module, error)) {
+            return false;
+        }
+        if (llvm::Function* f = module->getFunction(helper->name)) {
+            f->addFnAttr(llvm::Attribute::NoInline);
+        }
+    }
 
     // Lower IR to LLVM IR
     // NOTE: the lowering object must be destroyed before we transfer the module/context
@@ -2136,8 +2192,10 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
     // a Program.
     bgEndLowering();
 
-    // a function whose lowered code is too large to optimize and compile in a reasonable time stays on the IR tier
-    if (!jit_check_llvm_budget(func_name, *module, error)) {
+    // a function whose lowered code is too large to optimize and compile in a reasonable time stays on the IR tier;
+    // the code generation of a split function is bounded by the size of the largest of its functions
+    if (!split_helper_count ? !jit_check_llvm_budget(func_name, *module, error)
+            : !jit_check_llvm_function_budget(func_name, *module, split_helper_count, error)) {
         return false;
     }
 
@@ -3095,6 +3153,57 @@ uint64_t QoreJIT::getMaxJITLLVMInstructions() {
     return budget_setting.get();
 }
 
+//! Returns the value of the environment variable \a name, an unsigned decimal integer, or \a default_value
+/** As for QORE_JIT_MAX_IR_INSTRUCTIONS: optional leading whitespace, then only decimal digits; a malformed value is
+    ignored
+*/
+static uint64_t jit_env_unsigned(const char* name, uint64_t default_value) {
+    QoreEnvironmentValue env_holder(name);
+    const char* env = env_holder.c_str();
+    if (!env || !*env) {
+        return default_value;
+    }
+    const char* start = env;
+    while (*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r' || *start == '\v' || *start == '\f') {
+        ++start;
+    }
+    if (*start < '0' || *start > '9') {
+        return default_value;
+    }
+    char* end = nullptr;
+    unsigned long long value = strtoull(start, &end, 10);
+    if (!end || end == start || *end) {
+        return default_value;
+    }
+    return static_cast<uint64_t>(value);
+}
+
+uint64_t QoreJIT::getSplitMinIRInstructions() {
+    static constinit QoreLazyValue<uint64_t> setting([]() -> uint64_t {
+        // by default, the functions over the IR budget, which stay on the IR tier without the split; none without a
+        // budget, as every function is compiled whole then; 0 disables the split
+        const uint64_t budget = getMaxJITIRInstructions();
+        return jit_env_unsigned("QORE_JIT_SPLIT_MIN_INSTS", budget ? budget + 1 : 0);
+    });
+    return setting.get();
+}
+
+uint64_t QoreJIT::getSplitTargetIRInstructions() {
+    static constinit QoreLazyValue<uint64_t> setting([]() -> uint64_t {
+        uint64_t target = jit_env_unsigned("QORE_JIT_SPLIT_TARGET_INSTS", 1500);
+        return target ? target : 1500;
+    });
+    return setting.get();
+}
+
+uint64_t QoreJIT::getMaxSplitIRInstructions() {
+    static constinit QoreLazyValue<uint64_t> setting([]() -> uint64_t {
+        // 0 means no limit
+        return jit_env_unsigned("QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS", 200000);
+    });
+    return setting.get();
+}
+
 void QoreJIT::setIRThreshold(uint64_t t) {
     ir_threshold = t;
 }
@@ -3595,8 +3704,26 @@ void QoreJIT::bgCompileThreadLoop() {
                 success = compileFunctionBatchInternal(*work.ir_func, error,
                     work.deopt_ptr, work.callees, work.owned_ir_func.get());
             } else {
+                // a large function is split into bounded functions first (qore#6379), in its private IR, while the
+                // compile still lowers (BgCompilePhase::Lowering); one that cannot be split is compiled whole, within
+                // the budgets that apply to it then
+                bool split_failed = false;
+                if (work.split) {
+                    std::string why;
+                    try {
+                        if (!qore_jit_split_function(*work.owned_ir_func, why) && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+                            fprintf(stderr, "[BG-JIT] did not split '%s': %s\n", saved_func_name.c_str(),
+                                why.c_str());
+                        }
+                    } catch (const std::exception& e) {
+                        // the private copy can be half transformed: it is not compiled, and the function stays on the
+                        // IR tier
+                        split_failed = true;
+                        error = std::string("the split of the function failed: ") + e.what();
+                    }
+                }
                 // Single-function compilation
-                success = compileFunctionInternal(*work.ir_func, error, work.deopt_ptr);
+                success = !split_failed && compileFunctionInternal(*work.ir_func, error, work.deopt_ptr);
             }
             // a compile that ended before it published or discarded its result (a failure, or a function compiled
             // already) publishes the outcome unless it was detached
@@ -3722,7 +3849,7 @@ void QoreJIT::bgCompileThreadLoop() {
 
 void QoreJIT::enqueueBgCompile(const AbstractQoreFunctionVariant* variant, const QoreIRFunction* ir_func,
         void* deopt_counter, const std::vector<BatchCallee>* callees,
-        std::shared_ptr<QoreIRFunction> owned_ir_func, const std::function<void()>& queued) {
+        std::shared_ptr<QoreIRFunction> owned_ir_func, const std::function<void()>& queued, bool split) {
     // NOTE: callers (evalTiered) already guard with CAS 0→1 on jit_compile_state
     // so we do NOT re-check here — the state is already 1 when we're called.
     const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
@@ -3758,6 +3885,9 @@ void QoreJIT::enqueueBgCompile(const AbstractQoreFunctionVariant* variant, const
     work.ir_func = work.owned_ir_func
         ? work.owned_ir_func.get() : ir_func;
     work.deopt_ptr = deopt_counter;
+    // only a function compiled alone from its private IR is split
+    assert(!split || (work.owned_ir_func && !callees));
+    work.split = split && work.owned_ir_func && !callees;
     work.variant_refs.reserve(1 + (callees ? callees->size() : 0));
     work.variant_refs.push_back(const_cast<AbstractQoreFunctionVariant*>(variant)->ref());
     // the work is only accepted while the Programs whose code it lowers exist and do not wait for their background

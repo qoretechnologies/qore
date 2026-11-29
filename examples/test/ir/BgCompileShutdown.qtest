@@ -152,8 +152,10 @@ class BgCompileShutdownTest inherits QUnit::Test {
         return join("", source);
     }
 
+    #! runs \a path in JIT mode; the budgets are those of one function, not split into bounded functions (qore#6379)
     private string runJit(string env, string path) {
-        return backquote(sprintf("%s QORE_JIT_TIMING=1 LD_LIBRARY_PATH=%s %s -b --exec-mode=jit %s 2>&1",
+        return backquote(sprintf("QORE_JIT_SPLIT_MIN_INSTS=0 %s QORE_JIT_TIMING=1 LD_LIBRARY_PATH=%s %s -b "
+            "--exec-mode=jit %s 2>&1",
             env, shellQuote(libqore_dir), shellQuote(qore_bin), shellQuote(path)));
     }
 
