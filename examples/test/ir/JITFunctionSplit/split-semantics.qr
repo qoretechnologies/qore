@@ -243,6 +243,48 @@ int sub g_escape2(int n) {
     return r;
 }
 
+#! recursion of a split function whose shared locals are on the runtime stack, with exceptions leaving it at depth:
+#! the runtime stack stays balanced (a debug build asserts it at each call of native code)
+int sub g_rec(int n, int depth) {
+    int r = n;
+    string s = sprintf("%d", n);
+    try {
+        thrower(depth);
+        r += s.size();
+    } catch (hash<ExceptionInfo> ex) {
+        r += 100;
+    }
+    if (depth < 5) {
+        r += g_rec(n + 1, depth + 1);
+    }
+    try {
+        thrower(depth - 1);
+        r += 3;
+    } catch (hash<ExceptionInfo> ex) {
+        r += 7;
+    }
+    if (depth == 4 && n > 102) {
+        throw "REC", sprintf("r=%d", r);
+    }
+    return r + s.size();
+}
+
+#! the locals of the caller of the recursion are intact after the exceptions
+string sub rec_caller() {
+    int a = 7;
+    string b = "x";
+    list<int> results = ();
+    for (int i = 0; i < 4; ++i) {
+        try {
+            push results, g_rec(100 + i, 0);
+        } catch (hash<ExceptionInfo> ex) {
+            push results, -1;
+            b += ex.desc;
+        }
+    }
+    return sprintf("%d %s %y", a, b, results);
+}
+
 try {
     f_exc(5);
 } catch (hash<ExceptionInfo> ex) {
@@ -261,6 +303,7 @@ printf("f_loops = %d\n", f_loops(30));
 printf("f_refs = %y\n", f_refs(8));
 printf("f_locals = %d\n", f_locals(7));
 printf("g_try = %d %d\n", g_try(2), g_try(5));
+printf("rec_caller = %s\n", rec_caller());
 foreach int n in ((2, 5)) {
     try {
         printf("g_escape(%d) = %d\n", n, g_escape(n));

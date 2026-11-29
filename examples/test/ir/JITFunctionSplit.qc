@@ -63,6 +63,7 @@ class JITFunctionSplitBase inherits QUnit::Test {
         addPartCase(2, "negative: a function is not split over the limit, with the split disabled, or under the IR "
             "budget", \testNotSplit());
         addPartCase(2, "a function over the handler budget is split and compiled", \testHandlerBudget());
+        addPartCase(2, "a function that is split is no callee of a batch", \testBatchCallee());
         set_return_value(main());
     }
 
@@ -224,7 +225,8 @@ printf(\"rv:%%d\\n\", t);
 
     testSemantics() {
         # the functions of the script that the forced split divides (see there)
-        checkForcedSplit("split-semantics.qr", ("f_return", "f_refs", "f_locals", "g_try", "g_escape", "g_escape2"));
+        checkForcedSplit("split-semantics.qr", ("f_return", "f_refs", "f_locals", "f_trycatch", "g_try", "g_escape",
+            "g_rec", "rec_caller"));
     }
 
     testCancel() {
@@ -303,6 +305,25 @@ printf(\"rv:%d\\n\", t);
         assertEq(ast, r.out, "results without the split");
         assertEq(1, (select r.trace, $1 =~ /^\[BG-JIT\] skipped native promotion of 'big@.*handler budget exceeded/)
             .size(), "without the split: the function stays on the IR tier");
+    }
+
+    #! a small function that calls a function that is split is compiled, without the split function in its batch
+    /** The function of testHandlerBudget(), which is split for its handler budget, under the IR budget: folded into
+        the batch of its caller, it made the batch fail the handler budget, and the caller stayed on the IR tier
+    */
+    testBatchCallee() {
+        TmpDir tmp("qore-jit-split-");
+        string code = replace(getHandlerCode(150), "    t += big(c);", "    t += root(c);");
+        code = replace(code, "int t = 0;", "int sub root(int n) {\n    return big(n) + 1;\n}\n\nint t = 0;");
+        string path = write(tmp, "batch-callee.qr", code);
+        string ast = runScript(path, "ast").out;
+        hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit", "QORE_JIT_MAX_HANDLER_COST=12000");
+        assertEq(ast, r.out, "results");
+        assertTrue(exists getSplit(r.trace, "big"), "the callee is split: " + r.trace.join("\n"));
+        assertEq(1, (select r.trace, $1 =~ /^\[BG-JIT\] compiled 'root@[^']*' and promoted to JIT tier/).size(),
+            "the caller is compiled: " + r.trace.join("\n"));
+        assertEq((), (select r.trace, $1 =~ /^\[BG-JIT\] skipped native promotion of 'root@/), "the caller is not "
+            "skipped");
     }
 
     #! negative: no split over QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS, nor with QORE_JIT_SPLIT_MIN_INSTS=0
