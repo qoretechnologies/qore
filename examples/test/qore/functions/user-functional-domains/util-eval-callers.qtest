@@ -32,8 +32,9 @@ class EdifactCacheSerializer inherits EdifactUtil::EdifactDirectoryCache {
     it gives, directly or through the qlib modules that parse its strings: the \c headers option of a REST
     connection that it creates, a data provider factory string, a DPQL literal and the options of a file location.
     A string that the unrestricted creator of an object fixed is parsed when the object is created, by its creator, so
-    a REST connection configured so works when it is lent to restricted code.  The serializers of values that
-    parse_to_qore_value() reads never write a string as an expression.
+    a REST connection configured so works when it is lent to restricted code.  The serializers of the HL7 v2 schemas
+    and the EDIFACT directory cache never write a string as an expression (Util::serialize_to_string(): see
+    qlib/Util/serialize_to_string.qtest).
 */
 class UtilEvalCallersTest inherits QUnit::Test {
     private {
@@ -93,20 +94,11 @@ u.direct.hash={a: 3}
         }
     }
 
+    #! the serializers of other qlib modules that write values that parse_to_qore_value() reads never write a string as
+    #! an expression; Util::serialize_to_string()'s round trips are in qlib/Util/serialize_to_string.qtest
     testSerializers() {
-        # hash keys that would be read with their value as %EVAL= or %STR=, also nested and in a list
-        foreach auto val in ({"%EVAL": "1+2"}, {"%EVAL=1": 1}, {"a": {"%STR": "x"}}, ({"%EVAL": "1+2"},),
-                {"%STR=k": "v", "b": 2}) {
-            string str = serialize_to_string(val);
-            assertEq(val, parse_to_qore_value(str), sprintf("%y: %y", val, str));
-        }
         foreach auto val in ("%EVAL=1+2", "%STR=x", {"a": "%EVAL=1+2"}, ("%EVAL=1+2",), ("%EVAL=1+2", "%STR=y"),
                 {"a": ("%EVAL=1+2",)}) {
-            # Util::serialize_to_string() marks a string that would be read as an expression or a literal, so that
-            # it is read back as the string, never evaluated
-            string str = serialize_to_string(val);
-            assertFalse(str =~ /^%EVAL=/, sprintf("%y: %y", val, str));
-            assertEq(val, parse_to_qore_value(str), sprintf("%y: %y", val, str));
             # the serializer of HL7 v2 schemas quotes every string
             string hl7 = Hl7v2Util::Hl7v2SchemaValueSerializer::serialize(val);
             assertFalse(hl7 =~ /^%EVAL=/, sprintf("hl7 %y: %y", val, hl7));
@@ -116,9 +108,5 @@ u.direct.hash={a: 3}
             assertFalse(edi =~ /^%EVAL=/, sprintf("edifact %y: %y", val, edi));
             assertEq(-1, edi.find("=%EVAL="), sprintf("edifact %y: %y", val, edi));
         }
-        # such a string with a double quote cannot be written so that it is read back as the string
-        assertThrows("SERIALIZATION-ERROR", \serialize_to_string(), "%EVAL=\"x\"");
-        assertThrows("SERIALIZATION-ERROR", \serialize_to_string(), (("%STR=\"y\"",),));
-        assertThrows("SERIALIZATION-ERROR", \serialize_to_string(), ({"%EVAL=\"k\"": 1},));
     }
 }

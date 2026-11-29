@@ -127,11 +127,14 @@ module Util {
       @ref Util::normalize_dir() "normalize_dir()" and @ref Util::get_relative_path() "get_relative_path()" use no
       working directory for code restricted from the file system
       (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
-    - @ref Util::serialize_to_string() "serialize_to_string()" writes a string that starts with \c %EVAL= or \c %STR=,
-      and a hash key that would be read so (ex: \c "%EVAL"), in double quotes (and raises \c SERIALIZATION-ERROR if
-      it has one), so that @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads it back instead of
-      evaluating it, also in a list or hash (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue
-      6954</a>)
+    - @ref Util::serialize_to_string() "serialize_to_string()" quotes every string and hash key that
+      @ref Util::parse_to_qore_value() "parse_to_qore_value()" would not read back as it is (brackets, separators,
+      quotes, placeholders, \c %EVAL= and \c %STR=, surrounding whitespace, text read as another type), so that it is
+      never evaluated, read from a file or converted, and raises \c SERIALIZATION-ERROR for one with both quote
+      characters (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
+    - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads a quoted empty string at the start of the text
+      (ex: <tt>""</tt>, <tt>("",)</tt>) as an empty string instead of no value
+      (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
     - @ref Util::serialize_to_string() "serialize_to_string()" writes a trailing comma for a one-element list so that
       @ref Util::parse_to_qore_value() "parse_to_qore_value()" preserves the list
       (<a href="https://github.com/qoretechnologies/qore/issues/7901">issue 7901</a>)
@@ -1121,7 +1124,9 @@ list<hash> sub scan_exp(string arg) {
     *string placeholder;
 
     int len = arg.size();
-    string str;
+    # the text of the current token: empty, not NOTHING, so that a quoted empty string at the start of the text is an
+    # empty string (qore#6954)
+    string str = "";
 
     for (int i = 0; i < len; ++i) {
         int b = arg.getByte(i);
@@ -1736,12 +1741,17 @@ public auto sub parse_to_qore_value_with_yaml(string arg) {
     - This API is meant for serialization of simple types to readable strings only; for proper serialization, see
         @ref Qore::Serializable
     - Only \c string, \c int, \c float, \c bool, \c date (absolute), \c list, and \c hash values are supported
-    - A string that starts with \c %EVAL= or \c %STR=, and a hash key that would be read so with its value (such as
-      \c "%EVAL"), are written in double quotes, so that parse_to_qore_value() reads them back as they are, also in a
-      list or hash, and never evaluates them as an expression
+    - A string (the value, a list element or a hash value) or a hash key that parse_to_qore_value() would not read back
+      as it is, is written in quotes, so that it is read back as it is at every level and never evaluated as an
+      expression, read from a file or a URL, or converted: a string or a key that is empty, that has leading or
+      trailing whitespace, or that has one of the characters <tt>, = ( ) { } [ ] " '</tt> or a placeholder
+      (<tt>$&lt;</tt>, <tt>$</tt><i>type</i><tt>&lt;</tt>); a string that starts with \c %EVAL= or \c %STR=, or
+      that would be read as another type (ex: \c "123", \c "true", \c "2026-01-01"); a key that is \c %EVAL or
+      \c %STR (read with the \c = after it as such a prefix); double quotes are used, or single quotes if the text
+      has a double quote; other strings and keys are written as they are
 
-    @throw SERIALIZATION-ERROR cannot serialize data type; a string that starts with \c %EVAL= or \c %STR=, or a
-    hash key that would be read so, has a double quote
+    @throw SERIALIZATION-ERROR cannot serialize data type; a string or a hash key that must be quoted has both a
+    double and a single quote
 
     @see
     - parse_to_qore_value()
@@ -1752,16 +1762,8 @@ public auto sub parse_to_qore_value_with_yaml(string arg) {
 public string sub serialize_to_string(auto val) {
     switch (val.typeCode()) {
         case NT_STRING:
-            # a string that parse_to_qore_value() would read as an expression (%EVAL=) or as a literal (%STR=) is
-            # quoted, so that it is read back as the string, also in a list or hash, and never evaluated (qore#6954)
-            if (val =~ /^%(STR|EVAL)=/) {
-                if (val.find("\"") != -1) {
-                    throw "SERIALIZATION-ERROR", "a string that starts with %EVAL= or %STR= and has a double quote "
-                        "cannot be serialized: it would not be read back as the string";
-                }
-                return "\"" + val + "\"";
-            }
-            return val;
+            # a string that parse_to_qore_value() would not read back as it is is quoted (qore#6954)
+            return Util::serialize_string_intern(val, False);
         case NT_INT:
             return sprintf("%d", val);
         case NT_FLOAT:
@@ -1778,27 +1780,65 @@ public string sub serialize_to_string(auto val) {
         case NT_HASH:
             return "{" + (
                 foldl $1 + "," + $2,
-                    (map sprintf("%s=%s", Util::serialize_hash_key($1.key), serialize_to_string($1.value)),
-                        val.pairIterator())
+                    (map sprintf("%s=%s", Util::serialize_string_intern($1.key, True),
+                        serialize_to_string($1.value)), val.pairIterator())
             ) + "}";
     }
     throw "SERIALIZATION-ERROR", sprintf("cannot serialize values of type %y", val.type());
 }
 
-#! returns a hash key as serialize_to_string() writes it
-/** A key that parse_to_qore_value() would read with the value after it as an expression (%EVAL=) or as a literal
-    (%STR=), such as \c "%EVAL" or \c "%STR=x", is written in double quotes, so that it is read back as the key and
-    never evaluated (qore#6954)
+#! returns a string or a hash key as serialize_to_string() writes it: quoted if parse_to_qore_value() would not read it
+#! back as it is (qore#6954)
+/** A quoted string is read as it is at every level (scan_exp()); double quotes are used, or single quotes if the text
+    has a double quote
+
+    @throw SERIALIZATION-ERROR the text must be quoted and has both quote characters
 */
-string sub serialize_hash_key(string key) {
-    if ((key + "=") !~ /^%(STR|EVAL)=/) {
-        return key;
+string sub serialize_string_intern(string str, bool key) {
+    if (!Util::serialize_needs_quotes(str, key)) {
+        return str;
     }
-    if (key.find("\"") != -1) {
-        throw "SERIALIZATION-ERROR", "a hash key that would be read as %EVAL= or %STR= and has a double quote cannot "
-            "be serialized: it would not be read back as the key";
+    if (str.find("\"") == -1) {
+        return "\"" + str + "\"";
     }
-    return "\"" + key + "\"";
+    if (str.find("'") == -1) {
+        return "'" + str + "'";
+    }
+    throw "SERIALIZATION-ERROR", sprintf("%s %y must be quoted to be read back as it is, but it has both quote "
+        "characters", key ? "the hash key" : "the string", str);
+}
+
+#! returns True if parse_to_qore_value() would not read the string or hash key back as it is when it is not quoted
+/** The forms that scan_exp() and parse_to_qore_value() read specially: an empty text (no token); leading or
+    trailing whitespace (raw tokens are trimmed); the separators and brackets <tt>, = ( ) { } [ ]</tt>, whose
+    contents are parsed again; the quote characters; a placeholder (<tt>$</tt><i>type</i><tt>&lt;</tt>, outside of
+    quotes), which reads a file or a URL or decodes its text; for a string, the prefixes \c %EVAL= and \c %STR=
+    and any text that parse_to_basic_value() reads as another type (a number, a boolean or a date); for a key, the
+    keys \c %EVAL and \c %STR, which are read with the \c = after them as such a prefix (a key is never converted)
+*/
+bool sub serialize_needs_quotes(string str, bool key) {
+    if (str.empty() || str =~ /[,=(){}\[\]"']/ || str =~ /\$[A-Za-z0-9]*</) {
+        return True;
+    }
+    {
+        string trimmed = str;
+        trim trimmed;
+        if (trimmed != str) {
+            return True;
+        }
+    }
+    if (key) {
+        return str == "%EVAL" || str == "%STR";
+    }
+    if (str =~ /^%(STR|EVAL)=/) {
+        return True;
+    }
+    try {
+        return Util::parse_to_basic_value(str) !== str;
+    } catch (hash<ExceptionInfo> ex) {
+        # a text that cannot be read as it is (ex: an invalid date)
+        return True;
+    }
 }
 
 #! parses a URI path for arguments and a method; where the method is the part of the path before the first \c "?" character, and arguments are after
