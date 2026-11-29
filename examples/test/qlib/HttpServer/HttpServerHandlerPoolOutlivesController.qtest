@@ -641,6 +641,12 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
                 go_on.dec();
             }
         }
+        # request A's dispatch, which uses the controller, has ended before the controller is deleted below: its
+        # thread handles A's result after the handler has returned, and takes the controller's lock there (in
+        # handleRequestResult() and submitConnectionOp()); a deletion that ran meanwhile, once the destructor's stop()
+        # had returned, deleted the lock while A's thread held it (LOCK-ERROR in the delete)
+        HttpServer::HttpListenerInterface al = s.a_listener;
+        assertEq(0, al.dispatch_counter.waitForZero(HangTimeout), "the count of request A ends");
         qore_test_thread_pool_hold_dispatch(pool, False);
         at_end.get(HangTimeout);
         HttpAsyncSocketIoController ctl = srv.getHttpAsyncIo();
