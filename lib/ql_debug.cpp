@@ -8843,6 +8843,11 @@ private:
     //! the number of IPv4 ports that bindIpv4ThenIpv6OnlyHolder() tries before it gives up
     static constexpr int Ipv6OnlyPortAttempts = 16;
 
+    //! called by bindIpv4ThenIpv6OnlyHolder() between the bind of its IPv4 socket and that of the IPv6-only socket, with
+    //! the attempt (starting at 0) and the port: a test plays the other program that takes the port on IPv6 here
+    //! (qore#8057)
+    static inline void (*ipv6only_before_bind6)(int attempt, int port) = nullptr;
+
     //! binds the IPv4 socket to 127.0.0.1 on a port that the system assigns, then the IPv6-only socket to :: on it
     /** The IPv4 socket picks the port, so that the port is never free on IPv4 while the test runs: a port that the
         system assigns to an IPv6-only socket on :: is only free on IPv6, as another socket on an IPv4 address serves
@@ -8858,19 +8863,24 @@ private:
         @param v4 receives the bound IPv4 socket
         @param h the IPv6-only socket
         @param reuseport if true, the IPv4 socket also reuses the port
+        @param reuseaddr if false, the IPv4 socket does not reuse the address (SO_REUSEADDR): it is a plain holder of
+        the port on 127.0.0.1, as the test of runIpv6OnlyPortHeldOnIpv4() needs (qore#8057)
 
         @return the port, or -1
     */
-    static int bindIpv4ThenIpv6OnlyHolder(UnitTestCounters& c, Fd& v4, int h, bool reuseport) {
+    static int bindIpv4ThenIpv6OnlyHolder(UnitTestCounters& c, Fd& v4, int h, bool reuseport, bool reuseaddr = true) {
         std::vector<std::unique_ptr<Fd>> refused;
         for (int i = 0; i < Ipv6OnlyPortAttempts; ++i) {
-            Fd s{open(AF_INET, false, true, reuseport)};
+            Fd s{open(AF_INET, false, reuseaddr, reuseport)};
             int rc = s.fd >= 0 ? bindTo(s.fd, AF_INET, "127.0.0.1", 0) : -1;
             UT_ASSERT_EQ(c, 0, rc, "specific bind: the IPv4 socket is bound to a port on 127.0.0.1");
             if (rc) {
                 return -1;
             }
             int port = portOf(s.fd);
+            if (auto hook = ipv6only_before_bind6) {
+                hook(i, port);
+            }
             rc = bindTo(h, AF_INET6, "::", port);
             if (!rc) {
                 std::swap(v4.fd, s.fd);
@@ -8892,21 +8902,76 @@ private:
     /** This is how the bind of 127.0.0.1 to the port of an IPv6-only socket on :: that the system had assigned failed
         when another program held the port on 127.0.0.1, or was assigned it by a bind to port 0 before the bind of
         127.0.0.1; bindIpv4ThenIpv6OnlyHolder() therefore lets the IPv4 socket pick the port.
+
+        The socket on 127.0.0.1 that picks the port holds it without reusing the address, and the bind of the IPv6-only
+        socket on :: to that port is refused only if another socket holds the port on IPv6, as a listener of a test that
+        runs in parallel and was assigned the port by a bind to port 0 can (EADDRINUSE, seen in a CI job): the helper
+        then keeps the refused IPv4 socket open, so that the system assigns another port to the next one, and tries
+        again (qore#8057).  The checks are made on the port that the sockets end up with.
     */
     static void runIpv6OnlyPortHeldOnIpv4(UnitTestCounters& c) {
-        Fd other{open(AF_INET, false, false)};
-        UT_ASSERT_EQ(c, 0, other.fd >= 0 ? bindTo(other.fd, AF_INET, "127.0.0.1", 0) : -1,
-            "specific bind: another socket holds a port on 127.0.0.1");
-        int port = portOf(other.fd);
+        Fd h{open(AF_INET6, true, false)};
+        if (h.fd < 0) {
+            UT_ASSERT(c, false, "specific bind: the IPv6-only socket is created");
+            return;
+        }
+        Fd other;
+        int port = bindIpv4ThenIpv6OnlyHolder(c, other, h.fd, false, false);
+        // the helper asserts its own failures; the property is that the IPv6-only socket on :: was given a port that
+        // another socket holds on 127.0.0.1
+        UT_ASSERT(c, port > 0 && portOf(other.fd) == port && portOf(h.fd) == port,
+            "specific bind: an IPv6-only socket on :: is given a port held on 127.0.0.1");
         if (port <= 0) {
             return;
         }
-        Fd h{open(AF_INET6, true, false)};
-        UT_ASSERT_EQ(c, 0, h.fd >= 0 ? bindTo(h.fd, AF_INET6, "::", port) : -1,
-            "specific bind: an IPv6-only socket on :: is given a port held on 127.0.0.1");
         Fd v4{open(AF_INET, false, true)};
         UT_ASSERT_EQ(c, EADDRINUSE, bindTo(v4.fd, AF_INET, "127.0.0.1", port),
             "specific bind: 127.0.0.1 is refused the port of an IPv6-only socket that is held on 127.0.0.1");
+    }
+
+    //! the sockets of the other program that runIpv6OnlyPortHeldOnIpv4Raced() plays, and how many ports it takes
+    static inline std::vector<std::unique_ptr<Fd>>* ipv6only_race_holders = nullptr;
+    static inline int ipv6only_race_remaining = 0;
+    static inline int ipv6only_race_taken = 0;
+
+    //! takes the port on IPv6 with an IPv6-only socket of its own, for the first ipv6only_race_remaining attempts
+    static void takeIpv6OnlyRacePort(int attempt, int port) {
+        (void)attempt;
+        if (!ipv6only_race_holders || ipv6only_race_remaining <= 0) {
+            return;
+        }
+        auto other = std::make_unique<Fd>();
+        other->fd = open(AF_INET6, true, false);
+        if (other->fd >= 0 && !bindTo(other->fd, AF_INET6, "::", port)) {
+            --ipv6only_race_remaining;
+            ++ipv6only_race_taken;
+            ipv6only_race_holders->push_back(std::move(other));
+        }
+    }
+
+    //! another program that takes the port on IPv6 between the two binds of runIpv6OnlyPortHeldOnIpv4() is absorbed
+    /** The kernel never gives a bind to port 0 a port that another socket holds, so the test's IPv4 socket gets a free
+        port; but a socket of another program, as a listener of a test that runs in parallel and binds the port that it
+        was given on 127.0.0.1 to :: as well, can take the port on IPv6 before the test's IPv6-only socket does (EADDRINUSE,
+        seen in a CI job, qore#8057).  A hook between the binds plays that program for the first three ports: the test
+        must go on to another port each time, and make its checks on the port that it ends up with.
+    */
+    static void runIpv6OnlyPortHeldOnIpv4Raced(UnitTestCounters& c) {
+        std::vector<std::unique_ptr<Fd>> others;
+        struct Cleanup {
+            ~Cleanup() {
+                ipv6only_before_bind6 = nullptr;
+                ipv6only_race_holders = nullptr;
+            }
+        } cleanup;
+        ipv6only_race_holders = &others;
+        ipv6only_race_remaining = 3;
+        ipv6only_race_taken = 0;
+        ipv6only_before_bind6 = takeIpv6OnlyRacePort;
+        runIpv6OnlyPortHeldOnIpv4(c);
+        UT_ASSERT_EQ(c, 3, ipv6only_race_taken,
+            "specific bind: the port was taken on IPv6 by another socket three times, and the test bound again each time");
+        UT_ASSERT_EQ(c, 3, static_cast<int>(others.size()), "specific bind: the other program holds three ports");
     }
 
     //! an IPv6-only socket on :: serves no IPv4 address: 127.0.0.1 may share its port, ::1 may not
@@ -8932,6 +8997,7 @@ private:
                 "specific bind: ::1 with SO_REUSEADDR over a bound IPv6-only socket on :: that reuses the address");
         }
         runIpv6OnlyPortHeldOnIpv4(c);
+        runIpv6OnlyPortHeldOnIpv4Raced(c);
 #ifdef SO_REUSEPORT
         for (bool listening : {true, false}) {
             Fd h{open(AF_INET6, true, false)};
