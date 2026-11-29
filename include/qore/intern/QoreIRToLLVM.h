@@ -1160,9 +1160,10 @@ private:
     //! without a cleanup slot of its own is left to its usual release
     void finalizeIteratorReleases(llvm::Module& module, llvm::Function* llvm_func);
 
-    //! the values that the frame's exit on an exception releases before the iterator of a fold, by the iterator's
-    //! cleanup slot (QoreIRIteratorCreateInstruction::exit_release_values, qore#7930)
-    std::unordered_map<llvm::Value*, const std::vector<QoreIRValue>*> fold_exit_release_iterators;
+    //! the IteratorCreate of each fold whose values the frame's exit on an exception releases before its iterator, by
+    //! the iterator's cleanup slot (QoreIRIteratorCreateInstruction::exit_release_values, qore#7930, and
+    //! QoreIRIteratorCreateInstruction::exit_release_temps, qore#7976)
+    std::unordered_map<llvm::Value*, const QoreIRIteratorCreateInstruction*> fold_exit_release_iterators;
     //! The releases of the iterators of folds on the exits: the instruction that the values' releases go before (the
     //! load of the iterator) and the iterators' cleanup slots, in the order of their releases; the loop defines the
     //! values after the iterator, so their cleanup slots are known only once the function is lowered (see
@@ -1178,14 +1179,21 @@ private:
     }
 
     //! Releases the iterators of folds whose values the frame's exit releases before them, innermost (last created)
-    //! first, each after its values (see finalizeFoldExitReleases()), and clears their cleanup slots
-    void emitFoldIteratorReleases(llvm::Module& module);
+    //! first, each after its values (see finalizeFoldExitReleases()), and clears their cleanup slots; the iterators of
+    //! the other operators created after the first fold's iterator, which an exception that leaves the fold finds
+    //! active only in its expression, are released with them, in the same order (qore#7976)
+    //! @return the index of the first fold's iterator in iterator_cleanup_allocas, from which on the iterators are
+    //! released
+    size_t emitFoldIteratorReleases(llvm::Module& module);
 
     //! Emits, before each release of the iterator of a fold on an exit, while the iterator is active (its cleanup slot
     //! holds it), the release of the reference that the cleanup slot of each of the fold's exit release values holds,
     //! in their order, as ReleaseOwnedTemp releases it, so that the frame's cleanup finds the slots empty: the AST
     //! interpreter's fold releases its argument list, the accumulator and then the element, before its functional
-    //! iterator (qore#7930); a value without a cleanup slot of its own is left to its usual release
+    //! iterator (qore#7930); a value without a cleanup slot of its own is left to its usual release.  The temporaries
+    //! of the fold's expression (QoreIRIteratorCreateInstruction::exit_release_temps), which the AST interpreter
+    //! releases while the exception unwinds the expression, are released so before them, in the order of
+    //! qore_ir_order_exception_release() (qore#7976)
     void finalizeFoldExitReleases(llvm::Module& module, llvm::Function* llvm_func);
 
     //! Emits the exception check of \a inst on the path where its helper's \a result is NOTHING, which the helpers of

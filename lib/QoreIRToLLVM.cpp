@@ -6493,24 +6493,54 @@ void QoreIRToLLVM::finalizeFoldExitReleases(llvm::Module& module, llvm::Function
     // the cleanup slots of the values of each fold, as ReleaseOwnedTemp finds them (a value without a slot of its own,
     // as a Phi whose value native code holds in the slots of its incoming values, is left to its usual release)
     std::unordered_map<llvm::Value*, std::vector<llvm::Value*>> fold_slots;
-    for (const auto& [iter_alloca, ids] : fold_exit_release_iterators) {
+    // the cleanup slot of a value, as ReleaseOwnedTemp finds it, or nullptr
+    auto value_slot = [&](uint32_t id) -> llvm::Value* {
+        auto element_it = iterator_element_allocas.find(id);
+        if (element_it != iterator_element_allocas.end()) {
+            return element_it->second;
+        }
+        if (reference_read_slots.count(id) || (aot_mode && elided_typed_foreach_refself_values.count(id))) {
+            return nullptr;
+        }
+        auto alloca_it = invoke_alloca_map.find(id);
+        if (alloca_it != invoke_alloca_map.end() && alloca_it->second && nanboxed_values.count(id)
+                && !weak_load_result_ids.count(id)) {
+            return alloca_it->second;
+        }
+        return nullptr;
+    };
+    std::vector<uint32_t> temp_ids;
+    std::vector<llvm::Value*> temp_slots;
+    std::vector<size_t> order;
+    for (const auto& [iter_alloca, create] : fold_exit_release_iterators) {
         std::vector<llvm::Value*>& slots = fold_slots[iter_alloca];
-        for (const QoreIRValue& v : *ids) {
-            llvm::Value* slot = nullptr;
-            auto element_it = iterator_element_allocas.find(v.id);
-            if (element_it != iterator_element_allocas.end()) {
-                slot = element_it->second;
-            } else if (!reference_read_slots.count(v.id)
-                    && !(aot_mode && elided_typed_foreach_refself_values.count(v.id))) {
-                auto alloca_it = invoke_alloca_map.find(v.id);
-                if (alloca_it != invoke_alloca_map.end() && alloca_it->second && nanboxed_values.count(v.id)
-                        && !weak_load_result_ids.count(v.id)) {
-                    slot = alloca_it->second;
-                }
-            }
+        auto add_slot = [&slots](llvm::Value* slot) {
             if (slot && std::find(slots.begin(), slots.end(), slot) == slots.end()) {
                 slots.push_back(slot);
             }
+        };
+        // the temporaries of the fold's expression first (qore#7976), as the IR interpreter releases them
+        // (releaseOperatorIterators()): those of each temp scope, which an invalid value ends, the scopes last opened
+        // first, in the order in which the frame's exit releases the temporaries of a statement
+        const std::vector<QoreIRValue>& temps = create->exit_release_temps;
+        for (auto start = temps.begin(), end = temps.end(); start != end;) {
+            auto scope_end = std::find_if(start, end, [](const QoreIRValue& v) { return !v.isValid(); });
+            temp_ids.clear();
+            temp_slots.clear();
+            for (auto v = start; v != scope_end; ++v) {
+                if (llvm::Value* slot = value_slot(v->id)) {
+                    temp_ids.push_back(v->id);
+                    temp_slots.push_back(slot);
+                }
+            }
+            qore_ir_order_exception_release(exception_release_groups, temp_ids.data(), temp_ids.size(), order);
+            for (size_t k : order) {
+                add_slot(temp_slots[k]);
+            }
+            start = scope_end == end ? end : scope_end + 1;
+        }
+        for (const QoreIRValue& v : create->exit_release_values) {
+            add_slot(value_slot(v.id));
         }
     }
     size_t count = 0;
@@ -8076,8 +8106,10 @@ void QoreIRToLLVM::emitIteratorCleanup(llvm::Module& module, bool skip_positione
     // after its values (see finalizeFoldExitReleases()), as the AST interpreter unwinds nested folds and as the IR
     // interpreter releases operator iterators; their slots are cleared, so the releases below find none of them.  A
     // fold's iterator is never a positioned one (see registerPositionedIterator())
+    // the iterators from the first fold's on are released so (see emitFoldIteratorReleases())
+    size_t fold_first = iterator_cleanup_allocas.size();
     if (!fold_exit_release_iterators.empty()) {
-        emitFoldIteratorReleases(module);
+        fold_first = emitFoldIteratorReleases(module);
     }
     // prepareIteratorCleanupArray() switches this to a single runtime call for
     // functions where repeating the sequence at every exit would need one PHI per
@@ -8106,9 +8138,11 @@ void QoreIRToLLVM::emitIteratorCleanup(llvm::Module& module, bool skip_positione
     }
     auto helper = module.getOrInsertFunction("qore_rt_iterator_cleanup",
             llvm::FunctionType::get(void_type, {ptr_type}, false));
-    for (llvm::Value* alloca_ptr : iterator_cleanup_allocas) {
-        if ((skip_positioned && positioned_iterator_alloca_set.count(alloca_ptr))
-                || fold_exit_release_iterators.count(alloca_ptr)) {
+    for (size_t i = 0; i < iterator_cleanup_allocas.size(); ++i) {
+        llvm::Value* alloca_ptr = iterator_cleanup_allocas[i];
+        // a foreach statement's iterator is not released with the folds' (see emitFoldIteratorReleases())
+        bool positioned = positioned_iterator_alloca_set.count(alloca_ptr);
+        if ((skip_positioned && positioned) || (i >= fold_first && !positioned)) {
             continue;
         }
         llvm::Value* iter_ptr = builder->CreateLoad(ptr_type, alloca_ptr);
@@ -8119,12 +8153,24 @@ void QoreIRToLLVM::emitIteratorCleanup(llvm::Module& module, bool skip_positione
 }
 
 // documented in QoreIRToLLVM.h
-void QoreIRToLLVM::emitFoldIteratorReleases(llvm::Module& module) {
+size_t QoreIRToLLVM::emitFoldIteratorReleases(llvm::Module& module) {
     auto helper = module.getOrInsertFunction("qore_rt_iterator_cleanup",
             llvm::FunctionType::get(void_type, {ptr_type}, false));
-    for (size_t i = iterator_cleanup_allocas.size(); i > 0; --i) {
+    // the iterators created after the first fold's are released with them, last created first: an iterator that is
+    // still active then belongs to an operator in the expression of a fold that the exception leaves (a map whose
+    // source is a temporary of the fold's expression), which the AST interpreter unwinds before the fold, and whose
+    // iterator holds that source (qore#7976); an iterator that its operator ended is null.  A foreach statement's
+    // iterator, released with the locals, is never one of them: no foreach statement is in an expression
+    size_t first = iterator_cleanup_allocas.size();
+    for (size_t i = 0; i < iterator_cleanup_allocas.size(); ++i) {
+        if (fold_exit_release_iterators.count(iterator_cleanup_allocas[i])) {
+            first = i;
+            break;
+        }
+    }
+    for (size_t i = iterator_cleanup_allocas.size(); i > first; --i) {
         llvm::Value* alloca_ptr = iterator_cleanup_allocas[i - 1];
-        if (!fold_exit_release_iterators.count(alloca_ptr)) {
+        if (positioned_iterator_alloca_set.count(alloca_ptr)) {
             continue;
         }
         llvm::Value* iter_ptr = builder->CreateLoad(ptr_type, alloca_ptr);
@@ -8132,6 +8178,7 @@ void QoreIRToLLVM::emitFoldIteratorReleases(llvm::Module& module) {
         builder->CreateStore(llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr_type)), alloca_ptr);
         builder->CreateCall(helper, {iter_ptr});
     }
+    return first;
 }
 
 void QoreIRToLLVM::emitLateExitCleanup(llvm::Function* llvm_func,
@@ -43120,9 +43167,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 builder->CreateStore(result, iter_alloca);
                 iterator_cleanup_allocas.push_back(iter_alloca);
                 registerPositionedIterator(inst, iter_alloca);
-                // the values of a fold that the frame's exit releases before the iterator (qore#7930)
-                if (!iter_inst->exit_release_values.empty()) {
-                    fold_exit_release_iterators[iter_alloca] = &iter_inst->exit_release_values;
+                // the values of a fold that the frame's exit releases before the iterator (qore#7930), and the
+                // temporaries of its expression, released before them (qore#7976)
+                if (!iter_inst->exit_release_values.empty() || !iter_inst->exit_release_temps.empty()) {
+                    fold_exit_release_iterators[iter_alloca] = iter_inst;
                 }
                 // Store the alloca in invoke_alloca_map so IteratorNext can null it on done
                 invoke_alloca_map[inst->result.id] = iter_alloca;

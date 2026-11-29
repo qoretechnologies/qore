@@ -16840,11 +16840,12 @@ bool qore_aot_write_ir_catch_tables(QoreAOTBinaryWriter& writer, const QoreIRFun
     // (QoreIRIteratorCreateInstruction::exit_release_values), which the IR interpreter that runs a module's debug IR
     // releases as the IR that it was made from does (qore#7930); only an iterator that the exit releases has them
     if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION) {
-        std::vector<std::tuple<uint16_t, uint16_t, const std::vector<QoreIRValue>*>> releases;
+        // and the temporaries of a fold's expression, which it releases before them (qore#7976)
+        std::vector<std::tuple<uint16_t, uint16_t, const QoreIRIteratorCreateInstruction*>> releases;
         for (const auto& block : func.blocks) {
             for (const auto& inst : block->instructions) {
                 const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(inst.get());
-                if (!create || create->exit_release_values.empty()) {
+                if (!create || (create->exit_release_values.empty() && create->exit_release_temps.empty())) {
                     continue;
                 }
                 // the reader takes them only for an iterator that the exit releases before the handlers
@@ -16857,22 +16858,24 @@ bool qore_aot_write_ir_catch_tables(QoreAOTBinaryWriter& writer, const QoreIRFun
                 if (p == pos.end()) {
                     continue;
                 }
-                if (create->exit_release_values.size() > UINT16_MAX) {
+                if (create->exit_release_values.size() > UINT16_MAX || create->exit_release_temps.size() > UINT16_MAX) {
                     qoreAOTSetExprSerializationError("the IR of function '" + func.name + "' has an iterator with "
                         "more exit releases than the AOT format can record");
                     return false;
                 }
-                releases.emplace_back(p->second.first, p->second.second, &create->exit_release_values);
+                releases.emplace_back(p->second.first, p->second.second, create);
             }
         }
         std::sort(releases.begin(), releases.end());
         writer.writeU32(static_cast<uint32_t>(releases.size()));
-        for (const auto& [block, inst, values] : releases) {
+        for (const auto& [block, inst, create] : releases) {
             writer.writeU16(block);
             writer.writeU16(inst);
-            writer.writeU16(static_cast<uint16_t>(values->size()));
-            for (const QoreIRValue& v : *values) {
-                writer.writeU32(v.id);
+            for (const std::vector<QoreIRValue>* values : {&create->exit_release_values, &create->exit_release_temps}) {
+                writer.writeU16(static_cast<uint16_t>(values->size()));
+                for (const QoreIRValue& v : *values) {
+                    writer.writeU32(v.id);
+                }
             }
         }
     }

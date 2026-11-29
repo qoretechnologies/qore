@@ -2,8 +2,8 @@
 %allow-debugger
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
 # accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
-# (qore#7930).  With the argument "debug", the cases run with a debugger attached, so that the functions of an AOT
-# executable run their debug IR
+# (qore#7930, qore#7976).  With the argument "debug", the cases run with a debugger attached, so that the functions of
+# an AOT executable run their debug IR
 
 our list<string> log;
 
@@ -18,6 +18,14 @@ class H {
 
     destructor() {
         log += "rel " + n;
+    }
+
+    #! returns the name, or raises an exception if it is \a name: a method called on a temporary
+    string raise(string name) {
+        if (n == name) {
+            throw "BODY";
+        }
+        return n;
     }
 }
 
@@ -147,13 +155,77 @@ class NextIt inherits It {
 }
 # the iterator's next() raises
 sub foldl_next() { auto r = foldl g($1.n, $2.n, "none"), new NextIt("aj"); }
+#! an iterator whose release is logged: the source of a fold that is a temporary of the statement
+class LIt inherits It {
+    constructor(string pp, int m = 2) : It(pp, m) {
+    }
+
+    destructor() {
+        log += "rel iterator " + p;
+    }
+}
+# the temporaries of a fold's expression, which the AST interpreter releases before the fold's accumulator and
+# element when the expression raises with no handler in the function (qore#7976): the source of an inner fold
+sub foldl_inner_src() { auto r = foldl g($1.n, (foldl g($1.n, $2.n, "ba2"), new LIt("ba")).n, "none"), new LIt("bb"); }
+# the value of an inner fold, a temporary receiver, when the outer fold's call raises
+sub foldl_recv() {
+    auto r = foldl g($1.n, (foldl g($1.n, $2.n, "none"), new LIt("bc")).n, "bc1+bc2"), new LIt("bd");
+}
+# a temporary whose method raises
+sub foldl_recv_method() { auto r = foldl g($1.n, new H("t" + $2.n).raise("tbe2"), "none"), new LIt("be"); }
+# the value of an inner fold whose method raises
+sub foldl_recv_inner() {
+    auto r = foldl g($1.n, (foldl g($1.n, $2.n, "none"), new LIt("bf")).raise("bf1+bf2"), "none"), new LIt("bg");
+}
+# temporaries in the arguments of a call that a method of one of them interrupts
+sub foldl_call_temps() {
+    auto r = foldl g(new H("a" + $2.n).n, new H("b" + $2.n).raise("bbh2"), "none"), new LIt("bh");
+}
+# folds nested three deep, the innermost raising
+sub foldl_nested3() {
+    auto r = foldl g($1.n, (foldl g($1.n, (foldl g($1.n, $2.n, "bk2"), new LIt("bk")).n, "none"), new LIt("bj")).n,
+        "none"), new LIt("bi");
+}
+# an inner fold that raises in the second iteration of a loop
+sub foldl_inner_loop() {
+    for (int i = 0; i < 2; ++i) {
+        auto r = foldl g($1.n, (foldl g($1.n, $2.n, i ? "bl12" : "none"), new LIt("bl" + i)).n, "none"),
+            new LIt("bm" + i);
+    }
+}
+# a handler in the function
+sub foldl_inner_handler() {
+    try {
+        auto r = foldl g($1.n, (foldl g($1.n, $2.n, "bn2"), new LIt("bn")).n, "none"), new LIt("bo");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub foldl_recv_handler() {
+    try {
+        auto r = foldl g($1.n, new H("t" + $2.n).raise("tbp2"), "none"), new LIt("bp");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+# a map in a fold's expression whose temporary raises
+sub foldl_map_recv() {
+    auto r = foldl g($1.n, (map new H("t" + $1.n).raise("tbq2"), new LIt("bq")).join(","), "none"), new LIt("br");
+}
+# the normal path
+sub foldl_inner_normal() {
+    auto r = foldl g($1.n, (foldl g($1.n, $2.n, "none"), new LIt("bs")).n, "none"), new LIt("bt");
+    log += "result " + r.n;
+}
 
 const Cases = (
     "foldl_it", "foldl_it_ctx", "foldl_list", "foldl_tlist", "foldl_acc", "foldl_acc_list", "foldl_acc_tlist",
     "foldl_first", "foldr_list", "foldr_acc", "map_it", "map_it_ctx", "map_list", "map_new", "select_it",
     "map_select_it", "hmap_it", "take_it", "foreach_it", "foldl_it_handler", "foldl_acc_handler", "foldl_it_normal",
     "foldl_args", "foldl_nested", "foldl_nested_outer", "foldl_loop", "foldl_break", "foldl_after", "foldl_rethrow",
-    "foldl_handler_after", "foldl_dtor", "foldl_acc_ctx", "foldl_next",
+    "foldl_handler_after", "foldl_dtor", "foldl_acc_ctx", "foldl_next", "foldl_inner_src", "foldl_recv",
+    "foldl_recv_method", "foldl_recv_inner", "foldl_call_temps", "foldl_nested3", "foldl_inner_loop",
+    "foldl_inner_handler", "foldl_recv_handler", "foldl_map_recv", "foldl_inner_normal",
 );
 
 #! a debugger that lets the program run: while it is attached, the functions of an AOT executable run their debug IR

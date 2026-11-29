@@ -24,9 +24,15 @@
     expression that the element is given to (f($2)) leaves it in its slot, as the AST interpreter's argument list keeps
     it while the call runs (QoreIRIteratorCreateInstruction::exit_release_values).
 
+    issue #7976: the temporaries of a fold's expression (the source of an inner fold, a temporary that a method is
+    called on) are released before the fold's accumulator and element, as the AST interpreter releases them while the
+    exception unwinds the expression (QoreIRIteratorCreateInstruction::exit_release_temps); the compiled modes released
+    them after them, with the statement's temporaries.
+
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose body
-    raises, with and without a handler in the function, nested folds, folds in a loop, in a destructor, before a raise
-    and over an iterator whose next() raises, and logs the release of every object.  Its output with the AST
+    raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a destructor,
+    before a raise and over an iterator whose next() raises, folds whose expression has temporaries (inner sources,
+    temporary receivers, call arguments, a map), and logs the release of every object.  Its output with the AST
     interpreter is checked, and it must be the same in every other execution mode, on the IR tier, as AOT executables
     compiled with -O0 and -O3, and with a debugger attached to such an executable, whose functions then run their
     serialized debug IR.
@@ -69,13 +75,32 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "foldl_dtor: rel ah1; rel ah2; rel ah1+ah2; rel ah3; catch BODY",
             "foldl_acc_ctx: rel ai1; rel ai2; rel ai1+ai2; rel ai3; catch BODY",
             "foldl_next: rel aj1; rel aj2; rel aj1+aj2; catch NEXT",
+            "foldl_inner_src: rel ba1; rel ba2; rel iterator ba; rel bb1; rel bb2; rel iterator bb; catch BODY",
+            "foldl_recv: rel bc1; rel bc2; rel iterator bc; rel bc1+bc2; rel bd1; rel bd2; rel iterator bd; catch BODY",
+            "foldl_recv_method: rel tbe2; rel be1; rel be2; rel iterator be; catch BODY",
+            "foldl_recv_inner: rel bf1; rel bf2; rel iterator bf; rel bf1+bf2; rel bg1; rel bg2; rel iterator bg;"
+                " catch BODY",
+            "foldl_call_temps: rel bbh2; rel abh2; rel bh1; rel bh2; rel iterator bh; catch BODY",
+            "foldl_nested3: rel bk1; rel bk2; rel iterator bk; rel bj1; rel bj2; rel iterator bj; rel bi1; rel bi2;"
+                " rel iterator bi; catch BODY",
+            "foldl_inner_loop: rel bl01; rel bl02; rel iterator bl0; rel bl01+bl02; rel bm01; rel bm02;"
+                " rel iterator bm0; rel bm01+bl01+bl02; rel bl11; rel bl12; rel iterator bl1; rel bm11; rel bm12;"
+                " rel iterator bm1; catch BODY",
+            "foldl_inner_handler: rel bn1; rel bn2; rel iterator bn; rel bo1; rel bo2; rel iterator bo; inner catch",
+            "foldl_recv_handler: rel tbp2; rel bp1; rel bp2; rel iterator bp; inner catch",
+            "foldl_map_recv: rel tbq1; rel bq1; rel tbq2; rel bq2; rel iterator bq; rel br1; rel br2;"
+                " rel iterator br; catch BODY",
+            "foldl_inner_normal: rel bs1; rel bs2; rel iterator bs; rel bs1+bs2; rel bt1; rel bt2; rel iterator bt;"
+                " result bt1+bs1+bs2; rel bt1+bs1+bs2",
         );
     }
 
     public {
         #! the cases compared with a debugger attached to the AOT executable: their fold's expression raises for the
         #! first element that it gets
-        const DebugIRCases = ("foldl_it", "foldl_it_ctx", "foldl_first", "foldl_nested_outer");
+        const DebugIRCases = ("foldl_it", "foldl_it_ctx", "foldl_first", "foldl_nested_outer", "foldl_inner_src",
+            "foldl_recv_method", "foldl_call_temps", "foldl_nested3", "foldl_inner_handler", "foldl_recv_handler",
+            "foldl_map_recv");
     }
 
     private {
