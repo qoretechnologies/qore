@@ -100,7 +100,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
 
     #! Returns the data provider description
     *string getDesc() {
-        string url = rest ? rest.getUrl() : "(no REST client)";
+        string url = rest ? rest.getSafeUrl() : "(no REST client)";
         return sprintf("OpenAPI 3 data provider for URL `%s`, URI path `%s`, and HTTP method `%s`.\n\n"
             "## Summary\n\n%s\n\n## Description\n\n%s",
             url, uri_path, op.method.upr(), op.summary, op.desc);
