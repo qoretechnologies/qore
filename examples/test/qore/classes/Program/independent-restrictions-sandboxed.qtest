@@ -223,6 +223,31 @@ Program sub builtin_program() {
 nothing sub submit(ThreadPool tp, code c) {
     tp.submit(c);
 }
+
+# a thread of the creator's own code that calls irs_escape() when it is told to (the queues of the result)
+hash<string, Queue> sub own_thread() {
+    Queue req();
+    Queue res();
+    background sub () {
+        if (req.get()) {
+            res.push(irs_escape());
+        }
+    }();
+    return {'requests': req, 'results': res};
+}
+";
+
+        #! the code of a restricted caller
+        const CallerSource = "%modern
+# calls the code given (the code of another Program)
+auto sub call(code c) {
+    return c();
+}
+
+# calls the method of the object given (a lent object)
+auto sub borrow(object o, string method) {
+    return call_object_method(o, method);
+}
 ";
     }
 
@@ -250,6 +275,10 @@ nothing sub submit(ThreadPool tp, code c) {
             \notSandboxedGovernedModuleCode());
         addTestCase("what code that may lift restrictions made, used after the creator lost "
             "%no-child-restrictions", \notSandboxedOptionRemoved());
+        addTestCase("what restricted code made through code that may lift restrictions, used by unrestricted code",
+            \restrictedCallerRecords());
+        addTestCase("what a lent object made for a restricted borrower, used by unrestricted code",
+            \lentRestrictedBorrower());
         addTestCase("sandboxed code that may lift restrictions cannot create an independent Program without them",
             \sandboxed());
         addTestCase("sandboxed code without restrictions cannot give an independent Program more freedom",
@@ -531,6 +560,96 @@ bool sub call_in_thread(code c) { return on_thread(c); }", "calls");
             "builtin object call": "PARSE-EXCEPTION",
             "pool task": "PARSE-EXCEPTION",
         }, after, "after the creator was sandboxed");
+    }
+
+    #! the restricted callers of restrictedCallerRecords() and lentRestrictedBorrower(): a Program with a parse
+    #! restriction, and one that a lockdown manager governs
+    static hash<string, code> restrictedCallers() {
+        return {
+            "parse-option restricted": Program sub () {
+                Program r(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+                r.parse(CallerSource, "caller");
+                return r;
+            },
+            "lockdown": Program sub () {
+                Program r(PO_NEW_STYLE);
+                # a manager of its own for each caller: the lockdown allows one thread
+                r.setSandboxManager(SandboxManager::createLockdown());
+                r.parse(CallerSource, "caller");
+                return r;
+            },
+        };
+    }
+
+    #! what restricted code makes through a creator that may lift restrictions, used later by unrestricted code: the
+    #! Programs created take the restrictions of the restricted code (qore#7039, qore#7860)
+    /** The records are made while the restricted caller is on the stack; they are used where no restricted code is:
+        the restricted caller is a restriction of the code that made them, which the creator's exemption does not
+        lift.  The Programs of the lockdown caller's work are governed by its sandbox as well, which refuses the
+        parse of a Program that module code creates for it (FILESYSTEM-ACCESS-DENIED)
+    */
+    restrictedCallerRecords() {
+        hash<string, hash<string, string>> expected = {
+            "parse-option restricted": {
+                "module closure": "PARSE-EXCEPTION",
+                "module object": "PARSE-EXCEPTION",
+                "module thread": "PARSE-EXCEPTION",
+                "creator thread": "PARSE-EXCEPTION",
+            },
+            "lockdown": {
+                "module closure": "FILESYSTEM-ACCESS-DENIED",
+                "module object": "FILESYSTEM-ACCESS-DENIED",
+                "module thread": "FILESYSTEM-ACCESS-DENIED",
+                "creator thread": "PARSE-EXCEPTION",
+            },
+        };
+        foreach hash<auto> i in (restrictedCallers().pairIterator()) {
+            Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+            code make = i.value;
+            hash<string, string> rv;
+            code c = make().callFunction("call", creator.getCallReference("get_module_escape_closure"));
+            rv."module closure" = c();
+            object o = make().callFunction("call", creator.getCallReference("module_object_new"));
+            rv."module object" = o.escape();
+            object w = make().callFunction("call", creator.getCallReference("module_worker"));
+            rv."module thread" = w.escape();
+            hash<string, Queue> t = make().callFunction("call", creator.getCallReference("own_thread"));
+            t.requests.push(True);
+            rv."creator thread" = t.results.get();
+            assertEq(expected{i.key}, rv, i.key);
+        }
+    }
+
+    #! what a method of a lent object makes for a restricted borrower, used later by unrestricted code: the Programs
+    #! created take the restrictions of the borrower (qore#7039, qore#7052)
+    /** The object is lent by unrestricted code (a capability): the records of what its methods make are made while
+        the borrower is on the stack
+    */
+    lentRestrictedBorrower() {
+        hash<string, hash<string, string>> expected = {
+            "parse-option restricted": {
+                "module closure": "PARSE-EXCEPTION",
+                "module object": "PARSE-EXCEPTION",
+                "module thread": "PARSE-EXCEPTION",
+            },
+            "lockdown": {
+                "module closure": "FILESYSTEM-ACCESS-DENIED",
+                "module object": "FILESYSTEM-ACCESS-DENIED",
+                "module thread": "FILESYSTEM-ACCESS-DENIED",
+            },
+        };
+        IrsLender lender();
+        foreach hash<auto> i in (restrictedCallers().pairIterator()) {
+            code make = i.value;
+            hash<string, string> rv;
+            code c = make().callFunction("borrow", lender, "closure");
+            rv."module closure" = c();
+            object o = make().callFunction("borrow", lender, "object");
+            rv."module object" = o.escape();
+            object w = make().callFunction("borrow", lender, "worker");
+            rv."module thread" = w.escape();
+            assertEq(expected{i.key}, rv, i.key);
+        }
     }
 
     #! what a creator that may lift restrictions made for other code before, used by that code after the creator lost

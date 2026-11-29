@@ -1292,6 +1292,12 @@ struct QoreProgramCreationRecord {
             const QoreParseOptions& a_fallback, const QoreProgramCreationRecord& b,
             const QoreParseOptions& b_fallback);
 
+    //! returns merge() of the records, or a record that was not made if they cannot be merged (std::bad_alloc): the
+    //! restrictions recorded with both then count, with no exemption (fails closed); does not throw
+    DLLLOCAL static QoreProgramCreationRecord mergeOrNone(const QoreProgramCreationRecord& a,
+            const QoreParseOptions& a_fallback, const QoreProgramCreationRecord& b,
+            const QoreParseOptions& b_fallback);
+
     DLLLOCAL bool operator==(const QoreProgramCreationRecord& other) const {
         if (set != other.set) {
             return false;
@@ -3528,6 +3534,11 @@ DLLLOCAL void qore_dbg_fail_next_program_creation_restrictions(int count);
 //! methods create (qore_record_program_creation_restrictions()) fail as if no memory could be allocated (debug builds,
 //! for tests; qore#7039)
 DLLLOCAL void qore_dbg_fail_next_program_creation_records(int count);
+
+//! Makes the next \a count checks of the records of the restrictions for the creation of Programs that leave out the
+//! restrictions of a Program (QoreProgramCreationRecord::holds()) fail as if the Program could not be looked up (debug
+//! builds, for tests; qore#7039)
+DLLLOCAL void qore_dbg_fail_next_program_creation_checks(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside
