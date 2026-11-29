@@ -585,13 +585,23 @@ Further rules of the generic path:
   that governed code created
 - every registration marks its graph, also a registration of code that no sandbox governs (with no check); for
   governed code the walked objects are marked first and the value is checked again, so that a change made between
-  the walk and the mark is seen (a registration refused then leaves its objects marked); a registration, and a change
-  of host code, whose graph cannot be read in full now (a lock that the thread holds or that is not free, a value
-  nested too deeply, an allocation failure) is refused (fails closed); an object whose builtin private data has no
-  rule is marked, and what the private data holds is not reached
+  the walk and the mark is seen (a registration refused then leaves its objects marked); a registration whose graph
+  cannot be read in full now (a lock that the thread holds, a value nested too deeply, an allocation failure) is
+  refused (fails closed); an object whose builtin private data has no rule is marked, and what the private data holds
+  is not reached
 - the shared and registered state is decided again once the object's lock is held, as the registration's second
-  walk takes it too; host code's additions are collected under the lock with no lock taken that is not free now, and
-  marked before it is released
+  walk takes it too.  What host code adds to a registered object (a member write, the C++ member-write API, a merge)
+  is marked in two steps, so that no refusal depends on a lock that another thread holds
+  (`qore_sandbox_collect_registered_top()`, `qore_sandbox_mark_registered_children()`): with the object's lock held,
+  the objects that the lists and hashes of the new value hold are collected with no lock taken, the change is stored
+  and they are marked before the lock is released, so that a hand-out through the object finds them marked; once the
+  lock is released, what they hold is walked with the ordinary blocking locks, each object found marked before what
+  it holds is read (mark-first), so that a reference that governed code kept to an object deeper in the value is
+  checked from then on.  The change is refused only if the new value is nested too deeply or holds too many values
+  for the first step; if the second step cannot read part of the graph (a lock that the thread holds itself, an
+  allocation failure), the change stays made and `SANDBOX-REGISTRATION-ERROR` reports it.  A merge into a registered
+  object is made after the lvalue releases its lock (`doPlusEqualsOnLValue()`), so that the second step holds no lock
+  of an object; the contents of a `Queue` are not read by these walks
 - an update scope exempts a change only if no code that any sandbox governs, also trusted (governed) code, was
   entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`); a registered object can open
   one as a shared object can.  Library code that fills a cache of its own object, or freezes it, for its caller (who

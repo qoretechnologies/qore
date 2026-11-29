@@ -84,6 +84,7 @@ DLLLOCAL bool qore_registered_value_passes(const QoreValue v, bool attach, std::
 //! \a new_value: qore_registered_value_passes() for \a new_value, and no object or code that \a old_value held is
 //! dropped, unless \a new_value is itself a registered object (an attach-class change); else sets \a desc
 DLLLOCAL bool qore_registered_change_passes(const QoreValue old_value, const QoreValue new_value, std::string* desc);
+struct QoreRegisteredObjectList;
 //! Adds the objects of the graph of \a v that are not registered yet, as the registration check walks it, to
 //! \a objects, referenced; returns -1 if the graph cannot be read in full now (fails closed), 0 if it was
 /** @param try_locks true to take no lock that is not free now, for a walk made while the thread holds the lock of an
@@ -91,6 +92,31 @@ DLLLOCAL bool qore_registered_change_passes(const QoreValue old_value, const Qor
 */
 DLLLOCAL int qore_sandbox_collect_registered_graph(const QoreValue v, std::vector<QoreObject*>& objects,
         bool try_locks);
+//! Adds the objects of \a v that are not registered yet and that its lists and hashes hold, to \a graph,
+//! referenced, taking no lock (qore#7882)
+/** For a value that host code attaches to a registered object, with that object's lock held: the objects found are
+    marked (QoreRegisteredObjectList::mark()) before the lock is released, and what they hold is walked with
+    qore_sandbox_mark_registered_children() once it is; the call references found are kept in the list for that walk.
+
+    @return -1 if the value is nested too deeply or holds too many values to be walked (the change is refused, fails
+    closed), 0 if not
+*/
+DLLLOCAL int qore_sandbox_collect_registered_top(const QoreValue v, QoreRegisteredObjectList& graph);
+//! Marks what the objects of \a graph (marked already) and its call references hold, with the thread holding no lock
+//! of an object (qore#7882)
+/** Each object found that is not registered yet is marked as it is found, before what it holds is read with its own
+    lock, which the walk waits for if another thread holds it.
+
+    @return -1 if part of the graph could not be read (a value nested too deeply or holding too many values, or
+    whose lock the thread holds itself), 0 if the graph was marked in full
+*/
+DLLLOCAL int qore_sandbox_mark_registered_children(QoreRegisteredObjectList& graph, ExceptionSink* xsink,
+        bool try_locks = false);
+//! Marks what the objects of \a graph that a change by code that no sandbox governs added to a registered object of
+//! class \a class_name hold, with no lock held (qore_sandbox_mark_registered_children()); raises
+//! SANDBOX-REGISTRATION-ERROR (the change was made) and returns -1 if they could not all be marked (qore#7882)
+DLLLOCAL int qore_registered_mark_children(QoreRegisteredObjectList& graph, const char* what,
+        const char* class_name, ExceptionSink* xsink, bool try_locks = false);
 
 #ifdef DEBUG
 //! Sets the code that the next registration check of the calling thread runs between its walk and its mark (tests)
@@ -512,6 +538,7 @@ public:
     //! objects that it adds cannot all be read now to be marked as registered (fails closed)
     DLLLOCAL void raiseRegisteredMarkError(const char* what, ExceptionSink* xsink) const;
 
+
     //! Raises the SANDBOX-REGISTRATION-ERROR of a refused change of the object, which is registered
     DLLLOCAL void raiseRegisteredChangeError(const char* what, const char* reason, ExceptionSink* xsink) const;
 
@@ -528,10 +555,10 @@ public:
         return checkSharedLValueChangeIntern(mem, lvh, xsink, for_remove);
     }
 
-    //! Returns 0 if the calling code can merge \a h into the members of the object, which is shared, or raises an
-    //! exception and returns -1 (qore#6843, qore#7882)
-    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, QoreRegisteredObjectList& graph,
-            ExceptionSink* xsink) const;
+    //! Returns 0 if the calling code can merge \a h into the members of the object, which is shared, 1 if it can and
+    //! is code that no sandbox governs merging into a registered object (whose merge marks what it adds, see
+    //! mergeRegisteredByHost()), or raises an exception and returns -1 (qore#6843, qore#7882)
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink) const;
 
     //! checkSharedLValueChange() for an object marked as shared; a removal (\a for_remove) from a registered object
     //! is refused to code that a sandbox governs
@@ -728,14 +755,21 @@ public:
 
     template <bool Lexical>
     DLLLOCAL void mergeImpl(qore_object_private& o, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
-            LexicalSemanticPolicy policy, bool shared_checked);
+            LexicalSemanticPolicy policy, bool shared_checked, QoreRegisteredObjectList* graph = nullptr);
 
     DLLLOCAL void merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
             LexicalSemanticPolicy policy);
 
     template <bool Lexical>
     DLLLOCAL void mergeImpl(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
-            LexicalSemanticPolicy policy, bool shared_checked);
+            LexicalSemanticPolicy policy, bool shared_checked, QoreRegisteredObjectList* graph = nullptr);
+
+    //! Merges into an object that a process-wide registration accepted with a merge of code that no sandbox governs
+    //! (qore#7882): the objects that the lists and hashes of the members merged hold are marked with the object's lock
+    //! held, and what they hold once the merge is done
+    template <bool Lexical, typename T>
+    DLLLOCAL void mergeRegisteredByHost(T& src, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
+            LexicalSemanticPolicy policy);
 
     //! Returns 0 if a change that was decided for an object that was not shared then can be made now that the
     //! object's lock is held, or raises an exception and returns -1 (qore#7882)

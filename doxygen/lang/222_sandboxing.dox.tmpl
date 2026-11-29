@@ -1387,8 +1387,10 @@ authenticate();
     A change that is refused raises \c SANDBOX-REGISTRATION-ERROR and leaves the object as it was; the rule fails
     closed if the governing sandbox cannot be resolved.  The code of the object's own class changes it in an update
     scope (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), as for a shared
-    object, as long as no code that a sandbox governs has been entered since the scope opened.  A change of code that
-    no sandbox governs whose added objects cannot be read in full at the time of the call is refused too.  Using a
+    object, as long as no code that a sandbox governs has been entered since the scope opened.  What code that no
+    sandbox governs adds to a registered object is marked when the change stores it, and what that holds right after
+    the change, waiting for any lock that another thread holds on it; such a change is refused only if what it adds is
+    nested too deeply or holds too many values to be walked.  Using a
     registered object (writing to a registered file, logging, reading from a registered queue) is not a change.  The rule applies to member writes, merges, removals and deletions in every execution mode, also with the
     reflection API and with the C++ member-write API, and to the methods of the builtin classes whose objects can be
     registered; a binary module whose objects can be registered calls \c qore_check_registered_object_change() first in

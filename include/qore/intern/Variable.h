@@ -868,6 +868,9 @@ private:
 //! Referenced objects to mark as registered, released when it is destroyed (qore#7882)
 struct QoreRegisteredObjectList {
     std::vector<QoreObject*> objects;
+    //! the call references of a value whose objects were collected with the lock of a registered object held, whose
+    //! graphs are walked once it is released (see qore_sandbox_collect_registered_top()), referenced
+    std::vector<QoreValue> deferred;
 
     DLLLOCAL QoreRegisteredObjectList() = default;
     DLLLOCAL QoreRegisteredObjectList(const QoreRegisteredObjectList&) = delete;
@@ -1252,6 +1255,12 @@ public:
         QoreRegisteredObjectList graph;
         //! true for trusted (governed) code, false for code that no sandbox governs
         bool governed;
+        //! true once the write of code that no sandbox governs was committed: what the objects of graph hold is marked
+        //! once the lvalue's locks are released (qore#7882)
+        bool mark_children = false;
+        //! the name of the class of the object, for the exception of that walk, set with mark_children (the object
+        //! itself can be released with the lvalue's locks)
+        std::string class_name;
 
         DLLLOCAL RegisteredMemberWrite(qore_object_private* obj, const char* mem, bool governed)
                 : obj(obj), member(mem ? mem : ""), governed(governed) {

@@ -39948,7 +39948,8 @@ static QoreValue f_dbg_sandbox_fail_next_resolutions(const QoreListNode* params,
 
 #ifdef DEBUG
 //! Sets the code that the next process-wide registration check of the calling thread runs between its walk of the
-//! values and the mark of their objects (qore#7882)
+//! values and the mark of their objects, or that its next walk of what the objects that it attaches to a registered
+//! object hold runs before it starts (qore#7882)
 static QoreValue f_dbg_registration_mark_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
     qore_dbg_set_registration_mark_hook(hook ? hook->refRefSelf() : nullptr);

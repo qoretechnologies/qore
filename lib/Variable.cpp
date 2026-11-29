@@ -3538,6 +3538,11 @@ void LValueHelper::releaseRegisteredWrite() {
     RegisteredMemberWrite* rw = registered_write;
     registered_write = nullptr;
     cold_flags &= ~ColdRegisteredWrite;
+    // what the objects that host code added hold is marked with no lock of the lvalue held (qore#7882)
+    if (rw->mark_children) {
+        std::string what = "the change of member '" + rw->member + "' of";
+        qore_registered_mark_children(rw->graph, what.c_str(), rw->class_name.c_str(), vl.xsink);
+    }
     rw->temp.discard(vl.xsink);
     rw->temp = QoreValue();
     rw->graph.release(vl.xsink);
@@ -3599,13 +3604,15 @@ void LValueHelper::finishRegisteredWrite() {
     }
     // trusted (governed) code: the new value is committed only if it is plain data or registered objects and drops
     // no object or code that the member held; a change that the operation itself refused (an exception) keeps what it
-    // changed before, as an lvalue does, if that passes the check.  Code that no sandbox governs: the new value's
-    // objects are collected, with no lock taken that is not free now, as the lock of the object is held, and marked
-    // before it is released; the write is refused if they cannot all be collected now (fails closed)
+    // changed before, as an lvalue does, if that passes the check.  Code that no sandbox governs: the objects that the
+    // new value's lists and hashes hold are collected with no lock taken, as the lock of the object is held, and
+    // marked before it is released; what they hold is marked once it is (releaseRegisteredWrite()), with the locks of
+    // those objects, which the thread then waits for; the write is refused only for a value too deep or too large to
+    // be walked (fails closed)
     std::string desc;
     bool ok = rw.governed
         ? qore_registered_change_passes(*rw.slot, rw.temp, &desc)
-        : !qore_sandbox_collect_registered_graph(rw.temp, rw.graph.objects, true);
+        : !qore_sandbox_collect_registered_top(rw.temp, rw.graph);
     if (ok) {
         QoreValue old = *rw.slot;
         *rw.slot = rw.temp;
@@ -3615,6 +3622,10 @@ void LValueHelper::finishRegisteredWrite() {
             qv = rw.slot;
         }
         rw.graph.mark();
+        if (!rw.governed) {
+            rw.mark_children = true;
+            rw.class_name = rw.obj->theclass->getName();
+        }
         // the value replaced is released after the scan, as any value that a write replaced
         if (old.hasNode()) {
             if (AbstractQoreNode* n = old.takeNode()) {
