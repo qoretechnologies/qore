@@ -205,8 +205,9 @@ public class HttpAsyncTarget {
 
         A successful preparation that returns @ref nothing is paired with either @ref onHttpRequest() or
         @ref cancelPreparedHttpRequest(). The latter is called when the request is not handled: when its handler-pool
-        submission fails, or when @ref saveDispatchContext() raises an exception on the handler-pool thread that is
-        to run the request (an HTTP/1.1 request).
+        submission fails, when @ref saveDispatchContext() raises an exception on the handler-pool thread that is
+        to run the request (an HTTP/1.1 request), or when the controller was deleted before the request's task ran
+        (a handler pool that outlived its controller).
 
         @warning This callback must be fast and non-blocking because it runs on an async callback dispatcher
         worker.
@@ -228,6 +229,9 @@ public class HttpAsyncTarget {
           the request
         - when @ref saveDispatchContext() raises an exception on the handler-pool thread that is to run an HTTP/1.1
           request: on that thread, outside any saved dispatch context (that of the failed save is not restored)
+        - when the controller was deleted before the handler-pool task of an HTTP/2 or HTTP/3 request could run it
+          (the pool outlived the controller): on the handler-pool thread, in the dispatch context of
+          @ref saveDispatchContext(); the connection of an HTTP/2 request is closed after this callback has returned
 
         The request's connection (an HTTP/1.1 connection; not that of a request on an HTTP/3 connection) is closed
         after this callback has returned, without a response; the request still counts for a stop of its listener

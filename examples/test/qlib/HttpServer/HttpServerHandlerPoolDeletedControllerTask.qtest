@@ -24,13 +24,19 @@
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 
-    qore#7011: the task of a queued HTTP/1.1 request that runs on a handler pool that outlived its controller, after
-    the controller was deleted, cannot call the controller: it ends the request's dispatch, and its end is not an
-    unhandled exception of the pool's thread, which the process reported on stderr.
+    qore#7011: a queued task that runs on a handler pool that outlived its controller, after the controller was
+    deleted, cannot call the controller: the task of an HTTP/1.1 request ends the request's dispatch, that of an
+    HTTP/2 or HTTP/3 request cancels the request's preparation, and other code submitted with submitToHandlerPool() runs
+    without the controller.  The end of such a task is not an unhandled exception of the pool's thread, which the
+    process reported on stderr.
 
-    The case of HttpServerHandlerPoolOutlivesController.qtest that runs such a task is run in a child process in each
-    execution mode; the child checks that the request's count ends and that its handler does not run, and this test
-    checks that its stderr has no unhandled exception.
+    Each case of HttpServerHandlerPoolOutlivesController.qtest that runs such a task is run in a child process in each
+    execution mode; the child checks that the task's accounting ends (the request's count ends or its preparation is
+    canceled, the submitted code runs once) and that the request's handler does not run, and this test checks that
+    its stderr has no unhandled exception but one: the child makes the start of every thread of the process fail
+    while its controller stops (the default stack size is too large to allocate), and a thread pool that starts a
+    worker then, such as that of the async I/O controller for its callbacks, reports the failure of the start as an
+    unhandled THREAD-CREATION-FAILURE exception of its own thread and starts the worker again later.
 */
 
 %modern
@@ -45,20 +51,26 @@
 
 class HttpServerHandlerPoolDeletedControllerTaskTest inherits QUnit::Test {
     public {
-        #! the test case of the child that runs a queued task after its controller was deleted
-        const Case = "h1: a queued request that runs after the controller was deleted ends its count";
+        #! the test cases of the child that run a queued task after its controller was deleted
+        const Cases = (
+            "h1: a queued request that runs after the controller was deleted ends its count",
+            "h2: a queued request that runs after the controller was deleted cancels its preparation",
+            "h3: a queued request that runs after the controller was deleted cancels its preparation",
+            "a queued task of submitToHandlerPool() that runs after the controller was deleted runs once",
+        );
 
         #! the execution modes of the children
         const ExecModes = ("ast", "ir", "jit", "tiered");
     }
 
     constructor() : QUnit::Test("HTTP server: a handler pool task of a deleted controller", "1.0", \ARGV) {
-        addTestCase("h1: a queued task that runs after its controller was deleted raises no unhandled exception",
-            \deletedControllerTaskTest());
+        foreach string c in (Cases) {
+            addTestCase(c + ": no unhandled exception", \deletedControllerTaskTest(), c);
+        }
         set_return_value(main());
     }
 
-    deletedControllerTaskTest() {
+    deletedControllerTaskTest(string test_case) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("needs a debug build of the library to hold the dispatch of a thread pool");
         }
@@ -68,12 +80,33 @@ class HttpServerHandlerPoolDeletedControllerTaskTest inherits QUnit::Test {
             TmpFile err("qore-handler-pool-deleted-controller-", ".err");
             int rc;
             string out = backquote(sprintf("%s --enable-debug --exec-mode=%s %s --include='%s' 2>%s", qore_bin, mode,
-                script, Case, err.path), \rc);
+                script, test_case, err.path), \rc);
             string err_text = ReadOnlyFile::readTextFile(err.path) ?? "";
             assertEq(0, rc, sprintf("%s: the child succeeds: %s%s", mode, out, err_text));
             assertRegex("Ran [0-9]+ test cases, 1 succeeded, [0-9]+ skipped", out,
                 mode + ": the child runs the case");
-            assertNRegex("unhandled QORE", err_text, mode + ": the child raises no unhandled exception");
+            assertEq((), getUnhandled(err_text), mode + ": the child raises no unhandled exception");
         }
+    }
+
+    #! Returns the errors of the unhandled exceptions in @p err_text, except the failures of thread starts
+    /** The report of an unhandled exception is a line that starts with \c "unhandled QORE", followed by a line with
+        its error and description
+    */
+    private list<string> getUnhandled(string err_text) {
+        list<string> rv = ();
+        list<string> lines = err_text.split("\n");
+        for (int i = 0; i < lines.size(); ++i) {
+            if (lines[i] !~ /^unhandled QORE/) {
+                continue;
+            }
+            string err = lines[i + 1] ?? "";
+            # the start of a worker that a thread pool reports when the child makes every thread start fail
+            if (err =~ /^THREAD-CREATION-FAILURE: could not create thread: /) {
+                continue;
+            }
+            rv += lines[i] + "\n" + err;
+        }
+        return rv;
     }
 }
