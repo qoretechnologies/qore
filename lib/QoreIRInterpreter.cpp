@@ -10865,6 +10865,40 @@ static void qore_ir_dbg_start_chain(QoreIRDebugFrameState& st, const AbstractSta
     n.chain = !n.entries.empty() && n.entries.back().stmt == stmt ? static_cast<int>(n.entries.size()) - 2 : -1;
 }
 
+//! The work of QoreIRInterpreter::execute()'s raiseInFrame() for an operation with an exception target in its frame
+/** The exception event of a debugger that is attached is made first, once per exception: 2 if the debugger dismissed
+    the exception and the frame leaves through its unwind path (a dismissal that resumes a statement throws
+    ResumeDebuggerStatement out of qore_ir_dbg_dismiss_statement() instead, to the dispatch boundary of execute());
+    otherwise the temporaries that the exception leaves are released, and 1 is returned: the caller branches to the
+    instruction's exception target.  Out of line, as only exceptions run it, and with the frame's state as arguments
+    and the frame's lambdas by reference, so that execute() builds no closure object for it (qore#7904).
+*/
+template <typename GetStmt, typename Invalidate, typename CleanupToScope, typename BranchScope>
+static QORE_INTERN_NOINLINE int qore_ir_raise_in_frame(const QoreIRInstruction* raising, bool use_inst_scope,
+        bool debug_active, ExceptionSink* xsink, ThreadLocalProgramData* tlpd, IRCallFrame& frame,
+        GetStmt& get_exception_statement, Invalidate& invalidate_external_caches, CleanupToScope& cleanup_to_temp_scope,
+        BranchScope& exception_branch_temp_scope) {
+    QoreIRDebugFrameState& dbg_state = frame.debug_state;
+    if (debug_active && xsink && xsink->isException()
+            && dbg_state.exc_reported != qore_exception_sink_ops(xsink).getException()) [[unlikely]] {
+        const AbstractStatement* stmt = get_exception_statement(raising);
+        tlpd->dbgException(stmt, xsink);
+        dbg_state.exc_reported = *xsink ? qore_exception_sink_ops(xsink).getException() : nullptr;
+        if (*xsink) {
+            qore_ir_dbg_start_chain(dbg_state, stmt);
+        }
+        invalidate_external_caches();
+        if (!*xsink) {
+            qore_ir_dbg_dismiss_statement(raising, stmt, xsink);
+            return 2;
+        }
+    }
+    frame.reflective_release_pending = true;
+    cleanup_to_temp_scope(use_inst_scope ? raising->temp_scope_id : exception_branch_temp_scope(raising), true, false,
+        true);
+    return 1;
+}
+
 //! Starts the events of the statements that the frame is in, for an exception raised by the handlers of a block on its
 //! normal exit, which the handlers' frame made the event of; the innermost statement is the one that contains the block
 /** @param scope_size the number of scopes of the frame with the scope of the block: the statements of the block
@@ -13726,36 +13760,30 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
 
     // Route an operation's exception to its in-frame handler. A debugger resumes a dismissed statement
     // through the dispatch boundary. A dismissed return (2) and an unhandled exception (0) leave the frame.
-    auto raiseInFrame = [&](const QoreIRInstruction* raising, bool use_inst_scope = false) QORE_IR_LAMBDA_NOINLINE -> int {
+    // Expanded where it is called, and its work is done out of line by qore_ir_raise_in_frame(), which takes the
+    // frame's state as arguments: a lambda that is called out of line has a closure object in this frame, with a
+    // pointer for each variable that it captures (96 B here, which every level of a recursion of interpreted code
+    // pays; qore#7904)
+    auto raiseInFrame = [&](const QoreIRInstruction* raising, bool use_inst_scope = false) QORE_IR_LAMBDA_INLINE
+            -> int {
         if (!raising->exception_target) {
             return 0;
         }
-        if (debug_active && xsink && xsink->isException()
-                && dbg_state.exc_reported != qore_exception_sink_ops(xsink).getException()) [[unlikely]] {
-            const AbstractStatement* stmt = get_exception_statement(raising);
-            tlpd->dbgException(stmt, xsink);
-            dbg_state.exc_reported = *xsink ? qore_exception_sink_ops(xsink).getException() : nullptr;
-            if (*xsink) {
-                qore_ir_dbg_start_chain(dbg_state, stmt);
-            }
-            invalidateExternalCaches();
-            if (!*xsink) {
-                qore_ir_dbg_dismiss_statement(raising, stmt, xsink);
-                return 2;
-            }
+        int rc = qore_ir_raise_in_frame(raising, use_inst_scope, debug_active, xsink, tlpd, frame,
+            get_exception_statement, invalidateExternalCaches, cleanupToTempScope, exceptionBranchTempScope);
+        if (rc == 1) {
+            prev_block = block;
+            block = raising->exception_target;
+            ip = 0;
         }
-        frame.reflective_release_pending = true;
-        cleanupToTempScope(use_inst_scope ? raising->temp_scope_id : exceptionBranchTempScope(raising),
-            true, false, true);
-        prev_block = block;
-        block = raising->exception_target;
-        ip = 0;
-        return 1;
+        return rc;
     };
 
     // On dismissal, the caller either dispatches the continuation or leaves the frame through its
     // existing unwind path (a dismissed return). An undismissed exception goes to the normal handler.
-    auto branchToExceptionTarget = [&](const QoreIRInstruction* raising, bool use_inst_scope = false) -> bool {
+    // Expanded where it is called, as raiseInFrame() is, so that it needs no closure object either
+    auto branchToExceptionTarget = [&](const QoreIRInstruction* raising, bool use_inst_scope = false)
+            QORE_IR_LAMBDA_INLINE -> bool {
         return raiseInFrame(raising, use_inst_scope) == 1;
     };
 
