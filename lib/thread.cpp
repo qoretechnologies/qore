@@ -15310,6 +15310,25 @@ void RuntimeParseOptionsOverrideHelper::setCleared() {
     // code that is not module code, which costs no more than it did before qore#6844
 }
 
+bool runtime_suspend_module_own_access_override() {
+    QoreRuntimePoState& state = thread_data.get()->runtime_po_state;
+    if (!state.override_replace) {
+        return false;
+    }
+    // the other options of the override stay: they only narrow the options of the Program entered (see
+    // apply_runtime_po_override())
+    state.override_replace = false;
+    return true;
+}
+
+void runtime_resume_module_own_access_override() {
+    QoreRuntimePoState& state = thread_data.get()->runtime_po_state;
+    // every override set while the call ran has been restored
+    assert(!state.override_replace);
+    assert(state.override_mask);
+    state.override_replace = true;
+}
+
 void QoreThreadRuntimeParseOptions::refPrograms() {
     if (lent_target) {
         const_cast<QoreProgram*>(lent_target)->depRef();
