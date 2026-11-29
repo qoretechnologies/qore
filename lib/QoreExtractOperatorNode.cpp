@@ -291,16 +291,12 @@ QORE_INTERN_ALWAYS_INLINE int QoreExtractOperatorNode::extractOn(LValueHelper& v
         }
     }
 
-    // the value is returned only if it is used and no exception occurred; otherwise the values removed are released
-    // with the lock of the lvalue released, as their destruction can run code that reads it (qore#8034)
-    if (*xsink || !ref_rv) {
-        if (rv) {
-            val.saveTemp(QoreValue(rv.release()));
-        }
-        return *xsink ? -1 : 0;
-    }
+    // the values removed are given to the caller's holder, which outlives the lvalue's helper: they are returned only
+    // if the result is used and no exception occurred, and otherwise released with the lock of the lvalue released, as
+    // their destruction can run code that reads it (qore#8034)
+    assert(result.isNothing());
     result = rv.release();
-    return 0;
+    return *xsink ? -1 : 0;
 }
 
 template <bool Lexical>
@@ -322,7 +318,9 @@ QoreValue QoreExtractOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* 
     if (*xsink)
         return QoreValue();
 
-    QoreValue result;
+    // the values removed: released after the lvalue's helper has released its lock, unless they are returned
+    // (qore#8034)
+    ValueHolder result(xsink);
     // the operation on the lvalue that the helper holds, inline on the normal path (extractOn()); made again in a retry
     // of the store, with the operands evaluated once: a probe that records references makes the store again before
     // the list is changed (qore#7391)
@@ -336,7 +334,7 @@ QoreValue QoreExtractOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* 
         QORE_INTERN_ALWAYS_INLINE int operator()(LValueHelper& h, QoreValue converted) {
             return node->extractOn<Lexical>(h, converted, eoffset, elength, exp, result, xsink);
         }
-    } op{this, eoffset, elength, exp, result, xsink};
+    } op{this, eoffset, elength, exp, *result, xsink};
 
     // the first run of the operation and an lvalue path whose keys are evaluated first are handled out of line
     // (qore#7391)
@@ -345,5 +343,8 @@ QoreValue QoreExtractOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* 
     } else {
         qore_ast_store<false>(lvalue_exp, xsink, false, nullptr, op);
     }
-    return result;
+    if (*xsink || !ref_rv) {
+        return QoreValue();
+    }
+    return result.release();
 }

@@ -22431,6 +22431,9 @@ static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLV
         QoreBindRetry& retry, uint64_t& rv, ExceptionSink* xsink) {
     rv = toBits(QoreValue());
     ReferenceHolder<QoreListNode> removed_list(xsink);
+    // the values that an extract removes and does not return: released after the lvalue's helper has released its
+    // lock, as their destruction can run code that reads it (qore#8034)
+    ValueHolder unused_removed(xsink);
     LValueHelper lvh(xsink);
     lvh.setBindRetry(retry);
     // as with AST execution, a hash member or list element that does not exist is created, and then raises
@@ -22596,14 +22599,12 @@ static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLV
             }
         }
     }
-    // the values removed that are not returned are released with the lock of the lvalue released, as their
-    // destruction can run code that reads it (qore#8034)
     if (*xsink) {
-        lvh.saveTemp(res);
+        unused_removed = res;
         return -1;
     }
     if (!inst->ref_rv) {
-        lvh.saveTemp(res);
+        unused_removed = res;
         return 0;
     }
     rv = toBits(res);
