@@ -4,11 +4,12 @@
 
 # a check of program-creator-restrictions-modules.qtest, run with this directory in the module path
 #
-# ARGV[0] "setenv": run with QORE_DATA_PROVIDERS=PcrDpReg and no other provider variables; code restricted from
-# external information sets the variables of the three provider loaders to the names of library modules that the
-# process did not start with (PcrDpLate, PcrCpLate, PcrDsLate) before any provider module is loaded; this Program then
-# loads the provider modules, which are initialized only now, and restricted code has each loader look a name up
-# (code restricted from external information cannot load the provider modules itself).  Prints whether the modules
+# ARGV[0] "setenv": run with QORE_DATA_PROVIDERS=PcrDpReg and no other provider variables; the variables of the three
+# provider loaders are set to the names of library modules that the process did not start with (PcrDpLate, PcrCpLate,
+# PcrDsLate) before any provider module is loaded, by this Program's own setup code (code restricted from external
+# information cannot change the environment since qore#8013); this Program then loads the provider modules, which are
+# initialized only now, and restricted code has each loader look a name up (code restricted from external information
+# cannot load the provider modules itself).  Prints whether the modules
 # were loaded, whether the module that the process started with was loaded, and whether the host's own data provider
 # lookup loads the module that the variable names now (the host reads the environment as it is)
 #
@@ -21,15 +22,11 @@
 %prepend-module-path "${SCRIPT_DIR}/../program-creator-restrictions-runtime"
 
 if (ARGV[0] == "setenv") {
-    Program r(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
-    r.parse("%modern
-nothing sub set_providers() {
-    setenv('QORE_DATA_PROVIDERS', 'PcrDpLate');
-    setenv('QORE_CONNECTION_PROVIDERS', 'PcrCpLate');
-    setenv('QORE_DATASOURCE_PROVIDERS', 'PcrDsLate');
-}
-", "restricted-setenv");
-    r.callFunction("set_providers");
+    # the environment changes after the process started: the loaders take the names from the environment that it
+    # started with
+    setenv("QORE_DATA_PROVIDERS", "PcrDpLate");
+    setenv("QORE_CONNECTION_PROVIDERS", "PcrCpLate");
+    setenv("QORE_DATASOURCE_PROVIDERS", "PcrDsLate");
 }
 
 # the provider modules are initialized only now
