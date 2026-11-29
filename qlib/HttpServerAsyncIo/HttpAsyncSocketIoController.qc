@@ -2260,16 +2260,28 @@ public class HttpAsyncSocketIoController {
     */
     stopAccepting(Socket listener) {
         string lhash = listener.uniqueHash();
+        {
+            AutoReadLock al(m);
+            if (!listeners{lhash} && quic_listener_hash_by_http_listener.hasKey(lhash)) {
+                lhash = quic_listener_hash_by_http_listener{lhash};
+            }
+        }
+        stopAcceptingIntern(lhash);
+    }
+
+    #! Stops accepting new connections and sessions on the listener registered with the given hash (see stopAccepting())
+    /** @param lhash the hash that the listener is registered with in \c listeners
+
+        @return @ref True "True" if this call stopped the listener's accepts, @ref False "False" if the listener is not
+        registered or stopped accepting already
+    */
+    private:internal bool stopAcceptingIntern(string lhash) {
         *hash<HttpListenerInfo> linfo;
         {
             AutoWriteLock al(m);
             linfo = listeners{lhash};
-            if (!linfo && quic_listener_hash_by_http_listener.hasKey(lhash)) {
-                lhash = quic_listener_hash_by_http_listener{lhash};
-                linfo = listeners{lhash};
-            }
             if (!linfo || stopped_accepting{lhash}) {
-                return;
+                return False;
             }
             stopped_accepting{lhash} = True;
             # the operation of an HTTP/3 listener ends when its sessions have been drained: it is counted for the drain
@@ -2307,6 +2319,7 @@ public class HttpAsyncSocketIoController {
             }
         }
         log(LoggerLevel::INFO, "Listener %y accepts no new connections", lhash);
+        return True;
     }
 
     #! Returns True if the listener with the given hash accepts no new connections or sessions (see stopAccepting())
@@ -3185,7 +3198,9 @@ public class HttpAsyncSocketIoController {
 
         @param result the poll result containing the accepted socket or error information
         @param listener the listener socket that accepted the connection
-        @param target the async target for dispatching HTTP events
+        @param target the async target for dispatching HTTP events; a target that was deleted (by a handler's code,
+        for example) is no value for its class type (qore#7760), and it serves no connection: the accepted connection
+        is closed, and the listener stops accepting (see stopAccepting()), which is logged once (qore#8011)
         @param ssl whether the listener requires SSL/TLS
         @param cert the SSL certificate for the listener (if SSL)
         @param key the SSL private key for the listener (if SSL)
@@ -3195,7 +3210,7 @@ public class HttpAsyncSocketIoController {
         @note This method runs on an async callback dispatcher worker and must not block.
     */
     handleAcceptResult(hash<SocketPollResultInfo> result, Socket listener,
-            HttpAsyncTarget target, bool ssl, *union<SSLCertificate, string, binary> cert,
+            *HttpAsyncTarget target, bool ssl, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner) {
         # Decrement accept count
@@ -3211,6 +3226,12 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.canceled) {
+            return;
+        }
+
+        # a deleted target can serve no connection: the listener accepts no more (qore#8011)
+        if (!target) {
+            refuseAcceptOfDeletedTarget(result, owner);
             return;
         }
 
@@ -3267,6 +3288,44 @@ public class HttpAsyncSocketIoController {
             };
         }
         handleAcceptComplete(linfo, output);
+    }
+
+    #! Refuses a connection that a listener whose async target was deleted has accepted (qore#8011)
+    /** A deleted target is no value for its class type (qore#7760), and the listener's connections cannot be served:
+        the first such accept stops the listener's accepts (stopAccepting(): its other accept operations are canceled
+        and its listening socket is closed, so that a client that connects later is refused at once) and logs it, and
+        the accepted connection is closed.  The stop of the listener or of the server removes it as for any other.
+        Raises no exception: the accepted connection is closed also if the stop raises one.
+
+        @param result the result of the accept operation, which was not canceled
+        @param owner the hash that the listener is registered with
+    */
+    private:internal refuseAcceptOfDeletedTarget(hash<SocketPollResultInfo> result, string owner) {
+        # the accepted connection is closed last, also if the stop below raises an exception
+        on_exit if (!result.ex) {
+            try {
+                *Socket sock = result.spop.getOutput().sock;
+                if (sock) {
+                    sock.close();
+                }
+            } catch () {
+            }
+        }
+        # the accept that stops the listener closes its listening socket before the accepted connection, so a client
+        # that sees its connection closed by it cannot connect to the listener again; an accept that completes at the
+        # same time closes its connection at once, while the listening socket may still be open
+        try {
+            if (stopAcceptingIntern(owner)) {
+                log(LoggerLevel::ERROR, "the async target of listener %y was deleted: the listener accepts no new "
+                    "connections", owner);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                log(LoggerLevel::ERROR, "the async target of listener %y was deleted, and its accepts cannot be "
+                    "stopped: %s: %s", owner, ex.err, ex.desc);
+            } catch () {
+            }
+        }
     }
 
     private hash<auto> getUnknownConnectionContext() {
