@@ -94,9 +94,10 @@
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par Util Does Not Hand Its Functional Domains to Restricted Callers
-    @ref utilintro "Util"'s network retrieval functions and @ref Util::get_free_port() "get_free_port()" are in the
-    \c NETWORK domain; local files and @ref Util::tmp_location() "tmp_location()" raise \c PERMISSION-DENIED for code
-    restricted from the file system, as does \c %EVAL= for code restricted from embedded logic (see @ref util_3_0).
+    @ref utilintro "Util"'s network retrieval functions are in the \c NETWORK domain; local files and
+    @ref Util::tmp_location() "tmp_location()" raise \c PERMISSION-DENIED for code restricted from the file system,
+    as does \c %EVAL= for code restricted from embedded logic (see @ref util_3_0).
+
     @par Restricted Code Cannot Compile Code in Unrestricted Programs
     Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse code or load
     a module in a %Program not restricted from external information: a module or an application must restrict such a
@@ -2776,6 +2777,10 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - a %Program restricted from the network, the file system, external information, embedded logic or reflection
+        can load the module first, as it declares those functional domains (see @ref util_3_0)
+      - @ref Util::serialize_to_string() "serialize_to_string()" quotes strings and hash keys that would be read as
+        \c %EVAL= or \c %STR=, and raises \c SERIALIZATION-ERROR for one with a double quote (see @ref util_3_0)
       - @ref Util::serialize_to_string() "serialize_to_string()" preserves one-element lists on a round trip
         through @ref Util::parse_to_qore_value() "parse_to_qore_value()"
         (<a href="https://github.com/qoretechnologies/qore/issues/7901">issue 7901</a>)

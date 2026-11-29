@@ -127,10 +127,11 @@ module Util {
       @ref Util::normalize_dir() "normalize_dir()" and @ref Util::get_relative_path() "get_relative_path()" use no
       working directory for code restricted from the file system
       (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
-    - @ref Util::serialize_to_string() "serialize_to_string()" writes a string that starts with \c %EVAL= or \c %STR=
-      in double quotes (and raises \c SERIALIZATION-ERROR if it has one), so that
-      @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads it back as the string instead of evaluating it,
-      also in a list (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
+    - @ref Util::serialize_to_string() "serialize_to_string()" writes a string that starts with \c %EVAL= or \c %STR=,
+      and a hash key that would be read so (ex: \c "%EVAL"), in double quotes (and raises \c SERIALIZATION-ERROR if
+      it has one), so that @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads it back instead of
+      evaluating it, also in a list or hash (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue
+      6954</a>)
     - @ref Util::serialize_to_string() "serialize_to_string()" writes a trailing comma for a one-element list so that
       @ref Util::parse_to_qore_value() "parse_to_qore_value()" preserves the list
       (<a href="https://github.com/qoretechnologies/qore/issues/7901">issue 7901</a>)
@@ -698,9 +699,11 @@ string path = normalize_dir(path);
     @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()") or from
     the file system (@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", see
     @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"; getcwd() is in both
-    functional domains) may not read; it is withheld also when library code normalizes a path for such code, and is
-    never handed to it through a capability (qore#6954): if \a cwd is not given for such code, a relative path is
-    not prefixed with it; the result is the
+    functional domains) may not read; it is withheld also when library code normalizes a path for such code (no qlib
+    call site does so through a capability created with
+    @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()", inside which the
+    caller does not count; qore#6954): if \a cwd is not given for such code, a relative path is not prefixed with
+    it; the result is the
     normalized relative path (\c "." and repeated separators removed, \c ".." resolved where it can be, leading
     \c ".." segments kept, otherwise starting with \c "./", \c "." for an empty path), which names the same file
     for the file system functions; a relative \a cwd that such code gives is joined with the path in the same way
@@ -1733,11 +1736,12 @@ public auto sub parse_to_qore_value_with_yaml(string arg) {
     - This API is meant for serialization of simple types to readable strings only; for proper serialization, see
         @ref Qore::Serializable
     - Only \c string, \c int, \c float, \c bool, \c date (absolute), \c list, and \c hash values are supported
-    - A string that starts with \c %EVAL= or \c %STR= is written in double quotes, so that parse_to_qore_value()
-      reads it back as the string, also in a list or hash, and never evaluates it as an expression
+    - A string that starts with \c %EVAL= or \c %STR=, and a hash key that would be read so with its value (such as
+      \c "%EVAL"), are written in double quotes, so that parse_to_qore_value() reads them back as they are, also in a
+      list or hash, and never evaluates them as an expression
 
-    @throw SERIALIZATION-ERROR cannot serialize data type; a string that starts with \c %EVAL= or \c %STR= has a
-    double quote
+    @throw SERIALIZATION-ERROR cannot serialize data type; a string that starts with \c %EVAL= or \c %STR=, or a
+    hash key that would be read so, has a double quote
 
     @see
     - parse_to_qore_value()
@@ -1774,10 +1778,27 @@ public string sub serialize_to_string(auto val) {
         case NT_HASH:
             return "{" + (
                 foldl $1 + "," + $2,
-                    (map sprintf("%s=%s", $1.key, serialize_to_string($1.value)), val.pairIterator())
+                    (map sprintf("%s=%s", Util::serialize_hash_key($1.key), serialize_to_string($1.value)),
+                        val.pairIterator())
             ) + "}";
     }
     throw "SERIALIZATION-ERROR", sprintf("cannot serialize values of type %y", val.type());
+}
+
+#! returns a hash key as serialize_to_string() writes it
+/** A key that parse_to_qore_value() would read with the value after it as an expression (%EVAL=) or as a literal
+    (%STR=), such as \c "%EVAL" or \c "%STR=x", is written in double quotes, so that it is read back as the key and
+    never evaluated (qore#6954)
+*/
+string sub serialize_hash_key(string key) {
+    if ((key + "=") !~ /^%(STR|EVAL)=/) {
+        return key;
+    }
+    if (key.find("\"") != -1) {
+        throw "SERIALIZATION-ERROR", "a hash key that would be read as %EVAL= or %STR= and has a double quote cannot "
+            "be serialized: it would not be read back as the key";
+    }
+    return "\"" + key + "\"";
 }
 
 #! parses a URI path for arguments and a method; where the method is the part of the path before the first \c "?" character, and arguments are after
@@ -2192,6 +2213,11 @@ unlink(testfile);
 
     @throw TMP-ERROR unable to find the location of the temporary directory; temporary directory is not writable;
     the temporary directory of the calling code's %Program is not writable for it
+    @note A temporary directory that the host set for the %Program of the calling code
+    (@ref Qore::Program::setTempDir() "Program::setTempDir()") is given to it also when it is restricted from the
+    file system: the host chose it for that %Program, so it is not information about the host, and it is returned as
+    it was set, without resolving its path (see @ref sandbox_temp_dir)
+
     @throw PERMISSION-DENIED the host set no temporary directory for the %Program of the calling code, and the
     calling code is restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see
     @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"): the function would probe
@@ -2760,8 +2786,9 @@ public hashdecl UrlRetrievalOptions {
     @ref Util::UrlRetrievalOptions::ssh2_public_key "ssh2_public_key" are local files that the caller names
 
     @throw GET-FILE-FROM-URL-ERROR empty path string
-    @throw PERMISSION-DENIED a key file option is given and the calling code is restricted from the
-    @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see check_caller_file_access())
+    @throw PERMISSION-DENIED the @ref Util::UrlRetrievalOptions::ssh2_private_key "ssh2_private_key" option (with
+    which the keys are read) is given and the calling code is restricted from the @ref Qore::DOM_FILESYSTEM
+    "FILESYSTEM" functional domain (see check_caller_file_access())
 
     @note The function is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network
     (@ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") cannot call it, directly or through other code (see
@@ -2774,8 +2801,9 @@ public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOp
     if (!file) {
         throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_safe_url(url));
     }
-    # the key files are read from the local file system for the caller (qore#6954)
-    if (options.ssh2_private_key.val() || options.ssh2_public_key.val()) {
+    # the key files are read from the local file system for the caller, when the private key is given, as below
+    # (qore#6954)
+    if (options.ssh2_private_key) {
         check_caller_file_access("the ssh2_private_key and ssh2_public_key options");
     }
     # dynamically load the ssh2 module

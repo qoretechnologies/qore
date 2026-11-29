@@ -94,6 +94,12 @@ u.direct.hash={a: 3}
     }
 
     testSerializers() {
+        # hash keys that would be read with their value as %EVAL= or %STR=, also nested and in a list
+        foreach auto val in ({"%EVAL": "1+2"}, {"%EVAL=1": 1}, {"a": {"%STR": "x"}}, ({"%EVAL": "1+2"},),
+                {"%STR=k": "v", "b": 2}) {
+            string str = serialize_to_string(val);
+            assertEq(val, parse_to_qore_value(str), sprintf("%y: %y", val, str));
+        }
         foreach auto val in ("%EVAL=1+2", "%STR=x", {"a": "%EVAL=1+2"}, ("%EVAL=1+2",), ("%EVAL=1+2", "%STR=y"),
                 {"a": ("%EVAL=1+2",)}) {
             # Util::serialize_to_string() marks a string that would be read as an expression or a literal, so that
@@ -113,5 +119,6 @@ u.direct.hash={a: 3}
         # such a string with a double quote cannot be written so that it is read back as the string
         assertThrows("SERIALIZATION-ERROR", \serialize_to_string(), "%EVAL=\"x\"");
         assertThrows("SERIALIZATION-ERROR", \serialize_to_string(), (("%STR=\"y\"",),));
+        assertThrows("SERIALIZATION-ERROR", \serialize_to_string(), ({"%EVAL=\"k\"": 1},));
     }
 }
