@@ -1581,6 +1581,12 @@
     connection's: code that polled another directory with it uses a connection to that directory
     (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
 
+    @par Cancellation Requests Are Withdrawn by Their Requesters
+    @ref Qore::thread_cancelled() "thread_cancelled()" and \c qore_is_thread_cancel_requested() are also true inside
+    a requested @ref cancel_scopes "cancellation scope", which @ref Qore::clear_thread_cancel() "clear_thread_cancel()"
+    and \c qore_clear_thread_cancel() cannot withdraw (release the scope instead), and called by sandboxed code they
+    withdraw only the request of its own %Program (issues 7941 and 7943).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
