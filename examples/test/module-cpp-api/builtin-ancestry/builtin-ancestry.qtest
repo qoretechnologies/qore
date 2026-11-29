@@ -60,6 +60,11 @@ class BuiltinAncestryTest inherits QUnit::Test {
         addTestCase("the members of a class context looked up while the members are completed",
             \contextStorageRaceTest());
         addTestCase("a parent class that is finalized without registration", \abandonedParentTest());
+        addTestCase("a later member with accessors", \lateAccessorTest());
+        addTestCase("an object created in the gap", \gapObjectTest());
+        addTestCase("a member that a later ancestor declares as well", \hiddenMemberTest());
+        addTestCase("an import copy retired in the gap", \retiredCopyTest());
+        addTestCase("an import copy made while the parent class is completed", \copyAccessorRaceTest());
         set_return_value(main());
     }
 
@@ -666,6 +671,97 @@ object sub make_concrete() { return new CopyConcrete(); }", "copy-abstract-targe
             assertTrue(h{cls + "_has_aField"}, cls);
             assertEq(42, h{cls + "_obj_lateMember"}, cls);
             assertEq(5, h{cls + "_obj_aField"}, cls);
+        }
+    }
+
+    lateAccessorTest() {
+        hash<auto> h = AncestryProbe::lateAccessor();
+        foreach string cls in ("a", "b", "c") {
+            assertEq("", h{cls + "_error"}, cls);
+            assertTrue(h{cls + "_has_acc"}, cls);
+            # read through the accessors of the later ancestor
+            assertEq(77, h{cls + "_obj_acc"}, cls);
+        }
+    }
+
+    gapObjectTest() {
+        hash<auto> h = AncestryProbe::gapObject();
+        # the object created in the gap keeps its members; the member of the later ancestor has no value in it, and
+        # can be assigned
+        assertEq(3, h.gap_bMember);
+        assertEq(-1, h.gap_lateMember);
+        assertEq(5, h.gap_lateMember_assigned);
+        # a new object gets it
+        assertEq("", h.b_error);
+        assertEq(1, h.b_obj_earlyMember);
+        assertEq(42, h.b_obj_lateMember);
+        assertEq(3, h.b_obj_bMember);
+    }
+
+    hiddenMemberTest() {
+        foreach string mode in ("open", "closed") {
+            *hash<auto> h = AncestryProbe::hiddenMember(mode);
+            if (!h) {
+                testSkip("the libqore debug function is only available in debug builds");
+            }
+            # the members of B built again have the class contexts and parent declarations of a B created once A is
+            # complete, each once, and its objects the same values
+            foreach string k in (keys h) {
+                if (k =~ /^b_/) {
+                    string rk = "ref_" + k.substr(2);
+                    assertEq(h{rk}, h{k}, mode + " " + k);
+                }
+            }
+            assertGt(0, h.ref_h_context_size, mode);
+            assertEq("", h.b_error, mode);
+            assertEq(3, h.b_obj_h, mode);
+            assertEq(5, h.b_obj_aField, mode);
+        }
+    }
+
+    retiredCopyTest() {
+        *hash<auto> h = AncestryProbe::retiredCopy(sub (string path) {
+            Program p(PO_NEW_STYLE);
+            p.importClass(path, "RetB");
+            # a type derived from the copy keeps it as a retired declaration when the Program is deleted
+            p.parse("list<RetB> sub ret_list() { return (); } hash<string, RetB> sub ret_hash() { return {}; }",
+                "retired-copy");
+            p.callFunction("ret_list");
+            delete p;
+        });
+        if (!h) {
+            testSkip("the libqore debug function is only available in debug builds");
+        }
+        # the copy was registered with A, and is not registered any more once it is gone
+        assertEq(h.links_before, h.links_after_cb);
+        # B is completed when A is: its own link is dropped then
+        assertEq(h.links_before - 1, h.links_after);
+        assertTrue(h.b_has_lateMember);
+    }
+
+    copyAccessorRaceTest() {
+        # A is completed after the initializer list of the copy (point 1), or after the copy took the list of
+        # ancestors (point 2)
+        foreach int point in (1, 2) {
+            string label = sprintf("point %d", point);
+            Program p(PO_NEW_STYLE);
+            *hash<auto> h = AncestryProbe::copyAccessorRace(p, sub (string path) {
+                p.importClass(path, "AccB");
+            }, point);
+            if (!h) {
+                testSkip("the libqore test hook is only available in debug builds");
+            }
+            assertFalse(h.worker_failed, label);
+            assertTrue(h.a_complete, label);
+            assertTrue(h.b_late, label);
+            # the copy has the later ancestor
+            assertTrue(h.copy_late, label);
+            foreach string cls in ("b", "copy") {
+                assertEq("", h{cls + "_error"}, label + " " + cls);
+                assertTrue(h{cls + "_has_acc"}, label + " " + cls);
+                # the copy, made while A was completed, reads the member through its accessors
+                assertEq(77, h{cls + "_obj_acc"}, label + " " + cls);
+            }
         }
     }
 
