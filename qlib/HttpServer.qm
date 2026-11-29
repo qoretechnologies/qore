@@ -1825,8 +1825,14 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
     private:internal static hash<auto> getListenerServerCalls() {
         return {
             "route": \HttpServer::routeRequestFor(),
-            "submit": \HttpServer::submitToHandlerPoolFor(),
+            "submit": \HttpServer::startThreadFor(),
+            "async_io": \HttpServer::asyncIoFor(),
         };
+    }
+
+    #! Returns the async I/O controller of the given server, if any
+    private:internal static *HttpServerAsyncIo::HttpAsyncSocketIoController asyncIoFor(HttpServer server) {
+        return server.asyncIo;
     }
 
     #! Returns the handler that the given server routes a request of the given listener to; see routeRequest()
@@ -1835,28 +1841,18 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
         return server.routeRequest(listener, hdr, \error, \dhh, \root_path);
     }
 
-    #! Runs the given code on a thread of the handler pool of the given server, or else on a thread of its own
-    /** @return @ref True "True" if the code runs on another thread, @ref False "False" if no thread could be started
-        for it (it is not run then); unlike getHandlerPoolSubmitter(), the code is never run in the calling thread
+    #! Runs the given code on a thread of its own (qore#7011)
+    /** The thread does not depend on the dispatch of the handler pool: the thread of a persistent session, which is a
+        detached worker of the pool that the pool's stop waits for, never waits for a queued task of that pool
+
+        @return @ref True "True" if the code runs on another thread, @ref False "False" if no thread could be started
+        for it (it is not run then); the code is never run in the calling thread
 
         @throw PERMISSION-DENIED the code may not be run in another thread (qore#7056)
     */
-    private:internal static bool submitToHandlerPoolFor(HttpServer server, code<nothing()> c) {
+    private:internal static bool startThreadFor(HttpServer server, code<nothing()> c) {
         # work of the module cleanup that leaves the end to another thread hands itself over to it (qore#7239)
         c = AsyncIoController::wrapModuleCleanupWork(c);
-        *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = server.asyncIo;
-        *HttpServerAsyncIo::HttpAsyncTarget target = server.asyncTarget;
-        if (ctrl && target) {
-            try {
-                ctrl.submitToHandlerPool(target, c);
-                return True;
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "PERMISSION-DENIED") {
-                    rethrow;
-                }
-                # the pool is stopping or refuses the task: it runs on a thread of its own
-            }
-        }
         try {
             background c();
             return True;
@@ -5955,7 +5951,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     private handleRequest(RequestHelper request_helper, HttpListener listener, Socket s,
             reference<hash<auto>> cx, hash<auto> hdr, bool head = False, HttpPersistentHandlerInfo phi,
             hash<auto> info, *reference<hash<HttpAsyncResponseInfo>> async_response_out,
-            *HttpHandlerThreadContexts thread_contexts) {
+            *HttpHandlerThreadContexts thread_contexts, *hash<auto> route) {
         # the socket of an HTTP/1.x request that the handler gets, if it gets one, is ended by the callers when this
         # method returns (on every path), as well as before the server answers the request (qore#7305)
         remove cx."response-sent";
@@ -6093,11 +6089,23 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
 
         # find a handler for the request; a request on the connection of a persistent session is routed as any other:
-        # it is in the session only if it is routed to the session's handler (qore#7011)
+        # it is in the session only if it is routed to the session's handler (qore#7011); such a request was routed
+        # by its session loop already, which gives its route, so that the session check and the handling never route
+        # it differently
         {
             int error;
             string root_path;
-            *HandlerInfo hi = routeRequest(listener, hdr, \error, \dhh, \root_path);
+            *HandlerInfo hi;
+            if (route) {
+                hi = route.hi;
+                error = route.error ?? 0;
+                root_path = route.root_path ?? "";
+                if (route.dhh) {
+                    dhh = route.dhh;
+                }
+            } else {
+                hi = routeRequest(listener, hdr, \error, \dhh, \root_path);
+            }
             if (error) {
                 string msg = error == 404 ? "Not found" : "Service Unavailable";
                 if (async_response_out) {
@@ -6124,7 +6132,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # preprocessRequest(), authenticateRequest() or handleExpectHeader(), or an exception) is ended by the
         # caller, in this thread, once the response has been sent (RequestHelper::endUngrantedPersistence();
         # qore#7011)
-        on_exit if (handler && handler != phi.handler && handler.isPersistent()) {
+        # (a lookup of the calling thread's data is made first: no handler set persistence on most request threads)
+        on_exit if (handler && handler != phi.handler && AbstractHttpRequestHandler::threadHasPersistence()
+                && handler.isPersistent()) {
             request_helper.ungranted = handler;
         }
 
@@ -8247,6 +8257,37 @@ class HttpPersistentHandlerInfo {
     }
 }
 
+#! Gives the result of the task of a request for another handler than a persistent session's (qore#7011)
+/** Held only by the task: when the task is released without having given its result (no thread could run it), the
+    destructor gives an \c HTTP-REQUEST-NOT-RUN exception as its result, so that the session's thread, which waits
+    for it, never waits forever
+*/
+class HttpOtherHandlerResult {
+    private:internal {
+        Queue done;
+        bool given;
+    }
+
+    constructor(Queue done) {
+        self.done = done;
+    }
+
+    destructor() {
+        if (!given) {
+            done.push({"ex": <ExceptionInfo>{
+                "err": "HTTP-REQUEST-NOT-RUN",
+                "desc": "the task of the request for another handler than the persistent session's did not run",
+            }});
+        }
+    }
+
+    #! Gives the result of the task
+    give(hash<auto> result) {
+        given = True;
+        done.push(result);
+    }
+}
+
 #! Keeps the thread context of each handler apart on the thread of a dedicated persistent connection (issue #6847)
 /** The thread runs the requests of its connection that are routed to the session's handler one after the other; a
     request for another handler, which can be of another tenant, runs on a thread of its own, never on this one
@@ -8323,6 +8364,9 @@ const ServerContextKeys = ("header-info", "id", "listener", "listener-id", "logg
 #! Implements listeners for the @ref HttpServer::HttpServer "HttpServer" class
 public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterface {
     private:internal {
+        #! the internal calls of the server (see setServerCalls(); qore#7011)
+        *hash<auto> server_calls;
+
         #! True for a QUIC listener, whose requests share the QUIC socket of its sessions (qore#6953)
         /** Set by the server where it attaches the QUIC socket (setQuicListener()), and never cleared: the handler
             of each request of a QUIC listener gets an Http3HandlerSocket for its own session and stream, made from
@@ -8343,8 +8387,6 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         HttpServer serv;
         #! private request-handling method from the server
         code<nothing(...)> handleRequest;
-        #! the internal calls of the server (see setServerCalls(); qore#7011)
-        *hash<auto> server_calls;
         Sequence ss;
 
         #*SSLCertificate cert;
@@ -11236,28 +11278,40 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         @throw HTTPLISTENER-SERVER-CALLS-ERROR the calls were given already
     */
-    setServerCalls(hash<auto> calls) {
+    final setServerCalls(hash<auto> calls) {
         if (server_calls) {
             throw "HTTPLISTENER-SERVER-CALLS-ERROR", "the calls of the listener's server were given already";
         }
         server_calls = calls;
     }
 
-    #! Returns @ref True "True" if the server routes the given request to the given handler (qore#7011)
-    /** @param server the server, or @ref nothing if it is gone (then @ref False "False" is returned)
+    #! Routes a request that was queued for a persistent session, once for its check and its dispatch (qore#7011)
+    /** @param server the server, or @ref nothing if it is gone (then @ref nothing is returned)
         @param hdr the request header, whose \c path is decoded and has no leading \c "/"
-        @param handler the handler
+
+        @return the route of the request for HttpServer::handleRequest(): \c hi (the handler's info, if any),
+        \c error (the status code of a request that no handler serves, else 0), \c dhh (the helper that counts the
+        request of a dynamic handler) and \c root_path; @ref nothing if the server is gone
     */
-    private:internal bool routesToHandler(*HttpServer server, hash<auto> hdr,
-            *HttpServer::AbstractHttpRequestHandler handler) {
-        if (!server || !handler || !server_calls) {
-            return False;
+    private:internal *hash<auto> routeQueuedRequest(*HttpServer server, hash<auto> hdr) {
+        if (!server || !server_calls) {
+            return;
         }
         int error;
         string root_path;
         DynamicHandlerHelper dhh;
         *HandlerInfo hi = server_calls.route(server, self, hdr, \error, \dhh, \root_path);
-        return hi && hi.obj == handler;
+        return {
+            "hi": hi,
+            "error": error,
+            "dhh": dhh,
+            "root_path": root_path,
+        };
+    }
+
+    #! Returns @ref True "True" if the given route of a request is to the given handler (qore#7011)
+    private:internal static bool routeIsTo(*hash<auto> route, *HttpServer::AbstractHttpRequestHandler handler) {
+        return handler && route.hi && route.hi.obj == handler;
     }
 
     #! Sets up the context of a request that was queued for a persistent session; returns the request's header
@@ -11327,10 +11381,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @param phi the persistent handler info of the session
         @param info peer info for logging
         @param thread_contexts the thread contexts of the session's thread, @ref nothing on another thread
+        @param route the route of the request (see routeQueuedRequest())
+        @param sent set to @ref True "True" once the response has been sent, or the handler took the connection
     */
     private:internal runQueuedRequest(RequestHelper request_helper, Socket s, reference<hash<auto>> cx,
             hash<auto> req_hdr, hash<auto> conn_info, HttpPersistentHandlerInfo phi, hash<auto> info,
-            *HttpHandlerThreadContexts thread_contexts) {
+            *HttpHandlerThreadContexts thread_contexts, *hash<auto> route, *reference<bool> sent) {
         bool is_multiplexed = (conn_info.header_info.http2 ?? False) || (conn_info.header_info.http3 ?? False);
         # the persistence that the server did not grant is ended after the response has been sent, also when an
         # exception is raised
@@ -11358,10 +11414,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         hash<HttpAsyncResponseInfo> async_response = <HttpAsyncResponseInfo>{};
         handleRequest(request_helper, self, s, \cx, req_hdr, req_hdr.method == "HEAD", phi, info,
-            \async_response, thread_contexts);
+            \async_response, thread_contexts, route);
 
         # If handler took over the socket (dedicated), we're done
         if (request_helper.isDedicated()) {
+            sent = True;
             return;
         }
 
@@ -11383,6 +11440,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 }
             }
         }
+        # the request has been answered (also when the handler sent its response itself)
+        sent = True;
         # Drop response refs so any framework objects captured by the send_callback / input_stream (e.g.
         # RestStreamRequest) can run their destructors before the persistence re-check of the caller.  See the
         # matching block in the initial-response path for rationale.
@@ -11400,15 +11459,25 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! Handles a request of a persistent session's connection for another handler than the session's (qore#7011)
-    /** The request runs on a thread of the handler pool (or on a thread of its own), as a request without a
-        session does: its handler's code never runs on the session's thread, whose thread resources and thread-local
-        data are the session's.  The request starts without the user thread context of its thread and leaves none;
-        the thread resources that it leaves are released on its thread when it ends.  The calling thread waits until
-        the request has been handled and its response sent, so that the requests of the connection are answered in
-        their order.  An exception of the request is raised again in the calling thread.
+    /** The request runs on a thread of its own: its handler's code never runs on the session's thread, whose thread
+        resources and thread-local data are the session's.  The thread does not depend on the dispatch of the handler
+        pool, of which the session's thread is a detached worker that the pool's stop waits for (a task queued in the
+        pool would wait for that stop, which waits for the session's thread); like the session's thread, it does not
+        count against \c max_handler_threads.  The request starts without the user thread context of its thread and
+        leaves none; the thread resources that it leaves are released on its thread when it ends (from a mark that it
+        sets when it starts: code of the request that sets a mark of its own with mark_thread_resources() moves it,
+        which can leave some of them until the thread ends, where they are released; the session's thread is never
+        affected).  The calling thread waits until the request has been handled and its
+        response sent, so that the requests of the connection are answered in their order; while it waits, the
+        request's thread runs the dispatch of the calling thread as a worker of its handler pool, so that a stop of
+        the server or of the listener in the request (or the release of the server's last reference there) ends it as
+        its own, as on a connection without a session.
 
-        If no thread can be started, the request is answered with a 503 (Service Unavailable) response and the
-        connection is closed after it.
+        A request that cannot run on another thread (no thread can be started, the code may not run in another
+        thread, or its task is released without having run) is answered with a 503 (Service Unavailable) response, and a
+        request whose thread raises an exception that the handling does not answer with a 500 (Internal Server
+        Error) response; the exception is logged with its call stack and chained exceptions, and the connection is
+        closed after the response.
 
         @param request_helper the request lifecycle helper
         @param s the socket
@@ -11417,18 +11486,102 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @param conn_info the request's queue entry information
         @param phi the persistent handler info of the session
         @param info peer info for logging
+        @param route the route of the request (see routeQueuedRequest())
     */
     private:internal runOtherHandlerRequest(RequestHelper request_helper, Socket s, reference<hash<auto>> cx,
-            hash<auto> req_hdr, hash<auto> conn_info, HttpPersistentHandlerInfo phi, hash<auto> info) {
-        # the context of the request carries no user thread context of the session
-        hash<auto> rcx = cx - "uctx";
-        # the result of the request: its context, or the exception that it raised
+            hash<auto> req_hdr, hash<auto> conn_info, HttpPersistentHandlerInfo phi, hash<auto> info,
+            *hash<auto> route) {
+        # the result of the request: its context, or the exception that it raised; also when its task does not run
         Queue done();
-        code<nothing()> run = sub () {
-            hash<auto> result;
-            # the result is given on every path
-            on_exit done.push(result);
+        *HttpServer server = serv;
+        # the dispatch of this thread is the request's thread's while this thread waits for it
+        *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = server && server_calls
+            ? server_calls.async_io(server)
+            : NOTHING;
+        *object loan = ctrl ? ctrl.lendDispatch() : NOTHING;
+        on_exit if (loan) {
+            ctrl.returnDispatch(loan);
+        }
+
+        bool submitted;
+        *hash<ExceptionInfo> submit_ex;
+        if (server && server_calls) {
             try {
+                # the task is made by a static method, and this thread keeps no reference to it: a task that is
+                # released without having run gives its result too (see HttpOtherHandlerResult)
+                submitted = server_calls.submit(server, HttpListener::makeOtherHandlerTask(self, done,
+                    request_helper, s, cx - "uctx", req_hdr, conn_info, phi, info, route, ctrl, loan));
+            } catch (hash<ExceptionInfo> ex) {
+                # the code may not run in another thread (PERMISSION-DENIED, qore#7056)
+                submit_ex = ex;
+            }
+        }
+        if (!submitted) {
+            logError("cid %d: a request for another handler than the persistent session's cannot run on a thread of "
+                "its own%s; it is refused and the connection is closed", cx.id,
+                submit_ex ? ": " + get_exception_string(submit_ex) : "");
+            sendOtherHandlerError(s, \cx, 503, "Service Unavailable");
+            return;
+        }
+        hash<auto> result = done.get();
+        if (result.ex) {
+            hash<ExceptionInfo> ex = result.ex;
+            logError("cid %d: a request for another handler than the persistent session's failed; the connection is "
+                "closed: %s", cx.id, get_exception_string(ex));
+            if (!result.sent && s.isOpen()) {
+                if (ex.err == "HTTP-REQUEST-NOT-RUN") {
+                    sendOtherHandlerError(s, \cx, 503, "Service Unavailable");
+                } else {
+                    sendOtherHandlerError(s, \cx, 500, "Internal Server Error");
+                }
+            }
+            cx.close = True;
+            return;
+        }
+        cx = result.cx;
+    }
+
+    #! Answers a request for another handler than the persistent session's with an error, and closes the connection
+    #! after it (qore#7011)
+    private:internal sendOtherHandlerError(Socket s, reference<hash<auto>> cx, int code, string msg) {
+        cx.close = True;
+        try {
+            sendResponseSync(s, <HttpAsyncResponseInfo>{
+                "code": code,
+                "hdr": {"Content-Type": "text/plain", "Connection": "close"},
+                "body": msg,
+                "cx": cx,
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            logError("cid %d: the error response could not be sent: %s: %s", cx.id, ex.err, ex.desc);
+        }
+    }
+
+    #! Returns the task that runs a request for another handler than the persistent session's (qore#7011)
+    /** Static, so that the calling thread keeps no reference to the task: the result object that the task holds
+        gives the result when the task is released, also when it never ran
+    */
+    private:internal static code<nothing()> makeOtherHandlerTask(HttpListener listener, Queue done,
+            RequestHelper request_helper, Socket s, hash<auto> rcx, hash<auto> req_hdr, hash<auto> conn_info,
+            HttpPersistentHandlerInfo phi, hash<auto> info, *hash<auto> route,
+            *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl, *object loan) {
+        HttpOtherHandlerResult result_obj(done);
+        return sub () {
+            hash<auto> result;
+            bool sent;
+            # the result is given on every path, after everything else that the task does
+            on_exit {
+                result.sent = sent;
+                result_obj.give(result);
+            }
+            try {
+                # this thread runs the dispatch of the session's thread while the request runs
+                if (loan) {
+                    ctrl.borrowDispatch(loan);
+                }
+                on_exit if (loan) {
+                    ctrl.endBorrowedDispatch(loan);
+                }
                 # a stop of the listener that runs in this thread does not wait for this request (see stop())
                 *Priv::RequestHelper prev_request = Priv::current_request;
                 Priv::current_request = request_helper;
@@ -11450,36 +11603,18 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     try {
                         throw_thread_resource_exceptions_to_mark();
                     } catch (hash<ExceptionInfo> ex) {
-                        logError("cid %d: the release of the thread resources of a request for %y raised an "
-                            "exception: %s: %s", rcx.id, rcx.handler_name ?? "<no handler>", ex.err, ex.desc);
+                        listener.logError("cid %d: the release of the thread resources of a request for %y raised "
+                            "an exception: %s", rcx.id, rcx.handler_name ?? "<no handler>", get_exception_string(ex));
                     }
                 }
                 hash<auto> wcx = rcx;
-                runQueuedRequest(request_helper, s, \wcx, req_hdr, conn_info, phi, info);
+                listener.runQueuedRequest(request_helper, s, \wcx, req_hdr, conn_info, phi, info, NOTHING, route,
+                    \sent);
                 result.cx = wcx;
             } catch (hash<ExceptionInfo> ex) {
                 result.ex = ex;
             }
         };
-        *HttpServer server = serv;
-        if (!server || !server_calls || !server_calls.submit(server, run)) {
-            logError("cid %d: no thread can be started for a request for another handler than the persistent "
-                "session's; it is refused and the connection is closed", cx.id);
-            hash<HttpAsyncResponseInfo> err_resp = <HttpAsyncResponseInfo>{
-                "code": 503,
-                "hdr": {"Content-Type": "text/plain"},
-                "body": "Service Unavailable",
-                "cx": cx + {"close": True},
-            };
-            sendResponseSync(s, err_resp);
-            cx.close = True;
-            return;
-        }
-        hash<auto> result = done.get();
-        if (result.ex) {
-            throw result.ex.err, result.ex.desc, result.ex.arg;
-        }
-        cx = result.cx;
     }
 
     #! Handles persistent connections via a dedicated handler pool thread
@@ -11645,8 +11780,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 hash<auto> req_hdr = setupQueuedRequest(\cx, cx_listener, conn_info, s);
 
                 # only a request that is routed to the session's handler is in the session: the handler is neither
-                # asked about nor given the requests of the connection for other handlers (qore#7011)
-                bool own = routesToHandler(server_hold, req_hdr, phi.owner);
+                # asked about nor given the requests of the connection for other handlers (qore#7011); the request
+                # is routed once, for this check and for its handling
+                *hash<auto> route = routeQueuedRequest(server_hold, req_hdr);
+                bool own = HttpListener::routeIsTo(route, phi.owner);
 
                 # Check for a handler-defined end-of-session signal — the
                 # client is explicitly ending the persistent session (e.g.,
@@ -11699,12 +11836,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 if (own) {
                     # the thread context of the session's handler is the thread's again after the request
                     on_exit thread_contexts.restore(phi.handler);
-                    runQueuedRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, thread_contexts);
+                    runQueuedRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, thread_contexts, route);
                 } else {
                     # a request for another handler runs on a thread of its own, never on the session's thread, whose
                     # thread resources (such as an open transaction) are the session's; this thread waits for it,
                     # so the requests of the connection are answered in order (qore#7011)
-                    runOtherHandlerRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info);
+                    runOtherHandlerRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, route);
                 }
 
                 # If handler took over the socket (dedicated), we're done
@@ -11843,12 +11980,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 logQueuedRequest(request_helper, s, cx, req_hdr, conn_info, "orphaned-persistent-drain");
 
                 # a request for another handler than the session's runs on a thread of its own (qore#7011)
-                if (routesToHandler(server_hold, req_hdr, phi.owner)) {
+                *hash<auto> route = routeQueuedRequest(server_hold, req_hdr);
+                if (HttpListener::routeIsTo(route, phi.owner)) {
                     # the thread context of the session's handler is the thread's again after the request
                     on_exit thread_contexts.restore(phi.handler);
-                    runQueuedRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, thread_contexts);
+                    runQueuedRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, thread_contexts, route);
                 } else {
-                    runOtherHandlerRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info);
+                    runOtherHandlerRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, route);
                 }
 
                 if (request_helper.isDedicated()) {

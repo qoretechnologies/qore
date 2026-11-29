@@ -1622,6 +1622,76 @@ public class HttpAsyncSocketIoController {
         return pool ? pool.detachCurrentThread() : False;
     }
 
+    #! @cond nodoc
+    #! Lends the HTTP/1.1 dispatch that the calling thread runs to another thread that runs its work (qore#7011)
+    /** For a thread that waits while another thread runs a request for it (the thread of a persistent HTTP/1.x session
+        whose connection has a request for another handler): the dispatch that the calling thread runs, which a drain
+        in the other thread then ends as its own (see waitDrain(), waitListenerDrain()), and the calling thread's share
+        of the active tasks of the handler pool, which it does not hold while it only waits, so that a stop of the
+        pool in the other thread does not wait for it.  The other thread takes the loan with borrowDispatch() and
+        gives it back with endBorrowedDispatch(); the calling thread then takes back what is left of it with
+        returnDispatch(), on every path
+
+        @return the loan
+    */
+    object lendDispatch() {
+        Priv::HttpDispatchLoan loan();
+        loan.dispatch = Priv::running_dispatch;
+        Priv::running_dispatch = NOTHING;
+        *Counter pool_count = Priv::handler_task_count;
+        if (pool_count) {
+            Priv::handler_task_count = NOTHING;
+            loan.pool_count = pool_count;
+            loan.pool = Priv::running_handler_pool;
+            pool_count.dec();
+        }
+        return loan;
+    }
+
+    #! Takes a loan of lendDispatch() in the thread that runs the work of the lending thread (qore#7011)
+    /** The dispatch of the loan is the one that this thread runs until endBorrowedDispatch(), and this thread runs it
+        as a worker of the lending thread's handler pool: a stop of the controller in this thread stops the pool in a
+        thread of its own and waits for the pool's other workers, as in a worker of the pool (the lending thread gave
+        up its share)
+    */
+    borrowDispatch(object loan) {
+        Priv::HttpDispatchLoan l = cast<Priv::HttpDispatchLoan>(loan);
+        l.borrower_dispatch = Priv::running_dispatch;
+        Priv::running_dispatch = l.dispatch;
+        l.borrower_pool = Priv::running_handler_pool;
+        if (l.pool) {
+            Priv::running_handler_pool = l.pool;
+        }
+    }
+
+    #! Gives back a loan of lendDispatch() in the thread that took it with borrowDispatch() (qore#7011)
+    /** A dispatch that a drain in this thread ended is not given back
+    */
+    endBorrowedDispatch(object loan) {
+        Priv::HttpDispatchLoan l = cast<Priv::HttpDispatchLoan>(loan);
+        if (Priv::running_dispatch !== l.dispatch) {
+            remove l.dispatch;
+        }
+        Priv::running_dispatch = remove l.borrower_dispatch;
+        Priv::running_handler_pool = remove l.borrower_pool;
+    }
+
+    #! Takes back a loan of lendDispatch() in the thread that lent it (qore#7011)
+    /** The calling thread runs the dispatch of the loan again (unless a drain in the borrowing thread ended it), and
+        has its share of the active tasks of the handler pool again
+    */
+    returnDispatch(object loan) {
+        Priv::HttpDispatchLoan l = cast<Priv::HttpDispatchLoan>(loan);
+        Priv::running_dispatch = remove l.dispatch;
+        *Counter pool_count = remove l.pool_count;
+        if (pool_count) {
+            pool_count.inc();
+            Priv::handler_task_count = pool_count;
+            Priv::running_handler_pool = remove l.pool;
+        }
+    }
+    #! @endcond
+
     #! Binds the worker to this generation of the pool and to the handoff of its own submission (qore#7494). The
     #! submitted closure captures the handoff, not the request and body: the worker takes them out of it, so that they
     #! are released when the worker's task ends, not with the closure.
@@ -7934,6 +8004,23 @@ class HttpHandlerPool inherits ThreadPool {
         if (cancel_data instanceof HttpHandlerHandoff) {
             cast<HttpHandlerHandoff>(cancel_data).abortDispatch();
         }
+    }
+}
+
+#! A loan of the HTTP/1.1 dispatch and the handler-pool share of a thread (see
+#! HttpAsyncSocketIoController::lendDispatch(); qore#7011)
+class HttpDispatchLoan {
+    public {
+        #! the dispatch that the lending thread ran, while it is lent
+        *Counter dispatch;
+        #! the dispatch that the borrowing thread ran before it took the loan
+        *Counter borrower_dispatch;
+        #! the pool of the borrowing thread before it took the loan
+        *ThreadPool borrower_pool;
+        #! the active-task counter of the lending thread's pool, whose share the lending thread gave up
+        *Counter pool_count;
+        #! the pool of the lending thread
+        *ThreadPool pool;
     }
 }
 
