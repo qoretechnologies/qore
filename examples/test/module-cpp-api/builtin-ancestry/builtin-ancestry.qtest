@@ -654,6 +654,12 @@ object sub make_concrete() { return new CopyConcrete(); }", "copy-abstract-targe
         hash<auto> h = AncestryProbe::abandonedParent();
         # the libqore of this tree has QoreClass::finalizeBuiltinWithoutRegistration()
         assertTrue(h.api);
+        if (h.hasKey("dep_created")) {
+            # A, created for the Program, takes a dependency reference to it, which the call releases, once
+            assertEq(1, h.dep_created);
+            assertEq(0, h.dep_finalized);
+            assertEq(0, h.dep_again);
+        }
         foreach string cls in ("a", "b") {
             assertEq("", h{cls + "_error"}, cls);
             assertTrue(h{cls + "_has_lateMember"}, cls);

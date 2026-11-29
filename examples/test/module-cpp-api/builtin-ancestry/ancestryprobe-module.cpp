@@ -1814,10 +1814,20 @@ QoreValue f_abandoned_parent(const QoreListNode*, RuntimeConfig&, ExceptionSink*
     late->addMember("lateMember", Public, bigIntTypeInfo, QoreValue(LateValue), xsink);
     s.add(late);
     QoreClass* b = s.create("B");
+    typedef int64 (*dep_count_t)(const QoreProgram*);
+    dep_count_t dep_count = reinterpret_cast<dep_count_t>(dlsym(RTLD_DEFAULT, "qore_dbg_program_dep_count"));
+    QoreProgram* pgm = getProgram();
     {
-        // A outlives the release of this reference: the list of ancestors of B references it
-        QoreClassHolder a(s.create("A"));
+        // A is created for the calling Program, as the jni module creates its classes: it takes a dependency
+        // reference to it; A outlives the release of this reference: the list of ancestors of B references it
+        std::string aname = "A" + std::to_string(++class_seq);
+        std::string apath = "AncestryProbeScenario::" + aname;
+        int64 dep_before = dep_count ? dep_count(pgm) : -1;
+        QoreClassHolder a(new QoreBuiltinClass(pgm, aname.c_str(), apath.c_str()));
         QoreClass* ac = a;
+        if (dep_count) {
+            rv->setKeyValue("dep_created", dep_count(pgm) - dep_before, xsink);
+        }
         b->addBaseClass(ac, true);
         b->initializeBuiltin();
         s.add(b);
@@ -1828,8 +1838,15 @@ QoreValue f_abandoned_parent(const QoreListNode*, RuntimeConfig&, ExceptionSink*
         }
 #ifdef _QORE_HAS_QORECLASS_FINALIZE_WITHOUT_REGISTRATION
         ac->finalizeBuiltinWithoutRegistration();
+        // the dependency reference to the Program is released
+        if (dep_count) {
+            rv->setKeyValue("dep_finalized", dep_count(pgm) - dep_before, xsink);
+        }
         // a second call does nothing
         ac->finalizeBuiltinWithoutRegistration();
+        if (dep_count) {
+            rv->setKeyValue("dep_again", dep_count(pgm) - dep_before, xsink);
+        }
         rv->setKeyValue("api", true, xsink);
 #else
         rv->setKeyValue("api", false, xsink);
