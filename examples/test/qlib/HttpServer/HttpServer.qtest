@@ -2337,6 +2337,7 @@ public class HttpServerTest inherits QUnit::Test {
         hash<auto> resp3 = client.send(NOTHING, "POST", "/persistent/continue",
             {"Qorus-Connection": "End-Persistent"});
         assertEq(200, resp3.status_code, "end-persistent should return 200");
+        assertEq("OK", resp3.body, "the server recognized the session-ending request");
 
         # 4. The connection should still be alive — make a new request on the
         #    same persistent connection.  Before the fix, the server closed
@@ -4527,6 +4528,10 @@ class OtherSessionRouteTestHandler inherits AbstractHttpRequestHandler {
 class PersistentTestHandler inherits AbstractHttpRequestHandler {
     private {
         Queue close_notifications();
+    }
+
+    bool isPersistentSessionEndRequest(hash<auto> hdr) {
+        return hdr."qorus-connection" == "End-Persistent";
     }
 
     bool waitForCloseNotification(timeout wait_timeout) {
