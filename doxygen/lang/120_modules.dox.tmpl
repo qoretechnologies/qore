@@ -1913,8 +1913,10 @@ public class Lookup {
     Only restrictions can be masked: a mask cannot grant explicitly-allowed options such as
     @ref Qore::PO_ALLOW_INJECTION "PO_ALLOW_INJECTION" to modules.  The functions change what modules may do in the
     whole process, so code with @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL" cannot call them, and
-    sandboxed code (code governed by a @ref Qore::SandboxManager "SandboxManager") cannot call them either.  The
-    C++ API (\c ModuleManager::setModuleParseOptionMask() and related functions) has no such restriction.
+    code that is sandboxed or acts for sandboxed code (code governed by a @ref Qore::SandboxManager "SandboxManager",
+    the code of a sandboxed %Program also without a manager, and code that such code calls) cannot call them either
+    (\c MODULE-PARSE-OPTION-MASK-ERROR).  The C++ API (\c ModuleManager::setModuleParseOptionMask() and related
+    functions) has no such restriction.
 
     @par Example:
     @code{.py}

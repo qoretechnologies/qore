@@ -267,7 +267,15 @@ code, has `qore_object_private::capability_origin` set; so does an object that a
 (nested lending). The flag is computed with the creation origin in `qore_capture_sandbox_provenance()`;
 `qore_creation_by_lending_code()` requires a non-module Program on the stack, or a capability frame that is newer
 (by grant `seq`) than the innermost module initialization barrier, so the state that a library creates in its
-initialization, also in a first load inside a lent method, or for nobody is not lent.
+initialization, also in a first load inside a lent method, or for nobody is not lent. A module that is not library
+code (loaded by its path or found through a module path that a Program added) has no barrier when unrestricted code
+loads it, as its code runs with the restrictions of that code; every `QoreModuleInitSandboxBarrierHelper` therefore
+also marks the load and initialization of any module with its `QoreModuleStateInitMarker` member, which sets
+`ThreadData::module_init_seq` (a `grant_seq` number, saved and restored, with no allocation). As every barrier is set
+by such a helper just after its mark, the mark also stands for the innermost barrier: `qore_creation_by_lending_code()`
+reads only the mark, and treats one newer than the innermost capability frame as it treated a barrier: the objects
+created then are the module's state, which every Program that requires the module reaches, and are not lent
+(qore#7870).
 
 The grant is not set per call: `ProgramThreadCountContextHelper::set()` with the receiver (the method-call entry points:
 `CodeEvaluationHelper`, the JIT fast method paths and the IR interpreter's inline method calls) pushes a

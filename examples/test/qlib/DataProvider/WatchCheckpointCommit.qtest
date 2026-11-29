@@ -1,0 +1,764 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Logger
+
+%exec-class WatchCheckpointCommitTest
+
+#! the queues of the test
+class Sig {
+    public {
+        #! the signals of the providers' polling threads to the test
+        static Queue signals();
+        #! released when polling is being stopped (see TOrdered::cancelPollOperation())
+        static Queue stopping();
+        #! released when the polling thread has made its commit after the stop began
+        static Queue attempted();
+    }
+}
+
+#! the host: signals the test from a provider's polling thread
+sub host_signal(string s) {
+    Sig::signals.push(s);
+}
+
+#! the host: waits until polling is being stopped, then calls the code; the stopping thread waits for it before it
+#! cancels the polling thread (see host_stopping())
+sub host_after_stop(code c) {
+    Sig::stopping.get();
+    on_exit Sig::attempted.push(True);
+    c();
+}
+
+#! the host: releases host_after_stop() and waits until its code has run; called by the stopping thread after polling
+#! was marked stopped and before the polling thread is cancelled (cancelPollOperation())
+sub host_stopping() {
+    Sig::stopping.push(True);
+    Sig::attempted.get();
+}
+
+#! the host: an object, for a checkpoint that is not plain data
+class HostThing {
+}
+
+HostThing sub host_thing() {
+    return new HostThing();
+}
+
+#! the host: tries to commit the checkpoint of the given provider with a commit object that it creates
+string sub host_forge(object provider) {
+    try {
+        provider.commitWatchCheckpoint(new WatchCheckpointCommit(provider), {"cursor": 1000});
+        return "committed";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! a host observer that tries to commit the checkpoint of the provider whose events it receives
+class HostObserver inherits DataProvider::Observer {
+    public {
+        object provider;
+        list<string> results = ();
+        int events = 0;
+    }
+
+    constructor(object provider) {
+        self.provider = provider;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        ++events;
+        push results, host_forge(provider);
+    }
+}
+
+#! a trusted (host) ordered provider that logs in its step, as the library's providers do (Gmail logs in
+#! advanceWatchCursor()); persistCheckpoint() works for it; the guards apply to it too
+class HostLogged inherits DataProvider::AbstractOrderedWatchDataProvider, Logger::LoggerWrapper {
+    public {
+        list<string> errors = ();
+        int cursor = 0;
+    }
+
+    constructor() : AbstractOrderedWatchDataProvider(3600) {
+    }
+
+    string getSourceOrdering() {
+        return WSO_ASCENDING;
+    }
+
+    private list<hash<WatchItemInfo>> fetchWatchItems() {
+        return (<WatchItemInfo>{"id": "1", "order_key": 1}, <WatchItemInfo>{"id": "2", "order_key": 2});
+    }
+
+    private bool isNewWatchItem(hash<WatchItemInfo> item) {
+        return item.order_key > cursor;
+    }
+
+    private dispatchWatchItem(hash<WatchItemInfo> item, auto payload, list<hash<WatchItemInfo>> superseded) {
+        # a trusted class that forges a commit object: refused
+        string r = host_forge(self);
+        if (r != "committed") {
+            push errors, r;
+        }
+        LoggerWrapper::debug("dispatched %y", item.id);
+    }
+
+    private advanceWatchCursor(hash<WatchItemInfo> item) {
+        persistCheckpoint({"cursor": item.order_key, "by": "persistCheckpoint"});
+        # the logger runs in the step, after the checkpoint was stored
+        LoggerWrapper::debug("advanced the cursor to %y", item.order_key);
+        cursor = item.order_key;
+        host_signal("host-advanced:" + item.id);
+    }
+}
+
+#! a trusted provider that stops polling in its destructor, as many library providers do; it counts its polls and the
+#! cancellations of its polling operation
+class HostStopping inherits DataProvider::AbstractWatchDataProviderBase {
+    public {
+        int polls = 0;
+        int cancels = 0;
+    }
+
+    constructor() : AbstractWatchDataProviderBase(3600) {
+    }
+
+    destructor() {
+        stopEventsIntern();
+    }
+
+    private pollOnce() {
+        ++polls;
+        host_signal("host-polled");
+    }
+
+    private cancelPollOperation() {
+        ++cancels;
+    }
+}
+
+#! Tests the checkpoint commit objects of watch data providers (issue #7032)
+/** A class that sandboxed code declares cannot call the private persistCheckpoint() of the trusted base classes; it
+    stores its checkpoint with the WatchCheckpointCommit object that the base class passes only to its own step:
+    pollOnce(WatchCheckpointCommit) or advanceWatchCursor(hash<WatchItemInfo>, WatchCheckpointCommit).  Code that is
+    not given the object (a logger installed on the provider, an observer, any holder) cannot store the checkpoint,
+    an object kept after its step or created otherwise is refused, as is an object of another provider, a second
+    commit for an item, a commit after polling was stopped, data that is not plain and a checkpoint over 64 KiB.
+*/
+class WatchCheckpointCommitTest inherits QUnit::Test {
+    public {
+        #! the code of the tenant
+        const TenantSource = "%new-style
+%requires DataProvider
+%requires Logger
+hashdecl THD {
+    int a = 1;
+}
+
+class TOrdered inherits DataProvider::AbstractOrderedWatchDataProvider {
+    public {
+        int cursor = 0;
+        list<string> errors = ();
+        list<string> dispatched = ();
+        string mode;
+        list<int> order_keys;
+        # a commit object kept after its step
+        *WatchCheckpointCommit kept;
+        # another provider, whose checkpoint this provider tries to commit with its own object
+        *object other;
+    }
+
+    constructor(string mode, list<int> order_keys) : AbstractOrderedWatchDataProvider(3600) {
+        self.mode = mode;
+        self.order_keys = order_keys;
+    }
+
+    string getSourceOrdering() {
+        return WSO_ASCENDING;
+    }
+
+    private list<hash<WatchItemInfo>> fetchWatchItems() {
+        return map <WatchItemInfo>{'id': string($1), 'order_key': $1}, order_keys;
+    }
+
+    private bool isNewWatchItem(hash<WatchItemInfo> item) {
+        return item.order_key > cursor;
+    }
+
+    private dispatchWatchItem(hash<WatchItemInfo> item, auto payload, list<hash<WatchItemInfo>> superseded) {
+        push dispatched, item.id;
+        notifyObservers('item', {'id': item.id});
+        if (mode == 'kept' && kept) {
+            # the object of the previous item, in the dispatch of this one
+            tryCommit(kept, {'cursor': item.order_key});
+        }
+    }
+
+    private tryCommit(WatchCheckpointCommit c, hash<auto> cp) {
+        try {
+            c.commit(cp);
+        } catch (hash<ExceptionInfo> ex) {
+            push errors, ex.err + ': ' + ex.desc;
+        }
+    }
+
+    private advanceWatchCursor(hash<WatchItemInfo> item, WatchCheckpointCommit commit) {
+        switch (mode) {
+            case 'object': tryCommit(commit, {'cursor': item.order_key, 'x': {'o': host_thing()}}); break;
+            case 'closure': tryCommit(commit, {'cursor': item.order_key, 'l': (1, sub () {})}); break;
+            case 'callref': tryCommit(commit, {'cursor': item.order_key, 'c': \\host_signal()}); break;
+            case 'big': tryCommit(commit, {'cursor': item.order_key, 's': strmul('x', 65 * 1024)}); break;
+            case 'typed': {
+                list<int> l = (1, 2);
+                hash<string, int> h = {'x': 1};
+                hash<THD> hd();
+                commit.commit({'cursor': item.order_key, 'l': l, 'h': h, 'hd': hd, 'n': ({'l': l},)});
+                cursor = item.order_key;
+                host_signal('advanced:' + item.id);
+                return;
+            }
+            case 'forge': {
+                # the provider itself, with an object that it creates
+                tryCommit(new WatchCheckpointCommit(self), {'cursor': item.order_key});
+                break;
+            }
+            case 'other': {
+                # its own object used for another provider
+                try {
+                    other.commitWatchCheckpoint(commit, {'cursor': 1000});
+                } catch (hash<ExceptionInfo> ex) {
+                    push errors, ex.err + ': ' + ex.desc;
+                }
+                break;
+            }
+            case 'stop': {
+                host_signal('waiting');
+                host_after_stop(sub () { tryCommit(commit, {'cursor': item.order_key}); });
+                host_signal('advanced:' + item.id);
+                return;
+            }
+        }
+        try {
+            commit.commit({'cursor': item.order_key});
+        } catch (hash<ExceptionInfo> ex) {
+            host_signal('failed:' + item.id);
+            rethrow;
+        }
+        if (mode == 'double') {
+            tryCommit(commit, {'cursor': item.order_key + 100});
+        }
+        if (mode == 'kept') {
+            kept = commit;
+        }
+        cursor = item.order_key;
+        host_signal('advanced:' + item.id);
+    }
+
+    private restoreCheckpoint(hash<auto> cp) {
+        cursor = cp.cursor;
+    }
+
+    private cancelPollOperation() {
+        if (mode == 'stop') {
+            host_stopping();
+        }
+    }
+
+    # a commit object kept after its cycle, used by the tenant's code outside of the provider's cycle
+    string commitKept() {
+        try {
+            kept.commit({'cursor': 1000});
+            return 'committed';
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+class TDirect inherits DataProvider::AbstractWatchDataProviderBase {
+    public {
+        int cursor = 0;
+    }
+
+    constructor() : AbstractWatchDataProviderBase(3600) {
+    }
+
+    private pollOnce(WatchCheckpointCommit commit) {
+        foreach int k in (1, 2) {
+            if (k <= cursor) {
+                continue;
+            }
+            notifyObservers('item', {'id': string(k)});
+            commit.commit({'cursor': k});
+            cursor = k;
+        }
+        host_signal('polled');
+    }
+
+    private restoreCheckpoint(hash<auto> cp) {
+        cursor = cp.cursor;
+    }
+}
+
+# a provider whose class declares a method named as the private persistCheckpoint() of the base class: the commit
+# still stores through the host's saver
+class TOverride inherits TOrdered {
+    public {
+        bool override_called = False;
+    }
+
+    constructor() : TOrdered('plain', (1,)) {
+    }
+
+    private persistCheckpoint(hash<auto> cp) {
+        override_called = True;
+    }
+}
+
+# an ordered provider that implements neither advanceWatchCursor() variant: the cycle stops at its first new item
+class TNoAdvance inherits DataProvider::AbstractOrderedWatchDataProvider {
+    constructor() : AbstractOrderedWatchDataProvider(3600) {
+    }
+
+    string getSourceOrdering() {
+        return WSO_ASCENDING;
+    }
+
+    private list<hash<WatchItemInfo>> fetchWatchItems() {
+        return (<WatchItemInfo>{'id': '1', 'order_key': 1},);
+    }
+
+    private bool isNewWatchItem(hash<WatchItemInfo> item) {
+        return True;
+    }
+
+    private dispatchWatchItem(hash<WatchItemInfo> item, auto payload, list<hash<WatchItemInfo>> superseded) {
+        host_signal('dispatched:' + item.id);
+    }
+
+    logPollError(hash<ExceptionInfo> ex) {
+        host_signal('error:' + ex.err);
+    }
+}
+
+# a provider that implements neither pollOnce() variant
+class TNone inherits DataProvider::AbstractWatchDataProviderBase {
+    constructor() : AbstractWatchDataProviderBase(3600) {
+    }
+
+    logPollError(hash<ExceptionInfo> ex) {
+        host_signal('error:' + ex.err);
+    }
+}
+
+# another tenant's observer, which tries to commit the checkpoint of the provider whose events it receives
+class TObserver inherits DataProvider::Observer {
+    public {
+        object provider;
+        list<string> results = ();
+    }
+
+    constructor(object provider) {
+        self.provider = provider;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        try {
+            provider.commitWatchCheckpoint(new WatchCheckpointCommit(provider), {'cursor': 1000});
+            push results, 'committed';
+        } catch (hash<ExceptionInfo> ex) {
+            push results, ex.err;
+        }
+    }
+}
+
+# a logger that a tenant installs on a provider that it holds: it tries to commit the provider's checkpoint when the
+# provider logs in its step
+class TLogger inherits Logger::LoggerWrapper {
+    public {
+        object provider;
+        list<string> results = ();
+    }
+
+    constructor(object provider) {
+        self.provider = provider;
+    }
+
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        try {
+            provider.commitWatchCheckpoint(new WatchCheckpointCommit(provider), {'evil': True, 'cursor': -1});
+            push results, 'committed';
+        } catch (hash<ExceptionInfo> ex) {
+            push results, ex.err;
+        }
+    }
+}
+
+object sub make_ordered(string mode, list<int> order_keys) {
+    return new TOrdered(mode, order_keys);
+}
+
+object sub make_direct() {
+    return new TDirect();
+}
+
+object sub make_none() {
+    return new TNone();
+}
+
+object sub make_override() {
+    return new TOverride();
+}
+
+object sub make_no_advance() {
+    return new TNoAdvance();
+}
+
+# a holder of a provider that copies it, and starts the copy
+object sub copy_and_start(object provider) {
+    object c = provider.copy();
+    c.observersReady();
+    return c;
+}
+
+# a holder of a provider that copies it, and drops the copy
+string sub copy_of(object provider) {
+    provider.copy();
+    return 'copied';
+}
+
+object sub make_observer(object provider) {
+    return new TObserver(provider);
+}
+
+object sub install_logger(object provider) {
+    TLogger l(provider);
+    provider.setLogger(l);
+    return l;
+}
+
+# a logger for a provider, which the host installs on it
+object sub make_logger(object provider) {
+    return new TLogger(provider);
+}
+
+# a holder of a provider that tries to commit its checkpoint with an object that it creates
+string sub forge(object provider) {
+    try {
+        provider.commitWatchCheckpoint(new WatchCheckpointCommit(provider), {'cursor': 1000});
+        return 'committed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    private {
+        Program tenant;
+        Program other;
+        #! the checkpoints that the host's saver stored
+        list<hash<auto>> saved;
+        #! if set, the saver throws
+        bool fail_save;
+    }
+
+    constructor() : QUnit::Test("WatchCheckpointCommit", "1.0", \ARGV) {
+        addTestCase("a sandboxed ordered provider stores its checkpoint", \orderedTest());
+        addTestCase("a sandboxed provider that implements pollOnce() stores its checkpoint", \directTest());
+        addTestCase("no holder can commit a provider's checkpoint", \holderTest());
+        addTestCase("a commit object is valid only in its step", \keptTest());
+        addTestCase("a commit object is valid only for its provider", \otherProviderTest());
+        addTestCase("a logger installed on a provider cannot commit its checkpoint", \loggerTest());
+        addTestCase("no observer can commit the checkpoint of the provider whose events it receives",
+            \observerTest());
+        addTestCase("one commit per item", \onceTest());
+        addTestCase("no commit while polling is stopped", \stopTest());
+        addTestCase("a checkpoint is plain data of a limited size", \dataTest());
+        addTestCase("a failed save does not advance the cursor", \failedSaveTest());
+        addTestCase("a provider that implements no poll", \noPollTest());
+        addTestCase("an ordered provider that implements no advance", \noAdvanceTest());
+        addTestCase("a copy of a watch provider does not keep its saver", \copyTest());
+        addTestCase("the saver receives an untyped checkpoint", \typedTest());
+        addTestCase("a subclass method named persistCheckpoint() does not hide the saver", \overrideTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tenant = newTenant("tenant");
+        other = newTenant("other");
+    }
+
+    #! returns a new sandboxed tenant Program
+    private Program newTenant(string name) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        foreach string f in ("host_signal", "host_after_stop", "host_stopping", "host_thing") {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, name);
+        return p;
+    }
+
+    #! the host's saver
+    private code saver() {
+        return sub (hash<auto> cp) {
+            if (fail_save) {
+                throw "SAVE-ERROR", "the store is not available";
+            }
+            push saved, cp;
+        };
+    }
+
+    #! starts a provider with the given checkpoint and waits for the given signals of its first cycle, then stops it
+    private run(object w, list<string> wait, *hash<auto> checkpoint) {
+        w.setCheckpointPersistence(checkpoint, saver());
+        w.observersReady();
+        on_exit w.stopEvents();
+        foreach string s in (wait) {
+            assertEq(s, Sig::signals.get(), "the signal of the polling thread");
+        }
+    }
+
+    setUp() {
+        saved = ();
+        fail_save = False;
+    }
+
+    orderedTest() {
+        object w = tenant.callFunction("make_ordered", "plain", (1, 2));
+        run(w, ("advanced:1", "advanced:2"));
+        assertEq(({"cursor": 1}, {"cursor": 2}), saved, "both checkpoints stored through the host's saver");
+        assertEq(2, w.cursor);
+        # a restart resumes after the stored cursor
+        object w2 = tenant.callFunction("make_ordered", "plain", (1, 2, 3));
+        run(w2, ("advanced:3",), saved.last());
+        assertEq(("3",), w2.dispatched, "only the new item after the restart");
+        assertEq({"cursor": 3}, saved.last());
+    }
+
+    directTest() {
+        object w = tenant.callFunction("make_direct");
+        run(w, ("polled",));
+        assertEq(({"cursor": 1}, {"cursor": 2}), saved);
+        object w2 = tenant.callFunction("make_direct");
+        run(w2, ("polled",), saved.last());
+        assertEq(2, saved.size(), "nothing new after the restart");
+    }
+
+    holderTest() {
+        object w = tenant.callFunction("make_ordered", "plain", (1,));
+        w.setCheckpointPersistence(NOTHING, saver());
+        # before polling started
+        assertEq("WATCH-CHECKPOINT-ERROR", host_forge(w), "before polling started");
+        w.observersReady();
+        on_exit w.stopEvents();
+        assertEq("advanced:1", Sig::signals.get());
+        # the host, another tenant that holds the provider, and the tenant itself outside of the provider's cycle
+        assertEq("WATCH-CHECKPOINT-ERROR", host_forge(w), "the host");
+        assertEq("WATCH-CHECKPOINT-ERROR", other.callFunction("forge", w), "another tenant");
+        assertEq("WATCH-CHECKPOINT-ERROR", tenant.callFunction("forge", w), "the tenant outside of the cycle");
+        # the provider itself, with an object that it creates in its step
+        object f = tenant.callFunction("make_ordered", "forge", (1,));
+        run(f, ("advanced:1",));
+        assertEq(1, f.errors.size());
+        assertRegex("^WATCH-CHECKPOINT-ERROR: the checkpoint commit object is not valid", f.errors[0]);
+        assertEq(({"cursor": 1}, {"cursor": 1}), saved, "only the providers' own commits");
+    }
+
+    keptTest() {
+        object w = tenant.callFunction("make_ordered", "kept", (1, 2));
+        run(w, ("advanced:1", "advanced:2"));
+        # the object of item 1, in the dispatch of item 2
+        assertEq(1, w.errors.size());
+        assertRegex("^WATCH-CHECKPOINT-ERROR: the checkpoint commit object is not valid", w.errors[0]);
+        # the object of item 2, after the cycle: by the tenant and by the host
+        assertEq("WATCH-CHECKPOINT-ERROR", w.commitKept(), "the tenant after the cycle");
+        assertThrows("WATCH-CHECKPOINT-ERROR", "is not valid", \w.kept.commit(), {"cursor": 1000});
+        assertEq(({"cursor": 1}, {"cursor": 2}), saved);
+    }
+
+    otherProviderTest() {
+        object b = tenant.callFunction("make_ordered", "plain", (1,));
+        b.setCheckpointPersistence(NOTHING, saver());
+        object a = tenant.callFunction("make_ordered", "other", (1,));
+        a.other = b;
+        run(a, ("advanced:1",));
+        assertEq(1, a.errors.size());
+        assertRegex("^WATCH-CHECKPOINT-ERROR: the checkpoint commit object is not valid", a.errors[0]);
+        assertEq(({"cursor": 1},), saved, "only A's own commit");
+    }
+
+    loggerTest() {
+        # a trusted provider that logs in its step, with a logger that the tenant created: the host installs the tenant's
+        # logger, because a tenant cannot set the logger of the host's provider (73d9a34b06); the logger's code still
+        # runs as tenant code in the provider's step, while the step's commit object is live
+        HostLogged w();
+        object l = tenant.callFunction("make_logger", w);
+        w.setLogger(l);
+        run(w, ("host-advanced:1", "host-advanced:2"));
+        assertEq(("WATCH-CHECKPOINT-ERROR", "WATCH-CHECKPOINT-ERROR", "WATCH-CHECKPOINT-ERROR", "WATCH-CHECKPOINT-ERROR"), l.results, "the tenant's logger, in the dispatch and the advance");
+        assertEq(({"cursor": 1, "by": "persistCheckpoint"}, {"cursor": 2, "by": "persistCheckpoint"}), saved,
+            "only the provider's own checkpoints");
+        assertEq(("WATCH-CHECKPOINT-ERROR", "WATCH-CHECKPOINT-ERROR"), w.errors, "the trusted class with an object that it creates");
+
+        # the tenant cannot install its logger on the host's provider itself (73d9a34b06), on a provider of its own so
+        # that the refused call cannot change the run above
+        HostLogged w2();
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", sub () { tenant.callFunction("install_logger", w2); }, NOTHING,
+            "a tenant cannot set the logger of the host's provider");
+    }
+
+    observerTest() {
+        object w = tenant.callFunction("make_ordered", "plain", (1, 2));
+        HostObserver host_obs(w);
+        object tenant_obs = other.callFunction("make_observer", w);
+        w.registerObserver(host_obs);
+        w.registerObserver(tenant_obs);
+        run(w, ("advanced:1", "advanced:2"));
+        assertEq(2, host_obs.events);
+        assertEq(("WATCH-CHECKPOINT-ERROR", "WATCH-CHECKPOINT-ERROR"), host_obs.results, "a host observer");
+        assertEq(("WATCH-CHECKPOINT-ERROR", "WATCH-CHECKPOINT-ERROR"), tenant_obs.results, "another tenant's observer");
+        # the same for a provider that implements pollOnce(), whose object is valid while its poll runs
+        object d = tenant.callFunction("make_direct");
+        HostObserver dobs(d);
+        d.registerObserver(dobs);
+        run(d, ("polled",));
+        assertEq(("WATCH-CHECKPOINT-ERROR", "WATCH-CHECKPOINT-ERROR"), dobs.results, "an observer of pollOnce()");
+        assertEq(({"cursor": 1}, {"cursor": 2}, {"cursor": 1}, {"cursor": 2}), saved, "only the providers' commits");
+    }
+
+    onceTest() {
+        object w = tenant.callFunction("make_ordered", "double", (1,));
+        run(w, ("advanced:1",));
+        assertEq(1, w.errors.size());
+        assertRegex("^WATCH-CHECKPOINT-ERROR: a commit was already made for this item", w.errors[0]);
+        assertEq(({"cursor": 1},), saved, "one checkpoint per item");
+    }
+
+    stopTest() {
+        object w = tenant.callFunction("make_ordered", "stop", (1,));
+        w.setCheckpointPersistence(NOTHING, saver());
+        w.observersReady();
+        assertEq("waiting", Sig::signals.get());
+        # stops polling while the provider's step has its commit object: the commit made then is refused
+        w.stopEvents();
+        assertEq("advanced:1", Sig::signals.get());
+        assertEq(1, w.errors.size());
+        assertRegex("^WATCH-CHECKPOINT-ERROR: .*while polling is stopped", w.errors[0]);
+        assertEq((), saved);
+    }
+
+    dataTest() {
+        foreach hash<auto> c in ({"mode": "object", "re": "x\\.o is a value of type"},
+                {"mode": "closure", "re": "l\\[1\\] is a value of type"},
+                {"mode": "callref", "re": "c is a value of type"},
+                {"mode": "big", "re": "bytes serialized; the limit is 65536"}) {
+            saved = ();
+            object w = tenant.callFunction("make_ordered", c.mode, (1,));
+            run(w, ("advanced:1",));
+            assertEq(1, w.errors.size(), c.mode);
+            assertRegex("^WATCH-CHECKPOINT-ERROR: .*" + c.re, w.errors[0], c.mode);
+            # only the plain checkpoint that the provider committed after the refusal
+            assertEq(({"cursor": 1},), saved, c.mode);
+        }
+        assertEq(64 * 1024, AbstractWatchDataProviderBase::WatchCheckpointMaxSize);
+    }
+
+    failedSaveTest() {
+        fail_save = True;
+        object w = tenant.callFunction("make_ordered", "plain", (1, 2));
+        run(w, ("failed:1",));
+        assertEq(0, w.cursor, "the cursor was not advanced");
+        assertEq(("1",), w.dispatched, "the cycle stopped at the item");
+        assertEq((), saved);
+        # after a restart without a stored checkpoint, the item is delivered again
+        fail_save = False;
+        object w2 = tenant.callFunction("make_ordered", "plain", (1, 2));
+        run(w2, ("advanced:1", "advanced:2"));
+        assertEq(("1", "2"), w2.dispatched);
+    }
+
+    noPollTest() {
+        object w = tenant.callFunction("make_none");
+        run(w, ("error:WATCH-PROVIDER-ERROR",));
+    }
+
+    noAdvanceTest() {
+        object w = tenant.callFunction("make_no_advance");
+        run(w, ("dispatched:1", "error:WATCH-PROVIDER-ERROR"));
+        assertEq((), saved);
+    }
+
+    #! a copy does not keep the saver that the host configured for the original, and does not share its polling
+    copyTest() {
+        object w = tenant.callFunction("make_ordered", "plain", (1,));
+        w.setCheckpointPersistence(NOTHING, saver());
+        # another tenant copies the provider and starts the copy: the copy's commits do not reach the original's saver
+        object c = other.callFunction("copy_and_start", w);
+        on_exit c.stopEvents();
+        assertEq("advanced:1", Sig::signals.get(), "the copy's cycle");
+        assertEq((), saved, "nothing stored in the original's place");
+        assertFalse(w.isActive(), "the original did not start");
+        # the original's own cycle stores through its saver
+        w.observersReady();
+        on_exit w.stopEvents();
+        assertEq("advanced:1", Sig::signals.get(), "the original's cycle");
+        assertEq(({"cursor": 1},), saved);
+        # a started provider whose destructor stops polling: a copy that is dropped leaves the original as it is
+        HostStopping s();
+        s.observersReady();
+        assertEq("host-polled", Sig::signals.get());
+        assertEq("copied", tenant.callFunction("copy_of", s), "a tenant copies a started provider");
+        {
+            object sc = s.copy();
+            assertFalse(sc.isActive(), "the copy has not started");
+        }
+        assertEq(0, s.cancels, "the polling operation of the original was not cancelled");
+        assertTrue(s.isActive(), "the original still polls");
+        s.stopEvents();
+        assertEq(1, s.cancels, "the original's own stop");
+        assertFalse(s.isActive());
+        # a provider that never started is only marked stopped
+        HostStopping n();
+        n.stopEvents();
+        assertEq(0, n.cancels, "nothing to cancel");
+        n.observersReady();
+        assertFalse(n.isActive(), "a stopped provider does not start");
+    }
+
+    #! the containers typed with the types of the provider's code reach the host as hash<auto> and list<auto>, so that
+    #! a host that serializes the checkpoint can deserialize it
+    typedTest() {
+        object w = tenant.callFunction("make_ordered", "typed", (1,));
+        run(w, ("advanced:1",));
+        assertEq(1, saved.size());
+        hash<auto> cp = saved[0];
+        assertEq("hash<auto>", cp.fullType());
+        assertEq("list<auto>", cp.l.fullType());
+        assertEq("hash<auto>", cp.h.fullType());
+        assertEq("hash<auto>", cp.hd.fullType());
+        assertEq("hash<auto>", cp.n[0].fullType());
+        assertEq({"a": 1}, cp.hd);
+        assertEq(cp, Serializable::deserialize(Serializable::serialize(cp)), "the host deserializes it");
+    }
+
+    overrideTest() {
+        object w = tenant.callFunction("make_override");
+        run(w, ("advanced:1",));
+        assertEq(({"cursor": 1},), saved, "the commit stored through the host's saver");
+        assertFalse(w.override_called);
+    }
+}

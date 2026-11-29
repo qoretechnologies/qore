@@ -74,6 +74,7 @@ static_assert(!(QTF_NO_SANDBOX_INHERIT & (QTF_NO_STACK_GUARD | QTF_EXTERNAL_LIFE
 
 class ThreadData;
 class ProgramThreadHub;
+class QoreStringNode;
 
 //! a cancellation request to a background thread, claimed under thread_list.lck for its lifecycle event
 /** See QoreThreadList::cancelThread() and design/program-thread-lifecycle-events.md: the canceller publishes the
@@ -90,8 +91,18 @@ struct QoreLifecycleCancelClaim {
 };
 
 typedef std::vector<QoreLifecycleCancelClaim> lifecycle_cancel_claims_t;
+
+//! a pending cancellation request scoped to the Program that made it; see ThreadEntry::cancel_scoped
+struct QoreScopedCancelRequest {
+    //! the ID of the Program scoping the request; never 0
+    qore_program_id_t pgm_id;
+    //! the reason given with the request, or nullptr; the entry owns the reference
+    QoreStringNode* reason;
+};
+
+//! the pending scoped cancellation requests of a thread, one per requesting Program, oldest first
+typedef std::vector<QoreScopedCancelRequest> scoped_cancel_requests_t;
 class QoreSandboxBudgetStack;
-class QoreStringNode;
 class QoreCondition;
 
 #define QTS_AVAIL    0
@@ -148,19 +159,28 @@ public:
     */
     std::atomic<unsigned> cancel_requested{0};
 
-    //! optional cancellation reason string
+    // pending external cancellation requests (QCR_THREAD_CANCEL), kept per requester
+    /* A thread can have an unscoped request (cancel_unscoped, with the reason in cancel_reason) and one request per
+        requesting Program scoped to that Program (cancel_scoped).  A repeat request from the same requester replaces
+        its reason (if it gives one); a request from another requester never changes it.  @ref QCR_THREAD_CANCEL is
+        set while any request is pending.  All of them are changed only under thread_list.lck.
+
+        A scoped request is only honored if the target thread is executing in that Program or in a call that
+        originated in it (see qore_check_cancel()); it is evaluated by the target thread itself, because the target's
+        Program-context chain is made of stack-allocated ProgramThreadCountContextHelper objects in the target's own
+        frames and therefore cannot be walked safely from another thread.
+    */
+    //! true if an unscoped request is pending
+    /** Also read without the lock by the target thread after it has observed @ref QCR_THREAD_CANCEL: the release
+        store in cancelThread() precedes the request flag
+    */
+    std::atomic<bool> cancel_unscoped{false};
+
+    //! the reason of the pending unscoped request, or nullptr
     QoreStringNode* cancel_reason = nullptr;
 
-    //! program ID scoping a pending cancellation request, or 0 if the request is unscoped
-    /** Set by cancelThread() from the requesting thread's Program context; a scoped request is
-        only honored if the target thread is executing in that Program or in a call that
-        originated in it (see qore_check_cancel()).
-
-        The scope is evaluated by the target thread itself, because the target's Program-context
-        chain is made of stack-allocated ProgramThreadCountContextHelper objects in the target's
-        own frames and therefore cannot be walked safely from another thread.
-    */
-    std::atomic<qore_program_id_t> cancel_scope_pgm_id{0};
+    //! the pending scoped requests, one per requesting Program, oldest first
+    scoped_cancel_requests_t cancel_scoped;
 
     //! the condition the thread is blocked on in a cancellable wait, or nullptr; guarded by the wait registry lock
     /** Registered by qore_cond_wait_cancellable() (QoreCondition::waitWithInterrupt()) before the thread checks
@@ -255,19 +275,21 @@ public:
     */
     DLLLOCAL void closeCancelWakeup();
 
-    //! Clears any pending cancellation request and its reason; must be called with thread_list.lck held
-    /** The lock serializes the reason string against a concurrent cancelThread() call, which would
-        otherwise be able to replace (and deref) it between the read and the deref here.
+    //! Clears the given request bits; must be called with thread_list.lck held
+    /** With @ref QCR_THREAD_CANCEL, every pending request of every requester and its reason are discarded.  The lock
+        serializes the reason strings against a concurrent cancelThread() call, which would otherwise be able to
+        replace (and deref) one between the read and the deref here.
     */
-    DLLLOCAL void clearCancelState(unsigned bits = QCR_ALL) {
-        cancel_requested.fetch_and(~bits, std::memory_order_release);
-        if (bits & QCR_THREAD_CANCEL) {
-            cancel_scope_pgm_id.store(0, std::memory_order_release);
-            if (cancel_reason) {
-                cancel_reason->deref();
-                cancel_reason = nullptr;
+    DLLLOCAL void clearCancelState(unsigned bits = QCR_ALL);
+
+    //! returns the pending request scoped to the given Program, or nullptr; must be called with thread_list.lck held
+    DLLLOCAL QoreScopedCancelRequest* findScopedCancel(qore_program_id_t pgm_id) {
+        for (QoreScopedCancelRequest& r : cancel_scoped) {
+            if (r.pgm_id == pgm_id) {
+                return &r;
             }
         }
+        return nullptr;
     }
 
     DLLLOCAL void allocate(tid_node* tn, int stat = QTS_NA);
@@ -682,29 +704,36 @@ public:
         return entry[tid];
     }
 
-    //! Get a reference to the cancel reason for the given thread, or nullptr if there is none
-    /** The reference is acquired under the lock, so the string cannot be replaced and freed by a
-        concurrent cancelThread() call while the caller is using it; the caller owns the reference
-        returned.
+    //! Returns true if the given thread has a pending unscoped cancellation request; does not take the lock
+    /** Only meaningful after @ref QCR_THREAD_CANCEL has been observed: acquire pairs with the release store in
+        cancelThread(), which records the request before it sets the flag.
     */
-    DLLLOCAL QoreStringNode* getCancelReasonRef(int tid) {
-        AutoLocker al(lck);
-        QoreStringNode* rv = (tid >= 0 && tid < MAX_QORE_THREADS) ? entry[tid].cancel_reason : nullptr;
-        return rv ? rv->stringRefSelf() : nullptr;
+    DLLLOCAL bool hasUnscopedCancelRequest(int tid) const {
+        return tid >= 0 && tid < MAX_QORE_THREADS && entry[tid].cancel_unscoped.load(std::memory_order_acquire);
     }
 
-    //! Get the program ID scoping the pending cancellation request for the given thread
-    /** @return the program ID that the target must be executing in (or under) for the request to
-        be honored, or 0 if the request is unscoped
+    //! the function with which takeCancelRequest() asks the target thread whether a request scoped to a Program
+    //! applies to it
+    typedef bool (*cancel_scope_applies_t)(const ThreadData* td, qore_program_id_t scope_pgm_id);
 
-        Acquire pairs with the release store in cancelThread(), which publishes the scope before
-        the request flag; a thread that has observed the flag therefore observes the scope.
+    //! Selects the pending cancellation request to deliver to the calling thread; acquires the lock internally
+    /** Must be called by the target thread itself.  The unscoped request applies if it is pending; otherwise every
+        scoped request is evaluated with \a applies, and the oldest that applies is selected.  The scoped requests
+        that do not apply are dropped, whatever the order of the requests; those that apply are left pending, as are
+        requests made after the lock was released.  @ref QCR_THREAD_CANCEL is cleared if no request is pending any more.
+
+        @param tid the calling thread's TID
+        @param td the calling thread's data, passed to \a applies
+        @param applies tells whether a request scoped to a Program applies to the calling thread
+        @param reason if not nullptr, set to a reference to the reason of the request selected (nullptr if it has
+        none); the caller owns it
+
+        @return true if a request applies to the calling thread
+
+        Does not throw.
     */
-    DLLLOCAL qore_program_id_t getCancelScopeProgramId(int tid) const {
-        return (tid >= 0 && tid < MAX_QORE_THREADS)
-            ? entry[tid].cancel_scope_pgm_id.load(std::memory_order_acquire)
-            : 0;
-    }
+    DLLLOCAL bool takeCancelRequest(int tid, const ThreadData* td, cancel_scope_applies_t applies,
+            QoreStringNode** reason);
 
     //! Mark a thread entry so that pthread_detach() is not called on exit
     /** Used for the main (initial) thread which is not created by pthread_create()
@@ -758,18 +787,12 @@ public:
 #endif
 
     //! Clear cancellation for the given thread; acquires lock internally
-    DLLLOCAL void clearCancel(int tid);
-
-    //! Drop a cancellation request that the target found to be out of scope; acquires lock internally
-    /** The request is only cleared if its scope is unchanged, so that a request delivered after the
-        scope was evaluated is left pending for the next cancellation check point instead of being
-        silently lost.  A new request with the same scope would be evaluated identically, so
-        clearing it is harmless.
-
-        @param tid the thread whose request should be dropped
-        @param scope_pgm_id the scope that was evaluated and found not to apply
+    /** @param tid the thread
+        @param scope_pgm_id 0 to discard every pending request, otherwise only the request scoped to this Program is
+        discarded (a clear made by code with a sandbox scope): the unscoped request and the requests of other Programs
+        stay pending
     */
-    DLLLOCAL void dropCancelRequest(int tid, qore_program_id_t scope_pgm_id);
+    DLLLOCAL void clearCancel(int tid, qore_program_id_t scope_pgm_id = 0);
 
     //! Gets the name of the active thread with the given ID; returns -1 if there is no such thread; acquires lck
     /** Only defined on platforms with thread names (QORE_HAVE_THREAD_NAME)

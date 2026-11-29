@@ -1,0 +1,172 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the effective IPV6_V6ONLY option of dual-stack and explicit IPv6 binds and its system default
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Socket::getSocketInfo() reports the effective IPV6_V6ONLY option of an IPv6 socket as the "v6only" key, and so
+    does the listener information of HttpServer; the key is not present for IPv4 and UNIX socket addresses, nor in
+    the peer information (issue #7951).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires ../../../TestSocketDir.qm
+
+%exec-class SocketInfoV6OnlyTest
+
+class SocketInfoV6OnlyTest inherits QUnit::Test {
+    constructor() : Test("SocketInfoV6OnlyTest", "1.0") {
+        addTestCase("a socket bound without a host is a dual-stack socket", \dualStackTest());
+        addTestCase("a socket bound to :: has the system default", \explicitWildcardTest());
+        addTestCase("an IPv6-only socket reports v6only", \forcedTest());
+        addTestCase("the key is not present for IPv4, UNIX and peer addresses", \nonIpv6Test());
+        addTestCase("the listener information of HttpServer reports v6only", \httpServerTest());
+        set_return_value(main());
+    }
+
+    dualStackTest() {
+        Socket s();
+        on_exit s.close();
+        s.bindINET(NOTHING, "0", True);  # all-interfaces: a bind without a host is the dual-stack bind tested
+        hash<auto> info = s.getSocketInfo(False);
+        if (info.family != AF_INET6) {
+            # the system has no IPv6: the bind fell back to the IPv4 wildcard address
+            assertEq(AF_INET, info.family);
+            assertFalse(info.hasKey("v6only"));
+            testSkip("IPv6 is not available");
+        }
+        assertEq(False, info.v6only);
+
+        # the dual-stack socket serves an IPv4 client
+        s.listen();
+        Socket client();
+        on_exit client.close();
+        client.connect("127.0.0.1:" + info.port, 10s);
+        Socket accepted = s.accept(10s);
+        on_exit accepted.close();
+        assertTrue(accepted.isOpen());
+
+        # the peer information has no v6only key
+        assertFalse(accepted.getPeerInfo(False).hasKey("v6only"));
+    }
+
+    explicitWildcardTest() {
+        *bool expected = getSystemV6OnlyDefault();
+        if (!exists expected) {
+            testSkip("the system default of IPV6_V6ONLY cannot be read on this platform");
+        }
+        Socket s();
+        on_exit s.close();
+        try {
+            s.bindINET("::", "0", True);  # all-interfaces: the IPv6 wildcard has the system default tested
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("IPv6 is not available: %s: %s", ex.err, ex.desc));
+        }
+        hash<auto> info = s.getSocketInfo(False);
+        assertEq(AF_INET6, info.family);
+        assertEq(expected, info.v6only);
+    }
+
+    forcedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hook that forces IPV6_V6ONLY is only in debug builds");
+        }
+        bool prev = call_function("dbg_socket_force_v6only", True);
+        on_exit call_function("dbg_socket_force_v6only", prev);
+
+        Socket s();
+        on_exit s.close();
+        try {
+            s.bindINET("::1", "0", True);
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("IPv6 is not available: %s: %s", ex.err, ex.desc));
+        }
+        hash<auto> info = s.getSocketInfo(False);
+        assertEq(AF_INET6, info.family);
+        assertEq(True, info.v6only);
+
+        # also through the async socket info operation of a listening socket
+        s.listen();
+        assertEq(True, s.getSocketInfo(True).v6only);
+    }
+
+    nonIpv6Test() {
+        {
+            Socket s();
+            on_exit s.close();
+            s.bindINET("127.0.0.1", "0", True);
+            hash<auto> info = s.getSocketInfo(False);
+            assertEq(AF_INET, info.family);
+            assertFalse(info.hasKey("v6only"));
+        }
+
+        if (PlatformOS != "Windows") {
+            TestSocketDir dir();
+            string path = dir.path + "/s";
+            Socket s();
+            on_exit s.close();
+            s.bindUNIX(path);
+            hash<auto> info = s.getSocketInfo(False);
+            assertEq(AF_UNIX, info.family);
+            assertFalse(info.hasKey("v6only"));
+        }
+    }
+
+    httpServerTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+
+        # an IPv4 listener has no v6only key
+        hash<auto> h = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        assertFalse(server.getListenerInfo(h.id).hasKey("v6only"));
+
+        # a listener on all interfaces is a dual-stack listener
+        # all-interfaces: a listener without a host is the dual-stack listener tested
+        hash<auto> all = server.addListener(<HttpListenerOptionInfo>{"service": 0});
+        hash<auto> info = server.getListenerInfo(all.id);
+        if (info.family == AF_INET6) {
+            assertEq(False, info.v6only);
+            assertEq(False, server.getListeners(){all.id}.v6only);
+        } else {
+            assertFalse(info.hasKey("v6only"));
+        }
+    }
+
+    #! returns the system default of IPV6_V6ONLY, or NOTHING if it cannot be read
+    private *bool getSystemV6OnlyDefault() {
+        if (PlatformOS == "Linux") {
+            try {
+                return ReadOnlyFile::readTextFile("/proc/sys/net/ipv6/bindv6only").toInt() != 0;
+            } catch () {
+                return;
+            }
+        }
+        if (PlatformOS == "Darwin") {
+            *string v = trim(backquote("/usr/sbin/sysctl -n net.inet6.ip6.v6only 2>/dev/null"));
+            return v =~ /^[01]$/ ? v.toInt() != 0 : NOTHING;
+        }
+    }
+}

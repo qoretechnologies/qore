@@ -281,6 +281,11 @@ module FileDataProvider {
       that file; the root directory must not hold hard links to files that the users of the provider may not reach
     - on Windows, a path is checked by its name before it is used, without the pinning of the file reached against a
       concurrent change of the path
+    - the \c SANDBOX-ERROR of a refused path names the path and the root directory, except for code restricted from
+      external information (see
+      @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
+      code that the provider is lent to: it names the path as that code gave it (or, for a link in a directory that
+      a \c delete removes, relative to the root directory) and not the root directory
 
     @section filedataprovider_relnotes Release Notes
 
@@ -299,6 +304,9 @@ module FileDataProvider {
       raises \c INVALID-ENCODING, \c "latin1" returns text that is not valid as \c ISO-8859-1, \c "keep" returns it
       without a check (see @ref encoding_errors)
       (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
+    - the error of a refused path names no host directory to code restricted from external information (see
+      @ref filedataprovider_root_lock)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7927">issue 7927</a>)
 
     @subsection filedataprovider_v2_1_2 FileDataProvider v2.1.2
     - now respects the root directory provided by a connection
