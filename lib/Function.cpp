@@ -1983,9 +1983,9 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
             // a Program that is not a module's keeps its own restrictions of the options that module code takes from
             // its own Program, as when a method call of the class enters it from module code
             // (CodeEvaluationHelper::initImpl(), qore#8053); suspended whatever the caller is, as module code can also
-            // make the access while the owner is the current Program or the Program context of the call (as in
-            // Reflection::StaticMember::getValue(), which enters the Program of the class), and the replacement only
-            // ever lifts restrictions of the owner
+            // make the access while the owner is the current Program or the Program context of the call (when C++ code
+            // that module code calls enters the owner with QoreExternalProgramContextHelper, as the reflection module
+            // does for a Class object that names it), and the replacement only ever lifts restrictions of the owner
             RuntimeModuleOwnAccessSuspendHelper own_access;
             denied = qore_denied_domains(domain, runtime_get_effective_parse_options_for(owner));
         }

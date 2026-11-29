@@ -57,7 +57,7 @@ public namespace MemberAccessorCaller {
         return run(auto sub () { remove o.dyn; return "removed"; });
     }
 
-    #! reads the declared member held in external storage through reflection, which enters the Program of the class
+    #! reads the declared member held in external storage through reflection
     public auto sub reflectRead(object o) {
         return run(auto sub () {
             NormalMember m = Class::getClass(o).getMember("field");
@@ -75,7 +75,7 @@ public namespace MemberAccessorCaller {
     }
 
     #! reads the static variable held in external storage of the class of the object (through reflection, as module
-    #! code cannot name the class, which another Program owns), which enters the Program of the class
+    #! code cannot name the class, which another Program owns)
     public auto sub readStatic(object o) {
         return run(auto sub () { return Class::getClass(o).getStaticMember("sfield").getValue(); });
     }

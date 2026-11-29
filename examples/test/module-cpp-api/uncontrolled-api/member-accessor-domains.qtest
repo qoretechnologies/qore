@@ -496,8 +496,7 @@ object sub mkf(bool fs) { return RestrictedBuiltinProbe::makeField(fs); }", "mem
         # module code takes the filesystem and network options from its own Program, which has no restrictions; the
         # builtin code of a class that a Program restricted from the domain of the class owns runs as a method of the
         # class, which enters that Program and is decided against its options, whatever code makes the access
-        # (qore#8026, as qore#8053 for a method call); also when module code makes it through reflection, which
-        # enters the Program of the class
+        # (qore#8026, as qore#8053 for a method call); also when module code makes it through reflection
         foreach hash<auto> i in (ModuleCallerDomains.pairIterator()) {
             int domain = i.value[0];
             int po = i.value[1];
