@@ -2042,6 +2042,7 @@ public class HttpAsyncSocketIoController {
         @assert(target, "target cannot be null");
         @assert(!ssl || (cert && key), "SSL mode requires certificate and key");
         string lhash = listener.uniqueHash();
+        int registration;
 
         {
             AutoWriteLock al(m);
@@ -2051,8 +2052,9 @@ public class HttpAsyncSocketIoController {
             }
             @assert(!listeners{lhash}, "listener already registered: %s", lhash);
             listener_states{lhash} = newDrainState(http_listener ?? listener, http_listener);
+            registration = ++registration_seq;
             listeners{lhash} = <HttpListenerInfo>{
-                "registration": ++registration_seq,
+                "registration": registration,
                 "listener": listener,
                 "target": target,
                 "ssl": ssl,
@@ -2071,7 +2073,7 @@ public class HttpAsyncSocketIoController {
 
         # Submit N concurrent accept operations
         for (int i = 0; i < DefaultAcceptOps; ++i) {
-            submitAcceptOp(listener, target, ssl, cert, key, http_version, lhash);
+            submitAcceptOp(listener, target, ssl, cert, key, http_version, lhash, registration);
         }
 
         @debug(log(LoggerLevel::DEBUG, "addListener: registered listener %s with %d accept ops",
@@ -2089,7 +2091,7 @@ public class HttpAsyncSocketIoController {
     */
     private submitAcceptOpLater(Socket listener, HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
-            string http_version, string owner, int delay) {
+            string http_version, string owner, int registration, int delay) {
         HttpAsyncSocketIoController ctrl @= self;
         # the timer is added and recorded under the lock, which the timer takes when it fires, so that it forgets
         # itself only after it has been recorded; it is added only for a registration of the listener that is
@@ -2099,7 +2101,9 @@ public class HttpAsyncSocketIoController {
         if (!li || stopping || server_draining || stopped_accepting{owner}) {
             return;
         }
-        int registration = li.registration;
+        if (registration && li.registration != registration) {
+            return;
+        }
         hash<string, int> timer;
         timer.id = controller.addTimerDelay(delay, sub () {
             bool go;
@@ -2115,11 +2119,13 @@ public class HttpAsyncSocketIoController {
             if (!go) {
                 return;
             }
+            # the registration is checked once more by submitAcceptOp(), under the lock that serializes the submission
+            # with the removal and the stop of the listener, so a removal that follows the check above is not missed
             try {
-                ctrl.submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
+                ctrl.submitAcceptOp(listener, target, ssl, cert, key, http_version, owner, registration);
             } catch (hash<ExceptionInfo> ex) {
-                ctrl.log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner, ex.err,
-                    ex.desc);
+                ctrl.logAcceptSafe(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner,
+                    ex.err, ex.desc);
             }
         }, owner);
         accept_timers{owner}{timer.id.toString()} = True;
@@ -2754,8 +2760,20 @@ public class HttpAsyncSocketIoController {
             removed_listeners{conn_listener_hash} := removed_listener;
             have_removed_listeners = True;
         }
-        # Cancel accept operations (owned by the listener hash)
-        controller.cancelByOwner(lhash);
+        # Cancel accept operations (owned by the listener hash); the listener stops accepting under the lock that
+        # serializes the submission of an accept operation, so that none is submitted after the cancel, whether it is
+        # a replenishment or the retry of a timer (qore#8029)
+        {
+            accept_submit_m.lock();
+            on_exit accept_submit_m.unlock();
+            if (linfo) {
+                AutoWriteLock al(m);
+                if (listeners{lhash}) {
+                    stopped_accepting{lhash} = True;
+                }
+            }
+            controller.cancelByOwner(lhash);
+        }
 
         # Cancel all connection operations on this listener
         # Connection ops use the connection unique hash (uh) as owner,
@@ -3113,9 +3131,10 @@ public class HttpAsyncSocketIoController {
     #! Submits an accept operation to the controller
     private submitAcceptOp(Socket listener, HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
-            string http_version, string owner) {
-        # serialized with stopAccepting(): no accept operation is submitted for a listener whose stop has started
-        # (qore#7690)
+            string http_version, string owner, int registration = 0) {
+        # serialized with stopAccepting() and removeListener(): no accept operation is submitted for a listener whose
+        # stop or removal has started (qore#7690), nor for a registration that is not the listener's: a listener that
+        # was removed and added again under the same hash is not served by work of its earlier registration (qore#8029)
         accept_submit_m.lock();
         on_exit accept_submit_m.unlock();
         int seq;
@@ -3125,9 +3144,11 @@ public class HttpAsyncSocketIoController {
         int cnt_after;
         {
             AutoWriteLock al(m);
-            if (stopped_accepting{owner}) {
+            *hash<HttpListenerInfo> li = listeners{owner};
+            if (!li || stopped_accepting{owner} || (registration && li.registration != registration)) {
                 return;
             }
+            registration = li.registration;
             seq = ++accept_seq;
             cnt_before = accept_counts{owner} ?? 0;
             accept_counts{owner} = cnt_before + 1;
@@ -3167,7 +3188,7 @@ public class HttpAsyncSocketIoController {
             }
         }
 
-        op.setCompletionContext(self, listener, target, http_version, owner);
+        op.setCompletionContext(self, listener, target, http_version, owner, registration);
         controller.submit(<SocketPollOperationInfo>{
             "sock": listener,
             "spop": op,
@@ -3201,7 +3222,7 @@ public class HttpAsyncSocketIoController {
     handleAcceptResult(hash<SocketPollResultInfo> result, Socket listener,
             HttpAsyncTarget target, bool ssl, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key,
-            string http_version, string owner) {
+            string http_version, string owner, int registration = 0) {
         # Decrement accept count
         int cnt_before;
         int cnt_after;
@@ -3232,10 +3253,14 @@ public class HttpAsyncSocketIoController {
         bool backoff_ended = False;
         {
             AutoWriteLock al(m);
-            has_listener = exists listeners{owner};
+            *hash<HttpListenerInfo> li = listeners{owner};
+            # the result of an operation of an earlier registration of the listener, which was removed and added
+            # again under the same hash, is not the current listener's: it leaves no state and replenishes nothing
+            has_listener = li && (!registration || li.registration == registration);
             # a series of errors is recorded only for a listener that is registered and accepts connections: the
-            # result of a listener that was removed or has stopped accepting leaves no state behind
-            if (has_listener && !stopped_accepting{owner}) {
+            # result of a listener that was removed, or has stopped accepting or is draining with its server, leaves
+            # no state behind
+            if (has_listener && !server_draining && !stopped_accepting{owner}) {
                 if (result.ex) {
                     retry_delay = accept_backoff.error(owner);
                     backoff_started = retry_delay > 0 && accept_backoff.getErrors(owner) == 2;
@@ -3255,12 +3280,14 @@ public class HttpAsyncSocketIoController {
         if (do_replenish) {
             try {
                 if (retry_delay > 0) {
-                    submitAcceptOpLater(listener, target, ssl, cert, key, http_version, owner, retry_delay);
+                    submitAcceptOpLater(listener, target, ssl, cert, key, http_version, owner, registration,
+                        retry_delay);
                 } else {
-                    submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
+                    submitAcceptOp(listener, target, ssl, cert, key, http_version, owner, registration);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s",
+                # a logger that fails must not keep the accepted connection from being handled below
+                logAcceptSafe(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s",
                     owner, ex.err, ex.desc);
             }
         } else {
@@ -3279,7 +3306,7 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.ex) {
-            log(LoggerLevel::WARN, "Accept error: %s: %s", result.ex.err, result.ex.desc);
+            logAcceptSafe(LoggerLevel::WARN, "Accept error: %s: %s", result.ex.err, result.ex.desc);
             return;
         }
 
