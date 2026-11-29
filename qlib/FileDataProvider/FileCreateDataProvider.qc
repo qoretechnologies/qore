@@ -83,7 +83,8 @@ public class FileCreateDataProvider inherits FileDataProviderBase {
             f.write(req."data");
         });
         return {
-            "path": req.path,
+            # relative to the root directory for code restricted from external information (qore#7954)
+            "path": getResponsePath(req.path),
         };
     }
 
