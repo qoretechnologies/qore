@@ -72,6 +72,7 @@ QoreIRInterpreter::execute IRCallFrame::releaseReferences
 QoreIRInterpreter::execute qore_list_private::getEntryReference
 # the environment flags tested on the interpreter's paths
 QoreIRInterpreter::execute QoreEnvFlag::get
-# the AST interpreter's read of a local variable
+# the AST interpreter's read of a local variable: it calls LocalVar::evalInline() and tryEvalInline(), which are
+# always inlined; these lines fail if it calls the variants of the other callers (eval(), tryEval()) out of line
 VarRefNode::evalRaw LocalVar::eval
 VarRefNode::evalRaw LocalVar::tryEval
