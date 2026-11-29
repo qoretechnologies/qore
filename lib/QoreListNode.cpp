@@ -1668,8 +1668,9 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
             str.concat('-');
             QoreValue v = li.getValue();
             qore_type_t vtype = v.getType();
-            if (vtype == NT_LIST || vtype == NT_OBJECT) {
-                // List or object value: newline then indented content
+            if ((vtype == NT_LIST && !v.get<const QoreListNode>()->empty()) || vtype == NT_OBJECT) {
+                // List or object value: newline then indented content; an empty list is a simple value ("- []"),
+                // formatted below, as it is elsewhere (qore#7997)
                 str.concat('\n');
                 if (v.getAsString(str, foff - 2, xsink))
                     return -1;
@@ -1682,8 +1683,9 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                     hi.next();
                     QoreValue hv = hi.get();
                     qore_type_t hvtype = hv.getType();
-                    if (!q_yaml_block_value(hvtype)) {
-                        // Simple single-key hash: output inline "- key: value"
+                    if (!q_yaml_block_value(hvtype) || q_yaml_empty_container(hv)) {
+                        // Simple single-key hash: output inline "- key: value"; an empty container is inline too
+                        // ("- key: []"), as in a hash of several keys (qore#7997)
                         str.concat(' ');
                         str.sprintf("%s: ", hi.getKey());
                         if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
@@ -1707,18 +1709,10 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                         }
                         first = false;
                         str.sprintf("%s:", hhi.getKey());
-                        QoreValue hv = hhi.get();
-                        qore_type_t hvtype = hv.getType();
-                        if (q_yaml_block_value(hvtype)) {
-                            // complex value: newline and indent
-                            str.concat('\n');
-                            if (hv.getAsString(str, foff - 4, xsink))
-                                return -1;
-                        } else {
-                            // simple value: space and inline
-                            str.concat(' ');
-                            if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
-                                return -1;
+                        // the value as in a hash that is not in a list: an empty container is inline ("a: {}"), a
+                        // container with entries on lines of its own (qore#7997)
+                        if (q_yaml_block_entry_value(str, hhi.get(), foff - 4, xsink)) {
+                            return -1;
                         }
                     }
                 }
