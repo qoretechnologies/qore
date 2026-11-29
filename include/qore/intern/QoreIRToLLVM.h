@@ -1913,6 +1913,9 @@ private:
     // With ref_fast_variant (the callee), the fast entry is a reference parameter fast entry (issue #7271): the call
     // binds the reference parameters on the runtime stack before it calls it, and the fallback makes the call when an
     // argument does not match its parameter.
+    // With box_result (a method call that can run an override of the callee, whose return type does not bind the
+    // override's value, qore#8037), the result is boxed: the native result of the fast entry is boxed, and the
+    // fallback's result is not converted to the callee's native return kind.
     DLLLOCAL llvm::Value* emitAotBatchFastEntryOrFallback(llvm::Module& module,
             llvm::Function* llvm_func, const QoreIRInstruction* inst,
             int32_t slot, llvm::Function* fast_fn,
@@ -1930,7 +1933,8 @@ private:
             bool require_exact_object_class = false,
             const std::vector<uint8_t>* date_kind_guards = nullptr,
             const FastEntryTakeOver* take_over = nullptr,
-            const AbstractQoreFunctionVariant* ref_fast_variant = nullptr);
+            const AbstractQoreFunctionVariant* ref_fast_variant = nullptr,
+            bool box_result = false);
 
     //! Returns the argument cleanup array to give to the cold call through the runtime of a call that a fast path makes
     //! without it, which cannot unwind: an array of slots of its own, holding the values of @a arg_cleanups' slots

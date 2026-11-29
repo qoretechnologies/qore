@@ -12133,8 +12133,11 @@ llvm::Value* QoreIRToLLVM::emitAOTObjectGetter(const BatchCalleeInfo& info,
         BatchCalleeReturnKind& return_kind) {
     llvm::Value* member_name = builder->CreateGlobalString(
         info.object_getter_member, "object_getter_member");
+    // a call that can run an override of the getter gives its value boxed: the getter's declared return type does
+    // not bind the override (qore#8037)
     return_kind = !rejects_nothing
             || QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_OBJECT_GETTER")
+            || qore_ir_method_call_may_run_override(nullptr, variant)
         ? BatchCalleeReturnKind::Boxed
         : qore_ir_get_fast_entry_return_kind(
             variant, rejects_nothing, current_ir_func);
@@ -12198,9 +12201,12 @@ llvm::Value* QoreIRToLLVM::emitAOTObjectSetGet(
         BatchCalleeReturnKind& return_kind) {
     llvm::Value* member_name = builder->CreateGlobalString(
         info.object_set_get_member, "object_set_get_member");
+    // a call that can run an override of the method gives its value boxed: the method's declared return type does
+    // not bind the override (qore#8037)
     return_kind = !rejects_nothing
             || QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_OBJECT_SET_GET")
             || QORE_ENV_IS_SET("QORE_DISABLE_NATIVE_FAST_RETURNS")
+            || qore_ir_method_call_may_run_override(nullptr, variant)
         ? BatchCalleeReturnKind::Boxed
         : proven_return_kind != BatchCalleeReturnKind::Boxed
             ? proven_return_kind
@@ -15195,7 +15201,8 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
         bool require_exact_object_class,
         const std::vector<uint8_t>* date_kind_guards,
         const FastEntryTakeOver* take_over,
-        const AbstractQoreFunctionVariant* ref_fast_variant) {
+        const AbstractQoreFunctionVariant* ref_fast_variant,
+        bool box_result) {
     // the location stores made before the call, made on each path (qore_llvm_sink_stores())
     std::vector<llvm::StoreInst*> trailing_stores = qore_llvm_location_stores(builder->GetInsertBlock(),
         loc_cache_ptr, call_site_cache_ptr);
@@ -15540,6 +15547,12 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
                 module, arg_cleanups, nargs, summary_nothrow);
         }
     }
+    const bool box_native_result = box_result && callee_info.return_kind != BatchCalleeReturnKind::Boxed;
+    if (box_native_result) {
+        // the fallback can run an override, whose value can be of any type: the result is boxed on both paths
+        fast_result = boxNative(fast_result);
+        assert(fast_result);
+    }
     builder->CreateBr(merge_bb);
     fast_bb = builder->GetInsertBlock();
 
@@ -15615,7 +15628,9 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             fallback_result = builder->CreateCall(helper, fallback_args);
         }
     }
-    fallback_result = emitFallbackResultToFastReturnKind(module, callee_info, fallback_result);
+    if (!box_native_result) {
+        fallback_result = emitFallbackResultToFastReturnKind(module, callee_info, fallback_result);
+    }
     builder->CreateBr(merge_bb);
     fallback_bb = builder->GetInsertBlock();
 
@@ -31692,15 +31707,22 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     if (self_take_over) {
                         slots = fastEntryTakeOverSlots(direct_inst->variant, *aot_self_batch_callee, given_slots);
                     }
+                    // the declared return type of a method does not bind an override that the call can run: the result
+                    // is boxed (qore#8037)
+                    const bool self_box_result = qore_ir_method_call_may_run_override(direct_inst->method,
+                        direct_inst->variant);
                     call_result = emitAotBatchFastEntryOrFallback(module, llvm_func,
                         inst, slot, aot_self_batch_fn, *aot_self_batch_callee,
                         raw_args, raw_arg_ids, boxed_args, args_array, arg_cleanups,
                         nargs, has_arg_cleanups,
                         "qore_rt_call_method_fast_aot",
                         "qore_rt_call_method_fast_aot_consume_args", error, nullptr, UINT32_MAX, nullptr, nullptr,
-                        false, nullptr, self_take_over ? &slots : nullptr);
+                        false, nullptr, self_take_over ? &slots : nullptr, nullptr, self_box_result);
                     if (!call_result) {
                         return false;
+                    }
+                    if (self_box_result) {
+                        call_return_kind = BatchCalleeReturnKind::Boxed;
                     }
                     if (QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_METHOD_EFFECT_SUMMARY")) {
@@ -31941,15 +31963,22 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     if (self_take_over) {
                         slots = fastEntryTakeOverSlots(invoke_inst->variant, *aot_self_batch_callee, given_slots);
                     }
+                    // the declared return type of a method does not bind an override that the call can run: the result
+                    // is boxed (qore#8037)
+                    const bool self_box_result = qore_ir_method_call_may_run_override(invoke_inst->method,
+                        invoke_inst->variant);
                     call_result = emitAotBatchFastEntryOrFallback(module, llvm_func,
                         inst, slot, aot_self_batch_fn, *aot_self_batch_callee,
                         raw_args, raw_arg_ids, boxed_args, args_array, arg_cleanups,
                         nargs, has_arg_cleanups,
                         "qore_rt_call_method_fast_aot",
                         "qore_rt_call_method_fast_aot_consume_args", error, nullptr, UINT32_MAX, nullptr, nullptr,
-                        false, nullptr, self_take_over ? &slots : nullptr);
+                        false, nullptr, self_take_over ? &slots : nullptr, nullptr, self_box_result);
                     if (!call_result) {
                         return false;
+                    }
+                    if (self_box_result) {
+                        call_return_kind = BatchCalleeReturnKind::Boxed;
                     }
                     if (QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_METHOD_EFFECT_SUMMARY")) {
@@ -33342,6 +33371,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     result_needs_cleanup =
                         call_return_kind == BatchCalleeReturnKind::Boxed;
                 } else if (!call_result && aot_object_batch_callee) {
+                    // the declared return type of a method does not bind an override that the call can run: the result
+                    // is boxed (qore#8037)
+                    const bool object_box_result = qore_ir_method_call_may_run_override(direct_inst->method,
+                        direct_inst->variant);
                     call_result = emitAotBatchFastEntryOrFallback(module, llvm_func,
                         inst, slot, aot_object_batch_fn, *aot_object_batch_callee,
                         object_raw_args, object_raw_arg_ids, object_boxed_args,
@@ -33351,7 +33384,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         base_boxed, inst->operands[0].id,
                         "qore_rt_dot_eval_object_method_direct_aot_throwing",
                         "qore_rt_dot_eval_method_direct_aot_consume_args_throwing",
-                        aot_object_batch_requires_exact_class, nullptr, object_take_over ? &object_slots : nullptr);
+                        aot_object_batch_requires_exact_class, nullptr, object_take_over ? &object_slots : nullptr,
+                        nullptr, object_box_result);
                     if (!call_result) {
                         return false;
                     }
@@ -33362,7 +33396,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         call_may_modify_runtime_locals = false;
                         call_effect_info = aot_object_batch_callee;
                     }
-                    call_return_kind = aot_object_batch_callee->return_kind;
+                    call_return_kind = object_box_result ? BatchCalleeReturnKind::Boxed
+                        : aot_object_batch_callee->return_kind;
                     result_needs_cleanup = call_return_kind
                         == BatchCalleeReturnKind::Boxed;
                 } else if (!call_result) {
@@ -34158,6 +34193,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     result_needs_cleanup =
                         call_return_kind == BatchCalleeReturnKind::Boxed;
                 } else if (aot_object_batch_callee) {
+                    // the declared return type of a method does not bind an override that the call can run: the result
+                    // is boxed (qore#8037)
+                    const bool object_box_result = qore_ir_method_call_may_run_override(invoke_inst->method,
+                        invoke_inst->variant);
                     call_result = emitAotBatchFastEntryOrFallback(module, llvm_func,
                         inst, slot, aot_object_batch_fn, *aot_object_batch_callee,
                         object_raw_args, object_raw_arg_ids, object_boxed_args,
@@ -34167,7 +34206,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         base_boxed, inst->operands[0].id,
                         "qore_rt_dot_eval_object_method_direct_aot_throwing",
                         "qore_rt_dot_eval_method_direct_aot_consume_args_throwing",
-                        aot_object_batch_requires_exact_class, nullptr, object_take_over ? &object_slots : nullptr);
+                        aot_object_batch_requires_exact_class, nullptr, object_take_over ? &object_slots : nullptr,
+                        nullptr, object_box_result);
                     if (!call_result) {
                         return false;
                     }
@@ -34178,7 +34218,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         call_may_modify_runtime_locals = false;
                         call_effect_info = aot_object_batch_callee;
                     }
-                    call_return_kind = aot_object_batch_callee->return_kind;
+                    call_return_kind = object_box_result ? BatchCalleeReturnKind::Boxed
+                        : aot_object_batch_callee->return_kind;
                     result_needs_cleanup = call_return_kind
                         == BatchCalleeReturnKind::Boxed;
                 } else {
