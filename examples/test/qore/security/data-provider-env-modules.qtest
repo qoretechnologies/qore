@@ -42,7 +42,9 @@ class DataProviderEnvModulesTest inherits QUnit::Test {
         string module_dir = ENV.QORE_MODULE_DIR ?? (get_script_dir() + "/../../../../qlib");
         list<string> pass = (sprintf("QORE_MODULE_DIR=%s", quote(module_dir)),);
         foreach string var in (PassedEnv) {
+            # live-provider-optin: PassedEnv names the search path and qore's own directories, no credentials
             if (exists ENV{var}) {
+                # live-provider-optin: PassedEnv names the search path and qore's own directories, no credentials
                 pass += sprintf("%s=%s", var, quote(ENV{var}));
             }
         }
