@@ -6402,6 +6402,12 @@ bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
         why = "the split is disabled";
         return false;
     }
+    // the JIT compiles the native body of a function that has one (QoreIRFunction::nativeBody()): a split of the
+    // other body would be lost, and the function compiled whole
+    if (fn.native_throw_body) {
+        why = "the function is compiled from a separate native body";
+        return false;
+    }
     // a deopt in a helper would leave the coordinator running (v1: never split; no lowering makes a guard with a
     // deopt target now)
     if (qore_ir_function_may_deopt(fn)) {

@@ -9822,9 +9822,12 @@ void UserVariantBase::attemptJITCompilation() const {
     std::shared_ptr<QoreIRFunction> split_ir;
     if (statements && jit_split_candidate(*ir)) {
         // without loop-invariant code motion, which hoists values that a region cannot take in, as for the
-        // candidates of the outlining of qcc
+        // candidates of the outlining of qcc; lowered as the body that native code is compiled from (ir is the
+        // native body of a function with a throw-dismissal fallthrough), so that the copy has no native body of its
+        // own, which QoreJIT::compileFunctionInternal() would compile instead of the split copy
         split_ir.reset(lowerIRFunction(ir->getDisplayName().c_str(), ir->name, nullptr, nullptr, false, false,
-            /*native_throw_terminates=*/false, /*enable_licm=*/false));
+            /*native_throw_terminates=*/ir->native_throw_terminates, /*enable_licm=*/false));
+        assert(!split_ir || !split_ir->native_throw_body);
     }
     if (split_ir) {
         const AbstractQoreFunctionVariant* split_variant = dynamic_cast<const AbstractQoreFunctionVariant*>(this);
