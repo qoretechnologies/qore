@@ -146,9 +146,40 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         return rest;
     }
 
+    private:internal {
+        #! The program of the code that created the provider (qore#7945)
+        /** Restricted code that is lent the provider is refused its connection and credentials, while restricted code
+            that created it gets them (see
+            @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check"); a copy
+            keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
+            deserializes it, which holds what was serialized
+        */
+        transient *int secret_owner = SandboxManager::getCallerProgramId();
+    }
+
     #! Returns the cached SendCloud credentials (or NOTHING if unknown)
+    /** @throw PERMISSION-DENIED the calling code is restricted and did not create the provider: a data provider does
+        not give restricted code that it is lent the credentials of the connection or client that it was created from
+        (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
+    */
     *hash<auto> getSendCloudCredentials() {
+        if (ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection(secret_owner, "credentials")) {
+            SandboxManager::checkSecretAccess(secret_owner, "credentials");
+        }
         return sc_creds;
+    }
+
+    #! Gives a child that the provider creates its owner, as the child shares its credentials (qore#7945)
+    /** The child is given the owner only if the calling code owns the child: a child that a provider that is lent
+        creates for the code that it is lent to is the owner's, and the method does not make the calling code the
+        owner of an object that it does not own
+    */
+    private giveSecretOwnerTo(SendCloudDataProviderBase child) {
+        *int caller = SandboxManager::getCallerProgramId();
+        if (exists caller && child.secret_owner == caller) {
+            child.secret_owner = secret_owner;
+        }
     }
 
     #! Stores SendCloud credentials so cross-host endpoints (service points) can authenticate

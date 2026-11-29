@@ -433,6 +433,84 @@ unless a sandbox governs the code entered inside it: ask in the code that acts o
 entering the barrier. `examples/test/qore/classes/SandboxManager/sandbox-inherited-methods.qtest` covers each
 resolution path.
 
+#### Identifying the calling code's Program in a builtin
+
+A builtin function or method of a binary module that decides by the code that calls it gets that code's Program with
+`qore_get_builtin_call_site_program()` (`_QORE_HAS_BUILTIN_CALL_SITE_PROGRAM`, `include/qore/QoreSandboxManager.h`),
+called in the builtin's own C++ code before it pushes a stack location of its own or calls Qore code.  It returns
+the Program that compiled the calling code: the Program that the builtin call's frame records, or for code that runs
+in another Program than the one that compiled it, that Program (`qore_foreign_calling_code_program()`).  `getProgram()`
+and `qore_get_call_program_context()` do not name the calling code when the call entered another Program: a method of
+a class that the module created for a Program with `QoreBuiltinClass(QoreProgram*, ...)` runs in that Program, whoever
+calls it.
+
+- A closure, call reference or callback is the code of the Program that created it, wherever it is called and whoever
+  calls it: a function's, closure's or method's body makes its calls with its own Program as their Program context
+  (qore#7394), so the frame of a builtin call that it makes records its Program.
+- Library code is not resolved to the code that it serves (unlike `qore_get_caller_program()`): a builtin that a
+  module's code calls reports the module's Program, which the module resolves itself if it must.
+- A call reference to a builtin is the code of the Program that created it: a Program that hands out such a
+  reference hands out its own identity for the module's checks.  A reference to a builtin that calls by name
+  (`call_function()`, `call_function_args()`, `call_builtin_function()` and similar) hands it out for every builtin
+  of every module.
+- The builtin must have been called by Qore code, directly or through builtins that make their calls in the same
+  Program (`call_function()` with a name): a builtin that makes its calls in another Program
+  (`Program::callFunction()` of a builtin) is not the code that the call is made for, and gives `nullptr`.  A builtin
+  call with no frame of Qore code below it (the first call of a thread, the call that a `background` expression makes
+  itself, also through `call_function()` with a name) reports its frame's Program; for a `background` expression,
+  only if it is the Program that the expression runs in (the `CT_NEWTHREAD` frame `ThreadData::bg_expr_frame`).
+- A call reference or closure records the Program that its call enters, which is not the creating code's for a
+  reference obtained from another Program (`Program::getCallReference()`) or a closure that an expression of another
+  Program creates (`Program::getExpression()`): a frame entered through a call reference or closure whose sandbox
+  provenance does not govern the frame's Program gives `nullptr`.  `QoreSandboxProvenanceHelper`'s constructor for a
+  call reference, which every call of a reference or closure applies, records the call with the frame of the code
+  that makes it, that code's Program and the Program that the call enters, when the reference or closure has
+  provenance (`ThreadData::call_site_records`, by `QoreCallerSandboxHelper::applyCallProvenance()`, out of line and
+  cold, so that a call without provenance costs nothing more; also when the same provenance is already in effect: the
+  helper then holds the context off the provenance chain, with no previous helper), and its destructor pops the
+  record.  The call-site API checks the recorded provenance (`qore_provenance_exceeds_program()`: every manager that
+  it records must govern the Program, restrictions need a restricted Program, a library module's Program is the
+  module's code) for each builtin frame of the walk and for the frame of the calling code.  The record holds the
+  Program that the calling code runs in (`ThreadData::current_pgm`, which its builtin calls record; the frame of that
+  code records the Program of its own caller) and the Program that the call enters: the reference's or closure's for
+  user code, the calling code's for a builtin, as the own frame of a builtin method or static method that a reference
+  calls records the calling code's Program.  A builtin call that reports the calling code's Program, of a call that
+  enters another Program, is an argument expression of the call (which the calling code evaluates inside the call or
+  before it, depending on the mode and path; the called code and its default argument values run in the Program that
+  it enters) and is not judged by the record.  Every other builtin call of a recorded call is judged: a call of a
+  builtin as a whole, and a call that enters the calling code's own Program, where an argument evaluated inside the
+  call cannot be told from a default argument value of the called code (it fails closed in the modes that evaluate it
+  inside the call).  `dbg_fail_next_call_site_records()` (debug builds) makes the next records fail as if no memory
+  could be allocated, for the test of the lost state.  A `background` expression's builtin fails closed if the sandbox
+  that its thread inherited (`ThreadData::thread_start_sandbox_context`) does not govern the expression's Program.  A
+  reference or closure that a Program's own code creates while sandboxed code called it records that sandbox, so it
+  fails closed too, while `Program::callFunction()` of the same user function by that sandboxed code still reports the
+  Program (its builtin calls are that Program's code).  If a call cannot be recorded for lack of memory, the API fails
+  closed in that thread while that call runs (`ThreadData::call_site_lost`, cleared by its helper's destructor).
+- `nullptr` (no Qore thread, the innermost frame is not a builtin's, the builtin was not called by Qore code as
+  above, or the frame records no Program) is unknown code: refuse what a sandboxed caller would be refused.
+- The answer is meaningful only in the C++ body of the builtin variant that the library called: other module C++ code
+  that runs inside a builtin (a module call reference that `call_function()` or `sort()` runs, a private-data hook)
+  gets that outer builtin's call site.  A builtin destructor's call site is whatever code released the last
+  reference, so a destructor must not decide by it.
+- The Program is not referenced: it is valid during the call; a module that keeps it takes a reference of its own
+  during the call.
+
+The same frame reading backs the library's own checks, which share `qore_innermost_builtin_frame()` in
+`lib/thread.cpp`: `qore_builtin_caller_program()`, `qore_builtin_caller_is_sandboxed()`,
+`qore_builtin_caller_is_restricted()`, `qore_caller_of_builtin_caller_is_library_code()` and
+`qore_innermost_frame_is_builtin()`; `thread_capability_call_refusal()` and the call-site API share the test that the
+frame below a builtin's is the calling code's (`qore_frame_called_by_code()`).
+
+A Program also keeps the sandbox of the code that created it or added code to it, which governs its code together
+with its own manager; `QoreSandboxManagerHelper(QoreProgram*)` returns only its own manager, and
+`qore_program_get_creator_sandbox()` (`_QORE_HAS_PROGRAM_CREATOR_SANDBOX`) returns both managers of the creating code
+(the governing one and the policy one, each referenced or `nullptr`).  A module that decides whether a Program's code
+is sandboxed checks all three.  The teardown of a Program keeps the creator's managers for this function until the
+modules' external data of the Program has been released (they govern no code meanwhile), so a module that asks while
+its data is released gets them; the caller holds a reference to the Program.
+`examples/test/module-cpp-api/call-site-program/` covers both.
+
 #### Process-wide registries
 
 A registry that a module keeps in a static class member or a module variable (callbacks, hooks, handlers, listeners,

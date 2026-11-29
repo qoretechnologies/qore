@@ -101,6 +101,9 @@ class QoreObject;
     the code that creates it is not on the stack, so the restrictions of that code are recorded, and a builtin method
     that checks its caller when it runs applies them (qore#7039); they are restrictions of the creating code's own, so
     a detached call does not leave out the context that records them (qore#7745)
+    @param lent_state if not nullptr, set to true if the object's state is lent state (qore#7983): its class's code is
+    a module's (or spans Programs), and the code that creates it is not restricted from a domain that a host grant
+    lends, so that it can hold what that code may use (see qore_object_private::lent_state)
 
     In a detached call (qore_sandbox_call_detached()), the trusting managers that governed its caller are left out of
     the context that is returned (nullptr if nothing else is recorded); the context of restricted code, and of code
@@ -108,7 +111,7 @@ class QoreObject;
 */
 DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr,
     bool spans = false, bool* capability = nullptr, QoreSandboxContext** undetached = nullptr,
-    bool builtin_class = false);
+    bool builtin_class = false, bool* lent_state = nullptr);
 
 //! Calls code whose creations do not record the trusting sandboxes that govern its caller (qore#7745)
 /** See SandboxManager::callDetached(): refused (\c SANDBOX-CAPABILITY-ERROR) to restricted code and when a sandbox

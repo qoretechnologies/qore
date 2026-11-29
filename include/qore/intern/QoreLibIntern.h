@@ -1498,6 +1498,10 @@ static inline bool q_yaml_block_value(qore_type_t t) {
     return t == NT_HASH || t == NT_LIST || t == NT_OBJECT;
 }
 
+//! returns true if the given value is an empty hash or an empty list, which the YAML long format (\c "%Y") writes
+//! inline (\c "{}", \c "[]") wherever it is, also as a list element or the value of a hash in a list (qore#7997)
+DLLLOCAL bool q_yaml_empty_container(const QoreValue v);
+
 //! concatenates the value of a YAML long format (\c "%Y") block-mapping entry to the given string
 /** the key and its \c ':' must already have been written to \a str; container values are written on their own
     indented lines, all other values are written inline after a space in the YAML short format

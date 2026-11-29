@@ -3236,9 +3236,11 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         exec_class_rv.discard(xsink);
         exec_class_rv = QoreValue();
 
-        // clear the sandbox managers if set
+        // clear the sandbox managers if set; the references to the managers of the creator's sandbox are kept for
+        // qore_program_get_creator_sandbox() until the data that modules keep in the Program is released (del()), so
+        // that a module that asks while its data is released finds them (qore#7028); they govern no code meanwhile
         {
-            releaseSandboxManagers(xsink);
+            releaseSandboxManagers(xsink, true);
         }
 
         // delete code
@@ -3258,6 +3260,9 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         }
 
         del(xsink);
+
+        // the managers of the creator's sandbox that were kept above (qore#7028)
+        releaseRetiredCreatorSandbox(xsink);
 
         // release parse caches now that the program is cleared; their structure is changed under the stripe lock
         // (see recordLock())

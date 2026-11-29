@@ -691,17 +691,41 @@ DLLLOCAL bool qore_sandbox_context_is_restricted(const QoreSandboxContext* ctx);
 */
 DLLLOCAL const char* thread_capability_call_refusal(const char* call_name);
 
-//! Returns true if the code that calls this builtin is sandboxed: the Program that its frame records, or the Program
-//! running on the thread; fails closed: true if the builtin's frame is not the innermost one
+//! Returns true if the code that calls this builtin is sandboxed: a Program that takes part in the call, or the
+//! Program running on the thread; fails closed: true if the code that made the call is not known (qore#7907)
+/** The Programs that take part in the call: the Program that the builtin's frame records, and those of the builtins
+    that called it (a builtin that another builtin called in another Program, through Program::callFunction() or
+    call_function() through it, records that Program in its frame, which is not the code that made the call; the
+    outermost builtin frame records the Program of the code that called it), the Program of the expression of a
+    background operator that called them, and the Program that compiled foreign calling code (qore#7202); code further
+    up the stack does not count (qore#6737).  The code that made the call is not known without the builtin's own frame
+    as the innermost one, when the call site is lost, when the sandbox provenance of a call reference or closure that
+    the call entered does not govern a Program of the call, when the thread of a background expression inherited a
+    sandbox that does not govern one, and when the builtin frames were called by a frame of another type (qore#7028)
+*/
 DLLLOCAL bool qore_builtin_caller_is_sandboxed();
 
-//! Returns true if the code that calls this builtin is restricted (qore_program_is_restricted()): the Program that
-//! its frame records, or the Program running on the thread; fails closed: true if the builtin's frame is not the
-//! innermost one (qore#7737)
+//! Returns true if the code that calls this builtin is restricted (qore_program_is_restricted()): a Program that
+//! takes part in the call, as for qore_builtin_caller_is_sandboxed(), or the Program running on the thread, or the
+//! class of the calling code (qore#7737); fails closed: true if the code that made the call is not known (qore#7907)
 DLLLOCAL bool qore_builtin_caller_is_restricted();
 
-//! Returns the Program of the code that calls this builtin, which its frame records, or nullptr if the builtin's frame
-//! is not the innermost one
+//! Returns true if a Program that takes part in the call of this builtin is restricted (qore_program_is_restricted()),
+//! as for qore_builtin_caller_is_sandboxed(), without the Program running on the thread and the class of the calling
+//! code; fails closed: true if the code that made the call is not known (qore#7907); false without thread data (a
+//! call that no Qore thread makes), as qore_builtin_caller_is_restricted()
+DLLLOCAL bool qore_builtin_call_has_restricted_program();
+
+//! Returns the Program of the code that calls this builtin by the rule of the call-site API, or nullptr if it is not
+//! established (qore#7907)
+/** As qore_get_builtin_call_site_program() (qore#7028): the Program that compiled foreign calling code (qore#7202);
+    otherwise the Program that the builtin's frame records if Qore code called the builtin directly, or through
+    builtins that record the same Program, or if the expression of a background operator called it whose thread did
+    not inherit a sandbox that does not govern that Program.  nullptr for a builtin that another builtin called in
+    another Program (Program::callFunction(), or call_function() through it), whose frame records that Program; if
+    the builtin's frame is not the innermost one; if the call site is lost; and if the sandbox provenance of a call
+    reference or closure that the call entered does not govern the Program
+*/
 DLLLOCAL QoreProgram* qore_builtin_caller_program();
 
 //! Returns true if the code that called the method that is calling this builtin is the code of a library module
@@ -3196,6 +3220,15 @@ class QoreFunction;
 */
 DLLLOCAL bool qore_receiver_caller_is_restricted(const QoreObject* receiver);
 
+//! Returns true if the calling code is restricted from a functional domain that the host lends with an object
+//! (file system, network or external information; qore#7052), as qore_caller_lent_to_restricts_domain() sees it: a
+//! method of a lent object lends nothing to it, so the code that the object was lent to counts (qore#7983)
+/** Decides whether the non-public state of an object that trusted code lent is withheld from the code that serializes
+    or formats it, as it is from sandboxed code (see QoreSerializationCaller::restricts()).  Costs a flag test in a
+    process where no Program ever restricted a functional domain (qore_program_restrictions_seen)
+*/
+DLLLOCAL bool qore_caller_restricts_lent_domain();
+
 //! As qore_receiver_caller_is_restricted(), for any sandboxed code (qore_caller_is_sandboxed()), as the owner rule of
 //! the non-public members of objects (qore#7033) decides; fails closed
 DLLLOCAL bool qore_receiver_caller_is_sandboxed(const QoreObject* receiver);
@@ -3581,6 +3614,10 @@ DLLLOCAL void qore_dbg_fail_next_program_creation_records(int count);
 //! restrictions of a Program (QoreProgramCreationRecord::holds()) fail as if the Program could not be looked up (debug
 //! builds, for tests; qore#7039)
 DLLLOCAL void qore_dbg_fail_next_program_creation_checks(int count);
+
+//! Makes the next \a count records of calls of call references and closures with sandbox provenance fail as if no
+//! memory could be allocated (debug builds, for tests; qore#7028)
+DLLLOCAL void qore_dbg_fail_next_call_site_records(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside
@@ -3675,6 +3712,27 @@ public:
 
     DLLLOCAL QoreCallerSandboxHelper(const QoreCallerSandboxHelper&) = delete;
     DLLLOCAL QoreCallerSandboxHelper& operator=(const QoreCallerSandboxHelper&) = delete;
+
+    //! Applies the provenance of a call reference or closure that is called and records the call on the thread
+    /** For qore_get_builtin_call_site_program() (qore#7028): the record has the frame of the code that makes the
+        call, that code's Program and the Program that the call enters; QoreSandboxProvenanceHelper's destructor pops
+        it.  Out of line and cold, so that the call of a reference or closure without provenance does no more than
+        before.  A friend of QoreSandboxProvenanceHelper: if the context is already in effect, the helper keeps it off
+        the provenance chain (with no previous helper), so that its destructor pops the record
+
+        @param helper the inactive helper of the call
+        @param captured the provenance of the reference or closure (referenced; the reference is taken)
+        @param callback the reference or closure that is called
+    */
+    DLLLOCAL static __attribute__((noinline, cold)) void applyCallProvenance(QoreSandboxProvenanceHelper& helper,
+        QoreSandboxContext* captured, const ResolvedCallReferenceNode* callback);
+
+    //! Applies a provenance context to an inactive helper (QoreSandboxProvenanceHelper::apply()) in thread \a td
+    /** @return true if the helper took the reference to \a captured, false if the same context is already in effect
+        and nothing was applied: the caller keeps its reference
+    */
+    DLLLOCAL static bool applyProvenance(QoreSandboxProvenanceHelper& helper, ThreadData* td,
+        QoreSandboxContext* captured);
 
 private:
     QoreSandboxProvenanceHelper provenance;
