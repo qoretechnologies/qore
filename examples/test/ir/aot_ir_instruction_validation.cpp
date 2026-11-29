@@ -29,7 +29,7 @@ static bool check(QoreProgram* pgm, const char* label, O opcode, uint8_t group,
         const Payload* exit_restores = nullptr,
         QoreIRExceptionExitRestore expected_restore = QoreIRExceptionExitRestore::None,
         const Payload* tables = nullptr, const Payload* exit_releases = nullptr,
-        const std::vector<uint32_t>& defines = {}) {
+        const std::vector<uint32_t>& defines = {}, const Payload* cleanup_releases = nullptr) {
     QoreAOTBinaryWriter writer;
     writer.feature_flags = features | (wide ? QORE_AOT_FEAT_WIDE_IR_OPERANDS : 0);
     uint32_t section = writer.beginSection(QoreAOTSectionType::TOPLEVEL);
@@ -171,6 +171,15 @@ static bool check(QoreProgram* pgm, const char* label, O opcode, uint8_t group,
     if (!tables && version >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION) {
         if (exit_releases) {
             (*exit_releases)(writer);
+        } else {
+            writer.writeU32(0);
+        }
+    }
+    // the exception cleanup releases (QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION, qore#7975): none, unless the case
+    // gives them
+    if (!tables && version >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION) {
+        if (cleanup_releases) {
+            (*cleanup_releases)(writer);
         } else {
             writer.writeU32(0);
         }
@@ -331,6 +340,9 @@ static Payload background_helper(uint16_t version, int32_t callee, uint32_t para
         }
         if (version >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION) {
             w.writeU32(0); // exit releases (qore#7930)
+        }
+        if (version >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION) {
+            w.writeU32(0); // exception cleanup releases (qore#7975)
         }
         w.writeU16(0); // local unwind locations
     };
@@ -592,16 +604,18 @@ int main() {
                     w.writeU16(0);
                     w.writeU16(1);
                     w.writeU16(2);
-                }, "truncated IR function while reading the exit release table values: need 10 byte(s), have 2"},
+                // what follows: the count of the exception cleanup releases (qore#7975) and the unwind locations
+                }, "truncated IR function while reading the exit release table values: need 10 byte(s), have 6"},
             {"exit release temporaries cut short", &before, [](QoreAOTBinaryWriter& w) {
                     w.writeU32(1);
                     w.writeU16(0);
                     w.writeU16(1);
                     w.writeU16(1);
                     w.writeU32(3);
-                    w.writeU16(2);
+                    w.writeU16(3);
                     w.writeU32(1);
-                }, "truncated IR function while reading the exit release table temporaries: need 8 byte(s), have 6"},
+                // the 4 bytes of the one temporary given and the 6 that follow (see above)
+                }, "truncated IR function while reading the exit release table temporaries: need 12 byte(s), have 10"},
         };
         for (const ExitReleaseCase& c : cases) {
             ok = check(pgm, c.label, O::IteratorCreate, static_cast<uint8_t>(G::IteratorCreate), {}, iterable,
@@ -686,6 +700,63 @@ int main() {
     const auto typed = [](const char* type) -> Payload {
         return [type](QoreAOTBinaryWriter& w) { w.writeStringRef(type); };
     };
+    // the releases of the exception cleanup of a functional operator (qore#7975): (block, instruction, 1) entries for
+    // a ReleaseOwnedTemp, which the reader marks as such (QoreIRInstruction::exception_cleanup_release); the release
+    // is the second instruction of the block, after the constant of its operand, and the ReturnNothing the third
+    {
+        auto entries = [](std::vector<std::pair<uint16_t, uint32_t>> list) -> Payload {
+            return [list](QoreAOTBinaryWriter& w) {
+                w.writeU32(static_cast<uint32_t>(list.size()));
+                for (const auto& [inst, value] : list) {
+                    w.writeU16(0);
+                    w.writeU16(inst);
+                    w.writeU32(value);
+                }
+            };
+        };
+        auto marked = [](bool expected) -> std::function<bool(const QoreIRFunction&)> {
+            return [expected](const QoreIRFunction& func) {
+                const QoreIRInstruction* inst = func.blocks.front()->instructions[1].get();
+                bool ok = inst->opcode == O::ReleaseOwnedTemp && inst->exception_cleanup_release == expected;
+                if (!ok) {
+                    fprintf(stderr, "exception cleanup releases: the release is %s\n",
+                        inst->opcode != O::ReleaseOwnedTemp ? "not the instruction checked"
+                            : (expected ? "not marked" : "marked"));
+                }
+                return ok;
+            };
+        };
+        const std::function<bool(const QoreIRFunction&)> is_marked = marked(true);
+        const std::function<bool(const QoreIRFunction&)> not_marked = marked(false);
+        const char* not_release = "an entry of the exception cleanup release table is not a release of a temporary";
+        struct CleanupReleaseCase {
+            const char* label;
+            Payload releases;
+            const char* error;
+            const std::function<bool(const QoreIRFunction&)>* inspect;
+        };
+        const CleanupReleaseCase cases[] = {
+            {"exception cleanup release", entries({{1, 1}}), nullptr, &is_marked},
+            {"no exception cleanup release", entries({}), nullptr, &not_marked},
+            {"exception cleanup release of the constant", entries({{0, 1}}), not_release, nullptr},
+            {"exception cleanup release of the return", entries({{2, 1}}), not_release, nullptr},
+            {"exception cleanup release with another value", entries({{1, 2}}), not_release, nullptr},
+            {"exception cleanup release beyond the block", entries({{9, 1}}),
+                "an entry of the exception cleanup release table is beyond the instructions of the function", nullptr},
+            {"exception cleanup release given twice", entries({{1, 1}, {1, 1}}),
+                "the exception cleanup release table gives an instruction twice", nullptr},
+            {"exception cleanup releases cut short", [](QoreAOTBinaryWriter& w) {
+                    w.writeU32(1);
+                    w.writeU16(0);
+                }, "while reading the exception cleanup release table entries", nullptr},
+        };
+        for (const CleanupReleaseCase& c : cases) {
+            ok = check(pgm, c.label, O::ReleaseOwnedTemp, static_cast<uint8_t>(G::TypedBase), {1}, typed("object"),
+                c.error, false, false, QORE_AOT_BINARY_VERSION, 3, 0, nullptr, nullptr, c.inspect, nullptr,
+                QoreIRExceptionExitRestore::None, nullptr, nullptr, {}, &c.releases) && ok;
+            ++count;
+        }
+    }
     const char* typed_release = "a typed ReleaseOwnedTemp requires object and one operand";
     run("typed ReleaseOwnedTemp", O::ReleaseOwnedTemp, G::TypedBase, {1}, typed("object"));
     run("typed ReleaseOwnedTemp of another type", O::ReleaseOwnedTemp, G::TypedBase, {1}, typed("int"),
@@ -960,9 +1031,11 @@ int main() {
     }
     // the v52 refusal, the three implicit element cases, the eight exit restoration cases and the six truncated tables
     // of v53 (qore#7379), the typed ReleaseOwnedTemp checks (qore#7022), the three implicit argument cases
-    // (qore#5809), and the eleven exit release cases, the two truncated exit release tables and the writer's round
-    // trip and refusal of v55 (qore#7930), with the five cases of the temporaries of a fold's expression (qore#7976)
-    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 223
+    // (qore#5809), the eleven exit release cases, the two truncated exit release tables and the writer's round trip
+    // and refusal of v55 (qore#7930), with the five cases of the temporaries of a fold's expression (qore#7976), and
+    // the eight exception cleanup release cases of v55 (qore#7975)
+    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION ? 231
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 223
         : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 203
         : (QORE_AOT_BINARY_VERSION >= QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION ? 182 : 172);
     if (count != expected_count) {

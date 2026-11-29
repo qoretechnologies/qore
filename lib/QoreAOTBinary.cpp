@@ -31,6 +31,7 @@
 
 #include "qore/intern/QoreAOTBinary.h"
 #include "qore/intern/QoreIR.h"
+#include "qore/intern/QoreIRAnalysis.h"
 
 #include "qore/intern/QoreJITIncludes.h"
 #include <qore/QoreRegexInterface.h>
@@ -16787,7 +16788,8 @@ bool qore_aot_write_ir_catch_tables(QoreAOTBinaryWriter& writer, const QoreIRFun
         uint32_t written = 0;
         for (const auto& inst : func.blocks[b]->instructions) {
             if (func.catch_exit_depths.count(inst.get()) || func.catch_cleanup_results.count(inst.get())
-                    || inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None) {
+                    || inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None
+                    || qore_ir_is_exception_only_release(*inst)) {
                 if (written > UINT16_MAX) {
                     qoreAOTSetExprSerializationError("the IR of function '" + func.name + "' has a catch cleanup "
                         "beyond the instructions that a block can have in the AOT format");
@@ -16877,6 +16879,23 @@ bool qore_aot_write_ir_catch_tables(QoreAOTBinaryWriter& writer, const QoreIRFun
                     writer.writeU32(v.id);
                 }
             }
+        }
+    }
+    // the releases of the exception cleanup of a functional operator (QoreIRInstruction::exception_cleanup_release),
+    // which are no uses of the values that they release for the IR interpreter's analysis: a Phi then takes over the
+    // first element of a fold over an iterator and each accumulator, as in the IR that the debug IR was made from,
+    // which releases the first element when the next accumulator replaces it (qore#7975)
+    if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION) {
+        std::unordered_map<const QoreIRInstruction*, uint32_t> cleanup_releases;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                if (qore_ir_is_exception_only_release(*inst)) {
+                    cleanup_releases.emplace(inst.get(), 1);
+                }
+            }
+        }
+        if (!writeTable(cleanup_releases)) {
+            return false;
         }
     }
     return true;

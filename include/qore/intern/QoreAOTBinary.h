@@ -788,6 +788,12 @@ constexpr uint16_t QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION = QORE_AOT_BATCH_
 //!        u16 count and the u32 value ids of the temporaries of the fold's expression, which the exit releases before
 //!        them (QoreIRIteratorCreateInstruction::exit_release_temps, qore#7976), in which a value id 0 separates their
 //!        temp scopes; an entry has values or temporaries
+//!      - the exit release table of a serialized IR function is followed by its exception cleanup releases: a u32
+//!        count and, sorted by position, (u16 block index, u16 instruction index, u32 value 1) entries, the
+//!        ReleaseOwnedTemp instructions of the exception cleanup of a functional operator
+//!        (QoreIRInstruction::exception_cleanup_release), which the IR interpreter that runs a module's debug IR does
+//!        not count as uses of the values that they release, as for the IR that it was made from: a fold over an
+//!        iterator then releases its first element when the next accumulator replaces it (qore#7975)
 //! The shared format version for the changes of the AOT4 batch (see v55 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
 //! First format version whose user variant signatures record that the variant is deprecated (see v55 above,
@@ -797,6 +803,9 @@ constexpr uint16_t QORE_AOT_DEPRECATED_VARIANT_VERSION = QORE_AOT_BATCH_AOT4_VER
 //! iterator of a fold, and the temporaries of the fold's expression released before them (see v55 above, qore#7930,
 //! qore#7976)
 constexpr uint16_t QORE_AOT_EXIT_RELEASE_VALUES_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+//! First format version whose serialized IR functions record the releases of the exception cleanup of their
+//! functional operators (see v55 above, qore#7975)
+constexpr uint16_t QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
 constexpr uint16_t QORE_AOT_BATCH_AL_VERSION = 48;
 //! The shared format version for the changes in batch AM (see v49 above).
