@@ -114,11 +114,13 @@ check("module-background-call", Refused, CallRefDomainCaller::callInBackground(m
 auto sub via_module_direct() { return CallRefDomainCaller::direct(mk(), \"fsTouch\"); }
 auto sub via_module_ref() { object o = mk(); return CallRefDomainCaller::call(\\o.fsTouch()); }
 auto sub via_module_method() { return CallRefDomainCaller::callMethod(mk(), \"fsTouch\"); }
+auto sub via_module_background() { return CallRefDomainCaller::callInBackground(mk(), \"fsTouch\"); }
 auto sub via_module_allowed() { return CallRefDomainCaller::direct(mk(), \"touch\"); }
 ", "restricted-module-caller");
     check("restricted-via-module-direct", Refused, r.callFunction("via_module_direct"));
     check("restricted-via-module-ref", Refused, r.callFunction("via_module_ref"));
     check("restricted-via-module-method", Refused, r.callFunction("via_module_method"));
+    check("restricted-via-module-background", Refused, r.callFunction("via_module_background"));
     check("restricted-via-module-allowed-domain", True, r.callFunction("via_module_allowed"));
 }
 
