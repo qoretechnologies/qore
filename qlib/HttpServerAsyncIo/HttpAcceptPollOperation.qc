@@ -157,12 +157,13 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
     #! Sets the completion context so that onComplete() can dispatch the result
     /** @param controller the async I/O controller
         @param listener the server listener socket
-        @param target the async target
+        @param target the async target; a target that was deleted is no value (qore#7760), and the controller refuses
+        the connection that the operation accepts (qore#8011)
         @param http_version the HTTP version string
         @param owner the owner identifier
     */
     nothing setCompletionContext(HttpAsyncSocketIoController controller, Socket listener,
-            HttpAsyncTarget target, string http_version, string owner) {
+            *HttpAsyncTarget target, string http_version, string owner) {
         # The controller owns this operation for as long as the connection is registered, and
         # removes it on close, so this back-reference can never hold a collectable cycle: while
         # the controller is reachable, everything it registers is reachable with it.  A scan

@@ -1757,16 +1757,10 @@ public class HttpAsyncSocketIoController {
 
         *HttpAsyncTarget target = task.target;
         *code<nothing()> body = task.body;
-        # cannot happen: the handoff is created with both, and only this runner takes them (or the submission, for a
-        # task that was not queued); without its body the dispatch cannot be ended here either, as only the body has
-        # its Counter
+        # the handoff is created with both, and only this runner takes them (or the submission, for a task that was
+        # not queued); a target that was deleted (qore#7996) is no value here
         if (!exists target || !exists body) {
-            log(LoggerLevel::ERROR, "HTTP/1.1 dispatch task without its %s: the request is not handled",
-                exists target ? "body" : (exists body ? "target" : "target and body"));
-            # the body that ends the dispatch is called, if there is one
-            if (exists body) {
-                HttpAsyncSocketIoController::endAbortedDispatchBodyOf(self, body, NOTHING);
-            }
+            endIncompleteDispatchTask(task);
             return;
         }
 
@@ -1774,8 +1768,20 @@ public class HttpAsyncSocketIoController {
         try {
             save = target.saveDispatchContext();
         } catch (hash<ExceptionInfo> ex) {
-            # static, as the target can have deleted the controller (qore#8005)
-            HttpAsyncSocketIoController::endAbortedDispatchBodyOf(self, body, ex);
+            # the target can have deleted the controller (qore#8005), whose methods cannot be called then: the
+            # static method ends the dispatch without it, also if the call of the method fails because another thread
+            # deleted it after the test (the method raises no exception of its own).  The method is called while the
+            # controller exists, as passing self to the static method here made the assignment of the body local
+            # above cost every task about 1k instructions more (callgrind)
+            if (self) {
+                try {
+                    endAbortedDispatchBody(body, ex);
+                } catch () {
+                    HttpAsyncSocketIoController::endAbortedDispatchBodyOf(NOTHING, body, ex);
+                }
+            } else {
+                HttpAsyncSocketIoController::endAbortedDispatchBodyOf(NOTHING, body, ex);
+            }
             rethrow;
         }
         on_exit {
@@ -1786,6 +1792,33 @@ public class HttpAsyncSocketIoController {
             }
         }
         body();
+    }
+
+    #! Ends an HTTP/1.1 dispatch task that has no target (it was deleted, qore#7996) or no body (see runDispatchBody())
+    /** The error is logged, and the body that ends the dispatch is called, if there is one, also if the log raises an
+        exception; without its body the dispatch cannot be ended here, as only the body has its Counter.  A method of
+        its own, so that runDispatchBody() has no code for this case, which every one of its exits would pay for
+
+        @param task the task, with its target in \c target and its body in \c body, if it has them
+    */
+    private:internal endIncompleteDispatchTask(*hash<auto> task) {
+        *HttpAsyncTarget target = task.target;
+        *code<nothing()> body = task.body;
+        try {
+            log(LoggerLevel::ERROR, "HTTP/1.1 dispatch task without its %s: the request is not handled",
+                exists target ? "body" : (exists body ? "target" : "target and body"));
+        } catch () {
+        }
+        if (exists body) {
+            HttpAsyncSocketIoController::endAbortedDispatchBodyOf(self, body, NOTHING);
+        }
+    }
+
+    #! Calls the body of an HTTP/1.1 dispatch that cannot run, so that it ends its dispatch (see
+    #! endAbortedDispatchBodyOf()); its code raises no exception, but its call on a controller that was deleted raises
+    #! OBJECT-ALREADY-DELETED, on which the caller calls endAbortedDispatchBodyOf() itself
+    private:internal endAbortedDispatchBody(code<nothing()> body, *hash<ExceptionInfo> ex) {
+        HttpAsyncSocketIoController::endAbortedDispatchBodyOf(self, body, ex);
     }
 
     #! Calls the body of an HTTP/1.1 dispatch that cannot run, so that it ends its dispatch (qore#7769)
@@ -3127,7 +3160,7 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Submits an accept operation to the controller
-    private submitAcceptOp(Socket listener, HttpAsyncTarget target, bool ssl,
+    private submitAcceptOp(Socket listener, *HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner) {
         # serialized with stopAccepting(): no accept operation is submitted for a listener whose stop has started
@@ -3220,6 +3253,13 @@ public class HttpAsyncSocketIoController {
             *HttpAsyncTarget target, bool ssl, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner) {
+        # a deleted target can serve no connection: the listener accepts no more (qore#8011); tested first, while
+        # the parameter needs no reload, with the handling in a method of its own, out of the path of every accept
+        if (!target) {
+            endAcceptOfDeletedTarget(result, owner);
+            return;
+        }
+
         # Decrement accept count
         int cnt_before;
         int cnt_after;
@@ -3233,12 +3273,6 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.canceled) {
-            return;
-        }
-
-        # a deleted target can serve no connection: the listener accepts no more (qore#8011)
-        if (!target) {
-            refuseAcceptOfDeletedTarget(result, owner);
             return;
         }
 
@@ -3295,6 +3329,27 @@ public class HttpAsyncSocketIoController {
             };
         }
         handleAcceptComplete(linfo, output);
+    }
+
+    #! Handles the result of an accept of a listener whose async target was deleted (qore#8011)
+    /** As handleAcceptResult() (keep in step): the outstanding accept count is decremented, and unless the operation
+        was canceled, the accepted connection is refused (see refuseAcceptOfDeletedTarget()); a method of its own, so
+        that its code is out of the path of every accept
+
+        @param result the result of the accept operation
+        @param owner the hash that the listener is registered with
+    */
+    private:internal endAcceptOfDeletedTarget(hash<SocketPollResultInfo> result, string owner) {
+        {
+            AutoWriteLock al(m);
+            int cnt = accept_counts{owner} ?? 0;
+            if (cnt > 0) {
+                accept_counts{owner} = cnt - 1;
+            }
+        }
+        if (!result.canceled) {
+            refuseAcceptOfDeletedTarget(result, owner);
+        }
     }
 
     #! Refuses a connection that a listener whose async target was deleted has accepted (qore#8011)
@@ -5820,44 +5875,34 @@ public class HttpAsyncSocketIoController {
         # Remove from our tracking; the dispatch is counted until it ends (see endDispatch())
         # the Counter that counts this dispatch, which the controller replaces when it is restarted (see start())
         Counter dispatch_counter;
-        # set when the dispatch is counted: a listener's Counter that was deleted cannot count it (qore#8005)
-        bool counted;
         # the dispatch is counted in the try of the inline request, whose catch refuses a request that cannot be
-        # counted: a try of its own would cost every request (qore#8005)
+        # counted, which it tells by the lock that is still held or by dispatch_counter with no value: a try of its
+        # own, or a local to tell it, would cost every request (qore#8005)
         bool handled1;
         try {
-            {
-                AutoWriteLock al(m);
-                # while draining, the dispatch keeps the drain token of the connection's entry: a drain that started
-                # after the entry was read for this dispatch gave the token to the entry, not to the copy that the
-                # dispatch was made from
-                if (draining) {
-                    dispatch_cinfo.drain_token = connections{dispatch_uh}.drain_token;
-                }
-                remove connections{dispatch_uh};
-                # a request of a listener whose connections were closed is not dispatched (qore#7692)
-                if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
-                    return;
-                }
-                # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the
-                # parameter, not from the locals that the request's closure captures, whose access costs more.  A
-                # deleted Counter is no value for its class type (qore#7760): it is read as no value, which a listener
-                # whose member is set has only if it was deleted; it cannot count the dispatch, which is refused
-                # (qore#8005).  If another thread deletes it (or the listener) after it was read, its assignment or
-                # inc() raises an exception before the dispatch is counted, which the catch below refuses in the same
-                # way, so that the request pays no try of its own
-                *Counter c = cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING;
-                if (c || !cinfo.listener || !exists cinfo.listener.dispatch_counter) {
-                    dispatch_counter = c ?? dispatch_count;
-                    dispatch_counter.inc();
-                    counted = True;
-                }
+            # the lock is released below, or by the catch, if an exception is raised while it is held: an
+            # AutoWriteLock in a block of the try would cost every request (qore#8005)
+            m.writeLock();
+            # while draining, the dispatch keeps the drain token of the connection's entry: a drain that started
+            # after the entry was read for this dispatch gave the token to the entry, not to the copy that the
+            # dispatch was made from
+            if (draining) {
+                dispatch_cinfo.drain_token = connections{dispatch_uh}.drain_token;
             }
-            if (!counted) {
-                refuseUncountedDispatch(dispatch_uh, cinfo, dispatch_state != HttpConnectionState::Http3
-                    && dispatch_state != HttpConnectionState::Http3Sending);
+            remove connections{dispatch_uh};
+            # a request of a listener whose connections were closed is not dispatched (qore#7692)
+            if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
+                m.writeUnlock();
                 return;
             }
+            # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the
+            # parameter, not from the locals that the request's closure captures, whose access costs more.  A
+            # deleted Counter is no value for its class type (qore#7760): its assignment raises an exception, as
+            # does its inc() if another thread deleted it meanwhile; the request cannot be counted then, and the
+            # catch below refuses it (qore#8005)
+            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
+            dispatch_counter.inc();
+            m.writeUnlock();
             # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher
             # worker), where an inline handler, or a preparation of the request, that stops or releases the server
             # waits for a drain, which ends this dispatch (see waitDrain())
@@ -5878,8 +5923,16 @@ public class HttpAsyncSocketIoController {
                 handled1 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # the Counter was deleted by another thread after it was read: the request cannot be counted
-            if (!counted) {
+            # an exception raised before the dispatch was counted, which is refused: by m.writeLock() itself (the
+            # lock is not held, and dispatch_counter has no value), or while the lock that counts the dispatch was
+            # held (the assignment of a deleted Counter, or its inc() if another thread deleted it meanwhile;
+            # qore#8005), which is released then.  No target code has run then; once the dispatch is counted, the
+            # target's code can have deleted the controller, whose lock cannot be read then.  As in the rest of this
+            # method, a deletion of the controller by another thread is not handled
+            if (!exists dispatch_counter || (self && m.writeLockOwner())) {
+                if (self && m.writeLockOwner()) {
+                    m.writeUnlock();
+                }
                 refuseUncountedDispatch(dispatch_uh, cinfo, dispatch_state != HttpConnectionState::Http3
                     && dispatch_state != HttpConnectionState::Http3Sending);
                 return;
@@ -6386,43 +6439,34 @@ public class HttpAsyncSocketIoController {
         # endDispatch())
         # the Counter that counts this dispatch, which the controller replaces when it is restarted (see start())
         Counter dispatch_counter;
-        # set when the dispatch is counted: a listener's Counter that was deleted cannot count it (qore#8005)
-        bool counted;
-        # the dispatch is counted in the try of the preparation, whose catch refuses a request that cannot be
-        # counted: a try of its own would cost every request (qore#8005)
+        # the dispatch is counted in the try of the preparation, whose catch refuses a request that cannot be counted,
+        # which it tells by the lock that is still held or by dispatch_counter with no value: a try of its own, or a
+        # local to tell it, would cost every request (qore#8005)
         bool handled3;
         try {
-            {
-                AutoWriteLock al(m);
-                # while draining, the dispatch keeps the drain token of the connection's entry: a drain that started
-                # after the entry was read for this dispatch gave the token to the entry, not to the copy that the
-                # dispatch was made from
-                if (draining) {
-                    dispatch_cinfo.drain_token = connections{dispatch_uh}.drain_token;
-                }
-                remove connections{dispatch_uh};
-                # a request of a listener whose connections were closed is not dispatched (qore#7692)
-                if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
-                    return;
-                }
-                # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the
-                # parameter, not from the locals that the request's closure captures, whose access costs more.  A
-                # deleted Counter is no value for its class type (qore#7760): it is read as no value, which a listener
-                # whose member is set has only if it was deleted; it cannot count the dispatch, which is refused
-                # (qore#8005).  If another thread deletes it (or the listener) after it was read, its assignment or
-                # inc() raises an exception before the dispatch is counted, which the catch below refuses in the same
-                # way, so that the request pays no try of its own
-                *Counter c = cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING;
-                if (c || !cinfo.listener || !exists cinfo.listener.dispatch_counter) {
-                    dispatch_counter = c ?? dispatch_count;
-                    dispatch_counter.inc();
-                    counted = True;
-                }
+            # the lock is released below, or by the catch, if an exception is raised while it is held: an
+            # AutoWriteLock in a block of the try would cost every request (qore#8005)
+            m.writeLock();
+            # while draining, the dispatch keeps the drain token of the connection's entry: a drain that started
+            # after the entry was read for this dispatch gave the token to the entry, not to the copy that the
+            # dispatch was made from
+            if (draining) {
+                dispatch_cinfo.drain_token = connections{dispatch_uh}.drain_token;
             }
-            if (!counted) {
-                refuseUncountedDispatch(dispatch_uh, cinfo, True);
+            remove connections{dispatch_uh};
+            # a request of a listener whose connections were closed is not dispatched (qore#7692)
+            if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
+                m.writeUnlock();
                 return;
             }
+            # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the
+            # parameter, not from the locals that the request's closure captures, whose access costs more.  A
+            # deleted Counter is no value for its class type (qore#7760): its assignment raises an exception, as
+            # does its inc() if another thread deleted it meanwhile; the request cannot be counted then, and the
+            # catch below refuses it (qore#8005)
+            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
+            dispatch_counter.inc();
+            m.writeUnlock();
             # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher
             # worker), where an inline handler, or a preparation of the request, that stops or releases the server
             # waits for a drain, which ends this dispatch (see waitDrain())
@@ -6442,8 +6486,16 @@ public class HttpAsyncSocketIoController {
                 handled3 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # the Counter was deleted by another thread after it was read: the request cannot be counted
-            if (!counted) {
+            # an exception raised before the dispatch was counted, which is refused: by m.writeLock() itself (the
+            # lock is not held, and dispatch_counter has no value), or while the lock that counts the dispatch was
+            # held (the assignment of a deleted Counter, or its inc() if another thread deleted it meanwhile;
+            # qore#8005), which is released then.  No target code has run then; once the dispatch is counted, the
+            # target's code can have deleted the controller, whose lock cannot be read then.  As in the rest of this
+            # method, a deletion of the controller by another thread is not handled
+            if (!exists dispatch_counter || (self && m.writeLockOwner())) {
+                if (self && m.writeLockOwner()) {
+                    m.writeUnlock();
+                }
                 refuseUncountedDispatch(dispatch_uh, cinfo, True);
                 return;
             }
