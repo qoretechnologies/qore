@@ -15593,7 +15593,7 @@ struct QoreRtCrossModuleCallState {
 
         @return 0 if the Program was entered (or is the caller's), -1 with an exception raised in \a xsink if not
     */
-    DLLLOCAL int enter(QoreProgram* explicit_pgm, const UserVariantBase* uvb, QoreProgram* caller_pgm,
+    int enter(QoreProgram* explicit_pgm, const UserVariantBase* uvb, QoreProgram* caller_pgm,
             bool check_deleted, ExceptionSink* xsink) {
         exec_pgm_holder.emplace(xsink);
         QoreProgram* exec_pgm = qore_rt_function_execution_program(explicit_pgm, caller_pgm, uvb, *exec_pgm_holder,
