@@ -8,7 +8,9 @@
 # with "scope", each blocking call runs in a CancellationScope, and the request is the scope's (issue #7941)
 # output: one line per case: "<case>|<exception>|<wakes>|<checks>|<detail>", where <wakes> is the number of times the
 # request woke the wait in each trial ("1/1/1"; "-" in builds without the debug counters), and <checks> the most
-# cancellation checks that the waiting thread made during the call in any trial (-1 without the debug counters)
+# cancellation checks that the waiting thread made during the call in any trial after the first (-1 without the debug
+# counters): the first call of a case's code also compiles it, and the compilation checks for a request at fixed
+# intervals of its work, so the checks of the first trial measure the size of the code, not the wait
 
 %modern
 %no-child-restrictions
@@ -157,7 +159,8 @@ sub run_case(string name, code blocking, code wait_blocked = \nothing_to_wait_fo
             err = rv.err;
         }
         wakes += exists rv.wakes ? rv.wakes.toString() : "-";
-        if (exists rv.checks && rv.checks > max_checks) {
+        # the first trial compiles the case's code (see the header): its checks are not the wait's
+        if (i && exists rv.checks && rv.checks > max_checks) {
             max_checks = rv.checks;
         }
         if (exists rv.detail) {
