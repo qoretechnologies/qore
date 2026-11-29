@@ -11817,13 +11817,20 @@ bool qore_thread_carries_program_creation() {
     if (!td) {
         return false;
     }
+    // what the walk of the creation of a Program finds, with its barriers: the initialization of library module code
+    // (and the code of a trusted build) does not run for the code that loads the module or calls the capability, so
+    // what it counts below the barrier does not count (see qore_caller_program_creation_restrictions_intern())
+    const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(const_cast<ThreadData*>(td));
     // the restrictions of the code that started the thread or submitted its work, and the thread's own record
-    if (td->thread_caller_restrictions || td->thread_lent_to_restrictions || td->runtime_po_state.caller_restrictions
-            || td->thread_program_creation.carries()) {
+    if (!mib && (td->thread_caller_restrictions || td->thread_lent_to_restrictions
+            || td->runtime_po_state.caller_restrictions || td->thread_program_creation.carries())) {
         return true;
     }
     // the records of the objects and call references whose code runs on the thread now
     for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
+        if (mib && frame == mib->provenance) {
+            break;
+        }
         const QoreSandboxContext* ctx = frame->getContext();
         if (ctx->program_creation.carries() || ctx->origin_restrictions) {
             return true;
