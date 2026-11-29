@@ -7818,8 +7818,15 @@ static int check_aot_native_frames(ThreadData* td, QoreProgram* pgm, int frame, 
         if (!loc || loc->getCallType() != CT_USER) {
             break;
         }
-        // the location where the caller (frame i + 1) runs
+        // the location where the caller (frame i + 1) runs: that of the call, or, for a call that a builtin function
+        // made (as call_function() does), that of the call of the outermost builtin function of the chain of builtin
+        // calls below it, which the caller made; the location of a call that a builtin function makes is that of
+        // builtin code, which would make the code of the caller look interpreted (qore#8030)
         run_loc = &loc->getLocation();
+        for (const QoreStackLocation* bloc = loc->getNext(); bloc && bloc->getCallType() == CT_BUILTIN;
+                bloc = bloc->getNext()) {
+            run_loc = &bloc->getLocation();
+        }
         if (qore_is_aot_native_call_frame(loc)) {
             if (i == frame) {
                 xsink->raiseException("AOT-FRAME-ERROR", "frame %d is a call of '%s' that AOT-compiled code made "
