@@ -662,13 +662,23 @@ public class HttpAsyncSocketIoController {
             server_draining = True;
             draining = True;
             foreach hash<auto> i in (listeners.pairIterator()) {
+                # a listening socket that was deleted is no value (qore#7760), and needs no close (qore#8017)
+                *Socket ls = i.value.listener;
                 if (i.value.http_version != HttpVersionMode::H3) {
                     push accept_owners, i.key;
-                    push accept_socks, i.value.listener;
+                    if (ls) {
+                        push accept_socks, ls;
+                    }
                 } else {
-                    # the listener's operation drains its sessions and ends when none is left
-                    h3_drain_tokens{i.key} = new HttpDrainToken(drain_conns);
-                    push h3_socks, i.value.listener;
+                    # the listener's operation drains its sessions and ends when none is left; that of a listener that
+                    # stopped accepting (whose target was deleted, for example) ends when its sessions have ended,
+                    # and may have ended already: it is not waited for then (see markH3OperationEnded(), qore#8016)
+                    if (!listener_states{i.key}.h3_op_ended) {
+                        h3_drain_tokens{i.key} = new HttpDrainToken(drain_conns);
+                    }
+                    if (ls) {
+                        push h3_socks, ls;
+                    }
                 }
             }
             snap = takeDrainSnapshotUnlocked(NOTHING, drain_conns);
@@ -706,8 +716,15 @@ public class HttpAsyncSocketIoController {
         # HTTP/3: each session is sent a GOAWAY notice and is closed when its requests end; the operation is woken to
         # start at once
         foreach Socket sock in (h3_socks) {
-            sock.drainHttpConnection();
-            wakeSocketIfPresent(sock, sock.uniqueHash(), "drain");
+            try {
+                sock.drainHttpConnection();
+                wakeSocketIfPresent(sock, sock.uniqueHash(), "drain");
+            } catch (hash<ExceptionInfo> ex) {
+                # a socket whose deletion is in progress refuses the calls, and has no session to drain (qore#8017)
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    logShutdownException("draining an HTTP/3 listener", ex);
+                }
+            }
         }
     }
 
@@ -882,6 +899,44 @@ public class HttpAsyncSocketIoController {
         return True;
     }
 
+    #! Ends the operation of an HTTP/3 listener at an accept-level completion if the listener drains or its stop has
+    #! started (qore#5899, qore#7690)
+    /** The end of the operation is recorded before its drain tokens are released, so that a drain of the server that
+        starts meanwhile does not wait for it (see startDrain(), qore#8016)
+
+        @return @ref True if the operation ends, and is not submitted again
+    */
+    private bool endH3AcceptOperation(string owner) {
+        bool stops = stopsAccepting(owner);
+        if (stops) {
+            markH3OperationEnded(owner);
+        }
+        if (endH3Drain(owner) || stops) {
+            if (!stops) {
+                markH3OperationEnded(owner);
+            }
+            return True;
+        }
+        return False;
+    }
+
+    #! Records that the operation of an HTTP/3 listener has ended, and ends its drains (see endH3Drain())
+    private endH3Operation(string owner) {
+        markH3OperationEnded(owner);
+        endH3Drain(owner);
+    }
+
+    #! Records that the operation of an HTTP/3 listener has ended, and is not submitted again (qore#8016)
+    /** A drain of the server that starts afterwards does not wait for it (see startDrain()); only called when the
+        operation ends
+    */
+    private markH3OperationEnded(string owner) {
+        AutoWriteLock al(m);
+        if (*HttpListenerDrainState lds = listener_states{owner}) {
+            lds.h3_op_ended = True;
+        }
+    }
+
     #! Ends the drain of an HTTP/3 listener whose operation completed while draining
     /** Releases the drain token of the server's drain and that of a listener that stopped accepting (qore#7692)
 
@@ -907,6 +962,11 @@ public class HttpAsyncSocketIoController {
                 rv = lds.draining;
             }
             rv = rv || server_draining;
+            # the operation is not submitted again: its end is recorded with the release of its tokens, so that a drain
+            # of the server that starts afterwards does not wait for it (see startDrain(), qore#8016)
+            if (rv && lds) {
+                lds.h3_op_ended = True;
+            }
         }
         # the tokens are released here, outside the lock: their destructors decrement the drains' Counters
         delete token;
@@ -1342,8 +1402,10 @@ public class HttpAsyncSocketIoController {
         *list<Socket> h3_sockets;
         if (detached_listeners) {
             foreach hash<HttpListenerInfo> linfo in (detached_listeners.iterator()) {
-                if (linfo.http_version == HttpVersionMode::H3) {
-                    push h3_sockets, linfo.listener;
+                # a socket that was deleted is no value (qore#7760), and needs no close (qore#8017)
+                *Socket ls = linfo.listener;
+                if (linfo.http_version == HttpVersionMode::H3 && ls) {
+                    push h3_sockets, ls;
                 }
             }
             try {
@@ -2167,6 +2229,7 @@ public class HttpAsyncSocketIoController {
                 "get_remote_certs": get_remote_certs,
                 "max_request_body_size": max_request_body_size,
                 "http_listener": http_listener,
+                "http_listener_hash": http_listener ? http_listener.uniqueHash() : NOTHING,
             };
             # a listener added again is no longer removed
             remove removed_listeners{http_listener ? http_listener.uniqueHash() : lhash};
@@ -2230,6 +2293,7 @@ public class HttpAsyncSocketIoController {
             listener.setMaxHeaderSize(max_header_size);
         }
         hash<auto> socket_info = listener.getSocketInfo(False);
+        string http_listener_hash = http_listener.uniqueHash();
 
         {
             AutoWriteLock al(m);
@@ -2250,19 +2314,20 @@ public class HttpAsyncSocketIoController {
                 "ssl_verify_flags": ssl_verify_flags,
                 "get_remote_certs": get_remote_certs,
                 "http_listener": http_listener,
+                "http_listener_hash": http_listener_hash,
                 "socket_info": socket_info,
                 "max_request_body_size": max_request_body_size,
             };
-            quic_listener_hash_by_http_listener{http_listener.uniqueHash()} = lhash;
+            quic_listener_hash_by_http_listener{http_listener_hash} = lhash;
             # a listener added again is no longer removed
-            remove removed_listeners{http_listener.uniqueHash()};
+            remove removed_listeners{http_listener_hash};
         }
         # Remove listener from map if submitQuicAcceptOp fails
         on_error {
             AutoWriteLock al(m);
             remove listeners{lhash};
             remove listener_states{lhash};
-            remove quic_listener_hash_by_http_listener{http_listener.uniqueHash()};
+            remove quic_listener_hash_by_http_listener{http_listener_hash};
         }
 
         # Submit QUIC accept operation
@@ -2299,12 +2364,23 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     stopAccepting(Socket listener) {
-        string lhash = listener.uniqueHash();
+        stopAccepting(listener.uniqueHash());
+    }
+
+    #! Stops accepting new connections and sessions on the listener with the given hash, whose stop has started
+    /** As stopAccepting(Socket), for a listener that is given by its hash, as for a listener object that was deleted,
+        which is no value for its class type (qore#7760, qore#8017)
+
+        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        (of an HttpListener, or of the UDP socket of an HTTP/3 listener)
+
+        @since HttpServerAsyncIo 1.0
+    */
+    stopAccepting(string listener_hash) {
+        string lhash;
         {
             AutoReadLock al(m);
-            if (!listeners{lhash} && quic_listener_hash_by_http_listener.hasKey(lhash)) {
-                lhash = quic_listener_hash_by_http_listener{lhash};
-            }
+            resolveListenerHashUnlocked(listener_hash, \lhash);
         }
         stopAcceptingIntern(lhash);
     }
@@ -2327,7 +2403,8 @@ public class HttpAsyncSocketIoController {
             # the operation of an HTTP/3 listener ends when its sessions have been drained: it is counted for the drain
             # of the listener from here on, before the operation can end (qore#7692)
             *HttpListenerDrainState lds = listener_states{lhash};
-            if (linfo.http_version == HttpVersionMode::H3 && lds && !lds.h3_token) {
+            # an operation that has ended already is not waited for (qore#8016)
+            if (linfo.http_version == HttpVersionMode::H3 && lds && !lds.h3_token && !lds.h3_op_ended) {
                 lds.h3_token = new HttpDrainToken(lds.drain_conns);
                 ++h3_stop_tokens;
             }
@@ -2342,18 +2419,24 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 logShutdownException("canceling the accept operations of listener " + lhash, ex);
             }
-            try {
-                linfo.listener.shutdown();
-                linfo.listener.close();
-            } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("closing listening socket " + lhash, ex);
+            # a listening socket that was deleted is no value (qore#7760), and needs no close (qore#8017)
+            if (*Socket ls = linfo.listener) {
+                try {
+                    ls.shutdown();
+                    ls.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # a socket whose deletion is in progress is closed by it
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        logShutdownException("closing listening socket " + lhash, ex);
+                    }
+                }
             }
-        } else {
+        } else if (*Socket ls = linfo.listener) {
             # each session is sent a GOAWAY notice and is closed when its requests end; the operation is woken to start
             # at once
             try {
-                linfo.listener.drainHttpConnection();
-                wakeSocketIfPresent(linfo.listener, lhash, "drain");
+                ls.drainHttpConnection();
+                wakeSocketIfPresent(ls, lhash, "drain");
             } catch (hash<ExceptionInfo> ex) {
                 logShutdownException("refusing the new sessions of HTTP/3 listener " + lhash, ex);
             }
@@ -2542,11 +2625,24 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     closeListenerConnections(Socket listener) {
+        closeListenerConnections(listener.uniqueHash());
+    }
+
+    #! Closes the connections of the listener with the given hash, whose stop has started
+    /** As closeListenerConnections(Socket), for a listener that is given by its hash, as for a listener object that
+        was deleted, which is no value for its class type (qore#7760, qore#8017)
+
+        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        (of an HttpListener, or of the UDP socket of an HTTP/3 listener)
+
+        @since HttpServerAsyncIo 1.0
+    */
+    closeListenerConnections(string listener_hash) {
         string lhash;
         *hash<HttpListenerInfo> linfo;
         {
             AutoReadLock al(m);
-            linfo = resolveListenerUnlocked(listener, \lhash);
+            linfo = resolveListenerHashUnlocked(listener_hash, \lhash);
         }
         if (!linfo) {
             return;
@@ -2568,7 +2664,7 @@ public class HttpAsyncSocketIoController {
         list<AbstractPollOperation> stream_ops = ();
         {
             AutoWriteLock al(m);
-            linfo = resolveListenerUnlocked(listener, \lhash);
+            linfo = resolveListenerHashUnlocked(listener_hash, \lhash);
             *HttpListenerDrainState lds = listener_states{lhash};
             if (!linfo || !lds) {
                 return;
@@ -2582,11 +2678,15 @@ public class HttpAsyncSocketIoController {
                 draining = server_draining || listener_drains > 0;
             }
             # a request that returns from now on closes its connection, and a connection submitted from now on is
-            # canceled (see handleRequestResult() and submitConnectionOpIntern(), qore#5991)
-            object conn_listener = linfo.http_listener ?? linfo.listener;
+            # canceled (see handleRequestResult() and submitConnectionOpIntern(), qore#5991); a listener object that
+            # was deleted is no value (qore#7760), and is not recorded: its connections, which refer to the deleted
+            # object, are ended when the controller stops (qore#8017)
+            *object conn_listener = linfo.http_listener ?? linfo.listener;
             purgeRemovedListeners();
-            removed_listeners{conn_listener.uniqueHash()} := conn_listener;
-            have_removed_listeners = True;
+            if (conn_listener) {
+                removed_listeners{linfo.http_listener_hash ?? lhash} := conn_listener;
+                have_removed_listeners = True;
+            }
             foreach string uh in (keys connections) {
                 hash<HttpActiveConnectionInfo> ci = connections{uh};
                 if (stateOfEntryUnlocked(uh, ci) !== lds) {
@@ -2694,11 +2794,24 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     waitListenerDispatches(Socket listener) {
+        waitListenerDispatches(listener.uniqueHash());
+    }
+
+    #! Waits for the HTTP/1.1 requests of the listener with the given hash that are dispatched to a handler to end
+    /** As waitListenerDispatches(Socket), for a listener that is given by its hash, as for a listener object that was
+        deleted, which is no value for its class type (qore#7760, qore#8017)
+
+        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        (of an HttpListener, or of the UDP socket of an HTTP/3 listener)
+
+        @since HttpServerAsyncIo 1.0
+    */
+    waitListenerDispatches(string listener_hash) {
         *Counter dc;
         {
             AutoReadLock al(m);
             string lhash;
-            resolveListenerUnlocked(listener, \lhash);
+            resolveListenerHashUnlocked(listener_hash, \lhash);
             dc = listener_states{lhash}.dispatch_count;
         }
         if (!dc) {
@@ -2763,7 +2876,12 @@ public class HttpAsyncSocketIoController {
     #! Returns the registration of a listener (a TCP listener, or the UDP socket or the HttpListenerInterface of a
     #! QUIC listener); the lock must be held
     private *hash<HttpListenerInfo> resolveListenerUnlocked(Socket listener, *reference<string> lhash) {
-        string lh = listener.uniqueHash();
+        return resolveListenerHashUnlocked(listener.uniqueHash(), \lhash);
+    }
+
+    #! Returns the registration of a listener by its hash (that of a TCP listener, or of the UDP socket or the
+    #! HttpListenerInterface of a QUIC listener); the lock must be held
+    private *hash<HttpListenerInfo> resolveListenerHashUnlocked(string lh, *reference<string> lhash) {
         *hash<HttpListenerInfo> linfo = listeners{lh};
         if (!linfo && quic_listener_hash_by_http_listener.hasKey(lh)) {
             lh = quic_listener_hash_by_http_listener{lh};
@@ -2777,9 +2895,29 @@ public class HttpAsyncSocketIoController {
     /** @param listener the listener to remove
     */
     removeListener(Socket listener) {
+        removeListenerIntern(listener.uniqueHash(), listener);
+    }
+
+    #! Removes the listener with the given hash
+    /** As removeListener(Socket), for a listener that is given by its hash, as for a listener object that was
+        deleted, which is no value for its class type (qore#7760, qore#8017)
+
+        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        (of an HttpListener or another listening socket, or of the UDP socket of an HTTP/3 listener)
+
+        @since HttpServerAsyncIo 1.0
+    */
+    removeListener(string listener_hash) {
+        removeListenerIntern(listener_hash);
+    }
+
+    #! Removes the listener with the given hash
+    /** @param listener_hash the hash of the listener
+        @param listener the listener object, if the listener was given by it
+    */
+    private removeListenerIntern(string listener_hash, *Socket listener) {
         # the drain token of an HTTP/3 listener that stopped accepting and whose operation has not ended
         *HttpDrainToken h3_token;
-        string listener_hash = listener.uniqueHash();
         string lhash = listener_hash;
         string conn_listener_hash = listener_hash;
         *hash<HttpListenerInfo> linfo;
@@ -2790,8 +2928,9 @@ public class HttpAsyncSocketIoController {
                 lhash = quic_listener_hash_by_http_listener{listener_hash};
                 linfo = listeners{lhash};
             }
-            if (linfo && linfo.http_listener) {
-                conn_listener_hash = linfo.http_listener.uniqueHash();
+            # the hash of the listener interface, which may have been deleted (qore#8017)
+            if (linfo && linfo.http_listener_hash) {
+                conn_listener_hash = linfo.http_listener_hash;
             }
         }
 
@@ -2802,9 +2941,13 @@ public class HttpAsyncSocketIoController {
         {
             AutoWriteLock al(m);
             purgeRemovedListeners();
-            object removed_listener = (linfo && linfo.http_listener) ? linfo.http_listener : listener;
-            removed_listeners{conn_listener_hash} := removed_listener;
-            have_removed_listeners = True;
+            # a listener object that was deleted is no value (qore#7760), and is not recorded: its connections, which
+            # refer to the deleted object, are ended when the controller stops (qore#8017)
+            *object removed_listener = linfo ? (linfo.http_listener ?? linfo.listener) : listener;
+            if (removed_listener) {
+                removed_listeners{conn_listener_hash} := removed_listener;
+                have_removed_listeners = True;
+            }
         }
         # Cancel accept operations (owned by the listener hash)
         controller.cancelByOwner(lhash);
@@ -2834,9 +2977,11 @@ public class HttpAsyncSocketIoController {
         # the streams of an HTTP/3 listener share its operation
         notifyH3StreamsEnded(linfo);
 
-        if (linfo && linfo.http_version == HttpVersionMode::H3) {
+        # a socket that was deleted is no value (qore#7760), and needs no close (qore#8017)
+        *Socket h3_sock = linfo ? linfo.listener : NOTHING;
+        if (linfo && linfo.http_version == HttpVersionMode::H3 && h3_sock) {
             try {
-                linfo.listener.close();
+                h3_sock.close();
             } catch () {
                 # ignore errors for already-closed listeners
             }
@@ -2848,8 +2993,8 @@ public class HttpAsyncSocketIoController {
                     && quic_listener_hash_by_http_listener{listener_hash} == lhash) {
                 remove quic_listener_hash_by_http_listener{listener_hash};
             }
-            if (linfo && linfo.http_listener) {
-                remove quic_listener_hash_by_http_listener{linfo.http_listener.uniqueHash()};
+            if (linfo && linfo.http_listener_hash) {
+                remove quic_listener_hash_by_http_listener{linfo.http_listener_hash};
             }
             # the drain of the listener has ended (qore#7692)
             if (*HttpListenerDrainState lds = remove listener_states{lhash}) {
@@ -3237,7 +3382,11 @@ public class HttpAsyncSocketIoController {
            for SSL handshake, HTTP/2 negotiation, and connection tracking
 
         @param result the poll result containing the accepted socket or error information
-        @param listener the listener socket that accepted the connection
+        @param listener the listener socket that accepted the connection; a socket that was deleted (by the code of
+        its owner, for example) is no value for its class type (qore#7760), and it accepts no connection: the
+        listener stops accepting (see stopAccepting()), which is logged once, and a connection that was accepted is
+        closed (qore#8017); so does an accept that fails with \c OBJECT-ALREADY-DELETED, as for a socket whose
+        deletion is in progress
         @param target the async target for dispatching HTTP events; a target that was deleted (by a handler's code,
         for example) is no value for its class type (qore#7760), and it serves no connection: the accepted connection
         is closed, and the listener stops accepting (see stopAccepting()), which is logged once (qore#8011)
@@ -3249,7 +3398,7 @@ public class HttpAsyncSocketIoController {
 
         @note This method runs on an async callback dispatcher worker and must not block.
     */
-    handleAcceptResult(hash<SocketPollResultInfo> result, Socket listener,
+    handleAcceptResult(hash<SocketPollResultInfo> result, *Socket listener,
             *HttpAsyncTarget target, bool ssl, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner) {
@@ -3273,6 +3422,14 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.canceled) {
+            return;
+        }
+
+        # a deleted listening socket accepts no connection (qore#8017); a socket whose deletion is in progress is no
+        # value only once it has ended, and its accept fails with OBJECT-ALREADY-DELETED first; a deleted target was
+        # handled above (qore#8011)
+        if (!listener || (result.ex && result.ex.err == "OBJECT-ALREADY-DELETED")) {
+            refuseAcceptOfDeletedObject(result, owner, "listening socket");
             return;
         }
 
@@ -3333,7 +3490,7 @@ public class HttpAsyncSocketIoController {
 
     #! Handles the result of an accept of a listener whose async target was deleted (qore#8011)
     /** As handleAcceptResult() (keep in step): the outstanding accept count is decremented, and unless the operation
-        was canceled, the accepted connection is refused (see refuseAcceptOfDeletedTarget()); a method of its own, so
+        was canceled, the accepted connection is refused (see refuseAcceptOfDeletedObject()); a method of its own, so
         that its code is out of the path of every accept
 
         @param result the result of the accept operation
@@ -3348,21 +3505,22 @@ public class HttpAsyncSocketIoController {
             }
         }
         if (!result.canceled) {
-            refuseAcceptOfDeletedTarget(result, owner);
+            refuseAcceptOfDeletedObject(result, owner, "async target");
         }
     }
 
-    #! Refuses a connection that a listener whose async target was deleted has accepted (qore#8011)
-    /** A deleted target is no value for its class type (qore#7760), and the listener's connections cannot be served:
-        the first such accept stops the listener's accepts (stopAccepting(): its other accept operations are canceled
-        and its listening socket is closed, so that a client that connects later is refused at once) and logs it, and
-        the accepted connection is closed.  The stop of the listener or of the server removes it as for any other.
-        Raises no exception: the accepted connection is closed also if the stop raises one.
+    #! Refuses a connection that a listener whose async target or listening socket was deleted has accepted
+    /** A deleted object is no value for its class type (qore#7760): the listener's connections cannot be served
+        (qore#8011), and a deleted listening socket accepts none (qore#8017).  The first such accept stops the
+        listener's accepts (see stopAcceptingOfDeleted()), and the accepted connection is closed.  The stop of the
+        listener or of the server removes the listener as for any other.  Raises no exception: the accepted connection
+        is closed also if the stop raises one.
 
         @param result the result of the accept operation, which was not canceled
         @param owner the hash that the listener is registered with
+        @param what what was deleted, for the log message
     */
-    private:internal refuseAcceptOfDeletedTarget(hash<SocketPollResultInfo> result, string owner) {
+    private:internal refuseAcceptOfDeletedObject(hash<SocketPollResultInfo> result, string owner, string what) {
         # the accepted connection is closed last, also if the stop below raises an exception
         on_exit if (!result.ex) {
             try {
@@ -3376,19 +3534,45 @@ public class HttpAsyncSocketIoController {
         # the accept that stops the listener closes its listening socket before the accepted connection, so a client
         # that sees its connection closed by it cannot connect to the listener again; an accept that completes at the
         # same time closes its connection at once, while the listening socket may still be open
+        stopAcceptingOfDeleted(owner, what);
+    }
+
+    #! Stops the accepts of a listener whose async target or listening socket was deleted, and logs it once
+    /** Through the stop path of the listener (stopAccepting()): a TCP listener's accept operations are canceled and
+        its listening socket is closed, so that a client that connects later is refused at once; an HTTP/3 listener
+        refuses new sessions and sends its sessions a \c GOAWAY notice.  Only the call that stops the accepts logs the
+        error (qore#8011, qore#8016, qore#8017).  Raises no exception.
+
+        @param owner the hash that the listener is registered with
+        @param what what was deleted, for the log message
+    */
+    private:internal stopAcceptingOfDeleted(string owner, string what) {
         try {
             if (stopAcceptingIntern(owner)) {
-                log(LoggerLevel::ERROR, "the async target of listener %y was deleted: the listener accepts no new "
-                    "connections", owner);
+                log(LoggerLevel::ERROR, "the %s of listener %y was deleted: the listener accepts no new connections",
+                    what, owner);
             }
         } catch (hash<ExceptionInfo> ex) {
             try {
-                log(LoggerLevel::ERROR, "the async target of listener %y was deleted, and its accepts cannot be "
-                    "stopped: %s: %s", owner, ex.err, ex.desc);
+                log(LoggerLevel::ERROR, "the %s of listener %y was deleted, and its accepts cannot be stopped: %s: %s",
+                    what, owner, ex.err, ex.desc);
             } catch () {
             }
         }
     }
+
+    #! @cond nodoc
+    #! Stops the accepts of an HTTP/3 listener whose async target was deleted, and logs it once (qore#8016)
+    /** Internal: only called by the target that takes the deleted target's place (Priv::DeletedTargetRefusal) when
+        the listener has a request: the listener refuses new sessions and sends its sessions a \c GOAWAY notice (see
+        stopAcceptingOfDeleted()).  Raises no exception.
+
+        @param owner the hash that the listener is registered with
+    */
+    stopAcceptingOfDeletedQuicTarget(string owner) {
+        stopAcceptingOfDeleted(owner, "async target");
+    }
+    #! @endcond
 
     private hash<auto> getUnknownConnectionContext() {
         # Keep the outer hash wide enough to add non-hash values such as peer-info-future.
@@ -3795,10 +3979,24 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Handles QUIC accept result
+    /** @param result the result of the listener's operation
+        @param listener the UDP socket of the listener
+        @param target the async target of the listener; a target that was deleted (by a handler's code, for example)
+        is no value for its class type (qore#7760): a target that refuses the listener's requests takes its place,
+        and the listener stops accepting at its first request, which is logged once (see
+        Priv::DeletedTargetRefusal, qore#8016)
+        @param owner the hash that the listener is registered with
+        @param h3op the listener's operation
+    */
     handleQuicAcceptResult(hash<SocketPollResultInfo> result, Socket listener,
-            HttpAsyncTarget target, string owner, Http3ServerPollOperation h3op) {
+            *HttpAsyncTarget target, string owner, Http3ServerPollOperation h3op) {
         if (result.canceled) {
             return;
+        }
+        # a deleted target serves no request: the operation goes on with a target that refuses them, so that the
+        # sessions of the listener are served until they end (qore#8016)
+        if (!target) {
+            target = new Priv::DeletedTargetRefusal(self, owner);
         }
 
         if (result.ex) {
@@ -3813,7 +4011,7 @@ public class HttpAsyncSocketIoController {
             }
             # a draining listener's operation ends when its sessions are drained (qore#5899), also that of a listener
             # whose stop has started (qore#7690)
-            if (endH3Drain(owner) || stopsAccepting(owner)) {
+            if (endH3AcceptOperation(owner)) {
                 return;
             }
             submitQuicAcceptOp(listener, target, owner);
@@ -3831,7 +4029,7 @@ public class HttpAsyncSocketIoController {
             }
             # a draining listener's operation ends when its sessions are drained (qore#5899), also that of a listener
             # whose stop has started (qore#7690)
-            if (endH3Drain(owner) || stopsAccepting(owner)) {
+            if (endH3AcceptOperation(owner)) {
                 return;
             }
             submitQuicAcceptOp(listener, target, owner);
@@ -3848,7 +4046,7 @@ public class HttpAsyncSocketIoController {
             }
             # a draining listener's operation ends when its sessions are drained (qore#5899), also that of a listener
             # whose stop has started (qore#7690)
-            if (endH3Drain(owner) || stopsAccepting(owner)) {
+            if (endH3AcceptOperation(owner)) {
                 return;
             }
             submitQuicAcceptOp(listener, target, owner);
@@ -3900,8 +4098,21 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Handles an HTTP/3 request from a QUIC connection
+    /** @param linfo the listener
+        @param h3op the listener's operation
+        @param request the request
+        @param listener the UDP socket of the listener
+        @param target the async target of the listener; a target that was deleted (by a handler's code, for example)
+        is no value for its class type (qore#7760): a target that refuses the request takes its place, and the
+        listener stops accepting, which is logged once (see Priv::DeletedTargetRefusal, qore#8016)
+        @param old_uh the key of the listener's entry in \c connections, or the listener's hash for its first request
+    */
     private handleHttp3Request(hash<HttpListenerInfo> linfo, Http3ServerPollOperation h3op,
-            hash<auto> request, Socket listener, HttpAsyncTarget target, string old_uh) {
+            hash<auto> request, Socket listener, *HttpAsyncTarget target, string old_uh) {
+        # a deleted target serves no request: the operation goes on with a target that refuses them (qore#8016)
+        if (!target) {
+            target = new Priv::DeletedTargetRefusal(self, listener.uniqueHash());
+        }
         int session_id = request.session_id;
         int stream_id = request.stream_id;
 
@@ -5379,7 +5590,7 @@ public class HttpAsyncSocketIoController {
                     }
                     # the operation of a draining listener ends when its sessions are drained (qore#5899); for
                     # HTTP/3, cinfo.sock is the listener's UDP socket
-                    endH3Drain(cinfo.sock.uniqueHash());
+                    endH3Operation(cinfo.sock.uniqueHash());
                 }
                 break;
             }
@@ -5407,7 +5618,7 @@ public class HttpAsyncSocketIoController {
                         remove connections{uh};
                     }
                     # the operation of a draining listener has ended (qore#5899)
-                    endH3Drain(cinfo.sock.uniqueHash());
+                    endH3Operation(cinfo.sock.uniqueHash());
                 }
                 break;
             }
@@ -5616,7 +5827,7 @@ public class HttpAsyncSocketIoController {
         # the operation of a draining HTTP/3 listener has ended (qore#5899): its token is released when the error has
         # been handled; for HTTP/3, cinfo.sock is the listener's UDP socket
         on_exit if (state == HttpConnectionState::Http3 || state == HttpConnectionState::Http3Sending) {
-            endH3Drain(cinfo.sock.uniqueHash());
+            endH3Operation(cinfo.sock.uniqueHash());
         }
         @debug {
             if (getenv("QORE_ASYNCIO_TRACE")) {
@@ -8713,6 +8924,9 @@ class HttpListenerDrainState {
         #! has been drained
         *HttpDrainToken h3_token;
 
+        #! Set when the operation of an HTTP/3 listener has ended, and is not submitted again (qore#8016)
+        bool h3_op_ended = False;
+
         #! The connections that the drain does not count: those of the HTTP/2 requests that wait for the drain of
         #! their own listener (see HttpAsyncSocketIoController::endOwnStreamConnection()): key -> True
         hash<string, bool> exempt = {};
@@ -8754,6 +8968,8 @@ hashdecl HttpListenerInfo {
 
     #! HTTP listener object for handler dispatch (used for QUIC/HTTP/3 listeners)
     *HttpServer::HttpListenerInterface http_listener;
+    #! The unique hash of \c http_listener, which is kept for a listener object that is deleted (qore#8017)
+    *string http_listener_hash;
 
     #! Numeric local socket info captured when the listener is registered
     *hash<auto> socket_info;
@@ -8837,6 +9053,72 @@ hashdecl HttpDelayedResponseInfo {
 
     #! Connection/session owner used for cancellation and callback drain
     string owner;
+}
+
+#! The async target of an HTTP/3 listener whose own target was deleted (qore#8016)
+/** A deleted object is no value for its class type (qore#7760): this target takes the deleted target's place in the
+    listener's operation, which keeps running, so that the sessions of the listener are served until they end.  Each
+    request is answered with 503 (Service Unavailable) before it is dispatched, and the first one stops the
+    listener's accepts (it refuses new sessions and sends its sessions a \c GOAWAY notice), which is logged once (see
+    HttpAsyncSocketIoController::stopAcceptingOfDeletedQuicTarget()).  The listener's accepts are not stopped before
+    a request, as the operation's other completions (a handshake, for example) can come first.  A request of a session
+    that a dedicated handler thread serves (a persistent session) goes to that thread, as before the target was
+    deleted, and not to this target.
+*/
+class DeletedTargetRefusal inherits HttpServerAsyncIo::HttpAsyncTarget {
+    private {
+        #! the controller, by a weak reference: the controller holds the operation that holds this target
+        *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl;
+        #! the hash that the listener is registered with
+        string owner;
+    }
+
+    constructor(HttpServerAsyncIo::HttpAsyncSocketIoController ctrl, string owner) {
+        self.ctrl := ctrl;
+        self.owner = owner;
+    }
+
+    #! Refuses the request, and stops the listener's accepts
+    *hash<HttpServerAsyncIo::HttpRequestResultInfo> prepareHttpRequest(
+            hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        *HttpServerAsyncIo::HttpAsyncSocketIoController c = ctrl;
+        if (c) {
+            c.stopAcceptingOfDeletedQuicTarget(owner);
+        }
+        return DeletedTargetRefusal::refusal();
+    }
+
+    #! Refuses the request (it is refused by prepareHttpRequest() before it can be dispatched)
+    hash<HttpServerAsyncIo::HttpRequestResultInfo> onHttpRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        return DeletedTargetRefusal::refusal();
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketFrame(Socket sock, hash<HttpServerAsyncIo::WebSocketFrameInfo> frame,
+            *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+
+    #! The answer of a request
+    private static hash<HttpServerAsyncIo::HttpRequestResultInfo> refusal() {
+        return <HttpServerAsyncIo::HttpRequestResultInfo>{
+            "code": 503,
+            "hdr": {"Content-Type": "text/plain"},
+            "body": "Service Unavailable",
+            "close": True,
+        };
+    }
 }
 
 } # namespace Priv
