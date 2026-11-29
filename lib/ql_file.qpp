@@ -140,7 +140,7 @@ static int q_renameat_no_replace(int odirfd, const char* oname, int ndirfd, cons
 #endif
 }
 
-// true if the error of the atomic call means that the system or file system does not support it
+// true if the error means that the system or file system does not support an operation
 static bool q_rename_no_replace_unsupported(int err) {
    return err == ENOSYS || err == EINVAL || err == ENOTSUP
 #if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
@@ -149,11 +149,57 @@ static bool q_rename_no_replace_unsupported(int err) {
       ;
 }
 
+// true if the error of the atomic call of q_renameat_no_replace() means that the system or file system does not
+// support it
+static bool q_rename_no_replace_call_unsupported(int odirfd, const char* oname, int err) {
+   if (err == EINVAL) {
+#if !defined(HAVE_RENAMEAT2) && !(defined(__linux__) && defined(SYS_renameat2)) && defined(HAVE_RENAMEATX_NP) \
+      && defined(RENAME_EXCL)
+      // renameatx_np() reports RENAME_EXCL unsupported by the file system with ENOTSUP: EINVAL is the error of the
+      // rename itself (a directory renamed into itself, for example)
+      (void)odirfd;
+      (void)oname;
+      return false;
+#else
+      // renameat2() fails with EINVAL both for a flag that the file system does not support and for a rename that
+      // is invalid in itself; renaming the source to itself without replacing it tells them apart without changing
+      // anything: it fails with EEXIST (or succeeds as a no-op) where the flag is supported, and with EINVAL where
+      // it is not
+      return q_renameat_no_replace(odirfd, oname, odirfd, oname) && errno != EEXIST;
+#endif
+   }
+   return q_rename_no_replace_unsupported(err);
+}
+
+// true if both stat buffers describe the same file
+static bool q_same_file(const struct stat& a, const struct stat& b) {
+   return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
 // renames an entry without replacing the target (qore#8069): with the atomic call of the system, or, where it is not
 // supported, a regular file with a hard link that is made with the target name and the removal of the source
 static void q_renameat_no_replace_intern(const char* fname, int odirfd, const char* oname, int ndirfd,
       const char* nname, const QoreStringNode* source_path, const QoreStringNode* target_path, ExceptionSink* xsink) {
+   // the system can report success for a rename that it did not make: macOS renameatx_np(RENAME_EXCL) does for a
+   // name renamed to itself, as rename(2) does for two names of the same file; the target then existed, so such a
+   // call must raise PATH-EXISTS-ERROR as on Linux, where it fails with EEXIST.  The names are compared by the file
+   // that they name before the call, and only a call that succeeds for two names of one file is checked after it:
+   // the rename was made only if the source name no longer names the file and the target name does.  Anything else,
+   // also a change made concurrently by another process, raises PATH-EXISTS-ERROR (fails closed), and no name is
+   // used to make a decision that the call depends on, so there is no window between a check and the operation
+   struct stat pre_src, pre_tgt;
+   bool same_file = !fstatat(odirfd, oname, &pre_src, AT_SYMLINK_NOFOLLOW)
+      && !fstatat(ndirfd, nname, &pre_tgt, AT_SYMLINK_NOFOLLOW) && q_same_file(pre_src, pre_tgt);
    if (!q_renameat_no_replace(odirfd, oname, ndirfd, nname)) {
+      if (same_file) {
+         struct stat post;
+         bool source_kept = !fstatat(odirfd, oname, &post, AT_SYMLINK_NOFOLLOW) && q_same_file(post, pre_src);
+         bool target_has = !fstatat(ndirfd, nname, &post, AT_SYMLINK_NOFOLLOW) && q_same_file(post, pre_src);
+         if (source_kept || !target_has) {
+            xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
+               source_path->c_str(), target_path->c_str());
+         }
+      }
       return;
    }
    int err = errno;
@@ -162,22 +208,21 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
          source_path->c_str(), target_path->c_str());
       return;
    }
-   // EINVAL is also the error of a rename that is invalid in itself (a directory renamed into itself, for example):
-   // if renaming the source to itself without replacing it fails with EEXIST, the call is supported and the error
-   // is the rename's own; the probe never changes anything, as its target always exists
-   if (err == EINVAL && q_renameat_no_replace(odirfd, oname, odirfd, oname) && errno == EEXIST) {
-      xsink->raiseErrnoException("RENAME-ERROR", err, "%s('%s', '%s') failed", fname, source_path->c_str(),
-         target_path->c_str());
-      return;
-   }
-   if (!q_rename_no_replace_unsupported(err)) {
+   // only an error that means that the call is not supported leads to the fallback: a genuine EINVAL never does
+   if (!q_rename_no_replace_call_unsupported(odirfd, oname, err)) {
       xsink->raiseErrnoException("RENAME-ERROR", err, "%s('%s', '%s') failed", fname, source_path->c_str(),
          target_path->c_str());
       return;
    }
 
    // the fallback: a hard link fails if the target exists; it is made for regular files only, as nothing else can be
-   // renamed atomically this way
+   // renamed atomically this way.  Two names of the same file are an existing target for any type of file, as with
+   // the atomic call (nothing is changed either way)
+   if (same_file) {
+      xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
+         source_path->c_str(), target_path->c_str());
+      return;
+   }
    struct stat sbuf;
    if (fstatat(odirfd, oname, &sbuf, AT_SYMLINK_NOFOLLOW)) {
       xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname, source_path->c_str(),
@@ -860,11 +905,17 @@ nothing rename(string source_path, string target_path) [flags=NAMED_ARGS;dom=FIL
     - on Linux, \c renameat2() with \c RENAME_NOREPLACE (any type of file, also a directory)
     - on macOS, \c renameatx_np() with \c RENAME_EXCL (any type of file, also a directory)
     - on Windows, \c MoveFileEx() without \c MOVEFILE_REPLACE_EXISTING
-    - where the system has no such call, or where the file system does not support it (\c renameat2() and
-      \c renameatx_np() fail with \c EINVAL, \c ENOSYS or \c ENOTSUP), a regular file is renamed by making a hard
-      link to it with the target name (which fails if the target exists) and removing the source; any other type of
-      file (a directory, for example) cannot be renamed atomically then and is refused with \c RENAME-UNSUPPORTED, as
-      is a regular file on a file system without hard links; the rename is never made without the atomic check
+    - where the system has no such call, or where the file system does not support it (\c renameat2() fails with
+      \c ENOSYS, or with \c EINVAL for the flag; \c renameatx_np() fails with \c ENOTSUP), a regular file is renamed
+      by making a hard link to it with the target name (which fails if the target exists) and removing the source;
+      any other type of file (a directory, for example) cannot be renamed atomically then and is refused with
+      \c RENAME-UNSUPPORTED, as is a regular file on a file system without hard links; the rename is never made
+      without the atomic check, and an \c EINVAL of the rename itself (a directory renamed into itself, for
+      example) is raised as \c RENAME-ERROR
+
+    A path renamed to itself, and a name renamed to another name of the same file (a hard link), raise
+    \c PATH-EXISTS-ERROR on every platform, as the target exists, also where the system reports success for such a
+    rename without making it (macOS)
 
     The function is subject to the same @ref Qore::SandboxManager "sandbox" filesystem policy checks as
     @ref Qore::rename() "rename()": it needs delete access to the source and create and delete access to the target,

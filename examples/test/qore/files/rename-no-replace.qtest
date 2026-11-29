@@ -33,6 +33,7 @@ class RenameNoReplaceTest inherits QUnit::Test {
     constructor() : QUnit::Test("rename_no_replace", "1.0", \ARGV) {
         addTestCase("a file is renamed to an absent target", \absentTargetTest());
         addTestCase("an existing target is never replaced", \existingTargetTest());
+        addTestCase("a path renamed to itself or to another name of the same file", \sameFileTest());
         addTestCase("a directory is renamed, and an existing directory is not replaced", \directoryTest());
         addTestCase("a symbolic link is renamed itself, and one at the target is not replaced", \symlinkTest());
         addTestCase("the errors of the system are RENAME-ERROR", \errorTest());
@@ -89,12 +90,53 @@ class RenameNoReplaceTest inherits QUnit::Test {
         assertThrows("PATH-EXISTS-ERROR", \rename_no_replace(), (src, tdir));
         assertTrue(is_dir(tdir), "the directory is kept");
         assertEq("new", readFile(src), "the source is left as it was");
+    }
 
-        # the same file under two names
-        string hard = path("exists-hard");
-        writeFile(hard, "same");
-        assertThrows("PATH-EXISTS-ERROR", \rename_no_replace(), (hard, hard));
-        assertEq("same", readFile(hard));
+    #! a path renamed to itself, and a name renamed to another name of the same file, raise PATH-EXISTS-ERROR on
+    #! every platform (macOS renameatx_np(RENAME_EXCL) reports success for a name renamed to itself)
+    sameFileTest() {
+        string file = path("same-file");
+        writeFile(file, "same");
+        hash<StatInfo> before = hlstat(file);
+        hash<ExceptionInfo> ex = catchErr(sub () { rename_no_replace(file, file); });
+        assertEq("PATH-EXISTS-ERROR", ex.err, "a file renamed to itself");
+        assertEq("same", readFile(file));
+        assertEq(before.inode, hlstat(file).inode);
+        # the same entry by another spelling of the path
+        assertThrows("PATH-EXISTS-ERROR", \rename_no_replace(), (dir + DirSep + "." + DirSep + "same-file", file));
+        assertEq("same", readFile(file));
+
+        string d = path("same-dir");
+        mkdir(d);
+        writeFile(d + DirSep + "f", "in");
+        ex = catchErr(sub () { rename_no_replace(d, d); });
+        assertEq("PATH-EXISTS-ERROR", ex.err, "a directory renamed to itself");
+        assertEq("in", readFile(d + DirSep + "f"));
+
+        if (Option::HAVE_UNIX_FILEMGT) {
+            string link = path("same-link");
+            symlink("nowhere", link);
+            assertThrows("PATH-EXISTS-ERROR", \rename_no_replace(), (link, link));
+            assertEq("nowhere", readlink(link), "the link is kept");
+
+            # two hard links of one file: the call is made, and the target exists
+            string hard1 = path("hard-1");
+            string hard2 = path("hard-2");
+            writeFile(hard1, "linked");
+            assertEq(0, system(sprintf("ln '%s' '%s'", hard1, hard2)), "the hard link is made");
+            assertEq(hlstat(hard1).inode, hlstat(hard2).inode);
+            ex = catchErr(sub () { rename_no_replace(hard1, hard2); });
+            assertEq("PATH-EXISTS-ERROR", ex.err, "a name renamed to another name of the same file");
+            assertEq("linked", readFile(hard1), "the source name is kept");
+            assertEq("linked", readFile(hard2), "the target name is kept");
+            assertEq(2, hlstat(hard1).nlink, "both names are kept");
+        }
+
+        # FsUtil's move_path() refuses the same path before it renames (SAME-PATH-ERROR)
+        assertThrows("SAME-PATH-ERROR", \move_path(), (file, file));
+        assertThrows("SAME-PATH-ERROR", \move_path(), (d, d));
+        assertEq("same", readFile(file));
+        assertTrue(is_dir(d));
     }
 
     directoryTest() {
@@ -172,7 +214,14 @@ class RenameNoReplaceTest inherits QUnit::Test {
         string d = path("err-dir");
         mkdir(d);
         ex = catchErr(sub () { rename_no_replace(d, d + DirSep + "sub"); });
-        assertTrue(ex.err == "RENAME-ERROR" || ex.err == "RENAME-UNSUPPORTED", "error: " + ex.err);
+        assertEq("RENAME-ERROR", ex.err, "a directory renamed into itself: " + ex.desc);
+        assertEq(Err::EINVAL, ex.arg, "the error of the rename itself, not an unsupported call");
+        # a regular file with an invalid rename of its own is not renamed with the hard-link fallback either
+        string f = path("err-file");
+        writeFile(f, "f");
+        ex = catchErr(sub () { rename_no_replace(f, path("err-file") + DirSep + "."); });
+        assertTrue(ex.err == "RENAME-ERROR", "an invalid target: " + ex.err);
+        assertEq("f", readFile(f));
         assertTrue(is_dir(d));
         assertFalse(exists hlstat(d + DirSep + "sub"));
     }
