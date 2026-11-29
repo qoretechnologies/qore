@@ -154,7 +154,7 @@ public class McpNotificationEventDataProvider inherits McpClientDataProviderBase
 
     #! Returns the data provider description
     *string getDesc() {
-        return sprintf("MCP notification event provider for %s", mcp.getUrl());
+        return sprintf("MCP notification event provider for %s", get_masked_url(mcp.getUrl()));
     }
 
     #! Called when all observers have been added to the object
