@@ -2567,6 +2567,19 @@ void qore_program_private_base::newProgram() {
 #endif
 }
 
+bool qore_program_private_base::libraryMayDefine(const char* name) const {
+    if (!strcmp(name, "QoreDebug")) {
+        return true;
+    }
+    for (const auto& i : pomaps.pomap) {
+        if (i.second && !strcmp(i.second, name)) {
+            return true;
+        }
+    }
+    QoreNamespace* ns = QoreNS ? QoreNS->findLocalNamespace("Option") : nullptr;
+    return ns && qore_ns_private::getConstantList(ns).inList(name);
+}
+
 void qore_program_private_base::setCreatorChain(const QoreProgram& creator) {
     assert(creator_ids.empty());
     // the creator chain: the creator first, then the Programs that created it
@@ -4505,6 +4518,15 @@ int qore_program_private::setGlobalVarValue(const char* name, QoreValue val, Exc
 
    if (!v) {
       xsink->raiseException("UNKNOWN-VARIABLE", "there is no global variable \"%s\"", name);
+      return -1;
+   }
+
+   // the process-information variables are external information, as for their reads (getGlobalVariableVal()):
+   // code restricted from external information cannot set those of a Program that may read external information,
+   // whose code reads them as the environment and arguments of the process (qore#8013)
+   if (isProcessInfoVar(v) && withholdProcessInfo()) {
+      xsink->raiseException("SANDBOX-ACCESS-ERROR", "code restricted from external information cannot set the "
+         "process-information variable \"%s\" of a Program that may read external information", v->getName());
       return -1;
    }
 

@@ -1104,6 +1104,10 @@ public:
     //! the Program of the host code that made the SandboxManager::callGoverned() call: the application applies to its
     //! code and to module code, not to the code of another Program that the factory calls
     const QoreProgram* governed_host_pgm = nullptr;
+    //! true if the sandbox of the governed Program of the SandboxManager::callGoverned() call owns the objects that
+    //! the host code creates in it (see qore_governed_call_owns_creation()): not for a composition with a sandbox that
+    //! governs the calling code, whose host code serves sandboxed code (qore#8054)
+    bool governed_call_owns = false;
     //! the generation of thread_caller_restrictions: changed each time it is set, restored with it
     uint64_t thread_caller_restrictions_gen = 0;
     // the restrictions of the code that started the thread (thread_caller_restrictions) and their generation that
@@ -12220,6 +12224,43 @@ static bool qore_dbg_fail_call_site_record() {
 }
 #endif
 
+//! Returns the Program that a call of \a callback enters: the Program that its user code runs in, whose builtin calls
+//! record it (qore#7028, qore#8010)
+/** A closure runs in its own Program; a reference to a user function runs in the Program of the function, and one to a
+    user method in the Program that defines the class of the method that a call runs (which is not the reference's or
+    the object's Program for code that a Program inherited or imported from another one).  A call of a builtin (a
+    reference to a builtin function, method or static method), whose own frame records the calling code's Program,
+    or of a callable whose code cannot be told, is taken to enter \a caller_pgm, so that none of its builtin calls is
+    taken as an argument expression of the call
+*/
+static const QoreProgram* qore_call_entered_program(const ResolvedCallReferenceNode* callback,
+        const QoreProgram* caller_pgm) {
+    const QoreFunction* cf = callback->getFunction();
+    if (!cf || !cf->hasUser() || cf->hasBuiltin()) {
+        return caller_pgm;
+    }
+    if (callback->getType() == NT_RUNTIME_CLOSURE) {
+        return callback->getProgram();
+    }
+    // (without a dynamic_cast of the reference, which costs a type name comparison for the library's own classes)
+    const QoreProgram* pgm;
+    if (const QoreClass* cls = cf->getClass()) {
+        // the code of a method runs in the Program that defines its class (an override in a subclass that a call
+        // runs instead runs in the subclass's Program: its builtin calls are then judged, or report the Program of
+        // the calling code's own code)
+        pgm = cls->getSourceProgram();
+        if (!pgm) {
+            pgm = cls->getProgram();
+        }
+    } else {
+        // the code of a user function runs in the Program that defines it
+        const AbstractQoreFunctionVariant* v = cf->first();
+        const UserVariantBase* uvb = v ? v->getUserVariantBase() : nullptr;
+        pgm = uvb ? uvb->pgm : nullptr;
+    }
+    return pgm ? pgm : caller_pgm;
+}
+
 void QoreCallerSandboxHelper::applyCallProvenance(QoreSandboxProvenanceHelper& helper,
         QoreSandboxContext* captured, const ResolvedCallReferenceNode* callback) {
     assert(captured);
@@ -12237,8 +12278,7 @@ void QoreCallerSandboxHelper::applyCallProvenance(QoreSandboxProvenanceHelper& h
     // own, while the own frame of a builtin that a reference calls records the calling code's Program
     const QoreStackLocation* caller = td->current_stack_location.load(std::memory_order_relaxed);
     const QoreProgram* caller_pgm = td->current_pgm;
-    const QoreFunction* cf = callback->getFunction();
-    bool user = cf && cf->hasUser() && !cf->hasBuiltin();
+    const QoreProgram* entered = qore_call_entered_program(callback, caller_pgm);
     bool recorded = false;
     try {
 #ifdef DEBUG
@@ -12246,8 +12286,7 @@ void QoreCallerSandboxHelper::applyCallProvenance(QoreSandboxProvenanceHelper& h
             throw std::bad_alloc();
         }
 #endif
-        td->call_site_records.push_back({&helper, caller, captured, user ? callback->getProgram() : caller_pgm,
-            caller_pgm});
+        td->call_site_records.push_back({&helper, caller, captured, entered, caller_pgm});
         recorded = true;
     } catch (std::bad_alloc&) {
         // fails closed while this call runs (the outermost lost call clears it)
@@ -12527,21 +12566,24 @@ namespace {
 //! sets the application of a SandboxManager::callGoverned() call for its duration (see ThreadData::governed_app_pgm_id)
 class QoreGovernedAppHelper {
 public:
-    QoreGovernedAppHelper(ThreadData* td, qore_program_id_t id) : td(td), old(td->governed_app_pgm_id),
-            old_host(td->governed_host_pgm) {
+    QoreGovernedAppHelper(ThreadData* td, qore_program_id_t id, bool owns) : td(td), old(td->governed_app_pgm_id),
+            old_host(td->governed_host_pgm), old_owns(td->governed_call_owns) {
         td->governed_app_pgm_id = id;
         td->governed_host_pgm = td->current_pgm;
+        td->governed_call_owns = owns;
     }
 
     ~QoreGovernedAppHelper() {
         td->governed_app_pgm_id = old;
         td->governed_host_pgm = old_host;
+        td->governed_call_owns = old_owns;
     }
 
 private:
     ThreadData* td;
     qore_program_id_t old;
     const QoreProgram* old_host;
+    bool old_owns;
 };
 }
 
@@ -12630,6 +12672,11 @@ static QoreValue qore_sandbox_call_governed_intern(const ResolvedCallReferenceNo
     // a policy governs the calling code: not where no sandbox governs it, nor in a system-policy capability, whose
     // policy is masked; the composition then keeps its application (qore#7962)
     const bool caller_policy = compose && holder.ctx->policy_manager;
+    // the governed Program's sandbox owns the objects that the host code creates in the call, as it owns those that its
+    // own code creates (qore#8054): not in a composition with a sandbox that governs the calling code (also one whose
+    // policy a system-policy capability masks), which is host code that serves sandboxed code, whose objects no sandbox
+    // owns
+    const bool owns = !compose || (!holder.ctx->manager && !holder.ctx->policy_manager);
     if (compose) {
         // the composition of the sandbox that governs the calling code, for each purpose as the context captured it
         // (the governance of the code, and its policy checks with the barrier rules of the enforcement), and the
@@ -12706,7 +12753,7 @@ static QoreValue qore_sandbox_call_governed_intern(const ResolvedCallReferenceNo
     td->sandbox_budgets.enter(td->tid, sm, &budget_helper);
     // the work that it starts belongs to the application of the governed Program, or of the calling code for a
     // composition that keeps it
-    QoreGovernedAppHelper app_helper(td, keep_caller ? holder.ctx->app_id : governed->getProgramId());
+    QoreGovernedAppHelper app_helper(td, keep_caller ? holder.ctx->app_id : governed->getProgramId(), owns);
     return factory->execValue(args, xsink);
 }
 
@@ -13645,6 +13692,11 @@ bool runtime_module_call_inherits_caller_restrictions(ThreadData* td, const Qore
 static bool qore_governed_app_applies(ThreadData* td, const QoreProgram* pgm) {
     return td->governed_app_pgm_id
         && (!pgm || pgm == td->governed_host_pgm || qore_program_is_module_inline(pgm));
+}
+
+bool qore_governed_call_owns_creation() {
+    ThreadData* td = thread_data.get();
+    return td && td->governed_call_owns && qore_governed_app_applies(td, td->current_pgm);
 }
 
 qore_program_id_t runtime_get_module_call_app_id(const QoreProgram* caller_pgm) {

@@ -110,6 +110,8 @@ code sub mk_bmr(object o) { return \\\\o.report(); }
 our object bmr_obj;
 code sub mk_bmr_own() { bmr_obj = CallSiteProbe::make(); return \\\\bmr_obj.report(); }
 code sub mk_bsr() { return \\\\CallSiteProbe::CtorProbe::sreport(); }
+code sub mk_hsm() { return \\\\HostInherited::sm(); }
+code sub mk_hfn() { return \\\\host_inherited_fn(); }
 code sub mk_arg_ref() { return \\\\ident(); }
 auto sub ident(auto a) { return a; }
 code sub module_arg_closure() { return CallSiteTenantMod::modArgClosure(); }
@@ -125,6 +127,12 @@ hash<auto> sub expr_background(Program p) {
 hash<auto> sub via_ref(Program p) { code r = p.getCallReference(\\\"CallSiteProbe::report\\\"); return r(); }
 code sub own_closure() { return hash<auto> sub (object o) { return o.report(); }; }
 \";
+
+# host code that the tenant inherits (qore#8010)
+public class HostInherited {
+    static hash<auto> sm() { return CallSiteProbe::report(); }
+}
+public hash<auto> sub host_inherited_fn() { return CallSiteProbe::report(); }
 
 sub check(string name, int expected, hash<auto> h, int host) {
     printf(\"%s %s\\n\", name, (h.call_site == expected && h.current == host)
@@ -182,6 +190,11 @@ code bsr = tenant.callFunction(\"mk_bsr\");
 check_site(\"host-tenant-static-ref\", -1, bsr());
 code hbsr = hash<auto> sub () { return bsr(); };
 check_site(\"host-tenant-static-ref-in-closure\", -1, hbsr());
+# the host's call of a tenant's reference to code that the tenant inherits from the host is not the host's call
+code hsm = tenant.callFunction(\"mk_hsm\");
+check_site(\"host-tenant-inherited-static-ref\", -1, hsm());
+code hfn = tenant.callFunction(\"mk_hfn\");
+check_site(\"host-tenant-inherited-fn-ref\", -1, hfn());
 # a closure of the module's own code is the module's code
 check_site(\"module-own-closure\", module_id, tenant.callFunction(\"module_own_closure\"));
 # a builtin that a background expression calls is the code of the Program that the expression runs in
@@ -196,6 +209,7 @@ check_site(\"host-background\", host, q.get());
             + "tenant-expr-background ok\nhost-arg-closure ok\nhost-arg-ref ok\nhost-arg-named ok\n"
             + "host-arg-module-closure ok\nhost-arg-in-closure ok\nhost-tenant-method-ref ok\n"
             + "host-tenant-own-method-ref ok\nhost-tenant-static-ref ok\nhost-tenant-static-ref-in-closure ok\n"
+            + "host-tenant-inherited-static-ref ok\nhost-tenant-inherited-fn-ref ok\n"
             + "module-own-closure ok\nmodule-background ok\n"
             + "host-background ok\n";
     }
