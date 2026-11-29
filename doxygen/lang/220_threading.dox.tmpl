@@ -547,7 +547,11 @@ hash<auto> sub mount_step(int budget_ms) {
     |Threads|A scope covers only the code of the thread that created it; threads started inside it are not covered
     |Lifetime|A scope is released by \c release(), by the destruction of its object (in any thread), and when its \
         thread or the @ref Qore::Thread::ThreadPool "ThreadPool" task that created it ends, so a scope that outlives \
-        its task never cancels a later task on the same worker
+        its task never cancels a later task on the same worker; a scope that the code of a sandboxed %Program \
+        creates is released when the call into that %Program returns, so it never bounds its caller's code
+    |Visibility|The reason and the ID of a scope (in the exception's \c arg and description, and in \
+        @ref Qore::thread_cancel_info() "thread_cancel_info()") are given only where the code of the %Program that \
+        created the scope runs; other code sees only that a scope was requested, and whether by its deadline
     |Limits|A thread can have at most 1024 active scopes; in a sandbox call with a memory limit, the memory of a \
         scope is charged to the limit
 

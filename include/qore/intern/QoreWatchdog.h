@@ -142,6 +142,10 @@ public:
     DLLLOCAL void stop();
 
     //! Starts the thread in a child created with fork() if events are scheduled
+    /** Also drops the references of the events that the parent's watchdog had handled but not fired yet when the
+        process forked: their requests are made again by the threads that they were for, if those exist in the child
+        (only the forking thread does; see qore_cancel_after_fork())
+    */
     DLLLOCAL void afterFork();
 
     //! Makes the watchdog usable in the child after fork(), where its thread does not exist
@@ -156,6 +160,9 @@ private:
     QoreCondition cond;
     //! the scheduled events by their time; no references are held (see QoreTimedEvent)
     std::multimap<int64, QoreTimedEvent*> events;
+    //! the events handled by onEvent() that the thread has not fired yet, referenced; changed under lck, so that a
+    //! child created with fork() finds the events whose references it must drop (see afterFork())
+    std::vector<QoreTimedEvent*> firing;
     pthread_t native_id{};
     pid_t started_pid = 0;
     bool started = false;

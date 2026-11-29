@@ -123,11 +123,22 @@ void QoreWatchdog::stop() {
 }
 
 void QoreWatchdog::afterFork() {
-    AutoLocker al(lck);
-    if (!events.empty() && ensureStartedLocked()) {
-        // the events of the forking thread do not come; the next timed event fails closed if the thread still cannot
-        // be started
-        fprintf(stderr, "qore: cannot start the watchdog thread in the child process: %s\n", strerror(errno));
+    // the events that the parent's watchdog handled and had not fired when the process forked: they are not fired
+    // here (the threads that they were for do not exist in the child, except the forking thread, which makes its own
+    // requests again: see qore_cancel_after_fork()), and their references are dropped without the lock, which the
+    // last dereference takes
+    std::vector<QoreTimedEvent*> left;
+    {
+        AutoLocker al(lck);
+        left.swap(firing);
+        if (!events.empty() && ensureStartedLocked()) {
+            // the events of the forking thread do not come; the next timed event fails closed if the thread still
+            // cannot be started
+            fprintf(stderr, "qore: cannot start the watchdog thread in the child process: %s\n", strerror(errno));
+        }
+    }
+    for (QoreTimedEvent* event : left) {
+        event->derefEvent();
     }
 }
 
@@ -147,8 +158,8 @@ void QoreWatchdog::run() {
 #ifdef QORE_HAVE_THREAD_NAME
     q_set_thread_name("qore-watchdog");
 #endif
-    // the events handled in an iteration, referenced; fired and dereferenced once the lock has been released
-    std::vector<QoreTimedEvent*> due;
+    // the events handled in an iteration are kept referenced in firing, and fired and dereferenced once the lock has
+    // been released
     SafeLocker sl(lck);
     while (!stopping) {
         if (events.empty()) {
@@ -168,13 +179,13 @@ void QoreWatchdog::run() {
                 QoreTimedEvent* event = events.begin()->second;
                 // allocated before referencing: a reference cannot be dropped under the lock (the last dereference
                 // takes it)
-                due.reserve(due.size() + 1);
+                firing.reserve(firing.size() + 1);
                 if (!event->tryRefEvent()) {
                     // being destroyed; its destructor waits for the lock to remove it
                     unscheduleLocked(event);
                     continue;
                 }
-                due.push_back(event);
+                firing.push_back(event);
                 int64 event_next = event->onEvent(now);
                 if (scheduleLocked(event, event_next)) {
                     // cannot reschedule (no memory): handled again in the next iteration
@@ -185,13 +196,16 @@ void QoreWatchdog::run() {
             // the events handled so far are fired below; the rest stay scheduled and are handled in the next
             // iteration
         }
-        sl.unlock();
-        for (QoreTimedEvent* event : due) {
+        // each event is taken out of firing under the lock before it is fired: a child created with fork() meanwhile
+        // drops the references of the events left there (afterFork()), and never one that this thread still holds
+        while (!firing.empty()) {
+            QoreTimedEvent* event = firing.back();
+            firing.pop_back();
+            sl.unlock();
             event->fireEvent();
             event->derefEvent();
+            sl.lock();
         }
-        due.clear();
-        sl.lock();
     }
 }
 

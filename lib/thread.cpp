@@ -1198,6 +1198,9 @@ public:
     int64 cancel_scope_seq = 0;
     //! the link sequence number of the first scope linked since the current task began (see end_thread_cancellation())
     int64 cancel_scope_task_mark = 0;
+    //! the depth of the calls into sandboxed Programs that the thread runs (see
+    //! ProgramThreadCountContextHelper::enterSwitched()); a scope linked in such a call is released when it returns
+    unsigned cancel_scope_call_depth = 0;
 
     // the sandbox context of the thread that started the operation that this thread is continuing; when set, it
     // governs the code that the operation runs, together with the sandboxes of the Programs entered after it was
@@ -1588,6 +1591,7 @@ public:
         }
         cancel_scope_tail = scope;
         scope->link_seq = cancel_scope_seq++;
+        scope->call_depth = cancel_scope_call_depth;
         scope->linked = true;
         ++cancel_scope_count;
     }
@@ -1637,6 +1641,20 @@ public:
                 s->deref();
             }
             s = prev;
+        }
+    }
+
+    //! Releases, unlinks and dereferences the scopes linked inside calls into sandboxed Programs deeper than
+    //! \a depth (see ProgramThreadCountContextHelper::enterSwitched())
+    /** The scopes linked during a call are linked after those linked before it, so they are at the end of the list
+    */
+    DLLLOCAL void releaseCancelScopesAbove(unsigned depth) {
+        while (cancel_scope_tail && cancel_scope_tail->call_depth > depth) {
+            qore_cancel_scope* s = cancel_scope_tail;
+            // unlinked first, so that release() does not unlink it again
+            unlinkCancelScope(s);
+            s->release();
+            s->deref();
         }
     }
 
@@ -2509,6 +2527,9 @@ void ThreadEntry::abandonAfterFork() {
 #endif
     // the descriptors are the child's own copies
     closeCancelWakeup();
+    // the TID is released as by releaseIntern(): a thread that gets it in the child is not the abandoned thread (a
+    // waiter in joinThread() and a cancellation scope of the abandoned thread tell them apart by the count)
+    ++release_count;
     status = QTS_AVAIL;
 }
 
@@ -7305,6 +7326,14 @@ void ProgramThreadCountContextHelper::suspendDeferral(ThreadData* td) {
 }
 
 void ProgramThreadCountContextHelper::finishExitWork() {
+    if (exit_work & EXIT_SCOPE_BARRIER) {
+        exit_work &= ~EXIT_SCOPE_BARRIER;
+        ThreadData* td = thread_data.get();
+        assert(td && td->cancel_scope_call_depth);
+        --td->cancel_scope_call_depth;
+        // the scopes linked during the call into the sandboxed Program; those linked before it stay
+        td->releaseCancelScopesAbove(td->cancel_scope_call_depth);
+    }
     if (exit_work & EXIT_DEFER_SUSPENDED) {
         ThreadData* td = thread_data.get();
         // added, not assigned: the deferral pushed for the rest of a thread's life by end_thread_cancellation() can be
@@ -7788,6 +7817,13 @@ void ProgramThreadCountContextHelper::enterSwitched(ThreadData* td, ExceptionSin
     // (governed) sandbox keeps the deferral, as other trusted code does (qore#7737)
     if ((td->cancel_defer_count || td->dtor_cancel_defer_count) && qore_program_is_restricted(pgm)) {
         suspendDeferral(td);
+    }
+    // the cancellation scopes that the code of a sandboxed Program links on the thread are released when the call
+    // returns: a scope only bounds the code that created it, and never the caller's code that runs after the call
+    // (see "Cancellation Scopes" in design/cooperative-cancellation.md)
+    if (qore_program_is_sandboxed(pgm)) {
+        ++td->cancel_scope_call_depth;
+        exit_work |= EXIT_SCOPE_BARRIER;
     }
 
     // the entry handler runs once the thread is in the Program, and before any of the Program's code, including its
@@ -18194,7 +18230,28 @@ void qore_cancel_scope_dbg_set_clear_window(qore_cancel_scope* scope) {
 int64 qore_cancel_scope_dbg_clear_window_count() {
     return cancel_scope_clear_window_count;
 }
+
+void qore_cancel_scope_dbg_drop_bit() {
+    int tid = q_gettid();
+    if (tid > 0 && tid < MAX_QORE_THREADS) {
+        thread_list.getEntry(tid).cancel_requested.fetch_and(~QCR_SCOPE_CANCEL, std::memory_order_seq_cst);
+    }
+}
 #endif
+
+void qore_cancel_after_fork() {
+    ThreadData* td = thread_data.get();
+    if (!td || td->tid <= 0) {
+        return;
+    }
+    int tid = td->tid;
+    if (qore_find_requested_scope(td)) {
+        thread_list.requestScopeCancel(tid, thread_list.getEntry(tid).release_count);
+    }
+    if (td->sandbox_budgets.findExpired()) {
+        thread_list.requestSandboxLimit(tid);
+    }
+}
 
 //! Checks the program-level interrupt of the governing sandbox; only called while an interrupt is requested of any
 //! manager (see qore_sandbox_interrupt_count)
@@ -18215,14 +18272,20 @@ static bool qore_check_program_interrupt(ExceptionSink* xsink, const char* opera
     return false;
 }
 
-QoreHashNode* qore_make_thread_cancel_info(const qore_cancel_scope* scope, const QoreStringNode* reason, int tid) {
+QoreHashNode* qore_make_thread_cancel_info(const qore_cancel_scope* scope, const QoreStringNode* reason, int tid,
+        bool full) {
     assert(hashdeclThreadCancelInfo);
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclThreadCancelInfo, nullptr), nullptr);
     qore_hash_private* ph = qore_hash_private::get(**h);
     if (scope) {
         ph->setKeyValueIntern("source", new QoreStringNode("scope"));
-        reason = scope->getRequestReason();
-        ph->setKeyValueIntern("scope_id", scope->getId());
+        // the reason and the ID of a scope are only given to the code of the Program that created it
+        if (full) {
+            reason = scope->getRequestReason();
+            ph->setKeyValueIntern("scope_id", scope->getId());
+        } else {
+            reason = nullptr;
+        }
         ph->setKeyValueIntern("expired", scope->isExpired());
     } else {
         ph->setKeyValueIntern("source", new QoreStringNode("thread"));
@@ -18236,9 +18299,13 @@ QoreHashNode* qore_make_thread_cancel_info(const qore_cancel_scope* scope, const
 }
 
 //! Raises THREAD-CANCELLED for an external request (\a scope nullptr) or the request of a scope
+/** The reason and the ID of a scope are given only where the code of the Program that created it runs (\a full);
+    any other code sees that a scope was requested, and whether by its deadline
+*/
 static void qore_raise_thread_cancelled(ExceptionSink* xsink, const char* operation, int tid,
-        const qore_cancel_scope* scope, const QoreStringNode* reason) {
-    ReferenceHolder<QoreHashNode> arg(qore_make_thread_cancel_info(scope, reason, tid), nullptr);
+        const qore_cancel_scope* scope, const QoreStringNode* reason, bool full = true) {
+    ReferenceHolder<QoreHashNode> arg(scope ? scope->getArg(full, tid)
+        : qore_make_thread_cancel_info(nullptr, reason, tid), nullptr);
     SimpleRefHolder<QoreStringNodeMaker> desc;
     if (!scope) {
         if (reason) {
@@ -18246,6 +18313,9 @@ static void qore_raise_thread_cancelled(ExceptionSink* xsink, const char* operat
         } else {
             desc = new QoreStringNodeMaker("%s: thread %d cancelled", operation, tid);
         }
+    } else if (!full) {
+        desc = new QoreStringNodeMaker("%s: thread %d cancelled by a cancellation scope%s", operation, tid,
+            scope->isExpired() ? ": deadline exceeded" : "");
     } else {
         desc = new QoreStringNodeMaker("%s: thread %d cancelled by cancellation scope %lld", operation, tid,
             static_cast<long long>(scope->getId()));
@@ -18291,7 +18361,8 @@ static bool qore_check_scope_cancel(ThreadData* td, int tid, ExceptionSink* xsin
         }
     }
     if (xsink) {
-        qore_raise_thread_cancelled(xsink, operation, tid, scope, nullptr);
+        qore_raise_thread_cancelled(xsink, operation, tid, scope, nullptr,
+            scope->isCreatorProgram(qore_current_program_id(td)));
     }
     return true;
 }
@@ -18829,7 +18900,8 @@ QoreHashNode* qore_thread_cancel_info() {
         ThreadData* td = thread_data.get();
         if (td) {
             if (const qore_cancel_scope* scope = qore_find_requested_scope(td)) {
-                return qore_make_thread_cancel_info(scope, nullptr, tid);
+                return qore_make_thread_cancel_info(scope, nullptr, tid,
+                    scope->isCreatorProgram(qore_current_program_id(td)));
             }
         }
     }
@@ -18864,7 +18936,23 @@ qore_cancel_scope::~qore_cancel_scope() {
     if (reason) {
         reason->deref();
     }
+    for (std::atomic<QoreHashNode*>* a : {&arg_full, &arg_redacted}) {
+        if (QoreHashNode* h = a->load(std::memory_order_acquire)) {
+            h->deref(nullptr);
+        }
+    }
     sb.release();
+}
+
+QoreHashNode* qore_cancel_scope::getArg(bool full, int t) const {
+    std::atomic<QoreHashNode*>& a = full ? arg_full : arg_redacted;
+    QoreHashNode* h = a.load(std::memory_order_acquire);
+    if (!h) {
+        // only the owner creates it; a reader on another thread sees it once it is stored
+        h = qore_make_thread_cancel_info(this, nullptr, t, full);
+        a.store(h, std::memory_order_release);
+    }
+    return h->hashRefSelf();
 }
 
 bool qore_cancel_scope::tryRef() {
@@ -18935,7 +19023,9 @@ void qore_cancel_scope::release() {
         qore_watchdog.unschedule(this);
     }
     // the owner unlinks it at once; on another thread it stays linked until the owner's next walk or its end
-    if (linked && isOwner()) {
+    // linked is only read by the owner: isOwner() is false at once on any other thread (another TID), which never
+    // reads it, as the owner writes it without a lock
+    if (isOwner() && linked) {
         ThreadData* td = thread_data.get();
         assert(td);
         td->unlinkCancelScope(this);
@@ -18948,9 +19038,15 @@ int qore_cancel_scope::schedule() {
     assert(timeout_ms > 0);
     AutoLocker al(qore_watchdog.lck);
     if (qore_watchdog.ensureStartedLocked()) {
+        // errno is set
         return -1;
     }
-    return qore_watchdog.scheduleLocked(this, deadline_us);
+    if (qore_watchdog.scheduleLocked(this, deadline_us)) {
+        // the event map could not grow
+        errno = ENOMEM;
+        return -1;
+    }
+    return 0;
 }
 
 int64 qore_cancel_scope::onEvent(int64 now) {
@@ -19017,6 +19113,8 @@ qore_cancel_scope* qore_cancel_scope_enter(int64 timeout_ms, const char* reason,
         scope->deref();
         return nullptr;
     }
+    // the reason and the ID of the scope are given to the code of this Program only
+    scope->setCreatorProgramId(qore_current_program_id(td));
     // the list's reference
     scope->ref();
     td->linkCancelScope(scope);
@@ -19065,7 +19163,7 @@ int64 qore_cancel_scope_get_id(const qore_cancel_scope* scope) {
     return scope ? scope->getId() : 0;
 }
 
-bool qore_cancel_scope_exception_is_own(int64 id, const QoreValue err, const QoreValue arg) {
+bool qore_cancel_scope_exception_is_own(const qore_cancel_scope* scope, const QoreValue err, const QoreValue arg) {
     // the error can be an inline short string, which has no QoreStringNode
     QoreStringDataHelper err_str(err);
     if (!err_str || strcmp(err_str.c_str(), "THREAD-CANCELLED")) {
@@ -19074,12 +19172,8 @@ bool qore_cancel_scope_exception_is_own(int64 id, const QoreValue err, const Qor
     if (arg.getType() != NT_HASH) {
         return false;
     }
-    const QoreHashNode* h = arg.get<const QoreHashNode>();
-    if (h->getHashDecl() != hashdeclThreadCancelInfo) {
-        return false;
-    }
-    QoreValue sid = h->getKeyValue("scope_id");
-    return sid.getType() == NT_INT && sid.getAsBigInt() == id;
+    // the argument of the scope's own exceptions, not a hash that names the scope
+    return scope->isOwnArg(arg.get<const QoreHashNode>());
 }
 
 bool qore_cancel_scope_owns_exception(const qore_cancel_scope* scope, const ExceptionSink& xsink) {
@@ -19088,5 +19182,5 @@ bool qore_cancel_scope_owns_exception(const qore_cancel_scope* scope, const Exce
     }
     // the accessors only read the top exception
     ExceptionSink& x = const_cast<ExceptionSink&>(xsink);
-    return qore_cancel_scope_exception_is_own(scope->getId(), x.getExceptionErr(), x.getExceptionArg());
+    return qore_cancel_scope_exception_is_own(scope, x.getExceptionErr(), x.getExceptionArg());
 }

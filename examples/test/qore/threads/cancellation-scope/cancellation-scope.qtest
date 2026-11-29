@@ -24,7 +24,7 @@ class CancellationScopeTest inherits QUnit::Test {
         #! the expected results of each case; see cancellation-scope-worker.q
         const Expected = {
             "basic": "active:True,requested:False,tc-before:False,cancel:True,"
-                "THREAD-CANCELLED/scope/own reason/requested,own:True,id:True,tid:True,desc:True,decl:True,short:False,no-arg:False,"
+                "THREAD-CANCELLED/scope/own reason/requested,own:True,id:True,tid:True,desc:True,decl:True,short:False,no-arg:False,forged:False,"
                 "again:THREAD-CANCELLED/scope/own reason/requested,tc:True,info:scope:True,released:none,"
                 "tc-after:False,info-after:null,state:False:True:False,cancel-released:False,deadline:null",
             "at once": "THREAD-CANCELLED/scope/-/expired:True:True,THREAD-CANCELLED/scope/-/expired:True:True,"
@@ -70,6 +70,11 @@ class CancellationScopeTest inherits QUnit::Test {
             "sandbox cap": "CANCELLATION-SCOPE-ERROR after 1024",
             "cap": "CANCELLATION-SCOPE-ERROR after 1024, then 1024",
             "sandbox memory charge": "SANDBOX-MEMORY-LIMIT",
+            "sandbox planted scope": "active:False,fire:False,host:none,later-cancel:False,host-after:none",
+            "sandbox planted cap": "planted:1024,host:10",
+            "sandbox redacted": "info:scope:False:False,arg:scope:False:False,desc:False,own:True",
+            "fork republish": Option::HAVE_LIBRARY_DEBUGGING ? "THREAD-CANCELLED/scope/before fork/requested" : "skipped",
+            "fork tid release": Option::HAVE_LIBRARY_DEBUGGING ? "released:True" : "skipped",
         };
     }
 

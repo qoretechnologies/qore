@@ -89,7 +89,11 @@ try {
       released during the deferral delivers nothing
     - @ref Qore::clear_thread_cancel() "clear_thread_cancel()" never withdraws the request of a scope
     - a scope that outlives its thread, or the @ref Qore::Thread::ThreadPool "ThreadPool" task that created it, is
-      released when the thread or task ends
+      released when the thread or task ends; a scope that the code of a sandboxed %Program creates is released when
+      the call into that %Program returns, so it never bounds the code of its caller
+    - the reason and the ID of a scope are given (in the exception's \c arg, its description and
+      @ref Qore::thread_cancel_info() "thread_cancel_info()") only where the code of the %Program that created the
+      scope runs; other code sees only that a scope was requested and whether by its deadline
     - no domain is needed to create or use a scope on the current thread, also in a sandbox: a scope only adds a
       request against its own code; @ref Qore::Thread::CancellationScope::cancel() "cancel()" from another thread
       needs thread control (as @ref Qore::cancel_thread() "cancel_thread()")
@@ -112,8 +116,10 @@ qclass CancellationScope [arg=QoreCancellationScope* priv; ns=Qore::Thread; flag
 CancellationScope scope(5s, "broker exchange");
     @endcode
 
-    @throw CANCELLATION-SCOPE-ERROR the current thread already has 1024 active scopes, or the deadline cannot be
-    scheduled (the watchdog thread cannot be started); no scope exists then, so the bounded work must not start
+    @throw CANCELLATION-SCOPE-ERROR the current thread already has 1024 active scopes, the deadline cannot be
+    scheduled (the watchdog thread cannot be started), or the current thread is not registered with %Qore; no scope
+    exists then, so the bounded work must not start
+    @throw SANDBOX-MEMORY-LIMIT the memory of the scope exceeds the memory limit of the sandbox call that creates it
 */
 CancellationScope::constructor(*timeout timeout, *string reason) {
     qore_cancel_scope* scope = cancel_scope_create(args, timeout, reason, xsink);
@@ -199,9 +205,12 @@ nothing CancellationScope::release() {
 }
 
 //! Returns @ref True if the exception is the \c THREAD-CANCELLED exception of this scope's own request
-/** @param ex the exception
+/** The argument of every exception of the scope's request is a hash that the scope creates once; this method checks
+    that \a ex has that hash, so an exception that only names the scope (with its ID) is not taken for its own
 
-    @return @ref True if \a ex is \c THREAD-CANCELLED and its \c arg names this scope
+    @param ex the exception
+
+    @return @ref True if \a ex is \c THREAD-CANCELLED and its \c arg is that of an exception of this scope's request
 
     @par Example:
     @code{.py}
@@ -211,7 +220,7 @@ if (!scope.isOwn(ex)) {
     @endcode
 */
 bool CancellationScope::isOwn(hash<ExceptionInfo> ex) [flags=CONSTANT] {
-    return qore_cancel_scope_exception_is_own(priv->get()->getId(), ex->getKeyValue("err"), ex->getKeyValue("arg"));
+    return qore_cancel_scope_exception_is_own(priv->get(), ex->getKeyValue("err"), ex->getKeyValue("arg"));
 }
 
 //! Returns @ref True once the scope has been requested (by its deadline or cancel()), also after it was released
@@ -293,6 +302,7 @@ auto rv = CancellationScope::run(5s, "broker exchange", \exchange(), msg);
     @endcode
 
     @throw CANCELLATION-SCOPE-ERROR the scope cannot be created; see the constructor
+    @throw SANDBOX-MEMORY-LIMIT the memory of the scope exceeds the memory limit of the sandbox call that creates it
 
     @note the scope's own request leaves the call as the \c THREAD-CANCELLED exception raised in it, whose
     \c arg.scope_id is the ID of the scope; the scope is released before the exception leaves this method

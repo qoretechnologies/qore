@@ -34,6 +34,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreSandboxLimits.h"
+#include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreForkHandlers.h"
@@ -331,6 +332,8 @@ void qore_sandbox_watchdog_stop() {
 
 void qore_sandbox_watchdog_after_fork() {
     qore_watchdog.afterFork();
+    // a request for the forking thread that was won but not published before the fork
+    qore_cancel_after_fork();
 }
 
 QoreSandboxCallBudget::QoreSandboxCallBudget(QoreSandboxManager* manager, int64 limit_ms, int64 cpu_limit_ms,

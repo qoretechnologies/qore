@@ -70,6 +70,7 @@
 #include <memory>
 #include "qore/intern/QC_Counter.h"
 #include "qore/intern/QC_CancellationScope.h"
+#include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QC_LazySharedValue.h"
 #include "qore/intern/QC_Datasource.h"
 #include "qore/intern/QC_DatasourcePool.h"
@@ -35002,6 +35003,24 @@ static QoreValue f_dbg_cancel_scope_clear_window(const QoreListNode* params, Run
     return QoreValue();
 }
 
+//! clears the cancellation scope bit of the current thread without walking its scopes, as if the request of one of
+//! them had not been published yet (as when the process forks right after the watchdog thread won the request)
+static QoreValue f_dbg_cancel_scope_drop_bit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_cancel_scope_dbg_drop_bit();
+    return QoreValue();
+}
+
+//! returns the release count of a TID (see ThreadEntry::release_count), which tells a thread from a later thread with
+//! the same TID; a TID that a child created with fork() abandons is released as well
+static QoreValue f_dbg_get_thread_release_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 tid = get_param_value(params, 0).getAsBigInt();
+    if (tid < 0 || tid >= MAX_QORE_THREADS) {
+        return xsink->raiseException("DBG-THREAD-ERROR", "TID " QLLD " is out of range", tid);
+    }
+    return static_cast<int64>(thread_list.getEntry(static_cast<int>(tid)).release_count);
+}
+
 //! returns the number of times the current thread reached the window of dbg_cancel_scope_clear_window()
 static QoreValue f_dbg_get_cancel_scope_clear_window_count(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -41565,6 +41584,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_cancel_scope_clear_window", f_dbg_cancel_scope_clear_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "scope");
+    qns.addBuiltinVariant("dbg_cancel_scope_drop_bit", f_dbg_cancel_scope_drop_bit, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_get_thread_release_count", f_dbg_get_thread_release_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_get_cancel_scope_clear_window_count", f_dbg_get_cancel_scope_clear_window_count,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_cancel_sandbox_lookup_count", f_dbg_get_cancel_sandbox_lookup_count,

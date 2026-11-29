@@ -92,6 +92,43 @@ string sub scope_and_pending() {
     return sprintf(\"%s:%s\", first, at_cp());
 }
 
+# a scope that the sandbox keeps after its call returns
+our *CancellationScope planted;
+our list<CancellationScope> planted_list = ();
+
+CancellationScope sub plant() {
+    planted = new CancellationScope(1h, \"planted\");
+    return planted;
+}
+
+int sub plant_many(int n) {
+    try {
+        for (int i = 0; i < n; ++i) {
+            planted_list += new CancellationScope();
+        }
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    return planted_list.size();
+}
+
+bool sub cancel_planted(string reason) {
+    return planted.cancel(reason);
+}
+
+# what the code of the sandbox sees of the request of a scope of its caller
+our hash<auto> seen;
+
+sub observe() {
+    seen.info = thread_cancel_info();
+    try {
+        cp();
+    } catch (hash<ExceptionInfo> ex) {
+        seen.arg = ex.arg;
+        seen.desc = ex.desc;
+        rethrow;
+    }
+}
+
 # the scopes of a thread are capped, and their memory is charged to the sandbox
 string sub many_scopes(int n) {
     list<CancellationScope> l = ();
@@ -181,6 +218,10 @@ sub basic() {
         short_ex.err = "THREAD-CANCELLED";
         remove short_ex.arg;
         l += sprintf("no-arg:%y", s.isOwn(short_ex));
+        # a hash that only names the scope is not the argument of its exceptions
+        short_ex.arg = cast<hash<ThreadCancelInfo>>({"source": "scope", "scope_id": s.getId(), "tid": gettid(),
+            "reason": "own reason"});
+        l += sprintf("forged:%y", s.isOwn(short_ex));
         # sticky until the release
         l += "again:" + at_cp();
         l += sprintf("tc:%y", thread_cancelled());
@@ -772,6 +813,110 @@ sub sandbox() {
     ps.parse(SandboxedSource, "small");
     string r = in_thread(string sub () { return ps.callFunction("many_scopes", 1000); });
     out("sandbox memory charge", r =~ /^SANDBOX-MEMORY-LIMIT after [0-9]+$/ ? "SANDBOX-MEMORY-LIMIT" : r);
+
+    # a scope that a sandbox call creates and keeps is released when the call returns: its deadline never cancels
+    # the host's code that runs on the thread after the call, and a later call cannot request it
+    out("sandbox planted scope", in_thread(string sub () {
+        CancellationScope s = p.callFunction("plant");
+        list<string> l = ();
+        l += sprintf("active:%y", s.isActive());
+        l += sprintf("fire:%y", Counted ? call_function("dbg_cancel_scope_fire", s) : False);
+        l += "host:" + at_cp();
+        l += sprintf("later-cancel:%y", p.callFunction("cancel_planted", "later"));
+        l += "host-after:" + at_cp();
+        return l.join(",");
+    }));
+    # the scopes that a sandbox call keeps do not count against the scopes of the host's code on the thread
+    out("sandbox planted cap", in_thread(string sub () {
+        int planted = p.callFunction("plant_many", 1100);
+        list<CancellationScope> l = ();
+        for (int i = 0; i < 10; ++i) {
+            l += new CancellationScope();
+        }
+        return sprintf("planted:%d,host:%d", planted, l.size());
+    }));
+    # code that did not create a scope sees neither its reason nor its ID; its creator still tells its own request
+    out("sandbox redacted", in_thread(string sub () {
+        CancellationScope s(NOTHING, "host secret");
+        s.cancel("host reason");
+        bool own;
+        try {
+            p.callFunction("observe");
+        } catch (hash<ExceptionInfo> ex) {
+            own = s.isOwn(ex);
+        }
+        s.release();
+        hash<auto> seen = p.getGlobalVariable("seen");
+        return sprintf("info:%s:%y:%y,arg:%s:%y:%y,desc:%y,own:%y", seen.info.source, exists seen.info.reason,
+            exists seen.info.scope_id, seen.arg.source, exists seen.arg.reason, exists seen.arg.scope_id,
+            seen.desc =~ /host|scope [0-9]/, own);
+    }));
+}
+
+#! a request won but not published when the process forks is made again for the forking thread in the child
+sub fork_republish() {
+    if (!Counted) {
+        out("fork republish", "skipped");
+        return;
+    }
+    out("fork republish", in_thread(string sub () {
+        hash<PipeInfo> pipe = File::getPipe();
+        CancellationScope s();
+        s.cancel("before fork");
+        # as if the request had not been published yet
+        call_function("dbg_cancel_scope_drop_bit");
+        int pid = fork();
+        if (!pid) {
+            string r = at_cp();
+            # the request stays pending until the release: the write to the pipe would raise it again
+            s.release();
+            pipe.write.write(r);
+            pipe.write.close();
+            exit(0);
+        }
+        pipe.write.close();
+        string r = defer_thread_cancel(string sub () {
+            string str = "";
+            while (*binary b = pipe.read.readBinary(1024)) {
+                str += b.toString();
+            }
+            return str;
+        });
+        s.release();
+        return r;
+    }));
+}
+
+#! a TID that the child created with fork() abandons is released: a thread that gets it in the child is not the
+#! abandoned thread, whose scopes it can neither request nor release
+sub fork_tid_release() {
+    if (!Counted) {
+        out("fork tid release", "skipped");
+        return;
+    }
+    Queue started();
+    Queue done();
+    int tid = background sub () {
+        started.push(True);
+        done.get();
+    }();
+    started.get();
+    int count = call_function("dbg_get_thread_release_count", tid);
+    hash<PipeInfo> pipe = File::getPipe();
+    int pid = fork();
+    if (!pid) {
+        pipe.write.write(sprintf("%y", call_function("dbg_get_thread_release_count", tid) != count));
+        pipe.write.close();
+        exit(0);
+    }
+    pipe.write.close();
+    string r = "";
+    while (*binary b = pipe.read.readBinary(1024)) {
+        r += b.toString();
+    }
+    done.push(True);
+    thread_join(tid);
+    out("fork tid release", "released:" + r);
 }
 
 basic();
@@ -789,3 +934,5 @@ limits_only_wait();
 clear_window();
 fast_path();
 sandbox();
+fork_republish();
+fork_tid_release();

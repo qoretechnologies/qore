@@ -722,7 +722,11 @@ struct qore_cancel_scope;
     for a scope without a deadline
     @param reason the reason given in the exception, or nullptr
     @param xsink for \c CANCELLATION-SCOPE-ERROR (the thread is not registered with %Qore, it already has 1024 active
-    scopes, or the deadline cannot be scheduled) or a sandbox memory limit; must not be nullptr
+    scopes, or the deadline cannot be scheduled) or \c SANDBOX-MEMORY-LIMIT (the memory of the scope exceeds the
+    memory limit of the sandbox call that creates it); must not be nullptr
+
+    A scope that the code of a sandboxed %Program creates is released when the call into that %Program returns; the
+    reason and the ID of a scope are given only where the code of the %Program that created it runs.
 
     @return the scope, with one reference for the caller, or nullptr if an exception has been raised; leave it with
     @ref qore_cancel_scope_leave() (or use @ref QoreCancelScopeHelper)
@@ -744,7 +748,11 @@ DLLEXPORT qore_cancel_scope* qore_cancel_scope_enter(int64 timeout_ms, const cha
 DLLEXPORT void qore_cancel_scope_leave(qore_cancel_scope* scope);
 
 //! Requests a cancellation scope; may be called from any thread
-/** @param scope the scope; may be nullptr
+/** A thread other than the owner must hold a reference to the scope for the call (@ref qore_cancel_scope_ref()),
+    since the owner can leave the scope at any time; for the same reason, QoreCancelScopeHelper::cancel() may only be
+    called by the owner
+
+    @param scope the scope; may be nullptr
     @param reason the reason of the request, or nullptr for the scope's own reason
 
     @return true if this call made the request; false if the scope had already been requested (the first request
@@ -830,7 +838,7 @@ public:
         return scope;
     }
 
-    //! Requests the scope (see @ref qore_cancel_scope_cancel())
+    //! Requests the scope (see @ref qore_cancel_scope_cancel()); only for the owner thread
     DLLLOCAL bool cancel(const char* reason = nullptr) {
         return qore_cancel_scope_cancel(scope, reason);
     }

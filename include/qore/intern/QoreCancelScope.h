@@ -159,6 +159,36 @@ public:
         return req_reason;
     }
 
+    //! Sets the ID of the Program whose code created the scope (QORE_NO_PROGRAM_ID for code with no Program); before
+    //! the scope is shared
+    DLLLOCAL void setCreatorProgramId(qore_program_id_t id) {
+        creator_pgm_id = id;
+    }
+
+    //! Returns true if the given Program (by ID, QORE_NO_PROGRAM_ID for none) is the one whose code created the scope
+    DLLLOCAL bool isCreatorProgram(qore_program_id_t id) const {
+        return id == creator_pgm_id;
+    }
+
+    //! Returns a new reference to the argument of the THREAD-CANCELLED exception of the scope's request
+    /** Only called by the owner thread, once the state REQUESTED has been observed.  Every exception of the request
+        has the same argument, created once: the full one (with the reason and the ID) where the code of the Program
+        that created the scope raises it, and one with neither elsewhere (see isOwnArg())
+
+        @param full true for the full argument
+        @param tid the owner's TID
+    */
+    DLLLOCAL QoreHashNode* getArg(bool full, int tid) const;
+
+    //! Returns true if \a arg is the argument of an exception of the scope's request (see getArg())
+    /** An identity check: code can only have that hash by catching the exception, so another exception that names
+        the scope is not taken for it
+    */
+    DLLLOCAL bool isOwnArg(const QoreHashNode* arg) const {
+        return arg && (arg == arg_full.load(std::memory_order_acquire)
+            || arg == arg_redacted.load(std::memory_order_acquire));
+    }
+
     //! Schedules the deadline with the watchdog; returns -1 if it cannot (no memory, the thread cannot be started)
     DLLLOCAL int schedule();
 
@@ -191,6 +221,9 @@ public:
     qore_cancel_scope* next = nullptr;
     //! the owner's link sequence number of the scope (see ThreadData::cancel_scope_seq)
     int64 link_seq = 0;
+    //! the owner's depth of calls into sandboxed Programs when the scope was linked (see
+    //! ThreadData::cancel_scope_call_depth); the scope is released when the call that linked it returns
+    unsigned call_depth = 0;
     //! true while the scope is in the owner's list
     bool linked = false;
 
@@ -223,6 +256,11 @@ private:
     bool fire_pending = false;
     //! the memory of the scope charged to the sandbox call that created it (see QoreSandboxChargeRecord)
     QoreSandboxChargeRecord sb;
+    //! the ID of the Program whose code created the scope (see setCreatorProgramId())
+    qore_program_id_t creator_pgm_id = 0;
+    //! the arguments of the exceptions of the request (see getArg()), created by the owner, read by any thread
+    mutable std::atomic<QoreHashNode*> arg_full{nullptr};
+    mutable std::atomic<QoreHashNode*> arg_redacted{nullptr};
 
     //! Wins the request: sets the reason (taken) and the state; returns false if the request is not won (the reason
     //! is then released); never throws
@@ -241,18 +279,33 @@ DLLLOCAL extern const TypedHashDecl* hashdeclThreadCancelInfo;
 /** @param scope the scope of the request, or nullptr for an external request (cancel_thread())
     @param reason the reason of an external request, or nullptr
     @param tid the TID of the thread
+    @param full for a scope: true to give the reason and the ID of the scope, which only the code of the Program
+    that created it sees
 */
 DLLLOCAL QoreHashNode* qore_make_thread_cancel_info(const qore_cancel_scope* scope, const QoreStringNode* reason,
-        int tid);
+        int tid, bool full = true);
 
 //! Returns the cancellation request that the current thread's next cancellation point outside a deferral would raise
 //! as THREAD-CANCELLED (hash<ThreadCancelInfo>), or nullptr if there is none
 DLLLOCAL QoreHashNode* qore_thread_cancel_info();
 
-//! Returns true if the exception's error is THREAD-CANCELLED and its argument names the scope with the given ID
-DLLLOCAL bool qore_cancel_scope_exception_is_own(int64 id, const QoreValue err, const QoreValue arg);
+//! Returns true if the exception's error is THREAD-CANCELLED and its argument is that of the scope's request
+DLLLOCAL bool qore_cancel_scope_exception_is_own(const qore_cancel_scope* scope, const QoreValue err,
+        const QoreValue arg);
+
+//! Makes the forking thread's requests again in a child created with fork()
+/** A request that the parent's watchdog (a scope's deadline, a call budget's limit) or another thread won before the
+    fork but had not published yet would never set the thread's bit in the child, where that thread does not exist:
+    the thread sets its scope bit if one of its linked scopes is requested, and its limit bit if one of its budgets
+    has expired.  Called by qore_sandbox_watchdog_after_fork()
+*/
+DLLLOCAL void qore_cancel_after_fork();
 
 #ifdef DEBUG
+//! Clears the current thread's scope bit without walking its scopes, as if a request had not been published yet
+//! (debug builds, for tests of qore_cancel_after_fork())
+DLLLOCAL void qore_cancel_scope_dbg_drop_bit();
+
 //! Returns the number of walks of the current thread's scope list that its cancellation checks made (debug builds)
 DLLLOCAL int64 qore_cancel_scope_dbg_walk_count();
 
