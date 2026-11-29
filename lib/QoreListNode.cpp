@@ -1708,8 +1708,9 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                 str.concat('\n');
                 if (v.getAsString(str, foff - 2, xsink))
                     return -1;
-            } else if (vtype == NT_HASH) {
-                // Check if this is a simple single-key hash with non-complex value
+            } else if (vtype == NT_HASH && !v.get<const QoreHashNode>()->empty()) {
+                // Check if this is a simple single-key hash with non-complex value; an empty hash is a simple value
+                // ("- {}"), formatted below (qore#7936)
                 const QoreHashNode* h = v.get<const QoreHashNode>();
                 if (h->size() == 1) {
                     ConstHashIterator hi(h);
@@ -1729,36 +1730,27 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                             return -1;
                     }
                 } else {
-                    // Multi-key hash: first key inline, rest indented on new lines
+                    // Multi-key hash: first key inline, rest indented on new lines; a key is only read for a position that
+                    // the iterator has reached (qore#7936)
                     str.concat(' ');
                     ConstHashIterator hhi(h);
-                    hhi.next();  // Move to first key
-                    str.sprintf("%s:", hhi.getKey());
-                    QoreValue hv = hhi.get();
-                    qore_type_t hvtype = hv.getType();
-                    if (q_yaml_block_value(hvtype)) {
-                        // First value is complex: newline and indent
-                        str.concat('\n');
-                        if (hv.getAsString(str, foff - 4, xsink))
-                            return -1;
-                    } else {
-                        // First value is simple: space and inline
-                        str.concat(' ');
-                        if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
-                            return -1;
-                    }
-                    // Output remaining key-value pairs
+                    bool first = true;
                     while (hhi.next()) {
-                        str.concat('\n');
-                        str.addch(' ', indent + 2);
+                        if (!first) {
+                            str.concat('\n');
+                            str.addch(' ', indent + 2);
+                        }
+                        first = false;
                         str.sprintf("%s:", hhi.getKey());
-                        hv = hhi.get();
-                        hvtype = hv.getType();
+                        QoreValue hv = hhi.get();
+                        qore_type_t hvtype = hv.getType();
                         if (q_yaml_block_value(hvtype)) {
+                            // complex value: newline and indent
                             str.concat('\n');
                             if (hv.getAsString(str, foff - 4, xsink))
                                 return -1;
                         } else {
+                            // simple value: space and inline
                             str.concat(' ');
                             if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
                                 return -1;

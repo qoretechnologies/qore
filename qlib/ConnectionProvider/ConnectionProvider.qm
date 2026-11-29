@@ -158,9 +158,10 @@ public bool sub get_mod_caller_scoped() {
     and it can lend a connection to restricted code (see @ref ConnectionProvider::AbstractConnection
     "AbstractConnection").
 
-    The modules that the variable names by their module name when this module is initialized are loaded as the
-    host's, also for code with restrictions; a module that it names by its path, or that it names only later, is
-    loaded by the calling code, with the calling code's restrictions (see @ref program_creator_restrictions).
+    The modules that the variable names by their module name in the environment that the process started with
+    (\c ENV, which setenv() does not change) are loaded as the host's, also for code with restrictions; a module
+    that it names by its path is loaded by the calling code, with the calling code's restrictions (see
+    @ref program_creator_restrictions).
     For code that a sandbox or its parse options restrict, a provider module must therefore be configured by its
     module name and found in a directory of library code in the module path; an entry that is a path is loaded as a
     module of the calling code, restricted like it.
@@ -227,6 +228,11 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       connection's server and directory with its login: a \c url, \c username or \c password constructor option that
       names another target raises \c DATA-PROVIDER-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/7874">issue 7874</a>)
+    - a @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" gives code restricted from external
+      information its directory as the root directory: its URL methods, its information, its ping results and its
+      errors do not name the directory, and its data provider gives that code the paths relative to it (see
+      @ref ConnectionProvider::FilesystemConnection "FilesystemConnection")
+      (<a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>)
     - the @ref FileDataProvider::FileDataProvider "FileDataProvider" that
       @ref ConnectionProvider::FilesystemConnection::getDataProvider() "FilesystemConnection::getDataProvider()"
       returns is rooted at and locked to the connection's directory, and it is read-only if the connection is
@@ -1056,7 +1062,7 @@ sub priv_throw_unknown_connection(string conn, *list<string> el) {
    and the connections that the provider module gives in it would be refused to the restricted code as connections
    that it creates itself: the Program is created, and the provider module loaded in it, in a trusted build, as the
    host's Program.  The build does only that: the module is a module name (no path) that QORE_CONNECTION_PROVIDERS
-   named when this module was initialized, which it checks, and the connection is created after the build returns,
+   named when the process started, which it checks, and the connection is created after the build returns,
    by the caller's code, so that it is governed by the caller's sandbox (the walk of the sandbox of the calling
    code, through the caller's Programs on the call stack), its interrupts and its limits; the functional-domain
    checks of the provider's code have the options of the provider's Program, as for any Program of the host.
@@ -1065,7 +1071,7 @@ sub priv_throw_unknown_connection(string conn, *list<string> el) {
 */
 class PrivProviderProgramLoader {
     private:internal {
-        #! the module names that the process configured, as when the module was initialized
+        #! the module names that the process configured, from the environment that it started with
         static list<string> modules = PrivProviderProgramLoader::initModules();
         #! the trusted build capability, or nothing if it could not be created
         static *code build = PrivProviderProgramLoader::initBuild();
@@ -1078,8 +1084,10 @@ class PrivProviderProgramLoader {
         return (build && inlist(mod, modules)) ? call_function(build, mod) : PrivProviderProgramLoader::loadIntern(mod);
     }
 
-    #! returns the module names that the process configured when the module is initialized; the entries that
-    #! are not module names (paths, for example) are left out: the capability never loads them
+    #! returns the module names that the process configured: those of the environment that it started with (the
+    #! module's ENV, which setenv() does not change, also if the module is initialized only after code changed the
+    #! variable; qore#7693); the entries that are not module names (paths, for example) are left out: the capability
+    #! never loads them
     private:internal static list<string> initModules() {
         try {
             *string v = ENV.QORE_CONNECTION_PROVIDERS;

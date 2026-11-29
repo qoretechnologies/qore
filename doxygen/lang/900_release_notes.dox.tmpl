@@ -105,6 +105,12 @@
     leaves out an object deleted while it is polled (see @ref type_deleted_values;
     <a href="https://github.com/qoretechnologies/qore/issues/7779">issue 7779</a>).
 
+    @par Restricted Code Cannot Compile Code in Unrestricted Programs
+    Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse code or load
+    a module in a %Program not restricted from external information: a module or an application must restrict such a
+    %Program or set it up at module load or for unrestricted callers (\c SANDBOX-ACCESS-ERROR; see
+    @ref sandbox_lent_program_information; <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>).
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
     128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its
@@ -132,6 +138,12 @@
     other library code that expands environment variables expand none, and
     @ref DataProvider::DataProvider::getAutoConfig() "DataProvider::getAutoConfig()" is @ref False for it and for
     sandboxed code (see @ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>).
+
+    @par File Data Providers and Connections Give Restricted Code Paths Relative to Their Root Directory
+    For code restricted from external information, a locked @ref FileDataProvider::FileDataProvider "FileDataProvider"
+    gives the paths of its responses and errors relative to its root directory, and a
+    @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" shows its directory as the root directory
+    (see @ref filedataprovider_root_lock; <a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>).
 
     @par Host Code That Sandboxed Code Calls Acts for the Caller's Application
     The host's code that sandboxed code calls, or that runs in its async I/O callbacks or in threads and thread pool
@@ -1531,6 +1543,11 @@
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
     clients, \c qdbg shows and the VS Code adapter shows in the debug console (see @ref debugging_warnings).
 
+
+    @par Data-Only Serialization
+    The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
+    \c SERIALIZATION-ERROR before any code of its class runs, so the data never represents an object (see
+    @ref serializable_data_only; <a href="https://github.com/qoretechnologies/qore/issues/7973">issue 7973</a>).
 
     @par Direct Module Requirements in the Module Hash
     @ref Qore::get_module_hash() "get_module_hash()" reports the direct requirements of each module as
@@ -3195,6 +3212,13 @@
     - the error of a locked @ref FileDataProvider::FileDataProvider "FileDataProvider" that refuses a path names no
       host directory to code restricted from external information (@ref filedataprovider_root_lock;
       <a href="https://github.com/qoretechnologies/qore/issues/7927">issue 7927</a>)
+    - bulk reads and writes of @ref dataproviderintro "DataProvider" records with no fields no longer lose them, and
+      the list overloads of bulk creates and upserts align records with different fields instead of refusing them
+      (see @ref dataprovider_bulk_empty_records)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7980">issue 7980</a>)
+    - the bulk inserter and upserter of @ref dataproviderintro "DataProvider" write the values of a bulk block that
+      are not lists as a value of each of its records instead of dropping them
+      (<a href="https://github.com/qoretechnologies/qore/issues/7982">issue 7982</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
@@ -3223,10 +3247,10 @@
       which now keeps the class that it replaces for as long as it exists; a compiled program or module in which a
       class is injected in place of itself, directly or through other classes, is no longer loaded
       (<a href="https://github.com/qoretechnologies/qore/issues/7664">issue 7664</a>)
-    - the code of a host @ref Qore::Program "Program" that code restricted from external information calls through the
-      Program object answers the requests of information of the host as for that code
-      (@ref sandbox_lent_program_information;
-      <a href="https://github.com/qoretechnologies/qore/issues/7678">issue 7678</a>)
+    - a host @ref Qore::Program "Program" called through its object by code restricted from external information
+      answers for that code, also in its threads (@ref sandbox_lent_program_information;
+      <a href="https://github.com/qoretechnologies/qore/issues/7678">issue 7678</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>)
     - storing a value whose @ref reference_complex_type "reference" elements need a type check of the variables they
       refer to (ex: <tt>o.r = (\\x,)</tt> with \c r declared as <tt>list<reference<int>></tt>) no longer deadlocks when
       two threads store into targets referring to each other, or hangs when the reference refers to the target's own

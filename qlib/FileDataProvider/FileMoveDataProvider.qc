@@ -83,8 +83,11 @@ public class FileMoveDataProvider inherits FileDataProviderBase {
 
         # the source and the target must be under the root directory, also if the paths change after they were
         # checked (qore#7821)
+        # relative to the root directory for code restricted from external information (qore#7954)
         return {
-            "target": runConfined(string sub () { return move_path(req.source, req.target, req.overwrite); }),
+            "target": getResponsePath(runConfined(string sub () {
+                return move_path(req.source, req.target, req.overwrite);
+            })),
         };
     }
 

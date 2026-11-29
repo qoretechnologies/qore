@@ -136,7 +136,9 @@ printf("borrower callStaticMethodArgs: %s\n", showInfo(r.callFunction("csma", ho
 printf("borrower function reference: %s\n", showInfo(r.callFunction("fref", host, "info")));
 printf("borrower method reference: %s\n", showInfo(r.callFunction("mref", host)));
 # an Expression that the restricted borrower compiles in the lent Program, which has fewer restrictions than the
-# borrower, is refused (qore#7860): the borrower compiles its expressions in its own Program
+# borrower, is refused (qore#7860): the borrower compiles its expressions in its own Program; the borrower is
+# restricted from external information and the lent Program is not, which is checked first (SANDBOX-ACCESS-ERROR,
+# qore#7693), before the restrictions of the Program's code are (PROGRAM-ERROR)
 printf("borrower expression: %s\n", showInfo(r.callFunction("expr", host)));
 printf("borrower reference to callFunction(): %s\n", showInfo(r.callFunction("cfref", host)));
 r.callFunction("run", runner);
