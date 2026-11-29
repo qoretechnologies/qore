@@ -118,6 +118,12 @@
     that compiled it, as the method does, so the names that its code looks up at run time resolve there (see
     @ref closure_program; <a href="https://github.com/qoretechnologies/qore/issues/7202">issue 7202</a>).
 
+    @par Restricted Code Gets No Private State of Library Objects That Trusted Code Created
+    Code restricted from the file system, the network or external information gets no non-public members of an object
+    of a library module's class that unrestricted code created in \c %%y and \c %%N output, and its serialization of
+    such an object raises \c SERIALIZATION-ERROR (see @ref sandbox_serialization;
+    <a href="https://github.com/qoretechnologies/qore/issues/7983">issue 7983</a>).
+
     @par Data Provider Actions Refuse Local Paths of Code Restricted From the File System
     Code restricted from the file system cannot give a local path or file location in the request of a qlib data
     provider action, also with a provider that the host lent it, or create a provider with a path; a host gives such
