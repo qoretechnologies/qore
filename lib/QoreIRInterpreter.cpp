@@ -2577,9 +2577,8 @@ static QoreListNode* buildArgListFromIROperands(
     if (first >= end) {
         return nullptr;
     }
-    QoreListNode* arg_list = new QoreListNode(autoTypeInfo);
+    QoreListNode* arg_list = qore_list_private::newReserved(autoTypeInfo, end - first);
     qore_list_private* priv = qore_list_private::get(*arg_list);
-    priv->reserve(end - first);
     for (size_t i = first; i < end; ++i) {
         QoreValue val = getIRValue(values, operands[i]);
         if (val.needsRef()) {
@@ -2659,10 +2658,10 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreParseListNode* pargs = sfcn->getParseArgs();
         const QoreListNode* sargs = sfcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
+        // held until the call node takes it: an allocation that fails releases it (qore#7466)
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
         SetSelfFunctionCallNode* call_node =
-            new SetSelfFunctionCallNode(*sfcn, arg_list);
+            new SetSelfFunctionCallNode(*sfcn, arg_list.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         // do_op_background() runs a copy; releasing the node releases its reference to the object as well
         QoreValue(call_node).discard(xsink);
@@ -2673,9 +2672,8 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreParseListNode* pargs = fcn->getParseArgs();
         const QoreListNode* fargs = fcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (fargs ? fargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
-        FunctionCallNode* call_node = fcn->copyWithArgs(arg_list);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
+        FunctionCallNode* call_node = fcn->copyWithArgs(arg_list.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
@@ -2685,9 +2683,8 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreParseListNode* pargs = smcn->getParseArgs();
         const QoreListNode* sargs = smcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
-        StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
+        StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
@@ -2698,29 +2695,22 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         if (!m) {
             return {false, QoreValue()};
         }
-        QoreValue recv = getIRValue(values, operands[0]);
-        if (recv.needsRef()) {
-            recv.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 1, nargs_ops, values);
-        MethodCallNode* new_m = new MethodCallNode(*m, arg_list);
+        // the receiver's reference, the arguments and the method call are held until the call node takes them
+        ValueHolder recv(getIRValue(values, operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
+        ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(*m, arg_list.release()), xsink);
         QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(devn->loc, recv, new_m);
+            new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
     }
     // background callref(args) — call-ref pre-evaluated in operand 0
     if (auto* crcn = qore_get_call_reference_call_node(inner)) {
-        QoreValue callee = getIRValue(values, operands[0]);
-        if (callee.needsRef()) {
-            callee.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 1, nargs_ops, values);
+        ValueHolder callee(getIRValue(values, operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
         CallReferenceCallNode* call_node =
-            new CallReferenceCallNode(crcn->loc, callee, arg_list);
+            new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release());
         // a named call keeps the names of its arguments
         call_node->setRuntimeArgNames(crcn->getRuntimeArgNames());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
@@ -2739,15 +2729,15 @@ static std::pair<bool, QoreValue> runBackgroundMetadata(
     }
 
     if (bg_inst->kind == QoreIRBackgroundKind::DotEval) {
-        QoreValue recv = getIRValue(values, bg_inst->operands[0]);
-        if (recv.needsRef()) {
-            recv.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(bg_inst->operands, 1, bg_inst->operands.size(), values);
-        MethodCallNode* new_m = new MethodCallNode(&loc_builtin, strdup(bg_inst->name.c_str()), arg_list);
+        // the receiver's reference, the arguments and the method call are held until the call node takes them: an
+        // allocation that fails releases them (qore#7466)
+        ValueHolder recv(getIRValue(values, bg_inst->operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(
+            buildArgListFromIROperands(bg_inst->operands, 1, bg_inst->operands.size(), values), xsink);
+        ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(&loc_builtin, strdup(bg_inst->name.c_str()),
+            arg_list.release()), xsink);
         QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(&loc_builtin, recv, new_m);
+            new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
@@ -4076,9 +4066,9 @@ static void updateLocalVarFromLvalue(
 
 static QoreListNode* buildArgList(const IRValueSlots& values,
         const std::vector<QoreIRValue>& operands, size_t start_index, ExceptionSink* xsink) {
-    QoreListNode* args = new QoreListNode(autoTypeInfo);
+    // the list's storage is allocated before it takes references of its own (qore#7466)
+    QoreListNode* args = qore_list_private::newReserved(autoTypeInfo, operands.size() - start_index);
     qore_list_private* priv = qore_list_private::get(*args);
-    priv->reserve(operands.size() - start_index);
     for (size_t i = start_index; i < operands.size(); ++i) {
         QoreValue val = getIRValue(values, operands[i]);
         QoreValue stored = val.needsRef() ? val.refSelf() : val;
@@ -11807,10 +11797,9 @@ DLLLOCAL QORE_IR_COLD_NOINLINE QoreValue irCallSelfMethodGiven(const IRConsumedC
     }
     // the argument list takes references of its own, and the references given to the call are released: the list
     // holds the last ones, which the call moves into its parameters, as the AST interpreter does
-    QoreListNode* arg_list = new QoreListNode(autoTypeInfo);
+    QoreListNode* arg_list = qore_list_private::newReserved(autoTypeInfo, nargs);
     {
         qore_list_private* priv = qore_list_private::get(*arg_list);
-        priv->reserve(nargs);
         for (int i = 0; i < nargs; ++i) {
             QoreValue val = fromBits(nanboxed_args[i]);
             priv->pushIntern(val.needsRef() ? val.refSelf() : val);
@@ -14736,10 +14725,9 @@ dispatch_folded_step_host:
                 // element_type is the element type (e.g., bool); QoreListNode wraps it to list<bool>
                 const QoreTypeInfo* elem_type = substituteRuntimeTypeParams(
                     inst->element_type ? inst->element_type : autoTypeInfo);
-                QoreListNode* list = new QoreListNode(elem_type);
-                if (capacity > 0) {
-                    qore_list_private::get(*list)->reserve(static_cast<size_t>(capacity));
-                }
+                QoreListNode* list = capacity > 0
+                    ? qore_list_private::newReserved(elem_type, static_cast<size_t>(capacity))
+                    : new QoreListNode(elem_type);
                 setOwnedValueSlot(values, cleanup, inst->result.id, QoreValue(list), xsink);
                 ++ip;
                 break;

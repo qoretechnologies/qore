@@ -615,6 +615,8 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
 }
 
 #ifdef DEBUG
+std::atomic<int64> qore_dbg_live_lists{0};
+
 //! the number of lists that the current thread has created; see q_get_list_create_count()
 static thread_local int64 list_create_count = 0;
 
