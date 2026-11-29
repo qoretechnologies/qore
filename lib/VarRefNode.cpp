@@ -264,7 +264,7 @@ QoreValue VarRefNode::evalRaw(bool& needs_deref, ExceptionSink* xsink) const {
     if (type == VT_LOCAL) {
         //printd(5, "VarRefNode::evalImpl() this: %p lvar %p (%s) v: '%s' pgm: %p\n", this, ref.id, ref.id->getName(),
         //    v.getTypeName(), getProgram());
-        v = ref.id->eval(needs_deref, xsink);
+        v = ref.id->evalInline(needs_deref, xsink);
     } else if (type == VT_CLOSURE) {
         ClosureVarValue* val = thread_get_runtime_closure_var(ref.id);
         v = val->eval(needs_deref, xsink);

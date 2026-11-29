@@ -2129,7 +2129,9 @@ struct IRCallFrame {
     // allocation after the first call at each recursion depth.
     // IMPORTANT: QoreValue has no destructor that calls discard(), so we must
     // explicitly discard all reference-counted values before clearing vectors.
-    void releaseReferences(ExceptionSink* xsink) {
+    // Inlined explicitly into its only caller, the frame guard of QoreIRInterpreter::execute(), which runs it at the
+    // end of each call: GCC's decision to inline it depended on the size of the libqore unit (qore#8024)
+    QORE_INTERN_ALWAYS_INLINE void releaseReferences(ExceptionSink* xsink) {
         for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) {
             uint32_t id = *it;
             if (id < values.size()) {

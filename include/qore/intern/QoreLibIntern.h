@@ -1922,19 +1922,29 @@ public:
     }
 
     //! returns true if the variable is set (even to an empty value)
-    DLLLOCAL bool get() const {
+    /** The read of the stored state is inlined explicitly, and the first read of the variable is out of line: GCC's
+        decision to inline the whole function at its call sites (in the IR interpreter's loop among them) depended on
+        the size of the libqore unit (qore#8024)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool get() const {
         int v = state.load(std::memory_order_acquire);
         if (v < 0) {
-            v = q_env_is_set(name) ? 1 : 0;
-            int expected = -1;
-            if (!state.compare_exchange_strong(expected, v, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                v = expected;
-            }
+            v = readFirst();
         }
         return v != 0;
     }
 
 private:
+    //! reads the variable the first time and stores the result; returns the state stored (0 or 1)
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD int readFirst() const {
+        int v = q_env_is_set(name) ? 1 : 0;
+        int expected = -1;
+        if (!state.compare_exchange_strong(expected, v, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            v = expected;
+        }
+        return v;
+    }
+
     const char* name;
     //! -1 = not read yet, 0 = not set, 1 = set
     mutable std::atomic<int> state{-1};
