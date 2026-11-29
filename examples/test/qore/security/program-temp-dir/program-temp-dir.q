@@ -62,6 +62,14 @@ string sub shared() {
     return LazyPgm::location();
 }
 
+string sub lazy_shared() {
+    return LazyPgm::lazy_location();
+}
+
+string sub trusted_lazy_shared() {
+    return LazyPgm::trusted_lazy_location();
+}
+
 auto sub set_child() {
     Program c();
     try {
@@ -104,11 +112,16 @@ call("restricted child", restricted, "child");
 call("restricted set lent", restricted, "set_own", (restricted,));
 call("restricted set child", restricted, "set_child");
 
-# a Program that module code creates and keeps for all of its callers takes no directory from the caller that created
-# it: neither this Program's nor the next caller's directory is used for the other's files; a call into it for a
-# caller restricted from external information gets that caller's directory, as each borrower of a lent Program does
-# (qore#7678)
+# a Program that module code creates when the module is loaded and keeps for all of its callers takes no directory
+# from the code that loaded the module: neither this Program's nor the next caller's directory is used for the other's
+# files; a call into it for a caller restricted from external information gets that caller's directory, as each
+# borrower of a lent Program does (qore#7678)
 call("restricted module Program", restricted, "shared");
+# a module's Program that would be set up lazily for a caller restricted from external information is refused: the
+# module would compile code into a Program that may read external information during that caller's call (qore#7693)
+call("restricted lazy module Program", restricted, "lazy_shared");
+# set up lazily in a trusted build, whose barrier hides the caller and which takes no input of it, it is allowed
+call("restricted trusted lazy module Program", restricted, "trusted_lazy_shared");
 string dir2 = scratch + "/second";
 mkdir(dir2);
 Program second = make(PO_NO_EXTERNAL_INFO);

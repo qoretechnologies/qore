@@ -129,7 +129,9 @@ public class QdpListenNoTtyTest inherits QUnit::Test {
 
     #! without a terminal and a timeout, listening stops on a signal
     /** A shell script starts qdp with its output to a FIFO, reads the output until qdp asks for a signal to stop and
-        then sends it SIGTERM.
+        then sends it SIGTERM.  The rest of the output is read once qdp has ended: a read that waits when the last
+        writer closes can miss the end of the FIFO on macOS (#8000), and the little that qdp writes after its prompt
+        fits in the FIFO.
     */
     listenSignalTest() {
         if (!session_prefix) {
@@ -150,9 +152,10 @@ public class QdpListenNoTtyTest inherits QUnit::Test {
             "    printf '%%s\\n' \"$line\"\n"
             "    case \"$line\" in *'to stop listening'*) kill -TERM \"$pid\"; break;; esac\n"
             "done\n"
-            "cat <&3\n"
             "wait \"$pid\"\n"
-            "echo \"rc=$?\"\n",
+            "rc=$?\n"
+            "cat <&3\n"
+            "echo \"rc=$rc\"\n",
             quote(fifo), session_prefix, quote(TestInterpreter::qore_interpreter()),
             quote(script_dir + "/../../../../bin/qdp"), quote(script_dir + "/" + FixtureModule), quote(Provider),
             quote(fifo), quote(err_path), quote(fifo));
