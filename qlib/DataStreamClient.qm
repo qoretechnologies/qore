@@ -151,6 +151,10 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     @section datastreamclientrelnotes Release Notes
 
     @subsection datastreamclient_v1_5_1 DataStreamClient v1.5.1
+    - @ref DataStreamClient::DataStreamClient::sendDataStream() "sendDataStream()" and
+      @ref DataStreamClient::DataStreamClient::sendAndDecodeResponse() "sendAndDecodeResponse()" return a streamed
+      response that the server marks with the @ref datastreamprotocolresponsetype "DataStream-Response-Type" header
+      as a list of its items with every HTTP version, also of one item and of items that are lists (issue #7913)
     - reads the fields of a response from the \c "headers" key of the hash that
       @ref Qore::HTTPClient "HTTPClient" gives, or from its top level (see @ref HttpUtil::http_get_field()
       "http_get_field()") (<a href="https://github.com/qoretechnologies/qore/issues/6851">issue 6851</a>)
@@ -501,7 +505,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         @param info An optional reference to an lvalue that will be used as an output variable giving a hash of request headers and other information about the HTTP request
         @param hdr any headers to be sent with the request; headers here will override default headers for the object as well
 
-        @return The headers received from the HTTP server with all key names converted to lower-case. The message body (if any) will be decoded and deserialized and assigned to the value of the \c "body" key, and the HTTP status will be assigned to the \c "status_code" key.  In the case of a chunked DataStream response, the \c "body" key will be assigned a list where each list element is the data value of the respective DataStream chunk
+        @return The headers received from the HTTP server with all key names converted to lower-case. The message body (if any) will be decoded and deserialized and assigned to the value of the \c "body" key, and the HTTP status will be assigned to the \c "status_code" key.  In the case of a chunked DataStream response, or of one that the server marks as a list (see @ref datastreamprotocolresponsetype), the \c "body" key will be assigned a list where each list element is the data value of the respective DataStream chunk
 
         @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed
         @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
@@ -568,7 +572,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                     if (!rmd) {
                         rmd = ();
                     }
-                    rmd += d;
+                    # each item is an element, also an item that is a list (issue #7913)
+                    push rmd, d;
                 } else if (exists rmd) {
                     # Second data item received — switch to list accumulation mode
                     chunked = True;
@@ -591,7 +596,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         code recv_callback = sub (hash<auto> h) {
             if (h.hdr && !rhdr) {
                 rhdr = h.hdr;
-                if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked") {
+                # a chunked response, or one that the server marks as a list (issue #7913), is a list
+                if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked" || ds_is_list_response(h.hdr)) {
                     chunked = True;
                 } else if (h.send_aborted) {
                     send_aborted = True;
@@ -627,7 +633,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 recv_callback = sub (hash<auto> h) {
                     if (h.hdr && !rhdr) {
                         rhdr = h.hdr;
-                        if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked") {
+                        if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked"
+                                || ds_is_list_response(h.hdr)) {
                             chunked = True;
                         } else if (h.send_aborted) {
                             send_aborted = True;
@@ -683,7 +690,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         @return The headers received from the HTTP server with all key names converted to lower-case. The message
         body (if any) will be decoded and deserialized and assigned to the value of the \c "body" key, and the
         HTTP status will be assigned to the \c "status_code" key.  In the case of a chunked DataStream response,
-        the \c "body" key will be assigned a list where each list element is the data value of the respective
+        or of one that the server marks as a list (see @ref datastreamprotocolresponsetype), the \c "body" key will
+        be assigned a list where each list element is the data value of the respective
         DataStream chunk
 
         @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed
@@ -1087,7 +1095,8 @@ rest.setContentEncoding("gzip");
                     if (!rmd) {
                         rmd = ();
                     }
-                    rmd += d;
+                    # each item is an element, also an item that is a list (issue #7913)
+                    push rmd, d;
                 } else {
                     rmd = d;
                 }
@@ -1126,7 +1135,8 @@ rest.setContentEncoding("gzip");
         code recv_callback = sub (hash<auto> h) {
             if (h.hdr && !rhdr) {
                 rhdr = h.hdr;
-                if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked") {
+                # a chunked response, or one that the server marks as a list (issue #7913), is a list
+                if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked" || ds_is_list_response(h.hdr)) {
                     chunked = True;
                 } else if (h.send_aborted) {
                     send_aborted = True;
