@@ -1737,13 +1737,18 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     @ref allow-weak-references "%allow-weak-references", which changes only the syntax of code, can be set.  A
     module that code with restrictions has loaded that way
     (also by module or library code that it gives the path or the source) is its own: it cannot take the name of a
-    module of the module path.  Trusted code that parses code in a restricted Program, or loads a module into it, is
-    the loader of the modules that the parse or the load loads, but a module that the search for a name finds in a
-    module directory that the restricted Program's code added to its own module path (with
-    @ref prepend-module-path "%prepend-module-path" or @ref append-module-path "%append-module-path") cannot take the
-    name of a module of the module path either, whether a parse directive of the Program (\c %requires,
-    \c %try-module) or the trusted code requests the name; such a module with a name of its own is loaded as the
-    trusted code's, as is a module requested by its path.
+    module of the module path.  A module directory that restricted code adds to its own module path (with
+    @ref prepend-module-path "%prepend-module-path" or @ref append-module-path "%append-module-path"), which the
+    Programs that it creates inherit, is that code's choice, also when trusted code parses the code, and wherever the
+    directory points: it is never a directory of library code (also when it is a subdirectory or another spelling of
+    one).  A module that the search for a name finds there cannot take the name of a module of the module path, and
+    one with a name of its own is the restricted Program's own, which no other Program gets (another restricted
+    Program that requires a module of that name from a directory of its own included), whatever code requests the
+    name: a parse directive of the Program (\c %requires, \c %try-module), trusted code that loads the module into the
+    Program, or a module that one of them loads.  Library code that trusted code loads for a restricted Program is
+    loaded as for the Program's own code: it does not search the Program's module directories for its own
+    dependencies.  A module directory that the trusted code itself added, and that the restricted Programs that it
+    creates inherit, stays its choice, and a module that trusted code requests by its path is its own choice.
     @par
     The rule applies to the call stack of the code that creates the Program or parses the code: source that a module
     takes from restricted code and compiles later, outside the call of that code (from a queue, a timer, a thread of

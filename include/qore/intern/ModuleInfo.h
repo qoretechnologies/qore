@@ -756,6 +756,10 @@ struct QoreModuleFoundIn {
     //! library code keeps the path that it was found by only then; otherwise it keeps the canonical path judged, so
     //! that no later change of a link in a path that a Program chose can lead its reads elsewhere (qore#7319)
     bool process_path = false;
+    //! true if \a dir is a directory that code that is not trusted added to the module path of the Program whose
+    //! search found the module (see qore_program_private::tenant_module_paths): never a directory of library code,
+    //! wherever it points (qore#7908)
+    bool tenant_path = false;
 };
 
 class QoreModuleManager {
@@ -1022,8 +1026,9 @@ public:
         feature names are process-wide, so such a module would replace the library module for every later user.
         Trusted code that parses code in a Program of such code, or loads a module into it, is the loader (see
         qore_caller_is_untrusted_module_loader()), but a module that the search for a name finds in a directory that
-        the Program's code added to its own module path (\a found_in) cannot have the name of a library module either;
-        with a name of its own, it is the trusted loader's (qore#7908).
+        code that is not trusted added to the module path (\a found_in, QoreModuleFoundIn::tenant_path) is that code's
+        choice: it cannot have the name of a library module either, and with a name of its own it is recorded as
+        chosen by the target Program (qore#7908).
 
         @param path the module's file
         @param feature the module's feature name

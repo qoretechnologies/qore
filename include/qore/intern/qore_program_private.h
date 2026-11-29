@@ -845,6 +845,14 @@ public:
     std::vector<std::string> prepended_module_paths;
     //! per-Program appended module search paths (see prepended_module_paths)
     std::vector<std::string> appended_module_paths;
+    //! the entries of prepended_module_paths and appended_module_paths that code that is not trusted added with its
+    //! own parse directives, in this Program or in the Program that it took its lists from (qore#7908)
+    /** The module search for a name in such a directory is that code's choice, whatever code requests the name: the
+        directory is never one of library code, and a module found there cannot have the name of a library module and
+        is that code's own (see QoreModuleManager::checkShadowingLoad()); the directories that a Program's host gave it
+        are not in the set
+    */
+    std::set<std::string> tenant_module_paths;
 
     // parse lock, making parsing actions atomic and thread-safe, also for runtime thread attachment
     mutable QoreThreadLock plock;

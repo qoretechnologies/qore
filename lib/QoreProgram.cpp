@@ -2331,6 +2331,11 @@ int qore_program_private_base::applyModulePathDirective(bool prepend, std::strin
         }
     }
 
+    // a directory that code that is not trusted adds is that code's choice, not one of the host's (qore#7908); not
+    // one that the source of a library module adds; marked before it is added, so that it is never searched unmarked
+    if (!qore_program_private::get(*pgm)->library_module && qore_program_code_is_untrusted(pgm)) {
+        tenant_module_paths.insert(expanded);
+    }
     if (prepend) {
         target.insert(target.begin(), std::move(expanded));
     } else {
@@ -2732,6 +2737,8 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
     // design/qore-module-structure.md, "Module Search Path")
     prepended_module_paths = p_pgm->priv->prepended_module_paths;
     appended_module_paths = p_pgm->priv->appended_module_paths;
+    // the directories that code that is not trusted added stay its choice in the child (qore#7908)
+    tenant_module_paths = p_pgm->priv->tenant_module_paths;
 
     // the external data of the parent is copied after this Program is fully constructed; see
     // copyExternalData(), called from qore_program_private's constructor, which reads the parent's external data
@@ -4088,6 +4095,10 @@ void qore_program_private::inheritModulePathLists(QoreProgram& child, QoreProgra
     // of an AOT module finds its own dependencies with the AOT module's directories too
     std::vector<std::string> prepended, appended;
     getEffectiveModulePathLists(&parent, prepended, appended);
+    // the directories that code that is not trusted added stay its choice in the module's Program (qore#7908);
+    // marked before they are added
+    child.priv->tenant_module_paths.insert(parent.priv->tenant_module_paths.begin(),
+        parent.priv->tenant_module_paths.end());
     qore_append_unique_module_paths(child.priv->prepended_module_paths, prepended);
     qore_append_unique_module_paths(child.priv->appended_module_paths, appended);
 }
