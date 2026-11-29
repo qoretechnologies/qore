@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%requires QUnit
+
+%exec-class EnvWritesTest
+
+#! Code restricted from external information cannot change the environment that other code reads (qore#8013)
+/** The environment of the process and the process-information variables of a Program that may read external
+    information are external information, for writes as for reads: code restricted from it (also where it may control
+    the process) cannot change them, so that the host's later lookups are not influenced by it
+*/
+class EnvWritesTest inherits QUnit::Test {
+    public {
+        #! the name of the variable of the process environment that the test uses
+        const Var = "QORE_TEST_ENV_WRITES_8013";
+
+        #! the code of the Programs that write
+        const Source = "
+string sub try_setenv(string name, string value) {
+    try {
+        setenv(name, value);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub try_unsetenv(string name) {
+    try {
+        unsetenv(name);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub try_set_global(Program p, string name, auto value) {
+    try {
+        p.setGlobalVarValue(name, value);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the Program's own copy of the environment
+string sub set_own_env(string value) {
+    ENV.QORE_TEST_ENV_WRITES_8013 = value;
+    return ENV.QORE_TEST_ENV_WRITES_8013 ?? 'unset';
+}
+";
+    }
+
+    constructor() : QUnit::Test("environment writes", "1.0", \ARGV) {
+        addTestCase("setenv() and unsetenv() refuse code restricted from external information", \processEnv());
+        addTestCase("process-information variables of another Program cannot be set", \programEnv());
+        addTestCase("other writes are unaffected", \unaffected());
+        set_return_value(main());
+    }
+
+    processEnv() {
+        on_exit unsetenv(Var);
+        Program noext = getProgram(PO_NO_EXTERNAL_INFO);
+        # the code may control the process (no PO_NO_PROCESS_CONTROL), but not change the environment
+        assertEq("SANDBOX-ACCESS-ERROR", noext.callFunction("try_setenv", Var, "evil"), "setenv()");
+        assertEq(NOTHING, getenv(Var), "the host's environment is unchanged by setenv()");
+        setenv(Var, "host");
+        assertEq("SANDBOX-ACCESS-ERROR", noext.callFunction("try_unsetenv", Var), "unsetenv()");
+        assertEq("host", getenv(Var), "the host's environment is unchanged by unsetenv()");
+    }
+
+    programEnv() {
+        Program host(PO_NEW_STYLE);
+        host.parse("auto sub get() { return ENV.QORE_TEST_ENV_WRITES_8013; } auto sub argv() { return ARGV; }", "host");
+        Program noext = getProgram(PO_NO_EXTERNAL_INFO);
+        foreach string name in (("ENV", "Qore::ENV", "ARGV", "QORE_ARGV")) {
+            auto value = name =~ /ENV/ ? {Var: "evil"} : ("evil",);
+            assertEq("SANDBOX-ACCESS-ERROR", noext.callFunction("try_set_global", host, name, value), name);
+        }
+        assertEq(NOTHING, host.callFunction("get"), "the host Program's ENV is unchanged");
+        assertEq(ARGV, host.callFunction("argv"), "the host Program's ARGV is unchanged");
+    }
+
+    unaffected() {
+        on_exit unsetenv(Var);
+        # trusted code changes the environment
+        Program trusted = getProgram(0);
+        assertEq("ok", trusted.callFunction("try_setenv", Var, "trusted"), "setenv() of trusted code");
+        assertEq("trusted", getenv(Var));
+        assertEq("ok", trusted.callFunction("try_unsetenv", Var), "unsetenv() of trusted code");
+        assertEq(NOTHING, getenv(Var));
+        # restricted code sets its own copy of the environment, and other variables of another Program
+        Program noext = getProgram(PO_NO_EXTERNAL_INFO);
+        assertEq("own", noext.callFunction("set_own_env", "own"), "its own ENV");
+        assertEq(NOTHING, getenv(Var), "the process environment is unchanged by its own ENV");
+        Program host(PO_NEW_STYLE);
+        host.parse("our auto g_value; auto sub get() { return g_value; }", "host");
+        assertEq("ok", noext.callFunction("try_set_global", host, "g_value", 1), "another global variable");
+        assertEq(1, host.callFunction("get"));
+        # a Program restricted from external information itself
+        Program other = getProgram(PO_NO_EXTERNAL_INFO);
+        assertEq("ok", noext.callFunction("try_set_global", other, "ENV", {Var: "x"}),
+            "the ENV of a Program restricted from external information");
+    }
+
+    #! returns a Program with the test's code, created with the given restrictions
+    private static Program getProgram(int po) {
+        Program p(PO_NEW_STYLE | po);
+        p.parse(Source, "writer");
+        return p;
+    }
+}

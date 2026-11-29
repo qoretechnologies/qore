@@ -10473,6 +10473,23 @@ static int executeOnBlockExitHandlers(std::vector<IROnBlockExitHandler>& handler
 #define QORE_IR_LAMBDA_NOINLINE
 #endif
 
+/** For the definition of QoreIRInterpreter::execute() only: no loop alignment in its code (qore#7922).  GCC aligns
+    the labels of the dispatch loop that jumps reach most often, the fetch of the next instruction and the code after
+    the switch, to 16 bytes, and the code that falls through into them (the entry of a block, the case placed last
+    before the code after the switch) then executes the padding: up to 2 nops per pass, 5 to 49 instructions per
+    iteration of the benchmark loops, which changed with any unrelated change of the function's code.  Jump
+    alignment, whose padding is never executed, is kept.  GCC only: clang aligns no label of this function that code
+    falls through into on arm64, and has no per-function option.  Not a #pragma GCC optimize region: it gives the
+    option to the lambdas of the function too, which the templates instantiated with them outside the region then
+    cannot inline ("optimization level attribute mismatch"); the attribute of the function alone changes nothing but
+    its alignment
+*/
+#if defined(__GNUC__) && !defined(__clang__)
+#define QORE_IR_DISPATCH_NO_LOOP_ALIGN __attribute__((optimize("align-loops=1")))
+#else
+#define QORE_IR_DISPATCH_NO_LOOP_ALIGN
+#endif
+
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 //! The state of the debugger's events of a frame of QoreIRInterpreter::execute() (#5795)
 /** One object, so that the debugger's helpers of the frame, which are expanded where they are called, add no state
@@ -12169,6 +12186,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_per_instruction_hooks(const QoreIRFunct
     return invalidate;
 }
 
+QORE_IR_DISPATCH_NO_LOOP_ALIGN
 bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_value, ExceptionSink* xsink,
         std::vector<std::string>* cleanup_log, const std::vector<QoreValue>* args,
         const std::vector<QoreValue>* closure, const std::unordered_set<const LocalVar*>* pre_instantiated_set,

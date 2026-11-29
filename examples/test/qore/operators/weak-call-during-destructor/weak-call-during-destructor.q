@@ -54,6 +54,21 @@ class T {
         return name;
     }
 
+    #! uses neither self nor argv: AOT code calls its fast entry without the object's context (qore#8027)
+    int pure(int x) {
+        return x + 1;
+    }
+
+    #! as pure(), but cannot be overridden: AOT code checks the receiver with another guard (qore#8027)
+    final int finalPure(int x) {
+        return x + 10;
+    }
+
+    #! a string that AOT code can measure without the call (o.str(i).size())
+    final string str(int x) {
+        return x.toString();
+    }
+
     #! a setter (AOT code assigns the member on a fast path)
     string setName(string n) {
         name = n;
@@ -78,6 +93,11 @@ const HoldTimeout = 30s;
 #! calls the method on an object passed as an argument
 string sub call_arg(T o) {
     return o.work();
+}
+
+#! calls methods that do not use the object on a receiver known to be assigned (qore#8027)
+string sub call_arg_independent(T o) {
+    return sprintf("%d %d", o.finalPure(3), o.str(4567).size());
 }
 
 #! calls methods of \a o that set or change a member, with a receiver of its exact class (which AOT code calls on fast
@@ -146,6 +166,17 @@ sub call_during_destructor(string how) {
     } catch (hash<ExceptionInfo> ex) {
         printf("%s: weak call: %s: %s\n", how, ex.err, ex.desc);
     }
+    # methods that do not use the object (qore#8027)
+    try {
+        printf("%s: context-independent call: %y\n", how, w.pure(1));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: context-independent call: %s\n", how, ex.err);
+    }
+    try {
+        printf("%s: context-independent final call: %y\n", how, w.finalPure(1));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: context-independent final call: %s\n", how, ex.err);
+    }
     try {
         T s = w;
         printf("%s: call through a value: %y\n", how, s.work());
@@ -156,6 +187,11 @@ sub call_during_destructor(string how) {
         printf("%s: call with an argument: %y\n", how, call_arg(w));
     } catch (hash<ExceptionInfo> ex) {
         printf("%s: call with an argument: %s\n", how, ex.err);
+    }
+    try {
+        printf("%s: context-independent calls with an argument: %y\n", how, call_arg_independent(w));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: context-independent calls with an argument: %s\n", how, ex.err);
     }
     if (how == "delete") {
         typed_calls(how, strong);
