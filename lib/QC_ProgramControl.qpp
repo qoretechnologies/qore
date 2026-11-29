@@ -587,6 +587,9 @@ hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
 
 
     @throw UNKNOWN-VARIABLE the variable name contains a NUL character (since %Qore 3.0)
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the variable is a
+    process-information variable (\c Qore::ARGV, \c Qore::QORE_ARGV, \c Qore::ENV) of a %Program that is not (since
+    %Qore 3.0; see @ref sandbox_program_process_information)
  */
 nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)

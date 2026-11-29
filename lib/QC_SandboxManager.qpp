@@ -2219,6 +2219,10 @@ static code SandboxManager::createTrustedBuildCall(code call) [dom=UNCONTROLLED_
       arguments that the governed %Program's code passes to their methods later (URLs, paths) are used with the
       objects' rights, and are still checked against the sandbox's policy; code that the governed %Program gives them
       (callbacks) runs as that %Program's code, with its restrictions, also when the factory calls it
+    - the governed %Program's sandbox owns them, as it owns the objects of its own code
+      (@ref sandbox_object_ownership): the host code changes their non-public state in the call (it gives a data
+      provider its logger, for example), and so does the governed %Program's code later; not an object that a method
+      of an object that another sandbox owns creates
 
     Two axes are kept apart: the functional-domain restrictions of the code that creates an object (here the host's)
     and the sandbox that governs the object (here the governed %Program's).

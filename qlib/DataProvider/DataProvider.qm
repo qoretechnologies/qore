@@ -1989,7 +1989,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       them in its initialization, even when it is loaded lazily
       (<a href="https://github.com/qoretechnologies/qore/issues/6845">issue 6845</a>)
     - @ref DataProvider::DataProviderMessageFormat "DataProviderMessageFormat" describes registered and indexed
-      delivery forms and checks a saved form against the installed action and variant (issue 6880)
+      delivery forms, checks a saved form against the installed action and variant, and evaluates provider-declared
+      Boolean conditions on the current action options (issues 6880 and 8020)
     - added optional processing-locality and billing-model metadata to apps and actions: the \c processing
       (@ref DataProvider::DataProviderProcessingInfo "DataProviderProcessingInfo") and \c billing
       (@ref DataProvider::DataProviderBillingInfo "DataProviderBillingInfo") fields of

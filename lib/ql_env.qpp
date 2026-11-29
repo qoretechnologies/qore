@@ -102,9 +102,18 @@ if (setenv("PATH", "/bin:/usr/bin"))
 
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
+    @throw SANDBOX-ACCESS-ERROR the code that calls this function is restricted from external information (since
+    %Qore 3.0; see @ref sandbox_program_process_information)
  */
 int setenv(string name, softstring value) [flags=NAMED_ARGS;dom=PROCESS] {
    if (qore_check_process_control("setenv", xsink)) {
+      return QoreValue();
+   }
+   // the environment of the process is external information: code restricted from it cannot change what other code
+   // reads there (qore#8013)
+   if (qore_caller_restricts_domain(QDOM_EXTERNAL_INFO)) {
+      xsink->raiseException("SANDBOX-ACCESS-ERROR", "setenv() cannot be called by code restricted from external "
+         "information: the environment of the process is external information that other code reads");
       return QoreValue();
    }
    // the name and value are passed to the operating system as C strings, which would be cut at a NUL character
@@ -141,9 +150,18 @@ if (unsetenv("PATH"))
 
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
+    @throw SANDBOX-ACCESS-ERROR the code that calls this function is restricted from external information (since
+    %Qore 3.0; see @ref sandbox_program_process_information)
  */
 int unsetenv(string name) [flags=NAMED_ARGS;dom=PROCESS] {
    if (qore_check_process_control("unsetenv", xsink)) {
+      return QoreValue();
+   }
+   // the environment of the process is external information: code restricted from it cannot change what other code
+   // reads there (qore#8013)
+   if (qore_caller_restricts_domain(QDOM_EXTERNAL_INFO)) {
+      xsink->raiseException("SANDBOX-ACCESS-ERROR", "unsetenv() cannot be called by code restricted from external "
+         "information: the environment of the process is external information that other code reads");
       return QoreValue();
    }
    // the name is passed to the operating system as a C string, which would be cut at a NUL character

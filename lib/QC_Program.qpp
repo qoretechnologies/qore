@@ -4983,6 +4983,9 @@ pgm.setGlobalVarValue("a", 1);
     @param value the value to assign
 
     @throw UNKNOWN-VARIABLE the variable is not a global variable, or the variable name contains a NUL character (since %Qore 3.0)
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the variable is a
+    process-information variable (\c Qore::ARGV, \c Qore::QORE_ARGV, \c Qore::ENV) of a %Program that is not (since
+    %Qore 3.0; see @ref sandbox_program_process_information)
 
     @note other exceptions could be thrown if the value cannot be assigned to the given variable
 

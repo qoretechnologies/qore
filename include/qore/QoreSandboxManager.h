@@ -1114,7 +1114,10 @@ public:
         that calls the program, so a module must not install it as the manager of another program, which would govern
         that program's code alone
 
-        @param pgm the program to get the sandbox manager from; if nullptr, no reference is acquired
+        @param pgm the program to get the sandbox manager from; if nullptr, no reference is acquired: a null Program
+        gives no manager, which does not mean that no sandbox governs the code concerned, so a module must refuse a
+        null Program (an unknown caller, see qore_get_builtin_call_site_program()) before it takes a helper without a
+        manager as unrestricted
     */
     QoreSandboxManagerHelper(QoreProgram* pgm);
 
@@ -1549,7 +1552,9 @@ DLLEXPORT QoreProgram* qore_get_builtin_call_site_program();
     keeps it from being destroyed.
 
     @param pgm the Program, which the caller holds a reference to; nullptr returns nullptr (and sets \a policy to
-    nullptr)
+    nullptr): a null Program gives no manager, which does not mean that the code concerned is unrestricted, so a
+    module must refuse a null Program (an unknown caller, see qore_get_builtin_call_site_program()) before it takes
+    the result as unrestricted
     @param policy if not nullptr, set to the policy manager, referenced, or nullptr; the caller must call deref() on
     it if it is not nullptr
 
