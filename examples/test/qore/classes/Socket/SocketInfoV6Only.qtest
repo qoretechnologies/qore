@@ -50,7 +50,7 @@ class SocketInfoV6OnlyTest inherits QUnit::Test {
     dualStackTest() {
         Socket s();
         on_exit s.close();
-        s.bindINET(NOTHING, "0", True);
+        s.bindINET(NOTHING, "0", True);  # all-interfaces: a bind without a host is the dual-stack bind tested
         hash<auto> info = s.getSocketInfo(False);
         if (info.family != AF_INET6) {
             # the system has no IPv6: the bind fell back to the IPv4 wildcard address
@@ -81,7 +81,7 @@ class SocketInfoV6OnlyTest inherits QUnit::Test {
         Socket s();
         on_exit s.close();
         try {
-            s.bindINET("::", "0", True);
+            s.bindINET("::", "0", True);  # all-interfaces: the IPv6 wildcard has the system default tested
         } catch (hash<ExceptionInfo> ex) {
             testSkip(sprintf("IPv6 is not available: %s: %s", ex.err, ex.desc));
         }
@@ -100,7 +100,7 @@ class SocketInfoV6OnlyTest inherits QUnit::Test {
         Socket s();
         on_exit s.close();
         try {
-            s.bindINET("::", "0", True);
+            s.bindINET("::1", "0", True);
         } catch (hash<ExceptionInfo> ex) {
             testSkip(sprintf("IPv6 is not available: %s: %s", ex.err, ex.desc));
         }
@@ -144,6 +144,7 @@ class SocketInfoV6OnlyTest inherits QUnit::Test {
         assertFalse(server.getListenerInfo(h.id).hasKey("v6only"));
 
         # a listener on all interfaces is a dual-stack listener
+        # all-interfaces: a listener without a host is the dual-stack listener tested
         hash<auto> all = server.addListener(<HttpListenerOptionInfo>{"service": 0});
         hash<auto> info = server.getListenerInfo(all.id);
         if (info.family == AF_INET6) {

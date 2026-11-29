@@ -446,6 +446,11 @@ object sub install_logger(object provider) {
     return l;
 }
 
+# a logger for a provider, which the host installs on it
+object sub make_logger(object provider) {
+    return new TLogger(provider);
+}
+
 # a holder of a provider that tries to commit its checkpoint with an object that it creates
 string sub forge(object provider) {
     try {
@@ -597,14 +602,23 @@ string sub forge(object provider) {
     }
 
     loggerTest() {
-        # a trusted provider that logs in its step, with a logger that a tenant installed on it
+        # a trusted provider that logs in its step, with a logger that the tenant created: the host installs the tenant's
+        # logger, because a tenant cannot set the logger of the host's provider (73d9a34b06); the logger's code still
+        # runs as tenant code in the provider's step, while the step's commit object is live
         HostLogged w();
-        object l = tenant.callFunction("install_logger", w);
+        object l = tenant.callFunction("make_logger", w);
+        w.setLogger(l);
         run(w, ("host-advanced:1", "host-advanced:2"));
         assertEq(("WATCH-CHECKPOINT-ERROR", "WATCH-CHECKPOINT-ERROR", "WATCH-CHECKPOINT-ERROR", "WATCH-CHECKPOINT-ERROR"), l.results, "the tenant's logger, in the dispatch and the advance");
         assertEq(({"cursor": 1, "by": "persistCheckpoint"}, {"cursor": 2, "by": "persistCheckpoint"}), saved,
             "only the provider's own checkpoints");
         assertEq(("WATCH-CHECKPOINT-ERROR", "WATCH-CHECKPOINT-ERROR"), w.errors, "the trusted class with an object that it creates");
+
+        # the tenant cannot install its logger on the host's provider itself (73d9a34b06), on a provider of its own so
+        # that the refused call cannot change the run above
+        HostLogged w2();
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", sub () { tenant.callFunction("install_logger", w2); }, NOTHING,
+            "a tenant cannot set the logger of the host's provider");
     }
 
     observerTest() {
