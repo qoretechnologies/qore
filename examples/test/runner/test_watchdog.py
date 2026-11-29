@@ -1205,9 +1205,13 @@ class EventFdCheckTest(unittest.TestCase):
     (qore#7931).  These cases run the watchdog's functions from run_tests.sh in bash, whose "[" is replaced with a
     function that answers for /dev/fd/4 as that stat() did: for another process's descriptor 4, a regular file (dash,
     the sh of Debian and Ubuntu, does not take "[" as the name of a function).
+
+    The function is defined before bash enters POSIX mode, as the run_tests.sh functions run in it: bash before 5.3
+    (5.2 of Ubuntu 24.04, 3.2 of macOS) refuses a function named "[" in POSIX mode ("`[': not a valid identifier"),
+    and calls one defined before.
     """
 
-    # the stand-in for "[", given the regular file that it describes for /dev/fd/4
+    # the stand-in for "[", given the regular file that it describes for /dev/fd/4; then POSIX mode
     STAND_IN = """\
         [() {{
             if command [ "$#" -eq 3 ] && command [ "$2" = /dev/fd/4 ]; then
@@ -1216,6 +1220,7 @@ class EventFdCheckTest(unittest.TestCase):
             fi
             command [ "$@"
         }}
+        set -o posix
         """
 
     def bash(self):
@@ -1231,8 +1236,9 @@ class EventFdCheckTest(unittest.TestCase):
             other.write_text("")
             stand_in = textwrap.dedent(self.STAND_IN.format(other=other))
             # the stand-in answers as it should: a descriptor 4 that is a FIFO is shown as a regular file
-            check = run_in_session([bash, "--posix", "-c", stand_in + 'mkfifo check; exec 4<>check; '
-                                    '[ -e /dev/fd/4 ] && ! [ -p /dev/fd/4 ] && [ -p check ] && echo stand-in'],
+            check = run_in_session([bash, "-c", stand_in + 'mkfifo check; exec 4<>check; '
+                                    '[ -e /dev/fd/4 ] && ! [ -p /dev/fd/4 ] && [ -p check ] && shopt -qo posix && '
+                                    'echo stand-in'],
                                    60, cwd=directory, capture_output=True, text=True)
             self.assertEqual("stand-in\n", check.stdout, check.stderr)
             timeout = "timeout" if shutil.which("timeout") else "gtimeout"
@@ -1254,7 +1260,7 @@ class EventFdCheckTest(unittest.TestCase):
                 echo "run_with_watchdog: $? WATCHDOG_TEST_EXIT=$WATCHDOG_TEST_EXIT" \\
                     "WATCHDOG_TIMED_OUT=$WATCHDOG_TIMED_OUT WATCHDOG_ERROR=$WATCHDOG_ERROR"
                 """)
-            result = run_in_session([bash, "--posix", "-c", script], 120, cwd=directory, capture_output=True,
+            result = run_in_session([bash, "-c", script], 120, cwd=directory, capture_output=True,
                                     text=True)
             result.output = result.stdout + result.stderr
             return result
