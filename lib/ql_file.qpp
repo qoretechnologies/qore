@@ -180,25 +180,30 @@ static bool q_same_file(const struct stat& a, const struct stat& b) {
 // supported, a regular file with a hard link that is made with the target name and the removal of the source
 static void q_renameat_no_replace_intern(const char* fname, int odirfd, const char* oname, int ndirfd,
       const char* nname, const QoreStringNode* source_path, const QoreStringNode* target_path, ExceptionSink* xsink) {
-   // the system can report success for a rename that it did not make: macOS renameatx_np(RENAME_EXCL) does for a
-   // name renamed to itself, as rename(2) does for two names of the same file; the target then existed, so such a
-   // call must raise PATH-EXISTS-ERROR as on Linux, where it fails with EEXIST.  The names are compared by the file
-   // that they name before the call, and only a call that succeeds for two names of one file is checked after it:
-   // the rename was made only if the source name no longer names the file and the target name does.  Anything else,
-   // also a change made concurrently by another process, raises PATH-EXISTS-ERROR (fails closed), and no name is
-   // used to make a decision that the call depends on, so there is no window between a check and the operation
+   // a target name that already names the source's file is an existing target: a name renamed to itself, another
+   // name of the same file (a hard link), and on a file system that treats them as the same name (case-insensitive
+   // or normalizing, such as the default APFS volume of macOS), a name that differs from the source's name only in
+   // case or Unicode normalization.  The rename is refused before the system is called, so nothing is changed and
+   // the result is the same on every platform: macOS renameatx_np(RENAME_EXCL) would report success for a name
+   // renamed to itself without changing anything, and would rename an entry to another case of its name
    struct stat pre_src, pre_tgt;
-   bool same_file = !fstatat(odirfd, oname, &pre_src, AT_SYMLINK_NOFOLLOW)
-      && !fstatat(ndirfd, nname, &pre_tgt, AT_SYMLINK_NOFOLLOW) && q_same_file(pre_src, pre_tgt);
+   if (!fstatat(odirfd, oname, &pre_src, AT_SYMLINK_NOFOLLOW) && !fstatat(ndirfd, nname, &pre_tgt, AT_SYMLINK_NOFOLLOW)
+         && q_same_file(pre_src, pre_tgt)) {
+      xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
+         source_path->c_str(), target_path->c_str());
+      return;
+   }
    if (!q_renameat_no_replace(odirfd, oname, ndirfd, nname)) {
-      if (same_file) {
-         struct stat post;
-         bool source_kept = !fstatat(odirfd, oname, &post, AT_SYMLINK_NOFOLLOW) && q_same_file(post, pre_src);
-         bool target_has = !fstatat(ndirfd, nname, &post, AT_SYMLINK_NOFOLLOW) && q_same_file(post, pre_src);
-         if (source_kept || !target_has) {
-            xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
-               source_path->c_str(), target_path->c_str());
-         }
+      // the names did not name one file before the call (one of them did not exist then, as another process created
+      // it concurrently): a call that succeeds while the source name still names the file that the target name
+      // names did not move the file away from the source name, as a rename must, and is not reported as success; it
+      // raises PATH-EXISTS-ERROR (fails closed).  This also refuses the result of a rename that succeeded and that
+      // another process then gave a second name at the source, which cannot be told apart from it
+      struct stat post_src, post_tgt;
+      if (!fstatat(odirfd, oname, &post_src, AT_SYMLINK_NOFOLLOW)
+            && !fstatat(ndirfd, nname, &post_tgt, AT_SYMLINK_NOFOLLOW) && q_same_file(post_src, post_tgt)) {
+         xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
+            source_path->c_str(), target_path->c_str());
       }
       return;
    }
@@ -216,13 +221,7 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
    }
 
    // the fallback: a hard link fails if the target exists; it is made for regular files only, as nothing else can be
-   // renamed atomically this way.  Two names of the same file are an existing target for any type of file, as with
-   // the atomic call (nothing is changed either way)
-   if (same_file) {
-      xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
-         source_path->c_str(), target_path->c_str());
-      return;
-   }
+   // renamed atomically this way (two names of the same file were refused above for any type of file)
    struct stat sbuf;
    if (fstatat(odirfd, oname, &sbuf, AT_SYMLINK_NOFOLLOW)) {
       xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname, source_path->c_str(),
@@ -913,9 +912,12 @@ nothing rename(string source_path, string target_path) [flags=NAMED_ARGS;dom=FIL
       without the atomic check, and an \c EINVAL of the rename itself (a directory renamed into itself, for
       example) is raised as \c RENAME-ERROR
 
-    A path renamed to itself, and a name renamed to another name of the same file (a hard link), raise
-    \c PATH-EXISTS-ERROR on every platform, as the target exists, also where the system reports success for such a
-    rename without making it (macOS)
+    The rename is refused with \c PATH-EXISTS-ERROR, without changing anything, when the target already names the
+    source's file: a path renamed to itself, a name renamed to another name of the same file (a hard link), and on a
+    file system that treats such names as the same (case-insensitive or normalizing, such as the default APFS volume
+    of macOS), a change of only the case or the Unicode normalization of the name (ex: \c "a" to \c "A"), whose
+    target name exists for the file system.  The result is the same on every platform.
+    @ref Qore::rename() "rename()" still makes such a change
 
     The function is subject to the same @ref Qore::SandboxManager "sandbox" filesystem policy checks as
     @ref Qore::rename() "rename()": it needs delete access to the source and create and delete access to the target,

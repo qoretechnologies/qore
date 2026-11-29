@@ -34,6 +34,8 @@ class RenameNoReplaceTest inherits QUnit::Test {
         addTestCase("a file is renamed to an absent target", \absentTargetTest());
         addTestCase("an existing target is never replaced", \existingTargetTest());
         addTestCase("a path renamed to itself or to another name of the same file", \sameFileTest());
+        addTestCase("a case-only change of a name on a case-insensitive file system", \caseOnlyTest());
+        addTestCase("a normalization-only change of a name on a normalizing file system", \normalizationOnlyTest());
         addTestCase("a directory is renamed, and an existing directory is not replaced", \directoryTest());
         addTestCase("a symbolic link is renamed itself, and one at the target is not replaced", \symlinkTest());
         addTestCase("the errors of the system are RENAME-ERROR", \errorTest());
@@ -137,6 +139,56 @@ class RenameNoReplaceTest inherits QUnit::Test {
         assertThrows("SAME-PATH-ERROR", \move_path(), (d, d));
         assertEq("same", readFile(file));
         assertTrue(is_dir(d));
+    }
+
+    #! on a case-insensitive file system (the default APFS volume of macOS), a change of only the case of a name is
+    #! refused, as the target name exists for the file system, and the entry keeps its name; skipped elsewhere
+    caseOnlyTest() {
+        string cdir = path("case");
+        mkdir(cdir);
+        writeFile(cdir + DirSep + "case-probe", "x");
+        if (!exists hlstat(cdir + DirSep + "CASE-PROBE")) {
+            testSkip("the file system is case-sensitive");
+        }
+        string a = cdir + DirSep + "a";
+        writeFile(a, "lower");
+        hash<ExceptionInfo> ex = catchErr(sub () { rename_no_replace(a, cdir + DirSep + "A"); });
+        assertEq("PATH-EXISTS-ERROR", ex.err, "a case-only change of a file name");
+        assertEq(("a", "case-probe"), sort(listNames(cdir)), "the entry keeps its name");
+        assertEq("lower", readFile(a));
+
+        string sub_dir = cdir + DirSep + "subdir";
+        mkdir(sub_dir);
+        assertThrows("PATH-EXISTS-ERROR", \rename_no_replace(), (sub_dir, cdir + DirSep + "SubDir"));
+        assertEq(("a", "case-probe", "subdir"), sort(listNames(cdir)), "the directory keeps its name");
+
+        # rename() still makes the change
+        rename(a, cdir + DirSep + "A");
+        assertEq(("A", "case-probe", "subdir"), sort(listNames(cdir)), "rename() changes the case");
+    }
+
+    #! on a file system that normalizes Unicode names (APFS), a change of only the normalization of a name (NFC to
+    #! NFD) is refused, and the entry keeps its name; skipped elsewhere
+    normalizationOnlyTest() {
+        string ndir = path("norm");
+        mkdir(ndir);
+        # "caf" + U+00E9 (NFC) and "caf" + "e" + U+0301 (NFD)
+        string nfc = "caf" + binary_to_string(<c3a9>, "UTF-8");
+        string nfd = "caf" + binary_to_string(<65cc81>, "UTF-8");
+        assertNeq(nfc, nfd);
+        writeFile(ndir + DirSep + "probe-" + nfc, "x");
+        if (!exists hlstat(ndir + DirSep + "probe-" + nfd)) {
+            testSkip("the file system does not normalize names");
+        }
+        string src = ndir + DirSep + nfc;
+        writeFile(src, "nfc");
+        hash<ExceptionInfo> ex = catchErr(sub () { rename_no_replace(src, ndir + DirSep + nfd); });
+        assertEq("PATH-EXISTS-ERROR", ex.err, "a normalization-only change of a name");
+        list<string> names = sort(listNames(ndir));
+        assertEq(2, names.size());
+        assertTrue(inlist(nfc, names), "the entry keeps its NFC name");
+        assertFalse(inlist(nfd, names), "the entry is not renamed to its NFD name");
+        assertEq("nfc", readFile(src));
     }
 
     directoryTest() {
