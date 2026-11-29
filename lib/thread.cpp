@@ -9888,6 +9888,14 @@ bool qore_caller_lent_to_restricts_domain(int64 domain) {
     return qore_get_calling_code_restrictions(td).hasAny(dom) || qore_get_lent_to_restrictions(td).hasAny(dom);
 }
 
+bool qore_caller_restricts_lent_domain() {
+    // no code can be restricted in a process where no Program ever restricted a domain
+    if (!qore_program_restrictions_seen.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    return qore_caller_lent_to_restricts_domain(QORE_GRANT_LENT_DOMAINS);
+}
+
 //! returns the record of the innermost active lent Program call whose target is \a pgm, or nullptr
 static const ThreadData::LentProgramInfo* qore_find_lent_program_info(ThreadData* td, const QoreProgram* pgm) {
     if (!pgm) {
@@ -11402,7 +11410,8 @@ bool qore_trusted_build_hides_nothing() {
     return !qore_creation_by_lending_code(td, in_lent_method, lent_pgm);
 }
 
-QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability) {
+QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability,
+        bool* lent_state) {
     // no provenance is recorded where neither a sandbox nor restrictions of the creating code are found: restricted
     // code always has one of them (a restricting manager, or the context or frame that recorded it, which carries a
     // manager in practice), so restricted code is not looked up here, which would cost every unsandboxed creation a
@@ -11425,8 +11434,15 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     // for restricted code would make the grant outlive itself
     // the conditions that both cases require come first, so that the stack is looked at only for an object that can
     // be lent: its class's code is a module's (or spans Programs), and its creator is not restricted from what is lent
-    if (capability && (!code_pgm || !(qore_program_is_module_inline(code_pgm) || spans)
-            || (origin & QoreParseOptions(QORE_GRANT_LENT_DOMAINS)))) {
+    // (they also decide whether the object's state is lent state, which code restricted from a lent domain does not
+    // read as a whole: what the creating code may use, also in an object that is not a capability, such as one of
+    // another module's class that a lent method creates, or one created under a host grant; qore#7983)
+    const bool lendable = code_pgm && (qore_program_is_module_inline(code_pgm) || spans)
+        && !(origin & QoreParseOptions(QORE_GRANT_LENT_DOMAINS));
+    if (lent_state) {
+        *lent_state = lendable;
+    }
+    if (capability && !lendable) {
         *capability = false;
     } else if (capability) {
         ThreadData* td = thread_data.get();

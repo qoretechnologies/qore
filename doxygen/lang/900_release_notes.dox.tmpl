@@ -146,10 +146,10 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/7657">issue 7657</a>).
 
     @par Sandboxed Code Serializes and Deserializes Only the Public State of Trusted Classes
-    Code with sandboxed callers cannot serialize (\c SERIALIZATION-ERROR), show with \c %%y or set by
-    deserialization the non-public state of classes declared by trusted code that it has no private access to, unless
-    a class inherits @ref Qore::SandboxSerializable "SandboxSerializable"; trusted code keeps its forms (see
-    @ref sandbox_trusted_serialization).
+    Code with sandboxed callers, or restricted from a domain that a lent object is lent for, cannot serialize
+    (\c SERIALIZATION-ERROR), show with \c %%y or set by deserialization the non-public state of classes declared by
+    trusted code that it has no private access to, unless a class inherits @ref Qore::SandboxSerializable
+    "SandboxSerializable"; trusted code keeps its forms (see @ref sandbox_trusted_serialization).
 
     @par Operators Change the Container of a Weak Reference Held by Their Lvalue
     The operators that change an lvalue's list or hash (+=, hash -=, push, unshift, pop, shift, splice, extract, trim,
