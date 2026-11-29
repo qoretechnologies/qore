@@ -820,8 +820,11 @@ public class HttpAsyncSocketIoController {
         {
             AutoReadLock al(m);
             foreach HttpListenerDrainState lds in (listener_states.iterator()) {
-                if (lds.dispatch_count !== dispatch_count) {
-                    push dispatches, lds.dispatch_count;
+                # a listener's Counter that was deleted is no value for its class type (qore#7760): it has no count
+                # to wait for (qore#8005)
+                *Counter c = lds.dispatch_count;
+                if (c && c !== dispatch_count) {
+                    push dispatches, c;
                 }
             }
         }
@@ -1755,7 +1758,7 @@ public class HttpAsyncSocketIoController {
                 exists target ? "body" : (exists body ? "target" : "target and body"));
             # the body that ends the dispatch is called, if there is one
             if (exists body) {
-                endAbortedDispatchBody(body, NOTHING);
+                HttpAsyncSocketIoController::endAbortedDispatchBodyOf(self, body, NOTHING);
             }
             return;
         }
@@ -1764,7 +1767,8 @@ public class HttpAsyncSocketIoController {
         try {
             save = target.saveDispatchContext();
         } catch (hash<ExceptionInfo> ex) {
-            endAbortedDispatchBody(body, ex);
+            # static, as the target can have deleted the controller (qore#8005)
+            HttpAsyncSocketIoController::endAbortedDispatchBodyOf(self, body, ex);
             rethrow;
         }
         on_exit {
@@ -1778,10 +1782,13 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Calls the body of an HTTP/1.1 dispatch that cannot run, so that it ends its dispatch (qore#7769)
-    /** The body ends the dispatch with endAbortedDispatch(), whose steps do not depend on each other; an exception
-        that it raises nevertheless is logged here, as the error of the task is the one that is raised
+    /** The body ends the dispatch with endAbortedDispatchOf(), whose steps do not depend on each other; an exception
+        that it raises nevertheless is logged here, as the error of the task is the one that is raised.  Static, as the
+        target's saveDispatchContext() can delete the controller (qore#8005): a deleted controller is no value for its
+        class type, and the body still ends the dispatch, with no log
     */
-    private endAbortedDispatchBody(code<nothing()> body, *hash<ExceptionInfo> ex) {
+    private:internal static endAbortedDispatchBodyOf(*HttpAsyncSocketIoController ctrl, code<nothing()> body,
+            *hash<ExceptionInfo> ex) {
         Priv::aborting_dispatch = ex ?? <ExceptionInfo>{"err": "HTTP-DISPATCH-ERROR",
             "desc": "the handler-pool task has no target"};
         on_exit Priv::aborting_dispatch = NOTHING;
@@ -1789,8 +1796,10 @@ public class HttpAsyncSocketIoController {
             body();
         } catch (hash<ExceptionInfo> body_ex) {
             try {
-                log(LoggerLevel::ERROR, "Error ending an HTTP/1.1 dispatch that cannot run: %s: %s: %s",
-                    get_ex_pos(body_ex), body_ex.err, body_ex.desc);
+                if (ctrl) {
+                    ctrl.log(LoggerLevel::ERROR, "Error ending an HTTP/1.1 dispatch that cannot run: %s: %s: %s",
+                        get_ex_pos(body_ex), body_ex.err, body_ex.desc);
+                }
             } catch () {
             }
         }
@@ -2230,7 +2239,10 @@ public class HttpAsyncSocketIoController {
     private HttpListenerDrainState newDrainState(object listener_obj, *HttpServer::HttpListenerInterface http_listener) {
         HttpListenerDrainState lds();
         lds.listener_obj = listener_obj;
-        lds.dispatch_count = (http_listener ? http_listener.dispatch_counter : NOTHING) ?? dispatch_count;
+        # a listener's Counter that was deleted is no value for its class type (qore#7760): the controller's Counter
+        # is used then; the listener's requests are refused, as they cannot be counted (qore#8005)
+        *Counter c = http_listener ? http_listener.dispatch_counter : NOTHING;
+        lds.dispatch_count = c ?? dispatch_count;
         return lds;
     }
 
@@ -2407,7 +2419,13 @@ public class HttpAsyncSocketIoController {
         if (!lds || !lds.draining) {
             return False;
         }
-        endOwnDispatch((lds.dispatch_count,));
+        # the listener's Counter, which is no value if it was deleted after the listener was registered (qore#7760):
+        # it then has no count to end or to wait for (qore#8005); a listener whose Counter was deleted before it was
+        # registered has the controller's Counter (see newDrainState())
+        *Counter dc = lds.dispatch_count;
+        if (dc) {
+            endOwnDispatch((dc,));
+        }
         # an HTTP/2 or HTTP/3 request that waits for the drain of its own listener does not wait for its own
         # connection
         if (*string own_uh = Priv::running_stream_conn) {
@@ -2415,7 +2433,13 @@ public class HttpAsyncSocketIoController {
         }
         # the requests in handlers first: a connection that has one has no entry, and so no drain token, until its
         # dispatch ends, which gives it one
-        return waitCounters((lds.dispatch_count, lds.drain_conns), lds.deadline_us);
+        list<Counter> cs;
+        if (dc) {
+            cs = (dc, lds.drain_conns);
+        } else {
+            cs = (lds.drain_conns,);
+        }
+        return waitCounters(cs, lds.deadline_us);
     }
 
     #! Exempts the HTTP/2 or HTTP/3 connection of the calling request from the drain of its own listener
@@ -2652,7 +2676,9 @@ public class HttpAsyncSocketIoController {
         if (!lds) {
             return False;
         }
-        if (own && own === lds.dispatch_count && own !== dispatch_count) {
+        # the listener's Counter, which is no value if it was deleted (qore#8005)
+        *Counter dc = lds.dispatch_count;
+        if (own && own === dc && own !== dispatch_count) {
             return True;
         }
         return own_uh && connections{own_uh} && stateOfEntryUnlocked(own_uh, connections{own_uh}) === lds;
@@ -5584,6 +5610,39 @@ public class HttpAsyncSocketIoController {
         return True;
     }
 
+    #! Refuses an HTTP/1.1 request whose listener's dispatch Counter was deleted (qore#8005)
+    /** A deleted object is no value for its class type (qore#7760): the request cannot be counted, so a stop of its
+        listener could not wait for it, and it is not dispatched.  The error is logged, and the request is answered
+        with 503 (Service Unavailable), after which the connection is closed; raises no exception
+
+        @param uh the connection's unique hash
+        @param cinfo the connection, whose entry was removed
+        @param close_sock @ref True to answer and close the connection (not the shared UDP socket of an HTTP/3
+        listener)
+    */
+    private refuseUncountedDispatch(string uh, hash<HttpActiveConnectionInfo> cinfo, bool close_sock) {
+        try {
+            log(LoggerLevel::ERROR, "the dispatch Counter of the listener of %y was deleted: the request is refused",
+                uh);
+        } catch () {
+        }
+        if (!close_sock) {
+            return;
+        }
+        bool sent;
+        try {
+            sent = sendBadRequest(uh, cinfo,
+                "the request cannot be dispatched: its listener's dispatch Counter was deleted", 503,
+                "Service Unavailable");
+        } catch () {
+            # the response could not be started or submitted (or a log appender raised an exception): the connection
+            # is closed below
+        }
+        if (!sent) {
+            try { cinfo.sock.close(); } catch () {}
+        }
+    }
+
     #! Handles header read completion
     private handleHeaderComplete(string uh, hash<HttpActiveConnectionInfo> cinfo, hash<auto> output) {
         # a draining server answers the request and closes the connection: the handler's own response (one that it
@@ -5682,6 +5741,8 @@ public class HttpAsyncSocketIoController {
         # Remove from our tracking; the dispatch is counted until it ends (see endDispatch())
         # the Counter that counts this dispatch, which the controller replaces when it is restarted (see start())
         Counter dispatch_counter;
+        # set if the listener's Counter was deleted (qore#8005)
+        bool uncounted;
         {
             AutoWriteLock al(m);
             # while draining, the dispatch keeps the drain token of the connection's entry: a drain that started after
@@ -5697,16 +5758,30 @@ public class HttpAsyncSocketIoController {
             }
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the parameter,
             # not from the locals that the request's closure captures, whose access costs more
-            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
-            dispatch_counter.inc();
+            # a deleted Counter is no value for its class type (qore#7760): its assignment raises an exception, as does
+            # its inc() if another thread deleted it meanwhile; it cannot count the dispatch, which is refused
+            # (qore#8005)
+            try {
+                dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
+                dispatch_counter.inc();
+            } catch () {
+                uncounted = True;
+            }
+        }
+        if (uncounted) {
+            refuseUncountedDispatch(dispatch_uh, cinfo,
+                dispatch_state != HttpConnectionState::Http3 && dispatch_state != HttpConnectionState::Http3Sending);
+            return;
         }
         # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher worker),
         # where an inline handler, or a preparation of the request, that stops or releases the server waits for a
         # drain, which ends this dispatch (see waitDrain())
         Priv::running_dispatch = dispatch_counter;
         # the dispatch is ended (see endDispatch()) on each of its exits below: after the result was handled, last on
-        # an error, after the connection was closed (see endFailedDispatch() and endUnsubmittedDispatch()), or by the
-        # handler-pool task (an on_exit block here costs every request, qore#5899)
+        # an error, after the connection was closed (see endFailedDispatchOf() and endUnsubmittedDispatchOf()), or by
+        # the handler-pool task (an on_exit block here costs every request, qore#5899).  The target's code that runs
+        # here (tryInlineRequest(), prepareHttpRequest()) can delete the controller: the dispatch then ends with the
+        # static methods, as no method of a deleted controller can be called (qore#8005)
 
         # Try lightweight inline path first (no body, handler opts in via canHandleInline).
         # This runs directly on the call_dispatcher worker — no handler_pool thread hop.
@@ -5721,8 +5796,8 @@ public class HttpAsyncSocketIoController {
             }
         } catch (hash<ExceptionInfo> ex) {
             # the connection is closed, then the dispatch ends, unless a drain in this thread ended it
-            endFailedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, dispatch_listener,
-                dispatch_cx, ex, "handling inline request", "inline request",
+            HttpAsyncSocketIoController::endFailedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                dispatch_target, dispatch_listener, dispatch_cx, ex, "handling inline request", "inline request",
                 dispatch_state != HttpConnectionState::Http3 && dispatch_state != HttpConnectionState::Http3Sending);
             return;
         }
@@ -5731,10 +5806,16 @@ public class HttpAsyncSocketIoController {
             # the dispatch ends here, unless a drain in this thread ended it
             if (Priv::running_dispatch) {
                 Priv::running_dispatch = NOTHING;
-                if (draining) {
-                    endDispatch(dispatch_uh, dispatch_counter);
-                } else {
-                    dispatch_counter.dec();
+                try {
+                    if (draining) {
+                        endDispatch(dispatch_uh, dispatch_counter);
+                    } else {
+                        dispatch_counter.dec();
+                    }
+                } catch () {
+                    # the controller or the Counter was deleted by the target's code (qore#8005): endDispatch() ends
+                    # the count last, so it has not ended; a deleted Counter has no count to end
+                    HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, dispatch_sock, False);
                 }
             }
             return;
@@ -5752,8 +5833,8 @@ public class HttpAsyncSocketIoController {
             }
         } catch (hash<ExceptionInfo> ex) {
             # the connection is closed, then the dispatch ends, unless a drain in this thread ended it
-            endFailedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, dispatch_listener,
-                dispatch_cx, ex, "preparing request", "request preparation",
+            HttpAsyncSocketIoController::endFailedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                dispatch_target, dispatch_listener, dispatch_cx, ex, "preparing request", "request preparation",
                 dispatch_state != HttpConnectionState::Http3 && dispatch_state != HttpConnectionState::Http3Sending);
             return;
         }
@@ -5762,10 +5843,16 @@ public class HttpAsyncSocketIoController {
             # the dispatch ends here, unless a drain in this thread ended it
             if (Priv::running_dispatch) {
                 Priv::running_dispatch = NOTHING;
-                if (draining) {
-                    endDispatch(dispatch_uh, dispatch_counter);
-                } else {
-                    dispatch_counter.dec();
+                try {
+                    if (draining) {
+                        endDispatch(dispatch_uh, dispatch_counter);
+                    } else {
+                        dispatch_counter.dec();
+                    }
+                } catch () {
+                    # the controller or the Counter was deleted by the target's code (qore#8005): endDispatch() ends
+                    # the count last, so it has not ended; a deleted Counter has no count to end
+                    HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, dispatch_sock, False);
                 }
             }
             return;
@@ -5834,9 +5921,10 @@ public class HttpAsyncSocketIoController {
         try {
             submitDispatchToHandlerPool(dispatch_target, remove request_handler);
         } catch (hash<ExceptionInfo> ex) {
-            # the connection is closed, then the dispatch ends
-            endUnsubmittedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, conn_info, ex,
-                "Failed to submit handler",
+            # the connection is closed, then the dispatch ends; static, as the target's code can have deleted the
+            # controller, whose submission then fails (qore#8005)
+            HttpAsyncSocketIoController::endUnsubmittedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                dispatch_target, conn_info, ex, "Failed to submit handler",
                 dispatch_state != HttpConnectionState::Http3 && dispatch_state != HttpConnectionState::Http3Sending);
         }
     }
@@ -5902,10 +5990,12 @@ public class HttpAsyncSocketIoController {
         }
     }
 
-    #! Ends an HTTP/1.1 dispatch whose request failed in its handler-pool task, also when the controller was deleted
-    #! (qore#7784)
-    /** Called by the dispatch's closure: endFailedDispatch(), and if the controller was deleted while the request ran
-        (a task of a handler pool that outlived it), endOrphanedDispatch(), unless a drain in this thread ended the
+    #! Ends an HTTP/1.1 dispatch whose request failed in its handler-pool task or in the thread of the controller's
+    #! callbacks, also when the controller was deleted (qore#7784, qore#8005)
+    /** Called by the dispatch's closure, and in the thread of the controller's callbacks when the target's
+        tryInlineRequest() or prepareHttpRequest() fails (whose code can delete the controller, qore#8005):
+        endFailedDispatch(), and if the controller was deleted while the request ran (a task of a handler pool that
+        outlived it, or the target's code), endOrphanedDispatch(), unless a drain in this thread ended the
         dispatch; static, as no method of a deleted controller can be called.  A deleted object is no value for a
         class type (qore#7760): a deleted socket or target (which the request's handler can delete) is not used, and a
         deleted Counter leaves no count to end (qore#7996).  Raises no exception
@@ -5998,9 +6088,14 @@ public class HttpAsyncSocketIoController {
     #! target's preparation of the request is canceled and the connection is closed, then the dispatch ends
     /** As endAbortedDispatch(), in the thread that submitted the task, which runs the dispatch again; a socket,
         target or Counter that was deleted (qore#7996) is no value, and is not used
+
+        @param canceled set to @ref True once the target's preparation of the request was canceled: if the controller
+        was deleted meanwhile, the end of the dispatch cannot be called here, and the caller
+        (endUnsubmittedDispatchOf()), which ends it, does not cancel the preparation again
     */
     private endUnsubmittedDispatch(string uh, *Counter dispatch_counter, *Socket sock, *HttpAsyncTarget target,
-            hash<HttpConnectionInfo> conn_info, hash<ExceptionInfo> ex, string msg, bool close_sock) {
+            hash<HttpConnectionInfo> conn_info, hash<ExceptionInfo> ex, string msg, bool close_sock,
+            reference<bool> canceled) {
         # the dispatch that this thread runs, which a drain that the cancel waits for ends (see waitDrain())
         Priv::running_dispatch = dispatch_counter;
         on_exit endRunningDispatch(uh, dispatch_counter);
@@ -6009,8 +6104,39 @@ public class HttpAsyncSocketIoController {
         } catch () {
         }
         cancelPreparedRequest(uh, target, conn_info);
+        # the cancel has run, also if the controller was deleted in it
+        canceled = True;
         if (close_sock && sock) {
             try { sock.close(); } catch () {}
+        }
+    }
+
+    #! Ends an HTTP/1.1 dispatch whose task could not be submitted to the handler pool, also when the controller was
+    #! deleted (qore#8005)
+    /** Called in the thread of the controller's callbacks, whose target's code (tryInlineRequest(),
+        prepareHttpRequest()) can delete the controller, and the submission of the task then fails:
+        endUnsubmittedDispatch(), and if the controller was deleted, endOrphanedDispatch(), which cancels the target's
+        preparation of the request unless it was canceled already; static, as no method of a deleted controller can
+        be called.  Raises no exception
+    */
+    private:internal static endUnsubmittedDispatchOf(*HttpAsyncSocketIoController ctrl, string uh,
+            *Counter dispatch_counter, *Socket sock, *HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info,
+            hash<ExceptionInfo> ex, string msg, bool close_sock) {
+        # the dispatch is the one that this thread runs until it ends, also if the controller is gone
+        Priv::running_dispatch = dispatch_counter;
+        # set when the target's preparation of the request has been canceled, which is not done twice
+        bool canceled;
+        # a deleted controller is no value for its class type: ctrl is then no value, and the dispatch ends below
+        if (ctrl) {
+            try {
+                ctrl.endUnsubmittedDispatch(uh, dispatch_counter, sock, target, conn_info, ex, msg, close_sock,
+                    \canceled);
+            } catch () {
+            }
+        }
+        if (Priv::running_dispatch === dispatch_counter) {
+            HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, sock, close_sock,
+                canceled ? NOTHING : target, conn_info);
         }
     }
 
@@ -6167,6 +6293,8 @@ public class HttpAsyncSocketIoController {
         # endDispatch())
         # the Counter that counts this dispatch, which the controller replaces when it is restarted (see start())
         Counter dispatch_counter;
+        # set if the listener's Counter was deleted (qore#8005)
+        bool uncounted;
         {
             AutoWriteLock al(m);
             # while draining, the dispatch keeps the drain token of the connection's entry: a drain that started after
@@ -6182,16 +6310,29 @@ public class HttpAsyncSocketIoController {
             }
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the parameter,
             # not from the locals that the request's closure captures, whose access costs more
-            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
-            dispatch_counter.inc();
+            # a deleted Counter is no value for its class type (qore#7760): its assignment raises an exception, as does
+            # its inc() if another thread deleted it meanwhile; it cannot count the dispatch, which is refused
+            # (qore#8005)
+            try {
+                dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
+                dispatch_counter.inc();
+            } catch () {
+                uncounted = True;
+            }
+        }
+        if (uncounted) {
+            refuseUncountedDispatch(dispatch_uh, cinfo, True);
+            return;
         }
         # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher worker),
         # where an inline handler, or a preparation of the request, that stops or releases the server waits for a
         # drain, which ends this dispatch (see waitDrain())
         Priv::running_dispatch = dispatch_counter;
         # the dispatch is ended (see endDispatch()) on each of its exits below: after the result was handled, last on
-        # an error, after the connection was closed (see endFailedDispatch() and endUnsubmittedDispatch()), or by the
-        # handler-pool task (an on_exit block here costs every request, qore#5899)
+        # an error, after the connection was closed (see endFailedDispatchOf() and endUnsubmittedDispatchOf()), or by
+        # the handler-pool task (an on_exit block here costs every request, qore#5899).  The target's code that runs
+        # here (prepareHttpRequest()) can delete the controller: the dispatch then ends with the static methods, as no
+        # method of a deleted controller can be called (qore#8005)
 
         # Give the target the same pre-dispatch admission point as a bodyless request.
         bool handled3;
@@ -6205,8 +6346,9 @@ public class HttpAsyncSocketIoController {
             }
         } catch (hash<ExceptionInfo> ex) {
             # the connection is closed, then the dispatch ends, unless a drain in this thread ended it
-            endFailedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, dispatch_listener,
-                dispatch_cx, ex, "preparing request after body read", "request preparation after body read", True);
+            HttpAsyncSocketIoController::endFailedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                dispatch_target, dispatch_listener, dispatch_cx, ex, "preparing request after body read",
+                "request preparation after body read", True);
             return;
         }
         # the result was handled: the dispatch ends after it (outside the try, so that it ends once)
@@ -6214,10 +6356,16 @@ public class HttpAsyncSocketIoController {
             # the dispatch ends here, unless a drain in this thread ended it
             if (Priv::running_dispatch) {
                 Priv::running_dispatch = NOTHING;
-                if (draining) {
-                    endDispatch(dispatch_uh, dispatch_counter);
-                } else {
-                    dispatch_counter.dec();
+                try {
+                    if (draining) {
+                        endDispatch(dispatch_uh, dispatch_counter);
+                    } else {
+                        dispatch_counter.dec();
+                    }
+                } catch () {
+                    # the controller or the Counter was deleted by the target's code (qore#8005): endDispatch() ends
+                    # the count last, so it has not ended; a deleted Counter has no count to end
+                    HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, dispatch_sock, False);
                 }
             }
             return;
@@ -6275,9 +6423,10 @@ public class HttpAsyncSocketIoController {
         try {
             submitDispatchToHandlerPool(dispatch_target, remove request_handler);
         } catch (hash<ExceptionInfo> ex) {
-            # the connection is closed, then the dispatch ends
-            endUnsubmittedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, conn_info, ex,
-                "Failed to submit handler after body read", True);
+            # the connection is closed, then the dispatch ends; static, as the target's code can have deleted the
+            # controller, whose submission then fails (qore#8005)
+            HttpAsyncSocketIoController::endUnsubmittedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                dispatch_target, conn_info, ex, "Failed to submit handler after body read", True);
         }
     }
 
