@@ -3154,6 +3154,10 @@
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
       error (see @ref ftppollerentries; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
+    - the descriptions, connection information and debug log messages of the data providers of the
+      \c WebSocketClient, \c ServerSentEventClient, \c DiscordDataProvider, \c SalesforceRestDataProvider and
+      \c SwaggerDataProvider modules show the URL of their client without its password
+      (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
     - an appender whose @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" object was deleted no longer
       uses its freed queue: the appender processes its events synchronously, and the queue's consumers return
       (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)
