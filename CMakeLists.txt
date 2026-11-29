@@ -287,6 +287,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_Promise.qpp
     lib/QC_Semaphore.qpp
     lib/QC_AutoSemaphore.qpp
+    lib/QC_CancellationScope.qpp
     lib/QC_WaitGroup.qpp
     lib/QC_AbstractIterator.qpp
     lib/QC_AbstractQuantifiedIterator.qpp
@@ -1453,10 +1454,13 @@ if (NOT QUIC_FOUND_SYSTEM)
     set(ENABLE_OPENSSL ON CACHE BOOL "" FORCE)
     set(ENABLE_GNUTLS OFF CACHE BOOL "" FORCE)
     qore_third_party_source_args(ngtcp2 _qore_ngtcp2_source)
+    # Only the ossl backend is used; the quictls and LibreSSL backends that ENABLE_OPENSSL also covers are reported
+    # as status messages rather than warnings (see cmake/PatchNgtcp2OpenSslForkNotices.cmake)
     FetchContent_Declare(ngtcp2
         ${_qore_ngtcp2_source}
         ${QORE_FETCHCONTENT_URL_OPTIONS}
         PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/PatchFetchContentCheckTarget.cmake
+            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/PatchNgtcp2OpenSslForkNotices.cmake
         ${QORE_FETCHCONTENT_EXCLUDE_FROM_ALL}
     )
     FetchContent_MakeAvailable(ngtcp2)
@@ -1871,6 +1875,7 @@ set(LIBQORE_CPP_SRC
     lib/NegotiatingConnectionPollOp.cpp
     lib/QoreSandboxManager.cpp
     lib/QoreSandboxLimits.cpp
+    lib/QoreWatchdog.cpp
     lib/QoreSandboxMemory.cpp
     lib/DateTime.cpp
     lib/QoreLib.cpp
@@ -2243,6 +2248,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/NegotiatingConnectionPollOp.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxManager.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxLimits.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreWatchdog.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxMemory.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/DateTime.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreLib.cpp\"
@@ -2500,6 +2506,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_Promise.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Semaphore.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_AutoSemaphore.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_CancellationScope.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_WaitGroup.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SSLCertificate.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SSLPrivateKey.cpp\"
@@ -2927,6 +2934,36 @@ if (QORE_TLS_DESCRIPTORS_USED)
     target_compile_options(libqore PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-mtls-dialect=gnu2>)
 endif()
 
+# libqore's own calls of its exported functions bind to its own definitions (qore#7936).  A function of a shared
+# library with default visibility can be replaced by another definition at run time (symbol interposition), so every
+# call that libqore makes to one of its own exported out-of-line functions went through the PLT: thousands of calls
+# (QoreValue constructors, AbstractQoreNode::deref(), QoreValue::discard(), getProgram(), ...).  -Bsymbolic-functions
+# makes the linker bind them to libqore's own definitions, so that they are direct calls; a function of libqore can
+# then no longer be interposed for libqore's own callers (other code still calls the exported definitions).  The
+# compiler still treats the functions as interposable, so it inlines none of them: -fno-semantic-interposition, which
+# would let it, is not used, as the inlining makes the frame of QoreIRInterpreter::execute() grow by about 770 bytes
+# (GCC 15, x86_64), which every level of a recursion of IR code pays (tools/stack-usage-budgets.txt).  A target link
+# option, not part of CMAKE_CXX_FLAGS, so it does not change the AOT identity.  ELF only: on Mach-O, the static linker
+# binds a library's references to its own symbols already (unless it is linked with -interposable), and Windows
+# exports differently; see design/libqore-symbol-binding.md
+OPTION(QORE_DISABLE_SYMBOLIC_FUNCTIONS "let libqore's own calls of its exported functions be interposed" OFF)
+if (NOT QORE_DISABLE_SYMBOLIC_FUNCTIONS AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+        AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+    set(CMAKE_REQUIRED_LINK_OPTIONS -shared -Wl,-Bsymbolic-functions)
+    check_cxx_source_compiles("int qore_symbolic_check() { return 0; }" QORE_HAVE_BSYMBOLIC_FUNCTIONS)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    # not with jemalloc linked in (musl, see above): libqore exports its malloc() and free(), and when it is loaded with
+    # dlopen() the process keeps musl's allocator, which libqore's own calls must use too, so that memory that one
+    # allocates and the other frees (strdup(), realpath()) stays in one allocator; -Bsymbolic-functions would bind
+    # libqore's calls to its own jemalloc
+    set(_qore_bsymbolic_used 0)
+    if (QORE_HAVE_BSYMBOLIC_FUNCTIONS AND NOT QORE_JEMALLOC_LIBRARY)
+        target_link_options(libqore PRIVATE -Wl,-Bsymbolic-functions)
+        set(_qore_bsymbolic_used 1)
+    endif()
+    message(STATUS "libqore symbol binding: -Bsymbolic-functions: ${_qore_bsymbolic_used}")
+endif()
+
 # warnings about code that nothing uses: libqore and qcc were compiled without any warning flag, so static functions
 # that nothing calls were never reported (ten were found by a manual sweep, qore#6163); a static function whose only
 # caller is itself is still not reported by the compilers, only by a sweep
@@ -3068,6 +3105,22 @@ add_executable(qore-user-signature-link-test examples/test/ir/user_signature_lin
 target_include_directories(qore-user-signature-link-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-user-signature-link-test PRIVATE libqore)
+add_executable(qore-dl-error-test examples/test/qore/misc/dl-error/dl_error_one_line.cpp)
+target_include_directories(qore-dl-error-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+# qore#8039: a binary module that the dynamic loader cannot load, as the library that it needs is in a directory that
+# the loader does not search (no run path, not next to the module, not in the library path of the tests); see
+# examples/test/qore/misc/dl-error/dl-error-one-line.qtest.  Neither is installed
+add_library(qore-dl-error-dep SHARED examples/test/qore/misc/dl-error/dl_error_dep.cpp)
+set_target_properties(qore-dl-error-dep PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/dl-error-test-dep
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/dl-error-test-dep)
+add_library(qore-dl-error-probe MODULE examples/test/qore/misc/dl-error/dl_error_probe_module.cpp)
+target_link_libraries(qore-dl-error-probe PRIVATE qore-dl-error-dep)
+set_target_properties(qore-dl-error-probe PROPERTIES
+    PREFIX "" OUTPUT_NAME QoreDlErrorProbe SUFFIX ".qmod"
+    SKIP_BUILD_RPATH TRUE
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/dl-error-test)
 add_executable(qore-aot-ir-instruction-test examples/test/ir/aot_ir_instruction_validation.cpp)
 target_include_directories(qore-aot-ir-instruction-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)

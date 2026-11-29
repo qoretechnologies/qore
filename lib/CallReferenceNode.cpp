@@ -87,17 +87,44 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
     if (!origin) {
         return;
     }
+    // and the restrictions that a Program that the creating code would create takes, which the creation of a Program
+    // and the parsing of code in the reference's calls count instead while the record holds: code that may lift the
+    // restrictions of its children keeps that in the call references that it creates (qore#7039); a reference to
+    // module code is module code for the record (see qore_resolve_program_creation_record()); resolved before the
+    // registry is locked, as it walks the thread's stack; not resolved: the origin restrictions count (fails closed)
+    QoreProgramCreationRecord creation;
+    qore_resolve_program_creation_record(creation, code_pgm != nullptr);
     auto& registry = call_reference_provenance_registry();
-    std::unique_lock<std::shared_mutex> lock(registry.mutex);
-    auto i = registry.contexts.find(ref);
-    if (i != registry.contexts.end()) {
-        // the sandbox provenance that the reference's construction captured; not yet applied by any call
-        i->second->origin_restrictions |= origin;
+    // the context that the reference's construction captured, if any (under a sandbox, the sandbox provenance, see
+    // qore_capture_call_reference_provenance()); only the thread that constructs the reference adds or changes its
+    // entry, so it is still there, unchanged, when the registry is locked again below
+    QoreSandboxContext* existing = nullptr;
+    if (call_reference_provenance_count.load(std::memory_order_relaxed)) {
+        std::shared_lock<std::shared_mutex> lock(registry.mutex);
+        auto i = registry.contexts.find(ref);
+        if (i != registry.contexts.end()) {
+            existing = i->second;
+        }
+    }
+    if (existing) {
+        // the restrictions for the creation of Programs that it counts, with those of the creating code: if they
+        // could not be resolved, the origin restrictions that it adds count (fails closed); as merged for a copy of
+        // an object (see qore_object_private::setCopyProvenance()); merged before the registry is locked, as it can
+        // allocate (the context is not yet applied by any call)
+        // (if the lists of exemptions cannot be merged, no record is kept: all of the origin restrictions count, with
+        // no exemption; fails closed)
+        QoreProgramCreationRecord merged = QoreProgramCreationRecord::mergeOrNone(existing->program_creation,
+            existing->origin_restrictions, creation, origin);
+        std::unique_lock<std::shared_mutex> lock(registry.mutex);
+        existing->program_creation = std::move(merged);
+        existing->origin_restrictions |= origin;
         return;
     }
     std::unique_ptr<QoreSandboxContext> context(new QoreSandboxContext(false));
     context->origin_restrictions = origin;
+    context->program_creation = std::move(creation);
     context->reference = true;
+    std::unique_lock<std::shared_mutex> lock(registry.mutex);
     registry.contexts.emplace(ref, context.get());
     context.release();
     call_reference_provenance_count.fetch_add(1, std::memory_order_relaxed);

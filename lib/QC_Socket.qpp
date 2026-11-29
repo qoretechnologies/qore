@@ -6752,7 +6752,9 @@ hash<auto> hdr = sock.readHTTPHeader();
     @param top_level @ref True (the default, deprecated) to give the fields at the top level as well, @ref False to
     give them only under \c "headers" and \c "trailers"
 
-    @note the setting is copied to the sockets that @ref accept() returns
+    @note the setting is copied to the sockets that @ref accept() returns; the HttpServer module sets it on its
+    sockets with its option
+    @ref HttpServer::HttpServerOptionInfo::http_fields_at_top_level "http_fields_at_top_level"
 
     @see @ref getHttpFieldsAtTopLevel()
 
@@ -7836,7 +7838,11 @@ int Socket::getMaxChunkedBodySize() [guard=none; flags=CONSTANT] {
     of the trailer section of a chunked body (the chunked body readers) and of the size line of a chunk
     (readHTTPChunk() and the chunked body readers) raise an \c HTTP-HEADER-TOO-LARGE exception, and keep no more data
     in memory, if a peer sends more than this limit.  The size is that of the text received, with the line ends; for
-    a trailer section, it is the size of the whole section.
+    a trailer section, it is the size of the whole section.  The limit also applies to the header list of each header
+    block received on an HTTP/2 or HTTP/3 connection of the socket (counted as in RFC 9113 section 6.5.2): a stream
+    whose header list is larger is reset, so that a request is not dispatched and a client's request ends with an
+    error.  The HttpServer module answers an HTTP/1.x request whose header is too large with 431 (see its
+    \c max_header_size option).
 
     @param max_header_size the maximum size in bytes; 0 restores the default of 65536 bytes
 
@@ -7866,8 +7872,9 @@ int Socket::getMaxHeaderSize() [guard=none; flags=CONSTANT] {
     @ref Qore::Socket::startPollRecvUntilBytesString() "startPollRecvUntilBytesString()", the line steps of a
     @ref Qore::PollPipeline "PollPipeline" and the IMAP, POP3, SMTP and FTP clients that are built on them, raise a
     \c SOCKET-LINE-TOO-LARGE exception, and keep no more data in memory, if a peer sends a line larger than this limit.
-    The size is that of the line as received, with the line end.  A read until another pattern, such as the end of a
-    POP3 message, is not limited by this value.
+    The size is that of the line as received, with the line end; the lines of a multi-line reply, such as an SMTP or
+    FTP reply, count together against the limit.  A read until another pattern, such as the end of a POP3 message, is
+    not limited by this value (the \c max_response_size option of the Pop3Client module limits a message).
 
     @param max_line_size the maximum size in bytes; 0 restores the default of 1048576 bytes
 

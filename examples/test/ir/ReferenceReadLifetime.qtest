@@ -235,6 +235,11 @@ sub variableArguments() {
     auto s2 = argName(g) + ((g = NOTHING) ? "" : "") + mark("global-argument after clear");
     tl = new E("thread-local-argument");
     auto s3 = argName(tl) + ((tl = NOTHING) ? "" : "") + mark("thread-local-argument after clear");
+    # a *E value read through a reference and given to a function whose only variant takes E: the call takes the
+    # variant once the value is not NOTHING (qore#5731), and releases the argument when it returns
+    *E on = new E("or-nothing-argument");
+    reference<*E> r = \on;
+    auto s4 = argName(r) + ((on = NOTHING) ? "" : "") + mark("or-nothing-argument after clear");
 }
 # a local that a reference is taken of is read with a reference of its own in the whole function
 sub referencedLocal() {
@@ -391,6 +396,8 @@ for (int i = 0; i < 2; ++i) {
             "global-argument after clear",
             "dtor thread-local-argument",
             "thread-local-argument after clear",
+            "dtor or-nothing-argument",
+            "or-nothing-argument after clear",
             "referenced after clear",
             "dtor referenced",
             "dtor plain",
@@ -510,6 +517,8 @@ for (int i = 0; i < 2; ++i) {
             "global-argument after clear",
             "dtor thread-local-argument",
             "thread-local-argument after clear",
+            "dtor or-nothing-argument",
+            "or-nothing-argument after clear",
             "referenced after clear",
             "dtor referenced",
             "dtor plain",
@@ -563,7 +572,7 @@ for (int i = 0; i < 2; ++i) {
         foreach string name in (("plain", "weak", "function-argument", "static-argument", "method-argument",
                 "self-argument", "closure-argument", "call-ref-argument", "constructor-argument", "builtin-argument",
                 "conversion-argument", "arguments", "closure-bound-argument", "global-argument",
-                "thread-local-argument")) {
+                "thread-local-argument", "or-nothing-argument")) {
             int dtor = ReferenceReadLifetimeTest::firstLine(lines, "dtor " + name);
             int after = ReferenceReadLifetimeTest::firstLine(lines, name + " after clear");
             if (dtor < 0 || dtor > after) {

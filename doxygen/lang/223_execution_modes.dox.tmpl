@@ -232,6 +232,45 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     default, \c 0 for no limit), keeps a function that is expensive in spite of that on the IR tier like one over the
     first budget; with the tables it is reached by more than 900 handlers.
 
+    @subsubsection jit_function_split Splitting Large Functions
+
+    A function that one of these two budgets keeps on the IR tier is split instead: a private copy of its IR is cut
+    into a coordinator and helper functions of about 1500 IR instructions each, at the ends of whole statements
+    (loops, \c if statements and \c try statements stay whole), and each part is compiled to native code as a
+    function of its own.  As the time of LLVM's optimization and code generation grows faster than the size of a
+    function, the split function compiles in less time than it would whole, and it runs faster than on the IR tier
+    (about 2.3 times in a function of 200 \c try statements); a call between the parts costs some time, so a function
+    that fits the budgets is never split, and its native code is the same.  The split is the one that
+    @ref exec_mode_aot "qcc" makes of a large function.
+
+    A function that fits these two budgets but whose lowered native code, or that of the batch of the function with
+    its callees, is over \c QORE_JIT_MAX_LLVM_INSTRUCTIONS is split at its next promotion, once (it is then compiled
+    alone): its size in LLVM instructions is known only once it has been lowered.  If
+    the split is over the budget too, the function stays on the IR tier (since %Qore 3.0;
+    <a href="https://github.com/qoretechnologies/qore/issues/7994">issue 7994</a>).
+
+    A function that cannot be split is compiled whole within the budgets, so with the defaults it stays on the IR
+    tier: a function that can return to the IR tier from native code, one over 200000 IR instructions
+    (\c QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS; \c 0 for no limit), or one with no place to cut.  The parts of a split
+    function have the debugging steps of its statements, as the whole function has.  A split function is checked
+    against \c QORE_JIT_MAX_LLVM_INSTRUCTIONS part by part, and is not compiled in the batch of a function that calls
+    it.  Each call of a part releases and reloads the locals that the part shares with the coordinator; when that code
+    would be over \c QORE_JIT_OBE_TABLE_BUDGET, the calls use runtime helpers with tables of the locals, as the places
+    that run handlers do, so the coordinator grows little with the function.  With \c QORE_JIT_TIMING, a split function
+    is reported with the number of its parts, the size of the largest and the size of the coordinator.
+
+    \c QORE_JIT_SPLIT_MIN_INSTS sets the size, in IR instructions, from which a function is split (by default one
+    more than \c QORE_JIT_MAX_IR_INSTRUCTIONS; a function over \c QORE_JIT_MAX_HANDLER_COST is split whatever its
+    size up to \c QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS); \c 0 turns the split off, and so does a \c QORE_JIT_MAX_IR_INSTRUCTIONS of \c 0 when it is not set.
+    \c QORE_JIT_SPLIT_TARGET_INSTS sets the size of a part (default \c 1500).
+
+    @code{.sh}
+# keep the functions over the IR budget on the IR tier, as without the split
+QORE_JIT_SPLIT_MIN_INSTS=0 qore --exec-mode=jit script.qr
+    @endcode
+
+    (since %Qore 3.0; <a href="https://github.com/qoretechnologies/qore/issues/6379">issue 6379</a>)
+
     @section exec_mode_tiered Tiered Execution Mode
 
     Tiered mode is the default for @ref modern "%modern" code and can also be

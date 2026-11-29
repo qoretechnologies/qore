@@ -1,0 +1,152 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The constant values of a hash-of-lists block queued in a bulk operation are part of every record that it writes
+# (qore#7982)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+%requires QUnit
+
+%exec-class BulkOperationConstantsTest
+
+#! A provider that records the records given to it, one at a time or in blocks
+class ConstantsRecordingProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        #! the records given to createRecordImpl() and upsertRecordImpl(), and of the blocks given to the bulk
+        #! methods, in order
+        list<hash<auto>> written = ();
+        #! the number of bulk calls
+        int bulk_calls = 0;
+    }
+
+    private {
+        bool bulk;
+    }
+
+    constructor(bool bulk) {
+        self.bulk = bulk;
+    }
+
+    string getName() {
+        return bulk ? "constants-bulk" : "constants";
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        push written, rec;
+        return rec;
+    }
+
+    private string upsertRecordImpl(hash<auto> rec, *hash<auto> upsert_options) {
+        push written, rec;
+        return UpsertResultInserted;
+    }
+
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        ++bulk_calls;
+        written += getRecords(recs);
+        return recs;
+    }
+
+    private *list<string> upsertRecordsBulkImpl(hash<auto> recs, *hash<auto> upsert_options) {
+        ++bulk_calls;
+        list<hash<auto>> recs_written = getRecords(recs);
+        written += recs_written;
+        return map UpsertResultInserted, recs_written;
+    }
+
+    #! Returns the records of a hash-of-lists block, a scalar value being the value of every record
+    private static list<hash<auto>> getRecords(hash<auto> recs) {
+        int count = AbstractDataProcessor::shapeRecordCount(recs);
+        list<hash<auto>> rv = ();
+        for (int i = 0; i < count; ++i) {
+            push rv, map {$1.key: $1.value.typeCode() == NT_LIST ? $1.value[i] : $1.value}, recs.pairIterator();
+        }
+        return rv;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {
+            "a": new QoreDataField("a", "a value", AbstractDataProviderTypeMap."*int"),
+            "c": new QoreDataField("c", "a constant", AbstractDataProviderTypeMap."*int"),
+        };
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "ConstantsRecordingProvider",
+            "has_record": True,
+            "supports_create": True,
+            "supports_upsert": True,
+            "supports_bulk_create": bulk,
+            "supports_bulk_upsert": bulk,
+        };
+    }
+}
+
+class BulkOperationConstantsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("BulkOperationConstants", "1.0", \ARGV) {
+        addTestCase("constants with list columns", \constantsWithLists());
+        addTestCase("constants across flushes", \constantsAcrossFlushes());
+        addTestCase("constants only", \constantsOnly());
+        set_return_value(main());
+    }
+
+    #! returns the bulk operation for \a op on \a prov with the block size \a block_size
+    private static AbstractDataProviderBulkOperation getOperation(string op, AbstractDataProvider prov,
+            *int block_size) {
+        return op == "insert"
+            ? new DefaultBulkInserter(prov, block_size)
+            : new DefaultBulkUpserter(prov, block_size);
+    }
+
+    constantsWithLists() {
+        foreach string op in (("insert", "upsert")) {
+            foreach bool bulk in ((True, False)) {
+                string label = sprintf("%s, %s", op, bulk ? "bulk" : "no bulk");
+                ConstantsRecordingProvider prov(bulk);
+                AbstractDataProviderBulkOperation bop = getOperation(op, prov);
+                bop.queueData({"a": (1, 2), "c": 5});
+                bop.flush();
+                assertEq(({"a": 1, "c": 5}, {"a": 2, "c": 5}), prov.written, label);
+            }
+        }
+    }
+
+    constantsAcrossFlushes() {
+        foreach string op in (("insert", "upsert")) {
+            foreach bool bulk in ((True, False)) {
+                string label = sprintf("%s, %s", op, bulk ? "bulk" : "no bulk");
+                ConstantsRecordingProvider prov(bulk);
+                # a block size of 2: the first block is flushed in two parts, the second one at the end
+                AbstractDataProviderBulkOperation bop = getOperation(op, prov, 2);
+                bop.queueData({"a": (1, 2, 3), "c": 5});
+                bop.queueData({"a": (4,), "c": 5});
+                bop.flush();
+                assertEq(({"a": 1, "c": 5}, {"a": 2, "c": 5}, {"a": 3, "c": 5}, {"a": 4, "c": 5}), prov.written,
+                    label);
+                if (bulk) {
+                    assertEq(2, prov.bulk_calls, label + ": blocks written");
+                }
+            }
+        }
+    }
+
+    constantsOnly() {
+        foreach string op in (("insert", "upsert")) {
+            foreach bool bulk in ((True, False)) {
+                string label = sprintf("%s, %s", op, bulk ? "bulk" : "no bulk");
+                ConstantsRecordingProvider prov(bulk);
+                AbstractDataProviderBulkOperation bop = getOperation(op, prov);
+                # a hash with no list value is one record
+                bop.queueData({"a": 1, "c": 5});
+                bop.queueData({"a": 2, "c": 5});
+                bop.flush();
+                assertEq(({"a": 1, "c": 5}, {"a": 2, "c": 5}), prov.written, label);
+            }
+        }
+    }
+}

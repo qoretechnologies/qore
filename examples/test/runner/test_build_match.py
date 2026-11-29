@@ -969,8 +969,10 @@ class BuildMatchTest(BuildMatchFixture):
         process = subprocess.Popen(["sh", str(RUN_TESTS)], cwd=self.tree, env=env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
+            # the line, not up to the end of the FIFO, which a read that waits when the writer closes can miss on
+            # macOS (#8000)
             with open(reading) as f:
-                self.assertEqual("reading\n", f.read())
+                self.assertEqual("reading\n", f.readline())
             self.assertEqual(1, len(list((self.tree / "tmp").glob("qore-build-depfiles.*"))))
             process.send_signal(signal.SIGTERM)
             with open(go_on, "w") as f:
