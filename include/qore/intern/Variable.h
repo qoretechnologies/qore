@@ -1114,7 +1114,11 @@ private:
         ColdBindRetryAllocated = 2,
         //! registered_write is set: the write of a member of a registered object (qore#7882)
         ColdRegisteredWrite = 16,
-        //! the work of the destructor: the bits above, tested with one instruction
+        //! an entry was added to vivified (qore#7882: tested with ColdRegisteredWrite in one instruction)
+        ColdVivified = 32,
+        //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
+        ColdLockedWork = ColdVivified | ColdRegisteredWrite,
+        //! the work of the destructor after the locks: the bits above, tested with one instruction
         ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
@@ -1265,7 +1269,9 @@ public:
     //! Binds the lvalue to the member value \a slot of the registered object of the write set up for it
     DLLLOCAL void bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti);
 
-    //! Drops the write of a member of a registered object that is not \a obj, as the path goes on to \a obj
+    //! Drops the write of a member of a registered object that is not \a obj, as the path goes on to \a obj through a
+    //! write gate or accessors (a path that goes on to another object's member is dropped when the lvalue ends, see
+    //! finishRegisteredWrite())
     DLLLOCAL void dropRegisteredWrite(const qore_object_private* obj) {
         if ((cold_flags & ColdRegisteredWrite) && registered_write->obj != obj) [[unlikely]] {
             dropRegisteredWriteIntern();
@@ -2099,6 +2105,14 @@ public:
         value_type_source = QLVTS_None;
     }
 
+    //! needs_scan(const QoreValue&) with no call for a value that holds no node, as the lvalues of members are bound
+    //! with it (qore#7882): an opaque reference is not scanned, and an enum is tested by its member's value
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE bool valueNeedsScan(const QoreValue& v) {
+        return v.isPointer()
+            ? !v.isOpaque() && needs_scan(v.getPtr())
+            : v.isEnum() && needs_scan(v);
+    }
+
     DLLLOCAL void setValue(QoreValue& nqv, const QoreTypeInfo* ti = nullptr) {
         //printd(5, "LValueHelper::setValue() this: %p nqv: %s ti: %s\n", this, nqv.getFullTypeName(),
         //    QoreTypeInfo::getName(ti));
@@ -2107,7 +2121,7 @@ public:
         assert(!qv);
         qv = &nqv;
 
-        before = needs_scan(nqv);
+        before = valueNeedsScan(nqv);
 
         typeInfo = ti;
         value_type_source = QLVTS_None;
@@ -2139,7 +2153,7 @@ public:
         }
         qv = &nqv;
 
-        before = needs_scan(nqv);
+        before = valueNeedsScan(nqv);
 
         typeInfo = ti;
         value_type_source = QLVTS_None;

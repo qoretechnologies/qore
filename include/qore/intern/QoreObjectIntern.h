@@ -539,8 +539,35 @@ public:
             ExceptionSink* xsink, bool for_remove) const;
 
     //! Binds \a lvh to the member value \a slot of the object, as LValueHelper::setValue(), for the rule that
-    //! checkSharedLValueChange() set up (qore#7882); called only if LValueHelper::hasRegisteredWrite()
-    DLLLOCAL void bindMemberLValue(QoreValue& slot, const QoreTypeInfo* mti, LValueHelper& lvh);
+    //! checkSharedLValueChange() set up (qore#7882), or as LValueHelper::setValue() if there is none for it
+    DLLLOCAL QORE_INTERN_NOINLINE void bindMemberLValue(QoreValue& slot, const QoreTypeInfo* mti, LValueHelper& lvh);
+
+    //! the arguments of getSharedMemberLValue() and getSharedMemberLValuePrehashed(), passed by reference so that the
+    //! call needs no stack arguments, which the normal path would set up a frame for (qore#7882)
+    struct SharedMemberLValueArgs {
+        const char* key;
+        size_t len;
+        size_t hash;
+        const qore_class_private* class_ctx;
+        const qore_class_private* member_class_ctx;
+        const QoreTypeInfo* mti;
+        bool for_remove;
+        ExceptionSink* xsink;
+    };
+    //! getLValue() of a member of a shared or registered object, with the object's lock held (qore#7882)
+    DLLLOCAL QORE_INTERN_NOINLINE int getSharedMemberLValue(const SharedMemberLValueArgs& a, LValueHelper& lvh);
+    //! getLValueResolvedPrehashed() of a member of a shared or registered object, with the object's lock held
+    //! (qore#7882)
+    DLLLOCAL QORE_INTERN_NOINLINE int getSharedMemberLValuePrehashed(const SharedMemberLValueArgs& a,
+            LValueHelper& lvh);
+    //! binds \a lvh to the member, with the object's lock held; \a Shared: the object is shared or registered
+    template <bool Shared>
+    DLLLOCAL int bindMemberLValueImpl(const char* key, size_t len, LValueHelper& lvh,
+            const qore_class_private* class_ctx, const qore_class_private* member_class_ctx, const QoreTypeInfo* mti,
+            bool for_remove, ExceptionSink* xsink);
+    template <bool Shared>
+    DLLLOCAL int bindMemberLValuePrehashedImpl(const char* key, size_t hash, LValueHelper& lvh,
+            const qore_class_private* member_class_ctx, const QoreTypeInfo* mti, bool for_remove);
 
     //! Returns true if the calling thread is running the destructor of the object
     DLLLOCAL bool inDestructorOfThisThread() const {

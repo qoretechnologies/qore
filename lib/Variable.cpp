@@ -1510,7 +1510,7 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
     o.qv = nullptr;
     // the write of a member of a registered object belongs to the new helper (qore#7882)
     o.registered_write = nullptr;
-    o.cold_flags &= ~ColdRegisteredWrite;
+    o.cold_flags &= ~(ColdRegisteredWrite | ColdVivified);
     // the retry of the store belongs to the new helper (qore#7391)
     if (o.cold_flags & BindRetrySet) {
         bind_retry = o.bind_retry;
@@ -1713,8 +1713,17 @@ LValueHelper::~LValueHelper() {
     // the extract and splice operators do with a target that is not a list, string or binary object, except for an
     // element added to a list whose element type does not take NOTHING that still has no value, which such a list
     // cannot hold (qore#6435).  The entries are removed while the lvalue locks are still held
-    if (!vivified.empty()) [[unlikely]] {
-        finishVivified();
+    // one test of the byte on the normal path for the work with the locks held (qore#7882)
+    if (cold_flags & ColdLockedWork) [[unlikely]] {
+        if (!vivified.empty()) {
+            finishVivified();
+        }
+        // the write of a member of a registered object is committed or refused with the object's lock still held,
+        // and the objects that host code added to it are marked before the lock is released (qore#7882); an element
+        // of a binary object in the member is written below to the binary object that the member holds then
+        if (cold_flags & ColdRegisteredWrite) {
+            finishRegisteredWrite();
+        }
     }
 
     if (buffer_lvalue) {
@@ -1725,12 +1734,6 @@ LValueHelper::~LValueHelper() {
         buffer_lvalue = nullptr;
         qv = nullptr;
         val = nullptr;
-    }
-
-    // the write of a member of a registered object is committed or refused with the object's lock still held, and
-    // the objects that host code added to it are marked before the lock is released (qore#7882)
-    if (cold_flags & ColdRegisteredWrite) [[unlikely]] {
-        finishRegisteredWrite();
     }
 
     bool obj_chg = before;
@@ -3588,6 +3591,12 @@ void LValueHelper::finishRegisteredWrite() {
     if (!rw.slot) {
         return;
     }
+    // the path went on from the member to another object, whose member was written (the member of the registered
+    // object holds the same object as before): the write is dropped, and the other object's own rule applied to it
+    if (robj != static_cast<RObject*>(rw.obj)) {
+        dropRegisteredWriteIntern();
+        return;
+    }
     // trusted (governed) code: the new value is committed only if it is plain data or registered objects and drops
     // no object or code that the member held; a change that the operation itself refused (an exception) keeps what it
     // changed before, as an lvalue does, if that passes the check.  Code that no sandbox governs: the new value's
@@ -3659,8 +3668,6 @@ bool LValueHelper::checkRegisteredGateWrite() {
 }
 
 void LValueHelper::setObjectContext(qore_object_private* obj) {
-    // a write of a member of another (registered) object is dropped: the path goes on to this object (qore#7882)
-    dropRegisteredWrite(obj);
     // a reference that named the object does not name a container of the path
     ref_list_type = nullptr;
     ref_decl_type = nullptr;
@@ -3679,7 +3686,9 @@ const lvalue_ref* LValueHelper::startReferenceLValue(const ReferenceNode* ref) {
         return nullptr;
     }
     // a reference that a member of a registered object holds (qore#7882)
-    if ((cold_flags & ColdRegisteredWrite) && registered_write->slot && leaveRegisteredWriteForReference())
+    // (the path is still at the object: it has not gone on to another one)
+    if ((cold_flags & ColdRegisteredWrite) && registered_write->slot
+            && robj == static_cast<RObject*>(registered_write->obj) && leaveRegisteredWriteForReference())
             [[unlikely]] {
         return nullptr;
     }
@@ -4556,6 +4565,7 @@ void LValueHelper::trackVivifiedKey(qore_hash_private* h, const char* key) {
     entry.hash = h;
     entry.key = key;
     vivified.push_back(std::move(entry));
+    cold_flags |= ColdVivified;
 }
 
 void LValueHelper::finishVivified() {
@@ -4575,6 +4585,7 @@ void LValueHelper::finishVivified() {
 __attribute__((noinline)) void LValueHelper::trackVivifiedListSize(qore_list_private* l, size_t size) {
     assert(l);
     vivified.emplace_back();
+    cold_flags |= ColdVivified;
     VivifiedEntry& entry = vivified.back();
     entry.list = l;
     entry.list_size = size;
@@ -4588,6 +4599,7 @@ void LValueHelper::trackVivifiedContainer() {
     entry.slot_val = val;
     entry.slot_qv = val ? nullptr : qv;
     vivified.push_back(std::move(entry));
+    cold_flags |= ColdVivified;
 }
 
 // returns true if an lvalue whose declared type is \a ht can hold a list with NOTHING elements (qore#6435)

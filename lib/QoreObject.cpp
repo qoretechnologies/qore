@@ -1391,7 +1391,7 @@ int qore_object_private::checkSharedLValueChangeIntern(const char* mem, LValueHe
 }
 
 void qore_object_private::bindMemberLValue(QoreValue& slot, const QoreTypeInfo* mti, LValueHelper& lvh) {
-    if (lvh.registered_write->obj == this && !lvh.registered_write->slot) {
+    if (lvh.hasRegisteredWrite() && lvh.registered_write->obj == this && !lvh.registered_write->slot) {
         lvh.bindRegisteredWrite(slot, mti);
         return;
     }
@@ -3169,18 +3169,19 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::getLValueImpl(const char* key
 
     // a member of a shared object is resolved to be written, unless the value of a reference is only read (qore#6843);
     // decided with the object's lock held, which a registration's second walk takes too, so that an object that is
-    // registered meanwhile is checked (qore#7882)
-    bool registered = false;
+    // registered meanwhile is checked (qore#7882); one test of the byte, the rest out of line
     if (!lvh.isReadValueOnly() && isSharedOrRegistered()) [[unlikely]] {
-        if (checkSharedLValueChangeIntern(key, lvh, xsink, for_remove)) {
-            return -1;
-        }
-        registered = lvh.hasRegisteredWrite();
+        SharedMemberLValueArgs args{key, len, 0, class_ctx, member_class_ctx, mti, for_remove, xsink};
+        return getSharedMemberLValue(args, lvh);
     }
+    return bindMemberLValueImpl<false>(key, len, lvh, class_ctx, member_class_ctx, mti, for_remove, xsink);
+}
 
+template <bool Shared>
+QORE_INTERN_ALWAYS_INLINE int qore_object_private::bindMemberLValueImpl(const char* key, size_t len,
+        LValueHelper& lvh, const qore_class_private* class_ctx, const qore_class_private* member_class_ctx,
+        const QoreTypeInfo* mti, bool for_remove, ExceptionSink* xsink) {
     QoreHashNode* odata = member_class_ctx ? getCreateInternalData(member_class_ctx) : data;
-
-    //printd(5, "qore_object_private::getLValue() this: %p %s::%s type %s for_remove: %d int: %d odata: %p\n", this, theclass->getName(), key, QoreTypeInfo::getName(mti), for_remove, internal_member, odata);
 
     // the name is hashed once, for the search and for a new member (qore#7265)
     qore_hash_lookup_key lookup_key(key, len);
@@ -3197,7 +3198,8 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::getLValueImpl(const char* key
         m = odata->priv->createMemberKnownAbsent(lookup_key);
     }
 
-    if (registered) [[unlikely]] {
+    // the binding of a shared or registered object is out of line, so that the normal path is inlined as before
+    if (Shared) {
         bindMemberLValue(m->val, mti, lvh);
     } else {
         lvh.setValue(m->val, mti);
@@ -3205,6 +3207,14 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::getLValueImpl(const char* key
     lvh.setObjectContext(this);
 
     return 0;
+}
+
+int qore_object_private::getSharedMemberLValue(const SharedMemberLValueArgs& a, LValueHelper& lvh) {
+    if (checkSharedLValueChangeIntern(a.key, lvh, a.xsink, a.for_remove)) {
+        return -1;
+    }
+    return bindMemberLValueImpl<true>(a.key, a.len, lvh, a.class_ctx, a.member_class_ctx, a.mti, a.for_remove,
+        a.xsink);
 }
 
 int qore_object_private::getLValue(const char* key, LValueHelper& lvh, const qore_class_private* class_ctx,
@@ -3451,15 +3461,17 @@ int qore_object_private::getLValueResolvedPrehashed(const char* key,
     }
     qolhh.stayLocked();
     // a member of a shared object is resolved to be written, unless the value of a reference is only read (qore#6843);
-    // decided with the object's lock held (qore#7882)
-    bool registered = false;
+    // decided with the object's lock held (qore#7882); one test of the byte, the rest out of line
     if (!lvh.isReadValueOnly() && isSharedOrRegistered()) [[unlikely]] {
-        if (checkSharedLValueChangeIntern(key, lvh, xsink, for_remove)) {
-            return -1;
-        }
-        registered = lvh.hasRegisteredWrite();
+        SharedMemberLValueArgs args{key, 0, hash, nullptr, member_class_ctx, mti, for_remove, xsink};
+        return getSharedMemberLValuePrehashed(args, lvh);
     }
+    return bindMemberLValuePrehashedImpl<false>(key, hash, lvh, member_class_ctx, mti, for_remove);
+}
 
+template <bool Shared>
+QORE_INTERN_ALWAYS_INLINE int qore_object_private::bindMemberLValuePrehashedImpl(const char* key, size_t hash,
+        LValueHelper& lvh, const qore_class_private* member_class_ctx, const QoreTypeInfo* mti, bool for_remove) {
     QoreHashNode* odata = member_class_ctx
         ? getCreateInternalData(member_class_ctx) : data;
     HashMember* member;
@@ -3475,13 +3487,20 @@ int qore_object_private::getLValueResolvedPrehashed(const char* key,
     if (!member) {
         return -1;
     }
-    if (registered) [[unlikely]] {
+    if (Shared) {
         bindMemberLValue(member->val, mti, lvh);
     } else {
         lvh.setValue(member->val, mti);
     }
     lvh.setObjectContext(this);
     return 0;
+}
+
+int qore_object_private::getSharedMemberLValuePrehashed(const SharedMemberLValueArgs& a, LValueHelper& lvh) {
+    if (checkSharedLValueChangeIntern(a.key, lvh, a.xsink, a.for_remove)) {
+        return -1;
+    }
+    return bindMemberLValuePrehashedImpl<true>(a.key, a.hash, lvh, a.member_class_ctx, a.mti, a.for_remove);
 }
 
 int qore_object_private::tryAssignScalarMemberResolvedPrehashed(
