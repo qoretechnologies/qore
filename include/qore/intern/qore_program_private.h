@@ -984,6 +984,13 @@ public:
     /** A Program whose own options no longer restrict external information is no longer one whose
         process-information variables are known to be empty
     */
+    //! stores \a po as the Program's own parse options (under the write lock of the options)
+    /** A removal of PO_NO_CHILD_PO_RESTRICTIONS changes the restriction epoch (QoreRestrictionChangeHelper): the
+        records of the restrictions for the creation of Programs that leave out the Program's restrictions are then
+        checked again when they are used (QoreProgramCreationRecord::holds(); qore#7039)
+    */
+    DLLLOCAL void storeOwnParseOptions(const QoreParseOptions& po);
+
     DLLLOCAL void noteOwnOptionsChanged() {
         if (!restrictsExternalInfo()) {
             resetProcessInfoCleared();
@@ -2076,7 +2083,7 @@ public:
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
         // the options are the API's from now on
         directive_compat = QoreParseOptions();
-        pwo.parse_options = withImplications(po);
+        storeOwnParseOptions(withImplications(po));
         noteOwnOptionsChanged();
         syncExecModeWithParseOptions();
     }
@@ -2190,7 +2197,7 @@ public:
             const QoreParseOptions& reset = QoreParseOptions()) {
         // the execution mode follows the options; another change must not come between them
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
-        pwo.parse_options = withImplications((pwo.parse_options.loadShared() & ~reset) | po);
+        storeOwnParseOptions(withImplications((pwo.parse_options.loadShared() & ~reset) | po));
         noteOwnOptionsChanged();
         syncExecModeWithParseOptions();
     }
@@ -5573,7 +5580,7 @@ public:
         // the execution mode follows the options; another change must not come between them
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
         directive_compat &= ~po;
-        pwo.parse_options = withImplications(pwo.parse_options.loadShared() & ~po);
+        storeOwnParseOptions(withImplications(pwo.parse_options.loadShared() & ~po));
         noteOwnOptionsChanged();
         syncExecModeWithParseOptions();
     }
@@ -7656,7 +7663,7 @@ public:
         }
         // the options that a directive set and that the replacement keeps are still the code's own (issue #6382)
         pgm.priv->directive_compat &= po;
-        pgm.priv->pwo.parse_options = withImplications(po | keep);
+        pgm.priv->storeOwnParseOptions(withImplications(po | keep));
         pgm.priv->noteOwnOptionsChanged();
         pgm.priv->syncExecModeWithParseOptions();
         return rv;

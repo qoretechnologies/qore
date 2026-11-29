@@ -1276,6 +1276,16 @@ void qore_program_private::deleteFailedChild(QoreProgram* pgm, ExceptionSink* xs
     xsink->assimilate(del_xsink);
 }
 
+void qore_program_private_base::storeOwnParseOptions(const QoreParseOptions& po) {
+    // made before the store, so that a record that is checked once the change can be seen is checked again (see
+    // QoreRestrictionChangeHelper); only when the Program loses PO_NO_CHILD_PO_RESTRICTIONS (qore#7039)
+    std::optional<QoreRestrictionChangeHelper> rch;
+    if ((pwo.parse_options.loadShared() & PO_NO_CHILD_PO_RESTRICTIONS) && !(po & PO_NO_CHILD_PO_RESTRICTIONS)) {
+        rch.emplace();
+    }
+    pwo.parse_options = po;
+}
+
 void qore_program_private::markSandboxedParse() {
     // the flag is never cleared, so a Program that is sandboxed already needs no lookup; the sandbox of the code that
     // is parsed is attached when the code is committed (see getParseCreatorSandbox())
@@ -2517,6 +2527,8 @@ bool qore_program_private::setThreadInit(const ResolvedCallReferenceNode* n_thr_
         // the init code runs for the code that set it, with its restrictions (qore#6844)
         std::swap(thr_init_po.caller_domain_restrictions, po.caller_domain_restrictions);
         std::swap(thr_init_po.lent_to_domain_restrictions, po.lent_to_domain_restrictions);
+        // and with the restrictions that a Program that it creates would take for it (qore#7039)
+        std::swap(thr_init_po.program_creation, po.program_creation);
         if (scan_holder) {
             scanValuesChangedIntern(program_code_needs_scan(*old), {thr_init});
         }
@@ -4430,6 +4442,7 @@ void qore_program_private::del(ExceptionSink* xsink) {
         std::swap(old_thr_init_po.override, thr_init_po.override);
         std::swap(old_thr_init_po.caller_domain_restrictions, thr_init_po.caller_domain_restrictions);
         std::swap(old_thr_init_po.lent_to_domain_restrictions, thr_init_po.lent_to_domain_restrictions);
+        std::swap(old_thr_init_po.program_creation, thr_init_po.program_creation);
     }
     if (old_thr_init) {
         old_thr_init->deref(xsink);
@@ -8068,6 +8081,9 @@ int64 qore_register_exit_hook(const ResolvedCallReferenceNode* code, ExceptionSi
             "Program (see SandboxManager::callDetached()): the exit hooks are process-wide");
         return -1;
     }
+    // the options of the code that registers the hook, which it runs with: captured before the lock, as the capture
+    // walks the thread's stack (qore#7039); released after it if the hook is not registered
+    QoreThreadRuntimeParseOptions po = QoreThreadRuntimeParseOptions::capture();
     std::lock_guard<std::mutex> l(exit_hook_lock);
     if (exit_hooks_closed) {
         xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered after the exit hooks have run");
@@ -8082,7 +8098,7 @@ int64 qore_register_exit_hook(const ResolvedCallReferenceNode* code, ExceptionSi
     int64 id = ++exit_hook_seq;
     // taking the references cannot fail, and releasing them takes no lock
     pgm->depRef();
-    exit_hooks.push_back({id, pgm, code->refRefSelf(), QoreThreadRuntimeParseOptions::capture()});
+    exit_hooks.push_back({id, pgm, code->refRefSelf(), po});
     return id;
 }
 
