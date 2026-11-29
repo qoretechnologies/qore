@@ -62,6 +62,7 @@ class WeakCallDuringDestructorTest inherits QUnit::Test {
             rv += sprintf("%s: context-independent final call: OBJECT-ALREADY-DELETED\n", how);
             rv += sprintf("%s: call through a value: OBJECT-ALREADY-DELETED\n", how);
             rv += sprintf("%s: call with an argument: OBJECT-ALREADY-DELETED\n", how);
+            rv += sprintf("%s: context-independent calls with an argument: OBJECT-ALREADY-DELETED\n", how);
             rv += sprintf("%s: setter call: OBJECT-ALREADY-DELETED\n", how);
             rv += sprintf("%s: compound call: OBJECT-ALREADY-DELETED\n", how);
             rv += sprintf("%s: %s: destructor calls: %s %s\n", how, how, how, how);
@@ -73,6 +74,7 @@ delete: context-independent call: 2
 delete: context-independent final call: 11
 delete: call through a value: \"delete\"
 delete: call with an argument: \"delete\"
+delete: context-independent calls with an argument: \"13 4\"
 delete: setter call: \"changed\"
 delete: compound call: 1
 delete: delete: destructor calls: delete delete
