@@ -699,3 +699,18 @@ attach take the requests, and that the code runs without being compiled again af
 `DebugFlowPathCode.qtest` checks that code lowered from the parse tree has no path blocks; `AOTDebugIRFlow.qtest`
 checks the paths of the debug IR of AOT code.  User documentation: `doxygen/lang/229_debugging.dox.tmpl`
 (`debugger_running_code`).
+
+## Dismissing an exception at a statement
+
+A debugger can dismiss the exception event of the statement that failed or of a statement enclosing it.
+The source IR and the serialized debug IR pair each resumable statement entry with its end, after the
+statement's temporary cleanup. A source throw or rethrow has a debugger-only fallthrough so a dismissal
+at the end of a block still reaches the block cleanup and the loop increment. The AOT compiler lowers a
+debug variant separately when its native function terminates at that throw. A return whose expression
+raises ends the frame with `NOTHING` when the debugger dismisses its event.
+
+On entry the interpreter records the temporary, scope, catch and iterator boundaries. After dismissal it
+restores the implicit arguments and element of the enclosing statement, releases the abandoned iterators
+and temporaries, and continues at the paired end. An enclosing event occurs after its inner scopes have
+unwound. Resuming there preserves the frame's current locals, including any changes the debugger made.
+The debug IR uses the shared v55 format for the paired identifiers and the throw fallthrough.

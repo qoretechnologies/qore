@@ -78,6 +78,9 @@ struct qore_list_private {
     bool vlist : 1;
     //! true once the list has been freed (see QoreListNode::derefImpl())
     bool freed : 1;
+    //! true for an implicit argument list of a thread (thread_push_single_implicit_arg()), which can be kept for reuse
+    //! when it is released (see releaseForReuse(); qore#5694)
+    bool implicit_argv : 1;
     //! false if the list cannot be changed: it was freed, or it is a copy of a freed list (see copyFreedState())
     /** Not in the bit field: the inline checks of JIT and AOT code read it (QoreValueLayout, qore#7850), at the offset
         that validOffset() gives.
@@ -87,7 +90,7 @@ struct qore_list_private {
     //! QoreContainerWeakRefs); not in the bit field, as lockWeak() reads it while the free writes the bit field
     bool weak_hold = false;
 
-    DLLLOCAL qore_list_private() : finalized(false), vlist(false), freed(false) {
+    DLLLOCAL qore_list_private() : finalized(false), vlist(false), freed(false), implicit_argv(false) {
     }
 
     DLLLOCAL ~qore_list_private() {
@@ -443,6 +446,30 @@ struct qore_list_private {
     }
 
     DLLLOCAL static int pushCanonical(QoreListNode& list, QoreValue val, ExceptionSink* xsink);
+
+    //! Releases the values of a list that its last reference would free, keeping it empty for reuse (qore#5694)
+    /** Only an implicit argument list of a thread (\c implicit_argv) that its caller holds alone, with no weak
+        reference to it (no weak holder, never pinned by one) and whose values the caller would free itself (see
+        qore_container_free_helper), is kept: its values are released as QoreListNode::derefImpl() releases them, in
+        their order, and the storage of its entries stays allocated, without a sandbox memory charge until it is
+        reused (see prepareReuse()); its type is reset to that of a new list (\c autoTypeInfo), which the values pushed
+        to it change as they change a new list's.
+
+        @return true if the list was emptied for reuse; false if it cannot be reused, and the caller releases it: it
+        is left unchanged, or it was emptied and code that a destructor ran while its values were released took a
+        reference to it
+    */
+    DLLLOCAL static bool releaseForReuse(QoreListNode& list, ExceptionSink* xsink);
+
+    //! Prepares a list that releaseForReuse() emptied to be pushed to again: its storage is charged as the storage of
+    //! a new list would be
+    DLLLOCAL static void prepareReuse(QoreListNode& list) {
+        qore_list_private* p = list.priv;
+        assert(!p->length);
+        assert(list.reference_count() == 1);
+        p->sb.sync(sizeof(QoreValue) * p->allocated);
+    }
+
     //! pushCanonical() with pushRaising() (qore#7466)
     DLLLOCAL static int pushCanonicalRaising(QoreListNode& list, QoreValue val, ExceptionSink* xsink);
     DLLLOCAL static int insertCanonical(QoreListNode& list, QoreValue val, ExceptionSink* xsink);

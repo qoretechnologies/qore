@@ -1168,11 +1168,10 @@ compiler's outlining pass no longer calls into it.
 
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
-range. Each format bump sets the minimum to the version that it writes: v54,
-whose format changes the AOT3 batch shares (among them the release of what a
-handler compiled as a function of its own handed over on the paths of a
-debugger's requests in debug IR, qore#7625), is the minimum, so artifacts from
-v53 and earlier require recompilation; a qcc executable checks the version of the
+range. Each format bump sets the minimum to the version that it writes: v55,
+whose format changes the AOT4 batch shares (among them the deprecated flag of
+user variant signatures, qore#7899), is the minimum, so artifacts from
+v54 and earlier require recompilation; a qcc executable checks the version of the
 program image that it embeds when it starts, before it reads anything else. A reader change within the supported range
 still needs to invalidate cached artifacts when it changes their interpretation.
 

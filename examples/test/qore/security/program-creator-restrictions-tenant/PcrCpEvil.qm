@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of restricted code in program-creator-restrictions-modules.qtest (PcrEnvChild.q), named by its
+# path as a connection provider module: the loaders must not load it as the host's module
+
+%modern
+
+module PcrCpEvil {
+    version = "1.0";
+    desc = "a module of restricted code";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrCpEvil {
+#! runs an external process: the module cannot be loaded by code restricted from external processes
+public string sub run() {
+    return backquote('true');
+}
+
+public hash<string, string> sub get_data_provider_map() {
+    return {};
+}
+}

@@ -34,6 +34,16 @@ string sub change_type(HashDataType h) {
     }
 }
 
+string sub own_field() {
+    QoreDataField f(\"f\", \"a field\", AbstractDataProviderType::get(\"string\"));
+    try {
+        f.setDefaultValue(\"x\");
+        return \"setDefaultValue ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 string sub change_field(QoreDataField f) {
     try {
         f.setDefaultValue(\"x\");
@@ -50,16 +60,23 @@ string sub change_field(QoreDataField f) {
         addTestCase("trusted governed code changes shared types and fields", \trustedGovernedSharedTest());
         addTestCase("restricted code cannot change shared types and fields", \restrictedSharedTest());
         addTestCase("restricted code changes the types it builds", \restrictedOwnTest());
+        addTestCase("trusted governed code under an isolation domain changes the types it builds",
+            \domainOwnTest());
+        addTestCase("trusted governed code under an isolation domain cannot change shared types that it did not build",
+            \domainSharedTest());
         set_return_value(main());
     }
 
     #! a Program governed by a manager that trusts its code (qore#7737)
-    private Program getProgram(bool trusting) {
+    private Program getProgram(bool trusting, *string domain) {
         SandboxManager mgr();
         mgr.setFilesystemDefaultPolicy(True);
         mgr.setNetworkDefaultPolicy(True);
         if (trusting) {
             mgr.setUncontrolledApiPolicy(True);
+        }
+        if (domain) {
+            mgr.setIsolationDomain(domain);
         }
         Program p(PO_NEW_STYLE);
         p.loadModule("DataProvider");
@@ -95,5 +112,24 @@ string sub change_field(QoreDataField f) {
     restrictedOwnTest() {
         # a type that restricted code creates is not shared, and it changes it
         assertEq("shared=False; addField ok", getProgram(False).callFunction("own_type"));
+    }
+
+    #! the isolation domain is the tenant boundary for process-wide state, but a tenant changes what it builds: the
+    #! type and the field are shared (trusted code creates shared objects), and its sandbox created them
+    domainOwnTest() {
+        Program p = getProgram(True, "q7838-type-domain");
+        assertEq("shared=True; addField ok", p.callFunction("own_type"));
+        assertEq("setDefaultValue ok", p.callFunction("own_field"));
+    }
+
+    #! a shared type and field that the host built: refused under an isolation domain
+    domainSharedTest() {
+        Program p = getProgram(True, "q7838-type-domain");
+        HashDataType h();
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("change_type", h));
+        assertEq(0, h.getFields().size());
+        QoreDataField f("f", "a field", AbstractDataProviderType::get("string"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("change_field", f));
+        assertNothing(f.getDefaultValue());
     }
 }

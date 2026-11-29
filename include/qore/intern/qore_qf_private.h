@@ -209,6 +209,13 @@ struct qore_qf_private {
         return new QoreStringNode(filename.c_str());
     }
 
+    //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
+    /** The event argument and the values in the event queue; the lock is only tried (Qore code runs with it held when
+        an event argument is released), and nullptr is returned when it is busy or an allocation fails, so that the
+        object is refused (fails closed)
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck();
+
     //! returns the private implementation of the given file
     DLLLOCAL static qore_qf_private* get(QoreFile& f) {
         return f.*QoreFilePrivateAccess::privMember();
@@ -1706,5 +1713,12 @@ struct qore_qf_private {
 
     DLLLOCAL QoreObject* startPollRead(ExceptionSink* xsink, QoreObject* self, const char* path, int64 to_read);
 };
+
+//! the private data visitor of the File and ReadOnlyFile classes (qore#7848)
+DLLLOCAL QoreListNode* qore_file_check_values(AbstractPrivateData* pd);
+
+//! the private data visitor of the AbstractPollableIoObjectBase class: the values of a File, refused for any other
+//! private data (qore#7848)
+DLLLOCAL QoreListNode* qore_pollable_base_check_values(AbstractPrivateData* pd);
 
 #endif

@@ -977,13 +977,59 @@ private:
         registered first, and takes a number of instructions in the number of skipped entries and not in \a count
         (qore#5989).
         @param skip the indexes of the entries not to release, in any order
+
+        Each call is recorded in exit_cleanup_calls, so that inlineExitCleanupCalls() can replace it with the inline
+        sequence once the function is lowered.
     */
     void emitCleanupArrayRunSkipping(llvm::Module& module, CleanupFrameTable& table, const char* name,
         unsigned count, std::vector<unsigned> skip);
 
+    //! A call of qore_rt_cleanup_run_frame() that releases temporaries at an exit (emitCleanupArrayRunSkipping())
+    struct ExitCleanupCall {
+        //! the call
+        llvm::CallInst* call;
+        //! true for a call of emitInvokeCleanup() (invoke_cleanup_table), false for one of
+        //! emitExitStatementCleanup() (exit_temp_cleanup_table)
+        bool invoke;
+        //! the first entry of the table that the call releases
+        unsigned first;
+        //! the number of entries that it releases, from the last
+        unsigned count;
+    };
+    //! the calls of qore_rt_cleanup_run_frame() that release temporaries at the exits of the function being lowered
+    std::vector<ExitCleanupCall> exit_cleanup_calls;
+
+    //! Replaces the calls of exit_cleanup_calls with the inline release of their entries, if that is cheap enough
+    /** At an exit, the call reads every entry of its table, about 18 instructions for each temporary, also at a
+        return taken before any temporary holds a value, while the inline sequence of a promoted slot folds away
+        there; but the slots that a table covers are slots of the cleanup frame, in memory, so the inline sequence
+        is a gain only when no other code reads the tables (qore#7905).  The calls are therefore emitted at the exits
+        of a function with 32 or more temporaries, which bounds the code of a function with many exits
+        (qore#5989), and replaced here, once the function is lowered, when they are the only code that reads
+        invoke_cleanup_table and exit_temp_cleanup_table (no qore_rt_cleanup_release_frame_slots() call of an
+        exception edge does), the inline sequences, one release for each entry of each call, do not exceed
+        getCleanupPhiBudget() (0 replaces them in any case), the function is no initializer (of a constant, a
+        static or global variable or a module), which runs once, and the function is optimized: a function compiled
+        without optimization (getBigFunctionThreshold()) keeps every instruction of the inline sequences, and their
+        blocks must not make it one.  The tables are then not made, and SROA promotes the slots.
+
+        QORE_IR_OPT_STATS prints the choice for each function (temp-exit-cleanup), with the reason that a function
+        keeps the calls: budget, init, other-reads, optnone, big-fn (the inline sequences would make it optnone),
+        slot (a slot that is no entry-block alloca of the function) or cancelled.
+    */
+    void inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func);
+
+    //! Returns the number of LLVM blocks from which a function is compiled without optimization
+    //! (QORE_AOT_BIG_FN_THRESHOLD, which qcc sets from --big-fn-threshold), or 0 if none is
+    static size_t getBigFunctionThreshold();
+
+    //! Emits the release of the temporary of the slot \a alloca_ptr of the inline sequence of emitInvokeCleanup()
+    void emitInvokeSlotRelease(llvm::Value* alloca_ptr, llvm::FunctionCallee decref);
+
     // The slots of invoke_result_allocas, as a table of the cleanup frame.  Large
     // functions use qore_rt_cleanup_run_frame() to avoid emitting thousands
-    // of load/decref/store triples at every cleanup exit.
+    // of load/decref/store triples at every cleanup exit, unless the inline
+    // sequences are cheap enough (inlineExitCleanupCalls()).
     CleanupFrameTable invoke_cleanup_table;
     unsigned invoke_cleanup_array_capacity = 0;
     unsigned invoke_cleanup_array_count = 0;
@@ -993,7 +1039,8 @@ private:
     // (emitExitStatementCleanup()); emitted inline, that is a load/store/decref triple per temporary of the whole
     // function at every exit, so a function with many statements and many exits (ex: a large switch whose cases
     // return) grew quadratically -- 3.9 million LLVM instructions and over 6 GiB of compile memory for 1600
-    // returning cases.  Large functions release them with one qore_rt_cleanup_run_frame() call instead.
+    // returning cases.  Large functions release them with one qore_rt_cleanup_run_frame() call instead, unless the
+    // inline sequences are cheap enough (inlineExitCleanupCalls()).
     CleanupFrameTable exit_temp_cleanup_table;
     unsigned exit_temp_cleanup_array_count = 0;
     bool exit_temp_cleanup_array_overflow = false;
@@ -1989,6 +2036,14 @@ private:
     llvm::Value* emitAOTSelfGetter(const BatchCalleeInfo& info,
             const AbstractQoreFunctionVariant* variant, llvm::Module& module,
             BatchCalleeReturnKind& return_kind);
+
+    //! Emits the call of qore_rt_restriction_epoch() in place of SandboxManager::getRestrictionEpoch() (qore#7856)
+    llvm::Value* emitRestrictionEpoch(llvm::Module& module);
+
+    //! Loads the member of self of a LoadSelfMember site through the site's cache (qore#7856)
+    /** @param for_call true for a value used only as the base of a method call (qore_rt_load_self_member_for_call())
+    */
+    llvm::Value* emitLoadSelfMember(llvm::Value* member_name, bool for_call, llvm::Module& module);
 
     // Load an imported exact explicit-object getter in its declared scalar representation.
     llvm::Value* emitAOTObjectGetter(const BatchCalleeInfo& info,
@@ -3414,22 +3469,6 @@ private:
     DLLLOCAL llvm::Value* emitBoxedCallRefEntryCall(llvm::Value* ref_boxed, llvm::Value* args_array, int nargs,
             llvm::Value* arg_cleanups, llvm::Module& module, llvm::Function* llvm_func, bool cleanups_given = false);
 
-    //! Emits the test of a call site's last value that was not a function reference (qore#5578)
-    /** A call site keeps the last value with which a call-reference helper returned QORE_RT_CALL_REF_NOT_FUNCREF (a
-        closure, for example) in a slot of the function's entry block, which holds NOTHING when the function is
-        entered: a call with that value goes to \a generic_bb, the generic call path, without the helper, which costs a
-        closure called through the site one load and one compare.  The generic call path is always correct, so a value
-        that the slot keeps after it was released, and whose address a reference to a function took, only takes it
-        too.  Leaves the builder in the block of the helper's call.
-
-        @return the slot, which emitCallRefSiteNote() writes
-    */
-    DLLLOCAL llvm::AllocaInst* emitCallRefSiteSkip(llvm::Value* ref_boxed, llvm::Function* llvm_func,
-            llvm::BasicBlock* generic_bb);
-    //! Returns a block that keeps the value in the slot of emitCallRefSiteSkip() and goes to \a generic_bb
-    DLLLOCAL llvm::BasicBlock* emitCallRefSiteNote(llvm::AllocaInst* not_funcref, llvm::Value* ref_boxed,
-            llvm::Function* llvm_func, llvm::BasicBlock* generic_bb);
-
     //! Returns the entry-block slot of the result of a call through a call-reference entry
     DLLLOCAL llvm::AllocaInst* getCallRefEntryResultSlot(llvm::Function* llvm_func);
     //! the slot of getCallRefEntryResultSlot(), or nullptr
@@ -3594,8 +3633,10 @@ private:
     // Fast-path: if bits are equal and not a float → return true/false
     // For floats with equal bits, check NaN (NaN !== NaN).
     // is_eq=true for EqHard (===), false for NeHard (!==).
-    llvm::Value* emitHardEqualityFastPath(bool is_eq, llvm::Value* lhs, llvm::Value* rhs,
-            llvm::Function* llvm_func, llvm::Module& module);
+    // An exception that the helper raises (it returns NOTHING then) branches to the instruction's exception target,
+    // which is the handler of a try block for a comparison in one (qore#7904)
+    llvm::Value* emitHardEqualityFastPath(bool is_eq, const QoreIRInstruction* inst, llvm::Value* lhs,
+            llvm::Value* rhs, llvm::Function* llvm_func, llvm::Module& module);
 
     //! Emit a forward-iteration fold loop over a list.
     //! @param inst the IR instruction (for result id + operand)

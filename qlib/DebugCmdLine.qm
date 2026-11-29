@@ -49,6 +49,9 @@ module DebugCmdLine {
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
 
     @subsection dcl_v0_1_3 v0.1.3
+    - a \c "warning" event of the debug server (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning") is shown as
+      <tt>warning: </tt> and its description, and in JSON mode as an \c "event" object
+      (<a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
     - a statement can be given as a function name without the types of its parameters when the function has one
       variant (<a href="https://github.com/qoretechnologies/qore/issues/5558">issue 5558</a>)
     - the results of commands and the values of variables are printed in YAML style (the \c "%Y" format of
@@ -3557,6 +3560,10 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             switch (data.cmd) {
                 case DebugEventCmd::Interrupt:
                     return formatInterrupt(data);
+
+                # a warning of the runtime about a debugged program (qore#7789)
+                case DebugEventCmd::Warning:
+                    return tc.warning(sprintf("warning: %s", data.desc));
 
                 case DebugEventCmd::Run: {
                     # the other threads continue with the current one, and the debugger resumes threads that start or

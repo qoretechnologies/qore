@@ -931,6 +931,8 @@ DLLLOCAL QoreCallMatch qore_match_lexical_user_call(const AbstractQoreFunctionVa
 */
 class CodeEvaluationHelper : public QoreStackLocation, private QoreSandboxProvenanceHelper,
         public ProgramThreadCountContextHelper {
+    //! the builtin origin of the receiver of a builtin method (qore#7039); destroyed before the receiver's frame
+    QoreBuiltinOriginFrame builtin_origin_frame;
 public:
     using ProgramThreadCountContextHelper::set;
 
@@ -1782,8 +1784,10 @@ public:
 
     //! true once a call has found that \a pgm stays allocated while any code can run (a module's Program; see
     //! qore_program_has_module_lifetime()), so a call from another Program needs no reference to it
-    /** Set by QoreSourceProgramHolder::setVariant() while it holds a reference to the Program; never cleared, as
-        setProgram() is called only before the variant can be called
+    /** Set by QoreSourceProgramHolder::setVariant() while it holds a reference to the Program, and by the
+        call-reference entries of closures (qore_rt_closure_program_has_module_lifetime() in JITRuntime.cpp), which
+        read the Program through the variant's dependency reference (setProgram()), which keeps its memory; never
+        cleared, as setProgram() is called only before the variant can be called
     */
     mutable std::atomic<bool> pgm_module_lifetime{false};
     //! the reasons why the fast paths of native code take the call path for the variant: a bitmask of
@@ -1927,6 +1931,18 @@ protected:
     //! The generation of the registrations of call-reference entries (qore_aot_callref_registration_generation()) for
     //! which the last lookup found no entry, or 0 if none was made
     mutable std::atomic<uint32_t> aot_callref_miss_generation{0};
+public:
+    //! The positions of the captured variables of a closure in the order of the slots of its call-reference entry
+    /** (qore#5578 A2; see qore_rt_call_ref_closure_t() in JITRuntime.cpp): 0 until computed, then
+        QORE_AOT_CALLREF_CAPTURE_MAP_VALID with 4 bits for each slot giving the position of its variable among the
+        closure's captured variables (the order of the closure's cvec), or QORE_AOT_CALLREF_CAPTURE_MAP_INVALID if the
+        variables do not match the entry's names or the variant needs the generic call path
+        (isStaticallyFastCallEligible()); computed from the published entry, which never changes, the closure's
+        variables, which are those of the variant's code, and the variant's code, so every thread computes the same
+        value
+    */
+    mutable std::atomic<uint32_t> aot_callref_capture_map{0};
+protected:
 
     //! looks up the call-reference entry in the registry; see getAOTCallRefEntry()
     DLLLOCAL const QoreAOTCallRefEntry* lookupAOTCallRefEntry() const;
@@ -1957,7 +1973,7 @@ protected:
     DLLLOCAL QoreIRFunction* lowerIRFunction(const char* name, const std::string& unique_name,
             const QoreTypeInfo* specialization_receiver_type_info,
             const QoreTypeParamInstantiation* specialization_type_param_instantiation,
-            bool mark_failure, bool raise_on_failure) const;
+            bool mark_failure, bool raise_on_failure, bool native_throw_terminates = false) const;
     DLLLOCAL QoreSpecializedIRRef getOrCreateSpecializedIR(const char* name,
             const QoreTypeInfo* receiver_type_info,
             const QoreTypeParamInstantiation* type_param_instantiation,
@@ -2305,7 +2321,7 @@ public:
 
     //! Returns the call-reference entry of the AOT-compiled function, or nullptr if its image registered none
     /** The entry that its image registered for the standard native entry of the function (getCachedAOTFunction();
-        qore_aot_register_callref_entries_v1()), with which a call through a reference to the function calls its native
+        qore_aot_register_callref_entries_v2()), with which a call through a reference to the function calls its native
         code with native arguments (qore#5578).  It serves every reference to the function, also the ones that AST or IR
         code or another image made.  It is published on the variant by the first lookup that finds it, with a release
         store, and read with an acquire load; a lookup that finds none is made again only once more entries have been
@@ -2604,6 +2620,18 @@ public:
 
 //! returns the copy of a class made when its Program's classes were copied (the class's \c new_copy)
 DLLLOCAL const qore_class_private* qore_class_private_get_new_copy(const qore_class_private* qc);
+
+#ifdef DEBUG
+//! A numbered fault point of the copy of an imported class, for the fault-injection test of its exception safety
+//! (qore#7708); debug builds only
+/** Throws std::bad_alloc when the current thread armed the fault for this point (see qore_dbg_class_copy_fault()),
+    and does nothing otherwise
+*/
+DLLLOCAL void qore_class_copy_fault_point();
+#define QORE_CLASS_COPY_FAULT_POINT() qore_class_copy_fault_point()
+#else
+#define QORE_CLASS_COPY_FAULT_POINT()
+#endif
 
 //! The classes of the private:internal edges of the paths in a class hierarchy, indexed for the sets of them
 //! (InternalOwnerSet) computed for the hierarchy of a class (qore#7410)
@@ -3866,8 +3894,10 @@ public:
             implemented_access(old.implemented_access) {
         //printd(5, "MethodFunctionBase() copying old=%p -> new=%p %p %s::%s() %p %s::%s()\n",& old, this, old.qc, old.qc->getName(), old.getName(), qc, qc->getName(), old.getName());
 
-        // set a pointer to the new function
+        // set a pointer to the new function; the copy of the class restores the pointer that it replaces if it fails,
+        // also when this constructor fails afterwards (qore#7708)
         old.new_copy = this;
+        QORE_CLASS_COPY_FAULT_POINT();
 
         // copy ilist, will be adjusted for new class pointers after all classes have been copied
         ilist.reserve(old.ilist.size());
@@ -3877,6 +3907,16 @@ public:
             ilist.push_back(*i);
         }
         has_generic_class_ancestor = old.has_generic_class_ancestor;
+    }
+
+    //! returns the copy of the function made by the last copy of its class (only valid while the copy is made)
+    DLLLOCAL MethodFunctionBase* getNewCopy() const {
+        return new_copy;
+    }
+
+    //! restores the pointer to the copy of the function that a failed copy of its class replaced (qore#7708)
+    DLLLOCAL void restoreNewCopy(MethodFunctionBase* prev) const {
+        new_copy = prev;
     }
 
     DLLLOCAL void resolveCopy() {

@@ -459,6 +459,8 @@ public:
     template <typename F>
     QoreIRValue lowerWithImplicitContext(QoreIRValue element, QoreIRValue index, const QoreProgramLocation* loc,
             QoreIRBasicBlock* loop_cleanup, std::string& error, F&& lower);
+    //! Builds the list<auto> exposed by $$ in a functional operator.
+    QoreIRValue createImplicitArgList(QoreIRValue first, QoreIRValue second, const QoreProgramLocation* loc);
     //! Lowers code that runs with the implicit argument list (arg0) or (arg0, arg1) (see the definition)
     template <typename F>
     QoreIRValue lowerWithImplicitArgs(QoreIRValue arg0, QoreIRValue arg1, QoreIRValue index,
@@ -519,10 +521,6 @@ private:
     //! Native reverse-fold lowering over an already-lowered iterable value.
     QoreIRValue lowerFoldrNativeValue(const QoreFoldrOperatorNode* foldr, QoreIRValue input_list,
         const QoreTypeInfo* element_type, std::string& error);
-    //! Restores the implicit arguments that the SetImplicitArgv of a fold's (accumulator, element) argument list
-    //! replaced (\a old_argv; see lowerWithImplicitArgs()), and releases the reference to them that the IR
-    //! interpreter's slot keeps
-    void createFoldPopImplicitArg(QoreIRValue old_argv, const QoreProgramLocation* loc);
     //! Native IR lowering for map+select operator
     QoreIRValue lowerMapSelectNative(const QoreMapSelectOperatorNode* ms, const QoreValue& expr, std::string& error);
     //! Native IR lowering for hash map operator
@@ -749,6 +747,11 @@ private:
         bool check_any_class = false);
     bool directCallVariantMayRejectRuntimeNothing(const AbstractQoreFunctionVariant* variant,
         const QoreParseListNode* parse_args, const QoreListNode* args) const;
+    //! Returns the only variant of \a func, which a call that parsing left without a variant takes when none of the
+    //! arguments in \a guarded is NOTHING, or nullptr if the call must be matched at run time (qore#5731)
+    const AbstractQoreFunctionVariant* nothingGuardedSingleVariant(const QoreFunction* func,
+        const QoreParseListNode* parse_args, const QoreListNode* args, std::vector<size_t>& guarded) const;
+
     bool overloadedDirectCallNeedsRuntimeDispatch(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, const QoreParseListNode* parse_args,
         const QoreListNode* args) const;

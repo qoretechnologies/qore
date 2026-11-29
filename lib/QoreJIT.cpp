@@ -972,10 +972,8 @@ std::vector<uint8_t> qore_ir_get_fast_entry_param_dead_value_checks(
             // auto keeps the value
             continue;
         }
-        // a type that can take an object, other than a class type, which takes a deleted object of its class as an
-        // object of its class (issue #6159; qore#7760)
-        if (QoreTypeInfo::parseReturns(ti, NT_OBJECT) != QTI_NOT_EQUAL
-                && !QoreTypeInfo::getUniqueReturnClass(ti) && !QoreTypeInfo::getUniqueReturnClassOrNothing(ti)) {
+        // a type that can take an object, a class type too (qore#7779)
+        if (QoreTypeInfo::parseReturns(ti, NT_OBJECT) != QTI_NOT_EQUAL) {
             checks[i] |= QFE_DEAD_OBJECT;
         }
         if (QoreTypeInfo::parseReturns(ti, NT_LIST) != QTI_NOT_EQUAL
@@ -2077,8 +2075,9 @@ size_t QoreJIT::dbgGetCompiledFunctionCount() const {
 }
 #endif
 
-bool QoreJIT::compileFunctionInternal(const QoreIRFunction& func, std::string& error,
+bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string& error,
         void* deopt_counter, const std::string* symbol_name) {
+    const QoreIRFunction& func = source.nativeBody();
     // Copy func.name before any LLVM operations.
     // On Linux, LLVM 21's addIRModule()/lookup() can corrupt adjacent heap memory
     // (specifically the std::string::_M_string_length field) when compiling closures
@@ -2285,10 +2284,11 @@ static std::string qore_jit_fast_entry_abi_key(const BatchCalleeInfo& info) {
     return rv;
 }
 
-bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std::string& error,
+bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, std::string& error,
         void* root_deopt_counter,
         const std::vector<BatchCallee>& callees,
         QoreIRFunction* rewrite_root) {
+    const QoreIRFunction& root_func = source_root.nativeBody();
     // Copy root_func.name before any LLVM operations (same heap-corruption workaround
     // as compileFunctionInternal — see comment there for details).
     const std::string root_func_name = root_func.name;

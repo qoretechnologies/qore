@@ -1856,19 +1856,25 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
         return nullptr;
     }
 
+    // the entry of the copy in the class list is allocated before the copy is made, so that the copy is published
+    // without an allocation: the finished copy is in no container until it is (qore#7840)
+    QoreClassList::reserved_t entry = classList.reserve();
     // allocated before the copy is made, so that the references of the copy below are taken without an allocation
     // that could fail after it is published
     std::vector<QoreTypeOwner*> owners;
     owners.reserve(1);
     QoreClass* nc = qore_class_private::makeImportClass(*c, spgm, new_name, inject, injectedClass, this, set_pub);
+    // nothing below can fail until the copy is published
     qore_class_private* npriv = qore_class_private::get(*nc);
-    // the copy keeps its source if it is a builtin class that a binary module added to another Program (qore#7680)
+    // the copy keeps its source if it is a builtin class that a binary module added to another Program (qore#7680);
+    // the reference is released with the copy
     {
         const qore_class_private* opriv = qore_class_private::get(*c);
         qore_root_ns_private* rns = getRoot();
         npriv->refMortalImportSource(*opriv, !opriv->ns || !rns || opriv->ns->getRoot() != rns);
     }
-    classList.add(nc);
+    // checkImportClass() above found no class with the name, and the namespace cannot change meanwhile
+    classList.addReserved(std::move(entry), nc);
     // the import copy of a builtin class is mortal (qore#7540): it references the binary module declarations and the
     // declarations of other Programs that it names now, not at its Program's teardown (qore#7680)
     if (!npriv->type_owner.isTypeOwnerSystem() && npriv->sys) {
@@ -1886,6 +1892,7 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
         qore_class_private::setReexport(*nc, true);
     }
 
+    // the caller finishes adding the copy (QoreClassList::finishAdd()) when it has published it
     return nc;
 }
 

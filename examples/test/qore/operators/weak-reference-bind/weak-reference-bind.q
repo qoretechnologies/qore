@@ -84,9 +84,9 @@ sub locals() {
 }
 
 sub destroyed_and_freed() {
-    # a destroyed object is the target of the weak reference, and is bound as for a variable that holds it: a class
-    # type accepts it, and a change through the reference raises OBJECT-ALREADY-DELETED; it is no value for any other
-    # type, so the plain object type refuses it, and so does *object, which would convert it to no value (qore#7760)
+    # a destroyed object is the target of the weak reference, and is bound as for a variable that holds it: it is no
+    # value for the reference's type, so a class type and the plain object type refuse it, and so does *object, which
+    # would convert it to no value (qore#7760)
     C o();
     object w := o;
     delete o;

@@ -86,7 +86,8 @@ qclass SandboxSerializable [
     arg=QoreSerializable* s;
     vparent=Serializable;
     serializer=reinterpret_cast<q_serializer_t>(SandboxSerializable_serializer);
-    deserializer=SandboxSerializable_deserializer
+    deserializer=SandboxSerializable_deserializer;
+    flags=noQoreValues
 ];
 
 //! Creates the object; this class only marks the class that inherits it

@@ -198,6 +198,11 @@ uint64_t qore_rt_unique_container(uint64_t val);
 */
 void qore_rt_unique_local_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink);
 
+//! Removes the value of a local variable on the runtime stack, as the remove operator on the variable (qore#7791)
+uint64_t qore_rt_remove_local(LocalVar* var, ExceptionSink* xsink);
+//! qore_rt_remove_local() for the local of an AOT local slot
+uint64_t qore_rt_remove_local_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink);
+
 //! Returns the operand of a weak assignment from a local with IR storage after its unique step (qore#7405)
 /** The value passed is borrowed; the value returned has a reference of its own: a weak reference to a list or a hash,
     which the assignment does not keep (see qore_weak_assignment_source()), the target of a weak reference to an
@@ -796,6 +801,9 @@ uint64_t qore_rt_element_local_replace(uint64_t old_value, uint64_t value, Excep
 uint64_t qore_rt_element_local_replace_real(uint64_t old_value, uint64_t value, ExceptionSink* xsink);
 //! Releases the value that the native cache of an object local holds, with its real reference
 void qore_rt_object_slot_release(uint64_t value, ExceptionSink* xsink);
+//! Takes the real reference that the native cache of an object local gave the object it held, which the remove
+//! operator moved out of the cache (qore#7791)
+void qore_rt_object_slot_unmark(uint64_t value);
 //! Stores a value in the native cache of an object local, marking its object with a real reference
 void qore_rt_object_slot_replace(uint64_t old_value, uint64_t value, ExceptionSink* xsink);
 
@@ -1326,6 +1334,60 @@ int64_t qore_rt_load_self_getter_bool_typed_aot(QoreAOTContext* ctx, const char*
 
 //! Load a member for use as a method-call base; preserves raw weak-reference results.
 uint64_t qore_rt_load_self_member_for_call(const char* member_name, ExceptionSink* xsink);
+
+//! Returns the restriction epoch that the calling code gets, as SandboxManager::getRestrictionEpoch() does (qore#7856)
+/** JIT and AOT code calls it in place of the static method (see qore_ir_is_restriction_epoch_call() in
+    lib/QoreIRToLLVM.cpp): a plain call with a native result, which raises nothing; 0 for restricted code
+*/
+int64_t qore_rt_restriction_epoch();
+
+//! The cache of one LoadSelfMember site of JIT or AOT code: the class-side resolution of the member (qore#7856)
+/** The layout is that of the zero-initialized LLVM global that QoreIRToLLVM::emitLoadSelfMember() emits for the
+    site: <tt>[QORE_SELF_MEMBER_SITE_CACHE_WORDS x i64]</tt>, in the image's writable data, so it needs no slot in the
+    AOT context and no change of the AOT image format.  Each entry is published with a sequence lock: \c seq is odd
+    while a thread writes the entry, and a reader that sees it change ignores the entry.  An entry is identified by
+    the instance serial of the object's class and of the class context (qore_class_private::getInstanceSerial()),
+    which no other class ever has, so an entry never matches a class created later at the address of a destroyed
+    one, nor the class of another Program that uses the same image; an empty entry has class serial 0, which no
+    class has.  See qore_rt_load_self_member_cached().
+*/
+struct QoreSelfMemberSiteCache {
+    static constexpr unsigned Entries = 4;
+    struct Entry {
+        //! the sequence lock of the entry: odd while it is written
+        uint64_t seq;
+        //! the instance serial of the object's class; 0 for an empty entry
+        uint64_t class_serial;
+        //! the instance serial of the class context; 0 for none
+        uint64_t ctx_serial;
+        //! the class context of the member's data (qore_class_private::runtimeGetMemberContext()), or nullptr
+        const void* member_class_ctx;
+        //! the hash of the member name in the key map of the object's data
+        uint64_t key_hash;
+    };
+    Entry entries[Entries];
+    //! the entry that a fill replaces when all are taken
+    uint64_t next;
+};
+
+//! the size of a QoreSelfMemberSiteCache in 64-bit words
+constexpr unsigned QORE_SELF_MEMBER_SITE_CACHE_WORDS = sizeof(QoreSelfMemberSiteCache) / sizeof(uint64_t);
+static_assert(sizeof(QoreSelfMemberSiteCache) % sizeof(uint64_t) == 0, "the site cache is a whole number of words");
+static_assert(alignof(QoreSelfMemberSiteCache) == alignof(uint64_t), "the site cache is aligned as an i64 array");
+
+//! As qore_rt_load_self_member(), with the class-side resolution of the member cached in the site's cache
+/** The value read and the exceptions raised are those of qore_rt_load_self_member(): a hit skips the member gate test
+    (an entry is only made for a member that the object's class declares, which the gate never reads), the
+    resolution of the member's class context and the hashing of its name; the access of the object's data (the
+    accessor member test, the read lock, the deleted object check and the lookup) is made as before.  A miss, or a
+    member that cannot be cached, takes the path of qore_rt_load_self_member().
+*/
+uint64_t qore_rt_load_self_member_cached(const char* member_name, QoreSelfMemberSiteCache* cache,
+        ExceptionSink* xsink);
+
+//! As qore_rt_load_self_member_for_call(), with the site cache of qore_rt_load_self_member_cached()
+uint64_t qore_rt_load_self_member_for_call_cached(const char* member_name, QoreSelfMemberSiteCache* cache,
+        ExceptionSink* xsink);
 
 //! Load a static class variable by class path and variable name; returns NaN-boxed QoreValue
 uint64_t qore_rt_load_static_var(QoreVarInfo* vi, const char* var_name, ExceptionSink* xsink);
@@ -2429,28 +2491,27 @@ constexpr size_t QORE_RT_CROSS_MODULE_CALL_STATE_ALIGN = 16;
 QoreAOTContext* qore_rt_try_get_cross_module_fast_entry(QoreAOTContext* ctx, int32_t slot,
     const char* fast_symbol, const void** fast_fn);
 
-//! Calls a reference to an AOT function through the function's call-reference entry (qore#5578)
+//! Calls a reference to an AOT function or an AOT closure through its call-reference entry (qore#5578)
 /** The helpers qore_rt_call_ref_<r>_<a>_v1() take no argument (\c 0) or one argument of a native kind (\c int,
     \c float or \c bool, the latter as 0 or 1) and give a native value (\c int, \c float, \c bool as 0 or 1) or a
     NaN-boxed value (\c value, which the caller owns).  qore_rt_call_ref_boxed_v1() takes NaN-boxed arguments, which
     stay the caller's, and gives a NaN-boxed value.
 
-    The call is made only if the reference is a plain reference to a user function whose variant has a call-reference
-    entry (UserVariantBase::getAOTCallRefEntry()) taking parameters of the kinds of the arguments and returning a value
-    of the kind of the result (any kind for a NaN-boxed result), and the checks of every call through a reference
-    without the generic call path pass (qore_rt_admit_function_reference()), the function running in the caller's
-    Program; the helper then pushes the frame of the call, calls the entry with the AOT context of the variant in the
-    callee's Program, pops the frame and returns 1, with an exception in \a xsink if the callee raised one.
+    The call is made only if the value is a plain reference to a user function or a plain closure whose variant has a
+    call-reference entry (UserVariantBase::getAOTCallRefEntry()) taking parameters of the kinds of the arguments and
+    returning a value of the kind of the result (any kind for a NaN-boxed result), and the checks of every call through
+    a reference without the generic call path pass (qore_rt_admit_function_reference() for a function, the checks of
+    qore_rt_call_ref_closure_t() for a closure, which also reads its captured values); the callee runs in the caller's
+    Program or in a module's, which the helper enters as for a direct call of another module's function; the helper
+    then pushes the frame of the call, calls the entry with the AOT context of the variant in the callee's Program,
+    pops the frame and returns 1, with an exception in \a xsink if the callee raised one.
 
     @return 1 if the call was made (or refused with an exception, as the generic call path refuses it), with its value
     in \a result; 0 if nothing was done (\a result is not written), and the caller makes the call through the generic
     call path (qore_rt_call_closure_fast()); 2 (the helpers with a native result only) if the call was made through an
     entry that returns a NaN-boxed value, which the caller owns and converts, in the bits of \a result (NOTHING if the
-    callee raised an exception); QORE_RT_CALL_REF_NOT_FUNCREF if nothing was done because the value is not a reference
-    to a function (a closure, for example): the call site keeps the value, and does not call the helper again while
-    its call is made with that same value (the generic call path is always correct)
+    callee raised an exception)
 */
-#define QORE_RT_CALL_REF_NOT_FUNCREF (-1)
 int qore_rt_call_ref_int_0_v1(uint64_t ref_bits, int64_t* result, ExceptionSink* xsink);
 int qore_rt_call_ref_int_int_v1(uint64_t ref_bits, int64_t a0, int64_t* result, ExceptionSink* xsink);
 int qore_rt_call_ref_int_float_v1(uint64_t ref_bits, double a0, int64_t* result, ExceptionSink* xsink);
@@ -2472,9 +2533,8 @@ int qore_rt_call_ref_boxed_v1(uint64_t ref_bits, const uint64_t* args, int nargs
     ExceptionSink* xsink);
 //! qore_rt_call_ref_boxed_v1() for a call that gives the cleanup slots of the temporaries among its arguments
 /** The entry borrows them; they are released in the frame of the call once it returns, unless an exception is pending
-    (the caller releases them then, after the value); a refused call releases them; if nothing was done (0 or
-    QORE_RT_CALL_REF_NOT_FUNCREF), they are untouched, for the generic call path
-    (qore_rt_call_closure_fast_consume_args())
+    (the caller releases them then, after the value); a refused call releases them; if nothing was done (0), they are
+    untouched, for the generic call path (qore_rt_call_closure_fast_consume_args()); the same for a closure
 */
 int qore_rt_call_ref_boxed_given_v1(uint64_t ref_bits, const uint64_t* args, uint64_t** arg_cleanups, int nargs,
     uint64_t* result, ExceptionSink* xsink);

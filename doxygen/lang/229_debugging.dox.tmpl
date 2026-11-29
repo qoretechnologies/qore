@@ -79,19 +79,15 @@
     tree runs on the AST interpreter while a debugger is attached, its top-level code too.
 
     @anchor debugger_aot_exception_events
-    AOT-compiled code (a function, a closure or the top-level code of a program) runs its debug IR while a debugger is
-    attached, which records the nesting of its statements, so that it gets the same events.  The events and dismissals
-    differ in the following code:
-    - in AOT-compiled code, a debugger that dismisses an exception ends the function or the top-level code, which
-      returns no value, instead of continuing after the statement; this is temporary (see
-      <a href="https://github.com/qoretechnologies/qore/issues/5825">issue 5825</a>)
-    - code that was already running when the debugger attached keeps running as it did until it returns: on the IR
-      interpreter, it gets the events of its statements from its next statement on, but not of the statements that
-      contain them and that started before the debugger attached, an exception in the condition of a loop gets an
-      event for the last statement of its body too, and after a debugger dismisses an exception, the
-      function can end there, with no value, instead of continuing after the statement; as native code, it gets the
-      step events of its statements and stops at their breakpoints; a return, a break or a continue that the debugger
-      requests in such code is not always taken (see @ref debugger_running_code)
+    AOT-compiled functions, closures and top-level code run their debug IR when entered under a debugger.
+    Dismissing an exception continues after the statement that received the event. For example, dismissing an
+    exception in an \c if condition skips both branches. Dismissing an exception in a \c return expression
+    returns @ref nothing "NOTHING". Loop increments and the cleanup of blocks still run as execution leaves them.
+
+    A frame already running when the debugger attaches keeps its execution mode until it returns. On the IR
+    interpreter, statements entered after attachment can receive exception events and resume after dismissal.
+    Enclosing statements entered before attachment have no recorded entry. A frame already running native code
+    receives step events and stops at breakpoints as described in @ref debugger_running_code.
 
     An exception that matches a @ref common_pitfalls "common pitfall" of %Qore, such as a variable that was declared
     but not assigned or a call reference to a deleted object, is shown with a hint and corrective actions: by \c qdbg
@@ -174,6 +170,20 @@
 
     At the stop at the start of a program, before its first statement, the thread has not entered the code of the
     program: expressions are evaluated with its code and global variables, and there are no local variables.
+
+    @subsection debugging_warnings Warnings
+
+    The runtime gives a debugger the warnings that concern the programs that it debugs with
+    @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()", whose default implementation writes them to
+    standard error.  The only warning so far is \c AOT-CODE-WITHOUT-DEBUGGING: code compiled with \c qcc without
+    \c -g is loaded in the program, so that the debugger can miss the entry and exit of some calls and cannot step
+    some functions (see @ref aot_debugging).  It is given once for the program: when the program is added to a
+    debugger, in the thread that adds it, or, for code that is loaded while the debugger is attached, at the next
+    debugger event of the program, in the thread of that event; a warning that is not given yet when the program is
+    removed from the debugger, or is deleted, is not given then, and the next debugger that it is added to gets it.
+
+    @ref DebugProgramControl::DebugProgramControl "DebugProgramControl" sends it to its clients as a \c warning
+    event; \c qdbg shows it, and \c qdbg-vsc-adapter shows it in the debug console of Visual Studio Code.
 
     @section debugging_vscode Debugging in Visual Studio Code
 
