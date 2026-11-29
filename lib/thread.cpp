@@ -11976,6 +11976,29 @@ static bool qore_dbg_fail_call_site_record() {
 }
 #endif
 
+//! Returns the Program that a call of \a callback enters: the Program that its user code runs in, whose builtin calls
+//! record it (qore#7028, qore#8010)
+/** A closure runs in its own Program; a reference to a user function runs in the Program of the function, and one to a
+    user method in the Program that defines the class of the method that a call runs (which is not the reference's or
+    the object's Program for code that a Program inherited or imported from another one).  A call of a builtin (a
+    reference to a builtin function, method or static method), whose own frame records the calling code's Program,
+    or of a callable whose code cannot be told, is taken to enter \a caller_pgm, so that none of its builtin calls is
+    taken as an argument expression of the call
+*/
+static const QoreProgram* qore_call_entered_program(const ResolvedCallReferenceNode* callback,
+        const QoreProgram* caller_pgm) {
+    const QoreFunction* cf = callback->getFunction();
+    if (!cf || !cf->hasUser() || cf->hasBuiltin()) {
+        return caller_pgm;
+    }
+    if (callback->getType() == NT_RUNTIME_CLOSURE) {
+        return callback->getProgram();
+    }
+    const ResolvedCallReferenceNodeIntern* r = dynamic_cast<const ResolvedCallReferenceNodeIntern*>(callback);
+    const QoreProgram* pgm = r ? r->getOriginCodeProgram() : nullptr;
+    return pgm ? pgm : caller_pgm;
+}
+
 void QoreCallerSandboxHelper::applyCallProvenance(QoreSandboxProvenanceHelper& helper,
         QoreSandboxContext* captured, const ResolvedCallReferenceNode* callback) {
     assert(captured);
@@ -11993,8 +12016,7 @@ void QoreCallerSandboxHelper::applyCallProvenance(QoreSandboxProvenanceHelper& h
     // own, while the own frame of a builtin that a reference calls records the calling code's Program
     const QoreStackLocation* caller = td->current_stack_location.load(std::memory_order_relaxed);
     const QoreProgram* caller_pgm = td->current_pgm;
-    const QoreFunction* cf = callback->getFunction();
-    bool user = cf && cf->hasUser() && !cf->hasBuiltin();
+    const QoreProgram* entered = qore_call_entered_program(callback, caller_pgm);
     bool recorded = false;
     try {
 #ifdef DEBUG
@@ -12002,8 +12024,7 @@ void QoreCallerSandboxHelper::applyCallProvenance(QoreSandboxProvenanceHelper& h
             throw std::bad_alloc();
         }
 #endif
-        td->call_site_records.push_back({&helper, caller, captured, user ? callback->getProgram() : caller_pgm,
-            caller_pgm});
+        td->call_site_records.push_back({&helper, caller, captured, entered, caller_pgm});
         recorded = true;
     } catch (std::bad_alloc&) {
         // fails closed while this call runs (the outermost lost call clears it)
