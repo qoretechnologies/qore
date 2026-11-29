@@ -3315,10 +3315,16 @@ class HttpRawRequestScope {
         }
     }
 
-    #! returns @ref True if the calling code is sandboxed; fails closed: @ref True if it cannot be decided
+    #! returns @ref True if the calling code is sandboxed or acts for sandboxed code; fails closed: @ref True if it
+    #! cannot be decided
+    /** Decided as for a change of a process-wide registry (see
+        @ref Qore::SandboxManager::isProcessWideRegistrationAllowed()): also the code of a %Program that sandboxed code
+        created, which no sandbox governs, and the code that such a %Program calls, which
+        @ref Qore::SandboxManager::isSandboxed() "SandboxManager::isSandboxed()" does not see (qore#7939)
+    */
     static bool callerIsSandboxed() {
         try {
-            return SandboxManager::isSandboxed();
+            return !SandboxManager::isProcessWideRegistrationAllowed();
         } catch (hash<ExceptionInfo> ex) {
             return True;
         }
@@ -7137,9 +7143,11 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @return the capability, which is of a class that is not public
 
-        @throw HTTP-SERVER-ERROR the caller is sandboxed: only trusted code that no sandbox governs can claim the
-        capability of a host, and use it (unlike the capability of the HTTP server, see claimServerDispatch()), as a
-        host capability that its holder exposes by mistake could otherwise make a request of its own making current
+        @throw HTTP-SERVER-ERROR the caller is sandboxed or acts for sandboxed code, also as the code of a %Program
+        that sandboxed code created (fails closed: also if this cannot be decided; qore#7939): only trusted code that
+        no sandbox governs can claim the capability of a host, and use it (unlike the capability of the HTTP server,
+        see claimServerDispatch()), as a host capability that its holder exposes by mistake could otherwise make a
+        request of its own making current
 
         @since HttpServerUtil 1.6
     */
