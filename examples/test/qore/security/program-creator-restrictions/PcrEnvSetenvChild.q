@@ -48,6 +48,7 @@ nothing sub lookup() {
     } catch (hash<ExceptionInfo> ex) {
     }
     try {
+        # live-provider-optin: a lookup of a name that no provider defines, to have the loader load its modules
         get_connection('pcr-none');
     } catch (hash<ExceptionInfo> ex) {
     }
