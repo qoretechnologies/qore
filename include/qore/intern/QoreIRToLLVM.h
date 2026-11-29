@@ -1384,8 +1384,20 @@ private:
         size_t iter_start = 0;
         size_t iter_end = 0;
         llvm::DebugLoc loc;
+        //! the block that the edge leads to after the releases: nullptr for the error return; the C++ unwind tail
+        //! (ordered_unwind_tail) for the landing pad of an invoke (createOrderedUnwindLP(), qore#8051)
+        llvm::BasicBlock* root = nullptr;
     };
     std::vector<OrderedErrorReturnSite> ordered_error_return_sites;
+    //! the shared tail of the landing pads of the invokes whose unwind edge releases the statement's temporaries in
+    //! their order (createOrderedUnwindLP()): it loads the landingpad value from ordered_unwind_lp_slot and branches
+    //! to function_common_cleanup, or nullptr
+    llvm::BasicBlock* ordered_unwind_tail = nullptr;
+    //! the landingpad value of the landing pad that branched to ordered_unwind_tail
+    llvm::AllocaInst* ordered_unwind_lp_slot = nullptr;
+    //! the index in ordered_error_return_sites of the site of the landing pad that createOrderedUnwindLP() just
+    //! created, whose check is the invoke that emitMaybeInvoke() creates next, or SIZE_MAX
+    size_t ordered_unwind_site = SIZE_MAX;
 
     // Incremental block-level immediate-dominator map, populated as
     // blocks are entered during lowering.  Conservative approximation:
@@ -2909,7 +2921,20 @@ private:
     // the per-LP value for the shared phi used by
     // finalizeFunctionCommonCleanup.  Returns the LP BB to use.
     llvm::BasicBlock* createPerInvokeCleanupLP(llvm::Module& module,
-            llvm::Function* llvm_func, llvm::BasicBlock* invoke_bb);
+            llvm::Function* llvm_func, llvm::BasicBlock* invoke_bb, const QoreIRInstruction* inst);
+
+    //! Returns a landing pad for an invoke of \a inst that leaves the function as its exception check would
+    /** The C++ unwind edge of an invoke leaves the function as the error return of an exception check does: it
+        restores the implicit arguments and elements open at \a inst (emitImplicitContextRestore()) and releases the
+        iterators of the statement's operators and its temporaries in the order of the frame's exit
+        (finalizeOrderedErrorReturnEdges(), as for the error return), and then goes on to the function's common
+        cleanup (function_common_cleanup), which releases the rest and resumes the exception; the shared
+        function-level landing pad released the statement's temporaries last registered first, with the implicit
+        arguments, which hold the element of an operator, left to the caller (qore#8051).  Returns nullptr if
+        \a inst has neither an open implicit context nor ordered temporaries
+    */
+    llvm::BasicBlock* createOrderedUnwindLP(llvm::Module& module, llvm::Function* llvm_func,
+            const QoreIRInstruction* inst);
 
     // Phase 2B — terminate the shared common-cleanup block after all
     // lowering is complete.  Emits a phi over all feeding LP edges,
