@@ -425,8 +425,9 @@ struct qore_list_private {
     DLLLOCAL int pushNative(QoreValue val, ExceptionSink* xsink) {
         ValueHolder holder(val, xsink);
         if (checkValNative(holder, xsink)) return -1;
-        pushIntern(holder.release());
-        return 0;
+        // the storage is grown before the value is taken from the holder: memory that cannot be allocated releases the
+        // value with the holder and leaves the list unchanged (qore#7466, qore#7950)
+        return pushHeld(holder, xsink);
     }
 
     DLLLOCAL int mergeNative(const QoreListNode* list, ExceptionSink* xsink) {

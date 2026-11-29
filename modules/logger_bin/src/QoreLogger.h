@@ -159,7 +159,7 @@ public:
     DLLLOCAL void setParentIntern(ExceptionSink* xsink, QoreObject* parent);
     DLLLOCAL void setLevelIntern(ExceptionSink* xsink, QoreObject* level);
     DLLLOCAL void setLevelIntern(ExceptionSink* xsink, ReferenceHolder<QoreObject>& holder,
-            ReferenceHolder<QoreLoggerLevel>& l);
+            ReferenceHolder<QoreLoggerLevel>& l, ValueHolder& displaced);
 
     DLLLOCAL QoreValue getLevel(ExceptionSink* xsink, bool effective = true);
 
@@ -215,12 +215,14 @@ protected:
     /** The member is written before the list changes: a write that is refused (a shared logger changed by
         restricted code) leaves the logger as it was (qore#7950)
 
+        @param displaced set to the list that the member held, which the caller releases after the lock, so that the
+        write releases nothing that runs code (the destructor of an appender)
         @param skip an appender of the list that the member leaves out (one that is removed)
         @param add an appender that the member has at the end (one that is added)
 
         @return 0 if the member was written, -1 if an exception was raised
     */
-    DLLLOCAL int setAppenderMember(ExceptionSink* xsink, const QoreObject* skip = nullptr,
+    DLLLOCAL int setAppenderMember(ExceptionSink* xsink, ValueHolder& displaced, const QoreObject* skip = nullptr,
             const QoreObject* add = nullptr);
 
     //! The lock to protect object manipulation
@@ -240,7 +242,7 @@ protected:
             const DateTimeNode* timestamp);
 
     DLLLOCAL void setParentIntern(ExceptionSink* xsink, ReferenceHolder<QoreObject>& parent,
-            ReferenceHolder<QoreLogger>& p);
+            ReferenceHolder<QoreLogger>& p, ValueHolder& displaced);
 };
 
 #endif

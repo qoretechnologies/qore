@@ -84,6 +84,9 @@ QoreStringNode* QoreLoggerAppender::getName() const {
 */
 void QoreLoggerAppender::setQueue(ExceptionSink* xsink, const QoreObject* queue,
         ReferenceHolder<QoreLoggerAppenderQueue>& holder) {
+    // the queue object that the member held, released after the lock, so that the write releases nothing that runs
+    // code: the write then fails only if it is refused, and changes nothing then (qore#7950)
+    ReferenceHolder<QoreObject> displaced(xsink);
     QoreAutoRWWriteLocker awl(lock);
     if (active) {
         xsink->raiseException("LOGGER-ERROR", "Appender is opened");
@@ -94,6 +97,7 @@ void QoreLoggerAppender::setQueue(ExceptionSink* xsink, const QoreObject* queue,
     // the member holds the reference to the queue object: it is written first, and the appender changes only if
     // the write is not refused (qore#7950)
     assert(!queue == !holder);
+    displaced = this->queue ? this->queue->objectRefSelf() : nullptr;
     self->setValue("q", queue ? QoreValue(queue->objectRefSelf()) : QoreValue(), xsink);
     if (*xsink) {
         return;
@@ -151,6 +155,8 @@ bool QoreLoggerAppender::isOpen() const {
 */
 void QoreLoggerAppender::addFilter(ExceptionSink* xsink, const QoreObject* filter, bool top) {
     ReferenceHolder<QoreObject> filt(filter->objectRefSelf(), xsink);
+    // the list that the member held, released after the lock (see setFiltersLocked())
+    ReferenceHolder<QoreListNode> displaced(xsink);
     QoreAutoRWWriteLocker awl(lock);
     if (filters) {
         ConstListIterator i(filters);
@@ -170,11 +176,15 @@ void QoreLoggerAppender::addFilter(ExceptionSink* xsink, const QoreObject* filte
         l->push(filt.release(), xsink);
     }
     assert(!*xsink);
-    setFiltersLocked(xsink, l.release());
+    setFiltersLocked(xsink, l.release(), displaced);
 }
 
-int QoreLoggerAppender::setFiltersLocked(ExceptionSink* xsink, QoreListNode* l) {
+int QoreLoggerAppender::setFiltersLocked(ExceptionSink* xsink, QoreListNode* l,
+        ReferenceHolder<QoreListNode>& displaced) {
     assert(!owns_refs);
+    // the list that the member holds is kept, so that the write releases nothing that runs code (the destructor of a
+    // filter): the write then fails only if it is refused, and changes nothing then (qore#7950)
+    displaced = filters ? filters->listRefSelf() : nullptr;
     // the member holds the list's reference, which a refused write releases: the filters change only after it
     if (self->setMemberValue("filters", QC_LOGGERAPPENDER, l, xsink)) {
         return -1;
@@ -206,6 +216,8 @@ void QoreLoggerAppender::removeFilter(ExceptionSink* xsink, const QoreObject* fi
     // the removed filter is released after the lock, so that its destructor, if it runs, does not run with the lock
     // held
     ReferenceHolder<QoreListNode> removed(xsink);
+    // the list that the member held, released after the lock (see setFiltersLocked())
+    ReferenceHolder<QoreListNode> displaced(xsink);
     QoreAutoRWWriteLocker awl(lock);
     if (!filters) {
         return;
@@ -217,7 +229,7 @@ void QoreLoggerAppender::removeFilter(ExceptionSink* xsink, const QoreObject* fi
             ReferenceHolder<QoreListNode> l(filters->copy(), xsink);
             // the filter stays in the chain if the change is refused; the extracted reference is released then too
             removed = l->extract(i.index(), 1);
-            setFiltersLocked(xsink, l.release());
+            setFiltersLocked(xsink, l.release(), displaced);
             return;
         }
     }
@@ -230,12 +242,12 @@ void QoreLoggerAppender::removeAllFilters(ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> removed(xsink);
     QoreAutoRWWriteLocker awl(lock);
     if (filters) {
-        // the member is written first: the chain is cleared only if the write is not refused (qore#7950)
-        ReferenceHolder<QoreListNode> old(filters->listRefSelf(), xsink);
+        // the member is written first: the chain is cleared only if the write is not refused (qore#7950); the list
+        // is kept, so that the write releases nothing that runs code, and released after the lock
+        removed = filters->listRefSelf();
         if (self->setMemberValue("filters", QC_LOGGERAPPENDER, QoreValue(), xsink)) {
             return;
         }
-        removed = old.release();
         filters = nullptr;
     }
 }

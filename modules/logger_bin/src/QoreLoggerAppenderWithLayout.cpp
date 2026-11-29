@@ -54,8 +54,12 @@ void QoreLoggerAppenderWithLayout::setLayout(ExceptionSink* xsink, const QoreObj
         }
     }
 
+    // the layout that the member held, released after the lock, so that the write releases nothing that runs code
+    // (the destructor of the layout): the write then fails only if it is refused (qore#7950)
+    ReferenceHolder<QoreObject> displaced(xsink);
     QoreAutoRWWriteLocker awl(lock);
     assert(!owns_refs);
+    displaced = this->layout ? this->layout->objectRefSelf() : nullptr;
     // the reference to the layout is held by the layout internal member, where the garbage collector can follow it;
     // the member is written first: a write that is refused (a shared appender changed by restricted code) leaves the
     // appender as it was (qore#7950)
