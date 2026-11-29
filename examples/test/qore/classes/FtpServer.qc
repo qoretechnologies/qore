@@ -119,6 +119,14 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         bool reject_login;
         #! if set, the only login that is accepted, as a hash with "user" and "pass" keys
         *hash<auto> login;
+        #! answer MDTM and SIZE for a directory too, as some servers do (see setDirStat())
+        bool dir_stat;
+        #! the order of the entries of a listing: 0 = the file system's, 1 = by name, 2 = by name descending
+        int list_order;
+        #! the format of the long listing (LIST): "unix", "dos", "eplf" or "refused" (see setListFormat())
+        string list_format = "unix";
+        #! the commands and names that are refused with 550, as command -> name -> True (see setRefused())
+        hash<string, hash<string, bool>> refused;
 
         const PollInterval = 250ms;
     }
@@ -174,6 +182,42 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
     #! Accept only the given login, so that a test can check the credentials that a client logs in with
     setLogin(string user, string pass) {
         login = {"user": user, "pass": pass};
+    }
+
+    #! Answer MDTM and SIZE for a directory too, with its modification time and size
+    /** RFC 3659 defines MDTM and SIZE for files, and by default the server answers them with 550 for anything that
+        is not a regular file, but some real servers answer them for a directory too
+    */
+    setDirStat(bool v = True) {
+        dir_stat = v;
+    }
+
+    #! Sets the order of the entries of a listing (LIST and NLST)
+    /** @param order 0: the order of the file system (the default), 1: by name, 2: by name descending
+    */
+    setListOrder(int order) {
+        list_order = order;
+    }
+
+    #! Sets the format of the long listing (LIST)
+    /** @param fmt \c "unix": the <tt>ls -l</tt> format (the default), \c "dos": the DOS (IIS) format, \c "eplf":
+        the EPLF format (a format that clients may not recognize), \c "refused": LIST is answered with 502
+    */
+    setListFormat(string fmt) {
+        list_format = fmt;
+    }
+
+    #! Answers a command for the file with the given name (in any directory) with 550, as for a file that cannot be read
+    /** @param cmd \c "RETR", \c "MDTM" or \c "SIZE"
+        @param name the name of the file
+    */
+    setRefused(string cmd, string name) {
+        refused{cmd}{name} = True;
+    }
+
+    #! Answers every command normally again (see setRefused())
+    clearRefused() {
+        refused = {};
     }
 
     *string getLocalDir() {
@@ -458,7 +502,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 }
 
                 *string send_path = resolveLocalPath(file);
-                if (!send_path && (t || direct)) {
+                if (refused.RETR{basename(file)} || (!send_path && (t || direct))) {
                     # a filesystem-backed server refuses a file it cannot open *before* the transfer
                     # starts, and never sends the 150; without a local filesystem configured the server
                     # has no way to know a name is bad, so it serves canned data for any name
@@ -520,9 +564,23 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             if (cmd =~ /^(LIST|NLST)/i) {
                 # a real server answers both: LIST with a long listing, NLST with bare names
                 bool long_list = cmd =~ /^LIST/i;
-                if (!data.isOpen()) {
-                    ftpSend(ns, 425, "Use EPASV first.");
+                if (long_list && list_format == "refused") {
+                    ftpSend(ns, 502, "LIST not implemented.");
+                    # the data channel advertised for this listing will never carry anything
+                    termWaitData(data, dcnt, \dataquit);
+                    if (data.isOpen()) {
+                        data.close();
+                    }
                     continue;
+                }
+                if (!data.isOpen()) {
+                    if (port_info) {
+                        # active mode: connect to the address given with PORT
+                        data.connectINET(port_info.ip, port_info.port, 10s);
+                    } else {
+                        ftpSend(ns, 425, "Use EPASV first.");
+                        continue;
+                    }
                 }
                 while (dcnt.getCount() > 0) {
                     if (quit) {
@@ -547,10 +605,28 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     Dir dir();
                     dir.chdir(pwd);
                     list<hash<DirStatInfo>> files = dir.listInfo(regex: ".*");
+                    if (list_order) {
+                        code sorter = int sub (hash<DirStatInfo> l, hash<DirStatInfo> r) {
+                            return l.name <=> r.name;
+                        };
+                        files = list_order == 1 ? sort(files, sorter) : sort_descending(files, sorter);
+                    }
                     string result;
                     if (long_list) {
-                        map result += sprintf("%s %4d %-8d %-8d %12d %s %s\r\n", $1.perm, $1.nlink, $1.uid,
-                            $1.gid, $1.size, $1.mtime.format("MMM DD YYYY"), $1.name), files;
+                        switch (list_format) {
+                            case "dos":
+                                map result += sprintf("%s %-14s %s\r\n", $1.mtime.format("MM-DD-YY  HH:mm"),
+                                    $1.type == "DIRECTORY" ? "<DIR>" : $1.size.toString(), $1.name), files;
+                                break;
+                            case "eplf":
+                                map result += sprintf("+%sm%d,\t%s\r\n", $1.type == "DIRECTORY" ? "/,"
+                                    : sprintf("r,s%d,", $1.size), $1.mtime.getEpochSeconds(), $1.name), files;
+                                break;
+                            default:
+                                map result += sprintf("%s %4d %-8d %-8d %12d %s %s\r\n", $1.perm, $1.nlink,
+                                    $1.uid, $1.gid, $1.size, $1.mtime.format("Mon DD YYYY"), $1.name), files;
+                                break;
+                        }
                     } else {
                         map result += $1.name + "\r\n", files;
                     }
@@ -598,9 +674,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 # printf("FILE_NAME: %y\n", file_name);
                 string path = getPath(file_name);
 
-                # like real servers (RFC 3659 sections 3 and 4), only a regular file has a modification time
-                # and a size; FtpPoller relies on a 550 for a directory
-                *hash<StatInfo> info = getFileInfo(path);
+                # like most real servers (RFC 3659 sections 3 and 4), only a regular file has a modification time
+                # and a size, unless setDirStat() was called
+                *hash<StatInfo> info = refused.MDTM{basename(file_name)} ? NOTHING
+                    : (dir_stat ? hstat(path) : getFileInfo(path));
                 if (!info) {
                     ftpSend(ns, 550, "Failed to retrieve modified date for %s: %s", path, exists hstat(path)
                         ? "not a regular file" : strerror());
@@ -615,7 +692,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 # printf("FILE_NAME: %y\n", file_name);
                 string path = getPath(file_name);
 
-                *hash<StatInfo> info = getFileInfo(path);
+                *hash<StatInfo> info = refused.SIZE{basename(file_name)} ? NOTHING
+                    : (dir_stat ? hstat(path) : getFileInfo(path));
                 if (!info) {
                     ftpSend(ns, 550, "Failed to retrieve size for " + file_name);
                 } else {

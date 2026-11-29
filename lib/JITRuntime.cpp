@@ -6868,31 +6868,22 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_implicit_element(ExceptionSink* xsink
 
 extern "C" DLLEXPORT uint64_t qore_rt_push_implicit_arg(uint64_t value_bits, ExceptionSink* xsink) {
     QoreValue value = fromBits(value_bits);
-    // Get current implicit args (if any), save for restoration
-    const QoreListNode* old_argv = thread_get_implicit_args();
-    QoreValue old_context = old_argv ? const_cast<QoreListNode*>(old_argv)->refSelf() : QoreValue();
-
     // a value of NOTHING gives no list, as the AST interpreter's SingleArgvContextHelper and the IR interpreter do, so
-    // that $$ is NOTHING (qore#5804); NULL is a value
-    if (value.isNothing()) {
-        thread_set_implicit_args(nullptr);
-        return toBits(old_context);
-    }
-
-    // Create new single-element list with the value
-    // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
-    ReferenceHolder<QoreListNode> new_argv(new QoreListNode(autoTypeInfo), xsink);
-    qore_list_private::get(**new_argv)->pushIntern(value.refSelf());
-
-    thread_set_implicit_args(new_argv.release());
-
+    // that $$ is NOTHING (qore#5804); NULL is a value.  The single-element list is one of the thread's spare lists, if
+    // it has one (qore#5694); it is pushed with pushIntern() to preserve complex types (e.g., hash<string, bool>)
+    const QoreListNode* old_argv = thread_push_single_implicit_arg(value.refSelf(), false, xsink);
+    // the current implicit args are saved for restoration with a reference of their own, which
+    // qore_rt_pop_implicit_arg() releases
+    QoreValue old_context = old_argv ? const_cast<QoreListNode*>(old_argv)->refSelf() : QoreValue();
     return toBits(old_context);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_set_implicit_argv(uint64_t argv_bits, ExceptionSink* xsink) {
     QoreValue argv_val = fromBits(argv_bits);
-    // Get current implicit args (if any), save for restoration
+    // Get current implicit args (if any), save for restoration; they are never a list whose free has started, which
+    // the reference would free again (see thread_pop_implicit_args())
     const QoreListNode* old_argv = thread_get_implicit_args();
+    assert(!old_argv || old_argv->reference_count());
     QoreValue old_context = old_argv ? const_cast<QoreListNode*>(old_argv)->refSelf() : QoreValue();
 
     // Set new implicit args (argv_val should be a list or nothing)
@@ -6908,19 +6899,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_set_implicit_argv(uint64_t argv_bits, Exce
 extern "C" DLLEXPORT void qore_rt_pop_implicit_arg(uint64_t old_context_bits, ExceptionSink* xsink) {
     QoreValue old_context = fromBits(old_context_bits);
 
-    // Get current implicit args and deref
-    const QoreListNode* current = thread_get_implicit_args();
-    if (current) {
-        const_cast<QoreListNode*>(current)->deref(xsink);
-    }
-
-    // Restore old context — the old_context was refSelf'd by
-    // qore_rt_set_implicit_argv / qore_rt_push_implicit_arg to keep it alive
-    // while it was saved. Now that it's restored to current_implicit_arg,
-    // release the extra ref. The pointer remains valid because the caller
-    // (ArgvContextHelper or argvid on the lvstack) still holds its own ref.
+    // releases the current implicit args (keeping a list that no code kept for reuse, qore#5694) and restores the old
+    // context, which qore_rt_set_implicit_argv / qore_rt_push_implicit_arg refSelf'd to keep it alive while it was
+    // saved. Now that it's restored to current_implicit_arg, the extra ref is released. The pointer remains valid
+    // because the caller (ArgvContextHelper or argvid on the lvstack) still holds its own ref.
     QoreListNode* old_argv = old_context.get<QoreListNode>();
-    thread_set_implicit_args(old_argv);
+    thread_pop_implicit_args(old_argv, xsink);
     if (old_argv) {
         old_argv->deref(xsink);
     }
@@ -26843,10 +26827,20 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_aot_target_needs_dispatch(const Qo
     return qore_sandboxed_code_active() && target.method && qore_rt_aot_target_non_public(target);
 }
 
+//! returns the cached metadata of the member that the getter or setter of an AOT call target reads or writes
+/** @param class_ctx the class of the call target, which is the class of the object and the class context of the
+    member lookup; a reference, as it is never null: with a pointer, the inlined lookup
+    (qore_class_private::runtimeGetMemberInfo() called on the class with itself as the class context) keeps the
+    branch for no class context, on which GCC assumes the non-null \c this of the lookup and reads its member map
+    from a null pointer (-Wstringop-overflow, qore#7999)
+
+    @return the member's metadata, or nullptr if the cache is disabled or the class has no accessible member of that
+    name
+*/
 static const QoreAOTObjectMemberDescriptor*
 qore_rt_get_aot_object_member_descriptor(
         QoreAOTCallTarget& target, const char* member_name,
-        const qore_class_private* class_ctx) {
+        const qore_class_private& class_ctx) {
     static constinit QoreEnvFlag cache_member_info_env("QORE_DISABLE_AOT_OBJECT_MEMBER_METADATA_CACHE");
     const bool cache_member_info = !cache_member_info_env.get();
     if (!cache_member_info) {
@@ -26859,12 +26853,12 @@ qore_rt_get_aot_object_member_descriptor(
     }
     std::unique_ptr<QoreAOTObjectMemberDescriptor> resolved(
         new QoreAOTObjectMemberDescriptor);
-    resolved->info = class_ctx->runtimeGetMemberInfo(member_name, class_ctx);
+    resolved->info = class_ctx.runtimeGetMemberInfo(member_name, &class_ctx);
     if (!resolved->info) {
         return nullptr;
     }
     resolved->member_class_ctx =
-        resolved->info->getClassContext(class_ctx);
+        resolved->info->getClassContext(&class_ctx);
     // the key map of a hash is always a hash table that uses the hash given with a key (qore#7194)
     resolved->key_hash = qore_hash_str()(member_name);
     const QoreAOTObjectMemberDescriptor* expected = nullptr;
@@ -26913,11 +26907,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_object_getter_aot(
         return qore_rt_dot_eval_object_method_direct_aot(
             ctx, slot, base_bits, nullptr, 0, xsink);
     }
+    // the class of the object (checked above), whose private data is set while it has objects
     const qore_class_private* class_ctx =
         qore_class_private::get(*target.qc);
+    assert(class_ctx);
     const QoreAOTObjectMemberDescriptor* descriptor =
         qore_rt_get_aot_object_member_descriptor(
-            target, member_name, class_ctx);
+            target, member_name, *class_ctx);
     qore_object_private* object_priv = qore_object_private::get(*object);
     ValueHolder value(qore_rt_get_aot_object_member(object, object_priv,
         target.qc, member_name, descriptor, xsink), xsink);
@@ -26974,11 +26970,13 @@ static T qore_rt_load_object_getter_native_aot(QoreAOTContext* ctx,
             value = fromBits(qore_rt_dot_eval_object_method_direct_aot(
                 ctx, slot, base_bits, nullptr, 0, xsink));
         } else {
+            // the class of the object (checked above), whose private data is set while it has objects
             const qore_class_private* class_ctx =
                 qore_class_private::get(*target.qc);
+            assert(class_ctx);
             const QoreAOTObjectMemberDescriptor* descriptor =
                 qore_rt_get_aot_object_member_descriptor(
-                    target, member_name, class_ctx);
+                    target, member_name, *class_ctx);
             qore_object_private* object_priv =
                 qore_object_private::get(*object);
             ValueHolder member(qore_rt_get_aot_object_member(object,
@@ -27050,11 +27048,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_object_member_set_get_aot(
             ctx, slot, base_bits, args, nargs, xsink);
     }
 
+    // the class of the object (checked above), whose private data is set while it has objects
     const qore_class_private* class_ctx =
         qore_class_private::get(*target.qc);
+    assert(class_ctx);
     const QoreAOTObjectMemberDescriptor* descriptor =
         qore_rt_get_aot_object_member_descriptor(
-            target, member_name, class_ctx);
+            target, member_name, *class_ctx);
     const QoreMemberInfo* member_info =
         descriptor ? descriptor->info : nullptr;
     qore_object_private* object_priv = qore_object_private::get(*object);
@@ -27135,11 +27135,13 @@ static T qore_rt_object_member_set_get_native_aot(QoreAOTContext* ctx,
             fallback = fromBits(qore_rt_dot_eval_object_method_direct_aot(
                 ctx, slot, base_bits, args, nargs, xsink));
         } else {
+            // the class of the object (checked above), whose private data is set while it has objects
             const qore_class_private* class_ctx =
                 qore_class_private::get(*target.qc);
+            assert(class_ctx);
             const QoreAOTObjectMemberDescriptor* descriptor =
                 qore_rt_get_aot_object_member_descriptor(
-                    target, member_name, class_ctx);
+                    target, member_name, *class_ctx);
             const QoreMemberInfo* member_info =
                 descriptor ? descriptor->info : nullptr;
             qore_object_private* object_priv =
@@ -27266,11 +27268,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_object_member_compound_get_aot(
             ctx, slot, base_bits, args, nargs, xsink);
     }
 
+    // the class of the object (checked above), whose private data is set while it has objects
     const qore_class_private* class_ctx =
         qore_class_private::get(*target.qc);
+    assert(class_ctx);
     const QoreAOTObjectMemberDescriptor* descriptor =
         qore_rt_get_aot_object_member_descriptor(
-            target, member_name, class_ctx);
+            target, member_name, *class_ctx);
     const QoreMemberInfo* member_info =
         descriptor ? descriptor->info : nullptr;
     qore_object_private* object_priv = qore_object_private::get(*object);

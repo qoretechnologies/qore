@@ -383,14 +383,16 @@ class SharedOutputTest(unittest.TestCase):
             b_release = tree.root / "b-release"
             os.mkfifo(b_running)
             os.mkfifo(b_release)
+            # each reader reads the line written, not up to the end of the FIFO, which a read that waits when the
+            # writer closes can miss on macOS (#8000)
             tree.add_test("waits.qtest", f"""\
                 with open({str(b_running)!r}, "w") as f:
                     f.write("running\\n")
-                open({str(b_release)!r}).read()
+                open({str(b_release)!r}).readline()
                 print("test b ended", flush=True)
                 """, "b")
             tree.add_test("ends.qtest", f"""\
-                open({str(b_running)!r}).read()
+                open({str(b_running)!r}).readline()
                 print("test a ended", flush=True)
                 """, "a")
             # both runners write to this shell's output, a pipe
@@ -440,7 +442,9 @@ class InterruptedRunnerTest(unittest.TestCase):
                     os.close(fd)
                 ready_fd, alive_fd = write_ends
                 # the test tells the harness that it runs (the runner has made its files and started its watchdog by
-                # then) and blocks on a FIFO that only the harness's cleanup writes
+                # then) and blocks on a FIFO that only the harness's cleanup writes: it reads one byte of it, which the
+                # cleanup writes for each test, not up to its end, which a read that waits when the writer closes can
+                # miss on macOS (#8000)
                 hold = tree.root / "hold"
                 os.mkfifo(hold)
                 for number in range(1, jobs + 1):
@@ -449,7 +453,7 @@ class InterruptedRunnerTest(unittest.TestCase):
                         import os
                         {(chr(10) + " " * 24).join(line.format(ready=ready_fd, alive=alive_fd) for line in test_source)}
                         os.write({ready_fd}, b"running\\n")
-                        open({str(hold)!r}).read()
+                        os.read(os.open({str(hold)!r}, os.O_RDONLY), 1)
                         """)
                 env = tree.env()
                 if jobs > 1:
@@ -515,12 +519,17 @@ class InterruptedRunnerTest(unittest.TestCase):
                 # does not end
                 if runner is not None:
                     end_session(runner)
-                # a test that is left (after a failure) is released from its FIFO, if it waits there
+                # a test that is left (after a failure) is released from its FIFO, if it waits there: a byte for each
                 try:
-                    os.close(os.open(tree.root / "hold", os.O_WRONLY | os.O_NONBLOCK))
+                    hold_fd = os.open(tree.root / "hold", os.O_WRONLY | os.O_NONBLOCK)
                 except OSError as e:
                     if e.errno not in (errno.ENXIO, errno.ENOENT):
                         raise
+                else:
+                    try:
+                        os.write(hold_fd, b"x" * jobs)
+                    finally:
+                        os.close(hold_fd)
                 for fd in write_ends + [ready_r, alive_r, trap_report if second_signal else None]:
                     if fd is not None:
                         os.close(fd)
@@ -868,7 +877,7 @@ class OrphanedWatchdogTest(unittest.TestCase):
         import os
         alive = open(os.path.join(os.environ["TREE"], "test-alive"), "w")
         os.write(50, ("running %d\\n" % os.getpid()).encode())
-        open(os.path.join(os.environ["TREE"], "hold")).read()
+        open(os.path.join(os.environ["TREE"], "hold")).readline()
         """
 
     def run_orphan(self, mode, test=TEST, wait=120):
