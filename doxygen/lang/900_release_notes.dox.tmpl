@@ -3174,6 +3174,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a worker thread that a @ref Qore::Thread::ThreadPool "ThreadPool" cannot start is reported once as a warning
+      naming the pool, and its start is retried as documented (@ref threadpool_worker_start_failure); every failure
+      was printed as an unhandled exception (<a href="https://github.com/qoretechnologies/qore/issues/8063">issue
+      8063</a>)
     - a call of a builtin method, or @ref Qore::Socket::poll() "Socket::poll()" on a @ref Qore::Socket "Socket" object,
       from another thread or from the destructor of a class inherited after the builtin class, while the object's
       destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another
