@@ -3203,6 +3203,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
+      listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
+      added on a random port releases its bind address, so that the port can be bound again
+      (<a href="https://github.com/qoretechnologies/qore/issues/8055">issue 8055</a>)
     - a call of a builtin method, or @ref Qore::Socket::poll() "Socket::poll()" on a @ref Qore::Socket "Socket" object,
       from another thread or from the destructor of a class inherited after the builtin class, while the object's
       destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another
