@@ -22110,6 +22110,49 @@ static std::atomic<int64> qore_dbg_http_idle_clock_offset_ms{0};
 void qore_dbg_set_http_idle_clock_offset(int64 offset_ms) {
     qore_dbg_http_idle_clock_offset_ms.store(offset_ms);
 }
+
+namespace {
+//! the idle times started after a response (debug builds; qore#7855)
+struct QoreDbgHttpIdleEntries {
+    QoreThreadLock lock;
+    QoreCondition cond;
+    int64 count = 0;
+
+    static QoreDbgHttpIdleEntries& get() {
+        static QoreDbgHttpIdleEntries state;
+        return state;
+    }
+};
+}
+
+//! counts an idle time started after a response and wakes the threads waiting for it
+static void qore_dbg_http_idle_entered() {
+    QoreDbgHttpIdleEntries& state = QoreDbgHttpIdleEntries::get();
+    AutoLocker al(state.lock);
+    ++state.count;
+    state.cond.broadcast();
+}
+
+int64 qore_dbg_http_idle_entries() {
+    QoreDbgHttpIdleEntries& state = QoreDbgHttpIdleEntries::get();
+    AutoLocker al(state.lock);
+    return state.count;
+}
+
+bool qore_dbg_wait_http_idle_entries(int64 count, int64 timeout_ms) {
+    QoreDbgHttpIdleEntries& state = QoreDbgHttpIdleEntries::get();
+    // on the monotonic clock, which the idle clock offset does not move
+    int64 deadline = q_get_monotonic_us() / 1000 + timeout_ms;
+    AutoLocker al(state.lock);
+    while (state.count < count) {
+        int64 remaining = deadline - q_get_monotonic_us() / 1000;
+        if (remaining <= 0) {
+            return false;
+        }
+        state.cond.wait(state.lock, static_cast<int>(std::min<int64>(remaining, INT_MAX)));
+    }
+    return true;
+}
 #endif
 
 int64 qore_http_idle_clock_ms() {
@@ -22554,6 +22597,12 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::enterIdle(ExceptionSink* xsi
     if (idle_ttl_ms > 0) {
         idle_timeout_ms = qore_http_idle_clock_ms() + idle_ttl_ms;
     }
+#ifdef DEBUG
+    // an idle time after a response, not the first wait of a connection (startPollIdleAndReadHttpHeader())
+    if (size) {
+        qore_dbg_http_idle_entered();
+    }
+#endif
     responded = true;
     phase = Phase::Idle;
     // the response was sent: a draining server closes the connection unless a request has arrived already, which is
@@ -22654,6 +22703,9 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::enterIdle(ExceptionSin
     if (idle_ttl_ms > 0) {
         idle_timeout_ms = qore_http_idle_clock_ms() + idle_ttl_ms;
     }
+#ifdef DEBUG
+    qore_dbg_http_idle_entered();
+#endif
     phase = Phase::Idle;
     // the response was sent: a draining server closes the connection unless a request has arrived already, which is
     // then read and answered with Connection: close; the controller closes the connection when the operation
