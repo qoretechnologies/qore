@@ -566,6 +566,12 @@ DLLLOCAL bool needs_scan(const AbstractQoreNode* n);
 DLLLOCAL bool needs_scan(const QoreValue& v);
 //! returns true if the list or hash \a n gives a new holder a copy (out of line; see qore_weak_shared())
 DLLLOCAL bool qore_weak_shared_container(const AbstractQoreNode* n);
+//! Fills the layout of the fields that JIT and AOT code test inline (qore_rt_value_layout, JITRuntime.h); called once
+//! by qore_init(), before any code runs (qore#7850)
+/** In a debug build of the library, the environment variable \c QORE_DEBUG_VALUE_LAYOUT_UNKNOWN leaves it unknown, so
+    that the tests can check the code that takes the runtime helpers then.
+*/
+DLLLOCAL void qore_init_value_layout();
 //! returns true if the list or hash \a n gives a local variable that it is stored in a copy (out of line; see
 //! qore_weak_shared_local())
 DLLLOCAL bool qore_weak_shared_local_container(const AbstractQoreNode* n);
@@ -1497,6 +1503,10 @@ static inline bool q_yaml_format(int foff) {
 static inline bool q_yaml_block_value(qore_type_t t) {
     return t == NT_HASH || t == NT_LIST || t == NT_OBJECT;
 }
+
+//! returns true if the given value is an empty hash or an empty list, which the YAML long format (\c "%Y") writes
+//! inline (\c "{}", \c "[]") wherever it is, also as a list element or the value of a hash in a list (qore#7997)
+DLLLOCAL bool q_yaml_empty_container(const QoreValue v);
 
 //! concatenates the value of a YAML long format (\c "%Y") block-mapping entry to the given string
 /** the key and its \c ':' must already have been written to \a str; container values are written on their own

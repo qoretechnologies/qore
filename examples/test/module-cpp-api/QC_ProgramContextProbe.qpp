@@ -100,6 +100,19 @@ bool ProgramContextProbe::callerRestrictsDomain(int domain) [flags=CONSTANT] {
     return qore_caller_restricts_domain(domain);
 }
 
+//! parses code in a Program, as module code that parses code for its caller does
+/** The parse counts the restrictions that the object records for the Programs that its builtin methods create and
+    the code that they parse: those of the code that created or copied it (issue #7039)
+
+    @param program the Program to parse the code in
+    @param code the code to parse
+    @param label the label of the code
+*/
+nothing ProgramContextProbe::parseInto(Program[QoreProgram] program, string code, string label) {
+    QoreProgram* pgm = *program;
+    pgm->parse(code, label, xsink);
+}
+
 //! returns the parse options seen by a static method's C++ body
 /** static methods reach the Program context over a different call path than normal methods, so both
     are covered

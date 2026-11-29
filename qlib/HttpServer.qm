@@ -27,6 +27,7 @@
 %requires Mime >= 1.0
 %requires Util >= 1.0
 %requires(reexport) HttpServerUtil >= 1.0
+%requires FileLocationHandler
 %requires Logger
 %requires AsyncSocketIo
 %requires HttpServerAsyncIo
@@ -467,6 +468,10 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - a listener on a UNIX socket path, whose file the listener removes and creates, and the \c cert_loc and
+      \c key_loc locations of a listener are refused to code restricted from the file system, also for a lent server
+      (@ref HttpServer::HttpServer::addListener() "addListener()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     - a request holds its server until its response has been handed to the server's I/O: a server that the program
       releases while requests run is destroyed after the last of them, in its thread, and all of them are answered
       (see @ref httpserver_lifetime;
@@ -2105,6 +2110,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         description of each hash element in the list returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2140,6 +2149,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         of HttpServer::getListenerInfo() for the description of each hash element in the list returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2173,6 +2186,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         description of each hash element in the list returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2203,6 +2220,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         of HttpServer::getListenerInfo() for the description of each hash element in the list returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2236,6 +2257,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         description of the hash returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2267,6 +2292,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         HttpServer::HttpServer::getListenerInfo() for the description of the hash returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2298,13 +2327,17 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         description of the hash returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
         @ref httpserverhttp3)
 
         @note if \a sock begins with a "/" character then it is assumed to be a UNIX socket path and the \a family
-        key is ignored
+        key is ignored; the listener removes the file at that path and creates the socket there
 
         @note By default (\c sync: \c True), this method blocks until async I/O is ready to accept connections.
         Set \c sync: \c False in \a opts to add multiple listeners without blocking, then call
@@ -2335,6 +2368,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         HttpServer::HttpServer::getListenerInfo() for the description of the hash returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -8585,6 +8622,14 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         self.name = opts.name;
         self.handleRequest = handleRequest;
         handler_view = new HttpListenerHandlerView(self);
+        # the locations are the caller's input, also for a server that the host lent, and also when the certificate
+        # is given as well: the listener reads them again when its certificate is reloaded (qore#6980)
+        if (opts.cert_loc) {
+            FileLocationHandler::checkCallerLocation(opts.cert_loc);
+        }
+        if (opts.key_loc) {
+            FileLocationHandler::checkCallerLocation(opts.key_loc);
+        }
         if (opts.cert_loc && !opts.cert) {
             opts += http_get_ssl_objects(opts.cert_loc, opts.key_loc, opts.key_password);
         }
@@ -8649,6 +8694,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             } else {
                 socket = opts.node;
                 if (opts.node =~ /^\//) {
+                    # the path of a UNIX domain socket is a file that the listener removes and creates: refused to a
+                    # caller restricted from the file system (qore#6980)
+                    check_caller_file_access(sprintf("the UNIX socket path %y of a listener", opts.node));
                     # try to unlink the file first if it's a UNIX domain socket
                     unlink(opts.node);
                     bindUNIX(opts.node);
@@ -11567,26 +11615,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             phi.clear();
         }
 
-        # Some handlers report persistence that legitimately toggles
-        # per-request (e.g. a handler that pins a thread only for the
-        # duration of an open transaction) while the underlying client
-        # connection continues to carry further persistent requests
-        # multiplexed over the same HTTP/2 stream set or HTTP/3 QUIC
-        # session.  For such handlers, tearing the dedicated thread down
-        # (and deregistering the persistent queue) on every per-request
-        # persistence clear races the next in-flight request on the same
-        # multiplexed connection: it is dispatched to a fresh pool thread
-        # that has none of the dedicated thread's thread-local resources.
-        # When the handler asks to keep the connection dedicated for its
-        # full lifetime, the dedicated thread is released only on
-        # connection close, an explicit end-of-session request, or the
-        # idle TTL (the contract documented in the QUEUE-TIMEOUT branch
-        # below).  The persistent-queue filter (getPersistentQueueFilter())
-        # already restricts which requests are routed to the dedicated
-        # thread, so unrelated requests on the same connection are
-        # unaffected.  Default handler behaviour (one-shot persistence) is
-        # unchanged: the flag stays False and the dedicated thread is
-        # released as soon as persistence clears.
+        # An HTTP/1.x handler can retain thread affinity between transactions on this connection. All requests on
+        # the connection continue to use its queue while the thread is dedicated.
         bool keep_connection_dedicated =
             phi.handler && phi.handler.keepPersistentConnectionDedicated();
 
@@ -12134,8 +12164,9 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
     /** The variant without the handler cannot tell whose connection it removes, so it is refused to code that may
         act only on what it owns (see checkAnyOwner()); such code calls removeExternalDedicatedSocket(softstring,
         AbstractHttpSocketHandlerInterface) with its own handler, as the standard socket handlers do.  Trusted code
-        that a sandbox without an isolation domain governs only for its resource limits, interrupts or I/O policy, and
-        code that is restricted only by the parse options of its Program, with no sandbox, may use it.
+        that only sandboxes at the @ref Qore::QSEL_CODE_SAFETY "code-safety" enforcement level govern (for their
+        resource limits, interrupts or I/O policy), and code that is restricted only by the parse options of its
+        Program, with no sandbox, may use it.
 
         @throw HTTPLISTENER-ACCESS-ERROR the calling code is restricted or the code of a tenant
     */
@@ -12188,8 +12219,8 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
     /** As removeExternalDedicatedSocket(softstring), the variant without the handler cannot tell whose session it
         closes, so it is refused to code that may act only on what it owns (see checkAnyOwner()); such code calls
         signalPersistentSessionClose(softstring, AbstractHttpRequestHandler) with its own handler.  As there, trusted
-        code that a sandbox without an isolation domain governs, and code that is restricted only by the parse options
-        of its Program, may use it.
+        code that only sandboxes at the @ref Qore::QSEL_CODE_SAFETY "code-safety" enforcement level govern, and code
+        that is restricted only by the parse options of its Program, may use it.
 
         @throw HTTPLISTENER-ACCESS-ERROR the calling code is restricted or the code of a tenant
     */
@@ -12211,12 +12242,16 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
         code that acts for it (a governing sandbox refuses uncontrolled APIs, see
         @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()", also through the sandbox that the
         thread carries for restricted code, see @ref Qore::SandboxManager::createsSharedObjects()
-        "SandboxManager::createsSharedObjects()"), and to the code of a tenant (a governing sandbox has an
-        @ref sandbox_isolation_domains "isolation domain", as @ref Qore::SandboxManager::getCallerIsolationDomain()
-        "SandboxManager::getCallerIsolationDomain()" resolves it), whose sandbox may allow uncontrolled APIs.  Trusted
-        code that a sandbox without an isolation domain governs only for its resource limits, interrupts or I/O policy
-        is allowed.  The check fails closed: code that the sandboxes of more than one tenant govern together belongs to
-        no tenant and is refused.
+        "SandboxManager::createsSharedObjects()"), and to the code of a tenant, whose sandbox may allow uncontrolled
+        APIs: code that the owner rules apply to, as for the other owner checks of the sandbox (a governing sandbox has
+        the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION", the default of a new sandbox,
+        with or without an @ref sandbox_isolation_domains "isolation domain"; see
+        @ref Qore::SandboxManager::isTenantIsolated() "SandboxManager::isTenantIsolated()" and
+        @ref sandbox_enforcement_level).  Trusted code that only sandboxes at the enforcement level
+        @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" govern (for their resource limits, interrupts or I/O policy) is
+        allowed, also with an isolation domain.  The strictest level of the sandboxes that govern the code decides, also
+        for code that the sandboxes of more than one tenant govern together, and the check fails closed: sandboxed code
+        that no sandbox manager governs is refused.
 
         @param what what the refused code can do instead, for the message of the exception
 
@@ -12225,18 +12260,9 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
     private:internal static checkAnyOwner(string what) {
         # isRestricted() first: createsSharedObjects() answers that the code is not restricted when its sandbox cannot
         # be resolved
-        bool refused = SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects();
-        if (!refused) {
-            try {
-                refused = exists SandboxManager::getCallerIsolationDomain();
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "SANDBOX-ISOLATION-ERROR") {
-                    rethrow;
-                }
-                refused = True;
-            }
-        }
-        if (refused) {
+        # the code of a tenant: the owner rules apply to it (qore#6842)
+        if (SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects()
+            || SandboxManager::isTenantIsolated()) {
             throw "HTTPLISTENER-ACCESS-ERROR", sprintf("restricted code and the code of a tenant can %s", what);
         }
     }

@@ -1,0 +1,24 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q6954ProcInfo.qm - test module: a library module that declares the EXTERNAL_INFO functional domain and reads the
+# process-information variables of its own Program for its callers (qore#6954)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module Q6954ProcInfo {
+    version = "1.0";
+    desc = "test module reading the process-information variables of its own Program";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+    domains = "EXTERNAL_INFO";
+}
+
+#! The public definitions of the test module
+public namespace Q6954ProcInfo {
+    #! returns the module's ENV (the test's variable), ARGV and QORE_ARGV as the module's code reads them
+    public string sub get_info() {
+        return sprintf("ENV=%s ARGV=%d QORE_ARGV=%d", ENV.Q6954_PROCESS_INFO_VAR ?? "-", ARGV.size(),
+            QORE_ARGV.size());
+    }
+}

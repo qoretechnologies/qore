@@ -1,7 +1,9 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # module of aot-dependency-domains.qtest: a module that declares the locale control domain, restricts it again after
-# its header where the loading code defines DD_HOST_DEFINE, and requires DdSxI: DdSxI keeps the restriction (qore#6351)
+# its header in a conditional on DD_HOST_DEFINE, a define that the loading code sets, and requires DdSxI: no define of
+# the loading code reaches the module's Program (qore#5810), so the conditional is not taken and DdSxI is relieved,
+# from source and compiled alike (qore#6351)
 
 %modern
 

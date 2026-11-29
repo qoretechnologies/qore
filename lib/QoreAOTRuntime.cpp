@@ -7981,6 +7981,21 @@ static bool qore_aot_check_ir_value_ids(const QoreIRFunction& func, std::string&
                     }
                 }
             }
+            // the values that the frame's exit releases before an iterator (qore#7930), and the temporaries of a
+            // fold's expression, which it releases before them (qore#7976)
+            if (const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(inst.get())) {
+                for (const QoreIRValue& v : create->exit_release_values) {
+                    if (!checkRequiredId(v.id, *inst, "an exit-released")) {
+                        return false;
+                    }
+                }
+                // an invalid value (id 0) separates their temp scopes
+                for (const QoreIRValue& v : create->exit_release_temps) {
+                    if (v.id && !checkRequiredId(v.id, *inst, "an exit-released temporary")) {
+                        return false;
+                    }
+                }
+            }
             if (const auto* path = qore_ir_inst_cast<const QoreIRLValuePathInstruction*>(inst.get())) {
                 for (const LVPathStep& step : path->path) {
                     if (!checkId(step.operand_idx, *inst, "a path", true)) {
@@ -8106,6 +8121,78 @@ bool qore_aot_read_ir_catch_tables(const uint8_t*& ptr, const uint8_t* end, Qore
                 return false;
             }
         }
+    }
+    // the values that the frame's exit releases before the iterator of a fold (see
+    // QORE_AOT_EXIT_RELEASE_VALUES_VERSION, qore#7930), which the reader requires: only for an iterator that the exit
+    // releases before the handlers; their ids are checked with those of the instructions (qore_aot_check_ir_value_ids())
+    static_assert(QORE_AOT_EXIT_RELEASE_VALUES_VERSION <= QORE_AOT_BINARY_MIN_VERSION,
+        "the reader requires the exit releases of a serialized IR function");
+    if (!need(4, "exit release", "count")) {
+        return false;
+    }
+    uint32_t count = QoreAOTBinaryReader::readU32(ptr);
+    if (count > total) {
+        error = "the exit release table has more entries than the function has instructions";
+        return false;
+    }
+    std::unordered_set<const QoreIRInstruction*> released;
+    for (uint32_t i = 0; i < count; ++i) {
+        // a u16 block, a u16 instruction and a u16 value count, then the values, and a u16 count of the temporaries
+        // of a fold's expression, then the temporaries (qore#7976)
+        if (!need(6, "exit release", "entry")) {
+            return false;
+        }
+        uint16_t block = QoreAOTBinaryReader::readU16(ptr);
+        uint16_t inst = QoreAOTBinaryReader::readU16(ptr);
+        uint16_t nvalues = QoreAOTBinaryReader::readU16(ptr);
+        if (block >= func.blocks.size() || inst >= func.blocks[block]->instructions.size()) {
+            error = "an entry of the exit release table is beyond the instructions of the function";
+            return false;
+        }
+        auto* create = qore_ir_inst_cast<QoreIRIteratorCreateInstruction*>(
+            func.blocks[block]->instructions[inst].get());
+        if (!create || create->restore_on_exception_exit != QoreIRExceptionExitRestore::BeforeHandlers) {
+            error = "an entry of the exit release table is not an iterator that the frame's exit releases";
+            return false;
+        }
+        if (!released.insert(create).second) {
+            error = "the exit release table gives an iterator twice";
+            return false;
+        }
+        if (!need(static_cast<size_t>(nvalues) * 4 + 2, "exit release", "values")) {
+            return false;
+        }
+        create->exit_release_values.reserve(nvalues);
+        for (uint16_t v = 0; v < nvalues; ++v) {
+            create->exit_release_values.push_back(QoreIRValue(QoreAOTBinaryReader::readU32(ptr)));
+        }
+        uint16_t ntemps = QoreAOTBinaryReader::readU16(ptr);
+        if (!nvalues && !ntemps) {
+            error = "the exit release table gives an iterator with no values";
+            return false;
+        }
+        if (!need(static_cast<size_t>(ntemps) * 4, "exit release", "temporaries")) {
+            return false;
+        }
+        create->exit_release_temps.reserve(ntemps);
+        for (uint16_t v = 0; v < ntemps; ++v) {
+            create->exit_release_temps.push_back(QoreIRValue(QoreAOTBinaryReader::readU32(ptr)));
+        }
+    }
+    // the releases of the exception cleanup of functional operators (see QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION,
+    // qore#7975), which the reader requires: only a ReleaseOwnedTemp
+    static_assert(QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION <= QORE_AOT_BINARY_MIN_VERSION,
+        "the reader requires the exception cleanup releases of a serialized IR function");
+    std::unordered_map<const QoreIRInstruction*, uint32_t> cleanup_releases;
+    if (!readTable(cleanup_releases, "exception cleanup release")) {
+        return false;
+    }
+    for (const auto& i : cleanup_releases) {
+        if (i.first->opcode != QoreIROpcode::ReleaseOwnedTemp || i.second != 1) {
+            error = "an entry of the exception cleanup release table is not a release of a temporary";
+            return false;
+        }
+        const_cast<QoreIRInstruction*>(i.first)->exception_cleanup_release = true;
     }
     return true;
 }
@@ -10898,9 +10985,29 @@ static void inheritAOTModulePathLists(QoreProgram* local_pgm, QoreProgram* paren
         // is not trusted that loads it, nor through the directories of the modules found with them; a library
         // module's own Program has only library code's own
         const qore_program_private* parent_priv = qore_program_private::get(*parent_pgm);
+        const std::set<std::string>& tenant = parent_priv->tenant_module_paths;
+        qore_program_private::getEffectiveModulePathLists(parent_pgm, parent_prepended, parent_appended);
         if (!qore_module_init_untrusted_loader() || parent_priv->library_module) {
-            qore_program_private::getEffectiveModulePathLists(parent_pgm, parent_prepended, parent_appended);
+            // the directories that code that is not trusted added stay its choice in the module's Program
+            // (qore#7908); marked before they are added
+            local_priv->tenant_module_paths.insert(tenant.begin(), tenant.end());
+        } else {
+            // library code that code that is not trusted loads takes only the directories that the host added, not
+            // those that that code added (qore#7908)
+            auto is_tenant = [&tenant] (const std::string& dir) -> bool {
+                return tenant.find(dir) != tenant.end();
+            };
+            parent_prepended.erase(std::remove_if(parent_prepended.begin(), parent_prepended.end(), is_tenant),
+                parent_prepended.end());
+            parent_appended.erase(std::remove_if(parent_appended.begin(), parent_appended.end(), is_tenant),
+                parent_appended.end());
         }
+    }
+    // the module's own compiled directives, as applyModulePathDirective() records them for a source module: those of
+    // a Program whose code is not trusted are that code's choice (qore#7908); marked before they are added
+    if (!local_priv->library_module && qore_program_code_is_untrusted(local_pgm)) {
+        local_priv->tenant_module_paths.insert(module_prepended.begin(), module_prepended.end());
+        local_priv->tenant_module_paths.insert(module_appended.begin(), module_appended.end());
     }
 
     // Source modules inherit the importing Program's path lists, then apply

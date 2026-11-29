@@ -584,8 +584,10 @@ sub run_t() {
         sf.write(sprintf(Header + "public namespace %s {\n}\n", shadowed, shadowed));
         sf.close();
 
-        string thrower = writeModules("A").throw;
-        string code = sprintf("%%append-module-path %y
+        # each restricted Program requires a module of its own from the directory that it adds to its own module
+        # path: such a module is its own, which no other Program gets (qore#7908)
+        code get_code = string sub (string thrower) {
+            return sprintf("%%append-module-path %y
 %%append-module-path %y
 %%requires reflection
 %%requires %s
@@ -615,6 +617,7 @@ result.cls_loc = Class::forName(\"%s::Thrower\").getMethod(\"throwIt\").getVaria
 %%append-module-path %y
 %%append-module-path %y
 ", mod_dir, aot_dir, thrower, shadow_dir + DirSep + shadowed + ".qm", thrower, thrower, stale_dir, dep2_dir);
+        };
         string stale_all = "try {
     load_module(\"%s\");
 } catch (hash<ExceptionInfo> ex) {
@@ -632,8 +635,9 @@ try {
         string dir = mod_dir + DirSep;
         foreach hash<auto> m in (Modes.pairIterator()) {
             string label = "restricted " + m.key;
+            string thrower = writeModules("AR" + m.key).throw;
             Program p = newProgram(PO_NO_EXTERNAL_INFO, m.value);
-            p.parse(code + sprintf(stale_all, "MpStaleR")
+            p.parse(get_code(thrower) + sprintf(stale_all, "MpStaleR")
                 + (m.key == "ast" ? sprintf(stale_code, "MpStaleFbR", "MpStale2R") : ""), "top-level");
             p.run();
             hash<auto> result = p.getGlobalVariable("result");
@@ -675,8 +679,9 @@ try {
         # that such a Program loads is not checked again for the restricted Programs)
         foreach hash<auto> m in (Modes.pairIterator()) {
             string label = "other restriction " + m.key;
+            string thrower = writeModules("AU" + m.key).throw;
             Program p = newProgram(PO_NO_PROCESS_CONTROL, m.value);
-            p.parse(code + sprintf(stale_all, "MpStaleU")
+            p.parse(get_code(thrower) + sprintf(stale_all, "MpStaleU")
                 + (m.key == "ast" ? sprintf(stale_code, "MpStaleFbU", "MpStale2U") : ""), "top-level");
             p.run();
             hash<auto> result = p.getGlobalVariable("result");

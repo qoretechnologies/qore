@@ -131,6 +131,16 @@ DLLLOCAL bool qore_ir_collect_handler_written_locals(const QoreIRFunction& ir_fu
 */
 DLLLOCAL bool qore_ir_function_may_deopt(const QoreIRFunction& ir_func);
 
+//! Splits the large function \a fn into a coordinator and bounded helpers before its JIT compilation (qore#6379)
+/** Outlines regions of \a fn, a private copy of a function's IR, with the outliner of qcc (lib/QoreAOT.cpp,
+    design/aot-function-outlining.md): \a fn becomes the coordinator, which calls its helpers
+    (QoreIRFunction::jit_split_helpers), and its QoreIRFunction::ast_visible_body_locals gives the body locals that the
+    wrapper of its native code instantiates, which include the IR-only locals that a helper shares with it.
+
+    @return true if the function was split; false with the reason in \a why if not, when \a fn is unchanged
+*/
+DLLLOCAL bool qore_jit_split_function(QoreIRFunction& fn, std::string& why);
+
 //! Sets QoreIRFunction::param_take_over of \a ir_func for the \a num_params parameters \a params of its signature
 /** The AST interpreter's parameter takes the caller's temporary argument over (UserVariantBase::setupCall()), so a
     write to the parameter releases the argument, and the destructor of an object that the caller no longer holds runs
@@ -4218,6 +4228,28 @@ public:
     FunctionalOperator* iterator_func;  //!< Optional functional operator for lazy evaluation
     //! Interpreter-only: a plain source borrow ends here, at the adjacent ReleasePlainLocalRead.
     bool interpreter_ends_source_borrow = false;
+    //! Values that the frame's exit on an exception releases, in this order, before the iterator while it is active
+    //! (restore_on_exception_exit is QoreIRExceptionExitRestore::BeforeHandlers): the accumulator of a fold (its Phi
+    //! and the Phi's incoming values) and then its element, as the AST interpreter's fold releases its argument list
+    //! before its functional iterator when the exception unwinds it (qore#7930)
+    /** They are not operands: the loop defines them after this instruction, so the exit releases the reference that
+        the frame holds in their slots, if any, as ReleaseOwnedTemp releases a temporary.  Only a fold with no
+        exception cleanup of its own has them: with a handler of the function around it, its cleanup releases them.
+    */
+    std::vector<QoreIRValue> exit_release_values;
+    //! The temporaries of a fold's expression, which the frame's exit on an exception releases before the
+    //! exit_release_values, while the iterator is active: the values that the instructions of the fold's body define,
+    //! in their order, when the expression has a temp scope of its own (QoreIRLowering::lowerElementExpression()), as
+    //! the AST interpreter's fold releases the temporaries of the element (the source of an inner fold, a temporary
+    //! that a method is called on) while the exception unwinds its expression, before its argument list (qore#7976)
+    /** The values of each temp scope of the body are given in their order, the scopes last opened first, separated
+        by an invalid value (id 0), as the AST interpreter releases the temporaries of an inner scope first.  They are
+        released as the exit_release_values are, the values of each scope in the order that
+        qore_ir_order_exception_release() gives for them in this order, as the frame's exit orders the temporaries of a
+        statement; a value whose slot holds no reference of the frame is left out.  Only a fold with no exception cleanup of its own has them, as the
+        exit_release_values.
+    */
+    std::vector<QoreIRValue> exit_release_temps;
 };
 
 //! Advances iterator and branches based on done status
@@ -5258,6 +5290,15 @@ public:
         return cost == 1 ? 0 : cost;
     }
 
+    //! Forgets the sizes that getInstructionCount() and getHandlerCostEstimate() memoized
+    /** For a function whose blocks a transform changed, which no other thread reads: the private copy of a function's
+        IR that the JIT splits (qore_jit_split_function())
+    */
+    void resetSizeCaches() {
+        cached_instruction_count.store(0, std::memory_order_relaxed);
+        cached_handler_cost.store(0, std::memory_order_relaxed);
+    }
+
     QoreIRBasicBlock* createBlock(const std::string& block_name) {
         auto block = std::make_unique<QoreIRBasicBlock>(block_name);
         QoreIRBasicBlock* ptr = block.get();
@@ -5324,7 +5365,9 @@ public:
     //! @param value SSA value to query
     //! @return facts for @p value, or nullptr when no fact slot exists
     const QoreIRValueFacts* getValueFacts(QoreIRValue value) const {
-        return value.isValid() && value.id < value_facts.size() ? &value_facts[value.id] : nullptr;
+        // an outlined helper's instructions keep the values of its coordinator, and their facts
+        const std::vector<QoreIRValueFacts>& facts = value_facts_owner ? value_facts_owner->value_facts : value_facts;
+        return value.isValid() && value.id < facts.size() ? &facts[value.id] : nullptr;
     }
 
     const std::string& getDisplayName() const {
@@ -5357,6 +5400,27 @@ public:
     std::string aot_symbol_owner;
     //! Transient native helper signature, set only when the helper releases one of its owner's root locals.
     bool takes_body_entry_location = false;
+    //! the helpers of a function split before its JIT compilation (qore_jit_split_function(), qore#6379)
+    /** Owned by the coordinator, the private copy of the function's IR, as long as the native code compiled from them
+        exists (see UserVariantBase::jit_owned_ir)
+    */
+    std::vector<std::unique_ptr<QoreIRFunction>> jit_split_helpers;
+    //! the locals that the JIT code of the coordinator of a split function instantiates at its entry and uninstantiates
+    //! at its exits, in their declaration order (qore#6379)
+    /** The IR-only locals that a helper shares with its coordinator are on the runtime stack in both, and the wrapper of
+        the native code (UserVariantBase::evalTiered(), execJITWithDeopt()) instantiates only the body locals that the
+        published IR keeps there: the coordinator instantiates these itself, and the coordinator and the helpers read
+        them as pre-instantiated locals
+    */
+    std::vector<LocalVar*> jit_entry_runtime_locals;
+    //! the body locals that the wrapper of the native code of a function split before its JIT compilation
+    //! instantiates: the published IR's ast_visible_body_locals, copied to the private copy that the split transforms
+    //! (qore#7994)
+    /** qore_jit_split_function() takes the coordinator's entry locals from it, so that the locals that the split code
+        reads on the runtime stack are instantiated by exactly one of the two whatever the private copy's own
+        classification of its locals is (the private copy is optimized apart from the published IR)
+    */
+    std::vector<LocalVar*> jit_wrapper_body_locals;
     //! the count of the on_block_exit handlers lowered for this function; numbers their names deterministically
     uint32_t handler_name_seq = 0;
     //! Source QoreFunction this IR was lowered from.
@@ -5456,6 +5520,14 @@ public:
     /** AOT persists the optimized instruction stream; deserialized functions
         can conservatively operate without these facts. */
     std::vector<QoreIRValueFacts> value_facts{1};
+    //! the function whose value facts are those of this one: the coordinator of an outlined helper
+    /** The facts carry the semantics of the values, not only optimizations: a value with a native representation has
+        no owner in the statement that reads it, and the IR forwards it to later statements (qore#7372); without the
+        facts, the helper's native code read such a value from a local as a value borrowed from it, which a later write
+        to the local released before its use.  The coordinator outlives the lowering of its helpers (AOT and JIT,
+        qore#6379)
+    */
+    const QoreIRFunction* value_facts_owner = nullptr;
 
     //! LoadLocal values positively proven assigned and exact boxed by CFG analysis.
     /** This is intentionally separate from value_facts: parse-derived facts can

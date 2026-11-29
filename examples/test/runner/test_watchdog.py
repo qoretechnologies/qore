@@ -383,14 +383,16 @@ class SharedOutputTest(unittest.TestCase):
             b_release = tree.root / "b-release"
             os.mkfifo(b_running)
             os.mkfifo(b_release)
+            # each reader reads the line written, not up to the end of the FIFO, which a read that waits when the
+            # writer closes can miss on macOS (#8000)
             tree.add_test("waits.qtest", f"""\
                 with open({str(b_running)!r}, "w") as f:
                     f.write("running\\n")
-                open({str(b_release)!r}).read()
+                open({str(b_release)!r}).readline()
                 print("test b ended", flush=True)
                 """, "b")
             tree.add_test("ends.qtest", f"""\
-                open({str(b_running)!r}).read()
+                open({str(b_running)!r}).readline()
                 print("test a ended", flush=True)
                 """, "a")
             # both runners write to this shell's output, a pipe
@@ -440,7 +442,9 @@ class InterruptedRunnerTest(unittest.TestCase):
                     os.close(fd)
                 ready_fd, alive_fd = write_ends
                 # the test tells the harness that it runs (the runner has made its files and started its watchdog by
-                # then) and blocks on a FIFO that only the harness's cleanup writes
+                # then) and blocks on a FIFO that only the harness's cleanup writes: it reads one byte of it, which the
+                # cleanup writes for each test, not up to its end, which a read that waits when the writer closes can
+                # miss on macOS (#8000)
                 hold = tree.root / "hold"
                 os.mkfifo(hold)
                 for number in range(1, jobs + 1):
@@ -449,7 +453,7 @@ class InterruptedRunnerTest(unittest.TestCase):
                         import os
                         {(chr(10) + " " * 24).join(line.format(ready=ready_fd, alive=alive_fd) for line in test_source)}
                         os.write({ready_fd}, b"running\\n")
-                        open({str(hold)!r}).read()
+                        os.read(os.open({str(hold)!r}, os.O_RDONLY), 1)
                         """)
                 env = tree.env()
                 if jobs > 1:
@@ -515,12 +519,17 @@ class InterruptedRunnerTest(unittest.TestCase):
                 # does not end
                 if runner is not None:
                     end_session(runner)
-                # a test that is left (after a failure) is released from its FIFO, if it waits there
+                # a test that is left (after a failure) is released from its FIFO, if it waits there: a byte for each
                 try:
-                    os.close(os.open(tree.root / "hold", os.O_WRONLY | os.O_NONBLOCK))
+                    hold_fd = os.open(tree.root / "hold", os.O_WRONLY | os.O_NONBLOCK)
                 except OSError as e:
                     if e.errno not in (errno.ENXIO, errno.ENOENT):
                         raise
+                else:
+                    try:
+                        os.write(hold_fd, b"x" * jobs)
+                    finally:
+                        os.close(hold_fd)
                 for fd in write_ends + [ready_r, alive_r, trap_report if second_signal else None]:
                     if fd is not None:
                         os.close(fd)
@@ -868,7 +877,7 @@ class OrphanedWatchdogTest(unittest.TestCase):
         import os
         alive = open(os.path.join(os.environ["TREE"], "test-alive"), "w")
         os.write(50, ("running %d\\n" % os.getpid()).encode())
-        open(os.path.join(os.environ["TREE"], "hold")).read()
+        open(os.path.join(os.environ["TREE"], "hold")).readline()
         """
 
     def run_orphan(self, mode, test=TEST, wait=120):
@@ -1205,9 +1214,14 @@ class EventFdCheckTest(unittest.TestCase):
     (qore#7931).  These cases run the watchdog's functions from run_tests.sh in bash, whose "[" is replaced with a
     function that answers for /dev/fd/4 as that stat() did: for another process's descriptor 4, a regular file (dash,
     the sh of Debian and Ubuntu, does not take "[" as the name of a function).
+
+    The function is defined before bash enters POSIX mode, as the run_tests.sh functions run in it: bash before 5.3
+    (5.2 of Ubuntu 24.04, 3.2 of macOS) refuses a function named "[" in POSIX mode ("`[': not a valid identifier"),
+    and calls one defined before.  As bash then starts outside POSIX mode, where "bash -c" sources the file that
+    BASH_ENV names, it runs without BASH_ENV.
     """
 
-    # the stand-in for "[", given the regular file that it describes for /dev/fd/4
+    # the stand-in for "[", given the regular file that it describes for /dev/fd/4; then POSIX mode
     STAND_IN = """\
         [() {{
             if command [ "$#" -eq 3 ] && command [ "$2" = /dev/fd/4 ]; then
@@ -1216,6 +1230,7 @@ class EventFdCheckTest(unittest.TestCase):
             fi
             command [ "$@"
         }}
+        set -o posix
         """
 
     def bash(self):
@@ -1224,6 +1239,13 @@ class EventFdCheckTest(unittest.TestCase):
             self.skipTest("no bash, whose \"[\" can be replaced")
         return bash
 
+    @staticmethod
+    def bash_env():
+        """the environment of the bash runs: without BASH_ENV, whose file bash -c would source before the script"""
+        env = dict(os.environ)
+        env.pop("BASH_ENV", None)
+        return env
+
     def run_watchdog(self, command, limit=30):
         bash = self.bash()
         with tempfile.TemporaryDirectory(prefix="qore-runner-watchdog-") as directory:
@@ -1231,9 +1253,10 @@ class EventFdCheckTest(unittest.TestCase):
             other.write_text("")
             stand_in = textwrap.dedent(self.STAND_IN.format(other=other))
             # the stand-in answers as it should: a descriptor 4 that is a FIFO is shown as a regular file
-            check = run_in_session([bash, "--posix", "-c", stand_in + 'mkfifo check; exec 4<>check; '
-                                    '[ -e /dev/fd/4 ] && ! [ -p /dev/fd/4 ] && [ -p check ] && echo stand-in'],
-                                   60, cwd=directory, capture_output=True, text=True)
+            check = run_in_session([bash, "-c", stand_in + 'mkfifo check; exec 4<>check; '
+                                    '[ -e /dev/fd/4 ] && ! [ -p /dev/fd/4 ] && [ -p check ] && shopt -qo posix && '
+                                    'echo stand-in'],
+                                   60, cwd=directory, env=self.bash_env(), capture_output=True, text=True)
             self.assertEqual("stand-in\n", check.stdout, check.stderr)
             timeout = "timeout" if shutil.which("timeout") else "gtimeout"
             script = stand_in + textwrap.dedent(f"""\
@@ -1254,10 +1277,27 @@ class EventFdCheckTest(unittest.TestCase):
                 echo "run_with_watchdog: $? WATCHDOG_TEST_EXIT=$WATCHDOG_TEST_EXIT" \\
                     "WATCHDOG_TIMED_OUT=$WATCHDOG_TIMED_OUT WATCHDOG_ERROR=$WATCHDOG_ERROR"
                 """)
-            result = run_in_session([bash, "--posix", "-c", script], 120, cwd=directory, capture_output=True,
-                                    text=True)
+            result = run_in_session([bash, "-c", script], 120, cwd=directory, env=self.bash_env(),
+                                    capture_output=True, text=True)
             result.output = result.stdout + result.stderr
             return result
+
+    def test_bash_env_of_the_caller_is_not_sourced(self):
+        # a BASH_ENV file of the caller would run before the stand-in and the watchdog functions; this one says so
+        with tempfile.TemporaryDirectory(prefix="qore-runner-bash-env-") as directory:
+            bash_env = Path(directory) / "bash-env"
+            bash_env.write_text('echo "BASH_ENV was sourced"\n')
+            saved = os.environ.get("BASH_ENV")
+            os.environ["BASH_ENV"] = str(bash_env)
+            try:
+                result = self.run_watchdog("sh -c 'echo test ran to its end'")
+            finally:
+                if saved is None:
+                    del os.environ["BASH_ENV"]
+                else:
+                    os.environ["BASH_ENV"] = saved
+        self.assertNotIn("BASH_ENV was sourced", result.output)
+        self.assertIn("run_with_watchdog: 0 WATCHDOG_TEST_EXIT=0 WATCHDOG_TIMED_OUT=0 WATCHDOG_ERROR=0", result.output)
 
     def test_a_fifo_that_stat_of_dev_fd_does_not_show_is_still_the_fifo(self):
         result = self.run_watchdog("sh -c 'echo test ran to its end'")

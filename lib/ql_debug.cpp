@@ -70,6 +70,8 @@
 #include <map>
 #include <memory>
 #include "qore/intern/QC_Counter.h"
+#include "qore/intern/QC_CancellationScope.h"
+#include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QC_LazySharedValue.h"
 #include "qore/intern/QC_Datasource.h"
 #include "qore/intern/QC_DatasourcePool.h"
@@ -10789,18 +10791,79 @@ public:
     //! The number of signals that the handler of runSilentTargetInterrupted() received
     static inline std::atomic<int> silent_target_signals{0};
 
+    //! The number of the next calls of poll() by silentTargetPoll() that fail with EINTR without being made (qore#7959)
+    static inline std::atomic<int> silent_target_poll_eintr{0};
+
+    //! The number of the next connect() calls of silentTargetConnect() that are reported as interrupted (qore#7959)
+    /** The connect() is made, and its handshake, which goes on in the background when a signal interrupts the call,
+        is done when it returns (on the loopback interface): an interruption of the call is the same for the helper
+    */
+    static inline std::atomic<int> silent_target_connect_eintr{0};
+
+    //! Takes one of the interruptions that @p count holds; returns true if there was one
+    static bool silentTargetTakeEintr(std::atomic<int>& count) {
+        int n = count.load(std::memory_order_relaxed);
+        while (n > 0) {
+            if (count.compare_exchange_weak(n, n - 1, std::memory_order_relaxed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static void silentTargetSignalHandler(int) {
         silent_target_signals.fetch_add(1, std::memory_order_relaxed);
     }
 
-    //! The silent targets are made correctly when signals interrupt the calls of their helpers (qore#7732)
+    //! The silent targets are made correctly when signals interrupt the calls of their helpers (qore#7732, qore#7959)
     /** The tests run with signal handling on, so every interruptible call of a helper must be correct under EINTR: a
         poll() is restarted with the time that is left, and the connect() of a connection that a signal interrupted goes
-        on in the background (it is not repeated): the socket is polled for writability and its SO_ERROR is read.  A
-        second thread sends a signal to the test thread without pause, whose handler is installed without SA_RESTART,
-        until the helpers have restarted a number of interrupted calls; every target made must still be silent.
+        on in the background (it is not repeated): the socket is polled for writability and its SO_ERROR is read.
+
+        The helpers are first made to see a given number of interrupted poll() and connect() calls, which they must
+        each restart exactly once, whatever the load of the machine (a signal interrupts a call only if it comes while
+        the call blocks, which a loaded machine makes rare: qore#7959).  Then a second thread sends a signal to the
+        test thread without pause, whose handler is installed without SA_RESTART, while a fixed number of targets is
+        made; every target made must still be silent.
     */
     static void runSilentTargetInterrupted(UnitTestCounters& c) {
+        // the interrupted calls of the helpers, independent of the scheduling of the machine
+        {
+            const std::string when = " (interrupted calls)";
+            constexpr int polls = 6;
+            constexpr int connects = 4;
+            const int before = silent_target_restarts.load();
+            silent_target_poll_eintr.store(polls);
+            silent_target_connect_eintr.store(connects);
+            int made = 0;
+            bool all_made = true;
+            // each target pair makes several calls of each helper; the bound only guards against a helper that
+            // stopped calling them
+            for (int i = 0; i < 64 && (silent_target_poll_eintr.load() || silent_target_connect_eintr.load()); ++i) {
+                std::vector<int> fds;
+                struct sockaddr_in sa = {};
+                bool ok = makeTargetPair(c, fds, sa, true, when);
+                for (int fd : fds) {
+                    ::close(fd);
+                }
+                if (!ok) {
+                    all_made = false;
+                    break;
+                }
+                ++made;
+            }
+            int polls_left = silent_target_poll_eintr.exchange(0);
+            int connects_left = silent_target_connect_eintr.exchange(0);
+            UT_ASSERT(c, all_made, ("every silent target is made while calls of its helpers are interrupted" + when
+                + " (" + std::to_string(made) + " made)").c_str());
+            UT_ASSERT(c, !polls_left && !connects_left, ("the helpers made the calls that were interrupted" + when
+                + " (" + std::to_string(polls_left) + " polls and " + std::to_string(connects_left)
+                + " connects left)").c_str());
+            UT_ASSERT(c, silent_target_restarts.load() - before == polls + connects, ("every interrupted call of the "
+                "helpers was restarted once" + when + " (" + std::to_string(silent_target_restarts.load() - before)
+                + " restarts of " + std::to_string(polls + connects) + ")").c_str());
+        }
+
         const std::string when = " (interrupted by signals)";
         struct sigaction act = {};
         act.sa_handler = silentTargetSignalHandler;
@@ -10817,9 +10880,10 @@ public:
         sigemptyset(&set);
         sigaddset(&set, SIGUSR2);
         pthread_sigmask(SIG_UNBLOCK, &set, &old_set);
-        const int before = silent_target_restarts.load();
         const int signals_before = silent_target_signals.load();
         pthread_t target = pthread_self();
+        // a signal that a thread sends to itself while it is unblocked is delivered before pthread_kill() returns
+        pthread_kill(target, SIGUSR2);
         std::atomic<bool> stop{false};
         std::thread storm([&stop, target]() {
             while (!stop.load(std::memory_order_relaxed)) {
@@ -10829,8 +10893,9 @@ public:
         });
         int made = 0;
         bool all_made = true;
-        auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-        while (silent_target_restarts.load() - before < 10 && std::chrono::steady_clock::now() < limit) {
+        // a fixed number of targets: how many calls the signals interrupt depends on the scheduling of the machine,
+        // and is not checked (the restarts are checked above)
+        for (int i = 0; i < 10; ++i) {
             std::vector<int> fds;
             struct sockaddr_in sa = {};
             bool ok = makeTargetPair(c, fds, sa, true, when);
@@ -10851,9 +10916,6 @@ public:
             + " (" + std::to_string(made) + " made)").c_str());
         UT_ASSERT(c, silent_target_signals.load() > signals_before, ("the signals were delivered to the test thread"
             + when).c_str());
-        UT_ASSERT(c, silent_target_restarts.load() - before >= 10, ("signals interrupted calls of the helpers, which "
-            "restarted them" + when + " (" + std::to_string(silent_target_restarts.load() - before) + " restarts)")
-            .c_str());
     }
 
     //! Waits for an event of a descriptor; a signal that interrupts the wait does not end it or lengthen it (qore#7732)
@@ -10867,7 +10929,14 @@ public:
         struct pollfd pfd = {fd, events, 0};
         int left_ms = limit_ms;
         while (true) {
-            int rc = ::poll(&pfd, 1, left_ms);
+            int rc;
+            if (silentTargetTakeEintr(silent_target_poll_eintr)) {
+                // an interruption before the event came (qore#7959)
+                rc = -1;
+                errno = EINTR;
+            } else {
+                rc = ::poll(&pfd, 1, left_ms);
+            }
             if (rc >= 0 || errno != EINTR) {
                 return rc;
             }
@@ -10889,7 +10958,11 @@ public:
     */
     static int silentTargetConnect(int fd, const struct sockaddr* sa, socklen_t salen) {
         if (!::connect(fd, sa, salen)) {
-            return 0;
+            if (!silentTargetTakeEintr(silent_target_connect_eintr)) {
+                return 0;
+            }
+            // reported as interrupted: the handshake is done, as it would be in the background (qore#7959)
+            errno = EINTR;
         }
         if (errno != EINTR) {
             return -1;
@@ -18357,6 +18430,78 @@ static void ut_scope_class_frames(UnitTestCounters& c, QoreProgram* parent) {
 
 //! Code compiled in a sandboxed Program that runs in another Program counts as the code of the sandboxed Program
 //! for the update scopes of shared objects (also while it runs the code that it called and after the scope opened),
+//! a cancellation scope that code compiled in a sandboxed Program creates where it runs in another Program (a foreign
+//! code entry, which enters no Program context) is released when the code's entry is removed, as at the return of a
+//! call into the sandboxed Program, and the Program that compiled the code is its creator (qore#7941 with qore#7202)
+static void ut_cancel_scope_foreign_code(UnitTestCounters& c, QoreProgram* parent) {
+    ExceptionSink xsink;
+    auto make_pgm = [parent]() -> QoreProgram* {
+        return parent ? new QoreProgram(parent, QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS))
+            : new QoreProgram(QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS));
+    };
+    QoreProgram* host = make_pgm();
+    QoreProgram* tenant = make_pgm();
+    QoreProgram* other = make_pgm();
+    QoreSandboxManager* sm = new QoreSandboxManager;
+    tenant->setSandboxManager(sm);
+    auto foreign_override = [](const QoreProgram* code_pgm) -> QoreCallParseOptionsOverride {
+        QoreCallParseOptionsOverride o;
+        o.code_pgm = code_pgm;
+        return o;
+    };
+    {
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        UT_ASSERT(c, !xsink, "foreign scope: the host is entered");
+        // a scope of the host's own code, which the foreign code's entry does not bound
+        qore_cancel_scope* own = qore_cancel_scope_enter(-1, "own", &xsink);
+        UT_ASSERT(c, own && !xsink, "foreign scope: the host's scope is created");
+        qore_cancel_scope* kept = nullptr;
+        qore_cancel_scope* not_sandboxed = nullptr;
+        {
+            // the tenant's code runs in the host, as a call of a user variant runs it (UserVariantExecHelper)
+            ProgramThreadCountContextHelper foreign_ctx(&xsink, host, true);
+            UT_ASSERT(c, !foreign_ctx.holdForeignCodeProgram(tenant, &xsink), "foreign scope: the tenant is held");
+            RuntimeParseOptionsOverrideHelper po(foreign_override(tenant));
+            kept = qore_cancel_scope_enter(-1, "kept", &xsink);
+            UT_ASSERT(c, kept && !xsink, "foreign scope: the tenant's code creates a scope");
+            if (kept) {
+                UT_ASSERT(c, kept->isCreatorProgram(tenant->getProgramId()),
+                    "foreign scope: the tenant is the creator of the scope");
+                UT_ASSERT(c, !kept->isCreatorProgram(host->getProgramId()),
+                    "foreign scope: the host is not the creator of the scope");
+                UT_ASSERT(c, kept->isActive(), "foreign scope: the scope is active in the call");
+            }
+        }
+        UT_ASSERT(c, kept && !kept->isActive(),
+            "foreign scope: the scope is released when the tenant's code has been left");
+        UT_ASSERT(c, kept && !qore_cancel_scope_cancel(kept, "later"),
+            "foreign scope: the released scope cannot be requested");
+        UT_ASSERT(c, own && own->isActive(), "foreign scope: the host's scope stays active");
+        {
+            // code of a Program that is not sandboxed sets no barrier: its scope bounds its caller's code as well
+            ProgramThreadCountContextHelper foreign_ctx(&xsink, host, true);
+            UT_ASSERT(c, !foreign_ctx.holdForeignCodeProgram(other, &xsink), "foreign scope: the other is held");
+            RuntimeParseOptionsOverrideHelper po(foreign_override(other));
+            not_sandboxed = qore_cancel_scope_enter(-1, "not sandboxed", &xsink);
+            UT_ASSERT(c, not_sandboxed && !xsink, "foreign scope: the other's code creates a scope");
+            UT_ASSERT(c, not_sandboxed && not_sandboxed->isCreatorProgram(other->getProgramId()),
+                "foreign scope: the other is the creator of its scope");
+        }
+        UT_ASSERT(c, not_sandboxed && not_sandboxed->isActive(),
+            "foreign scope: the scope of code that is not sandboxed stays active");
+        qore_cancel_scope_leave(not_sandboxed);
+        qore_cancel_scope_leave(kept);
+        qore_cancel_scope_leave(own);
+    }
+    UT_ASSERT(c, !xsink, "foreign scope: no exception");
+    xsink.clear();
+    sm->deref(nullptr);
+    other->waitForTerminationAndDeref(&xsink);
+    tenant->waitForTerminationAndDeref(&xsink);
+    host->waitForTerminationAndDeref(&xsink);
+    xsink.clear();
+}
+
 //! the per-Program cache, the check of a builtin's caller and the Program of the calling code (qore#7202)
 /** The code is entered as a call of a user variant enters it (a context that does not switch the Program, the hold
     of the Program that compiled the code and the override that records it), and as the options of a callback install
@@ -26548,6 +26693,14 @@ static QoreValue f_dbg_tz_set_zoneinfo_root(const QoreListNode* params, RuntimeC
 }
 
 //! Debug-only: returns the number of records that a session of a socket keeps for its streams, by kind
+//! Debug-only: returns the ID of the Program whose application the calling code's work belongs to (qore#7962)
+/** As the async I/O controller and the other owners of per-application work see it (qore_aio_caller_app_id()); 0 if
+    the work belongs to no application.  Tests use it to show which application a governed call's work belongs to.
+*/
+static QoreValue f_dbg_caller_app_id(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(qore_aio_caller_app_id());
+}
+
 /** The QUIC session with the given ID, or the HTTP/2 session of the socket if no ID is given.  Tests use it to show
     that a long-lived session does not keep records for the streams it has finished.  DEBUG builds only.
 */
@@ -26682,6 +26835,18 @@ static QoreValue f_dbg_async_io_fail_callback_worker_starts(const QoreListNode* 
 static QoreValue f_dbg_http_idle_clock_offset(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     qore_dbg_set_http_idle_clock_offset(get_param_value(params, 0).getAsBigInt());
     return QoreValue();
+}
+
+//! Debug-only: returns the number of times an HTTP/1 connection started its keep-alive idle time after a response
+static QoreValue f_dbg_http_idle_entries(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_http_idle_entries();
+}
+
+//! Debug-only: waits until HTTP/1 connections started their keep-alive idle time after a response at least the given
+//! number of times (see dbg_http_idle_entries()); False if the wait timed out (qore#7855)
+static QoreValue f_dbg_http_wait_idle_entries(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_wait_http_idle_entries(get_param_value(params, 0).getAsBigInt(),
+        get_param_value(params, 1).getAsBigInt());
 }
 
 //! Debug-only: makes the next hold of a timer callback fail as if its memory could not be allocated
@@ -33267,6 +33432,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_callback_caller_parse_options(c, rc.getProgram());
     ut_foreign_code_counts_for_scopes(c, rc.getProgram());
     ut_immediate_caller_foreign_code(c, rc.getProgram());
+    ut_cancel_scope_foreign_code(c, rc.getProgram());
     ut_restricted_contexts_count_for_scopes(c, rc.getProgram());
     ut_scope_class_frames(c, rc.getProgram());
 #ifdef DEBUG
@@ -35331,6 +35497,81 @@ static QoreValue f_dbg_get_cancel_check_count(const QoreListNode* params, Runtim
 /** A check looks up the manager only while an interrupt is requested of a sandbox manager, so a test uses this to
     verify that a check with no request pending makes no lookup.
 */
+//! returns the cancellation scope of a CancellationScope object (referenced private data), or nullptr with an
+//! exception raised
+static QoreCancellationScope* dbg_get_cancel_scope(const QoreListNode* params, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    QoreObject* obj = v.getType() == NT_OBJECT ? const_cast<QoreObject*>(v.get<const QoreObject>()) : nullptr;
+    QoreCancellationScope* cs = obj
+        ? static_cast<QoreCancellationScope*>(obj->getReferencedPrivateData(CID_CANCELLATIONSCOPE, xsink))
+        : nullptr;
+    if (!cs && !*xsink) {
+        xsink->raiseException("DBG-CANCEL-SCOPE-ERROR", "the argument is not a CancellationScope object");
+    }
+    return cs;
+}
+
+//! expires the deadline of a cancellation scope as the watchdog thread does at its deadline (issue #7941)
+/** Returns False if the scope has no scheduled deadline (it has none, it has been requested or released)
+*/
+static QoreValue f_dbg_cancel_scope_fire(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreCancellationScope* cs = dbg_get_cancel_scope(params, xsink);
+    if (!cs) {
+        return QoreValue();
+    }
+    bool rv = cs->get()->dbgFire();
+    cs->deref(xsink);
+    return rv;
+}
+
+//! returns the number of walks of the current thread's cancellation scopes made by its cancellation checks
+/** A check walks the scopes only when the scope bit of the thread is set, so a test uses this to verify that a check
+    with no request pending makes no walk
+*/
+static QoreValue f_dbg_get_cancel_scope_walk_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_cancel_scope_dbg_walk_count();
+}
+
+//! makes the next check of the current thread that finds no requested scope request the given scope between its
+//! walk and the clear of the thread's scope bit, as another thread could
+static QoreValue f_dbg_cancel_scope_clear_window(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreCancellationScope* cs = dbg_get_cancel_scope(params, xsink);
+    if (!cs) {
+        return QoreValue();
+    }
+    qore_cancel_scope* scope = cs->get();
+    scope->ref();
+    qore_cancel_scope_dbg_set_clear_window(scope);
+    cs->deref(xsink);
+    return QoreValue();
+}
+
+//! clears the cancellation scope bit of the current thread without walking its scopes, as if the request of one of
+//! them had not been published yet (as when the process forks right after the watchdog thread won the request)
+static QoreValue f_dbg_cancel_scope_drop_bit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_cancel_scope_dbg_drop_bit();
+    return QoreValue();
+}
+
+//! returns the release count of a TID (see ThreadEntry::release_count), which tells a thread from a later thread with
+//! the same TID; a TID that a child created with fork() abandons is released as well
+static QoreValue f_dbg_get_thread_release_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 tid = get_param_value(params, 0).getAsBigInt();
+    if (tid < 0 || tid >= MAX_QORE_THREADS) {
+        return xsink->raiseException("DBG-THREAD-ERROR", "TID " QLLD " is out of range", tid);
+    }
+    return static_cast<int64>(thread_list.getEntry(static_cast<int>(tid)).release_count);
+}
+
+//! returns the number of times the current thread reached the window of dbg_cancel_scope_clear_window()
+static QoreValue f_dbg_get_cancel_scope_clear_window_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_cancel_scope_dbg_clear_window_count();
+}
+
 static QoreValue f_dbg_get_cancel_sandbox_lookup_count(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return q_get_cancel_sandbox_lookup_count();
@@ -40665,6 +40906,11 @@ static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig
     return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
 }
 
+//! Returns the number of lists that exist in the process (qore#7466)
+static QoreValue f_dbg_live_list_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return (int64)qore_dbg_live_lists.load(std::memory_order_relaxed);
+}
+
 static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     qore_dbg_fail_next_program_entry(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
@@ -40739,6 +40985,15 @@ static QoreValue f_dbg_sandbox_fail_next_resolutions(const QoreListNode* params,
     qore_dbg_fail_next_sandbox_resolutions(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
+//! Makes the next count records of calls of call references and closures with sandbox provenance fail as if no
+//! memory could be allocated
+/** Tests that qore_get_builtin_call_site_program() fails closed while such a call runs (qore#7028)
+*/
+static QoreValue f_dbg_fail_next_call_site_records(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_call_site_records(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
 //! Makes the next count owner contexts of objects that trusted class code creates in a method of an object that a
 //! sandbox owns fail as if no memory could be allocated
 /** Tests that such an object is then refused to every sandboxed caller and to trusted code that serves one (qore#7921)
@@ -40756,6 +41011,26 @@ static QoreValue f_dbg_sandbox_fail_next_owned_creations(const QoreListNode* par
 static QoreValue f_dbg_fail_next_program_creation_restrictions(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     qore_dbg_fail_next_program_creation_restrictions(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! Makes the next count resolutions of the restrictions that an object of a builtin class records for the Programs
+//! that its builtin methods create fail as if no memory could be allocated
+/** Tests that the object then counts the restrictions of its creator's code for them (fails closed; qore#7039)
+*/
+static QoreValue f_dbg_fail_next_program_creation_records(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_program_creation_records(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! Makes the next count checks of the records of the restrictions for the creation of Programs that leave out the
+//! restrictions of a Program fail as if the Program could not be looked up
+/** Tests that the restrictions recorded with such a record then count (fails closed; qore#7039)
+*/
+static QoreValue f_dbg_fail_next_program_creation_checks(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_program_creation_checks(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
 #endif
@@ -41441,6 +41716,8 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");
     qns.addBuiltinVariant("dbg_live_hash_count", f_dbg_live_hash_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_live_list_count", f_dbg_live_list_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_note_aot_code_without_debugging", f_dbg_note_aot_code_without_debugging,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "label");
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
@@ -41466,6 +41743,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_fail_next_resolutions", f_dbg_sandbox_fail_next_resolutions,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_call_site_records", f_dbg_fail_next_call_site_records,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_restriction_change_arm", f_dbg_restriction_change_arm, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_restriction_change_wait_paused", f_dbg_restriction_change_wait_paused, QCF_NO_FLAGS,
@@ -41479,6 +41759,12 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_sandbox_fail_next_owned_creations", f_dbg_sandbox_fail_next_owned_creations,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_records",
+        f_dbg_fail_next_program_creation_records, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_checks",
+        f_dbg_fail_next_program_creation_checks, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_fail_next_system_thread_starts", f_dbg_fail_next_system_thread_starts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
@@ -41551,6 +41837,12 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, QoreValue(false), "enqueue_only", bigIntTypeInfo, QoreValue((int64)0), "after");
     qns.addBuiltinVariant("dbg_http_idle_clock_offset", f_dbg_http_idle_clock_offset,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "offset");
+    qns.addBuiltinVariant("dbg_http_idle_entries", f_dbg_http_idle_entries,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_http_wait_idle_entries", f_dbg_http_wait_idle_entries,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_wait_held_timer_callbacks", f_dbg_async_io_wait_held_timer_callbacks,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
@@ -41780,6 +42072,7 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "names");
     qns.addBuiltinVariant("dbg_clear_http1_header_read_op_failure", f_dbg_clear_http1_header_read_op_failure,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_caller_app_id", f_dbg_caller_app_id, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_stream_records", f_dbg_socket_stream_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
@@ -42028,6 +42321,18 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_cancel_check_count", f_dbg_get_cancel_check_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_cancel_scope_fire", f_dbg_cancel_scope_fire, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "scope");
+    qns.addBuiltinVariant("dbg_get_cancel_scope_walk_count", f_dbg_get_cancel_scope_walk_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_cancel_scope_clear_window", f_dbg_cancel_scope_clear_window, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "scope");
+    qns.addBuiltinVariant("dbg_cancel_scope_drop_bit", f_dbg_cancel_scope_drop_bit, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_get_thread_release_count", f_dbg_get_thread_release_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_get_cancel_scope_clear_window_count", f_dbg_get_cancel_scope_clear_window_count,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_cancel_sandbox_lookup_count", f_dbg_get_cancel_sandbox_lookup_count,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_interrupt_request_window", f_dbg_sandbox_interrupt_request_window,

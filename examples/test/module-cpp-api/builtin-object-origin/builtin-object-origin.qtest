@@ -95,6 +95,8 @@ string sub dir_path(Dir d) {
         addTestCase("the user methods of a class of restricted code", \userMethodTest());
         addTestCase("the form of a path follows the code that gets it", \pathFormTest());
         addTestCase("the recorded restrictions", \recordedTest());
+        addTestCase("the parse restrictions of copies", \copyParseTest());
+        addTestCase("an allocation failure in the call of an inherited builtin method", \allocFailureTest());
         set_return_value(main());
     }
 
@@ -175,6 +177,75 @@ string sub dir_path(Dir d) {
         assertTrue(tenant_made.copy().callerRestrictsDomain(DOM_EXTERNAL_INFO), "a copy of a restricted object");
         # a copy that the host makes of its own object has none
         assertFalse(host_made.copy().callerRestrictsDomain(DOM_EXTERNAL_INFO), "a copy of the host's object");
+    }
+
+    #! a copy keeps the copier's restrictions for the code that its builtin methods parse (issue #7039)
+    /** The creator of the source may lift the restrictions of its children (%no-child-restrictions), so the
+        restriction that it shares with the copier does not count for the source's parses; it counts for the copy,
+        whose copier may not lift it
+    */
+    copyParseTest() {
+        Program exempt(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        exempt.parse("%modern
+class XProbe inherits Qore::CppApiTest::ProgramContextProbe {
+}
+object sub make() {
+    return new Qore::CppApiTest::ProgramContextProbe();
+}
+object sub make_sub() {
+    return new XProbe();
+}", "exempt");
+        Program copier(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        copier.parse("%modern
+object sub copy_of(object o) {
+    return o.copy();
+}", "copier");
+        string code = "string sub f() { return backquote('echo parsed'); }";
+        foreach string make in ("make", "make_sub") {
+            object source = exempt.callFunction(make);
+            Program p(PO_NEW_STYLE);
+            source.parseInto(p, code, "source");
+            assertEq("parsed\n", p.callFunction("f"), make + ": the source's creator may lift the restriction");
+
+            object copy = copier.callFunction("copy_of", source);
+            Program p2(PO_NEW_STYLE);
+            assertThrows("PROGRAM-ERROR", \copy.parseInto(), (p2, code, "copy"), make + ": the copier's restriction");
+        }
+    }
+
+    #! an allocation failure while the call of an inherited builtin method is set up leaves no frame of the object's
+    #! builtin origin on the thread (issue #7039)
+    /** The named arguments of Dir::listNames() are bound after the frame is applied: an allocation that fails there
+        ends the call with MEMORY-ALLOCATION-ERROR, and the code that made it is not restricted afterwards.  The call
+        is made by a method of its own (listNamesOf()): compiled code ends the function in which an allocation fails
+        with the exception, without its own handlers (qore#7466), so that the caller catches it in every mode
+    */
+    allocFailureTest() {
+%ifdef QoreDebug
+        Dir d = tenant.callFunction("make_sub_dir");
+        int failed = 0;
+        for (int n = 1; n <= 40; ++n) {
+            try {
+                listNamesOf(d, n);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                    ++failed;
+                }
+            }
+            call_function("dbg_fail_allocation", 0, 0);
+            assertFalse(host_fn(), sprintf("the host after allocation %d failed", n));
+        }
+        assertGt(0, failed, "an allocation failed");
+%else
+        testSkip("needs a debug build of the library");
+%endif
+    }
+
+    #! calls the inherited builtin method of \a d with named arguments, with allocation \a n failing from here (see
+    #! allocFailureTest())
+    private static listNamesOf(Dir d, int n) {
+        call_function("dbg_fail_allocation", n, 0);
+        d.listNames(regex: "^no-such-entry-7039", regex_options: 0);
     }
 
     #! the form of a path that a builtin method returns follows the code that gets it, not the object's creator

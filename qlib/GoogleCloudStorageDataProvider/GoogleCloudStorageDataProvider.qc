@@ -115,7 +115,10 @@ public class GoogleCloudStorageDataProvider inherits GoogleCloudStorageDataProvi
         }
         # the credential travels with the client: a GcpAuth token is minted per request, so a child
         # holding only the client could not authenticate
-        return cls.newObject(rest, auth);
+        GoogleCloudStorageDataProviderBase child = cls.newObject(rest, auth);
+        # the child shares the credential context: it has the owner of this provider (qore#7945)
+        giveSecretOwnerTo(child);
+        return child;
     }
 
     #! Returns data provider static info
