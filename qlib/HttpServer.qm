@@ -2886,7 +2886,16 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         }
 
-        delete smap.(l.getAddress());
+        # the bind addresses of the listener: a listener added on a random port (service "0") is renamed to the port
+        # that it was given, which its own address (getAddress()) does not follow, so the entries are found by the ID
+        # that they map to; one that stayed in smap after the stop made the next listener on the port refuse to bind
+        # (qore#8055)
+        int stopped_id = l.getID();
+        foreach string bind_key in (keys smap) {
+            if (smap{bind_key} == stopped_id) {
+                remove smap{bind_key};
+            }
+        }
         remove listeners.(l.getID());
         remove nmap.(l.getName());
         #printf("stopped %s c=%y\n", l.getAddress(), c.getCount());
@@ -3127,12 +3136,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             lm.enter();
             on_exit lm.exit();
 
-            id = smap{bind};
-            if (!id) {
-                id = nmap{bind};
-            }
+            # the ID of the first listener is 0: it is tested for existence, not for truth (qore#8055)
+            id = smap{bind} ?? nmap{bind};
 
-            if (!id) {
+            if (!exists id) {
                 throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with name or bind address %y", bind);
             }
             l = reserveListenerStopUnlocked(id, \in_progress);
@@ -4873,8 +4880,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** @throw INVALID-LISTENER-ERROR invalid listener bind address
     */
     private int getListenerIdFromBindUnlocked(string bind) {
-        *int id;
-        if (!(id = (smap{bind} ?? nmap{bind}))){
+        # the ID of the first listener is 0: it is tested for existence, not for truth (qore#8055)
+        *int id = smap{bind} ?? nmap{bind};
+        if (!exists id) {
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with name or bind address %y", bind);
         }
         return id;
@@ -4937,7 +4945,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         lm.enter();
         on_exit lm.exit();
 
-        if (smap{sock}) {
+        if (exists smap{sock}) {
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("cannot add listener on %y; there is already an existing listener with this bind address", sock);
         }
 
@@ -4965,7 +4973,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         int id = seqListeners.next();
         info.name = base_name + sprintf("-%d", id);
 
-        if (nmap{info.name}) {
+        if (exists nmap{info.name}) {
             throw "HTTPSERVER-ADDLISTENER-ERROR",
                 sprintf("there is already an active listener with name %y", info.name);
         }

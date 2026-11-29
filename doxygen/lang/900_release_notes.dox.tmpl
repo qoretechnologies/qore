@@ -3162,6 +3162,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
+      listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
+      added on a random port releases its bind address, so that the port can be bound again
+      (<a href="https://github.com/qoretechnologies/qore/issues/8055">issue 8055</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
