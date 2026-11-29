@@ -60,6 +60,10 @@ auto sub on_thread(code c) {
         const Restricted = "auto sub run_in_thread(code c) {
     return on_thread(c);
 }
+
+auto sub run(code c) {
+    return c();
+}
 ";
 
         #! the code of U, without restrictions
@@ -143,6 +147,13 @@ code sub call_ref(string name) {
         foreach string f in ("captured", "nested_captured") {
             rv{f} = r.callFunction("run_in_thread", u.callFunction("call_ref", f));
         }
+        # R calls U directly on its own thread
+        rv.direct_captured = r.callFunction("run", u.callFunction("call_ref", "captured"));
+        {
+            int h = r.callFunction("run", u.callFunction("call_ref", "capture"));
+            on_exit sb_capture_free(h);
+            rv.direct_capture = sb_capture_foreign_call(h, \NestedThreadCaptureTest::hostTaken());
+        }
         # the captures used later by the host's code
         foreach string f in ("capture", "nested_capture") {
             int h = r.callFunction("run_in_thread", u.callFunction("call_ref", f));
@@ -159,6 +170,8 @@ code sub call_ref(string name) {
             "nested_captured": {"foreign": taken, "applied": taken},
             "capture": taken,
             "nested_capture": taken,
+            "direct_captured": {"foreign": taken, "applied": taken},
+            "direct_capture": taken,
         };
     }
 
