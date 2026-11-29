@@ -14701,6 +14701,13 @@ public:
             }
             // the receiver: a call of the constructor of a lent object from the code it was lent to is a call of the
             // object as a capability (qore#7052), as in CodeEvaluationHelper::initImpl()
+            // as CodeEvaluationHelper::initImpl(): a Program that is not a module's keeps its own restrictions
+            // (qore#8053)
+            QoreProgram* caller_pgm = (old_pgm && old_pgm != pgm_ctx) ? old_pgm : ::getProgram();
+            if (caller_pgm && caller_pgm != pgm_ctx) {
+                assert(!qore_program_is_module_inline(pgm_ctx));
+                resume_module_own_access = runtime_suspend_module_own_access_override();
+            }
             ptcch.set(xsink, pgm_ctx, true, self);
             if (*xsink) {
                 return -1;
@@ -14734,6 +14741,10 @@ public:
         if (restore_runtime_ctx) {
             rc.setParseOptions(old_rc_po);
             update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+        }
+        // see CodeEvaluationHelper::~CodeEvaluationHelper()
+        if (resume_module_own_access) {
+            runtime_resume_module_own_access_override();
         }
         if (restore_rtflags) {
             QoreRuntimeFlags::set(rc, old_rtflags);
@@ -14806,6 +14817,8 @@ private:
     bool restore_call_program_context = false;
     bool restore_receiver_type_info = false;
     bool restore_return_type_info = false;
+    //! see CodeEvaluationHelper::resume_module_own_access
+    bool resume_module_own_access = false;
 };
 
 //! Calls a user constructor without a CodeEvaluationHelper (qore#7336)
