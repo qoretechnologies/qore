@@ -1837,6 +1837,13 @@ authenticate();
       \c setLayout()), also from a layout of the host; an appender whose layout the host set formats them whatever
       code logs through it, as the file names of the Logger file appenders are kept; the \c host field of the documents of
       the ElasticSearch and OpenSearch logger appenders is left out for an appender that such code created
+    - the host directories of the file data providers and connections that the host lends: a
+      @ref FileDataProvider::FileDataProvider "FileDataProvider" locked to its root directory (also the data provider
+      of a file connection) gives the paths of its responses and of its errors (their texts, their arguments and the
+      exceptions chained to them) relative to its root directory, and names the root directory in none of them, and a
+      @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" shows its directory as the root directory
+      in its URL methods, its information and its ping results and does not name it in its errors (see
+      @ref filedataprovider_root_lock)
 
     The host grants this information as it grants ambient data, with a policy barrier or a capability, and an object
     that it lends lends nothing here.  Library code that uses this information for its own work and gives the caller
@@ -1855,6 +1862,13 @@ authenticate();
     - the constant @ref Qore::Logger::LoggerLayoutPattern::HostName "LoggerLayoutPattern::HostName" gives the
       hostname to any code that can use the \c logger_bin module, as constants have no check of the calling code
       (<a href="https://github.com/qoretechnologies/qore/issues/7506">issue 7506</a>)
+    - the public members of a connection (\c url, \c safe_url, \c real_url and \c urlh) name the directory of a
+      @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" to any code that is lent it, as reads of
+      public members have no check of the calling code
+      (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>); so do the location of its
+      @ref ConnectionProvider::AbstractConnection::getFileLocationRedirect() "getFileLocationRedirect()", which the
+      file location handlers use to reach the file, and the @ref Qore::Dir "Dir" object of its
+      @ref ConnectionProvider::AbstractConnection::get() "get()"
 
     @since %Qore 3.0
 
