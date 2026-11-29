@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in child processes with explicit execution modes or as qcc executables
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ProgramCreatorRestrictionsDirectiveTest
+
+#! Tests that a module found in a module directory that restricted code added cannot take the name of a library module
+#! when trusted code loads it into the restricted Program (qore#7908)
+/** Trusted code parses the source of code restricted only by its parse options into a Program, whose code adds a
+    module directory that is not a directory of library code to its own module path; a module there is requested by
+    its name, by a \c %%requires or \c %%try-module directive of that source, or by trusted code that loads it into
+    the Program.  The module search for the name in that directory is the restricted code's choice: such a module
+    cannot have the name of a library module, which would replace it for every later user; the load is refused
+    (\c %%try-module takes its fallback code), and the library module keeps its name.  A module with a name of its own
+    that a directive of the restricted code loads while trusted code parses it is still loaded as trusted code's, as
+    before: the next restricted Program that requires it shares it.  The checks run in child processes
+    (program-creator-restrictions/PcrDirectiveChild.q), with that directory in the module path, in each execution mode
+    and compiled with qcc.
+*/
+class ProgramCreatorRestrictionsDirectiveTest inherits QUnit::Test {
+    public {
+        #! the loads of the child and their expected output
+        const Loads = (
+            # a parse directive of the restricted code cannot give a module in a directory of its own the name of a
+            # library module, which keeps its name for every later user: %requires fails, %try-module takes its
+            # fallback
+            {
+                "how": "requires",
+                "name": "PcrShadow",
+                "expected": "restricted: LOAD-MODULE-ERROR\nhost: library\n",
+            },
+            {
+                "how": "try-module",
+                "name": "PcrShadow",
+                "expected": "restricted: not loaded\nhost: library\n",
+            },
+            # nor can trusted code that loads a module by its name into the restricted Program, when the module is
+            # found in a module directory that the restricted code added
+            {
+                "how": "load-module",
+                "name": "PcrShadow",
+                "expected": "restricted: LOAD-MODULE-ERROR\nhost: library\n",
+            },
+            # a module with a name of its own is loaded for the restricted code, and the module that the directive
+            # loaded while trusted code parsed it is shared with the next restricted Program that requires it
+            {
+                "how": "shared",
+                "name": "PcrDirectiveOwn",
+                "expected": "restricted: tenant\nsecond: tenant\n",
+            },
+        );
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string dir = get_script_dir() + "program-creator-restrictions";
+    }
+
+    constructor() : QUnit::Test("ProgramCreatorRestrictionsDirectiveTest", "1.0", \ARGV) {
+        addTestCase("a module that restricted code chooses cannot take a library module's name, in each execution "
+            "mode", \testModes());
+        addTestCase("a module that restricted code chooses cannot take a library module's name, compiled with qcc",
+            \testCompiled());
+        set_return_value(main());
+    }
+
+    testModes() {
+        string child = dir + DirSep + "PcrDirectiveChild.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach hash<auto> l in (Loads) {
+                assertEq(l.expected, ExecModeHarness::run(prefix() + quote(qore_bin) + " -b --enable-debug "
+                    "--exec-mode=" + mode + " " + quote(child) + " " + quote(dir) + " " + l.how + " " + l.name,
+                    ExecModeHarness::NativeCheck::None), sprintf("%s %s %s", mode, l.how, l.name));
+            }
+        }
+    }
+
+    testCompiled() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-pcr-directive-");
+        string exe = tmp.path + DirSep + "pcr-directive-child";
+        ExecModeHarness::run_any(prefix() + quote(qcc_bin) + " -o " + quote(exe) + " "
+            + quote(dir + DirSep + "PcrDirectiveChild.q"));
+        assertTrue(is_file(exe), "qcc produced the executable");
+        foreach hash<auto> l in (Loads) {
+            assertEq(l.expected, ExecModeHarness::run_any(prefix() + quote(exe) + " -b " + quote(dir) + " " + l.how
+                + " " + l.name), sprintf("qcc %s %s", l.how, l.name));
+        }
+    }
+
+    #! the environment of a child: the fixture directory and the qlib directory are directories of library code
+    private string prefix() {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s ", quote(libdir),
+            quote(libdir), quote(libdir), quote((dir, get_script_dir() + "../../../../qlib",
+            ENV.QORE_MODULE_DIR ?? "").join(PathSep)));
+    }
+
+    #! quotes a value for the shell
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}
