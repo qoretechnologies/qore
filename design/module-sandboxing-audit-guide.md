@@ -573,6 +573,22 @@ When `QoreSandboxManagerHelper` evaluates to false, no sandboxing is active. Mod
 - Check for this and use fast paths when no sandbox is present
 - Never fail or behave incorrectly when sandboxing is disabled
 
+### A Program of the Module: Set It Up Outside the Caller's Restrictions
+
+Module code acts for its caller.  Code restricted from external information (also through the module code that it
+calls) cannot compile code into a `Program` that is not restricted from external information and is not its own:
+`Program::parse()`, `Program::parsePending()`, the module loads of `Program` and `Expression` / `Program::getExpression()`
+raise `SANDBOX-ACCESS-ERROR` (qore#7693).  A module that keeps a `Program` of its own for all of its callers must set
+it up where no caller's restrictions apply:
+- at module initialization (the module's `init` closure or the initializers of its global variables), which is not a
+  call by the code that loads the module; or
+- lazily inside a build that hides its caller: a `SandboxManager::createTrustedBuildCall()` capability created at
+  module initialization, or a `LazySharedValue` build, whose builder takes no input of its caller (no source, module
+  name, path or code of the caller may become code in the `Program`).
+
+Set up lazily in plain module code during a restricted caller's call, the `Program`'s module loads and parse are
+refused.  Example: `examples/test/qore/security/program-temp-dir/mods/LazyPgm.qm`.
+
 ### Module Commands: Decide From the Issuer, Not the Target
 
 A binary module can handle module commands (`%module-cmd(mod) cmd`, `Program::issueModuleCmd()`,
