@@ -3359,6 +3359,10 @@ DLLLOCAL QoreProgram* qore_caller_cache_program();
 //! Makes the next \a count resolutions of the sandbox that governs the thread in qore_caller_sandbox_state() fail as
 //! if no memory could be allocated (debug builds, for tests)
 DLLLOCAL void qore_dbg_fail_next_sandbox_resolutions(int count);
+
+//! Makes the next \a count records of calls of call references and closures with sandbox provenance fail as if no
+//! memory could be allocated (debug builds, for tests; qore#7028)
+DLLLOCAL void qore_dbg_fail_next_call_site_records(int count);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside
@@ -3431,6 +3435,27 @@ public:
 
     DLLLOCAL QoreCallerSandboxHelper(const QoreCallerSandboxHelper&) = delete;
     DLLLOCAL QoreCallerSandboxHelper& operator=(const QoreCallerSandboxHelper&) = delete;
+
+    //! Applies the provenance of a call reference or closure that is called and records the call on the thread
+    /** For qore_get_builtin_call_site_program() (qore#7028): the record has the frame of the code that makes the
+        call, that code's Program and the Program that the call enters; QoreSandboxProvenanceHelper's destructor pops
+        it.  Out of line and cold, so that the call of a reference or closure without provenance does no more than
+        before.  A friend of QoreSandboxProvenanceHelper: if the context is already in effect, the helper keeps it off
+        the provenance chain (with no previous helper), so that its destructor pops the record
+
+        @param helper the inactive helper of the call
+        @param captured the provenance of the reference or closure (referenced; the reference is taken)
+        @param callback the reference or closure that is called
+    */
+    DLLLOCAL static __attribute__((noinline, cold)) void applyCallProvenance(QoreSandboxProvenanceHelper& helper,
+        QoreSandboxContext* captured, const ResolvedCallReferenceNode* callback);
+
+    //! Applies a provenance context to an inactive helper (QoreSandboxProvenanceHelper::apply()) in thread \a td
+    /** @return true if the helper took the reference to \a captured, false if the same context is already in effect
+        and nothing was applied: the caller keeps its reference
+    */
+    DLLLOCAL static bool applyProvenance(QoreSandboxProvenanceHelper& helper, ThreadData* td,
+        QoreSandboxContext* captured);
 
 private:
     QoreSandboxProvenanceHelper provenance;

@@ -1594,6 +1594,12 @@
     the ID of the Program of a frame of the call stack without building a @ref Qore::CallStackInfo "CallStackInfo"
     hash (<a href="https://github.com/qoretechnologies/qore/issues/7581">issue 7581</a>).
 
+    @par The Program of the Code That Calls a Builtin
+    Binary modules identify the %Program of the code that calls their builtins with
+    \c qore_get_builtin_call_site_program() and the sandbox of the code that created a %Program with
+    \c qore_program_get_creator_sandbox() in the C++ API (@ref sandbox_native_caller_program,
+    <a href="https://github.com/qoretechnologies/qore/issues/7028">issue 7028</a>).
+
     @par Leading Command-Line Options
     @ref Qore::GetOpt::parseLeading() "GetOpt::parseLeading()" lets a wrapper parse its options and leave the
     program name and subsequent arguments together (<a href="https://github.com/qoretechnologies/qore/issues/1969">issue 1969</a>).
