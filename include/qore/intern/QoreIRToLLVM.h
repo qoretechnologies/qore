@@ -1080,6 +1080,20 @@ private:
     llvm::AllocaInst* outline_held_return = nullptr;
     //! true while an exit of an outlined helper on an exception that returns outline_held_return is emitted
     bool outline_transfer_held = false;
+    //! the temp scopes that the coordinator of the outlined function-body helper being lowered opens (qore#6379)
+    /** The scopes of the PushTempMark and PushTempMarkPair instructions of the coordinator
+        (QoreIRFunction::value_facts_owner), among them those that it has open when it calls the helper, which every
+        temp scope of the helper is nested in.  A handler of the helper whose scope is not open in the helper is in
+        one of these, or in a scope that no mark opens (QoreIRBuilder::allocateUnmarkedTempScopeId()), whose
+        exception releases only the raising instruction's own scope (see getExceptionEdgeTarget() and
+        isCoordinatorTempScope()); empty for any other function
+    */
+    std::unordered_set<uint32_t> coordinator_temp_scope_ids;
+    //! Returns true if \a scope_id is a temp scope that the coordinator of the outlined helper being lowered opens
+    /** For a helper that does not know its coordinator (an operand helper of an init expression), every scope that
+        the helper does not open
+    */
+    bool isCoordinatorTempScope(uint32_t scope_id) const;
     //! Returns the value that an exit of the function on an exception returns: NOTHING, or the value of an interrupted
     //! return that an outlined helper hands over (outline_held_return)
     llvm::Value* getExceptionExitReturnValue();

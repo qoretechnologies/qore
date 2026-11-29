@@ -6742,6 +6742,11 @@ void QoreIRToLLVM::emitExitStatementCleanup(llvm::Module& module, bool pending_s
     }
 }
 
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::isCoordinatorTempScope(uint32_t scope_id) const {
+    return !current_ir_func || !current_ir_func->value_facts_owner || coordinator_temp_scope_ids.count(scope_id);
+}
+
 llvm::BasicBlock* QoreIRToLLVM::getExceptionEdgeTarget(llvm::Module& module, llvm::Function* llvm_func,
         const QoreIRInstruction* inst, llvm::BasicBlock* handler) {
     // an instruction that closes its temp scope (DiscardTemps, DiscardTempsKeep) raises when a temporary's destructor
@@ -6759,8 +6764,11 @@ llvm::BasicBlock* QoreIRToLLVM::getExceptionEdgeTarget(llvm::Module& module, llv
     }
     size_t mark_index = marks.size();
     // an outlined function-body helper opens none of the temp scopes of the coordinator: a handler's temp scope that
-    // is not among its marks is one that the coordinator opened before the call, which every temp scope of the helper
-    // is nested in (qore#6650)
+    // is not among its marks and that the coordinator opens is one that the coordinator opened before the call, which
+    // every temp scope of the helper is nested in (qore#6650); a scope that no mark opens (the handler of the code of
+    // a functional operator that runs with its implicit arguments, which restores them before the operator's values
+    // and the statement's temporaries are released) is not open in the whole function either, and the exception
+    // releases the raising instruction's own scope, as there (qore#6379)
     const bool outlined_helper = current_ir_func && !current_ir_func->aot_symbol_owner.empty();
     if (scope_closed) {
         // the first scope after the handler's, below the innermost one left
@@ -6771,7 +6779,7 @@ llvm::BasicBlock* QoreIRToLLVM::getExceptionEdgeTarget(llvm::Module& module, llv
                 break;
             }
         }
-        if (!i && handler_scope_id && outlined_helper) {
+        if (!i && handler_scope_id && outlined_helper && isCoordinatorTempScope(handler_scope_id)) {
             // every remaining scope of the helper
             mark_index = 1;
         } else if (!handler_scope_id || !i || i == marks.size()) {
@@ -6804,7 +6812,7 @@ llvm::BasicBlock* QoreIRToLLVM::getExceptionEdgeTarget(llvm::Module& module, llv
                     break;
                 }
             }
-            if (!found && outlined_helper) {
+            if (!found && outlined_helper && isCoordinatorTempScope(handler_scope_id)) {
                 mark_index = 0;
             }
         }
@@ -17619,6 +17627,20 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     deferred_element_restore = nullptr;
     outline_held_return = nullptr;
     outline_transfer_held = false;
+    coordinator_temp_scope_ids.clear();
+    if (!func.aot_symbol_owner.empty() && func.value_facts_owner) {
+        // the temp scopes that the coordinator of the outlined helper opens (see isCoordinatorTempScope())
+        for (const auto& block : func.value_facts_owner->blocks) {
+            for (const auto& inst : block->instructions) {
+                if (inst->opcode == QoreIROpcode::PushTempMark) {
+                    coordinator_temp_scope_ids.insert(inst->temp_scope_id);
+                } else if (inst->opcode == QoreIROpcode::PushTempMarkPair) {
+                    coordinator_temp_scope_ids.insert(inst->temp_scope_id);
+                    coordinator_temp_scope_ids.insert(inst->unwind_inner_temp_scope_id);
+                }
+            }
+        }
+    }
     handler_return_handed = nullptr;
     handler_return_hold_sites.clear();
     {

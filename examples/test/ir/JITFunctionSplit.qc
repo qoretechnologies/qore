@@ -14,7 +14,9 @@
     - a function over the default threshold gives the results of the AST in every execution mode;
     - with the split forced on every function, exceptions through handlers and the call stack, try/catch/rethrow,
       early returns with the order of destructors, loops, closures, references and the locals that the parts share
-      give the output of the AST; a loop in a helper is cancelled; a debugger that attaches in a split function gets
+      give the output of the AST; an exception in the body of a functional operator that reads its implicit
+      arguments in a try block of a helper releases the current element before the operator's partial result, as
+      without the split; a loop in a helper is cancelled; a debugger that attaches in a split function gets
       the steps of the statements of its helpers;
     - negative: a function over QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS, or with the split disabled, is not split.
 */
@@ -39,6 +41,10 @@ class JITFunctionSplitBase inherits QUnit::Test {
 
         #! the environment that forces the split of every function into parts of a few statements
         const ForcedSplit = "QORE_JIT_SPLIT_MIN_INSTS=1 QORE_JIT_SPLIT_TARGET_INSTS=20";
+
+        #! the environment that forces the split of every function into parts that hold a whole try statement with a
+        #! functional operator in its try block
+        const ForcedSplitTry = "QORE_JIT_SPLIT_MIN_INSTS=1 QORE_JIT_SPLIT_TARGET_INSTS=40";
     }
 
     private {
@@ -58,6 +64,8 @@ class JITFunctionSplitBase inherits QUnit::Test {
         addPartCase(1, "the largest LLVM function of a split function is bounded", \testBoundedFunctions());
         addPartCase(1, "a function over the threshold gives the results of the AST in every mode", \testDefaultModes());
         addPartCase(2, "split functions give the output of the AST", \testSemantics());
+        addPartCase(1, "an exception in a functional operator's body in a helper releases the element first",
+            \testImplicitArgs());
         addPartCase(2, "a loop in a helper is cancelled", \testCancel());
         addPartCase(2, "a debugger gets the steps of the helpers", \testDebugger());
         addPartCase(2, "negative: a function is not split over the limit, with the split disabled, or under the IR "
@@ -207,12 +215,12 @@ printf(\"rv:%%d\\n\", t);
         }
     }
 
-    #! the output of the forced split of every function in JIT and tiered execution is that of the AST
-    private checkForcedSplit(string script, list<string> split_functions) {
+    #! the output of the forced split (\a env) of every function in JIT and tiered execution is that of the AST
+    private checkForcedSplit(string script, list<string> split_functions, string env = ForcedSplit) {
         string path = dir + script;
-        string ast = runScript(path, "ast", ForcedSplit).out;
+        string ast = runScript(path, "ast", env).out;
         foreach string mode in (("ir", "jit", "tiered")) {
-            hash<ExecModeHarness::ModeRunResult> r = runScript(path, mode, ForcedSplit);
+            hash<ExecModeHarness::ModeRunResult> r = runScript(path, mode, env);
             assertEq(ast, r.out, sprintf("%s (%s)", script, mode));
             if (mode != "ir") {
                 foreach string name in (split_functions) {
@@ -227,6 +235,12 @@ printf(\"rv:%%d\\n\", t);
         # the functions of the script that the forced split divides (see there)
         checkForcedSplit("split-semantics.qr", ("f_return", "f_refs", "f_locals", "f_trycatch", "g_try", "g_escape",
             "g_rec", "rec_caller"));
+    }
+
+    #! the release order of an exception in the body of a functional operator that reads its implicit arguments, in a
+    #! try statement that the split puts into a helper whole (qore#6379)
+    testImplicitArgs() {
+        checkForcedSplit("split-implicit-args.qr", ("g_map", "g_nested"), ForcedSplitTry);
     }
 
     testCancel() {
