@@ -13,6 +13,16 @@
 #   QORE_QCC_FORMAT_STAMP - optional qcc format stamp; qmods older than this
 #                           file are stale and must not be linked
 
+# Script mode does not inherit the policies of the project, and without CMP0009
+# file(GLOB_RECURSE) follows symbolic links to directories and warns that the
+# policy is not set.  Neither tree is to be descended through a link: the qmod
+# directory of a split module links its resource directories (such as
+# FhirRestDataProvider/fhir) back into the source qlib/, and only the qmods
+# built into this tree and the links in the source tree are what this script
+# manages.  Links to qmod files are still listed: CMP0009 only concerns links
+# to directories.
+cmake_policy(SET CMP0009 NEW)
+
 if (NOT DEFINED QORE_SOURCE_QLIB_DIR OR NOT DEFINED QORE_BUILD_QMOD_DIR)
     message(FATAL_ERROR "QORE_SOURCE_QLIB_DIR and QORE_BUILD_QMOD_DIR must be defined")
 endif()

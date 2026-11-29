@@ -38,6 +38,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/qore_dl_error.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -7559,10 +7560,13 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     int dlopen_flags = have_aot_info ? QORE_DLOPEN_NOW_FLAGS : QORE_DLOPEN_FLAGS;
     void* ptr = dlopen(open_path, dlopen_flags);
     if (!ptr) {
+        // on one line: dyld continues its message on indented lines, which made the error, and the
+        // BINARY-MODULE-SOURCE-FALLBACK warning made from it, a message of several lines (qore#8039)
+        std::string dl_error = qore_dl_error_one_line(dlerror());
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", qore_msg_path_node(path),
             have_aot_info ? "error resolving symbols in qore AOT module '%s': %s"
                 : "error loading qore module '%s': %s",
-            qore_msg_path(path).c_str(), qore_msg_detail(dlerror()));
+            qore_msg_path(path).c_str(), qore_msg_detail(dl_error.c_str()));
         return nullptr;
     }
 
