@@ -1519,10 +1519,11 @@ authenticate();
     Provider Modules and Restricted Callers"), and other connection objects only when trusted code lends or grants them
     or when it creates them itself; other restricted code can look up the host's registered connections itself.  A host
     that wants restricted code to use a connection without its credentials lends it a data provider or a client created
-    from the connection instead: a data provider does not give restricted code the connection object that it was created
-    from, nor credentials that it keeps itself
+    from the connection instead: a data provider does not give restricted code that it is lent the connection object
+    that it was created from, nor credentials that it keeps itself, while restricted code that created the data provider
+    itself, from a connection of its own or one that it was lent, gets them
     (@ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
-    "AbstractConnection::checkCallerMayReceiveConnection()"), while a client, also the client that a data provider uses
+    "AbstractConnection::checkCallerMayReceiveConnection()"), and a client, also the client that a data provider uses
     and returns, keeps its credentials from restricted code only where its class documents it: a client whose class
     returns them to the code that holds the object (as the URL methods of @ref Qore::HTTPClient "HTTPClient" do) lends
     them with it (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>).

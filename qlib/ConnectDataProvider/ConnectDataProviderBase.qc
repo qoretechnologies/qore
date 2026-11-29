@@ -189,15 +189,28 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
         return sprintf("Connect RPC provider for %s", get_masked_url(m_opts.url));
     }
 
+    private:internal {
+        #! The program of the code that created the provider (qore#7945)
+        /** Restricted code that is lent the provider is refused its connection and credentials, while restricted code
+            that created it gets them (see
+            @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check"); a copy
+            keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
+            deserializes it, which holds what was serialized
+        */
+        transient *int secret_owner = SandboxManager::getCallerProgramId();
+    }
+
     #! Returns the options
-    /** @throw PERMISSION-DENIED the URL of the options has a password and the calling code is restricted: a data
-        provider does not give restricted code the credentials of the connection that it was created from (see
+    /** @throw PERMISSION-DENIED the URL of the options has a password, and the calling code is restricted and did
+        not create the provider: a data provider does not give restricted code that it is lent the credentials of the
+        connection that it was created from (see
         @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
     */
     hash<ConnectDataProviderOptions> getOptions() {
         if (get_masked_url(m_opts.url) != m_opts.url) {
-            ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection("the options of a Connect "
-                "data provider whose URL has a password");
+            if (ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection(secret_owner, "options")) {
+                SandboxManager::checkSecretAccess(secret_owner, "options");
+            }
         }
         return m_opts;
     }

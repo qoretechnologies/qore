@@ -123,14 +123,26 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
         return rest;
     }
 
+    private:internal {
+        #! The program of the code that created the provider (qore#7945)
+        /** Restricted code that is lent the provider is refused its connection and credentials, while restricted code
+            that created it gets them (see
+            @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check"); a copy
+            keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
+            deserializes it, which holds what was serialized
+        */
+        transient *int secret_owner = SandboxManager::getCallerProgramId();
+    }
+
     #! Returns the connection, if any
-    /** @throw PERMISSION-DENIED the calling code is restricted: a data provider does not give restricted code the
-        connection that it was created from (see
+    /** @throw PERMISSION-DENIED the calling code is restricted and did not create the provider: a data provider does
+        not give restricted code that it is lent the connection that it was created from (see
         @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
     */
     *JotformRestClient::JotformRestConnection getConnection() {
-        ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection("the connection of the Jotform data "
-            "provider");
+        if (ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection(secret_owner, "connection")) {
+            SandboxManager::checkSecretAccess(secret_owner, "connection");
+        }
         return conn;
     }
 
