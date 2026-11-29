@@ -2298,8 +2298,10 @@ private:
     //! returns an i32 field of QoreValueLayout at \a field_offset: \a jit_value in JIT code, an invariant load of
     //! \c qore_rt_value_layout in AOT code
     llvm::Value* valueLayoutField(llvm::Module& module, size_t field_offset, uint32_t jit_value);
-    //! returns the address of \c qore_rt_value_layout in AOT code: a weak external symbol, or a private table of an
-    //! unknown layout (all 0) with a libqore that does not have it
+    //! returns the address of \c qore_rt_value_layout in AOT code (a weak external symbol), or of a private table of an
+    //! unknown layout (all 0) with a libqore that does not have it: an invariant load of a private pointer that a
+    //! constructor of the code sets when the image is loaded, which gives a dereferenceable table, so that the loads
+    //! of its fields are taken out of loops
     llvm::Value* valueLayoutTable(llvm::Module& module);
     //! returns the 11-bit type of the node \a node as an i32, read inline with the layout \a l (see valueLayoutField())
     llvm::Value* emitNodeTypeInline(llvm::Module& module, llvm::Value* node, const QoreValueLayout& l);

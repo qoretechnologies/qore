@@ -372,13 +372,20 @@ automatically:
   tests that read it (the live-value check of a guarded call, qore#7850, and the
   weak share test of a store, qore#7342) read them from `qore_rt_value_layout`
   (`QoreValueLayout`, `include/qore/intern/JITRuntime.h`), which `qore_init()`
-  fills from the running libqore (`qore_init_value_layout()`), with invariant
-  loads that LLVM hoists out of loops; when that libqore does not know the
-  layout (`known` is 0) the code calls the runtime helper of the test
-  (`qore_rt_value_is_live()`, `qore_rt_value_is_weak_shared()`). The symbol is
-  referenced weakly: with a libqore that does not have it, the code reads a
-  private table of an unknown layout (all 0) in its place, so that the libqore
-  refuses it with its own error instead of failing in `dlopen()`. A change of
+  fills from the running libqore (`qore_init_value_layout()`); when that
+  libqore does not know the layout (`known` is 0) the code calls the runtime
+  helper of the test (`qore_rt_value_is_live()`,
+  `qore_rt_value_is_weak_shared()`). The symbol is referenced weakly: with a
+  libqore that does not have it, the code reads a private table of an unknown
+  layout (all 0) in its place, so that the libqore refuses it with its own error
+  instead of failing in `dlopen()`. The code reads the table through a private
+  pointer (`qore_aot_value_layout_ptr`), which a constructor of the code
+  (`qore_aot_value_layout_init`, in `llvm.global_ctors`) sets to the table or to
+  the unknown one when the image is loaded, before `qore_init()` fills the
+  table and before any of its code runs: its loads, and those of the fields,
+  are invariant and of a dereferenceable table, so LLVM hoists them out of
+  loops, which it cannot do for loads through the weak symbol, which may be
+  null. A change of
   that private data therefore needs no new identity (qore#7946). JIT code takes
   the offsets of the running libqore as constants. A debug build of the library
   leaves the layout unknown with `QORE_DEBUG_VALUE_LAYOUT_UNKNOWN`, for the

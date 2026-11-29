@@ -552,6 +552,7 @@ static bool isFastMethodCallEligible(
 #include <llvm/IR/IntrinsicsX86.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
+#include <llvm/Transforms/Utils/ModuleUtils.h>
 #include <limits>
 #include <string_view>
 #include <llvm/Support/raw_ostream.h>
@@ -2951,25 +2952,54 @@ void QoreIRToLLVM::takeOrRefCleanupSlot(llvm::Value* boxed, llvm::Value* slot, l
 
 // documented in QoreIRToLLVM.h
 llvm::Value* QoreIRToLLVM::valueLayoutTable(llvm::Module& module) {
-    llvm::Type* table_type = llvm::ArrayType::get(i32_type, sizeof(QoreValueLayout) / 4);
-    llvm::GlobalVariable* table = module.getNamedGlobal("qore_rt_value_layout");
-    if (!table) {
-        // weak, as the other symbols of the runtime that AOT code reads as data: a libqore without the table still
-        // loads the code, which then takes the runtime helpers, and refuses it with its own error if its identity
-        // differs, instead of failing in dlopen() with an unresolved symbol; not constant, as libqore writes it
-        table = new llvm::GlobalVariable(module, table_type, false, llvm::GlobalValue::ExternalWeakLinkage, nullptr,
-            "qore_rt_value_layout");
-        table->setAlignment(llvm::Align(4));
+    llvm::GlobalVariable* layout_ptr = module.getNamedGlobal("qore_aot_value_layout_ptr");
+    if (!layout_ptr) {
+        llvm::Type* table_type = llvm::ArrayType::get(i32_type, sizeof(QoreValueLayout) / 4);
+        llvm::GlobalVariable* table = module.getNamedGlobal("qore_rt_value_layout");
+        if (!table) {
+            // weak, as the other symbols of the runtime that AOT code reads as data: a libqore without the table still
+            // loads the code, which then takes the runtime helpers, and refuses it with its own error if its identity
+            // differs, instead of failing in dlopen() with an unresolved symbol; not constant, as libqore writes it
+            table = new llvm::GlobalVariable(module, table_type, false, llvm::GlobalValue::ExternalWeakLinkage,
+                nullptr, "qore_rt_value_layout");
+            table->setAlignment(llvm::Align(4));
+        }
+        // an unknown layout in place of a table that is not there
+        llvm::GlobalVariable* unknown = module.getNamedGlobal("qore_aot_value_layout_unknown");
+        if (!unknown) {
+            unknown = new llvm::GlobalVariable(module, table_type, true, llvm::GlobalValue::PrivateLinkage,
+                llvm::ConstantAggregateZero::get(table_type), "qore_aot_value_layout_unknown");
+            unknown->setAlignment(llvm::Align(4));
+        }
+        // the table that the code reads: the pointer is set by a constructor of the code, which runs when the image
+        // is loaded, before any of its code (qore_init() fills the table later, before any code runs, and only its
+        // contents are read then); a load of the pointer, unlike the weak symbol, which may be null, is known to give
+        // a dereferenceable table, so that the loads of the fields can be made anywhere, and are taken out of loops
+        layout_ptr = new llvm::GlobalVariable(module, ptr_type, false, llvm::GlobalValue::InternalLinkage, unknown,
+            "qore_aot_value_layout_ptr");
+        layout_ptr->setAlignment(llvm::Align(alignof(void*)));
+        llvm::Function* init = llvm::Function::Create(llvm::FunctionType::get(void_type, false),
+            llvm::GlobalValue::InternalLinkage, "qore_aot_value_layout_init", module);
+        init->setUWTableKind(llvm::UWTableKind::Default);
+        init->addFnAttr(llvm::Attribute::NoUnwind);
+        llvm::IRBuilder<> ib(llvm::BasicBlock::Create(ctx, "entry", init));
+        ib.CreateStore(ib.CreateSelect(ib.CreateIsNotNull(table), table, unknown), layout_ptr);
+        ib.CreateRetVoid();
+        // before the constructors of the default priority, which may call the runtime
+        llvm::appendToGlobalCtors(module, init, 101);
     }
-    // an unknown layout in place of a table that is not there: the loads of the fields can then be made anywhere,
-    // and are taken out of loops, which a test of the table before them would prevent
-    llvm::GlobalVariable* unknown = module.getNamedGlobal("qore_aot_value_layout_unknown");
-    if (!unknown) {
-        unknown = new llvm::GlobalVariable(module, table_type, true, llvm::GlobalValue::PrivateLinkage,
-            llvm::ConstantAggregateZero::get(table_type), "qore_aot_value_layout_unknown");
-        unknown->setAlignment(llvm::Align(4));
-    }
-    return builder->CreateSelect(builder->CreateIsNotNull(table), table, unknown, "value_layout");
+    // the pointer and the table do not change after the constructor: the loads are invariant
+    llvm::LoadInst* load = builder->CreateAlignedLoad(ptr_type, layout_ptr, llvm::Align(alignof(void*)),
+        "value_layout");
+    llvm::MDNode* empty = llvm::MDNode::get(ctx, {});
+    load->setMetadata(llvm::LLVMContext::MD_invariant_load, empty);
+    load->setMetadata(llvm::LLVMContext::MD_nonnull, empty);
+    llvm::Type* i64 = llvm::Type::getInt64Ty(ctx);
+    load->setMetadata(llvm::LLVMContext::MD_dereferenceable, llvm::MDNode::get(ctx,
+        {llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(i64, sizeof(QoreValueLayout)))}));
+    load->setMetadata(llvm::LLVMContext::MD_align, llvm::MDNode::get(ctx,
+        {llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(i64, alignof(QoreValueLayout)))}));
+    return load;
 }
 
 // documented in QoreIRToLLVM.h
@@ -3105,20 +3135,24 @@ llvm::Value* QoreIRToLLVM::emitValueIsLiveTest(llvm::Module& module, llvm::Funct
     }
     return emitWithValueLayout(module, func, i1, [&](const QoreValueLayout& l) -> llvm::Value* {
         llvm::Type* i8 = llvm::Type::getInt8Ty(ctx);
-        llvm::BasicBlock* entry = builder->GetInsertBlock();
         llvm::BasicBlock* node_bb = llvm::BasicBlock::Create(ctx, "live_node", func);
         llvm::BasicBlock* typed_bb = llvm::BasicBlock::Create(ctx, "live_typed", func);
         llvm::BasicBlock* cont_bb = llvm::BasicBlock::Create(ctx, "live_container", func);
         llvm::BasicBlock* not_cont_bb = llvm::BasicBlock::Create(ctx, "live_not_container", func);
         llvm::BasicBlock* obj_bb = llvm::BasicBlock::Create(ctx, "live_object", func);
         llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "live_tested", func);
+        llvm::BasicBlock* opaque_bb = llvm::BasicBlock::Create(ctx, "live_not_pointer", func);
         // as qore_rt_value_is_live(): a value that is not a node, or a null node, is live; a node is held as a pointer
         // (QoreValue::TAG16_POINTER, which is private, in bits 63-48) or as an opaque reference (TAG12_OPAQUE in bits
-        // 63-52), with the pointer in the low 48 bits (QoreValue::isPointer())
-        llvm::Value* is_ptr = builder->CreateOr(
-            builder->CreateICmpEQ(builder->CreateLShr(value, 48), llvm::ConstantInt::get(i64_type, 0xFFFA)),
-            builder->CreateICmpEQ(builder->CreateLShr(value, 52), llvm::ConstantInt::get(i64_type, 0xFFD)));
-        builder->CreateCondBr(is_ptr, node_bb, done_bb);
+        // 63-52), with the pointer in the low 48 bits (QoreValue::isPointer()); the plain pointer, which the values
+        // that need the check usually are, is tested first, with one compare: the branch is weighted so that the
+        // optimizer keeps the two tests apart and does not test both tags for every value
+        llvm::MDBuilder md(ctx);
+        builder->CreateCondBr(builder->CreateICmpEQ(builder->CreateLShr(value, 48),
+            llvm::ConstantInt::get(i64_type, 0xFFFA)), node_bb, opaque_bb, md.createBranchWeights(1000, 1));
+        builder->SetInsertPoint(opaque_bb);
+        builder->CreateCondBr(builder->CreateICmpEQ(builder->CreateLShr(value, 52),
+            llvm::ConstantInt::get(i64_type, TAG12_OPAQUE)), node_bb, done_bb, md.createBranchWeights(1, 1000));
 
         builder->SetInsertPoint(node_bb);
         llvm::Value* bits = builder->CreateAnd(value, llvm::ConstantInt::get(i64_type, 0xFFFFFFFFFFFFULL));
@@ -3165,7 +3199,7 @@ llvm::Value* QoreIRToLLVM::emitValueIsLiveTest(llvm::Module& module, llvm::Funct
 
         builder->SetInsertPoint(done_bb);
         llvm::PHINode* phi = builder->CreatePHI(i1, 5, "value_is_live");
-        phi->addIncoming(llvm::ConstantInt::getTrue(ctx), entry);
+        phi->addIncoming(llvm::ConstantInt::getTrue(ctx), opaque_bb);
         phi->addIncoming(llvm::ConstantInt::getTrue(ctx), node_bb);
         phi->addIncoming(cont_live, cont_bb);
         phi->addIncoming(llvm::ConstantInt::getTrue(ctx), not_cont_bb);
