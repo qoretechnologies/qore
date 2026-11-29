@@ -1208,7 +1208,8 @@ class EventFdCheckTest(unittest.TestCase):
 
     The function is defined before bash enters POSIX mode, as the run_tests.sh functions run in it: bash before 5.3
     (5.2 of Ubuntu 24.04, 3.2 of macOS) refuses a function named "[" in POSIX mode ("`[': not a valid identifier"),
-    and calls one defined before.
+    and calls one defined before.  As bash then starts outside POSIX mode, where "bash -c" sources the file that
+    BASH_ENV names, it runs without BASH_ENV.
     """
 
     # the stand-in for "[", given the regular file that it describes for /dev/fd/4; then POSIX mode
@@ -1229,6 +1230,13 @@ class EventFdCheckTest(unittest.TestCase):
             self.skipTest("no bash, whose \"[\" can be replaced")
         return bash
 
+    @staticmethod
+    def bash_env():
+        """the environment of the bash runs: without BASH_ENV, whose file bash -c would source before the script"""
+        env = dict(os.environ)
+        env.pop("BASH_ENV", None)
+        return env
+
     def run_watchdog(self, command, limit=30):
         bash = self.bash()
         with tempfile.TemporaryDirectory(prefix="qore-runner-watchdog-") as directory:
@@ -1239,7 +1247,7 @@ class EventFdCheckTest(unittest.TestCase):
             check = run_in_session([bash, "-c", stand_in + 'mkfifo check; exec 4<>check; '
                                     '[ -e /dev/fd/4 ] && ! [ -p /dev/fd/4 ] && [ -p check ] && shopt -qo posix && '
                                     'echo stand-in'],
-                                   60, cwd=directory, capture_output=True, text=True)
+                                   60, cwd=directory, env=self.bash_env(), capture_output=True, text=True)
             self.assertEqual("stand-in\n", check.stdout, check.stderr)
             timeout = "timeout" if shutil.which("timeout") else "gtimeout"
             script = stand_in + textwrap.dedent(f"""\
@@ -1260,10 +1268,27 @@ class EventFdCheckTest(unittest.TestCase):
                 echo "run_with_watchdog: $? WATCHDOG_TEST_EXIT=$WATCHDOG_TEST_EXIT" \\
                     "WATCHDOG_TIMED_OUT=$WATCHDOG_TIMED_OUT WATCHDOG_ERROR=$WATCHDOG_ERROR"
                 """)
-            result = run_in_session([bash, "-c", script], 120, cwd=directory, capture_output=True,
-                                    text=True)
+            result = run_in_session([bash, "-c", script], 120, cwd=directory, env=self.bash_env(),
+                                    capture_output=True, text=True)
             result.output = result.stdout + result.stderr
             return result
+
+    def test_bash_env_of_the_caller_is_not_sourced(self):
+        # a BASH_ENV file of the caller would run before the stand-in and the watchdog functions; this one says so
+        with tempfile.TemporaryDirectory(prefix="qore-runner-bash-env-") as directory:
+            bash_env = Path(directory) / "bash-env"
+            bash_env.write_text('echo "BASH_ENV was sourced"\n')
+            saved = os.environ.get("BASH_ENV")
+            os.environ["BASH_ENV"] = str(bash_env)
+            try:
+                result = self.run_watchdog("sh -c 'echo test ran to its end'")
+            finally:
+                if saved is None:
+                    del os.environ["BASH_ENV"]
+                else:
+                    os.environ["BASH_ENV"] = saved
+        self.assertNotIn("BASH_ENV was sourced", result.output)
+        self.assertIn("run_with_watchdog: 0 WATCHDOG_TEST_EXIT=0 WATCHDOG_TIMED_OUT=0 WATCHDOG_ERROR=0", result.output)
 
     def test_a_fifo_that_stat_of_dev_fd_does_not_show_is_still_the_fifo(self):
         result = self.run_watchdog("sh -c 'echo test ran to its end'")
