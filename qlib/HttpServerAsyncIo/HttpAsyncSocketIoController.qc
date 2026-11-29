@@ -353,7 +353,7 @@ public class HttpAsyncSocketIoController {
         # the creator of the controller gets its internal calls; they are not kept in the options (qore#7011)
         *code internal_calls_receiver = remove opts.internal_calls_receiver;
         if (internal_calls_receiver) {
-            internal_calls_receiver(HttpAsyncSocketIoController::getDispatchLoanCalls());
+            internal_calls_receiver(getDispatchLoanCalls());
         }
         self.controller = controller;
         self.logger = logger;
@@ -1630,16 +1630,42 @@ public class HttpAsyncSocketIoController {
     #! Returns the calls that lend the HTTP/1.1 dispatch of a thread to another thread (qore#7011)
     /** They are given only to the creator of a controller (the \c internal_calls_receiver option of the constructor,
         which the HTTP server gives), never to code that has a controller or a server: a loan that is not given back
-        would leave a dispatch counted, so that a drain of the controller waits for it.  The calls are static: they act
-        on the calling thread only.  See lendDispatch()
+        would leave a dispatch counted, so that a drain of the controller waits for it.  The calls are bound to this
+        controller: each refuses (raising \c HTTP-DISPATCH-LOAN-ERROR and changing nothing) to lend a dispatch that this
+        controller does not count, or to act on a loan that another controller made, so that the calls of a controller
+        that any code can create never touch the counts of another controller.  See lendDispatch()
     */
-    private:internal static hash<auto> getDispatchLoanCalls() {
+    private:internal hash<auto> getDispatchLoanCalls() {
         return {
-            "lend": \HttpAsyncSocketIoController::lendDispatch(),
-            "borrow": \HttpAsyncSocketIoController::borrowDispatch(),
-            "end_borrow": \HttpAsyncSocketIoController::endBorrowedDispatch(),
-            "give_back": \HttpAsyncSocketIoController::returnDispatch(),
+            "lend": \self.lendDispatch(),
+            "borrow": \self.borrowDispatch(),
+            "end_borrow": \self.endBorrowedDispatch(),
+            "give_back": \self.returnDispatch(),
         };
+    }
+
+    #! Returns @ref True "True" if the given Counter counts the HTTP/1.1 dispatches of this controller (qore#7011)
+    private:internal bool countsDispatches(Counter c) {
+        if (c === dispatch_count) {
+            return True;
+        }
+        AutoReadLock al(m);
+        foreach HttpListenerDrainState lds in (listener_states.iterator()) {
+            if (lds.dispatch_count === c) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns the given loan if this controller made it (qore#7011)
+    /** @throw HTTP-DISPATCH-LOAN-ERROR the object is not a loan of this controller
+    */
+    private:internal Priv::HttpDispatchLoan ownLoan(object loan) {
+        if (!(loan instanceof Priv::HttpDispatchLoan) || cast<Priv::HttpDispatchLoan>(loan).owner !== self) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the loan was not made by this controller";
+        }
+        return cast<Priv::HttpDispatchLoan>(loan);
     }
 
     #! Lends the HTTP/1.1 dispatch that the calling thread runs to another thread that runs its work (qore#7011)
@@ -1653,14 +1679,27 @@ public class HttpAsyncSocketIoController {
         path
 
         @return the loan
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the calling thread runs no dispatch of this controller, or its share of the
+        active tasks of a handler pool is not that of its pool; nothing is changed
     */
-    private:internal static object lendDispatch() {
+    private:internal object lendDispatch() {
+        *Counter dispatch = Priv::running_dispatch;
+        if (!dispatch || !countsDispatches(dispatch)) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the calling thread runs no HTTP/1.1 dispatch of this controller";
+        }
+        *Counter pool_count = Priv::handler_task_count;
+        *ThreadPool pool = Priv::running_handler_pool;
+        if (pool_count && (!(pool instanceof Priv::HttpHandlerPool)
+                || cast<Priv::HttpHandlerPool>(pool).active !== pool_count)) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the share of the calling thread is not that of its handler pool";
+        }
         Priv::HttpDispatchLoan loan();
-        loan.dispatch = Priv::running_dispatch;
+        loan.owner = self;
+        loan.dispatch = dispatch;
         Priv::running_dispatch = NOTHING;
         # the pool is recorded in every loan, so that the loan is given back to the pool that it came from
-        loan.pool = Priv::running_handler_pool;
-        *Counter pool_count = Priv::handler_task_count;
+        loan.pool = pool;
         if (pool_count) {
             Priv::handler_task_count = NOTHING;
             loan.pool_count = pool_count;
@@ -1674,9 +1713,16 @@ public class HttpAsyncSocketIoController {
         as a worker of the lending thread's handler pool: a stop of the controller in this thread stops the pool in a
         thread of its own and waits for the pool's other workers, as in a worker of the pool (the lending thread gave
         up its share)
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the loan was not made by this controller, or is taken already; nothing is
+        changed
     */
-    private:internal static borrowDispatch(object loan) {
-        Priv::HttpDispatchLoan l = cast<Priv::HttpDispatchLoan>(loan);
+    private:internal borrowDispatch(object loan) {
+        Priv::HttpDispatchLoan l = ownLoan(loan);
+        if (l.borrowed) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the loan is taken already";
+        }
+        l.borrowed = True;
         l.borrower_dispatch = Priv::running_dispatch;
         Priv::running_dispatch = l.dispatch;
         l.borrower_pool = Priv::running_handler_pool;
@@ -1687,9 +1733,15 @@ public class HttpAsyncSocketIoController {
 
     #! Gives back a loan of lendDispatch() in the thread that took it with borrowDispatch() (qore#7011)
     /** A dispatch that a drain in this thread ended is not given back
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the loan was not made by this controller, or is not taken; nothing is changed
     */
-    private:internal static endBorrowedDispatch(object loan) {
-        Priv::HttpDispatchLoan l = cast<Priv::HttpDispatchLoan>(loan);
+    private:internal endBorrowedDispatch(object loan) {
+        Priv::HttpDispatchLoan l = ownLoan(loan);
+        if (!l.borrowed) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the loan is not taken";
+        }
+        l.borrowed = False;
         if (Priv::running_dispatch !== l.dispatch) {
             remove l.dispatch;
         }
@@ -1699,10 +1751,19 @@ public class HttpAsyncSocketIoController {
 
     #! Takes back a loan of lendDispatch() in the thread that lent it (qore#7011)
     /** The calling thread runs the dispatch of the loan again (unless a drain in the borrowing thread ended it), works
-        for its pool again, and has its share of the active tasks of the handler pool again
+        for its pool again, and has its share of the active tasks of the handler pool again; a loan is given back once
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the loan was not made by this controller, is still taken, or was given back
+        already; nothing is changed
     */
-    private:internal static returnDispatch(object loan) {
-        Priv::HttpDispatchLoan l = cast<Priv::HttpDispatchLoan>(loan);
+    private:internal returnDispatch(object loan) {
+        Priv::HttpDispatchLoan l = ownLoan(loan);
+        if (l.borrowed || l.returned) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", l.borrowed
+                ? "the loan is still taken"
+                : "the loan was given back already";
+        }
+        l.returned = True;
         Priv::running_dispatch = remove l.dispatch;
         Priv::running_handler_pool = remove l.pool;
         *Counter pool_count = remove l.pool_count;
@@ -8037,6 +8098,12 @@ class HttpDispatchLoan {
         *Counter borrower_dispatch;
         #! the pool of the borrowing thread before it took the loan
         *ThreadPool borrower_pool;
+        #! the controller that made the loan
+        *object owner;
+        #! True while another thread has taken the loan
+        bool borrowed;
+        #! True once the loan was given back
+        bool returned;
         #! the active-task counter of the lending thread's pool, whose share the lending thread gave up
         *Counter pool_count;
         #! the pool of the lending thread

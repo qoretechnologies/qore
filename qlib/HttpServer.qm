@@ -1698,6 +1698,8 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! the calls of the async I/O controller that lend the dispatch of a thread, which only its creator gets
         #! (qore#7011)
         *hash<auto> dispatch_loan_calls;
+        #! the controller whose calls are in dispatch_loan_calls (qore#7011)
+        *HttpServerAsyncIo::HttpAsyncSocketIoController dispatch_loan_controller;
 
         #! the test hook that a stop of a listener calls when it waits for the stop that another call runs (see
         #! dbgSetListenerStopWaitHook())
@@ -1836,10 +1838,11 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
 
     #! Returns the calls of the async I/O controller of the given server that lend the dispatch of a thread, if any
     /** see HttpServerAsyncIo::HttpAsyncSocketIoController::lendDispatch(); given only to the server, which created the
-        controller (qore#7011)
+        controller, and bound to it: none if the server's controller is another one now (qore#7011)
     */
     private:internal static *hash<auto> dispatchLoanCallsFor(HttpServer server) {
-        return server.asyncIo ? server.dispatch_loan_calls : NOTHING;
+        *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = server.asyncIo;
+        return ctrl && ctrl === server.dispatch_loan_controller ? server.dispatch_loan_calls : NOTHING;
     }
 
     #! Returns the handler that the given server routes a request of the given listener to; see routeRequest()
@@ -4762,6 +4765,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             "io_operation_timeout": opts.io_operation_timeout,
             "max_header_size": opts.max_header_size,
         });
+        # the calls that it gave are bound to it: they are used only while it is the server's controller
+        dispatch_loan_controller = asyncIo;
         asyncIo.start();
     }
 
@@ -11509,7 +11514,16 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         *HttpServer server = serv;
         # the dispatch of this thread is the request's thread's while this thread waits for it
         *hash<auto> loan_calls = server && server_calls ? server_calls.loan(server) : NOTHING;
-        *object loan = loan_calls ? loan_calls.lend() : NOTHING;
+        *object loan;
+        if (loan_calls) {
+            try {
+                loan = loan_calls.lend();
+            } catch (hash<ExceptionInfo> ex) {
+                # not expected: the session's thread runs a dispatch of the server's controller
+                logError("cid %d: the dispatch of the persistent session's thread cannot be lent: %s: %s", cx.id,
+                    ex.err, ex.desc);
+            }
+        }
         on_exit if (loan) {
             loan_calls.give_back(loan);
         }
