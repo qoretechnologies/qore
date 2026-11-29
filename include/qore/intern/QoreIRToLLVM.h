@@ -749,6 +749,16 @@ private:
     std::unordered_set<const void*> aot_reload_exempt;
     //! the IR-only locals without the handlers' locals, for a function whose handlers use the table protocol (#5951)
     std::unordered_set<const void*> handler_demoted_ir_only;
+    //! the locals that the JIT code instantiates at its entry and uninstantiates at each of its exits, in their
+    //! declaration order
+    /** The locals that the coordinator of a split function instantiates (QoreIRFunction::jit_entry_runtime_locals,
+        qore#6379), and the handlers' IR-only locals that the JIT code of a function whose handlers use the table
+        protocol keeps on the runtime stack (handler_demoted_ir_only, qore#8018): no wrapper of JIT code instantiates an
+        IR-only local, and an exception that leaves the function must not leave one that its first store instantiated
+    */
+    std::vector<LocalVar*> entry_runtime_locals;
+    //! the pre-instantiated locals with the handlers' locals of entry_runtime_locals (qore#8018)
+    std::unordered_set<const void*> handler_demoted_pre_instantiated;
     //! The locals with IR storage (QoreIRFunction::hasIRStorage()) when the function has reference slot locals: the
     //! set that ir_only_locals_set points to, which then includes them
     std::unordered_set<const void*> ir_storage_locals;
