@@ -523,6 +523,17 @@ authenticate();
       that serializes a value that a sandboxed caller gave it gets a \c SERIALIZATION-ERROR exception for a non-public
       member or static variable with a value, and trusted code that formats such a value, for example in the
       description of an exception, leaves those members out; trusted code that no sandboxed code calls gets all state
+    - the state of an object that the host lends (see @ref sandbox_lent_objects), of an object of module code that
+      such an object's methods or the host's code create (also under a host grant), and of a copy of such an object, is
+      withheld in the same way from code that is restricted from a functional domain that the object is lent for
+      (the file system, the network or external information), also when its parse options alone restrict it (such as
+      @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" or @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), and from the
+      code of another class that formats, serializes or deserializes it for such code, so that a borrower that may
+      use a lent client or data provider does not get the credentials that it holds, also with
+      @ref Qore::Program::serialize() "Program::serialize()" and the trusted forms of
+      @ref Qore::Serializable "Serializable", which code that is not sandboxed can call; such code cannot deserialize
+      an object that a method of a lent object creates with non-public state either; the objects that the restricted
+      code creates itself are not lent and keep their state
     - the methods of @ref Qore::Serializable "Serializable" that serialize their object decide for the code that called
       them, as the static forms do, not for the sandbox that created the object; a call of the method of an object of
       a class of a sandboxed %Program (one that its code declared, or its copy of an imported class) enters that
@@ -1499,6 +1510,9 @@ authenticate();
       reaches that state; neither is an object that restricted code creates, a copy that it makes of a lent object,
       or an object that trusted code creates for it under a host grant (a policy barrier or a system-policy
       capability): the grant does not outlive itself
+    - the non-public state of a lent object of a class that trusted code declared is not formatted, serialized or set
+      by deserialization for the code that the object is lent to, unless that code is the object's own class's (see
+      @ref sandbox_serialization)
     - a sandbox that governs the calling code still governs the method's code (its policy, limits and interrupts);
       only the restrictions of the calling code's functional domains are lent: the file-system and network policy of
       the sandbox also applies to the paths and locations that the host configured the object with, so that a host
@@ -1516,6 +1530,33 @@ authenticate();
     the host gave it, as the clients of a connection object are (see @ref sandbox_lent_connections): its methods (to
     copy it for another URL, for example) reach what the restricted code chooses; hand over the connection object
     instead.
+
+    @anchor sandbox_lent_ownership
+    Restricted and sandboxed code works with its own connections and their clients, and with what trusted code lends
+    it: code that may not receive the host's secrets (sandboxed code, and code restricted from external information)
+    gets connections by name only from the modules that resolve names for it
+    (<a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>; in Qorus, the connections of its
+    own group), and the other restricted code is trusted with the host's registered connections.  A borrower sees
+    exactly what it is lent, so a lent object's configuration or credentials that reach the code that it was lent to
+    do not cross from one owner to another: a report of such a case is a security issue only with a concrete scenario
+    that names who owns the object, which restricted code borrows it, and why that code must not read it.
+
+    A lent object lends what its methods and members give, and a connection object gives its configuration: the code
+    that the host lends a connection to can read its URL, options and credentials, as it can use its clients (see
+    @ref sandbox_lent_connections).  Code that may not receive the host's secrets (sandboxed code, and code restricted
+    from external information) gets connection objects from the lookup functions of the \c ConnectionProvider module
+    only from modules that resolve names for the calling code (see @ref connectionprovider_caller_scoped "Connection
+    Provider Modules and Restricted Callers"), and other connection objects only when trusted code lends or grants them
+    or when it creates them itself; other restricted code can look up the host's registered connections itself.  A host
+    that wants restricted code to use a connection without its credentials lends it a data provider or a client created
+    from the connection instead: a data provider does not give restricted code that it is lent the connection object
+    that it was created from, nor credentials that it keeps itself, while restricted code that created the data provider
+    itself, from a connection of its own or one that it was lent, gets them
+    (@ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
+    "AbstractConnection::checkCallerMayReceiveConnection()"), and a client, also the client that a data provider uses
+    and returns, keeps its credentials from restricted code only where its class documents it: a client whose class
+    returns them to the code that holds the object (as the URL methods of @ref Qore::HTTPClient "HTTPClient" do) lends
+    them with it (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>).
 
     The \c SqlUtil and \c DbDataProvider modules refuse a connection string or datasource configuration this way: the
     variants of @ref SqlUtil::AbstractTable::getTable() "AbstractTable::getTable()",
@@ -1627,7 +1668,8 @@ authenticate();
     change the target (any other than the options for logging, threads and timeouts), and creates the client from a
     private copy of the connection with its creator's members, so that a change that the code makes while the
     client is created (from another thread) does not reach it.  Such code can still read the connection's options,
-    including any credentials in them.
+    including any credentials in them: lending a connection object lends its configuration (see
+    @ref sandbox_lent_ownership).
 
     Code restricted from the \c FILESYSTEM domain that is lent a connection whose options or URL can name files that
     the connection's module code reads (TLS certificate, key and CA files, Kerberos keytabs and credential caches,
@@ -1837,6 +1879,13 @@ authenticate();
       \c setLayout()), also from a layout of the host; an appender whose layout the host set formats them whatever
       code logs through it, as the file names of the Logger file appenders are kept; the \c host field of the documents of
       the ElasticSearch and OpenSearch logger appenders is left out for an appender that such code created
+    - the host directories of the file data providers and connections that the host lends: a
+      @ref FileDataProvider::FileDataProvider "FileDataProvider" locked to its root directory (also the data provider
+      of a file connection) gives the paths of its responses and of its errors (their texts, their arguments and the
+      exceptions chained to them) relative to its root directory, and names the root directory in none of them, and a
+      @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" shows its directory as the root directory
+      in its URL methods, its information and its ping results and does not name it in its errors (see
+      @ref filedataprovider_root_lock)
 
     The host grants this information as it grants ambient data, with a policy barrier or a capability, and an object
     that it lends lends nothing here.  Library code that uses this information for its own work and gives the caller
@@ -1855,6 +1904,13 @@ authenticate();
     - the constant @ref Qore::Logger::LoggerLayoutPattern::HostName "LoggerLayoutPattern::HostName" gives the
       hostname to any code that can use the \c logger_bin module, as constants have no check of the calling code
       (<a href="https://github.com/qoretechnologies/qore/issues/7506">issue 7506</a>)
+    - the public members of a connection (\c url, \c safe_url, \c real_url and \c urlh) name the directory of a
+      @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" to any code that is lent it, as reads of
+      public members have no check of the calling code
+      (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>); so do the location of its
+      @ref ConnectionProvider::AbstractConnection::getFileLocationRedirect() "getFileLocationRedirect()", which the
+      file location handlers use to reach the file, and the @ref Qore::Dir "Dir" object of its
+      @ref ConnectionProvider::AbstractConnection::get() "get()"
 
     @since %Qore 3.0
 
@@ -1904,8 +1960,8 @@ pgm.setTempDir(tmp);
     @ref Qore::Program::callStaticMethod() "callStaticMethod()",
     @ref Qore::Program::callStaticMethodArgs() "callStaticMethodArgs()", @ref Qore::Program::run() "run()", the call
     references of @ref Qore::Program::getCallReference() "getCallReference()" and the expressions of
-    @ref Qore::Program::getExpression() "getExpression()") run it with the freedom of that %Program (see
-    @ref sandbox_program_capability).  When code restricted from external information
+    @ref Qore::Program::getExpression() "getExpression()" that other code created) run it with the freedom of that
+    %Program (see @ref sandbox_program_capability).  When code restricted from external information
     (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") calls into a %Program of the host that is not restricted from
     it, the requests of information of the host that the %Program's code makes for it are answered as they would be
     for that code:
@@ -1919,15 +1975,72 @@ pgm.setTempDir(tmp);
       @ref Util::tmp_location() "tmp_location()" gives the directory of the borrower's %Program, if any (see
       @ref sandbox_temp_dir), or the platform default
 
+    The rule applies to every check of the external-information domain that the %Program's code makes during such a
+    call: the generic check of the caller's domain
+    (@ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"), the functions and methods
+    of user code that declare the domain (\c INVALID-FUNCTION-ACCESS), and the information of the loaded modules
+    (@ref Qore::get_module_hash() "get_module_hash()" and @ref Qore::get_module_list() "get_module_list()" give no
+    file names).  It also applies to the work that the %Program's code starts during the call, which runs as part of
+    it: a thread (the @ref background "background" operator, also a thread that such a thread starts), a task of a
+    @ref Qore::Thread::ThreadPool "ThreadPool", an operation or a task of the
+    @ref Qore::AsyncIoController "AsyncIoController" (also the methods of an operation that the %Program's code
+    implements) and a one-shot timer.  Code that the %Program's code registers during the call for later events (a
+    signal handler, thread initialization code, an exit hook, a repeating callback) runs for the host when the event
+    comes, as do objects that it creates during the call when the host uses them later, and work that the host gives
+    during the call to a thread that it started before.
+
     Module code that the %Program's code calls answers as it does when the borrower calls it directly: the functions
     of the external-information domain that it uses itself are not refused.  A call made where no %Program of the
     borrower is on the stack (from a thread of module code that runs for it) gives no %Program's information.  The
     rule also applies in nested calls into other lent %Programs; every other check of the %Program's code (its file
-    system and network access, for example) and the host's own calls into the %Program are unchanged.  Known
-    limitations (see <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>): a thread that the
-    %Program's code starts in such a call, the values of the \c ENV hash and of constants evaluated when the
-    %Program was parsed, the methods of objects of the host that the borrower holds, and functions imported into the
-    lent %Program from another %Program of the host.
+    system and network access, for example) and the host's own calls into the %Program are unchanged.
+
+    Only the calls made through the %Program object's methods listed above answer as the borrower, as for a lent
+    object (see @ref sandbox_program_capability): a value that the %Program's code hands out (a closure, a call
+    reference, an object of a class of the %Program, a function imported from the %Program) answers for the host when
+    the borrower calls it later, outside such a call; a host that lends a %Program is responsible for what its code
+    returns.  A value that the borrower fetches by name from a global variable of the %Program
+    (@ref Qore::Program::getGlobalVariable() "Program::getGlobalVariable()",
+    @ref Qore::Program::getGlobalVars() "Program::getGlobalVars()" and the same methods of
+    @ref Qore::ProgramControl "ProgramControl", and
+    @ref Qore::ProgramControl::getTopLevelLocalVars() "ProgramControl::getTopLevelLocalVars()", and the values of its
+    @ref conditional_parsing "parse defines"), that an
+    @ref Qore::Expression "Expression" of the %Program gives, or that
+    @ref Qore::Program::deserialize() "Program::deserialize()" creates in it (which runs as a lent call), is refused
+    with
+    \c SANDBOX-ACCESS-ERROR if it holds code of a %Program that is not restricted from external information itself
+    and is not the borrower's (a closure, a call reference or an object of a class of such a %Program, also in a hash,
+    a list, the members of an object or a @ref Qore::Thread::Queue "Queue", or through a weak reference), as that code
+    would answer for the host.  An object that has private data of a builtin class (also through a subclass), which
+    can hold values that cannot be looked at (for example a @ref Qore::File "File" or a @ref Qore::Socket "Socket"),
+    is refused as well (fails closed); objects of the locking and counting classes (@ref Qore::Thread::Mutex "Mutex",
+    @ref Qore::Thread::Counter "Counter", ...), of @ref Qore::Thread::Queue "Queue" (whose values are looked at), of
+    @ref Qore::Serializable "Serializable", of @ref Qore::Program "Program" and of
+    @ref Qore::Expression "Expression" (whose calls are lent calls) are not, nor are objects of a builtin class that
+    keeps no private data for them (such as an abstract iterator class).  The values of the borrower's own %Program
+    are not refused: it reaches them without these calls.
+    Such code cannot compile code into the %Program either (@ref Qore::Expression "Expression",
+    @ref Qore::Program::getExpression() "Program::getExpression()", @ref Qore::Program::parse() "Program::parse()",
+    @ref Qore::Program::parsePending() "Program::parsePending()", and the module loads of the %Program, such as
+    @ref Qore::Program::loadModule() "Program::loadModule()", as a module file could be its own;
+    \c SANDBOX-ACCESS-ERROR), while a %Program that it
+    creates itself is restricted as it is, and parses its code: that code would run as the %Program's code, and could
+    hand code of the %Program to the restricted code through its side effects (a container of the restricted code in
+    a global variable of the %Program, an argument of its callback), which no check of a value can see.  The calling
+    code is resolved as for the functions of the domain, so host code that the restricted code calls (a library
+    function that evaluates an expression for it) is refused as well: an application that evaluates expressions for
+    restricted code in a %Program that it shares, for example while the restricted code's own %Program is not ready,
+    must restrict that %Program from external information (@ref Qore::PO_NO_EXTERNAL_INFO), or use the restricted
+    code's own %Program.  In the same way, a module that keeps a %Program of its own for its callers sets it up when the
+    module is loaded (module initialization runs outside its callers' restrictions), or lazily inside a build that
+    hides its caller and takes no input of it (a capability of
+    @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()" created at module
+    initialization, or a @ref Qore::Thread::LazySharedValue "LazySharedValue" build); set up lazily in plain module
+    code during the call of a restricted caller, its module loads and its parse are refused.  An exception that the %Program's code throws is a value that it hands out as well.  Not covered: the code of the
+    %Program reads the host's values of the \c Qore::ENV, \c Qore::ARGV and
+    \c Qore::QORE_ARGV variables also in such a call (a %Program created with
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" has none); constants of the %Program evaluated when it was
+    parsed are what the host computed then, and are the host's to expose.
 
     @since %Qore 3.0
 
@@ -2131,6 +2244,45 @@ pgm.setTempDir(tmp);
     verification of the IR that a compiled module carries (the IR that the IR interpreter and the debugger run)
     detects IR damaged by accident; neither is a security boundary, as the module's native code could do anything that
     its IR could (qore#6776).
+
+    @subsection sandbox_native_caller_program Identifying the Calling Code in a Binary Module
+    A binary module whose builtin functions and methods decide by the code that calls them (whether that code is
+    sandboxed, which %Program's resources it may reach) asks the library for the %Program of that code with
+    <tt>qore_get_builtin_call_site_program()</tt> (C++ API, feature macro
+    <tt>_QORE_HAS_BUILTIN_CALL_SITE_PROGRAM</tt>), called in the builtin's own C++ code:
+    - it is the %Program that compiled the code that made the call, in every execution mode and in code compiled with
+      \c qcc; neither the current %Program nor the %Program context of the call names that code when the call entered
+      another %Program, as a call of a method of a class or an object that another %Program owns does
+    - a closure, call reference or callback reports the %Program of the code that runs in it, whoever calls it: a
+      closure that a sandboxed %Program created and that the host calls is the sandboxed %Program's code
+    - a call reference to a builtin is the code of the %Program that created it, which gives its identity to the code
+      that it hands the reference to; a reference to a builtin that calls code by name, such as
+      @ref Qore::call_function() "call_function()", gives it for every builtin of every module
+    - a call reference or closure that sandboxed code gets from another %Program, such as with
+      @ref Qore::Program::getCallReference() "Program::getCallReference()" or a closure that an expression of
+      @ref Qore::Program::getExpression() "Program::getExpression()" creates, is not that %Program's code: it keeps
+      the sandbox of the code that got it (see @ref sandbox_provenance), and a builtin that it calls gives \c nullptr
+      if that sandbox does not govern the %Program that the call enters; so does a reference or closure that the
+      %Program's own code creates while sandboxed code called it, while
+      @ref Qore::Program::callFunction() "Program::callFunction()" of the same user function still gives the
+      %Program; a builtin in an argument expression of a call of such a closure or reference to user code that enters
+      another %Program is the calling code's call, and a call of a reference to a builtin method or static method
+      that such code made is judged as a whole
+    - a builtin that a \c background expression calls is the code of the %Program that the expression runs in,
+      unless the sandbox of the code that started the expression does not govern that %Program
+    - library code is not resolved to the code that it serves: a builtin that a module's code calls reports the
+      module's %Program
+    - it is \c nullptr where the calling code cannot be identified (no %Qore thread, the innermost frame of the call
+      stack is not a builtin's, or the builtin was called by another builtin that makes its calls in another %Program,
+      such as @ref Qore::Program::callFunction() "Program::callFunction()"), which the module must treat as sandboxed
+      code
+    - it is meaningful only in the C++ code of the builtin that the library called, and not in a builtin destructor,
+      whose caller is the code that released the object's last reference
+
+    The sandbox that a %Program keeps of the code that created it or added code to it, which governs the %Program's
+    code together with its own sandbox manager, is returned by <tt>qore_program_get_creator_sandbox()</tt> (feature
+    macro <tt>_QORE_HAS_PROGRAM_CREATOR_SANDBOX</tt>); a module that decides whether the code of a %Program is
+    sandboxed checks both.
 
     @subsection sandbox_static_modules Statically Linked Modules
 

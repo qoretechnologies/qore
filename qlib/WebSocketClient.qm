@@ -354,6 +354,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
+    - the connection information of
+      @ref WebSocketClient::WebSocketClientDataProvider "WebSocketClientDataProvider" shows the URL of its client
+      without its password
+      (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
     - the debug log entry of a connection no longer shows the client's observers, which can hold credentials, and
       a subclass can send a message that holds a credential without the message in the debug log
       (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>)
@@ -7531,7 +7535,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             new_client.setLogger(logger);
         }
         info("WebSocketClientDataProvider: replacing WebSocket client object %y (%s) with %y (%s)",
-            client.uniqueHash(), client.getUrl(), new_client.uniqueHash(), new_client.getUrl());
+            client.uniqueHash(), client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());
         client.handoverObservers(new_client);
         # shut down the old client's I/O explicitly, then destroy it by reference count (clean
         # async-shutdown drain while valid) rather than force-deleting it while in-flight async I/O
@@ -7560,7 +7564,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             "connected": client.isOpen(),
             "reconnecting": client.isReconnecting(),
             "auto_reconnect": client.getReconnect(),
-            "url": client.getUrl(),
+            "url": client.getSafeUrl(),
             "info": client.getConnectionInfo(),
         };
     }
@@ -7743,7 +7747,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             "start_time": start_time,
             "end_time": end_time,
             "duration_ms": duration_ms,
-            "url": client.getUrl(),
+            "url": client.getSafeUrl(),
             "protocol": client.isHttp3() ? "HTTP/3" : (client.isHttp2() ? "HTTP/2" : "HTTP/1.1"),
             "request_body": msg,
             "request_size": msg_size,
