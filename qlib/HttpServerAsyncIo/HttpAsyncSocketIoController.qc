@@ -3305,7 +3305,13 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Submits an accept operation to the controller
-    private submitAcceptOp(Socket listener, *HttpAsyncTarget target, bool ssl,
+    /** @param listener the listening socket; nullable, as handleAcceptResult() passes its own nullable socket
+        (qore#8017): a nullable argument for a non-nullable parameter makes the call check its arguments at runtime,
+        which costs every accept several thousand instructions; so are the parameters of the operation's constructor
+        and of its setCompletionContext().  A socket with no value (deleted after the test of the caller) raises
+        \c HTTP-ACCEPT-POLL-ERROR, and no operation is submitted
+    */
+    private submitAcceptOp(*Socket listener, *HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner) {
         # serialized with stopAccepting(): no accept operation is submitted for a listener whose stop has started
@@ -3911,7 +3917,13 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Submits a QUIC accept operation on a UDP listener
-    private submitQuicAcceptOp(Socket listener, HttpAsyncTarget target, string owner) {
+    /** @param listener the UDP socket of the listener
+        @param target the async target of the listener; nullable, as handleQuicAcceptResult() passes its own nullable
+        target (with a value: a deleted target was replaced there, qore#8016), whose call would otherwise check its
+        arguments at runtime
+        @param owner the hash that the listener is registered with
+    */
+    private submitQuicAcceptOp(Socket listener, *HttpAsyncTarget target, string owner) {
         int seq;
         {
             AutoWriteLock al(m);
@@ -4161,6 +4173,9 @@ public class HttpAsyncSocketIoController {
                 "familystr": "ipv4",
             },
         });
+        # the request's target is used as new_cinfo.target below, whose type is not nullable: the nullable target
+        # (qore#8016) as the argument of a method with a non-nullable parameter (submitToHandlerPool(), for example),
+        # or as the object of a method call, would make each such call check it at runtime
         hash<HttpActiveConnectionInfo> new_cinfo = <HttpActiveConnectionInfo>{
             "sock": listener,
             "listener": linfo.http_listener,
@@ -4296,7 +4311,7 @@ public class HttpAsyncSocketIoController {
                 # Reports the transmission result of the response on this stream;
                 # see watchMultiplexedResponseSend()
                 "watch_response_send": sub (code<nothing(bool)> callback) {
-                    watchMultiplexedResponseSend(target, remove callback,
+                    watchMultiplexedResponseSend(new_cinfo.target, remove callback,
                         bool sub (code<nothing(bool)> cb) {
                             return h3op.watchResponseSend(session_id, stream_id, cb);
                         });
@@ -4395,7 +4410,7 @@ public class HttpAsyncSocketIoController {
 
         # Give the target a protocol-independent admission point before the shared handler queue.
         try {
-            *hash<HttpRequestResultInfo> prepared_result = target.prepareHttpRequest(conn_info);
+            *hash<HttpRequestResultInfo> prepared_result = new_cinfo.target.prepareHttpRequest(conn_info);
             if (prepared_result) {
                 on_exit if (cleanup_stream) {
                     try {
@@ -4432,7 +4447,7 @@ public class HttpAsyncSocketIoController {
         #   - error paths during framework body reading (timeout, max_body, etc.)
         # resumeMultiplexedReading() silently handles double-resume (catches STATE-ERROR).
         try {
-            submitToHandlerPool(target, sub () {
+            submitToHandlerPool(new_cinfo.target, sub () {
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
                 Priv::running_stream_conn = uh;
@@ -4456,10 +4471,10 @@ public class HttpAsyncSocketIoController {
                     remove request_hold;
                 }
                 try {
-                    hash<HttpRequestResultInfo> result = target.onHttpRequest(conn_info);
+                    hash<HttpRequestResultInfo> result = new_cinfo.target.onHttpRequest(conn_info);
                     request_hold = result.request_hold;
                     if (result.persistent_request_end) {
-                        persistentRequestReturned(target, conn_info, result.persistent_request_end);
+                        persistentRequestReturned(new_cinfo.target, conn_info, result.persistent_request_end);
                     }
                     # NOTE: no resumeMultiplexedReading() needed here — the h3op
                     # was already resumed during dispatch (getOutput() atomically
@@ -4486,7 +4501,7 @@ public class HttpAsyncSocketIoController {
             log(LoggerLevel::ERROR, "Failed to submit HTTP/3 handler for session=%d stream=%d: %s: %s",
                 session_id, stream_id, ex.err, ex.desc);
             try {
-                target.cancelPreparedHttpRequest(conn_info);
+                new_cinfo.target.cancelPreparedHttpRequest(conn_info);
             } catch (hash<ExceptionInfo> cancel_ex) {
                 log(LoggerLevel::ERROR, "Failed to cancel HTTP/3 request preparation for session=%d "
                     "stream=%d: %s: %s", session_id, stream_id, cancel_ex.err,
