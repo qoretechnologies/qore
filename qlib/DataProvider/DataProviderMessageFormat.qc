@@ -44,6 +44,15 @@ public namespace DataProvider {
     paths in an installed, checked form. Labels come from the ordinary localized option and allowed-value
     projections. Rendering, routing and disclosure decisions belong to the consumer.
 
+    A form may declare `eligible_when` as `{"option": "saveToSentItems", "equals": true}`.
+    The condition currently supports equality on one top-level Boolean option with the
+    `metadata.message_role` grant `eligibility`. An explicit option value takes precedence over its
+    declared default. A missing or non-Boolean effective value cannot satisfy the condition. Use
+    @ref isFormEligible() to discover eligible forms with the caller's current options. Binding checks
+    the condition again and preserves the caller's preference. Future condition types may extend this
+    declaration. A conditional form with a plain fallback may share its selector with the corresponding
+    single-body form.
+
     Save @ref selectForm() with the design and call @ref checkSavedForm() on the selected action before
     use. Selecting any replacement form requires an explicit decision.
 */
@@ -53,8 +62,9 @@ public class DataProviderMessageFormat {
             "content": "text", "fallback": "text", "subject": "subject", "selector": "selector",
             "mentions": "mentions", "link_preview": "link_preview",
         };
+        const AlternativeKeys = ("fallback", "plain_alternative", "eligible_when");
         const FormKeys = (keys PathRoles) + ("native", "native_type", "plain_alternative", "selector_value",
-            "mentions_value", "link_preview_value", "limit", "unit");
+            "mentions_value", "link_preview_value", "limit", "unit", "eligible_when");
     }
 
     #! Checks all forms against the static options of a registering action
@@ -73,14 +83,40 @@ public class DataProviderMessageFormat {
                 if (entry.value.selector) {
                     string path = entry.value.selector;
                     string value = entry.value.selector_value;
-                    if (exists selectors{path}{value}) {
-                        throw "MESSAGE-FORMAT-ERROR", sprintf("%s: %s and %s declare the same selector value",
-                            id, selectors{path}{value}, entry.key);
+                    list<string> previous = selectors{path}{value} ?? ();
+                    if (previous) {
+                        hash<auto> first = variant.value{previous[0]};
+                        if (previous.size() > 1 || !isAlternativePair(first, entry.value)) {
+                            throw "MESSAGE-FORMAT-ERROR", sprintf("%s: %s and %s declare the same selector value",
+                                id, previous[0], entry.key);
+                        }
                     }
-                    selectors{path}{value} = entry.key;
+                    push previous, entry.key;
+                    selectors{path}{value} = previous;
                 }
             }
         }
+    }
+
+    private static bool isAlternativePair(hash<auto> first, hash<auto> second) {
+        hash<auto> dual = first.fallback ? first : second;
+        hash<auto> single = first.fallback ? second : first;
+        return dual.eligible_when && dual.plain_alternative === True && single.plain_alternative === False
+            && !single.eligible_when && (dual - AlternativeKeys) === (single - AlternativeKeys);
+    }
+
+    #! Returns whether a verified form is available with the current action options
+    static bool isFormEligible(hash<auto> action, string variant, string format, hash<auto> options) {
+        return matchesCondition(action, selectForm(action, variant, format).form, options);
+    }
+
+    private static bool matchesCondition(hash<auto> action, hash<auto> form, hash<auto> options) {
+        if (!form.eligible_when) {
+            return True;
+        }
+        string key = form.eligible_when.option;
+        auto value = options.hasKey(key) ? options{key} : action.options{key}.default_value;
+        return value === form.eligible_when.equals;
     }
 
     #! Returns a snapshot of the verified form from a registered action or the selected detailed indexed action
@@ -118,6 +154,9 @@ public class DataProviderMessageFormat {
             hash<auto> rendered) {
         hash<auto> form = checkSavedForm(action, variant, saved).form;
         string id = sprintf("%s/%s [%s]/%s", action.app, action.action, variant, saved.format);
+        if (!matchesCondition(action, form, options)) {
+            throw "MESSAGE-FORMAT-UNSUPPORTED", id + ": current options do not satisfy eligible_when";
+        }
         if (!exists rendered.content || (form.fallback && !exists rendered.fallback)) {
             throw "MESSAGE-FORMAT-ERROR", id + ": required content or fallback is absent";
         }
@@ -179,6 +218,14 @@ public class DataProviderMessageFormat {
                 || form.unit.typeCode() != NT_STRING || !form.unit)) {
             throw "MESSAGE-FORMAT-ERROR", id + ": a limit requires a positive integer and a unit";
         }
+        if (form.hasKey("eligible_when")) {
+            auto condition = form.eligible_when;
+            if (condition.typeCode() != NT_HASH || condition.size() != 2 || condition.equals.typeCode() != NT_BOOLEAN
+                    || condition.option.typeCode() != NT_STRING || condition.option !~ /^[a-zA-Z0-9_-]+$/) {
+                throw "MESSAGE-FORMAT-ERROR", id + ": eligible_when requires one option and a Boolean equals value";
+            }
+            checkPath(id, action, condition.option, "eligibility", NOTHING, NOTHING);
+        }
         hash<string, bool> paths;
         foreach hash<auto> entry in (PathRoles.pairIterator()) {
             string key = entry.key;
@@ -220,9 +267,9 @@ public class DataProviderMessageFormat {
         }
         for (int i = 0; i < parts.size(); ++i) {
             string required_role = i + 1 == parts.size() ? role : "container";
-            if (!type || opt.sensitive || opt.readonly || opt.disabled || opt.ui_type == "password"
-                    || opt.metadata.message_role !== required_role) {
-                throw "MESSAGE-FORMAT-ERROR", sprintf("%s: %s lacks a writable %s declaration", id, path,
+            if (!type || opt.sensitive || (opt.readonly && role != "eligibility") || opt.disabled
+                    || opt.ui_type == "password" || opt.metadata.message_role !== required_role) {
+                throw "MESSAGE-FORMAT-ERROR", sprintf("%s: %s lacks a usable %s declaration", id, path,
                     required_role);
             }
             if (i + 1 < parts.size()) {
@@ -243,6 +290,9 @@ public class DataProviderMessageFormat {
                 break;
             case "native":
                 compatible = base == native_type || base == "auto" || base == "any";
+                break;
+            case "eligibility":
+                compatible = base == "bool";
                 break;
             case "mentions":
             case "link_preview":

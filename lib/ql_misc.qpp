@@ -111,9 +111,9 @@ static QoreListNode* qore_take_call_function_args_list(const QoreListNode* args,
 // Returns the path of the module being loaded as the calling code may see it: the location of the module on the
 // host is external information, so code restricted with PO_NO_EXTERNAL_INFO (the code of a module loaded by such
 // code has its restrictions) gets the last component of the path, the file name of the module, which identifies it
-// as well while it is loaded
+// as well while it is loaded; also the code of a host Program called for a borrower restricted from it (qore#7693)
 static QoreStringNode* q_module_context_path_for_caller(const char* path) {
-    if (!(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO)) {
+    if (!(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info()) {
         return new QoreStringNode(path);
     }
     const char* end = path + strlen(path);

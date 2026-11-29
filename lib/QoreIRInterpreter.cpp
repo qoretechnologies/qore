@@ -1200,8 +1200,27 @@ static QORE_INTERN_ALWAYS_INLINE void qore_ir_reset_vector(V& v, size_t n, const
     }
 }
 
+//! A temp scope mark: the size of the cleanup vector (IRCleanupSlots::size()) when the scope was entered
+/** The mark's sentinel (UINT32_MAX) is the entry at that index while the scope is open: IRCleanupSlots moves the marks
+    down with the entries that a removal moves (qore#6569)
+*/
+struct IRTempCleanupMark {
+    uint32_t scope_id;
+    size_t cleanup_size;
+};
+
 class IRCleanupSlots {
 public:
+    //! sets the temp scope marks of the frame, which a removal of a temp entry moves down (see eraseTempEntry())
+    void setMarks(std::vector<IRTempCleanupMark>* n_marks) {
+        marks = n_marks;
+    }
+
+    //! returns true if the entry at the given index is a sentinel: the one of the temp scope mark of that size
+    bool isSentinel(size_t i) const {
+        return i < entries.size() && entries[i] == UINT32_MAX;
+    }
+
     //! clears all entries and resizes the per-slot counts to the value pool size
     /** @param n_slot_owned the slots that own their value (indexed by value id), if any
     */
@@ -1241,24 +1260,6 @@ public:
             eraseEntry(id);
         }
         return true;
-    }
-
-    //! removes all pushes for the id, as removeAll(), and returns the index that its entry had among the temp entries
-    //! (those that IRCallFrame::TempCleanupMark::cleanup_size counts), or SIZE_MAX if it had none there
-    size_t removeAllIndexed(uint32_t id) {
-        if (id >= counts.size() || !counts[id]) {
-            return SIZE_MAX;
-        }
-        counts[id] = 0;
-        if (isSlotOwned(id)) {
-            eraseEntry(id);
-            return SIZE_MAX;
-        }
-        auto it = std::find(entries.begin(), entries.end(), id);
-        assert(it != entries.end());
-        size_t index = static_cast<size_t>(it - entries.begin());
-        entries.erase(it);
-        return index;
     }
 
     //! removes all pushes for the id
@@ -1388,6 +1389,8 @@ private:
     std::vector<uint32_t> counts;
     //! the slots that own their value, indexed by value id; null if none
     const std::vector<uint8_t>* slot_owned = nullptr;
+    //! the temp scope marks of the frame (IRCallFrame::temp_cleanup_marks)
+    std::vector<IRTempCleanupMark>* marks = nullptr;
 
 public:
     //! Returns true if the slot is one whose value a Return gives (see QORE_IR_SLOT_RETURN)
@@ -1407,10 +1410,54 @@ private:
     }
 
     void eraseEntry(uint32_t id) {
-        std::vector<uint32_t>& list = isSlotOwned(id) ? slot_owned_entries : entries;
-        auto it = std::find(list.begin(), list.end(), id);
-        assert(it != list.end());
-        list.erase(it);
+        if (isSlotOwned(id)) {
+            auto it = std::find(slot_owned_entries.begin(), slot_owned_entries.end(), id);
+            assert(it != slot_owned_entries.end());
+            slot_owned_entries.erase(it);
+            return;
+        }
+        eraseTempEntry(id);
+    }
+
+    //! removes the temp entry of the id, and moves the marks of the temp scopes entered after it was pushed down
+    /** The entries after it move down, the sentinels of those scopes with them: each mark keeps the index of its
+        sentinel, so that the release of its scope releases its own temps and its sentinel, and no other (qore#6569).
+        A removal that left the marks in place (only ReleaseOwnedTemp moved them, #5992) made the release of the scope
+        leave its sentinel, which stayed until the release of the scope that it was in: one more entry for each
+        iteration of a loop whose body releases a temp of the loop, as foldl does with the value that its expression
+        keeps, which each later removal of an entry pushed after them searched through.
+    */
+    void eraseTempEntry(uint32_t id) {
+        // the entry is searched from the end, where the entries that are removed usually are (the temps of the
+        // innermost scope, such as the arguments of a call); a sentinel passed on the way is that of a temp scope
+        // entered after the entry was pushed, whose mark the removal moves
+        size_t index = entries.size();
+        bool below_mark = false;
+        while (true) {
+            assert(index);
+            uint32_t e = entries[--index];
+            if (e == id) {
+                break;
+            }
+            if (e == UINT32_MAX) {
+                below_mark = true;
+            }
+        }
+        entries.erase(entries.begin() + index);
+        if (below_mark) {
+            moveMarksDown(index);
+        }
+    }
+
+    //! moves the marks entered after the temp entry at the given index was pushed down, as the entry was removed
+    /** The marks are ordered by their size, and each open one has its sentinel in the entries.  Out of line, as only a
+        removal of an entry pushed before an open temp scope runs it
+    */
+    QORE_INTERN_NOINLINE void moveMarksDown(size_t index) {
+        assert(marks && !marks->empty() && marks->back().cleanup_size > index);
+        for (size_t i = marks->size(); i && (*marks)[i - 1].cleanup_size > index; --i) {
+            --(*marks)[i - 1].cleanup_size;
+        }
     }
 };
 
@@ -2102,12 +2149,18 @@ struct IRCallFrame {
     enum LocalSlotFlag : uint8_t { LocalOwned = 1, ReadThroughReference = 2 };
     std::vector<uint8_t> local_owned_slots;
     //! a temp scope mark: the size of the cleanup vector when the scope was entered
-    struct TempCleanupMark {
-        uint32_t scope_id;
-        size_t cleanup_size;
-    };
-    //! the marks of the temp scopes entered (PushTempMark), pooled with the frame so that a call does not allocate them
+    using TempCleanupMark = IRTempCleanupMark;
+    //! the marks of the temp scopes entered (PushTempMark), pooled with the frame so that a call does not allocate them;
+    //! a removal of one of cleanup's entries keeps each mark at its sentinel (IRCleanupSlots::eraseTempEntry())
     std::vector<TempCleanupMark> temp_cleanup_marks;
+
+    DLLLOCAL IRCallFrame() {
+        cleanup.setMarks(&temp_cleanup_marks);
+    }
+
+    // the cleanup slots point to the frame's marks
+    IRCallFrame(const IRCallFrame&) = delete;
+    IRCallFrame& operator=(const IRCallFrame&) = delete;
 
     // Reset all fields for reuse.  clear() retains capacity, so no heap
     // allocation after the first call at each recursion depth.
@@ -2347,22 +2400,13 @@ static QORE_IR_COLD_NOINLINE uint32_t qore_ir_exception_branch_temp_scope(const 
 }
 
 //! Removes the temp entry of a value that ReleaseOwnedTemp releases
-/** The marks of the temp scopes entered after the entry was pushed count it (cleanup_size): they are moved down with
-    the entries after it, so that the release of each of those scopes still releases its own temps (#5992: the value
-    of a return that a handler's return replaces is a temp of the replaced return's statement).
+/** The marks of the temp scopes entered after the entry was pushed count it (cleanup_size): the removal moves them down
+    with the entries after it, as every removal does (IRCleanupSlots::eraseTempEntry()), so that the release of each of
+    those scopes still releases its own temps (#5992: the value of a return that a handler's return replaces is a temp
+    of the replaced return's statement).  Out of line, as the interpreter loop runs it only for a ReleaseOwnedTemp.
 */
-static QORE_INTERN_NOINLINE void qore_ir_remove_released_temp(IRCleanupSlots& cleanup,
-        std::vector<IRCallFrame::TempCleanupMark>& marks, uint32_t id) {
-    size_t index = cleanup.removeAllIndexed(id);
-    if (index == SIZE_MAX) {
-        return;
-    }
-    for (size_t i = marks.size(); i; --i) {
-        if (marks[i - 1].cleanup_size <= index) {
-            break;
-        }
-        --marks[i - 1].cleanup_size;
-    }
+static QORE_INTERN_NOINLINE void qore_ir_remove_released_temp(IRCleanupSlots& cleanup, uint32_t id) {
+    cleanup.removeAll(id);
 }
 
 struct IRCallFramePool {
@@ -2533,9 +2577,8 @@ static QoreListNode* buildArgListFromIROperands(
     if (first >= end) {
         return nullptr;
     }
-    QoreListNode* arg_list = new QoreListNode(autoTypeInfo);
+    QoreListNode* arg_list = qore_list_private::newReserved(autoTypeInfo, end - first);
     qore_list_private* priv = qore_list_private::get(*arg_list);
-    priv->reserve(end - first);
     for (size_t i = first; i < end; ++i) {
         QoreValue val = getIRValue(values, operands[i]);
         if (val.needsRef()) {
@@ -2615,10 +2658,10 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreParseListNode* pargs = sfcn->getParseArgs();
         const QoreListNode* sargs = sfcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
+        // held until the call node takes it: an allocation that fails releases it (qore#7466)
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
         SetSelfFunctionCallNode* call_node =
-            new SetSelfFunctionCallNode(*sfcn, arg_list);
+            new SetSelfFunctionCallNode(*sfcn, arg_list.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         // do_op_background() runs a copy; releasing the node releases its reference to the object as well
         QoreValue(call_node).discard(xsink);
@@ -2629,9 +2672,8 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreParseListNode* pargs = fcn->getParseArgs();
         const QoreListNode* fargs = fcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (fargs ? fargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
-        FunctionCallNode* call_node = fcn->copyWithArgs(arg_list);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
+        FunctionCallNode* call_node = fcn->copyWithArgs(arg_list.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
@@ -2641,9 +2683,8 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreParseListNode* pargs = smcn->getParseArgs();
         const QoreListNode* sargs = smcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
-        StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
+        StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
@@ -2654,29 +2695,22 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         if (!m) {
             return {false, QoreValue()};
         }
-        QoreValue recv = getIRValue(values, operands[0]);
-        if (recv.needsRef()) {
-            recv.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 1, nargs_ops, values);
-        MethodCallNode* new_m = new MethodCallNode(*m, arg_list);
+        // the receiver's reference, the arguments and the method call are held until the call node takes them
+        ValueHolder recv(getIRValue(values, operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
+        ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(*m, arg_list.release()), xsink);
         QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(devn->loc, recv, new_m);
+            new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
     }
     // background callref(args) — call-ref pre-evaluated in operand 0
     if (auto* crcn = qore_get_call_reference_call_node(inner)) {
-        QoreValue callee = getIRValue(values, operands[0]);
-        if (callee.needsRef()) {
-            callee.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 1, nargs_ops, values);
+        ValueHolder callee(getIRValue(values, operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
         CallReferenceCallNode* call_node =
-            new CallReferenceCallNode(crcn->loc, callee, arg_list);
+            new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release());
         // a named call keeps the names of its arguments
         call_node->setRuntimeArgNames(crcn->getRuntimeArgNames());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
@@ -2695,15 +2729,15 @@ static std::pair<bool, QoreValue> runBackgroundMetadata(
     }
 
     if (bg_inst->kind == QoreIRBackgroundKind::DotEval) {
-        QoreValue recv = getIRValue(values, bg_inst->operands[0]);
-        if (recv.needsRef()) {
-            recv.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(bg_inst->operands, 1, bg_inst->operands.size(), values);
-        MethodCallNode* new_m = new MethodCallNode(&loc_builtin, strdup(bg_inst->name.c_str()), arg_list);
+        // the receiver's reference, the arguments and the method call are held until the call node takes them: an
+        // allocation that fails releases them (qore#7466)
+        ValueHolder recv(getIRValue(values, bg_inst->operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(
+            buildArgListFromIROperands(bg_inst->operands, 1, bg_inst->operands.size(), values), xsink);
+        ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(&loc_builtin, strdup(bg_inst->name.c_str()),
+            arg_list.release()), xsink);
         QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(&loc_builtin, recv, new_m);
+            new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release());
         QoreValue result = do_op_background(QoreValue(call_node), xsink);
         QoreValue(call_node).discard(xsink);
         return {true, result};
@@ -2783,7 +2817,7 @@ static __attribute__((noinline, cold)) void releaseStatementIterators(IRCallFram
     // releases the value in the slot \a id as ReleaseOwnedTemp does; a destructor's exception is added to the one that
     // is raised
     auto release = [&](uint32_t id) {
-        qore_ir_remove_released_temp(f.cleanup, f.temp_cleanup_marks, id);
+        qore_ir_remove_released_temp(f.cleanup, id);
         QoreValue rv = values[id];
         values[id] = QoreValue();
         // the reference of a return that the frame holds for the value is released with it, as ReleaseOwnedTemp
@@ -3056,6 +3090,8 @@ static QORE_INTERN_NOINLINE void qore_ir_drain_innermost_temp_scope(IRValueSlots
         ExceptionSink* xsink) {
     assert(!marks.empty());
     size_t cleanup_size = marks.back().cleanup_size;
+    // the mark's sentinel is the entry at its size (qore#6569)
+    assert(cleanup.isSentinel(cleanup_size));
     while (cleanup.size() > cleanup_size) {
         uint32_t id = cleanup.back();
         cleanup.pop_back();
@@ -3076,9 +3112,8 @@ static QORE_INTERN_NOINLINE void qore_ir_drain_innermost_temp_scope(IRValueSlots
 /** The general drain (cleanupToTempScope()) selects the last mark with the scope's id: before the drain, it is the
     innermost one, whose size both drains release down to; after it, the temps down to that size and the mark are gone,
     and no temp is held by a weak-reference load or borrowed (whose bookkeeping the fast drain leaves out).  The
-    sentinel of the mark is not always at that size: the removal of a temp entry pushed before the mark moves the
-    entries after it down without the mark (except for ReleaseOwnedTemp, qore_ir_remove_released_temp()), as both
-    drains find (qore#6444, qore#6541).
+    sentinel of the mark is at that size, as the removal of a temp entry pushed before the mark moves the mark down
+    with the entries after it (qore#6444, qore#6541, qore#6569).
 
     Out of line, so that the locals of the checks are not in the frame of QoreIRInterpreter::execute() of a debug
     build, which every level of a recursion of IR code has on its stack (qore#6609: the checks made inline cost 48
@@ -4056,9 +4091,9 @@ static void updateLocalVarFromLvalue(
 
 static QoreListNode* buildArgList(const IRValueSlots& values,
         const std::vector<QoreIRValue>& operands, size_t start_index, ExceptionSink* xsink) {
-    QoreListNode* args = new QoreListNode(autoTypeInfo);
+    // the list's storage is allocated before it takes references of its own (qore#7466)
+    QoreListNode* args = qore_list_private::newReserved(autoTypeInfo, operands.size() - start_index);
     qore_list_private* priv = qore_list_private::get(*args);
-    priv->reserve(operands.size() - start_index);
     for (size_t i = start_index; i < operands.size(); ++i) {
         QoreValue val = getIRValue(values, operands[i]);
         QoreValue stored = val.needsRef() ? val.refSelf() : val;
@@ -10125,7 +10160,7 @@ struct IRHandlerHandOver {
                 || (id < f.borrowed_temp_remaining.size() && f.borrowed_temp_remaining[id] > 0)) {
             return;
         }
-        qore_ir_remove_released_temp(f.cleanup, f.temp_cleanup_marks, id);
+        qore_ir_remove_released_temp(f.cleanup, id);
         QoreValue v = f.values[id];
         f.values[id] = QoreValue();
         v.discard(xsink);
@@ -10720,6 +10755,23 @@ static int executeOnBlockExitHandlers(std::vector<IROnBlockExitHandler>& handler
 #define QORE_IR_LAMBDA_NOINLINE
 #endif
 
+/** For the definition of QoreIRInterpreter::execute() only: no loop alignment in its code (qore#7922).  GCC aligns
+    the labels of the dispatch loop that jumps reach most often, the fetch of the next instruction and the code after
+    the switch, to 16 bytes, and the code that falls through into them (the entry of a block, the case placed last
+    before the code after the switch) then executes the padding: up to 2 nops per pass, 5 to 49 instructions per
+    iteration of the benchmark loops, which changed with any unrelated change of the function's code.  Jump
+    alignment, whose padding is never executed, is kept.  GCC only: clang aligns no label of this function that code
+    falls through into on arm64, and has no per-function option.  Not a #pragma GCC optimize region: it gives the
+    option to the lambdas of the function too, which the templates instantiated with them outside the region then
+    cannot inline ("optimization level attribute mismatch"); the attribute of the function alone changes nothing but
+    its alignment
+*/
+#if defined(__GNUC__) && !defined(__clang__)
+#define QORE_IR_DISPATCH_NO_LOOP_ALIGN __attribute__((optimize("align-loops=1")))
+#else
+#define QORE_IR_DISPATCH_NO_LOOP_ALIGN
+#endif
+
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
 
@@ -10863,6 +10915,8 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_release_t
     assert(dc.xsink);
     assert(mark_index < f.temp_cleanup_marks.size());
     size_t cleanup_size = f.temp_cleanup_marks[mark_index].cleanup_size;
+    // the mark's sentinel is the entry at its size (qore#6569)
+    assert(f.cleanup.isSentinel(f.temp_cleanup_marks[mark_index].cleanup_size));
     if (f.cleanup.size() > cleanup_size + 1) {
         f.cleanup.orderForException(cleanup_size, *dc.release_groups);
     }
@@ -11778,10 +11832,9 @@ DLLLOCAL QORE_IR_COLD_NOINLINE QoreValue irCallSelfMethodGiven(const IRConsumedC
     }
     // the argument list takes references of its own, and the references given to the call are released: the list
     // holds the last ones, which the call moves into its parameters, as the AST interpreter does
-    QoreListNode* arg_list = new QoreListNode(autoTypeInfo);
+    QoreListNode* arg_list = qore_list_private::newReserved(autoTypeInfo, nargs);
     {
         qore_list_private* priv = qore_list_private::get(*arg_list);
-        priv->reserve(nargs);
         for (int i = 0; i < nargs; ++i) {
             QoreValue val = fromBits(nanboxed_args[i]);
             priv->pushIntern(val.needsRef() ? val.refSelf() : val);
@@ -12344,6 +12397,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_per_instruction_hooks(const QoreIRFunct
     return invalidate;
 }
 
+QORE_IR_DISPATCH_NO_LOOP_ALIGN
 bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_value, ExceptionSink* xsink,
         std::vector<std::string>* cleanup_log, const std::vector<QoreValue>* args,
         const std::vector<QoreValue>* closure, const std::unordered_set<const LocalVar*>* pre_instantiated_set,
@@ -13815,6 +13869,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         assert(mark_index < temp_cleanup_marks.size());
         // the mark's sentinel is at cleanup_size; keeping the mark keeps its sentinel too
         size_t cleanup_size = temp_cleanup_marks[mark_index].cleanup_size + (keep_mark ? 1 : 0);
+        // the mark's sentinel is the entry at its size (qore#6569)
+        assert(cleanup.isSentinel(temp_cleanup_marks[mark_index].cleanup_size));
         // on the path of an exception (no_throw), an exception raised by a destructor is added to the one that is
         // raised, as the AST interpreter adds it when it unwinds the holders of the temporaries (see cleanupValues())
         // the sink is constructed only when it is used: an ExceptionSink allocates, and this runs at the end of every call
@@ -14704,10 +14760,9 @@ dispatch_folded_step_host:
                 // element_type is the element type (e.g., bool); QoreListNode wraps it to list<bool>
                 const QoreTypeInfo* elem_type = substituteRuntimeTypeParams(
                     inst->element_type ? inst->element_type : autoTypeInfo);
-                QoreListNode* list = new QoreListNode(elem_type);
-                if (capacity > 0) {
-                    qore_list_private::get(*list)->reserve(static_cast<size_t>(capacity));
-                }
+                QoreListNode* list = capacity > 0
+                    ? qore_list_private::newReserved(elem_type, static_cast<size_t>(capacity))
+                    : new QoreListNode(elem_type);
                 setOwnedValueSlot(values, cleanup, inst->result.id, QoreValue(list), xsink);
                 ++ip;
                 break;
@@ -16934,7 +16989,8 @@ load_local_done:
                         }
 
                         // an assignment past the end of a list whose element type does not take NOTHING would
-                        // leave a gap: setEntry() refuses it (qore#6435)
+                        // leave a gap: it is refused below for a value of another type, and by setEntry() for a value
+                        // of the element type (qore#6435)
                         if (!(xsink && *xsink)
                             // an element that holds a reference is assigned through it, as the AST interpreter
                             // assigns it, before the value is checked against the element type (qore#6661)
@@ -16950,7 +17006,13 @@ load_local_done:
                             // an untyped element (list, softlist, list<any>) strips the complex type of a container,
                             // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
                             if (QoreTypeInfo::hasType(vti)) {
-                                if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
+                                // a value of another type is checked after the list can be changed and after the
+                                // gap that the assignment would leave, as the AST interpreter checks it
+                                // (qore_list_private::getLValue(), qore#6631)
+                                if (!QoreTypeInfo::storesValueUnchecked(vti, entry)
+                                        && !qore_list_private::get(*l)->checkValid(xsink)
+                                        && !qore_list_private::get(*l)->checkAssignmentGap(
+                                            static_cast<size_t>(index), xsink)) {
                                     QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
                                 }
                             } else if (entry.isPointer()) {
@@ -17027,7 +17089,11 @@ load_local_done:
                             // an untyped element (list, softlist, list<any>) strips the complex type of a container,
                             // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
                             if (QoreTypeInfo::hasType(vti)) {
-                                if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
+                                // a value of another type is checked after the gap that the assignment would leave,
+                                // as the AST interpreter checks it (qore_list_private::getLValue(), qore#6631)
+                                if (!QoreTypeInfo::storesValueUnchecked(vti, entry)
+                                        && !qore_list_private::get(*new_l)->checkAssignmentGap(
+                                            static_cast<size_t>(index), xsink)) {
                                     QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
                                 }
                             } else if (entry.isPointer()) {
@@ -20449,7 +20515,7 @@ load_local_done:
                     // a value that is not a node has no reference to release: its entry stays for the slot's next
                     // value, as when the slot is overwritten (the release of a fused pipeline's stage value runs for
                     // each element, see QoreIRLowering::lowerLazyPipelineFused())
-                    qore_ir_remove_released_temp(cleanup, temp_cleanup_marks, id);
+                    qore_ir_remove_released_temp(cleanup, id);
                     QoreValue v = values[id];
                     values[id] = QoreValue();
                     // the value of a return that a handler's return replaced, released on the way of an exception

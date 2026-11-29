@@ -10985,9 +10985,29 @@ static void inheritAOTModulePathLists(QoreProgram* local_pgm, QoreProgram* paren
         // is not trusted that loads it, nor through the directories of the modules found with them; a library
         // module's own Program has only library code's own
         const qore_program_private* parent_priv = qore_program_private::get(*parent_pgm);
+        const std::set<std::string>& tenant = parent_priv->tenant_module_paths;
+        qore_program_private::getEffectiveModulePathLists(parent_pgm, parent_prepended, parent_appended);
         if (!qore_module_init_untrusted_loader() || parent_priv->library_module) {
-            qore_program_private::getEffectiveModulePathLists(parent_pgm, parent_prepended, parent_appended);
+            // the directories that code that is not trusted added stay its choice in the module's Program
+            // (qore#7908); marked before they are added
+            local_priv->tenant_module_paths.insert(tenant.begin(), tenant.end());
+        } else {
+            // library code that code that is not trusted loads takes only the directories that the host added, not
+            // those that that code added (qore#7908)
+            auto is_tenant = [&tenant] (const std::string& dir) -> bool {
+                return tenant.find(dir) != tenant.end();
+            };
+            parent_prepended.erase(std::remove_if(parent_prepended.begin(), parent_prepended.end(), is_tenant),
+                parent_prepended.end());
+            parent_appended.erase(std::remove_if(parent_appended.begin(), parent_appended.end(), is_tenant),
+                parent_appended.end());
         }
+    }
+    // the module's own compiled directives, as applyModulePathDirective() records them for a source module: those of
+    // a Program whose code is not trusted are that code's choice (qore#7908); marked before they are added
+    if (!local_priv->library_module && qore_program_code_is_untrusted(local_pgm)) {
+        local_priv->tenant_module_paths.insert(module_prepended.begin(), module_prepended.end());
+        local_priv->tenant_module_paths.insert(module_appended.begin(), module_appended.end());
     }
 
     // Source modules inherit the importing Program's path lists, then apply
