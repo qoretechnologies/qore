@@ -122,9 +122,17 @@
 
 #include <pthread.h>
 #include <climits>
-#if defined(__GLIBC__) && defined(HAVE_DLFCN_H)
-// dlsym() of __pthread_get_minstack(); see q_thread_stack_tls_size()
+#if (defined(__GLIBC__) || defined(__linux__)) && defined(HAVE_DLFCN_H)
+// dlsym() of __pthread_get_minstack(), see q_thread_stack_tls_size(), and of getauxval(), see
+// q_get_primary_stack_top()
 #include <dlfcn.h>
+#endif
+#if defined(__linux__) && defined(HAVE_DLFCN_H)
+// getauxval() is looked up instead of declared by <sys/auxv.h>, as the <elf.h> macros that it defines break LLVM's ELF
+// definitions in the single compilation unit of the library
+#define QORE_HAVE_AT_EXECFN 1
+//! AT_EXECFN of the auxiliary vector of the Linux ABI (<linux/auxvec.h>): the file name of the program
+#define QORE_AT_EXECFN 31
 #endif
 #include <utility>
 #include <vector>
@@ -796,6 +804,174 @@ static size_t get_stack_size() {
     return qore_thread_stack_size;
 #endif
 }
+
+#if defined(QORE_MANAGE_STACK) && defined(STACK_DIRECTION_DOWN) && !defined(_Q_WINDOWS)
+#define QORE_PRIMARY_STACK_FROM_TOP 1
+
+//! The stack besides the arguments and the environment that the kernel can place above the first frame of a process
+/** The auxiliary vector, the platform strings and random bytes, and the random alignment of the first frame (up to
+    8 KB on Linux x86_64); see q_primary_stack_exec_allowance()
+*/
+#define QORE_PRIMARY_STACK_EXEC_EXTRA (16 * 1024)
+
+//! Returns the most stack that the kernel can have placed above the first frame of the process
+/** The arguments, the environment and the auxiliary vector of the process are at the top of the primary thread's
+    stack, and count against its size limit; the kernel limits the arguments and the environment: Linux to a quarter
+    of the stack size limit and at least 128 KB (musl's \c sysconf(_SC_ARG_MAX) gives 128 KB whatever the limit, so
+    it is not used there), other systems to \c ARG_MAX bytes (\c sysconf(_SC_ARG_MAX)).
+
+    Only used when the real top of the stack cannot be determined; see q_get_primary_stack_top()
+
+    @param size the stack size of the primary thread
+*/
+static size_t q_primary_stack_exec_allowance(size_t size) {
+    size_t args = size / 4;
+    if (args < 128 * 1024) {
+        args = 128 * 1024;
+    }
+#ifndef __linux__
+    long arg_max = sysconf(_SC_ARG_MAX);
+    if (arg_max > 0 && static_cast<size_t>(arg_max) > args) {
+        args = static_cast<size_t>(arg_max);
+    }
+#endif
+    return args + QORE_PRIMARY_STACK_EXEC_EXTRA;
+}
+
+#ifdef __linux__
+//! Finds the mapping of the process that holds the given stack position
+/** @param pos the stack position
+    @param top set to the end (the highest address + 1) of the mapping
+    @param below set to the end of the mapping below it, or 0 if there is none
+    @param main_stack set to true if the mapping is the process's stack (\c [stack]), which grows on demand
+
+    @return 0 if the mapping was found, -1 if not (\c /proc is not mounted, for example)
+*/
+static int q_linux_find_stack_mapping(size_t pos, size_t& top, size_t& below, bool& main_stack) {
+    FILE* f = fopen("/proc/self/maps", "re");
+    if (!f) {
+        return -1;
+    }
+    ON_BLOCK_EXIT(fclose, f);
+    // each line starts with "<start>-<end> "; the rest of a longer line is skipped
+    char line[256];
+    bool line_start = true;
+    size_t prev_end = 0;
+    while (fgets(line, sizeof line, f)) {
+        bool at_start = line_start;
+        line_start = strchr(line, '\n') != nullptr;
+        if (!at_start) {
+            continue;
+        }
+        unsigned long long from, to;
+        if (sscanf(line, "%llx-%llx", &from, &to) != 2 || from >= to) {
+            continue;
+        }
+        if (static_cast<size_t>(from) <= pos && pos < static_cast<size_t>(to)) {
+            top = static_cast<size_t>(to);
+            below = prev_end;
+            main_stack = strstr(line, "[stack]") != nullptr;
+            return 0;
+        }
+        prev_end = static_cast<size_t>(to);
+    }
+    return -1;
+}
+#endif
+
+//! Returns the top of the primary thread's stack, and sets the size of the stack that the thread can use below it
+/** The kernel places the arguments, the environment and the auxiliary vector of the process at the top of the stack
+    of the primary thread, above its first frame, and they count against the stack's resource limit, from the top of
+    the stack: so the end of the stack lies the size limit below the top of the stack, and not below the stack
+    position when the library initializes, which is lower by the size of the arguments and the environment (they
+    can take a quarter of the limit), plus the frames of the program that initializes the library (qore#8031).
+
+    The top of the stack is:
+    - on Linux (glibc and musl): the end of the stack's mapping (\c /proc/self/maps); the stack cannot grow into the
+      mapping below it, less the kernel's stack guard gap, which bounds the size as well (as glibc's
+      \c pthread_getattr_np() does; musl's reports only the part of the stack that is mapped so far, and its top
+      below the strings of the arguments and environment); without \c /proc, the end of the page of the program's
+      file name (\c AT_EXECFN), the last string at the top of the stack
+    - on Darwin: \c pthread_get_stackaddr_np(), whose size (\c pthread_get_stacksize_np()) bounds the size as well
+    - otherwise, or if it cannot be determined: the current position plus the most that the kernel can have placed
+      above the first frame of the process (see q_primary_stack_exec_allowance()), so the stack limit is never
+      past the real end of the stack
+
+    @param pos the current stack position
+    @param size the stack size limit of the thread: its stack resource limit or the size assumed for it; set to the
+    size of the stack that the thread can use below the returned top
+
+    @return the highest address of the stack (its end + 1)
+*/
+static size_t q_get_primary_stack_top(size_t pos, size_t& size) {
+#ifdef __linux__
+    size_t top = 0;
+    size_t below = 0;
+    bool main_stack = false;
+    // the arguments and the environment count against the size limit, so a mapping whose end is that far above the
+    // position does not hold the stack that the limit applies to (a stack that the program placed in a larger
+    // mapping)
+    if (!q_linux_find_stack_mapping(pos, top, below, main_stack) && top > pos && top - pos < size) {
+        // the stack cannot grow into the mapping below it (a guard page, for a thread stack), and the kernel keeps
+        // the stack guard gap (256 pages by default) between a stack that grows on demand and the mapping below it
+        if (below && below < top) {
+            size_t room = top - below;
+            if (main_stack) {
+                long page_size = sysconf(_SC_PAGESIZE);
+                size_t gap = 256 * static_cast<size_t>(page_size > 0 ? page_size : 4096);
+                room = room > gap ? room - gap : 0;
+            }
+            if (room < size) {
+                size = room;
+            }
+        }
+        printd(5, "q_get_primary_stack_top() pos: %llx top: %llx below: %llx size: %lld\n", (unsigned long long)pos,
+            (unsigned long long)top, (unsigned long long)below, (int64)size);
+        return top;
+    }
+#ifdef QORE_HAVE_AT_EXECFN
+    // without /proc: the file name of the program is the last string at the top of the stack, followed only by a
+    // null pointer, in the stack's last page; a program that is not the process's first frame has no such string
+    // within the size limit above it
+    typedef unsigned long (*getauxval_t)(unsigned long);
+    getauxval_t getauxval_func = reinterpret_cast<getauxval_t>(dlsym(RTLD_DEFAULT, "getauxval"));
+    const char* execfn = getauxval_func ? reinterpret_cast<const char*>(getauxval_func(QORE_AT_EXECFN)) : nullptr;
+    long page_size = sysconf(_SC_PAGESIZE);
+    size_t page = static_cast<size_t>(page_size > 0 ? page_size : 4096);
+    // the string is read only up to the end of the page where it starts, which is mapped, so that a string that the
+    // program has rewritten without its terminating null byte is not read past the end of the stack; a string that
+    // does not end in that page is not used
+    size_t execfn_room = execfn ? page - (reinterpret_cast<size_t>(execfn) & (page - 1)) : 0;
+    size_t execfn_len = execfn ? strnlen(execfn, execfn_room) : 0;
+    if (execfn && execfn_len < execfn_room) {
+        size_t end = reinterpret_cast<size_t>(execfn) + execfn_len + 1 + sizeof(void*);
+        top = (end + page - 1) & ~(page - 1);
+        if (top > pos && top - pos < size) {
+            printd(5, "q_get_primary_stack_top() pos: %llx top: %llx (AT_EXECFN) size: %lld\n",
+                (unsigned long long)pos, (unsigned long long)top, (int64)size);
+            return top;
+        }
+    }
+#endif
+#elif defined(HAVE_PTHREAD_GET_STACKSIZE_NP)
+    pthread_t self = pthread_self();
+    size_t top = reinterpret_cast<size_t>(pthread_get_stackaddr_np(self));
+    size_t real_size = pthread_get_stacksize_np(self);
+    if (top > pos && real_size && top - pos < real_size) {
+        if (real_size < size) {
+            size = real_size;
+        }
+        printd(5, "q_get_primary_stack_top() pos: %llx top: %llx size: %lld\n", (unsigned long long)pos,
+            (unsigned long long)top, (int64)size);
+        return top;
+    }
+#endif
+    size_t allowance = q_primary_stack_exec_allowance(size);
+    printd(5, "q_get_primary_stack_top() pos: %llx: the top of the stack cannot be determined; allowance: %lld\n",
+        (unsigned long long)pos, (int64)allowance);
+    return allowance > SIZE_MAX - pos ? SIZE_MAX : pos + allowance;
+}
+#endif
 
 static int initial_thread = -1;
 
@@ -1490,16 +1666,31 @@ public:
                 stack_size = get_stack_size();
             }
             stack_start = get_stack_pos();
+#ifdef QORE_PRIMARY_STACK_FROM_TOP
+            // qore#8031: the size limit of the primary thread's stack counts from the top of the stack, above the
+            // arguments and the environment of the process
+            size_t primary_top = 0;
+            if (tid == initial_thread) {
+                primary_top = q_get_primary_stack_top(stack_start, stack_size);
+            }
+#endif
             // a stack no larger than the guard leaves no usable stack: every stack check then fails, instead of the
             // limit wrapping around and never being reached
             size_t stack_adjusted_size = stack_size > stack_guard ? stack_size - stack_guard : 0;
             printd(5, "ThreadData::ThreadData() stack_adjusted_size: %lld qore_thread_stack_limit: %lld\n",
                 (int64)stack_adjusted_size, (int64)qore_thread_stack_limit);
-#ifdef STACK_DIRECTION_DOWN
+#ifdef QORE_PRIMARY_STACK_FROM_TOP
+            if (tid == initial_thread) {
+                // a limit of 0 means no limit, so a size larger than the address of the top gives the lowest limit
+                stack_limit = primary_top > stack_adjusted_size ? primary_top - stack_adjusted_size : 1;
+            } else {
+                stack_limit = stack_start - stack_adjusted_size;
+            }
+#elif defined(STACK_DIRECTION_DOWN)
             stack_limit = stack_start - stack_adjusted_size;
 #else
             stack_limit = stack_start + stack_adjusted_size;
-#endif // #ifdef STACK_DIRECTION_DOWN
+#endif // #ifdef QORE_PRIMARY_STACK_FROM_TOP
 
 #ifdef QORE_HAVE_GET_STACK_SIZE
             // For non-initial threads, anchor the limit to the true stack
@@ -1535,8 +1726,12 @@ public:
 #endif // #ifdef QORE_HAVE_GET_STACK_SIZE
 
             if (tid == initial_thread) {
-                // the limit above is left as it is; the real bounds are only used when the stack size is enforced
-                // later by enforcePrimaryStackSize()
+                // the top and the size of the stack, from which enforcePrimaryStackSize() derives the limit when a
+                // runtime enforces the stack size later
+#ifdef QORE_PRIMARY_STACK_FROM_TOP
+                primary_stack_top = primary_top;
+                primary_stack_size = stack_size;
+#else
                 primary_stack_top = stack_start;
                 primary_stack_size = stack_size;
 #ifdef QORE_HAVE_GET_STACK_SIZE
@@ -1556,6 +1751,7 @@ public:
                     }
                 }
 #endif // #ifdef QORE_HAVE_GET_STACK_SIZE
+#endif // #ifdef QORE_PRIMARY_STACK_FROM_TOP
             }
 
 #ifdef IA64_64

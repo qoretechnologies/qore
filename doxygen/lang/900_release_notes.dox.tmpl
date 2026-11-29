@@ -3150,6 +3150,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a stack overflow in the primary thread of a process with a large environment raises \c STACK-LIMIT-EXCEEDED on
+      Linux and macOS; it crashed the process, as the stack limit did not account for the arguments and environment at
+      the top of the stack (see get_stack_size();
+      <a href="https://github.com/qoretechnologies/qore/issues/8031">issue 8031</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
