@@ -1758,13 +1758,27 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     signalStreamingHandlersToStop() {
         # Copy listeners under lock, then iterate outside to avoid holding lm
         # while calling handler.stop(), which could block or re-enter server state
-        *hash<string, HttpListener> llist;
+        *hash<string, auto> llist;
         {
             lm.enter();
             on_exit lm.exit();
             llist = listeners;
         }
-        map $1.signalHandlersToStop(), llist.iterator();
+        # a listener that was deleted while its stop runs is no value (qore#7760), and is left out, also one that is
+        # deleted by another thread after the test (qore#8017)
+        foreach auto v in (llist.iterator()) {
+            *HttpListener l = v;
+            if (!l) {
+                continue;
+            }
+            try {
+                l.signalHandlersToStop();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        }
     }
 
     #! Returns True if the server passes requests with the given HTTP method to a handler
@@ -3163,11 +3177,18 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
 
             # a listener that was deleted while its stop runs is no value (qore#7760): its stop thread ends the stop
-            # by its ID (endDeletedListenerStop(), qore#8017)
+            # by its ID (endDeletedListenerStop(), qore#8017); so does one that a request deletes after the test
             foreach auto v in (listeners.iterator()) {
                 *HttpListener l = v;
-                if (l) {
+                if (!l) {
+                    continue;
+                }
+                try {
                     l.stop();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
                 }
             }
         }
@@ -4505,13 +4526,29 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (created) {
             # a listener added from now on attaches the routes itself (see addListenerIntern()); the existing ones
             # are attached here, except those that serve only their own handlers (qore#7690)
-            *hash<string, HttpListener> llist;
+            *hash<string, auto> llist;
             {
                 lm.enter();
                 on_exit lm.exit();
                 llist = listeners;
             }
-            map $1.setHttpFastRoutes(routes), llist.iterator(), !$1.ownHandlersOnly();
+            # a listener that was deleted while its stop runs is no value (qore#7760), and is left out, also one that
+            # is deleted by another thread after the test (qore#8017)
+            foreach auto v in (llist.iterator()) {
+                *HttpListener l = v;
+                if (!l) {
+                    continue;
+                }
+                try {
+                    if (!l.ownHandlersOnly()) {
+                        l.setHttpFastRoutes(routes);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
+                }
+            }
             # the sockets of the QUIC listeners (their sessions are created from them)
             list<Socket> usocks;
             {

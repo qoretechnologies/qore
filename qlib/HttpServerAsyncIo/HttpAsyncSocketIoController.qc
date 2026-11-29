@@ -3460,8 +3460,14 @@ public class HttpAsyncSocketIoController {
             try {
                 submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s",
-                    owner, ex.err, ex.desc);
+                # the listening socket was deleted after the test above (qore#8017): the listener accepts no more,
+                # also if this was its last accept operation
+                if (ex.err == "HTTP-ACCEPT-POLL-ERROR" || ex.err == "OBJECT-ALREADY-DELETED") {
+                    stopAcceptingOfDeleted(owner, "listening socket");
+                } else {
+                    log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s",
+                        owner, ex.err, ex.desc);
+                }
             }
         } else {
             log(LoggerLevel::WARN, "NOT REPLENISHING accept for owner=%s (has_listener=%y cnt=%d)",

@@ -595,8 +595,12 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             assertEq(1, mlog.matching("^Removed listener \"" + lhash + "\"").size(), "the listener is removed");
         }
         ctrl.stop();
+        # the completions of the listener's own accept operations, which the stop has canceled, have run
+        AsyncIoController::flushCallbacks();
         assertRegex("^Async HTTP controller stopping", mlog.matching("^Async HTTP controller stopping")[0] ?? "",
             "the controller stops");
+        assertEq(1, mlog.matching("listening socket of listener .* was deleted").size(),
+            "the stop of the listener's accepts is logged once in all");
         assertEq((), mlog.matching(DeletedObjectErrors + "|onComplete exception"), "no deleted object is used");
     }
 }
