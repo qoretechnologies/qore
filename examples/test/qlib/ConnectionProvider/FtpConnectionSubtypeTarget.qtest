@@ -10,6 +10,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires FsUtil
+%requires Logger
 %requires DataProvider
 %requires ConnectionProvider
 %requires FtpPoller
@@ -90,6 +91,7 @@ string sub try_poller(object conn, *hash<auto> opts) {
         addTestCase("target options that are not strings are refused", \nonStringTest());
         addTestCase("the other poller options are the caller's", \otherOptionsTest());
         addTestCase("the subtype's option info is unchanged", \optionInfoTest());
+        addTestCase("a subdirectory of the polled directory is not a file", \subdirectoryTest());
         foreach string mode in (keys Modes) {
             addTestCase("connection given to another Program, " + mode, \otherProgramTest(), mode);
             addTestCase("connection lent to restricted code, " + mode, \lentRestrictedTest(), mode);
@@ -116,13 +118,27 @@ string sub try_poller(object conn, *hash<auto> opts) {
     }
 
     #! returns the name of the first file event of the given poller
+    /** A poll that fails is logged by the poller, which tries again only after its error delay, so a timeout gives
+        what the poller logged
+    */
     private static string getFirstEventName(AbstractDataProvider provider) {
         FtpDelayedPollerDataProvider dp = cast<FtpDelayedPollerDataProvider>(provider);
+        FtpConnectionSubtypeTargetLogRecorder recorder();
+        Logger logger("ftp-poller", LoggerLevel::getLevelInfo());
+        logger.addAppender(recorder);
+        dp.setLogger(logger);
         FtpConnectionSubtypeTargetObserver observer();
         dp.registerObserver(observer);
         dp.observersReady();
         on_exit dp.stopEvents();
-        return observer.q.get(EventTimeout).name;
+        try {
+            return observer.q.get(EventTimeout).name;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "QUEUE-TIMEOUT") {
+                rethrow ex.err, sprintf("%s; the poller logged: %y", ex.desc, recorder.getMessages());
+            }
+            rethrow;
+        }
     }
 
     #! checks that the poller polls the connection's directory, which holds the file "a.txt" only
@@ -312,6 +328,30 @@ string sub try_poller(object conn, *hash<auto> opts) {
         assertTrue(info.url.required);
     }
 
+    #! the server gives the modification time and size of a regular file only, so the poller takes a subdirectory
+    #! of the polled directory for what it is, whatever the order of the listing
+    subdirectoryTest() {
+        FtpClient ftp(getUrl());
+        ftp.connect();
+        on_exit ftp.disconnect();
+        foreach string cmd in ("MDTM", "SIZE") {
+            assertEq(550, ftp.sendControlMessage(cmd, dir + DirSep + "sub").code, cmd + " of a directory");
+            assertEq(2, ftp.sendControlMessage(cmd, dir + DirSep + "a.txt").code / 100, cmd + " of a file");
+        }
+
+        # the listing of the connection's directory has the file and the subdirectory, in any order
+        FtpConnectionSubtypeTargetPoller poller(new FtpClient(getUrl()), {"path": dir});
+        assertEq(("a.txt",), (map $1.name, poller.getFiles(dir)));
+
+        # a directory that has only a subdirectory has no file to poll
+        TmpDir tmp();
+        mkdir(tmp.path + DirSep + "sub");
+        poller = new FtpConnectionSubtypeTargetPoller(new FtpClient(getUrl(tmp.path)), {"path": tmp.path});
+        assertEq((), poller.getFiles(tmp.path));
+        assertFalse(poller.runOnce());
+        assertEq((), poller.events);
+    }
+
     #! a Program that is not restricted from the network that is given the connection gets the same poller
     otherProgramTest(string mode) {
         Program p(PO_NEW_STYLE);
@@ -335,6 +375,47 @@ string sub try_poller(object conn, *hash<auto> opts) {
             assertRegex("^PERMISSION-DENIED: .*data provider option", p.callFunction("try_poller", conn, opts),
                 sprintf("%y", keys opts));
         }
+    }
+}
+
+#! records the messages that the poller logs
+class FtpConnectionSubtypeTargetLogRecorder inherits LoggerAppenderWithLayout {
+    private {
+        list<string> msgs = ();
+        Mutex m();
+    }
+
+    constructor() : LoggerAppenderWithLayout("recorder", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            AutoLock al(m);
+            push msgs, params.toString();
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return msgs;
+    }
+}
+
+#! a poller that records its file events
+class FtpConnectionSubtypeTargetPoller inherits FtpPoller {
+    public {
+        list<hash<FtpPollerFileEventInfo>> events = ();
+    }
+
+    constructor(FtpClient ftp, hash<auto> opts) : FtpPoller(ftp, opts) {
+    }
+
+    singleFileEvent(hash<FtpPollerFileEventInfo> event) {
+        events += event;
+    }
+
+    postSingleFileEvent(hash<FtpPollerFileEventInfo> event) {
     }
 }
 

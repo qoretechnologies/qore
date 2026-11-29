@@ -598,9 +598,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 # printf("FILE_NAME: %y\n", file_name);
                 string path = getPath(file_name);
 
-                *hash<StatInfo> info = hstat(path);
+                # like real servers (RFC 3659 sections 3 and 4), only a regular file has a modification time
+                # and a size; FtpPoller relies on a 550 for a directory
+                *hash<StatInfo> info = getFileInfo(path);
                 if (!info) {
-                    ftpSend(ns, 550, "Failed to retrieve modified date for %s: %s", path, strerror());
+                    ftpSend(ns, 550, "Failed to retrieve modified date for %s: %s", path, exists hstat(path)
+                        ? "not a regular file" : strerror());
                 } else {
                     ftpSend(ns, 250, info.mtime.toString());
                 }
@@ -612,7 +615,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 # printf("FILE_NAME: %y\n", file_name);
                 string path = getPath(file_name);
 
-                *hash<StatInfo> info = hstat(path);
+                *hash<StatInfo> info = getFileInfo(path);
                 if (!info) {
                     ftpSend(ns, 550, "Failed to retrieve size for " + file_name);
                 } else {
@@ -655,6 +658,14 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         }
         if (direct && hstat(file)) {
             return file;
+        }
+    }
+
+    #! Returns the information of the given path if it is a regular file (or a link to one), or nothing
+    private static *hash<StatInfo> getFileInfo(string path) {
+        *hash<StatInfo> info = hstat(path);
+        if (info.type == "REGULAR") {
+            return info;
         }
     }
 
