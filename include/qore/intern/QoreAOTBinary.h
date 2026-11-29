@@ -46,6 +46,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -2239,6 +2240,10 @@ public:
     //! value and fails narrowing.  Mutable so readValue can be called on a
     //! const-referenced reader (common from handler paths).
     mutable bool wrap_const_ref_in_rcr = false;
+
+    //! Zone inherited when loading this image, before replaying any %set-time-zone directive.
+    //! An engaged null pointer represents UTC.
+    std::optional<const AbstractQoreZoneInfo*> ambient_literal_zone;
 
     //! When true, VT_CONST_REF returns a deferred RuntimeConstantRefNode if
     //! the ConstantEntry exists but its value has not been materialized yet.

@@ -10160,7 +10160,7 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
         const char* buf = str->getBuffer();
         return builder.createConstString(std::string(buf ? buf : "", str->size()))->result;
     }
-    if (expr.getType() == NT_DATE && expr.isValue()) {
+    if (expr.getType() == NT_DATE && !expr.needsEval()) {
         const DateTimeNode* dt = expr.get<const DateTimeNode>();
         if (dynamic_cast<const QoreAmbientDateLiteral*>(dt)) {
             return builder.createLoadConstant(nullptr, expr, nullptr)->result;

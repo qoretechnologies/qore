@@ -4966,6 +4966,7 @@ static void qore_aot_trace_metadata_decompress(const uint8_t* input, const char*
 }
 
 bool QoreAOTBinaryReader::open(const uint8_t* in_data, uint32_t in_size, std::string& error, bool verify_checksum) {
+    ambient_literal_zone.reset();
     section_stored_sizes.clear();
     // the metadata of an earlier open stays with the other readers that share it (qore#6702)
     decoded.reset();
@@ -5673,8 +5674,9 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
                 error = "invalid civil fields in ambient date literal";
                 return QoreValue();
             }
-            return QoreValue(DateTimeNode::makeAbsolute(loading_pgm ? loading_pgm->currentTZ() : currentTZ(),
-                year, month, day, hour, minute, second, us));
+            const AbstractQoreZoneInfo* zone = ambient_literal_zone ? *ambient_literal_zone
+                : (loading_pgm ? loading_pgm->currentTZ() : currentTZ());
+            return QoreValue(DateTimeNode::makeAbsolute(zone, year, month, day, hour, minute, second, us));
         }
 
         case QoreAOTValueTag::VT_ABS_DATE: {

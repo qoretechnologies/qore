@@ -158,14 +158,16 @@ class SetTimeZoneCompiledTest inherits QUnit::Test {
     private checkAmbientLiteral(string mode) {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
-        string src = get_script_dir() + "/TzAmbient.qm";
-        int rc;
-        string output = backquote(sprintf("TZ=Europe/Prague %s --module --strip-source -o %s %s 2>&1",
-            shellQuote(qccBin()), shellQuote(dir + "/TzAmbient.qmod"), shellQuote(src)), \rc);
-        assertEq(0, rc, output);
+        foreach string mod in ("TzAmbient", "TzLiteralOrder") {
+            int rc;
+            string output = backquote(sprintf("TZ=Europe/Prague %s --module --strip-source -o %s %s 2>&1",
+                shellQuote(qccBin()), shellQuote(dir + "/" + mod + ".qmod"),
+                shellQuote(get_script_dir() + "/" + mod + ".qm")), \rc);
+            assertEq(0, rc, output);
+        }
         foreach string zone in ("America/New_York", "UTC") {
-            string cmd = sprintf("TZ=%s %s --enable-debug --exec-mode=%s -l TzAmbient -e %s", zone,
-                shellQuote(qore_bin), mode, shellQuote("sub probe() { printf(\"%y\\n\", TzAmbient::dates()); } probe(); probe();"));
+            string cmd = sprintf("TZ=%s %s --enable-debug --exec-mode=%s %s", zone,
+                shellQuote(qore_bin), mode, shellQuote(fixture("ambient-probe")));
             string reference = ExecModeHarness::run("QORE_MODULE_DIR=" + shellQuote(get_script_dir()) + " " + cmd);
             assertEq(reference, ExecModeHarness::run("QORE_MODULE_DIR=" + shellQuote(dir) + " " + cmd),
                 mode + " loading in " + zone);

@@ -25,7 +25,7 @@
 //------------------------------------------------------------------------------
 ///
 /// \file
-/// \brief The one definition of a valid UTF-8 character (RFC 3629)
+/// \brief A date literal whose time zone is supplied when the compiled module loads
 ///
 //------------------------------------------------------------------------------
 #ifndef QORE_AMBIENT_DATE_LITERAL_H
@@ -38,6 +38,9 @@ struct QoreAmbientDateLiteral final : DateTimeNode {
     QoreAmbientDateLiteral(const AbstractQoreZoneInfo* zone, int year, int month, int day, int hour, int minute,
             int second, int us) : DateTimeNode(false), year(year), month(month), day(day), hour(hour), minute(minute),
             second(second), us(us) {
+        // Folding this literal in qcc would use the compiler's zone. Keep expressions containing it
+        // for evaluation after the loader supplies the program's zone.
+        value = false;
         setDate(zone, year, month, day, hour, minute, second, us);
     }
 
