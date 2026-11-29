@@ -5804,14 +5804,17 @@ public class HttpAsyncSocketIoController {
         pool that outlived it), endOrphanedDispatch(); static, as no method of a deleted controller can be called.
         Raises no exception
     */
-    private:internal static endAbortedDispatchOf(HttpAsyncSocketIoController ctrl, string uh,
+    private:internal static endAbortedDispatchOf(*HttpAsyncSocketIoController ctrl, string uh,
             Counter dispatch_counter, Socket sock, HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info,
             bool close_sock) {
         # the dispatch is the one that this thread runs until it ends, also if the controller is gone
         Priv::running_dispatch = dispatch_counter;
-        try {
-            ctrl.endAbortedDispatch(uh, dispatch_counter, sock, target, conn_info, close_sock);
-        } catch () {
+        # a deleted controller is no value for its class type: ctrl is then no value, and the dispatch ends below
+        if (ctrl) {
+            try {
+                ctrl.endAbortedDispatch(uh, dispatch_counter, sock, target, conn_info, close_sock);
+            } catch () {
+            }
         }
         if (Priv::running_dispatch === dispatch_counter) {
             HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, sock, close_sock, target, conn_info);
@@ -5824,12 +5827,15 @@ public class HttpAsyncSocketIoController {
         (a task of a handler pool that outlived it), endOrphanedDispatch(), unless a drain in this thread ended the
         dispatch; static, as no method of a deleted controller can be called.  Raises no exception
     */
-    private:internal static endFailedDispatchOf(HttpAsyncSocketIoController ctrl, string uh, Counter dispatch_counter,
+    private:internal static endFailedDispatchOf(*HttpAsyncSocketIoController ctrl, string uh, Counter dispatch_counter,
             Socket sock, HttpAsyncTarget target, *HttpServer::HttpListenerInterface listener, hash<auto> cx,
             hash<ExceptionInfo> ex, string what, string phase, bool close_sock) {
-        try {
-            ctrl.endFailedDispatch(uh, dispatch_counter, sock, target, listener, cx, ex, what, phase, close_sock);
-        } catch () {
+        # a deleted controller is no value for its class type: ctrl is then no value, and the dispatch ends below
+        if (ctrl) {
+            try {
+                ctrl.endFailedDispatch(uh, dispatch_counter, sock, target, listener, cx, ex, what, phase, close_sock);
+            } catch () {
+            }
         }
         if (Priv::running_dispatch === dispatch_counter) {
             HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, sock, close_sock);
@@ -5838,9 +5844,10 @@ public class HttpAsyncSocketIoController {
 
     #! Calls the test hook of the result of a dispatch (see dbgSetDispatchResultHook()); static, as the hook can delete
     #! the controller; an exception that it raises is ignored
-    private:internal static callDispatchResultHook(HttpAsyncSocketIoController ctrl, string uh) {
+    private:internal static callDispatchResultHook(*HttpAsyncSocketIoController ctrl, string uh) {
         *code<nothing(HttpAsyncSocketIoController, string)> hook = dbg_dispatch_result_hook;
-        if (hook) {
+        # a deleted controller is no value for its class type: the hook is not called then
+        if (hook && ctrl) {
             try {
                 hook(ctrl, uh);
             } catch () {
@@ -5850,9 +5857,10 @@ public class HttpAsyncSocketIoController {
 
     #! Calls the test hook of the end of a dispatch on an error path (see dbgSetRunningDispatchEndHook()); static, as
     #! the hook can have the controller deleted; an exception that it raises is ignored
-    private:internal static callRunningDispatchEndHook(HttpAsyncSocketIoController ctrl, string uh) {
+    private:internal static callRunningDispatchEndHook(*HttpAsyncSocketIoController ctrl, string uh) {
         *code<nothing(HttpAsyncSocketIoController, string)> hook = dbg_running_dispatch_end_hook;
-        if (hook) {
+        # a deleted controller is no value for its class type: the hook is not called then
+        if (hook && ctrl) {
             try {
                 hook(ctrl, uh);
             } catch () {
