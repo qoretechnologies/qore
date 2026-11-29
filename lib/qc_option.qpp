@@ -439,6 +439,11 @@ const HAVE_ALLOC_TRACKING = bool(QORE_CONST_HAVE_ALLOC_TRACKING);
 */
 const HAVE_SANDBOX_CALL_GOVERNED = bool(true);
 
+//! Indicates that @ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()" is available
+/** @since %Qore 3.0
+*/
+const HAVE_SANDBOX_CALL_GOVERNED_COMPOSED = bool(true);
+
 //! Indicates that the HttpServer module isolates the listeners that serve their own handlers (qore#7690)
 /** When this option is available:
     - a listener with @ref HttpServer::HttpListenerOptionInfo::own_handlers_only "own_handlers_only" never serves the
