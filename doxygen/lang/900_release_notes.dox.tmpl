@@ -1609,6 +1609,11 @@
     \c v6only key of the @ref socket_info_hash "socket information hash"
     (<a href="https://github.com/qoretechnologies/qore/issues/7951">issue 7951</a>).
 
+    @par Atomic Rename Without Replacing the Target
+    @ref Qore::rename_no_replace() "rename_no_replace()" renames a path only if the target does not exist, checking
+    and renaming atomically, so that of concurrent renames to one absent target exactly one succeeds
+    (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
+
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
     file-system access of a call to a directory by real path, pinned against concurrent path changes, in addition to
@@ -2489,6 +2494,8 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
       - the \c lock of a root directory holds against symbolic links (see @ref filedataprovider_root_lock)
         (<a href="https://github.com/qoretechnologies/qore/issues/7821">issue 7821</a>)
+      - \c create and \c mkdir take the \c exclusive option, and the \c mkdir response the \c created field (see
+        @ref filedataprovider_no_replace; <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
@@ -2524,6 +2531,7 @@
     - @ref fsutilintro "FsUtil" module
       - @ref FsUtil::remove_tree() and @ref FsUtil::TmpDir can remove entries whose names use a different
         encoding from the process
+      - see @ref fsutil_v1_4 for all changes
 
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module
       - the \c get-file request takes the \c encoding_errors field for text (see @ref encoding_errors)
@@ -3241,6 +3249,14 @@
       functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a
       Program with fewer restrictions (@ref program_creator_restrictions;
       <a href="https://github.com/qoretechnologies/qore/issues/7860">issue 7860</a>)
+    - @ref Qore::mkdir() "mkdir()" and @ref Qore::mkdir_ex() "mkdir_ex()" with \c parents and
+      @ref Qore::Dir::create() "Dir::create()" failed with \c DIR-CREATE-FAILURE (\c EEXIST) when another thread or
+      process created one of the missing directories at the same time; such a directory is no longer an error
+      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+    - @ref FsUtil::move_path() "move_path()", @ref FsUtil::copy_path() "copy_path()" and the \c move and \c copy
+      actions of @ref filedataproviderintro "FileDataProvider" without \c overwrite could replace a target created
+      concurrently after their check; they now never replace a target (see @ref fsutil_v1_4;
+      <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
     - a call of a builtin method, or @ref Qore::Socket::poll() "Socket::poll()" on a @ref Qore::Socket "Socket" object,
       from another thread or from the destructor of a class inherited after the builtin class, while the object's
       destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another

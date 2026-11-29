@@ -1655,6 +1655,10 @@ qore_check_funcs(
     strcasecmp strcasestr strchr strdup strerror strncasecmp strspn strstr
     strtoll strtol symlink system tbbmalloc timegm unsetenv usleep vfork vprintf
 )
+# the atomic rename without replacing the target of rename_no_replace() (qore#8069): renameat2() on Linux (glibc 2.28
+# and later; otherwise the system call), renameatx_np() on macOS
+check_cxx_symbol_exists(renameat2 stdio.h HAVE_RENAMEAT2)
+check_cxx_symbol_exists(renameatx_np stdio.h HAVE_RENAMEATX_NP)
 qore_func_strerror_r()
 qore_gethost_checks()
 qore_find_pthread_setname_np()
