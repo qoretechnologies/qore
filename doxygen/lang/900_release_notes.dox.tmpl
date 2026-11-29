@@ -3162,6 +3162,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - an accept error that recurs at once on an open listener (as \c EMFILE does) is no longer retried at once in a
+      loop that keeps a worker of the callback dispatcher busy: the second error in a row is retried after a growing
+      delay (@ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff";
+      <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
