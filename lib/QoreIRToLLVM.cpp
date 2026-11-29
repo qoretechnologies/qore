@@ -3887,13 +3887,14 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
     llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
     llvm::IRBuilder<> storage(entry, entry->begin());
     // the coordinator of a split function instantiates the locals that its helpers share and that the wrapper does not
-    // (QoreIRFunction::jit_entry_runtime_locals, qore#6379) first, before the entry loads of its pre-instantiated
-    // locals below, which read them; they are uninstantiated last (see emitLocalUninstantiation())
-    if (!aot_mode && current_ir_func && !current_ir_func->jit_entry_runtime_locals.empty()) {
+    // (QoreIRFunction::jit_entry_runtime_locals, qore#6379), and the JIT code of a function whose handlers use the table
+    // protocol the handlers' locals that it keeps on the runtime stack (qore#8018), first, before the entry loads of
+    // its pre-instantiated locals below, which read them; they are uninstantiated last (see emitLocalUninstantiation())
+    if (!aot_mode && !entry_runtime_locals.empty()) {
         auto inst_fn = module.getOrInsertFunction("qore_rt_instantiate_local",
                 llvm::FunctionType::get(void_type, {ptr_type}, false));
         llvm::IRBuilder<> first(locals_entry, locals_entry->getFirstInsertionPt());
-        for (LocalVar* var : current_ir_func->jit_entry_runtime_locals) {
+        for (LocalVar* var : entry_runtime_locals) {
             llvm::Value* var_ptr = llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(var));
             first.CreateCall(inst_fn, {first.CreateIntToPtr(var_ptr, ptr_type)});
         }
@@ -4621,10 +4622,9 @@ void QoreIRToLLVM::emitLocalUninstantiationIntern(llvm::Module& module) {
             llvm::Value* var_as_ptr = builder->CreateIntToPtr(var_ptr, ptr_type);
             builder->CreateCall(helper, {var_as_ptr, xsink_arg});
         }
-        // the locals that the coordinator of a split function instantiated at its entry, in the reverse order
-        // (see preCreateLocalAllocas())
-        if (current_ir_func) {
-            const std::vector<LocalVar*>& runtime_locals = current_ir_func->jit_entry_runtime_locals;
+        // the locals that the code instantiated at its entry, in the reverse order (see preCreateLocalAllocas())
+        {
+            const std::vector<LocalVar*>& runtime_locals = entry_runtime_locals;
             for (auto it = runtime_locals.rbegin(); it != runtime_locals.rend(); ++it) {
                 llvm::Value* var_ptr = llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(*it));
                 builder->CreateCall(helper, {builder->CreateIntToPtr(var_ptr, ptr_type), xsink_arg});
@@ -11412,9 +11412,10 @@ void QoreIRToLLVM::setDebugLocation(const QoreIRInstruction* inst) {
 
 llvm::BasicBlock* QoreIRToLLVM::getOrCreateJitDeoptBlock(llvm::Module& module,
         llvm::Function* llvm_func) {
-    // a split function, whose deopt block would return without uninstantiating the locals that it instantiated at
-    // its entry, never deoptimizes (qore_jit_split_function() refuses a function that can, qore#6379)
-    assert(!current_ir_func || current_ir_func->jit_entry_runtime_locals.empty());
+    // a function whose deopt block would return without uninstantiating the locals that it instantiated at its entry
+    // never deoptimizes: a split function (qore_jit_split_function() refuses a function that can, qore#6379), and no
+    // lowering makes a guard with a deopt target in a function whose handlers use the table protocol (qore#8018)
+    assert(entry_runtime_locals.empty());
     if (jit_deopt_block) {
         return jit_deopt_block;
     }
@@ -18060,6 +18061,11 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     aot_adjusted_ir_only.clear();
     aot_reload_exempt.clear();
     handler_demoted_ir_only.clear();
+    entry_runtime_locals.clear();
+    handler_demoted_pre_instantiated.clear();
+    if (!aot_mode && current_ir_func) {
+        entry_runtime_locals = current_ir_func->jit_entry_runtime_locals;
+    }
     if (aot_mode && ir_only_locals_set && !func.all_body_locals.empty()) {
         aot_adjusted_ir_only = *ir_only_locals_set;
         static constinit QoreEnvFlag native_aot_body_locals_env("QORE_DISABLE_AOT_NATIVE_BODY_LOCALS");
@@ -18103,6 +18109,34 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
             handler_demoted_ir_only.erase(key);
         }
         ir_only_locals_set = handler_demoted_ir_only.empty() ? nullptr : &handler_demoted_ir_only;
+        // the JIT code instantiates them at its entry and uninstantiates them at its exits (qore#8018): no wrapper of
+        // JIT code instantiates an IR-only local, an object local is pre-instantiated for ownership only (nothing
+        // instantiated it, and its stores assigned it on the runtime stack without a variable there), and the locals
+        // that their first store instantiated stayed on the runtime stack when an exception left the function; they
+        // are pre-instantiated locals for the lowering, as the locals that the coordinator of a split function
+        // instantiates.  The frame of AOT code has a variable for each of its locals.  Closure-bound locals are
+        // instantiated where they are declared
+        if (!aot_mode) {
+            std::unordered_set<const void*> listed;
+            for (const LocalVar* lv : entry_runtime_locals) {
+                listed.insert(reinterpret_cast<const void*>(lv));
+            }
+            handler_demoted_pre_instantiated = pre_instantiated_locals ? *pre_instantiated_locals
+                : std::unordered_set<const void*>();
+            bool added = false;
+            for (LocalVar* lv : func.all_body_locals) {
+                const void* key = reinterpret_cast<const void*>(lv);
+                if (!func.handler_ir_locals.count(key) || lv->closureUse() || !listed.insert(key).second) {
+                    continue;
+                }
+                entry_runtime_locals.push_back(lv);
+                handler_demoted_pre_instantiated.insert(key);
+                added = true;
+            }
+            if (added) {
+                pre_instantiated_locals = &handler_demoted_pre_instantiated;
+            }
+        }
     }
     // such a local that the native code keeps on the runtime stack can be assigned there by a handler that runs out of
     // line: it is reloaded after the handlers as any other local of the runtime stack, not exempt (#5951)
