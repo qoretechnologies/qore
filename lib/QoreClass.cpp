@@ -3792,8 +3792,13 @@ public:
             restore_call_program_context = true;
         }
         QoreProgram* caller_pgm = (old_pgm && old_pgm != pgm) ? old_pgm : ::getProgram();
-        if (caller_pgm && caller_pgm != pgm && qore_program_is_module_inline(pgm)) {
-            module_po_override.set(qore_get_module_call_runtime_po_override(pgm, caller_runtime_po, caller_pgm));
+        if (caller_pgm && caller_pgm != pgm) {
+            if (qore_program_is_module_inline(pgm)) {
+                module_po_override.set(qore_get_module_call_runtime_po_override(pgm, caller_runtime_po, caller_pgm));
+            } else {
+                // as CodeEvaluationHelper::initImpl(): the Program keeps its own restrictions (qore#8053)
+                resume_module_own_access = runtime_suspend_module_own_access_override();
+            }
         }
         set(xsink, pgm, true);
         if (*xsink) {
@@ -3811,6 +3816,9 @@ public:
         if (restore_runtime_po) {
             rc.setParseOptions(old_rc_po);
             update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+        }
+        if (resume_module_own_access) {
+            runtime_resume_module_own_access_override();
         }
         if (restore_call_program_context) {
             set_program_call_context(old_call_program_context);
@@ -3845,6 +3853,8 @@ private:
     QoreParseOptions old_rc_po;
     bool restore_call_program_context = false;
     bool restore_runtime_po = false;
+    //! see CodeEvaluationHelper::resume_module_own_access
+    bool resume_module_own_access = false;
 };
 
 //! Runs the constructors of the base classes of a class without a constructor in the class's Program (qore#7513)

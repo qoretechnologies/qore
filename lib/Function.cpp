@@ -1755,6 +1755,10 @@ CodeEvaluationHelper::~CodeEvaluationHelper() {
         rc.setParseOptions(old_rc_po);
         update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
     }
+    // after the runtime parse options of the caller have been restored, which were computed with the replacement
+    if (resume_module_own_access) {
+        runtime_resume_module_own_access_override();
+    }
     if (restore_rtflags) {
         QoreRuntimeFlags::set(rc, old_rtflags);
     }
@@ -2080,8 +2084,17 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
         // of the call and its body see.  The caller is the call's Program context, unless that names the module's
         // Program already, otherwise the Program running on the thread
         QoreProgram* caller_pgm = (old_pgm && old_pgm != pgm_ctx) ? old_pgm : ::getProgram();
-        if (caller_pgm && caller_pgm != pgm_ctx && qore_program_is_module_inline(pgm_ctx)) {
-            module_po_override.set(qore_get_module_call_runtime_po_override(pgm_ctx, caller_runtime_po, caller_pgm));
+        if (caller_pgm && caller_pgm != pgm_ctx) {
+            if (qore_program_is_module_inline(pgm_ctx)) {
+                module_po_override.set(qore_get_module_call_runtime_po_override(pgm_ctx, caller_runtime_po,
+                    caller_pgm));
+            } else {
+                // a Program that is not a module's keeps its own restrictions of the options that module code takes
+                // from its own Program when module code calls into it: a method of a class that it owns, called
+                // directly or through a call reference, is decided against its options as for any other caller
+                // (qore#8053)
+                resume_module_own_access = runtime_suspend_module_own_access_override();
+            }
         }
         set(xsink, pgm_ctx, true, self);
         if (*xsink) {

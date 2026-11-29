@@ -2375,6 +2375,28 @@ DLLLOCAL bool runtime_module_call_override_in_effect(const QoreProgram* module_p
 //! runtime_module_call_override_in_effect() for the data of the current thread, \a td
 DLLLOCAL bool runtime_module_call_override_in_effect(ThreadData* td, const QoreProgram* module_pgm);
 
+//! Makes the options that module code takes from its own Program (QORE_MODULE_OWN_ACCESS_OPTIONS) those of the code
+//! again while a call enters a Program that is not a module's from another Program (qore#8053)
+/** The override of module code gives the options of QORE_MODULE_OWN_ACCESS_OPTIONS the value of the module's Program
+    (QoreRuntimePoState::override_replace) whatever options it is applied to.  A call that module code makes to a
+    method of a class of another Program that is not a module's (a builtin method of a class that the Program owns,
+    directly or through a call reference) enters that Program and runs with its options, which must keep their
+    restrictions of those options: the call is decided against them as when code that is not module code makes it.
+    The override is kept otherwise, so that its other options only narrow those of the Program; user code that the
+    call runs sets the override of its own code as before (qore_set_user_call_runtime_po_override()).
+
+    Called before the parse options of the entered Program are set (swap_runtime_parse_options()), which applies the
+    override to them.
+
+    @return true if the override replaced those options; runtime_resume_module_own_access_override() must then be
+    called when the call leaves the Program, after its runtime parse options have been restored
+*/
+DLLLOCAL bool runtime_suspend_module_own_access_override();
+
+//! Restores the replacement of the options that module code takes from its own Program that
+//! runtime_suspend_module_own_access_override() suspended
+DLLLOCAL void runtime_resume_module_own_access_override();
+
 //! The run-time parse options of a thread and the override that they were computed with (ThreadData)
 /** Declared here, so that RuntimeParseOptionsOverrideHelper restores it inline in every build: it runs on every call
     of a user variant (qore#6446).  The members other than the parse options have no initializers, so that the copy
