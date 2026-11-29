@@ -6,6 +6,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../TestInterpreter.qm
 
 %exec-class CommandSignalStatusTest
 
@@ -76,10 +77,11 @@ class CommandSignalStatusTest inherits QUnit::Test {
 
     #! the test gives the same results when the signals that it uses are ignored on entry, as under \c nohup
     inheritedDispositions() {
-        # the signals are ignored before the shell executes the test's own interpreter with the test (no execution
-        # mode: its checks are those of its own process)
+        # the signals are ignored before the shell executes the test's interpreter (TestInterpreter.qm) with the test
+        # (no execution mode: its checks are those of its own process)
         string cmd = sprintf("trap '' HUP TERM ABRT INT; QORE_CMD_SIGNAL_STATUS_CHILD=1; "
-            "export QORE_CMD_SIGNAL_STATUS_CHILD; exec %s %s 2>&1", quote(QORE_ARGV[0]), quote(get_script_path()));
+            "export QORE_CMD_SIGNAL_STATUS_CHILD; exec %s %s 2>&1", quote(TestInterpreter::qore_interpreter()),
+            quote(get_script_path()));
         int rc;
         string out = backquote(cmd, \rc);
         assertEq(0, rc, out);
