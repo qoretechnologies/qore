@@ -36,6 +36,7 @@
 #include "OnnxContentIdentity.h"
 #include "ml_common.h"
 
+#include <limits>
 #include <vector>
 #include <string>
 #include <memory>
@@ -540,62 +541,6 @@ private:
     DLLLOCAL void flattenToStrings(const QoreValue& val, std::vector<std::string>& out,
         ExceptionSink* xsink);
 
-    //! Reshape a flat float vector into a nested Qore list based on shape
-    DLLLOCAL QoreValue reshapeOutput(const float* data, const std::vector<int64_t>& shape,
-        size_t& offset);
-
-    //! Reshape a flat double vector into a nested Qore list
-    DLLLOCAL QoreValue reshapeOutput(const double* data, const std::vector<int64_t>& shape,
-        size_t& offset);
-
-    //! Reshape flat float16 data (converted to float)
-    DLLLOCAL QoreValue reshapeOutputFloat16(const Ort::Float16_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat bfloat16 data (converted to float)
-    DLLLOCAL QoreValue reshapeOutputBFloat16(const Ort::BFloat16_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat int32 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputInt32(const int32_t* data, const std::vector<int64_t>& shape,
-        size_t& offset);
-
-    //! Reshape flat int16 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputInt16(const int16_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat int8 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputInt8(const int8_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat uint32 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputUInt32(const uint32_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat uint16 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputUInt16(const uint16_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat uint8 data (converted to int64 for Qore)
-    DLLLOCAL QoreValue reshapeOutputUInt8(const uint8_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat int64 data
-    DLLLOCAL QoreValue reshapeOutputInt64(const int64_t* data, const std::vector<int64_t>& shape,
-        size_t& offset);
-
-    //! Reshape flat uint64 data
-    DLLLOCAL QoreValue reshapeOutputUInt64(const uint64_t* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat bool data
-    DLLLOCAL QoreValue reshapeOutputBool(const bool* data, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
-    //! Reshape flat string data
-    DLLLOCAL QoreValue reshapeOutputString(Ort::Value& tensor, const std::vector<int64_t>& shape,
-        size_t& offset, ExceptionSink* xsink);
-
     //! Infer shape from Qore data (for dynamic shapes)
     DLLLOCAL std::vector<int64_t> inferShape(const QoreValue& val, const TensorMeta& meta,
         ExceptionSink* xsink);
@@ -806,8 +751,15 @@ private:
     DLLLOCAL void parsePoolOptions(const QoreHashNode* pool_options, ExceptionSink* xsink);
     DLLLOCAL std::unique_ptr<Lease> acquire(ExceptionSink* xsink);
     DLLLOCAL void release(size_t index);
+    //! the most milliseconds of a wait option
+    /** A wait is a deadline of the steady clock, an int64 count of nanoseconds: a quarter of the milliseconds that the
+        count holds leaves room for the time of the clock and for the conversions of a timed wait (about 73 years).
+    */
+    static constexpr int64_t MaxPoolWaitMs = std::numeric_limits<int64_t>::max() / 1000000 / 4;
+
     DLLLOCAL int64_t getPositiveOption(const QoreHashNode* options, const char* name,
-        int64_t current, bool allow_zero, ExceptionSink* xsink);
+        int64_t current, bool allow_zero, ExceptionSink* xsink,
+        int64_t max_value = std::numeric_limits<int64_t>::max());
     DLLLOCAL void validateReady(ExceptionSink* xsink) const;
     DLLLOCAL size_t findAvailableUnlocked() const;
     DLLLOCAL void recordRun(size_t batch_items);

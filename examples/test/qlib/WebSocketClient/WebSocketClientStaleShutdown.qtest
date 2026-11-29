@@ -4757,6 +4757,10 @@ class HelloDiscord inherits DiscordWebSocketClient {
     sendData(auto value) {
     }
 
+    #! the IDENTIFY and RESUME messages (qore#7887)
+    private sendSensitiveData(auto value, auto log_value) {
+    }
+
     bool sendDataOnConnection(int cid, auto value) {
         return True;
     }
@@ -4938,6 +4942,13 @@ class HbDiscord inherits DiscordWebSocketClient {
         }
     }
 
+    #! the IDENTIFY and RESUME messages (qore#7887)
+    private sendSensitiveData(auto v, auto log_value) {
+        if (hookSend(v)) {
+            DiscordWebSocketClient::sendSensitiveData(v, log_value);
+        }
+    }
+
     bool sendDataOnConnection(int cid, auto v) {
         return hookSend(v) ? DiscordWebSocketClient::sendDataOnConnection(cid, v) : False;
     }
@@ -5056,6 +5067,10 @@ class WdDiscord inherits DiscordWebSocketClient {
     }
 
     sendData(auto v) {
+    }
+
+    #! the IDENTIFY and RESUME messages (qore#7887)
+    private sendSensitiveData(auto v, auto log_value) {
     }
 
     bool sendDataOnConnection(int cid, auto v) {

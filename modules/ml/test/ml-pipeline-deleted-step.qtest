@@ -1,0 +1,125 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# ml-pipeline-deleted-step.qtest
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ml
+
+%exec-class MlPipelineDeletedStepTest
+
+#! An MLPipeline whose step object was deleted explicitly fails closed (qore#7898)
+/** A step object of a pipeline can be deleted explicitly while the pipeline still references it; the pipeline's
+    operations that need the step raise an exception instead of reaching the missing step, and the others still work.
+*/
+class MlPipelineDeletedStepTest inherits QUnit::Test {
+    public {
+        const X = (
+            (1.0, 2.0),
+            (2.0, 1.0),
+            (3.0, 5.0),
+            (4.0, 3.0),
+            (5.0, 4.0),
+        );
+
+        const Y = (5.0, 4.0, 13.0, 10.0, 13.0);
+    }
+
+    constructor() : Test("MlPipelineDeletedStep", "1.0") {
+        addTestCase("a deleted transformer step", \transformerTest());
+        addTestCase("a deleted estimator step", \estimatorTest());
+        addTestCase("a deleted step of a transformer pipeline", \transformOnlyTest());
+        set_return_value(main());
+    }
+
+    transformerTest() {
+        ML::StandardScaler s();
+        ML::LinearRegression lr();
+        ML::MLPipeline p = makePipeline(s, lr);
+        delete s;
+        checkPipeline(p, False);
+    }
+
+    estimatorTest() {
+        ML::StandardScaler s();
+        ML::LinearRegression lr();
+        ML::MLPipeline p = makePipeline(s, lr);
+        delete lr;
+        checkPipeline(p, True);
+    }
+
+    transformOnlyTest() {
+        ML::StandardScaler s1();
+        ML::MinMaxScaler s2();
+        ML::MLPipeline p();
+        p.addStandardScaler("s1", s1);
+        p.addMinMaxScaler("s2", s2);
+        p.fitMatrix(X);
+        delete s2;
+        assertThrows("ML-PIPELINE-ERROR", "step 's2'", \ml_serialize(), p);
+        assertThrows("OBJECT-ALREADY-DELETED", \p.transformMatrix(), (X,));
+        assertThrows("OBJECT-ALREADY-DELETED", \p.fitMatrix(), (X,));
+        assertEq(("s1", "s2"), p.getStepNames());
+    }
+
+    #! returns a fitted pipeline of the two steps
+    private ML::MLPipeline makePipeline(ML::StandardScaler s, ML::LinearRegression lr) {
+        ML::MLPipeline p();
+        p.addStandardScaler("scaler", s);
+        p.addLinearRegression("model", lr);
+        p.fitMatrixWithTarget(X, Y);
+        return p;
+    }
+
+    #! checks the operations of a fitted pipeline of a scaler and a linear regression whose step object was deleted
+    /** @param transform_works True if the deleted step is the estimator, which the transformation does not use
+    */
+    private checkPipeline(ML::MLPipeline p, bool transform_works) {
+        # the serialization raises instead of reaching the missing step
+        assertThrows("ML-PIPELINE-ERROR", "has been deleted", \ml_serialize(), p);
+        TmpDir tmp("ml-pipeline-deleted-step-");
+        string path = tmp.path + "/pipeline.qml";
+        assertThrows("ML-PIPELINE-ERROR", "has been deleted", \ml_save_model(), (p, path));
+        assertFalse(is_file(path));
+
+        # the operations that use the steps raise for the deleted step object
+        assertThrows("OBJECT-ALREADY-DELETED", \p.predictMatrix(), (X,));
+        if (transform_works) {
+            assertEq(5, p.transformMatrix(X).size());
+        } else {
+            assertThrows("OBJECT-ALREADY-DELETED", \p.transformMatrix(), (X,));
+        }
+        # a refit raises for the deleted step
+        assertThrows("OBJECT-ALREADY-DELETED", \p.fitMatrixWithTarget(), (X, Y));
+
+        # the operations that do not use the steps work
+        assertEq(("scaler", "model"), p.getStepNames());
+        assertEq(2, p.getNumSteps());
+        assertEq("MLPipeline", p.getAlgorithmName());
+        assertEq((), p.getFieldNames());
+    }
+}

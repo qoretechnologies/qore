@@ -232,6 +232,10 @@ module CsvUtil {
 
 
     @section csvutil_v1_13 Version 1.13
+    - an \c "int", \c "float" or \c "number" field with no value, as an empty value or a field after the last value
+      of a line with fewer values than the fields, raises \c FIELD-VALUE-ERROR (it raised
+      \c RUNTIME-OVERLOAD-ERROR), and the \c FIELD-VALUE-ERROR of a field names the field, its type and the line
+      (<a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)
     - the data providers created with a file path refuse a creator restricted from the file system
       (\c PERMISSION-DENIED)
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)

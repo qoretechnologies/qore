@@ -1,0 +1,156 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlRefitStateMiscTest
+
+#! A refused or cancelled refit of KNN or LOF leaves the model as it was: its training data, field names and fitted
+#! flag
+/** (qore#7854)
+*/
+class MlRefitStateMiscTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml refit state: KNN and LOF", "1.0", \ARGV) {
+        addTestCase("KNN keeps its model when a refit fails", \knnRefitTest());
+        addTestCase("KNN stays unfitted when its first fit fails", \knnFirstFitTest());
+        addTestCase("LOF keeps its model when a refit fails", \lofRefitTest());
+        addTestCase("LOF keeps its model when a refit is cancelled", \lofCancelTest());
+        set_return_value(main());
+    }
+
+    const LofRecords = ({"a": 0.0, "b": 0.0}, {"a": 1.0, "b": 0.0}, {"a": 0.0, "b": 1.0}, {"a": 1.0, "b": 1.0});
+    const LofPoints = ({"a": 0.5, "b": 0.5}, {"a": 9.0, "b": 9.0});
+
+    #! runs @p refit in a thread that is cancelled before it starts the refit; returns the error of the refit
+    static string cancelledRefit(code refit) {
+        Queue ready();
+        Queue blocked();
+        Queue done();
+        int tid = background sub () {
+            ready.push(True);
+            # the cancellation stays pending after this call, so the refit is cancelled at its first check
+            try {
+                blocked.get(10000);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            string err = "completed";
+            try {
+                refit();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            clear_thread_cancel();
+            done.push(err);
+        }();
+        ready.get(10000);
+        cancel_thread(tid, "cancelled by the test");
+        return done.get(10000);
+    }
+
+    knnRefitTest() {
+        ML::KNN knn({"k": 2});
+        knn.fit(({"a": 0.0, "b": 0.0, "y": 0}, {"a": 5.0, "b": 5.0, "y": 1}, {"a": 6.0, "b": 6.0, "y": 1}), "y");
+        hash<auto> before = knn.predictClassification({"a": 4.0, "b": 4.0});
+        assertEq(1, before.predicted_class);
+
+        # a refit on records with other fields and fewer rows than k is refused
+        assertThrows("ML-KNN-ERROR", \knn.fit(), (({"c": 0.0, "d": 0.0, "y": 2},), "y"),
+            "a refit with fewer rows than k");
+        assertTrue(knn.isFitted());
+        assertEq(("a", "b"), knn.getFieldNames(), "the field names are the previous fit's");
+        assertEq(before, knn.predictClassification({"a": 4.0, "b": 4.0}), "the prediction is the previous fit's");
+
+        # a refit on records with as many fields as the model has features is refused as well
+        assertThrows("ML-KNN-ERROR", \knn.fit(), (({"b": 0.0, "a": 9.0, "y": 2},), "y"),
+            "a refit with the fields in another order and fewer rows than k");
+        assertEq(("a", "b"), knn.getFieldNames());
+        assertEq(before, knn.predictClassification({"a": 4.0, "b": 4.0}));
+
+        # a refit with a class label that is not a number or not an integer is refused (qore#7852)
+        assertThrows("ML-KNN-ERROR", \knn.fit(), (({"c": 0.0, "d": 0.0, "y": @nan@}, {"c": 1.0, "d": 1.0, "y": 0},
+            {"c": 2.0, "d": 2.0, "y": 0}), "y"), "a refit with a NaN label");
+        assertThrows("ML-KNN-ERROR", \knn.fit(), (({"b": 0.0, "a": 9.0, "y": 1e300}, {"b": 1.0, "a": 9.0, "y": 0},
+            {"b": 2.0, "a": 9.0, "y": 0}), "y"), "a refit with a label outside the integer range");
+        assertThrows("ML-KNN-ERROR", \knn.fitMatrix(), (((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (2.0, 2.0, 2.0)),
+            (@nan@, 0.0, 0.0)), "a matrix refit with a NaN label");
+        assertEq(("a", "b"), knn.getFieldNames());
+        assertEq(before, knn.predictClassification({"a": 4.0, "b": 4.0}));
+
+        # a refused refit on a matrix keeps the model too
+        assertThrows("ML-KNN-ERROR", \knn.fitMatrix(), (((0.0, 0.0), (1.0, 1.0)), (2.0,)),
+            "a matrix refit with fewer labels than rows");
+        assertEq(("a", "b"), knn.getFieldNames());
+        assertEq(before, knn.predictClassification({"a": 4.0, "b": 4.0}));
+        assertEq(1, knn.predictClassificationMatrix(((4.0, 4.0),))[0].predicted_class);
+
+        # a successful refit on records replaces the field names
+        knn.fit(({"c": 0.0, "d": 0.0, "y": 2}, {"c": 1.0, "d": 1.0, "y": 3}, {"c": 1.1, "d": 1.1, "y": 3}), "y");
+        assertEq(("c", "d"), knn.getFieldNames());
+        assertEq(3, knn.predictClassification({"c": 1.0, "d": 1.0}).predicted_class);
+    }
+
+    knnFirstFitTest() {
+        ML::KNN knn({"k": 2});
+        assertThrows("ML-KNN-ERROR", \knn.fit(), (({"a": 0.0, "y": 0},), "y"), "a first fit with fewer rows than k");
+        assertFalse(knn.isFitted());
+        assertEq((), knn.getFieldNames(), "an unfitted model has no field names");
+        # a first fit with a class label that is not a number is refused (qore#7852)
+        assertThrows("ML-KNN-ERROR", \knn.fit(), (({"a": 0.0, "y": @nan@}, {"a": 1.0, "y": 0}, {"a": 2.0, "y": 0}),
+            "y"), "a first fit with a NaN label");
+        assertFalse(knn.isFitted());
+        assertEq((), knn.getFieldNames());
+        assertThrows("ML-KNN-ERROR", \knn.predictClassification(), {"a": 0.0});
+
+        ML::KNN reg({"k": 3, "task": "regression"});
+        assertThrows("ML-KNN-ERROR", \reg.fit(), (({"a": 0.0, "y": 1.0}, {"a": 1.0, "y": 2.0}), "y"),
+            "a first fit with fewer rows than k");
+        assertFalse(reg.isFitted());
+        assertEq((), reg.getFieldNames());
+    }
+
+    lofRefitTest() {
+        ML::LOF lof({"k": 2});
+        lof.fit(LofRecords);
+        list<auto> before = map lof.score($1), LofPoints;
+
+        # a refit on records with other fields and no more rows than k is refused
+        assertThrows("ML-LOF-ERROR", \lof.fit(), (({"c": 0.0, "d": 0.0}, {"c": 1.0, "d": 1.0}),),
+            "a refit with no more rows than k");
+        assertTrue(lof.isFitted());
+        assertEq(("a", "b"), lof.getFieldNames(), "the field names are the previous fit's");
+        assertEq(before, map lof.score($1), LofPoints, "the scores are the previous fit's");
+
+        # a first fit that is refused leaves the model unfitted and without field names
+        ML::LOF other({"k": 2});
+        assertThrows("ML-LOF-ERROR", \other.fit(), (({"c": 0.0}, {"c": 1.0}),));
+        assertFalse(other.isFitted());
+        assertEq((), other.getFieldNames());
+    }
+
+    lofCancelTest() {
+        ML::LOF lof({"k": 2});
+        lof.fit(LofRecords);
+        list<auto> before = map lof.score($1), LofPoints;
+
+        # a refit on more rows with other fields, cancelled at its first check for cancellation
+        list<hash<auto>> other = ();
+        foreach int i in (xrange(8)) {
+            push other, {"c": float(i), "d": float(i % 3)};
+        }
+        assertEq("THREAD-CANCELLED", cancelledRefit(sub () { lof.fit(other); }));
+        assertTrue(lof.isFitted());
+        assertEq(("a", "b"), lof.getFieldNames(), "the field names are the previous fit's");
+        assertEq(before, map lof.score($1), LofPoints, "the scores are the previous fit's");
+        assertEq(4, lof.scoreMatrix(((0.5, 0.5), (1.0, 1.0), (0.0, 0.0), (9.0, 9.0))).size());
+
+        # a later refit succeeds
+        lof.fit(other);
+        assertEq(("c", "d"), lof.getFieldNames());
+    }
+}

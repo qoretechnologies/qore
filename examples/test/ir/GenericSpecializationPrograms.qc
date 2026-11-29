@@ -34,19 +34,33 @@ class GenericSpecializationProgramsBase inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
+    #! runs a command in its default environment with the given prefix and checks that it succeeds; returns its
+    #! output on stdout and stderr apart from the warnings of the module loader and the native compilation trace,
+    #! which are not output of the command
     private string run(list<string> args, string prefix = "") {
-        int status;
-        string output = backquote(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
-            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
-            + (map quote($1), args).join(" ") + " 2>&1", \status);
-        assertEq(0, status, output);
-        return output;
+        return runCommand(args, prefix).out;
+    }
+
+    #! runs a program like run() and checks that it writes nothing to stderr; returns its output on stdout
+    private string runProgram(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + (map quote($1), args).join(" "), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
     }
 
     executionModes() {
         foreach string mode in (("ast", "ir", "jit", "tiered")) {
             foreach string control in (("", "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 ")) {
-                assertEq(Expected, run((qore, "--exec-mode=" + mode, source), control), control + mode);
+                assertEq(Expected, runProgram((qore, "--exec-mode=" + mode, source), control), control + mode);
             }
         }
     }
@@ -56,7 +70,7 @@ class GenericSpecializationProgramsBase inherits QUnit::Test {
         foreach string level in (("-O0", "-O3")) {
             string executable = dir.path + "/fixture";
             run((qcc, level, "-o", executable, source));
-            assertEq(Expected, run((executable,)), level);
+            assertEq(Expected, runProgram((executable,)), level);
         }
     }
 }

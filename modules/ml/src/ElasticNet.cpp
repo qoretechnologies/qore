@@ -48,8 +48,9 @@ double QoreElasticNet::softThreshold(double x, double lambda) {
     return 0.0;
 }
 
-void QoreElasticNet::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+void QoreElasticNet::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
@@ -63,18 +64,26 @@ void QoreElasticNet::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xs
         return;
     }
 
-    n_features = static_cast<int>(X.cols());
+    // the new state is built aside and replaces the current one only when the fit succeeds
+    int new_n_features = static_cast<int>(X.cols());
+    VectorXd new_means;
+    VectorXd new_stds;
+    VectorXd new_coefficients;
+    VectorXd new_col_norms;
+    double new_intercept = 0.0;
+    double new_r_squared = 0.0;
+    int new_iterations_run = 0;
 
     // Optionally normalize features
     MatrixXd X_proc = X;
     if (do_normalize) {
-        feature_means = X.colwise().mean();
-        feature_stds.resize(n_features);
-        for (int j = 0; j < n_features; ++j) {
-            double std_val = std::sqrt((X.col(j).array() - feature_means(j)).square().mean());
-            feature_stds(j) = (std_val > 1e-10) ? std_val : 1.0;
+        new_means = X.colwise().mean();
+        new_stds.resize(new_n_features);
+        for (int j = 0; j < new_n_features; ++j) {
+            double std_val = std::sqrt((X.col(j).array() - new_means(j)).square().mean());
+            new_stds(j) = (std_val > 1e-10) ? std_val : 1.0;
         }
-        X_proc = (X.rowwise() - feature_means.transpose()).array().rowwise() / feature_stds.transpose().array();
+        X_proc = (X.rowwise() - new_means.transpose()).array().rowwise() / new_stds.transpose().array();
     }
 
     // Center data if fit_intercept
@@ -92,29 +101,30 @@ void QoreElasticNet::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xs
     int n_samples = static_cast<int>(X.rows());
 
     // Per-column L2 normalization for scale-invariant regularization
-    col_norms.resize(n_features);
-    for (int j = 0; j < n_features; ++j) {
-        col_norms(j) = X_c.col(j).norm();
-        if (col_norms(j) < 1e-10) {
-            col_norms(j) = 1.0;
+    new_col_norms.resize(new_n_features);
+    for (int j = 0; j < new_n_features; ++j) {
+        new_col_norms(j) = X_c.col(j).norm();
+        if (new_col_norms(j) < 1e-10) {
+            new_col_norms(j) = 1.0;
         } else {
-            X_c.col(j) /= col_norms(j);
+            X_c.col(j) /= new_col_norms(j);
         }
     }
 
     // Precompute X_col_sq(j) = X_c.col(j).squaredNorm() for each normalized feature
-    VectorXd X_col_sq(n_features);
-    for (int j = 0; j < n_features; ++j) {
+    VectorXd X_col_sq(new_n_features);
+    for (int j = 0; j < new_n_features; ++j) {
         X_col_sq(j) = X_c.col(j).squaredNorm();
     }
 
     // Initialize coefficients (warm start or zero)
-    if (!warm_start || !fitted || coefficients.size() != n_features) {
-        coefficients = VectorXd::Zero(n_features);
+    if (!warm_start || !fitted || coefficients.size() != new_n_features) {
+        new_coefficients = VectorXd::Zero(new_n_features);
     } else {
+        new_coefficients = coefficients;
         // Scale existing coefficients into normalized space
-        for (int j = 0; j < n_features; ++j) {
-            coefficients(j) *= col_norms(j);
+        for (int j = 0; j < new_n_features; ++j) {
+            new_coefficients(j) *= new_col_norms(j);
         }
     }
 
@@ -124,7 +134,7 @@ void QoreElasticNet::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xs
     double l2_base = alpha * (1.0 - l1_ratio) * n_samples;
 
     // Maintain residual vector: r = y_c - X_c * coefficients
-    VectorXd residual = y_c - X_c * coefficients;
+    VectorXd residual = y_c - X_c * new_coefficients;
 
     // Relative objective decrease convergence
     double prev_obj = std::numeric_limits<double>::max();
@@ -135,27 +145,27 @@ void QoreElasticNet::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xs
             return;
         }
 
-        for (int j = 0; j < n_features; ++j) {
-            double old_coef_j = coefficients(j);
+        for (int j = 0; j < new_n_features; ++j) {
+            double old_coef_j = new_coefficients(j);
 
             // rho_j = X_j^T * (residual + X_j * old_coef_j)
             double rho_j = X_c.col(j).dot(residual) + X_col_sq(j) * old_coef_j;
             double x_sq = X_col_sq(j);
 
             if (x_sq < 1e-10) {
-                coefficients(j) = 0.0;
+                new_coefficients(j) = 0.0;
             } else {
                 // Scale penalties by column norm for normalized-space CD
                 // L1: divide by col_norm (penalty on original-scale coefficients)
                 // L2: divide by col_norm^2
-                double cn = col_norms(j);
+                double cn = new_col_norms(j);
                 double l1_j = l1_base / cn;
                 double l2_j = l2_base / (cn * cn);
-                coefficients(j) = softThreshold(rho_j, l1_j) / (x_sq + l2_j);
+                new_coefficients(j) = softThreshold(rho_j, l1_j) / (x_sq + l2_j);
             }
 
             // Update residual incrementally: r -= X_j * (new_coef_j - old_coef_j)
-            double delta = coefficients(j) - old_coef_j;
+            double delta = new_coefficients(j) - old_coef_j;
             if (delta != 0.0) {
                 residual -= X_c.col(j) * delta;
             }
@@ -165,8 +175,8 @@ void QoreElasticNet::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xs
         // Compute original-scale coefs for objective
         double l1_penalty = 0.0;
         double l2_penalty = 0.0;
-        for (int j = 0; j < n_features; ++j) {
-            double w_orig = coefficients(j) / col_norms(j);
+        for (int j = 0; j < new_n_features; ++j) {
+            double w_orig = new_coefficients(j) / new_col_norms(j);
             l1_penalty += std::abs(w_orig);
             l2_penalty += w_orig * w_orig;
         }
@@ -179,43 +189,68 @@ void QoreElasticNet::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xs
         }
         prev_obj = obj;
     }
-    iterations_run = iter;
+    new_iterations_run = iter;
 
     // Scale coefficients back from normalized space
-    for (int j = 0; j < n_features; ++j) {
-        coefficients(j) /= col_norms(j);
+    for (int j = 0; j < new_n_features; ++j) {
+        new_coefficients(j) /= new_col_norms(j);
     }
 
     // Compute intercept
     if (fit_intercept) {
-        intercept = y_mean - X_mean * coefficients;
+        new_intercept = y_mean - X_mean * new_coefficients;
     } else {
-        intercept = 0.0;
+        new_intercept = 0.0;
     }
 
     // If normalized, transform coefficients back to original scale
     if (do_normalize) {
-        for (int j = 0; j < n_features; ++j) {
-            coefficients(j) /= feature_stds(j);
+        for (int j = 0; j < new_n_features; ++j) {
+            new_coefficients(j) /= new_stds(j);
         }
         if (fit_intercept) {
-            intercept -= coefficients.dot(feature_means);
+            new_intercept -= new_coefficients.dot(new_means);
         }
     }
 
     // Compute R-squared on original data
-    VectorXd y_pred = X * coefficients;
+    VectorXd y_pred = X * new_coefficients;
     if (fit_intercept) {
-        y_pred.array() += intercept;
+        y_pred.array() += new_intercept;
     }
     double ss_res = (y - y_pred).squaredNorm();
     double ss_tot = (y.array() - y.mean()).square().sum();
     if (ss_tot > 1e-10) {
-        r_squared = 1.0 - ss_res / ss_tot;
+        new_r_squared = 1.0 - ss_res / ss_tot;
     } else {
-        r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
+        new_r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
     }
 
+    std::vector<std::string> new_names;
+    std::string new_target;
+    if (names) {
+        new_names = *names;
+    }
+    if (target) {
+        new_target = *target;
+    }
+
+    n_features = new_n_features;
+    coefficients = std::move(new_coefficients);
+    col_norms = std::move(new_col_norms);
+    intercept = new_intercept;
+    r_squared = new_r_squared;
+    iterations_run = new_iterations_run;
+    if (do_normalize) {
+        feature_means = std::move(new_means);
+        feature_stds = std::move(new_stds);
+    }
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
 }
 
@@ -244,7 +279,12 @@ QoreHashNode* QoreElasticNet::predictInternal(const RowVectorXd& point, Exceptio
 }
 
 QoreHashNode* QoreElasticNet::predict(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreElasticNet::predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predict()");
@@ -254,7 +294,7 @@ QoreHashNode* QoreElasticNet::predict(const RowVectorXd& point, ExceptionSink* x
 }
 
 QoreListNode* QoreElasticNet::predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
@@ -284,7 +324,7 @@ QoreListNode* QoreElasticNet::predictMatrix(const MatrixXd& X, ExceptionSink* xs
 }
 
 QoreHashNode* QoreElasticNet::getModelInfo(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -309,7 +349,7 @@ QoreHashNode* QoreElasticNet::getModelInfo(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreElasticNet::getCoefficients(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -323,7 +363,7 @@ QoreListNode* QoreElasticNet::getCoefficients(ExceptionSink* xsink) const {
 }
 
 double QoreElasticNet::getIntercept(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -333,7 +373,7 @@ double QoreElasticNet::getIntercept(ExceptionSink* xsink) const {
 }
 
 double QoreElasticNet::getRSquared(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -343,7 +383,7 @@ double QoreElasticNet::getRSquared(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreElasticNet::getFeatureMeans(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -362,7 +402,7 @@ QoreListNode* QoreElasticNet::getFeatureMeans(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreElasticNet::getFeatureStds(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -381,7 +421,7 @@ QoreListNode* QoreElasticNet::getFeatureStds(ExceptionSink* xsink) const {
 }
 
 void QoreElasticNet::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
@@ -395,7 +435,13 @@ void QoreElasticNet::fitSparse(const SparseMatrixXd& X, const VectorXd& y, Excep
         return;
     }
 
-    n_features = static_cast<int>(X.cols());
+    // the new state is built aside and replaces the current one only when the fit succeeds
+    int new_n_features = static_cast<int>(X.cols());
+    VectorXd new_coefficients;
+    VectorXd new_col_norms;
+    double new_intercept = 0.0;
+    double new_r_squared = 0.0;
+    int new_iterations_run = 0;
     int n_samples = static_cast<int>(X.rows());
 
     // Convert to column-major for efficient column access in coordinate descent
@@ -411,26 +457,28 @@ void QoreElasticNet::fitSparse(const SparseMatrixXd& X, const VectorXd& y, Excep
     }
 
     // Compute per-column L2 norms for scale-invariant regularization
-    col_norms.resize(n_features);
-    VectorXd X_col_sq(n_features);
-    for (int j = 0; j < n_features; ++j) {
-        col_norms(j) = X_cm.col(j).norm();
-        if (col_norms(j) < 1e-10) {
-            col_norms(j) = 1.0;
+    new_col_norms.resize(new_n_features);
+    VectorXd X_col_sq(new_n_features);
+    for (int j = 0; j < new_n_features; ++j) {
+        new_col_norms(j) = X_cm.col(j).norm();
+        if (new_col_norms(j) < 1e-10) {
+            new_col_norms(j) = 1.0;
         }
         X_col_sq(j) = X_cm.col(j).squaredNorm();
     }
 
     // Initialize coefficients (warm start or zero)
-    if (!warm_start || !fitted || coefficients.size() != n_features) {
-        coefficients = VectorXd::Zero(n_features);
+    if (!warm_start || !fitted || coefficients.size() != new_n_features) {
+        new_coefficients = VectorXd::Zero(new_n_features);
+    } else {
+        new_coefficients = coefficients;
     }
 
     double l1_base = alpha * l1_ratio * n_samples;
     double l2_base = alpha * (1.0 - l1_ratio) * n_samples;
 
     // Maintain residual vector (sparse col ops are O(nnz_j))
-    VectorXd residual = y_c - X_cm * coefficients;
+    VectorXd residual = y_c - X_cm * new_coefficients;
 
     // Relative objective decrease convergence
     double prev_obj = std::numeric_limits<double>::max();
@@ -441,22 +489,22 @@ void QoreElasticNet::fitSparse(const SparseMatrixXd& X, const VectorXd& y, Excep
             return;
         }
 
-        for (int j = 0; j < n_features; ++j) {
-            double old_coef_j = coefficients(j);
+        for (int j = 0; j < new_n_features; ++j) {
+            double old_coef_j = new_coefficients(j);
             double rho_j = X_cm.col(j).dot(residual) + X_col_sq(j) * old_coef_j;
             double x_sq = X_col_sq(j);
 
             if (x_sq < 1e-10) {
-                coefficients(j) = 0.0;
+                new_coefficients(j) = 0.0;
             } else {
                 // Scale penalties by column norm for scale-invariant regularization
-                double cn = col_norms(j);
+                double cn = new_col_norms(j);
                 double l1_j = l1_base * cn;
                 double l2_j = l2_base * cn * cn;
-                coefficients(j) = softThreshold(rho_j, l1_j) / (x_sq + l2_j);
+                new_coefficients(j) = softThreshold(rho_j, l1_j) / (x_sq + l2_j);
             }
 
-            double delta = coefficients(j) - old_coef_j;
+            double delta = new_coefficients(j) - old_coef_j;
             if (delta != 0.0) {
                 residual -= X_cm.col(j) * delta;
             }
@@ -464,37 +512,43 @@ void QoreElasticNet::fitSparse(const SparseMatrixXd& X, const VectorXd& y, Excep
 
         // Relative objective decrease convergence check
         double obj = 0.5 * residual.squaredNorm() / n_samples
-            + alpha * l1_ratio * coefficients.lpNorm<1>()
-            + 0.5 * alpha * (1.0 - l1_ratio) * coefficients.squaredNorm();
+            + alpha * l1_ratio * new_coefficients.lpNorm<1>()
+            + 0.5 * alpha * (1.0 - l1_ratio) * new_coefficients.squaredNorm();
         if (iter > 0 && std::abs(obj - prev_obj) / std::max(1.0, std::abs(obj)) < tol) {
             ++iter;
             break;
         }
         prev_obj = obj;
     }
-    iterations_run = iter;
+    new_iterations_run = iter;
 
     if (fit_intercept) {
         VectorXd col_sums = X_cm.transpose() * VectorXd::Ones(n_samples);
         VectorXd X_mean = col_sums / n_samples;
-        intercept = y_mean - X_mean.dot(coefficients);
+        new_intercept = y_mean - X_mean.dot(new_coefficients);
     } else {
-        intercept = 0.0;
+        new_intercept = 0.0;
     }
 
-    VectorXd y_pred = (X_cm * coefficients).array() + intercept;
+    VectorXd y_pred = (X_cm * new_coefficients).array() + new_intercept;
     double ss_res = (y - y_pred).squaredNorm();
     double ss_tot = (y.array() - y.mean()).square().sum();
     if (ss_tot > 1e-10) {
-        r_squared = 1.0 - ss_res / ss_tot;
+        new_r_squared = 1.0 - ss_res / ss_tot;
     } else {
-        r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
+        new_r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
     }
 
+    n_features = new_n_features;
+    coefficients = std::move(new_coefficients);
+    col_norms = std::move(new_col_norms);
+    intercept = new_intercept;
+    r_squared = new_r_squared;
+    iterations_run = new_iterations_run;
     fitted = true;
 }
 
-std::vector<uint8_t> QoreElasticNet::serializeState() const {
+std::vector<uint8_t> QoreElasticNet::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeScalar(buf, alpha);

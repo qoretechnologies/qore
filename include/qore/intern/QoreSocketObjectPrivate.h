@@ -423,6 +423,9 @@ public:
     */
     DLLLOCAL int watchQuicResponseSend(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
 
+    //! Configures the receive limit of the WebSocket on this QUIC stream before CONNECT is accepted.
+    DLLLOCAL void setQuicWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size);
+
     //! Returns true if the given QUIC session of the socket is closed or no longer exists
     /** Takes the socket's lock and its QUIC session lock; it does not wait for the I/O thread.
 

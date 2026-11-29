@@ -31,126 +31,159 @@
 #include <Eigen/Eigenvalues>
 
 #include <algorithm>
+#include <new>
+#include <utility>
 
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclPCAResult;
 
-void QorePCA::fitInternal(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
-    doFit(data, xsink);
+void QorePCA::fitInternal(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    MLStateLock lk(mtx);
+    doFit(data, xsink, names);
 }
 
-void QorePCA::doFit(const MatrixXd& data, ExceptionSink* xsink) {
-    int n = static_cast<int>(data.rows());
-    int d = static_cast<int>(data.cols());
+void QorePCA::doFit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    try {
+        // the field names change with the model
+        std::vector<std::string> new_names;
+        if (names) {
+            new_names = *names;
+        }
 
-    if (n == 0 || d == 0) {
-        xsink->raiseException("ML-PCA-ERROR",
-            "no data provided: at least one sample with one feature is required");
-        return;
-    }
+        if (data.rows() > INT32_MAX || data.cols() > INT32_MAX) {
+            xsink->raiseException("ML-PCA-ERROR", "the number of rows and columns must each be at most %d", INT32_MAX);
+            return;
+        }
+        int n = static_cast<int>(data.rows());
+        int d = static_cast<int>(data.cols());
 
-    n_features = d;
+        if (n == 0 || d == 0) {
+            xsink->raiseException("ML-PCA-ERROR",
+                "no data provided: at least one sample with one feature is required");
+            return;
+        }
 
-    // Compute mean
-    mean_vec = data.colwise().mean();
+        // the new state is computed first and replaces the model's state only when the fit succeeds, so that a
+        // failed fit leaves the previous model as it was
 
-    // Center data
-    MatrixXd centered = data.rowwise() - mean_vec.transpose();
+        // Compute mean
+        VectorXd new_mean;
+        new_mean = data.colwise().mean();
 
-    // Optionally scale
-    if (scale) {
-        // Compute standard deviation
-        stddev_vec.resize(d);
-        for (int j = 0; j < d; ++j) {
-            double variance = centered.col(j).squaredNorm() / (n > 1 ? n - 1 : 1);
-            stddev_vec(j) = std::sqrt(variance);
-            if (stddev_vec(j) < 1e-12) {
-                stddev_vec(j) = 1.0;  // avoid division by zero for constant features
+        // Center data
+        MatrixXd centered = data.rowwise() - new_mean.transpose();
+
+        // Optionally scale
+        VectorXd new_stddev;
+        if (scale) {
+            // Compute standard deviation
+            new_stddev.resize(d);
+            for (int j = 0; j < d; ++j) {
+                double variance = centered.col(j).squaredNorm() / (n > 1 ? n - 1 : 1);
+                new_stddev(j) = std::sqrt(variance);
+                if (new_stddev(j) < 1e-12) {
+                    new_stddev(j) = 1.0;  // avoid division by zero for constant features
+                }
             }
-        }
-        for (int j = 0; j < d; ++j) {
-            centered.col(j) /= stddev_vec(j);
-        }
-    } else {
-        stddev_vec = VectorXd::Ones(d);
-    }
-
-    // Compute covariance matrix (1/(n-1) * X^T * X)
-    MatrixXd cov;
-    if (n > 1) {
-        cov = (centered.transpose() * centered) / (n - 1);
-    } else {
-        cov = centered.transpose() * centered;
-    }
-
-    // Eigendecomposition
-    Eigen::SelfAdjointEigenSolver<MatrixXd> solver(cov);
-    if (solver.info() != Eigen::Success) {
-        xsink->raiseException("ML-PCA-ERROR",
-            "eigendecomposition failed; the covariance matrix may be singular");
-        return;
-    }
-
-    VectorXd eigenvalues = solver.eigenvalues();
-    MatrixXd eigenvectors = solver.eigenvectors();
-
-    // Sort eigenvalues descending (SelfAdjointEigenSolver returns ascending)
-    int total_components = d;
-    std::vector<int> sorted_indices(total_components);
-    for (int i = 0; i < total_components; ++i) {
-        sorted_indices[i] = total_components - 1 - i;
-    }
-
-    // Compute total variance
-    double total_variance = eigenvalues.sum();
-    if (total_variance < 1e-12) {
-        total_variance = 1.0;  // avoid division by zero
-    }
-
-    // Determine number of components to keep
-    int keep = total_components;
-    if (n_components > 0 && n_components < keep) {
-        keep = n_components;
-    }
-
-    // If variance_threshold > 0, determine components by cumulative variance
-    if (variance_threshold > 0.0) {
-        double cumulative = 0.0;
-        int threshold_keep = 0;
-        for (int i = 0; i < total_components; ++i) {
-            cumulative += eigenvalues(sorted_indices[i]) / total_variance;
-            ++threshold_keep;
-            if (cumulative >= variance_threshold) {
-                break;
+            for (int j = 0; j < d; ++j) {
+                centered.col(j) /= new_stddev(j);
             }
-        }
-        if (n_components > 0) {
-            keep = std::min(keep, threshold_keep);
         } else {
-            keep = threshold_keep;
+            new_stddev = VectorXd::Ones(d);
         }
+
+        // Compute covariance matrix (1/(n-1) * X^T * X)
+        MatrixXd cov;
+        if (n > 1) {
+            cov = (centered.transpose() * centered) / (n - 1);
+        } else {
+            cov = centered.transpose() * centered;
+        }
+
+        // Eigendecomposition
+        Eigen::SelfAdjointEigenSolver<MatrixXd> solver(cov);
+        if (solver.info() != Eigen::Success) {
+            xsink->raiseException("ML-PCA-ERROR",
+                "eigendecomposition failed; the covariance matrix may be singular");
+            return;
+        }
+
+        VectorXd eigenvalues = solver.eigenvalues();
+        MatrixXd eigenvectors = solver.eigenvectors();
+
+        // Sort eigenvalues descending (SelfAdjointEigenSolver returns ascending)
+        int total_components = d;
+        std::vector<int> sorted_indices(total_components);
+        for (int i = 0; i < total_components; ++i) {
+            sorted_indices[i] = total_components - 1 - i;
+        }
+
+        // Compute total variance
+        double total_variance = eigenvalues.sum();
+        if (total_variance < 1e-12) {
+            total_variance = 1.0;  // avoid division by zero
+        }
+
+        // Determine number of components to keep
+        int keep = total_components;
+        if (n_components > 0 && n_components < keep) {
+            keep = n_components;
+        }
+
+        // If variance_threshold > 0, determine components by cumulative variance
+        if (variance_threshold > 0.0) {
+            double cumulative = 0.0;
+            int threshold_keep = 0;
+            for (int i = 0; i < total_components; ++i) {
+                cumulative += eigenvalues(sorted_indices[i]) / total_variance;
+                ++threshold_keep;
+                if (cumulative >= variance_threshold) {
+                    break;
+                }
+            }
+            if (n_components > 0) {
+                keep = std::min(keep, threshold_keep);
+            } else {
+                keep = threshold_keep;
+            }
+        }
+
+        if (keep < 1) {
+            keep = 1;
+        }
+
+        // Store top components (rows = components, cols = features)
+        MatrixXd new_components(keep, d);
+        VectorXd new_evr(keep);
+        for (int i = 0; i < keep; ++i) {
+            new_components.row(i) = eigenvectors.col(sorted_indices[i]).transpose();
+            new_evr(i) = eigenvalues(sorted_indices[i]) / total_variance;
+        }
+
+        n_features = d;
+        actual_n_components = keep;
+        mean_vec = std::move(new_mean);
+        stddev_vec = std::move(new_stddev);
+        components = std::move(new_components);
+        explained_variance_ratio_vec = std::move(new_evr);
+        if (names) {
+            field_names.swap(new_names);
+        }
+        fitted = true;
+    } catch (const std::bad_alloc&) {
+        // the previous model, if any, is unchanged
+        xsink->raiseException("ML-PCA-ERROR", "the covariance matrix of " QLLD " features does not fit in the "
+            "available memory", (int64)data.cols());
     }
-
-    if (keep < 1) {
-        keep = 1;
-    }
-
-    actual_n_components = keep;
-
-    // Store top components (rows = components, cols = features)
-    components.resize(keep, d);
-    explained_variance_ratio_vec.resize(keep);
-    for (int i = 0; i < keep; ++i) {
-        components.row(i) = eigenvectors.col(sorted_indices[i]).transpose();
-        explained_variance_ratio_vec(i) = eigenvalues(sorted_indices[i]) / total_variance;
-    }
-
-    fitted = true;
 }
 
 QoreHashNode* QorePCA::transformInternal(const RowVectorXd& point, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return transformInternalLocked(lk, point, xsink);
+}
+
+QoreHashNode* QorePCA::transformInternalLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before transform()");
@@ -196,31 +229,89 @@ QoreHashNode* QorePCA::transformInternal(const RowVectorXd& point, ExceptionSink
 }
 
 QoreListNode* QorePCA::transformMatrix(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return transformMatrixLocked(lk, data, xsink);
+}
+
+QoreListNode* QorePCA::transformMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) {
+    assert(&lk.model == this);
     return doTransformMatrix(data, xsink);
 }
 
 QoreHashNode* QorePCA::transformMatrixColumns(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     return doTransformMatrixColumns(data, xsink);
 }
 
-QoreListNode* QorePCA::fitTransformInternal(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
-    doFit(data, xsink);
-    if (*xsink) {
-        return nullptr;
+void QorePCA::swapFittedState(FittedState& state) {
+    components.swap(state.components);
+    mean_vec.swap(state.mean_vec);
+    stddev_vec.swap(state.stddev_vec);
+    explained_variance_ratio_vec.swap(state.explained_variance_ratio_vec);
+    std::swap(n_features, state.n_features);
+    std::swap(actual_n_components, state.actual_n_components);
+    std::swap(fitted, state.fitted);
+}
+
+// a fit and transform that fails or is cancelled in its fit or in its transform leaves the model as it was before
+// it: the previous state is kept aside and restored unless both succeed
+QoreListNode* QorePCA::fitTransformInternal(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names) {
+    StateLock lk(*this);
+    return fitTransformInternalLocked(lk, data, xsink, names);
+}
+
+QoreListNode* QorePCA::fitTransformInternalLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names) {
+    assert(&lk.model == this);
+    // the field names change with the model, when both the fit and the transform succeed
+    std::vector<std::string> new_names;
+    if (names) {
+        new_names = *names;
     }
-    return doTransformMatrix(data, xsink);
+    FittedState previous;
+    swapFittedState(previous);
+    try {
+        doFit(data, xsink);
+        if (*xsink) {
+            swapFittedState(previous);
+            return nullptr;
+        }
+        QoreListNode* rv = doTransformMatrix(data, xsink);
+        if (*xsink) {
+            swapFittedState(previous);
+            return nullptr;
+        }
+        if (names) {
+            field_names.swap(new_names);
+        }
+        return rv;
+    } catch (...) {
+        swapFittedState(previous);
+        throw;
+    }
 }
 
 QoreHashNode* QorePCA::fitTransformMatrixColumns(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
-    doFit(data, xsink);
-    if (*xsink) {
-        return nullptr;
+    MLStateLock lk(mtx);
+    FittedState previous;
+    swapFittedState(previous);
+    try {
+        doFit(data, xsink);
+        if (*xsink) {
+            swapFittedState(previous);
+            return nullptr;
+        }
+        QoreHashNode* rv = doTransformMatrixColumns(data, xsink);
+        if (*xsink) {
+            swapFittedState(previous);
+            return nullptr;
+        }
+        return rv;
+    } catch (...) {
+        swapFittedState(previous);
+        throw;
     }
-    return doTransformMatrixColumns(data, xsink);
 }
 
 QoreListNode* QorePCA::doTransformMatrix(const MatrixXd& data, ExceptionSink* xsink) {
@@ -335,7 +426,7 @@ QoreHashNode* QorePCA::doTransformMatrixColumns(const MatrixXd& data, ExceptionS
 }
 
 QoreListNode* QorePCA::getComponents(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -354,7 +445,7 @@ QoreListNode* QorePCA::getComponents(ExceptionSink* xsink) {
 }
 
 QoreListNode* QorePCA::getExplainedVarianceRatio(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -369,7 +460,7 @@ QoreListNode* QorePCA::getExplainedVarianceRatio(ExceptionSink* xsink) {
 }
 
 QoreListNode* QorePCA::getMean(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -380,7 +471,7 @@ QoreListNode* QorePCA::getMean(ExceptionSink* xsink) {
 }
 
 QoreListNode* QorePCA::getStddev(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-PCA-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -390,7 +481,7 @@ QoreListNode* QorePCA::getStddev(ExceptionSink* xsink) {
     return eigenVectorToQoreList(stddev_vec);
 }
 
-std::vector<uint8_t> QorePCA::serializeState() const {
+std::vector<uint8_t> QorePCA::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, n_components);

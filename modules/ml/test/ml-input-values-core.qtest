@@ -1,0 +1,360 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - stack limits of deeply nested data, the C++ library's partial sort and ONNX Runtime tensors
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires ml
+%requires QoreOnnxExport
+
+%exec-class MlInputValuesCoreTest
+
+#! The shared data conversions, SparseMatrix, Tensor and OnnxModel handle every input value and size (qore#7852)
+/** A value or a size that cannot be used is refused with an exception; a shape whose dimensions are not bounded by
+    any data (a shape with a zero dimension holds no elements) is handled without work for each of its positions.
+*/
+class MlInputValuesCoreTest inherits QUnit::Test {
+    #! a dimension of 2^62
+    const Huge = 4611686018427387904;
+
+    #! a dimension of 2^60, which three times is still in the range of int64
+    const Long = 1152921504606846976;
+
+    #! a dimension of 2^31
+    const Wide = 2147483648;
+
+    #! the nesting depth of the deeply nested data, which a thread with a stack of StackSize cannot recurse through
+    const Depth = 100000;
+
+    #! the stack size of the threads that convert deeply nested data
+    const StackSize = 128 * 1024;
+
+    #! one more list than a conversion of a tensor without elements gives
+    const OverEmptyNodes = 1048577;
+
+    constructor() : QUnit::Test("ml input values: shared conversions, tensors and ONNX", "1.0", \ARGV) {
+        addTestCase("SparseMatrix refuses a triplet index outside the range of its dimension",
+            \sparseIndexRangeTest());
+        addTestCase("SparseMatrix refuses a triplet index that is not an integer", \sparseIndexValueTest());
+        addTestCase("Tensor topK orders values that are not numbers before all other values", \topKNanTest());
+        addTestCase("Tensor topK of a tensor without elements and a long axis", \topKEmptyTest());
+        addTestCase("Tensor reductions of a tensor without elements and long other dimensions",
+            \emptyReductionTest());
+        addTestCase("Tensor poolTokenEmbeddings refuses an output that exceeds the addressable memory",
+            \poolOutputSizeTest());
+        addTestCase("Tensor refuses data nested deeper than the stack allows", \deepDataTest());
+        addTestCase("Tensor toList refuses a rank deeper than the stack allows", \deepRankTest());
+        addTestCase("OnnxModel refuses an int32 value outside the range of int32", \onnxInt32RangeTest());
+        addTestCase("OnnxModel refuses a flat buffer for a model shape whose element count overflows int64",
+            \onnxShapeOverflowTest());
+        addTestCase("OnnxModel refuses input data nested deeper than the stack allows", \onnxDeepDataTest());
+        addTestCase("Tensor conversions of a tensor without elements are limited", \emptyConversionTest());
+        addTestCase("OnnxModel conversion of an output without elements is limited", \onnxEmptyOutputTest());
+        addTestCase("OnnxModel content identity refuses an external tensor range that ends past its file",
+            \onnxExternalRangeTest());
+        set_return_value(main());
+    }
+
+    sparseIndexRangeTest() {
+        # a valid matrix is still created
+        ML::SparseMatrix ok(3, 3, ({"row": 2, "col": 1, "value": 5.0}, {"row": 0.0, "col": 2.0, "value": 1.0}));
+        assertEq(((0.0, 0.0, 1.0), (0.0, 0.0, 0.0), (0.0, 5.0, 0.0)), ok.toDense());
+
+        # an index is checked against the dimension before it is narrowed
+        assertThrows("ML-SPARSE-ERROR", sub () {
+            ML::SparseMatrix m(3, 3, ({"row": 4294967296, "col": 0, "value": 1.0},));
+        });
+        assertThrows("ML-SPARSE-ERROR", sub () {
+            ML::SparseMatrix m(3, 3, ({"row": 0, "col": 4294967297, "value": 1.0},));
+        });
+        assertThrows("ML-SPARSE-ERROR", sub () {
+            ML::SparseMatrix m(3, 3, ({"row": 1e20, "col": 0, "value": 1.0},));
+        });
+    }
+
+    sparseIndexValueTest() {
+        assertThrows("ML-SPARSE-ERROR", sub () {
+            ML::SparseMatrix m(3, 3, ({"row": @nan@, "col": 0, "value": 1.0},));
+        });
+        assertThrows("ML-SPARSE-ERROR", sub () {
+            ML::SparseMatrix m(3, 3, ({"row": 0, "col": @inf@, "value": 1.0},));
+        });
+        assertThrows("ML-SPARSE-ERROR", sub () {
+            ML::SparseMatrix m(3, 3, ({"row": 1.5, "col": 0, "value": 1.0},));
+        });
+    }
+
+    topKNanTest() {
+        list<float> data = ();
+        for (int i = 0; i < 20; ++i) {
+            push data, float(i);
+        }
+        data[5] = @nan@;
+        data[15] = @nan@;
+        ML::Tensor t(data: data, dtype: "float64");
+        hash<auto> top = t.topK(4);
+        assertEq((5, 15, 19, 18), top.indices.toList());
+        list<auto> values = top.values.toList();
+        assertTrue(values[0] != values[0]);
+        assertTrue(values[1] != values[1]);
+        assertEq((19.0, 18.0), (values[2], values[3]));
+
+        # finite values are unchanged: the largest first, equal values by index
+        ML::Tensor f(data: (1.0, 3.0, 2.0, 3.0), dtype: "float32");
+        assertEq((1, 3, 2), f.topK(3).indices.toList());
+    }
+
+    topKEmptyTest() {
+        ML::Tensor t(data: (), shape: (0, Huge), dtype: "float32");
+        hash<auto> top = t.topK(1);
+        assertEq((0, 1), top.values.getShape());
+        assertEq((0, 1), top.indices.getShape());
+        assertEq(0, top.indices.size());
+    }
+
+    emptyReductionTest() {
+        ML::Tensor t(data: (), shape: (Long, 3, 0), dtype: "float32");
+        assertEq((Long, 0), t.argmax(1).getShape());
+        assertEq((Long, 3, 0), t.softmax(1).getShape());
+        assertEq((Long, 1, 0), t.topK(1, 1).values.getShape());
+
+        ML::Tensor rows(data: (), shape: (Huge, 0), dtype: "float64");
+        assertEq((Huge, 0), rows.l2NormalizeRows().getShape());
+
+        ML::Tensor emb(data: (), shape: (Huge, 0, 0), dtype: "float32");
+        ML::Tensor mask(data: (), shape: (Huge, 0), dtype: "int64");
+        assertEq((Huge, 0), emb.poolTokenEmbeddings(mask, "cls").getShape());
+        assertEq((Huge, 0), emb.poolTokenEmbeddings(mask, "max").getShape());
+    }
+
+    poolOutputSizeTest() {
+        # an output without tokens is still computed
+        ML::Tensor emb(data: (), shape: (2, 0, 3), dtype: "float32");
+        ML::Tensor mask(data: (), shape: (2, 0), dtype: "int64");
+        assertEq(((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)), emb.poolTokenEmbeddings(mask, "cls").toList());
+
+        ML::Tensor big(data: (), shape: (Wide, 0, Wide), dtype: "float32");
+        ML::Tensor big_mask(data: (), shape: (Wide, 0), dtype: "int64");
+        assertThrows("ML-TENSOR-SHAPE-ERROR", \big.poolTokenEmbeddings(), (big_mask, "cls"));
+        assertThrows("ML-TENSOR-SHAPE-ERROR", \big.poolTokenEmbeddings(), (big_mask, "mean"));
+    }
+
+    deepDataTest() {
+        skipWithoutStackManagement();
+        # the shape is inferred from the data
+        assertThrows("STACK-LIMIT-EXCEEDED", \inThread(), sub () {
+            ML::Tensor t(data: MlInputValuesCoreTest::deepList(), dtype: "float32");
+        });
+        # the shape is given: the dtype is inferred from the data, or the data is converted to the given dtype
+        assertThrows("STACK-LIMIT-EXCEEDED", \inThread(), sub () {
+            ML::Tensor t(data: MlInputValuesCoreTest::deepList(), shape: (1,));
+        });
+        assertThrows("STACK-LIMIT-EXCEEDED", \inThread(), sub () {
+            ML::Tensor t(data: MlInputValuesCoreTest::deepList(), shape: (1,), dtype: "float32");
+        });
+    }
+
+    deepRankTest() {
+        skipWithoutStackManagement();
+        list<int> shape = ();
+        for (int i = 0; i < Depth; ++i) {
+            push shape, 1;
+        }
+        ML::Tensor t(data: (1.0,), shape: shape, dtype: "float32");
+        assertEq(Depth, t.rank());
+        assertThrows("STACK-LIMIT-EXCEEDED", \inThread(), sub () {
+            t.toList();
+        });
+    }
+
+    emptyConversionTest() {
+        # a tensor without elements still converts to its lists and buffers
+        ML::Tensor small(data: (), shape: (3, 0), dtype: "float32");
+        assertEq(((), (), ()), small.toList());
+        ML::Tensor cols(data: (), shape: (0, 3), dtype: "float32");
+        assertEq(3, cols.toColumnBuffers().size());
+
+        ML::Tensor long_rows(data: (), shape: (OverEmptyNodes, 0), dtype: "float32");
+        assertThrows("ML-TENSOR-SHAPE-ERROR", \long_rows.toList());
+        ML::Tensor long_cols(data: (), shape: (0, OverEmptyNodes), dtype: "float32");
+        assertThrows("ML-TENSOR-SHAPE-ERROR", \long_cols.toColumnBuffers());
+        # a shape that holds no elements because of its last dimension
+        ML::Tensor nested(data: (), shape: (1024, 1024, 0), dtype: "float32");
+        assertThrows("ML-TENSOR-SHAPE-ERROR", \nested.toList());
+    }
+
+    onnxInt32RangeTest() {
+        if (skipOnnx()) {
+            return;
+        }
+        ML::OnnxModel model(identityModel("i32", QoreOnnxExport::ONNX_INT32, ({"dim_param": "N"}, {"dim_value": 1})),
+            <ML::OnnxSessionConfig>{"providers": ()});
+        assertEq((-2147483648, 2147483647), model.run({"i32_in": ((-2147483648,), (2147483647,))}).i32_out);
+        assertThrows("ML-ONNX-INFERENCE-ERROR", "int32 tensor value", \model.run(), {"i32_in": ((4294967297,),)});
+        assertThrows("ML-ONNX-INFERENCE-ERROR", "int32 tensor value", \model.run(), {"i32_in": ((-2147483649,),)});
+    }
+
+    onnxShapeOverflowTest() {
+        if (skipOnnx()) {
+            return;
+        }
+        # a model shape whose element count overflows int64
+        ML::OnnxModel model(identityModel("f", QoreOnnxExport::ONNX_FLOAT,
+            ({"dim_param": "N"}, {"dim_value": 7}, {"dim_value": 7905747460161236407})),
+            <ML::OnnxSessionConfig>{"providers": ()});
+        buffer<float32> input = new buffer<float32>((1.0, 2.0, 3.0, 4.0, 5.0, 6.0));
+        assertThrows("ML-ONNX-INFERENCE-ERROR", "overflows", \model.run(), {"f_in": input});
+        assertThrows("ML-ONNX-INFERENCE-ERROR", "overflows", \model.runTensors(), {"f_in": input});
+        ML::OnnxIoBinding binding = model.createBinding();
+        assertThrows("ML-ONNX-INFERENCE-ERROR", "overflows", \binding.bindInput(), ("f_in", input));
+    }
+
+    onnxDeepDataTest() {
+        skipWithoutStackManagement();
+        if (skipOnnx()) {
+            return;
+        }
+        ML::OnnxModel model(identityModel("f", QoreOnnxExport::ONNX_FLOAT, ()),
+            <ML::OnnxSessionConfig>{"providers": ()});
+        assertThrows("STACK-LIMIT-EXCEEDED", \inThread(), sub () {
+            model.run({"f_in": MlInputValuesCoreTest::deepList()});
+        });
+    }
+
+    onnxEmptyOutputTest() {
+        if (skipOnnx()) {
+            return;
+        }
+        ML::OnnxModel model(identityModel("f", QoreOnnxExport::ONNX_FLOAT, ({"dim_param": "N"}, {"dim_param": "M"})),
+            <ML::OnnxSessionConfig>{"providers": ()});
+        # an output without elements still converts to its lists
+        assertEq(((), (), ()), model.run({"f_in": new ML::Tensor(data: (), shape: (3, 0), dtype: "float32")}).f_out);
+        assertThrows("ML-ONNX-INFERENCE-ERROR", \model.run(),
+            {"f_in": new ML::Tensor(data: (), shape: (OverEmptyNodes, 0), dtype: "float32")});
+    }
+
+    onnxExternalRangeTest() {
+        if (skipOnnx()) {
+            return;
+        }
+        FsUtil::TmpDir tmp("qore-ml-input-values-");
+        # 8 bytes: two float32 values
+        writeFile(tmp.path + "/weights.bin", parse_hex_string("0000803f00000040"));
+
+        # a valid range is still accepted
+        writeFile(tmp.path + "/ok.onnx", externalModel("weights.bin", 4, 4));
+        ML::OnnxModel ok(tmp.path + "/ok.onnx", ciConfig());
+        assertTrue(ok.getContentIdentity().complete);
+
+        # a range whose end cannot be represented is outside the file
+        writeFile(tmp.path + "/past.onnx", externalModel("weights.bin", 1, 9223372036854775807));
+        assertThrows("ML-ONNX-CONTENT-IDENTITY-ERROR", "holds only 8 bytes", sub () {
+            ML::OnnxModel m(tmp.path + "/past.onnx", ciConfig());
+        });
+        writeFile(tmp.path + "/end.onnx", externalModel("weights.bin", 8, 9223372036854775800));
+        assertThrows("ML-ONNX-CONTENT-IDENTITY-ERROR", "holds only 8 bytes", sub () {
+            ML::OnnxModel m(tmp.path + "/end.onnx", ciConfig());
+        });
+    }
+
+    #! a list nested Depth levels deep
+    static auto deepList() {
+        auto data = 1.0;
+        for (int i = 0; i < Depth; ++i) {
+            data = (data,);
+        }
+        return data;
+    }
+
+    #! skips the case where the stack limit cannot be checked (called before the case's assertions, so that the
+    #! skip is not caught as an unexpected exception)
+    private skipWithoutStackManagement() {
+        if (!HAVE_MANAGE_STACK) {
+            testSkip("stack management is not available");
+        }
+    }
+
+    #! runs the code in a thread with a stack of StackSize and rethrows its exception
+    private inThread(code test) {
+        int default_size = get_default_thread_stack_size();
+        set_default_thread_stack_size(StackSize);
+        on_exit set_default_thread_stack_size(default_size);
+
+        Counter c(1);
+        *hash<ExceptionInfo> ex;
+        background sub () {
+            on_exit c.dec();
+            try {
+                test();
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+        }();
+        c.waitForZero();
+        if (ex) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+
+    private bool skipOnnx() {
+        if (!ML::ml_get_capabilities().has_onnx) {
+            testSkip("ONNX Runtime not available");
+            return True;
+        }
+        return False;
+    }
+
+    #! an Identity model from <name>_in to <name>_out with the given element type and dimensions
+    private binary identityModel(string name, int elem_type, list<auto> dims) {
+        hash<auto> model_hash = QoreOnnxExport::OnnxGraphBuilder::buildModel("qore_input_values",
+            (QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", (name + "_in",), (name + "_out",)),),
+            (valueInfo(name + "_in", elem_type, dims),), (valueInfo(name + "_out", elem_type, dims),), (),
+            ({"domain": "", "version": 13},), "qore-ml-test");
+        model_hash.ir_version = 8;
+        return QoreOnnxExport::OnnxGraphBuilder::serialize(model_hash);
+    }
+
+    #! a ValueInfoProto hash; no dimensions give a tensor of any shape
+    private hash<auto> valueInfo(string name, int elem_type, list<auto> dims) {
+        hash<auto> tensor_type = dims
+            ? {"elem_type": elem_type, "shape": {"dim": dims}}
+            : {"elem_type": elem_type};
+        return {
+            "name": name,
+            "type": {"tensor_type": tensor_type},
+        };
+    }
+
+    #! an "Add" model whose bias tensor B lives in an external file
+    private binary externalModel(string location, softint offset, softint length) {
+        return QoreOnnxExport::OnnxGraphBuilder::serialize(
+            QoreOnnxExport::OnnxGraphBuilder::buildModel("qore-ml-input-values-external",
+                (QoreOnnxExport::OnnxGraphBuilder::makeNode("Add", ("X", "B"), ("Y",)),),
+                (QoreOnnxExport::OnnxGraphBuilder::makeInput("X", 1),),
+                (QoreOnnxExport::OnnxGraphBuilder::makeOutput("Y", 1),),
+                (QoreOnnxExport::OnnxGraphBuilder::makeTensorExternal("B", (1,),
+                    QoreOnnxExport::ONNX_FLOAT, location, offset, length),)));
+    }
+
+    #! a session config that requires the content identity of the model
+    private hash<ML::OnnxSessionConfig> ciConfig() {
+        return <ML::OnnxSessionConfig>{
+            "providers": (),
+            "intra_op_threads": 1,
+            "graph_optimization_level": 0,
+            "content_identity": "required",
+        };
+    }
+
+    private writeFile(string path, binary content) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(content);
+        f.close();
+    }
+}
