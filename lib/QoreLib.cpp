@@ -5561,19 +5561,24 @@ QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset) {
     return q_fix_decimal_tmpl<QoreStringNode>(str, offset);
 }
 
+bool q_yaml_empty_container(const QoreValue v) {
+    qore_type_t vtype = v.getType();
+    if (vtype == NT_HASH) {
+        const QoreHashNode* h = v.get<const QoreHashNode>();
+        return h && !h->size();
+    }
+    if (vtype == NT_LIST) {
+        const QoreListNode* l = v.get<const QoreListNode>();
+        return l && !l->size();
+    }
+    return false;
+}
+
 int q_yaml_block_entry_value(QoreString& str, const QoreValue v, int value_foff, ExceptionSink* xsink) {
     qore_type_t vtype = v.getType();
     if (q_yaml_block_value(vtype)) {
         // empty containers are rendered inline; objects render their own inline form for an empty member mapping
-        bool empty = false;
-        if (vtype == NT_HASH) {
-            const QoreHashNode* h = v.get<const QoreHashNode>();
-            empty = h && !h->size();
-        } else if (vtype == NT_LIST) {
-            const QoreListNode* l = v.get<const QoreListNode>();
-            empty = l && !l->size();
-        }
-        if (empty) {
+        if (q_yaml_empty_container(v)) {
             // Empty container: inline in YAML long format
             str.concat(' ');
             return v.getAsString(str, FMT_YAML_SHORT, xsink);

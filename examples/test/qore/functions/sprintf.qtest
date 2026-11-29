@@ -183,6 +183,23 @@ auto sub test1(string fmt) { softlist<auto> args = fmt; if (argv) args += argv; 
         # a hash of several keys in a list whose first value is complex
         assertEq("- a:\n    - 1\n  b: 2", sprintf("%Y", ({"a": (1,), "b": 2},)));
 
+        # an empty list in a list is "[]" and the empty containers of a hash in a list are inline, as elsewhere
+        # (qore#7997: they were written on lines of their own, "-\n  []" and "a:\n    {}")
+        assertEq("- 1\n- []\n- 2", sprintf("%Y", (1, (), 2)));
+        assertEq("- []", sprintf("%Y", ((),)));
+        assertEq("-\n  - []\n  - 1", sprintf("%Y", (((), 1),)));
+        assertEq("- a: {}\n  b: []", sprintf("%Y", ({"a": {}, "b": ()},)));
+        assertEq("- a: 1\n  b: {}\n  c:\n    - 2\n  d: []",
+            sprintf("%Y", ({"a": 1, "b": {}, "c": (2,), "d": ()},)));
+        assertEq("- a: []", sprintf("%Y", ({"a": ()},)));
+        assertEq("- a: {}", sprintf("%Y", ({"a": {}},)));
+        assertEq("k:\n  - []\n  - a: {}\n    b: 1", sprintf("%Y", ("k": ((), {"a": {}, "b": 1}))));
+        # the same values outside a list
+        assertEq("a: {}\nb: []", sprintf("%Y", ("a": {}, "b": ())));
+        # non-empty values keep their form
+        assertEq("-\n  a:\n    - 1", sprintf("%Y", ({"a": (1,)},)));
+        assertEq("-\n  a:\n    b: 1", sprintf("%Y", ({"a": {"b": 1}},)));
+
         # NOTHING/null
         assertEq("value: null", sprintf("%Y", ("value": NOTHING)));
 
