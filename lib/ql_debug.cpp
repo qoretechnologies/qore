@@ -33164,6 +33164,103 @@ static void ut_thread_scratch(UnitTestCounters& c) {
 #endif
 }
 
+#ifdef DEBUG
+//! A thread-local object whose exit cleanup cannot be registered is not kept (QoreThreadLocalObject, qore#5728)
+/** A thread that kept the object without its cleanup would never release it (a leak at the thread's end), and would
+    never register the cleanup again: get() throws std::bad_alloc then and keeps nothing, and getNoThrow() gives the
+    caller an object of its own; a later use, once the cleanup can be registered, keeps the object, which is released
+    when the thread's data is deleted.
+*/
+static void ut_thread_local_object_exit_cleanup_fails(UnitTestCounters& c) {
+    typedef UtCountedScratch<5> GetFails;
+    typedef UtCountedScratch<6> NoThrowFails;
+    struct GetFailsTag {};
+    struct NoThrowFailsTag {};
+    typedef QoreThreadLocalObject<GetFails, GetFailsTag> TlGetFails;
+    typedef QoreThreadLocalObject<NoThrowFails, NoThrowFailsTag> TlNoThrowFails;
+    GetFails::created = 0;
+    NoThrowFails::created = 0;
+
+    // get()
+    bool threw = false;
+    int live_after_throw = -1;
+    bool kept_after_throw = true;
+    bool same_object = false;
+    int live_kept = -1;
+    std::thread get_thread([&] () {
+        QoreForeignThreadHelper foreign;
+        qore_thread_test_set_exit_cleanup_fails(true);
+        try {
+            TlGetFails::get();
+        } catch (const std::bad_alloc&) {
+            threw = true;
+        }
+        live_after_throw = GetFails::live.load();
+        // nothing is kept: getNoThrow() gives the caller an object of its own while the cleanup cannot be registered
+        bool owned = false;
+        GetFails* p = TlGetFails::getNoThrow(owned);
+        kept_after_throw = p && !owned;
+        if (owned) {
+            delete p;
+        }
+        qore_thread_test_set_exit_cleanup_fails(false);
+        try {
+            GetFails* first = &TlGetFails::get();
+            same_object = &TlGetFails::get() == first;
+        } catch (const std::bad_alloc&) {
+        }
+        live_kept = GetFails::live.load();
+    });
+    get_thread.join();
+    UT_ASSERT(c, threw, "thread-local object: get() throws bad_alloc if the exit cleanup cannot be registered");
+    UT_ASSERT_EQ(c, 0, live_after_throw,
+        "thread-local object: an object whose exit cleanup cannot be registered is freed by get()");
+    UT_ASSERT(c, !kept_after_throw,
+        "thread-local object: get() keeps no object if the exit cleanup cannot be registered");
+    UT_ASSERT(c, same_object, "thread-local object: get() keeps the object once the cleanup can be registered");
+    UT_ASSERT_EQ(c, 1, live_kept, "thread-local object: the kept object is live until the thread ends");
+    UT_ASSERT_EQ(c, 0, GetFails::live.load(),
+        "thread-local object: the object kept after a registration failure is released at the thread's end");
+    UT_ASSERT_EQ(c, 3, GetFails::created.load(),
+        "thread-local object: get() and getNoThrow() allocate one object each while the cleanup cannot be registered, "
+        "and get() one more that it keeps");
+
+    // getNoThrow()
+    bool nothrow_owned = false;
+    bool nothrow_got = false;
+    bool nothrow_kept_later = false;
+    std::thread nothrow_thread([&] () {
+        QoreForeignThreadHelper foreign;
+        qore_thread_test_set_exit_cleanup_fails(true);
+        bool owned = false;
+        NoThrowFails* p = TlNoThrowFails::getNoThrow(owned);
+        nothrow_got = p != nullptr;
+        nothrow_owned = owned;
+        if (owned) {
+            delete p;
+        }
+        qore_thread_test_set_exit_cleanup_fails(false);
+        p = TlNoThrowFails::getNoThrow(owned);
+        bool owned2 = true;
+        nothrow_kept_later = p && !owned && TlNoThrowFails::getNoThrow(owned2) == p && !owned2;
+        if (owned) {
+            delete p;
+        }
+    });
+    nothrow_thread.join();
+    UT_ASSERT(c, nothrow_got,
+        "thread-local object: getNoThrow() returns an object if the cleanup cannot be registered");
+    UT_ASSERT(c, nothrow_owned,
+        "thread-local object: getNoThrow() gives the caller the object if the cleanup cannot be registered");
+    UT_ASSERT(c, nothrow_kept_later,
+        "thread-local object: getNoThrow() keeps the object once the cleanup can be registered");
+    UT_ASSERT_EQ(c, 0, NoThrowFails::live.load(),
+        "thread-local object: no getNoThrow() object is left after the thread ends");
+    UT_ASSERT_EQ(c, 2, NoThrowFails::created.load(),
+        "thread-local object: getNoThrow() allocates an object for the caller, then one that the thread keeps");
+}
+#endif
+
 //! The process-end callbacks (qore_register_process_end_callback(), qore#7191), with a registry of their own
 class ProcessEndCallbacksTest {
 public:
@@ -33328,6 +33425,9 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ProcessEndCallbacksTest::run(c);
 
     ut_thread_scratch(c);
+#ifdef DEBUG
+    ut_thread_local_object_exit_cleanup_fails(c);
+#endif
 
     ut_qorevalue_operator_bool_null(c);
     ut_qorevalue_null_representations(c);
