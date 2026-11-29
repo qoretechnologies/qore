@@ -70,12 +70,12 @@ module ExecModeHarness {
     (qore#7686).
 
     The warnings of the module loader (see ModeRunResult::loader_warnings) are not the command's output, and a run
-    with them passes, as when the tests run with other binary modules than the build that compiled its AOT modules,
-    except for an AOT module of the build that is out of date because one of its Qore sources has changed since it
-    was compiled (see check_loader_warnings()): the run then loaded that module's source, which native execution
-    compiles in the run, on the threads that call its code, so that a run that bounds the time of its requests can
-    fail, and it does not test the build's module (qore#6731); run(), run_any() and run_ir_tier() then fail at once,
-    naming the AOT modules to rebuild.
+    with them fails (see check_loader_warnings()): the run loaded the source of a module in place of its AOT or
+    binary module, which native execution compiles in the run, on the threads that call its code, so that a run that
+    bounds the time of its requests can fail (qore#6731) and the run takes far longer (qore#7957), and it does not
+    test the build's module; run(), run_any() and run_ir_tier() then fail at once, naming the modules and the fix:
+    rebuild an AOT module whose Qore source has changed, or run the tests with the build's binary modules first on the
+    module path, as run_tests.sh does.
 
     run() runs a command with an execution mode, checks it and returns its output; run_stdout() does the same and
     returns its output on stdout; run_any() does the same for any
@@ -87,6 +87,14 @@ module ExecModeHarness {
 
 #! the namespace of the module
 public namespace ExecModeHarness {
+#! the state of the module
+class HarnessState {
+    public {
+        #! set by allow_loader_fallbacks()
+        static bool loader_fallbacks_allowed = False;
+    }
+}
+
 #! the execution modes, in the order the tests run them
 public const ExecModes = ("ast", "ir", "jit", "tiered");
 
@@ -154,7 +162,8 @@ public hashdecl ModeRunResult {
     /** These warnings are about the environment, not output of the command: an AOT module of the build tree whose
         sources, including the binary modules that it was compiled against, have changed since it was compiled (as
         when a test runs with other binary modules than the build that compiled the module), or that cannot be
-        loaded.  The command ran the module's source.  They are also written to the standard error of the test.
+        loaded.  The command ran the module's source.  They are also written to the standard error of the test, and
+        check_loader_warnings() fails a run with them.
     */
     list<string> loader_warnings;
     #! the exit status of the command
@@ -203,29 +212,67 @@ public *string sub get_changed_qore_source(string warning) {
     }
 }
 
-#! checks that no AOT module of the run was out of date because one of its Qore sources has changed
-/** The module loader loads the source of an AOT module of the build that is out of date in its place, with a warning
-    (see ModeRunResult::loader_warnings).  When a Qore source of the module has changed, as after an edit of a
-    \c qlib module whose AOT module was not rebuilt, the run does not test the build's module, and native execution
-    compiles the source in the run, on the threads that call its code: the first call of a function through a
-    module's server and client code then lasts as long as the compilation of the whole path, and a run that bounds
-    the time of its requests can fail under load (qore#6731).  Other warnings, such as for an AOT module whose
-    binary modules have changed, as when the tests run with other binary modules than the build that compiled it,
-    are about the environment, and the run passes.
+#! makes check_loader_warnings() accept the loader warnings that are about the environment (see there)
+/** For a test of the module loader's warnings themselves (\c ir/exec-mode-harness/exec-mode-harness.qtest), which
+    makes them on purpose; no other test calls it
+
+    @param allow @ref True to accept them, @ref False to fail the runs with them again
+*/
+public sub allow_loader_fallbacks(bool allow = True) {
+    HarnessState::loader_fallbacks_allowed = allow;
+}
+
+#! checks that no module of the run was loaded from its source in place of its AOT or binary module
+/** The module loader loads the source of a module in place of its AOT module or binary module, with a warning (see
+    ModeRunResult::loader_warnings), when that module is out of date or cannot be loaded.  The run then does not test
+    the build's module, and native execution compiles the module's source in the run, on the threads that call its
+    code: the first call of a function through a module's server and client code then lasts as long as the
+    compilation of the whole path, and a run that bounds the time of its requests can fail under load (qore#6731).
+    With the native compilation of a run synchronous (\c QORE_JIT_SYNC_COMPILE=1, see TraceEnv), each child of a test
+    compiles every function of such a module that it calls, which made a test that takes 65 s take 378 s and its
+    parts exceed their time limit (qore#7957).  So the run fails, and the message names the modules, the warnings,
+    which give the cause, and the fix:
+    - an AOT module of the build that is out of date because one of its Qore sources has changed (as after an edit of
+      a \c qlib module whose AOT module was not rebuilt): rebuild it;
+    - any other cause, as an AOT module compiled against other binary modules than those that the run loads, or a
+      binary module that cannot be loaded: the environment does not match the build; the tests run with the build's
+      binary modules first on the module path (run them with \c run_tests.sh, which puts them there), and installed
+      modules that are older than the build must be rebuilt or kept off the module path.
+
+    A run that loads the sources of the modules by request (\c QORE_TEST_SOURCE_MODULES=1, or a module path with no
+    AOT modules) has no loader warnings.
 
     @param r the result of the run
 
-    @throw EXEC-MODE-HARNESS-ERROR the run loaded the source of a module whose AOT module is out of date because one
-    of its Qore sources has changed; the message names the AOT modules to rebuild
+    @throw EXEC-MODE-HARNESS-ERROR the run loaded the source of a module in place of its AOT or binary module; with
+    allow_loader_fallbacks(), only when the AOT module is out of date because one of its Qore sources has changed
 */
 public sub check_loader_warnings(hash<ModeRunResult> r) {
-    list<string> stale = select r.loader_warnings, get_changed_qore_source($1);
-    if (stale) {
-        throw "EXEC-MODE-HARNESS-ERROR", sprintf("the run loaded the source of %d module%s in place of its AOT "
-            "module, which is out of date: one of its Qore sources has changed since it was compiled; rebuild the "
-            "AOT module%s (cmake --build <build> --target <Module>-qmod) and run the test again:\n%s",
-            stale.size(), stale.size() == 1 ? "" : "s", stale.size() == 1 ? "" : "s", stale.join("\n"));
+    # the notice that the report of the warnings stopped at its limit is not a warning of its own
+    list<string> warnings = select r.loader_warnings, !LoaderWarnings::is_report_limit_notice($1);
+    list<string> stale = select warnings, get_changed_qore_source($1);
+    list<string> environment = select warnings, !get_changed_qore_source($1);
+    if (HarnessState::loader_fallbacks_allowed) {
+        environment = ();
     }
+    if (!stale && !environment) {
+        return;
+    }
+    int count = stale.size() + environment.size();
+    string msg = sprintf("the run loaded the source of a module in place of its AOT or binary module (%d warning%s), "
+        "so it did not test the build's module, and its native code compiled the module's source in the run:",
+        count, count == 1 ? "" : "s");
+    if (stale) {
+        msg += sprintf("\n- an AOT module of the build is out of date: one of its Qore sources has changed since it "
+            "was compiled; rebuild the AOT module%s (cmake --build <build> --target <Module>-qmod) and run the test "
+            "again:\n%s", stale.size() == 1 ? "" : "s", stale.join("\n"));
+    }
+    if (environment) {
+        msg += sprintf("\n- the environment does not match the build: run the tests with the build's binary modules "
+            "first on the module path (run_tests.sh puts them there), and rebuild the installed modules that are "
+            "older than the build or keep them off the module path:\n%s", environment.join("\n"));
+    }
+    throw "EXEC-MODE-HARNESS-ERROR", msg;
 }
 
 /** @return the execution mode, or nothing if the command has no \c --exec-mode option, as when it runs a compiled

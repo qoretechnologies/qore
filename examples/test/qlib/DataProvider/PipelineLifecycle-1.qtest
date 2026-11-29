@@ -4,7 +4,7 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# part 1 of the cases of PipelineLifecycle.qc: pipelines in global variables, thread callback errors, and the record count of a synchronous pipeline
+# part 1 of the cases of PipelineLifecycle.qc: pipelines in global and top-level variables end with the program
 
 %modern
 
@@ -17,7 +17,7 @@
 
 %exec-class PipelineLifecyclePart1
 
-#! runs part 1 of 6 of the cases of PipelineLifecycleBase
+#! runs part 1 of 9 of the cases of PipelineLifecycleBase
 class PipelineLifecyclePart1 inherits PipelineLifecycleBase {
     constructor() : PipelineLifecycleBase("PipelineLifecyclePart1", 1) {
     }

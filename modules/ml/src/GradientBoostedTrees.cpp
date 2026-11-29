@@ -11,10 +11,38 @@
 #include "QC_GradientBoostedTrees.h"
 #include "ml_serialization.h"
 
+#include <limits>
+#include <new>
+#include <stdexcept>
+
 #include <algorithm>
 #include <cmath>
 #include <numeric>
 #include <set>
+
+// the class labels of a classification fit are converted to integers: each must be a number in the int range
+// (qore#7852); returns -1 after raising an exception for the first label that is not, else 0
+static int checkClassLabels(const VectorXd& y, const char* err, ExceptionSink* xsink) {
+    for (Eigen::Index i = 0; i < y.size(); ++i) {
+        double v = y(i);
+        if (!(v >= (double)std::numeric_limits<int>::min() && v <= (double)std::numeric_limits<int>::max())) {
+            xsink->raiseException(err, "class label %g in row " QLLD " is not a number in the range of a 32-bit "
+                "integer", v, (int64)i);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+// the training data must have at most INT_MAX rows and columns, which the trees index with int (qore#7852)
+static int checkDataSize(const MatrixXd& X, const char* err, ExceptionSink* xsink) {
+    if (X.rows() > std::numeric_limits<int>::max() || X.cols() > std::numeric_limits<int>::max()) {
+        xsink->raiseException(err, "the training data has " QLLD " rows and " QLLD " columns; at most %d of each are "
+            "supported", (int64)X.rows(), (int64)X.cols(), std::numeric_limits<int>::max());
+        return -1;
+    }
+    return 0;
+}
 
 extern const TypedHashDecl* hashdeclGBTClassificationResult;
 extern const TypedHashDecl* hashdeclGBTRegressionResult;
@@ -47,18 +75,13 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
         return;
     }
 
-    // the field names are committed with the model
-    std::vector<std::string> new_names;
-    std::string new_target;
-    if (names) {
-        new_names = *names;
-    }
-    if (target) {
-        new_target = *target;
+    if (checkDataSize(X, "ML-GBT-ERROR", xsink)
+        || (task == "classification" && checkClassLabels(y, "ML-GBT-ERROR", xsink))) {
+        return;
     }
 
-    // the fit builds its state in the members; the previous state is moved aside and moved back when the fit fails or
-    // is cancelled, so that the model is then as it was
+    // the fit builds its state in the members; the previous state is moved aside and moved back when the fit fails
+    // or is cancelled, so that the model is then as it was
     struct {
         int n_features;
         int n_classes;
@@ -82,8 +105,18 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
         trees = std::move(saved.trees);
     };
 
-    // any exception (also an allocation failure) restores the previous state before it continues
+    std::vector<std::string> new_names;
+    std::string new_target;
     try {
+        // the field names are copied first: a failure leaves the model as it was
+        if (names) {
+            new_names = *names;
+        }
+        if (target) {
+            new_target = *target;
+        }
+        // the trees are fitted on the same data: it is checked for values that are not numbers once
+        int x_has_nan = X.hasNaN() ? 1 : 0;
         n_features = (int)X.cols();
         int n_samples = (int)X.rows();
         trees.clear();
@@ -166,7 +199,7 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                     FlatTree tree;
                     tree.fit(X, residuals, max_depth, min_samples_split,
                         min_samples_leaf, "mse", "regression", rng,
-                        nullptr, &sample_idx);
+                        nullptr, &sample_idx, x_has_nan);
                     trees.push_back(std::move(tree));
                     ++actual_n_estimators;
 
@@ -269,7 +302,7 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                         FlatTree tree;
                         tree.fit(X, residuals, max_depth, min_samples_split,
                             min_samples_leaf, "mse", "regression", rng,
-                            nullptr, &sample_idx);
+                            nullptr, &sample_idx, x_has_nan);
                         trees.push_back(std::move(tree));
                     }
                     ++actual_n_estimators;
@@ -356,7 +389,7 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                 FlatTree tree;
                 tree.fit(X, residuals, max_depth, min_samples_split,
                     min_samples_leaf, "mse", "regression", rng,
-                    nullptr, &sample_idx);
+                    nullptr, &sample_idx, x_has_nan);
                 trees.push_back(std::move(tree));
                 ++actual_n_estimators;
 
@@ -385,9 +418,14 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                 }
             }
         }
-    } catch (...) {
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-GBT-ERROR", "not enough memory to fit the gradient boosted trees");
         restoreModel();
-        throw;
+        return;
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-GBT-ERROR", "not enough memory to fit the gradient boosted trees");
+        restoreModel();
+        return;
     }
 
     if (names) {
@@ -557,7 +595,7 @@ QoreListNode* QoreGradientBoostedTrees::predictClassificationMatrix(const Matrix
             "model was configured for '%s', not classification", task.c_str());
         return nullptr;
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-GBT-ERROR",
             "input has %d features, expected %d", (int)X.cols(), n_features);
         return nullptr;
@@ -591,7 +629,7 @@ QoreListNode* QoreGradientBoostedTrees::predictRegressionMatrix(const MatrixXd& 
             "model was configured for '%s', not regression", task.c_str());
         return nullptr;
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-GBT-ERROR",
             "input has %d features, expected %d", (int)X.cols(), n_features);
         return nullptr;

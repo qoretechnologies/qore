@@ -48,7 +48,7 @@ public:
     DLLLOCAL double getMean() const;
 
     //! Current window size
-    DLLLOCAL int getWidth() const;
+    DLLLOCAL int64_t getWidth() const;
 
     //! Total number of observations added
     DLLLOCAL int64_t getTotal() const {
@@ -68,22 +68,23 @@ private:
     struct Bucket {
         double total;      // sum of values in this bucket
         double variance;   // variance within this bucket
-        int count;         // number of merged values
+        int64_t count;     // number of merged values
     };
 
     //! Try to shrink the window by removing old buckets
     DLLLOCAL void shrinkWindow();
 
     //! Test whether cutting at a given point detects drift
-    DLLLOCAL bool testCut(int n0, double mean0, double var0,
-        int n1, double mean1, double var1) const;
+    DLLLOCAL bool testCut(int64_t n0, double mean0, double var0,
+        int64_t n1, double mean1, double var1) const;
 
     double delta;
     bool drift = false;
     int64_t total = 0;
     double window_sum = 0;
     double window_var = 0;
-    int window_count = 0;
+    // 64-bit counts: a window can hold more than INT_MAX observations (qore#7852)
+    int64_t window_count = 0;
     std::deque<Bucket> buckets;
     mutable std::mutex mtx;
 };

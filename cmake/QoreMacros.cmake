@@ -2978,9 +2978,13 @@ FUNCTION (_qore_qmod_source_check_target)
     foreach (_qmod IN LISTS _qmods)
         list(APPEND _stamps ${_qmod}.sources.stamp)
     endforeach()
+    # the target runs in every build, and touches a stamp after the script, from which run_tests.sh tells whether the
+    # build has a change of the script (qore#7902)
+    set(_ran ${CMAKE_BINARY_DIR}/CMakeFiles/qore-qmod-source-check.stamp)
     add_custom_target(qore-qmod-source-check
         COMMAND ${CMAKE_COMMAND} -DQCC=${_qcc} -DLIST=${_list} -DENV=${_env} -P ${_script}
-        BYPRODUCTS ${_stamps}
+        COMMAND ${CMAKE_COMMAND} -E touch ${_ran}
+        BYPRODUCTS ${_stamps} ${_ran}
         COMMENT "Checking the sources of the AOT modules"
         VERBATIM
     )
@@ -3203,10 +3207,15 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             COMMAND ${CMAKE_COMMAND} -E echo_append ""
             VERBATIM
         )
+        # the script runs in every build and rewrites the stamp only when its content changes, so that the qmod is not
+        # compiled again for nothing; the command touches the .optional.ran stamp after it, from which run_tests.sh
+        # tells whether the build has a change of the script (qore#7902)
         add_custom_command(
             OUTPUT ${_qmod_optional_stamp}
             COMMAND ${CMAKE_COMMAND} -DCANDIDATES=${_qmod_dep}.optional -DSTAMP=${_qmod_optional_stamp}
                 -P ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
+            COMMAND ${CMAKE_COMMAND} -E touch ${_qmod_out}.optional.ran
+            BYPRODUCTS ${_qmod_out}.optional.ran
             DEPENDS ${_qmod_optional_check} ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
             VERBATIM
         )
@@ -3273,8 +3282,21 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
         endif()
         list(APPEND _qmod_opt_flags "-O${QORE_AOT_MODULE_OPT_LEVEL}")
     endif()
+    # debugging is only ever given explicitly (QORE_QMOD_DEBUGGING, off by default; qore#7676)
+    if (QORE_QMOD_DEBUGGING)
+        list(APPEND _qmod_opt_flags "-g")
+    endif()
     # A new search order can select a different module with the same API and an older timestamp.
     set(_qmod_probe_dep ${QORE_EXTERNAL_MODULE_DIRS_FILE})
+    # a change of the debugging choice compiles the qmods again also in a Makefile build, whose rules do not depend on
+    # their command lines
+    set(_qmod_debugging_stamp "${CMAKE_BINARY_DIR}/qmod-debugging.txt")
+    if (QORE_QMOD_DEBUGGING)
+        QORE_WRITE_IF_CHANGED("${_qmod_debugging_stamp}" "debugging=ON\n")
+    else()
+        QORE_WRITE_IF_CHANGED("${_qmod_debugging_stamp}" "debugging=OFF\n")
+    endif()
+    list(APPEND _qmod_probe_dep "${_qmod_debugging_stamp}")
     if (DEFINED QORE_AOT_PROBE_STAMP)
         list(APPEND _qmod_probe_dep ${QORE_AOT_PROBE_STAMP})
     endif()

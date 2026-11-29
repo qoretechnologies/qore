@@ -57,7 +57,7 @@ public:
     //! Replace NaN values with fitted fill values
     DLLLOCAL MatrixXd transform(const MatrixXd& data, ExceptionSink* xsink) const;
 
-    //! transform() with the model's lock held, for a call that maps a record under the same lock
+    //! transform() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL MatrixXd transformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
 
     //! Fit and transform in one step
@@ -65,6 +65,10 @@ public:
         previous fit
     */
     DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
+
+    //! fitTransform() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL MatrixXd fitTransformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink,
         const std::vector<std::string>* names = nullptr);
 
     DLLLOCAL std::string getAlgorithmName() const override { return "Imputer"; }

@@ -334,6 +334,8 @@ public:
     DLLLOCAL void registerStreamFrameState(int32_t stream_id, Queue* queue,
         QoreObject* queue_obj);
 
+    DLLLOCAL void setStreamWebSocketMessageLimit(int32_t stream_id, size_t size);
+
     //! Binds a Queue to receive the persistent-session close signal for this connection
     /** HTTP/2 has one persistent session per TCP connection.  When the peer
         resets a stream on a still-open connection (e.g. a timed-out request),

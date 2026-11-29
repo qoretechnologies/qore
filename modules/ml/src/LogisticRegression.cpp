@@ -31,7 +31,6 @@
 #include <LBFGS.h>
 
 #include <algorithm>
-#include <new>
 #include <set>
 
 // Extern declaration for hashdecl (defined in ml-module.cpp)
@@ -65,9 +64,24 @@ VectorXd QoreLogisticRegression::softmax(const VectorXd& z) const {
     return exp_z / sum;
 }
 
+// raises an exception and returns -1 if a class label is not a number, else returns 0
+static int checkLabels(const VectorXd& y, ExceptionSink* xsink) {
+    if (y.hasNaN()) {
+        xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR", "a class label that is not a number is not supported");
+        return -1;
+    }
+    return 0;
+}
+
 void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names, const std::string* target) {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    fitLocked(lk, X, y, xsink, names, target);
+}
+
+void QoreLogisticRegression::fitLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
+    assert(&lk.model == this);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
@@ -78,6 +92,9 @@ void QoreLogisticRegression::fit(const MatrixXd& X, const VectorXd& y, Exception
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "X has %d rows but y has %d elements; they must match",
             static_cast<int>(X.rows()), static_cast<int>(y.size()));
+        return;
+    }
+    if (checkLabels(y, xsink)) {
         return;
     }
 
@@ -220,6 +237,9 @@ void QoreLogisticRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& 
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "X has %d rows but y has %d elements; they must match",
             static_cast<int>(X.rows()), static_cast<int>(y.size()));
+        return;
+    }
+    if (checkLabels(y, xsink)) {
         return;
     }
 
@@ -504,7 +524,13 @@ QoreHashNode* QoreLogisticRegression::predictLocked(const StateLock& lk, const R
 
 QoreListNode* QoreLogisticRegression::predictMatrix(const MatrixXd& X,
     ExceptionSink* xsink) const {
-    MLStateLock lk(mtx);
+    StateLock lk(*this);
+    return predictMatrixLocked(lk, X, xsink);
+}
+
+QoreListNode* QoreLogisticRegression::predictMatrixLocked(const StateLock& lk, const MatrixXd& X,
+    ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LOGISTIC-REGRESSION-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");

@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlInputValuesPreprocessingTest
+
+#! The preprocessing models handle every value and size of their input, or refuse it with an exception
+/** (qore#7852)
+*/
+class MlInputValuesPreprocessingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml input values: preprocessing", "1.0", \ARGV) {
+        addTestCase("OneHotEncoder refuses a category that is not an integer", \oneHotEncoderCategoryTest());
+        addTestCase("LabelEncoder treats a label beyond the range of its classes as invalid",
+            \labelEncoderLabelTest());
+        addTestCase("PolynomialFeatures refuses a fit whose terms exceed the limits", \polynomialFeaturesTermsTest());
+        addTestCase("MinMaxScaler fits data with values that are not numbers", \minMaxScalerNanTest());
+        set_return_value(main());
+    }
+
+    oneHotEncoderCategoryTest() {
+        list<auto> bad = (@nan@, @inf@, -@inf@, 1.5, -0.25, 3000000000.0, -3000000000.0);
+        foreach float v in (bad) {
+            ML::OneHotEncoder enc();
+            assertThrows("ML-ONE-HOT-ENCODER-ERROR", \enc.fitMatrix(), (((0.0,), (v,)),),
+                sprintf("fit with the category %y", v));
+            assertFalse(enc.isFitted(), sprintf("not fitted after the category %y", v));
+            assertThrows("ML-ONE-HOT-ENCODER-ERROR", \enc.fitTransformMatrix(), (((v,), (1.0,)),),
+                sprintf("fit and transform with the category %y", v));
+        }
+
+        ML::OneHotEncoder enc();
+        enc.fitMatrix(((0.0, 2.0), (1.0, 5.0)));
+        foreach float v in (bad) {
+            assertThrows("ML-ONE-HOT-ENCODER-ERROR", \enc.transformMatrix(), (((1.0, v),),),
+                sprintf("transform with the category %y", v));
+            # a refused fit leaves the encoder as it was
+            assertThrows("ML-ONE-HOT-ENCODER-ERROR", \enc.fitMatrix(), (((v, 1.0, 2.0),),),
+                sprintf("refit with the category %y", v));
+            assertEq(((0.0, 1.0, 0.0, 1.0),), enc.transformMatrix(((1.0, 5.0),)));
+        }
+        # integer values at the limits of the range are categories; an unseen category has no column set
+        enc.fitMatrix(((-2147483648.0,), (2147483647.0,), (-0.0,)));
+        assertEq(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, 0.0)),
+            enc.transformMatrix(((-2147483648.0,), (0.0,), (2147483647.0,), (7.0,))));
+    }
+
+    labelEncoderLabelTest() {
+        ML::LabelEncoder enc();
+        enc.fit(("a", "b", "c"));
+        assertEq(("b", NOTHING, NOTHING, NOTHING, NOTHING),
+            enc.inverseTransform((1, 4294967296, 4294967297, -4294967295, 9223372036854775807)));
+        assertEq((NOTHING, NOTHING), enc.inverseTransform((1e300, -1e300)));
+    }
+
+    polynomialFeaturesTermsTest() {
+        # a high degree over one feature
+        ML::PolynomialFeatures pf({"degree": 100000});
+        assertThrows("ML-POLYNOMIAL-FEATURES-ERROR", \pf.fitMatrix(), (((2.0,),),), "degree 100000");
+        assertFalse(pf.isFitted());
+        assertThrows("ML-POLYNOMIAL-FEATURES-ERROR", \pf.fitTransformMatrix(), (((2.0,),),),
+            "degree 100000 with a transform");
+
+        # a degree over many features
+        list<auto> row = map 1.0, xrange(1000);
+        pf = new ML::PolynomialFeatures({"degree": 3});
+        assertThrows("ML-POLYNOMIAL-FEATURES-ERROR", \pf.fitMatrix(), ((row,),), "degree 3 over 1000 features");
+
+        # a refused fit leaves the transformer as it was
+        pf = new ML::PolynomialFeatures({"degree": 3});
+        pf.fitMatrix(((2.0, 3.0),));
+        assertThrows("ML-POLYNOMIAL-FEATURES-ERROR", \pf.fitMatrix(), ((row,),), "refit over 1000 features");
+        assertEq(9, pf.getNumOutputFeatures());
+        assertEq(((2.0, 3.0, 4.0, 6.0, 9.0, 8.0, 12.0, 18.0, 27.0),), pf.transformMatrix(((2.0, 3.0),)));
+
+        # interaction terms of a high degree over few features are within the limits
+        pf = new ML::PolynomialFeatures({"degree": 2147483647, "interaction_only": True});
+        assertEq(((2.0, 3.0, 6.0),), pf.fitTransformMatrix(((2.0, 3.0),)));
+    }
+
+    minMaxScalerNanTest() {
+        list<list<float>> data = ((@nan@, 0.0), (1.0, @nan@), (3.0, 4.0), (@nan@, 2.0));
+        ML::MinMaxScaler s();
+        s.fitMatrix(data);
+        assertEq((1.0, 0.0), s.getDataMin());
+        assertEq((3.0, 4.0), s.getDataMax());
+        assertEq(((0.5, 0.5),), s.transformMatrix(((2.0, 2.0),)));
+
+        s = new ML::MinMaxScaler();
+        list<list<float>> result = s.fitTransformMatrix(data);
+        assertEq((0.0, 1.0, 0.5), (result[1][0], result[2][1], result[3][1]));
+        assertEq((1.0, 0.0), s.getDataMin());
+    }
+}

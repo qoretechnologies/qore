@@ -77,9 +77,12 @@ public class FileStatDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
-        string path = normalize_dir(req.path, root);
+        string path = req.path;
         if (root.val() && lock) {
+            # normalizes the path; an error names the path as the caller gave it (qore#7927)
             checkPath(\path);
+        } else {
+            path = normalize_dir(path, root);
         }
         # += to ensure that "rv" stays "hash<auto>"; the path must be under the root directory, also if it changes
         # after it was checked (qore#7821)

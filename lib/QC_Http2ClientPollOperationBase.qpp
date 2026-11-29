@@ -2370,7 +2370,7 @@ int Http2ClientPollOperationPriv::markFrameStateCloseSent(int32_t stream_id, Exc
 }
 
 void Http2ClientPollOperationPriv::installFrameState(int32_t stream_id, Queue* msg_queue,
-        QoreValue initial, ExceptionSink* xsink) {
+        QoreValue initial, int64_t max_message_size, ExceptionSink* xsink) {
     ValueHolder initial_holder(initial, xsink);
     // Build send callback bound to this connection's socket + stream_id.
     // The callback runs on the I/O thread inside the ChannelAction's
@@ -2396,6 +2396,9 @@ void Http2ClientPollOperationPriv::installFrameState(int32_t stream_id, Queue* m
     // on ChannelAction cleanup the unique_ptr destructor drops the queue ref.
     auto frame_state = std::make_unique<WebSocketStreamFrameState>(
         msg_queue, std::move(send_cb), /* is_server */ false);
+    if (max_message_size > 0) {
+        frame_state->setMaxMessageSize(static_cast<size_t>(max_message_size));
+    }
 
     // Look up the stream's action (which must still be the original
     // ChannelAction) and ref it so it stays alive while we install.  We do
@@ -3243,6 +3246,7 @@ int Http2ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     @param initial_body optional body bytes already consumed by the caller
            (the stream handle defers the body of a coalesced headers+body
            event to the next read); fed to the decoder before the drain
+    @param max_message_size maximum incoming message size in bytes (0 uses the 16 MiB default)
 
     @throw HTTPCLIENT-STREAM-CLOSED if the stream is not found or already
            complete
@@ -3251,7 +3255,7 @@ int Http2ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     @since %Qore 3.0
 */
 nothing Http2ClientPollOperationBase::installFrameState(int stream_id,
-        Queue[Queue] message_queue, *data initial_body) [flags=NAMED_ARGS] {
+        Queue[Queue] message_queue, *data initial_body, int max_message_size = 0) [flags=NAMED_ARGS] {
     QoreValue initial;
     if (initial_body) {
         ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
@@ -3263,7 +3267,7 @@ nothing Http2ClientPollOperationBase::installFrameState(int stream_id,
     }
     // Transfer the Queue ref from the ReferenceHolder to the C++ priv
     Queue* queue_ptr = message_queue.release();
-    priv->installFrameState(static_cast<int32_t>(stream_id), queue_ptr, initial, xsink);
+    priv->installFrameState(static_cast<int32_t>(stream_id), queue_ptr, initial, max_message_size, xsink);
 }
 
 //! Installs an SSE parser on an active ChannelAction stream

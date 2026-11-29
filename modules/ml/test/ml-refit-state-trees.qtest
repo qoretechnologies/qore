@@ -39,6 +39,10 @@ class MlRefitStateTreesTest inherits QUnit::Test {
     const RefusedRecords = (
         {"c": 0}, {"c": 1},
     );
+    #! records of other features with a class label outside the integer range, which a fit refuses (qore#7852)
+    const RefusedLabelRecords = (
+        {"x": 0.0, "y": 0.0, "z": 0.0, "c": 0}, {"x": 1.0, "y": 1.0, "z": 1.0, "c": 3e9},
+    );
     #! records of other features with other classes
     const OtherRecords = (
         {"x": 0.0, "y": 0.0, "z": 0.0, "c": 1}, {"x": 1.0, "y": 1.0, "z": 1.0, "c": 1},
@@ -104,6 +108,7 @@ class MlRefitStateTreesTest inherits QUnit::Test {
         dt.fit(Records, "c");
         list<auto> before = map dt.predictClassification($1), Points;
         assertThrows("ML-DECISION-TREE-ERROR", \dt.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-DECISION-TREE-ERROR", \dt.fit(), (RefusedLabelRecords, "c"));
         assertTrue(dt.isFitted());
         assertEq(("a", "b"), dt.getFieldNames());
         assertEq(before, map dt.predictClassification($1), Points);
@@ -111,6 +116,7 @@ class MlRefitStateTreesTest inherits QUnit::Test {
         # a first fit that fails leaves the model unfitted
         dt = new ML::DecisionTree({"seed": 1});
         assertThrows("ML-DECISION-TREE-ERROR", \dt.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-DECISION-TREE-ERROR", \dt.fit(), (RefusedLabelRecords, "c"));
         assertFalse(dt.isFitted());
         assertEq(0, dt.getFieldNames().size());
     }
@@ -120,12 +126,14 @@ class MlRefitStateTreesTest inherits QUnit::Test {
         rf.fit(Records, "c");
         list<auto> before = map rf.predictClassification($1), Points;
         assertThrows("ML-RANDOM-FOREST-ERROR", \rf.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-RANDOM-FOREST-ERROR", \rf.fit(), (RefusedLabelRecords, "c"));
         assertTrue(rf.isFitted());
         assertEq(("a", "b"), rf.getFieldNames());
         assertEq(before, map rf.predictClassification($1), Points);
 
         rf = new ML::RandomForest({"n_trees": 3, "seed": 1});
         assertThrows("ML-RANDOM-FOREST-ERROR", \rf.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-RANDOM-FOREST-ERROR", \rf.fit(), (RefusedLabelRecords, "c"));
         assertFalse(rf.isFitted());
         assertEq(0, rf.getFieldNames().size());
     }
@@ -147,12 +155,14 @@ class MlRefitStateTreesTest inherits QUnit::Test {
         gbt.fit(Records, "c");
         list<auto> before = map gbt.predictClassification($1), Points;
         assertThrows("ML-GBT-ERROR", \gbt.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-GBT-ERROR", \gbt.fit(), (RefusedLabelRecords, "c"));
         assertTrue(gbt.isFitted());
         assertEq(("a", "b"), gbt.getFieldNames());
         assertEq(before, map gbt.predictClassification($1), Points);
 
         gbt = new ML::GradientBoostedTrees({"n_estimators": 3, "seed": 1});
         assertThrows("ML-GBT-ERROR", \gbt.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-GBT-ERROR", \gbt.fit(), (RefusedLabelRecords, "c"));
         assertFalse(gbt.isFitted());
         assertEq(0, gbt.getFieldNames().size());
     }

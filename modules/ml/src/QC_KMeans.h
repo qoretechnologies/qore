@@ -65,17 +65,24 @@ public:
     */
     DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
+    //! fit() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL void fitLocked(const StateLock& lk,
+        const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
+
     //! Mini-batch online update
     DLLLOCAL void update(const MatrixXd& data, ExceptionSink* xsink);
 
     //! Predict cluster for a single point
     DLLLOCAL QoreHashNode* predict(const RowVectorXd& point, ExceptionSink* xsink);
 
-    //! predict() with the model's lock held, for a call that maps a record under the same lock
+    //! predict() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL QoreHashNode* predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink);
 
     //! Predict clusters for multiple points
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& data, ExceptionSink* xsink);
+
+    //! predictMatrix() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* predictMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink);
 
     //! Predict clusters for multiple points as dense column buffers
     DLLLOCAL QoreHashNode* predictMatrixColumns(const MatrixXd& data, bool include_centroid_distances,

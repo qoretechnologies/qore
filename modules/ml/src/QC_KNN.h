@@ -55,25 +55,37 @@ public:
     DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
 
+    //! fit() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL void fitLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
+
     //! Classify a single row (task must be "classification")
     DLLLOCAL QoreHashNode* predictClassification(const RowVectorXd& point, ExceptionSink* xsink) const;
 
-    //! predictClassification() with the model's lock held, for a call that maps a record under the same lock
+    //! predictClassification() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL QoreHashNode* predictClassificationLocked(const StateLock& lk,
         const RowVectorXd& point, ExceptionSink* xsink) const;
 
     //! Predict regression for a single row (task must be "regression")
     DLLLOCAL QoreHashNode* predictRegression(const RowVectorXd& point, ExceptionSink* xsink) const;
 
-    //! predictRegression() with the model's lock held, for a call that maps a record under the same lock
+    //! predictRegression() with the model's lock held, for a call that does more under the same lock
     DLLLOCAL QoreHashNode* predictRegressionLocked(const StateLock& lk,
         const RowVectorXd& point, ExceptionSink* xsink) const;
 
     //! Classify multiple rows
     DLLLOCAL QoreListNode* predictClassificationMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
 
+    //! predictClassificationMatrix() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* predictClassificationMatrixLocked(const StateLock& lk,
+        const MatrixXd& X, ExceptionSink* xsink) const;
+
     //! Predict regression for multiple rows
     DLLLOCAL QoreListNode* predictRegressionMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
+
+    //! predictRegressionMatrix() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* predictRegressionMatrixLocked(const StateLock& lk,
+        const MatrixXd& X, ExceptionSink* xsink) const;
 
     //! Get the task type
     DLLLOCAL const std::string& getTask() const { return task; }

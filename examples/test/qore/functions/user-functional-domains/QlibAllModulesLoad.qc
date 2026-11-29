@@ -39,7 +39,6 @@ class QlibAllModulesLoadBase inherits QUnit::Test {
             "QLS", "QoreRepl", "DebugUtil", "DebugCmdLine", "DebugLinenoiseCmdLine", "DebugProgramControl",
             "DebugHandler", "DebugMcpServer", "VscDebugAdapter", "HttpServer", "HttpServerAsyncIo", "MllpUtil",
             "A2aServerHandler", "GraphQLHandler", "McpServerHandler", "ServerSentEventHandler", "UrlDownloader",
-            "QoreMLUtils",
         );
 
         #! the terminal modules, which a Program without terminal I/O cannot load

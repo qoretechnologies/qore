@@ -58,6 +58,8 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/qore_string_private.h"
+#include "qore/intern/HttpStreamConsumeHook.h"
+#include "qore/intern/QoreIoClassesOps.h"
 
 #include <unordered_set>
 #include <set>
@@ -1116,8 +1118,8 @@ QuicSession::~QuicSession() {
     // Release any remaining Queue references
     if (!connect_stream_queues_.empty()) {
         ExceptionSink xsink;
-        for (auto& [id, q] : connect_stream_queues_) {
-            q->deref(&xsink);
+        for (auto& [id, e] : connect_stream_queues_) {
+            finishConnectQueueLocked(e, &xsink);
         }
         connect_stream_queues_.clear();
     }
@@ -2908,6 +2910,11 @@ int QuicSession::writePacketsLocked(QuicPacketBatch& packets, ExceptionSink* xsi
                 ASYNC_IO_TRACE("QuicSession::writePacketsLocked STREAM_DATA_BLOCKED session=%lld stream_id=%lld\n",
                     (long long)getSessionId(), (long long)stream_id);
                 printd(5, "writePacketsLocked() STREAM_DATA_BLOCKED stream_id=" QLLD "\n", (int64)stream_id);
+#ifdef DEBUG
+                if (!is_server_) {
+                    qore_dbg_quic_client_stream_blocked(stream_id);
+                }
+#endif
                 if (h3_conn_) {
                     nghttp3_conn_block_stream(h3_conn_, stream_id);
                 }
@@ -4613,31 +4620,61 @@ QoreValue QuicSession::readConnectStreamData(int64_t stream_id, ExceptionSink* x
     return bin.release();
 }
 
-void QuicSession::registerConnectStreamQueue(int64_t stream_id, Queue* queue) {
-    ExceptionSink xsink;
+void QuicSession::registerConnectStreamQueue(int64_t stream_id, Queue* queue, const std::string& wake_hash) {
+    std::string wake = registerConnectStreamQueueIntern(stream_id, queue, wake_hash);
+    // the I/O thread sends the stream credit granted; woken without the session's locks (issue #5877)
+    if (!wake.empty()) {
+        qore_http_stream_wake_socket(wake);
+    }
+}
 
-    // Check body_complete under mtx_ FIRST to maintain consistent lock ordering
-    // (mtx_ -> connect_data_mutex_), matching cleanupStream() and callbacks.
+std::string QuicSession::registerConnectStreamQueueIntern(int64_t stream_id, Queue* queue,
+        const std::string& wake_hash) {
+    ExceptionSink xsink;
+    // the reference is the registration's once it is stored
+    ReferenceHolder<Queue> queue_holder(queue, &xsink);
+
+    // mtx_ first, then connect_data_mutex_ (the lock order of cleanupStream() and the callbacks): the data that a new
+    // registration takes from an earlier one can be pushed here, whose stream credit is granted
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
     bool already_complete = false;
     {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
         auto sit = streams_.find(stream_id);
         if (sit != streams_.end() && sit->second->body_complete) {
             already_complete = true;
         }
     }
 
-    // Now do all Queue/buffer work under connect_data_mutex_ only
     std::lock_guard<std::mutex> lg(connect_data_mutex_);
+    if (connect_queue_wake_hash_.empty()) {
+        connect_queue_wake_hash_ = wake_hash;
+    }
 
-    // Deref any existing queue for this stream (shouldn't happen, but be safe)
+    // a registration that replaces another takes the data that the other one's queue had no room for, which goes to
+    // the new queue first (issue #5877)
+    std::deque<ConnectQueueData> earlier;
     auto existing = connect_stream_queues_.find(stream_id);
     if (existing != connect_stream_queues_.end()) {
-        existing->second->deref(&xsink);
+        takeConnectQueuePendingLocked(existing->second, earlier);
+        finishConnectQueueLocked(existing->second, &xsink);
+        connect_stream_queues_.erase(existing);
     }
-    connect_stream_queues_[stream_id] = queue;
+    ConnectStreamQueue& e = connect_stream_queues_[stream_id];
+    e.queue = queue_holder.release();
 
-    // Flush any data that was buffered before the Queue was registered
+    // the data taken from an earlier registration is pushed first, then the data buffered before the registration,
+    // whose stream credit was granted when it arrived
+    uint64_t credit = 0;
+    while (!earlier.empty()) {
+        ConnectQueueData& d = earlier.front();
+        size_t len = d.data->size();
+        bool withheld = d.withheld;
+        BinaryNode* data = d.data.release();
+        earlier.pop_front();
+        if (pushConnectQueueLocked(e, data, withheld) != ConnectQueuePush::Pending && withheld) {
+            credit += len;
+        }
+    }
     {
         std::vector<uint8_t> buffered = takeConnectStreamDataLocked(stream_id);
         if (!buffered.empty()) {
@@ -4645,38 +4682,269 @@ void QuicSession::registerConnectStreamQueue(int64_t stream_id, Queue* queue) {
             bin->append(buffered.data(), buffered.size());
             printd(5, "QuicSession::registerConnectStreamQueue() stream_id=" QLLD
                 " flushing %d buffered bytes to Queue\n", (int64)stream_id, (int)buffered.size());
-            queue->pushAndTakeRef(bin.release());
+            pushConnectQueueLocked(e, bin.release(), false);
         }
     }
     eraseConnectStreamDataLocked(stream_id);
+    std::string wake;
+    if (credit && conn_) {
+        grantConnectQueueCreditLocked(stream_id, credit);
+        wake = connect_queue_wake_hash_;
+    }
 
-    // If END_STREAM already arrived before registration, push sentinel and release
+    // If END_STREAM already arrived before registration, push the end after the data and release the registration
     if (already_complete) {
         printd(5, "QuicSession::registerConnectStreamQueue() stream_id=" QLLD
             " END_STREAM already received, pushing sentinel\n", (int64)stream_id);
-        queue->pushAndTakeRef(QoreValue());
+        endConnectQueueLocked(e, &xsink);
         connect_stream_queues_.erase(stream_id);
-        queue->deref(&xsink);
     }
+    return wake;
+}
+
+//! Records the bytes whose stream credit is withheld for bounded CONNECT stream Queues, for the tests (issue #5877)
+static void qore_quic_connect_queue_pending([[maybe_unused]] int64_t delta) {
+#ifdef DEBUG
+    qore_dbg_quic_connect_queue_pending_add(delta);
+#endif
+}
+
+QuicSession::ConnectQueuePush QuicSession::pushConnectQueueLocked(ConnectStreamQueue& e, BinaryNode* data,
+        bool withheld) {
+    SimpleRefHolder<BinaryNode> holder(data);
+    if (e.discarding) {
+        return ConnectQueuePush::Discarded;
+    }
+    // the data keeps its order behind the data that waits for room
+    if (e.pending.empty()) {
+        // the queue's exceptions are not raised: a queue that refuses data discards it
+        ExceptionSink push_xsink;
+        QoreQueue::TryPushResult rc = qore_queue_ops(e.queue).tryPush(&push_xsink, *holder);
+        push_xsink.clear();
+        if (rc != QoreQueue::QTP_FULL) {
+            // the queue took the reference
+            holder.release();
+            if (rc == QoreQueue::QTP_PUSHED) {
+                return ConnectQueuePush::Pushed;
+            }
+            // deleted or in an error state: the queue takes no more data
+            e.discarding = true;
+            return ConnectQueuePush::Discarded;
+        }
+        if (!e.room) {
+            // the listener is the registration's once the queue has it
+            std::shared_ptr<QoreQueueRoomListener> room
+                = std::make_shared<HttpStreamQueueRoomListener>(connect_queue_wake_hash_);
+            qore_queue_ops(e.queue).addRoomListener(room);
+            e.room = std::move(room);
+            // room may have appeared before the listener was added
+            ExceptionSink retry_xsink;
+            rc = qore_queue_ops(e.queue).tryPush(&retry_xsink, *holder);
+            retry_xsink.clear();
+            if (rc != QoreQueue::QTP_FULL) {
+                holder.release();
+                if (rc == QoreQueue::QTP_PUSHED) {
+                    return ConnectQueuePush::Pushed;
+                }
+                e.discarding = true;
+                return ConnectQueuePush::Discarded;
+            }
+        }
+    }
+    size_t len = holder->size();
+    e.pending.emplace_back(nullptr, withheld);
+    e.pending.back().data = holder.release();
+    if (withheld) {
+        qore_quic_connect_queue_pending(static_cast<int64_t>(len));
+    }
+    connect_queue_pending_.store(true, std::memory_order_release);
+    return ConnectQueuePush::Pending;
+}
+
+uint64_t QuicSession::releaseConnectQueuePendingLocked(ConnectStreamQueue& e) {
+    uint64_t withheld_bytes = 0;
+    for (ConnectQueueData& d : e.pending) {
+        if (d.data && d.withheld) {
+            withheld_bytes += d.data->size();
+            qore_quic_connect_queue_pending(-static_cast<int64_t>(d.data->size()));
+        }
+    }
+    // the holders release the data
+    e.pending.clear();
+    return withheld_bytes;
+}
+
+uint64_t QuicSession::takeConnectQueuePendingLocked(ConnectStreamQueue& e, std::deque<ConnectQueueData>& out) {
+    if (e.discarding) {
+        return 0;
+    }
+    uint64_t withheld_bytes = 0;
+    while (!e.pending.empty()) {
+        ConnectQueueData& d = e.pending.front();
+        out.emplace_back(nullptr, d.withheld);
+        out.back().data = d.data.release();
+        if (d.withheld) {
+            size_t len = out.back().data->size();
+            withheld_bytes += len;
+            qore_quic_connect_queue_pending(-static_cast<int64_t>(len));
+        }
+        e.pending.pop_front();
+    }
+    return withheld_bytes;
+}
+
+void QuicSession::grantConnectQueueCreditLocked(int64_t stream_id, uint64_t credit) {
+    if (credit && conn_) {
+        ngtcp2_conn_extend_max_stream_offset(conn_, stream_id, credit);
+    }
+}
+
+uint64_t QuicSession::finishConnectQueueLocked(ConnectStreamQueue& e, ExceptionSink* xsink) {
+    if (e.room && e.queue) {
+        qore_queue_ops(e.queue).removeRoomListener(e.room.get());
+    }
+    e.room.reset();
+    uint64_t withheld = releaseConnectQueuePendingLocked(e);
+    if (e.queue) {
+        e.queue->deref(xsink);
+        e.queue = nullptr;
+    }
+    return withheld;
+}
+
+void QuicSession::endConnectQueueLocked(ConnectStreamQueue& e, ExceptionSink* xsink) {
+    if (!e.discarding && e.queue) {
+        // no more of the stream's data can arrive: the data that waits is pushed without a limit, then the end
+        while (!e.pending.empty()) {
+            ConnectQueueData& d = e.pending.front();
+            if (d.withheld) {
+                qore_quic_connect_queue_pending(-static_cast<int64_t>(d.data->size()));
+            }
+            // the queue takes the reference whatever the result
+            BinaryNode* data = d.data.release();
+            e.pending.pop_front();
+            ExceptionSink push_xsink;
+            QoreQueue::TryPushResult rc = qore_queue_ops(e.queue).tryPush(&push_xsink, data, true);
+            push_xsink.clear();
+            if (rc != QoreQueue::QTP_PUSHED) {
+                e.discarding = true;
+                break;
+            }
+        }
+        if (!e.discarding) {
+            ExceptionSink push_xsink;
+            qore_queue_ops(e.queue).tryPush(&push_xsink, QoreValue(), true);
+            push_xsink.clear();
+        }
+    }
+    // releases the data that a queue that takes no more data was not given
+    finishConnectQueueLocked(e, xsink);
+}
+
+bool QuicSession::drainConnectStreamQueues() {
+    if (!connect_queue_pending_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    // the lock order of the callbacks: mtx_ (the connection), then connect_data_mutex_
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<std::mutex> lg(connect_data_mutex_);
+    connect_queue_pending_.store(false, std::memory_order_release);
+    bool credited = false;
+    for (auto& [stream_id, e] : connect_stream_queues_) {
+        uint64_t credit = 0;
+        while (!e.pending.empty() && !e.discarding) {
+            ConnectQueueData& d = e.pending.front();
+            size_t len = d.data->size();
+            ExceptionSink push_xsink;
+            QoreQueue::TryPushResult rc = qore_queue_ops(e.queue).tryPush(&push_xsink, *d.data);
+            push_xsink.clear();
+            if (rc == QoreQueue::QTP_FULL) {
+                if (!e.room) {
+                    std::shared_ptr<QoreQueueRoomListener> room
+                        = std::make_shared<HttpStreamQueueRoomListener>(connect_queue_wake_hash_);
+                    qore_queue_ops(e.queue).addRoomListener(room);
+                    e.room = std::move(room);
+                    // room may have appeared before the listener was added
+                    continue;
+                }
+                break;
+            }
+            // pushed, or taken by a queue that takes no more data: the queue took the reference
+            d.data.release();
+            bool withheld = d.withheld;
+            e.pending.pop_front();
+            if (rc != QoreQueue::QTP_PUSHED) {
+                e.discarding = true;
+            }
+            if (withheld) {
+                qore_quic_connect_queue_pending(-static_cast<int64_t>(len));
+                credit += len;
+            }
+        }
+        if (e.discarding) {
+            credit += releaseConnectQueuePendingLocked(e);
+        }
+        if (!e.pending.empty()) {
+            connect_queue_pending_.store(true, std::memory_order_release);
+        }
+        if (credit && conn_) {
+            grantConnectQueueCreditLocked(stream_id, credit);
+            credited = true;
+        }
+    }
+    return credited;
 }
 
 void QuicSession::deregisterConnectStreamQueue(int64_t stream_id) {
     ExceptionSink xsink;
-    std::lock_guard<std::mutex> lg(connect_data_mutex_);
-    auto it = connect_stream_queues_.find(stream_id);
-    if (it != connect_stream_queues_.end()) {
-        it->second->deref(&xsink);
+    std::string wake_hash;
+    {
+        // mtx_ first, then connect_data_mutex_: the stream credit of the data that the queue had no room for is granted
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<std::mutex> lg(connect_data_mutex_);
+        auto it = connect_stream_queues_.find(stream_id);
+        if (it == connect_stream_queues_.end()) {
+            return;
+        }
+        // the data that the queue had no room for stays the stream's: it is buffered in its order for a later
+        // registration, with its credit granted, as the data that arrives without a registration is (issue #5877)
+        std::deque<ConnectQueueData> held;
+        uint64_t credit = takeConnectQueuePendingLocked(it->second, held);
+        finishConnectQueueLocked(it->second, &xsink);
         connect_stream_queues_.erase(it);
+        for (ConnectQueueData& d : held) {
+            appendConnectStreamDataLocked(stream_id, static_cast<const uint8_t*>(d.data->getPtr()), d.data->size());
+        }
+        if (!credit || !conn_) {
+            return;
+        }
+        grantConnectQueueCreditLocked(stream_id, credit);
+        wake_hash = connect_queue_wake_hash_;
+    }
+    // the I/O thread sends the credit; woken without the session's locks
+    if (!wake_hash.empty()) {
+        qore_http_stream_wake_socket(wake_hash);
     }
 }
 
 void QuicSession::registerConnectStreamFrameState(int64_t stream_id, Queue* msg_queue) {
+    std::string wake_hash = registerConnectStreamFrameStateIntern(stream_id, msg_queue);
+    // the I/O thread sends the stream credit granted; woken without the session's locks (issue #5877)
+    if (!wake_hash.empty()) {
+        qore_http_stream_wake_socket(wake_hash);
+    }
+}
+
+std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id, Queue* msg_queue) {
     ExceptionSink xsink;
+    std::string wake_hash;
+    // mtx_ first, then connect_data_mutex_: the stream credit of the data that a raw Queue registration had no room
+    // for is granted here (issue #5877)
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
 
     // the record of the stream's close frame exists before the stream can carry one, so that the connection's stream
     // context gets it also if it is created after the frame state's close frame and the end of the stream (#6077)
     {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
         if (ws_close_records_.find(stream_id) == ws_close_records_.end()) {
             WebSocketCloseRecordRef rec = WebSocketCloseRecordRef::create();
             auto it = streaming_body_data_.find(stream_id);
@@ -4726,14 +4994,26 @@ void QuicSession::registerConnectStreamFrameState(int64_t stream_id, Queue* msg_
     }
 
     // If a raw Queue was registered for the same stream, drop it — the
-    // frame state takes over.  Its ref was owned by us.
+    // frame state takes over.  Its ref was owned by us.  The data that the queue had no room for goes to the frame
+    // state first, with its stream credit granted (issue #5877)
+    std::deque<ConnectQueueData> held;
+    uint64_t credit = 0;
     auto q_existing = connect_stream_queues_.find(stream_id);
     if (q_existing != connect_stream_queues_.end()) {
-        q_existing->second->deref(&xsink);
+        credit = takeConnectQueuePendingLocked(q_existing->second, held);
+        finishConnectQueueLocked(q_existing->second, &xsink);
         connect_stream_queues_.erase(q_existing);
     }
 
     connect_stream_frame_states_[stream_id] = frame_state;
+
+    for (ConnectQueueData& d : held) {
+        frame_state->feedData(d.data->getPtr(), d.data->size());
+    }
+    if (credit && conn_) {
+        grantConnectQueueCreditLocked(stream_id, credit);
+        wake_hash = connect_queue_wake_hash_;
+    }
 
     // Flush any buffered bytes from connect_stream_data_ into the state machine
     {
@@ -4749,6 +5029,15 @@ void QuicSession::registerConnectStreamFrameState(int64_t stream_id, Queue* msg_
     // its destructor).  No deref here — doing so would release the queue
     // out from under the state machine.
     xsink.clear();
+    return wake_hash;
+}
+
+void QuicSession::setStreamWebSocketMessageLimit(int64_t stream_id, size_t size) {
+    std::lock_guard<std::mutex> lock(connect_data_mutex_);
+    auto it = connect_stream_frame_states_.find(stream_id);
+    if (it != connect_stream_frame_states_.end()) {
+        it->second->setMaxMessageSize(size);
+    }
 }
 
 void QuicSession::deregisterConnectStreamFrameState(int64_t stream_id) {
@@ -5223,8 +5512,14 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
         std::lock_guard<std::mutex> lg(connect_data_mutex_);
         auto qit = connect_stream_queues_.find(stream_id);
         if (qit != connect_stream_queues_.end()) {
-            qit->second->deref(&xsink);
+            // the stream credit of the data that the queue had no room for is granted, as the data is discarded,
+            // and sent by the I/O thread, which the caller wakes (issue #5877)
+            uint64_t credit = finishConnectQueueLocked(qit->second, &xsink);
             connect_stream_queues_.erase(qit);
+            if (credit && conn_) {
+                grantConnectQueueCreditLocked(stream_id, credit);
+                queued_frame = true;
+            }
         }
         // Erasing the shared_ptr drops our ref; if it's the last one, the
         // frame state's destructor releases its Queue reference too.
@@ -6074,10 +6369,9 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
             // Push NOTHING sentinel to registered Queue if still active, then release ref
             auto qit = session->connect_stream_queues_.find(stream_id);
             if (qit != session->connect_stream_queues_.end()) {
-                Queue* q = qit->second;
+                // the data that waits for room is pushed first, then the end (issue #5877)
+                session->endConnectQueueLocked(qit->second, &xsink);
                 session->connect_stream_queues_.erase(qit);
-                q->pushAndTakeRef(QoreValue());
-                q->deref(&xsink);
                 printd(5, "QuicSession::streamCloseCallback() stream_id=" QLLD
                     " pushed sentinel to Queue on stream close\n", (int64)stream_id);
             }
@@ -7050,6 +7344,8 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             std::shared_ptr<WebSocketStreamFrameState> frame_state;
             bool pushed_to_queue = false;
             bool buffered = false;
+            // set when a bounded queue has no room for the data, whose stream credit is then withheld (issue #5877)
+            bool withhold_stream_credit = false;
             {
                 std::lock_guard<std::mutex> lg(session->connect_data_mutex_);
                 auto fit = session->connect_stream_frame_states_.find(stream_id);
@@ -7061,7 +7357,8 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
                         // Direct push to registered raw-data Queue
                         SimpleRefHolder<BinaryNode> bin(new BinaryNode());
                         bin->append(data, datalen);
-                        qit->second->pushAndTakeRef(bin.release());
+                        withhold_stream_credit = session->pushConnectQueueLocked(qit->second, bin.release(), true)
+                            == ConnectQueuePush::Pending;
                         pushed_to_queue = true;
                         ASYNC_IO_TRACE("QuicSession::h3RecvDataCallback CONNECT_SRV_PUSH session=%lld stream_id=%lld datalen=%zu\n",
                             (long long)session->getSessionId(), (long long)stream_id, datalen);
@@ -7095,9 +7392,12 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             // in Http3ServerPollOperation). No explicit wake needed — epoll
             // POLLIN on the UDP socket handles inter-cycle data.
 
-            // Extend flow control
-            ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
-                                                  static_cast<uint64_t>(datalen));
+            // Extend flow control: the connection's credit is granted as the data arrives; the stream's is withheld for
+            // the data that waits for room in a bounded queue, and granted when the queue takes it (issue #5877)
+            if (!withhold_stream_credit) {
+                ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
+                                                      static_cast<uint64_t>(datalen));
+            }
             ngtcp2_conn_extend_max_offset(session->conn_, static_cast<uint64_t>(datalen));
             return 0;
         }
@@ -7276,10 +7576,9 @@ int QuicSession::h3EndStreamCallback(nghttp3_conn* /* conn */, int64_t stream_id
                 std::lock_guard<std::mutex> lg(session->connect_data_mutex_);
                 auto qit = session->connect_stream_queues_.find(stream_id);
                 if (qit != session->connect_stream_queues_.end()) {
-                    Queue* q = qit->second;
+                    // the data that waits for room is pushed first, then the end (issue #5877)
+                    session->endConnectQueueLocked(qit->second, &xsink);
                     session->connect_stream_queues_.erase(qit);
-                    q->pushAndTakeRef(QoreValue());
-                    q->deref(&xsink);
                     printd(5, "QuicSession::h3EndStreamCallback() stream_id=" QLLD
                         " CONNECT tunnel END_STREAM — sentinel pushed to Queue\n",
                         (int64)stream_id);

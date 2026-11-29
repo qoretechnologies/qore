@@ -107,9 +107,9 @@ MatrixXd QoreVarianceThreshold::transform(const MatrixXd& X,
             "selector has not been fitted");
         return MatrixXd();
     }
-    if ((int)X.cols() != n_features) {
+    if (X.cols() != n_features) {
         xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR",
-            "input has %d features, expected %d", (int)X.cols(), n_features);
+            "input has " QLLD " features, expected %d", (int64)X.cols(), n_features);
         return MatrixXd();
     }
     return vtSelect(X, support, n_selected, xsink);

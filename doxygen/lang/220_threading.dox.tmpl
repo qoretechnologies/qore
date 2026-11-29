@@ -525,7 +525,9 @@ release() {
     runs after that code has returned - thread-resource cleanup, object destructors, and thread-local data deletion at
     thread teardown, and the same work when a @ref Qore::Thread::ThreadPool "ThreadPool" or async I/O worker finishes a
     task - runs with the request already ended, so it cannot be aborted part-way through, and a request aimed at one
-    pooled task never cancels an unrelated later task on the same worker thread.
+    pooled task never cancels an unrelated later task on the same worker thread.  A request made for a
+    @ref Qore::Thread::ThreadPool "ThreadPool" worker or an async I/O callback worker while it runs no task applies to
+    no task, and is discarded when its next task starts.
 
     @anchor cancel_destructors
     @subsection cancel_destructors_section Destructors on a Cancelled Thread
