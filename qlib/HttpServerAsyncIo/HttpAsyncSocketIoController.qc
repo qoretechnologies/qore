@@ -301,6 +301,15 @@ public class HttpAsyncSocketIoController {
         */
         HttpAcceptErrorBackoff accept_backoff();
 
+        #! The IDs of the timers that delay the accept operations of each listener (listener hash -> set of timer IDs)
+        /** A timer is recorded when it is added, and forgotten when it fires or is canceled with its listener's stop,
+            its removal or the controller's stop; protected by #m (qore#8029)
+        */
+        hash<string, hash<string, bool>> accept_timers;
+
+        #! The number of the last listener registration, which identifies a registration (see HttpListenerInfo)
+        int registration_seq = 0;
+
         #! Queues for persistent HTTP connections keyed by socket/session unique hash
         /** When a handler opts into persistence for a connection, the handler
             pool thread enters a dedicated loop and registers a Queue here. Subsequent
@@ -1104,6 +1113,7 @@ public class HttpAsyncSocketIoController {
         *hash<string, hash<HttpActiveConnectionInfo>> detached_connections;
         *hash<string, hash<HttpActiveConnectionInfo>> race_connections;
         *list<int> delayed_response_timer_ids;
+        list<int> accept_timer_ids = ();
         # Snapshot stream_ops separately so we can call abort() on H2/H3 stream
         # poll operations whose handler-thread closure still holds a reference
         # (the controller's cancelByOwner / cancelAndClose below cancels only
@@ -1165,11 +1175,17 @@ public class HttpAsyncSocketIoController {
                 }
                 delayed_responses = {};
             }
+            # the delayed accept operations and the series of accept errors of the listeners end with the stop
+            foreach string owner in (keys accept_timers) {
+                accept_timer_ids += takeAcceptTimers(owner);
+            }
+            accept_backoff.clear();
             listeners = {};
             quic_listener_hash_by_http_listener = {};
             connections = {};
             accept_counts = {};
         }
+        cancelAcceptTimers(accept_timer_ids);
         # released outside the lock: their destructors decrement the Counters of the drains
         h3_listener_tokens = ();
         log(LoggerLevel::INFO, "Async HTTP controller stopping: closing %d connection(s)", conn_keys.size());
@@ -2036,6 +2052,7 @@ public class HttpAsyncSocketIoController {
             @assert(!listeners{lhash}, "listener already registered: %s", lhash);
             listener_states{lhash} = newDrainState(http_listener ?? listener, http_listener);
             listeners{lhash} = <HttpListenerInfo>{
+                "registration": ++registration_seq,
                 "listener": listener,
                 "target": target,
                 "ssl": ssl,
@@ -2074,11 +2091,25 @@ public class HttpAsyncSocketIoController {
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner, int delay) {
         HttpAsyncSocketIoController ctrl @= self;
-        controller.addTimerDelay(delay, sub () {
+        # the timer is added and recorded under the lock, which the timer takes when it fires, so that it forgets
+        # itself only after it has been recorded; it is added only for a registration of the listener that is
+        # still live and accepting, so that nothing is recorded for a listener that has stopped or been removed
+        AutoWriteLock al(m);
+        *hash<HttpListenerInfo> li = listeners{owner};
+        if (!li || stopping || server_draining || stopped_accepting{owner}) {
+            return;
+        }
+        int registration = li.registration;
+        hash<string, int> timer;
+        timer.id = controller.addTimerDelay(delay, sub () {
             bool go;
             {
-                AutoReadLock al(ctrl.m);
-                go = !ctrl.stopping && !ctrl.server_draining && exists ctrl.listeners{owner}
+                AutoWriteLock cal(ctrl.m);
+                ctrl.forgetAcceptTimer(owner, timer.id);
+                # the registration that scheduled the retry must still be the listener's: a listener that was
+                # removed and added again under the same hash is not served by it
+                *hash<HttpListenerInfo> cur = ctrl.listeners{owner};
+                go = !ctrl.stopping && !ctrl.server_draining && cur && cur.registration == registration
                     && !ctrl.stopped_accepting{owner};
             }
             if (!go) {
@@ -2091,6 +2122,35 @@ public class HttpAsyncSocketIoController {
                     ex.desc);
             }
         }, owner);
+        accept_timers{owner}{timer.id.toString()} = True;
+    }
+
+    #! Forgets the timer of an accept operation of a listener; called with #m held
+    private:internal forgetAcceptTimer(string owner, int id) {
+        if (accept_timers{owner}) {
+            remove accept_timers{owner}{id.toString()};
+            if (!accept_timers{owner}) {
+                remove accept_timers{owner};
+            }
+        }
+    }
+
+    #! Takes the IDs of the timers of the accept operations of a listener, to be canceled outside the lock; called
+    #! with #m held
+    private:internal list<int> takeAcceptTimers(string owner) {
+        list<int> ids = map $1.toInt(), keys (remove accept_timers{owner} ?? {});
+        return ids;
+    }
+
+    #! Cancels timers of accept operations
+    private:internal cancelAcceptTimers(*list<int> ids) {
+        foreach int id in (ids) {
+            try {
+                controller.cancelTimer(id);
+            } catch (hash<ExceptionInfo> ex) {
+                logShutdownException("cancelling accept retry timer " + id.toString(), ex);
+            }
+        }
     }
 
     #! Adds a QUIC/HTTP/3 listener (UDP) to be managed
@@ -2151,6 +2211,7 @@ public class HttpAsyncSocketIoController {
             @assert(!listeners{lhash}, "listener already registered: %s", lhash);
             listener_states{lhash} = newDrainState(http_listener, http_listener);
             listeners{lhash} = <HttpListenerInfo>{
+                "registration": ++registration_seq,
                 "listener": listener,
                 "target": target,
                 "ssl": True,
@@ -2209,6 +2270,7 @@ public class HttpAsyncSocketIoController {
     stopAccepting(Socket listener) {
         string lhash = listener.uniqueHash();
         *hash<HttpListenerInfo> linfo;
+        list<int> retry_timers = ();
         {
             AutoWriteLock al(m);
             linfo = listeners{lhash};
@@ -2220,6 +2282,9 @@ public class HttpAsyncSocketIoController {
                 return;
             }
             stopped_accepting{lhash} = True;
+            # the delayed accept operations of the listener and its series of errors end with its stop
+            retry_timers = takeAcceptTimers(lhash);
+            accept_backoff.forget(lhash);
             # the operation of an HTTP/3 listener ends when its sessions have been drained: it is counted for the drain
             # of the listener from here on, before the operation can end (qore#7692)
             *HttpListenerDrainState lds = listener_states{lhash};
@@ -2228,6 +2293,7 @@ public class HttpAsyncSocketIoController {
                 ++h3_stop_tokens;
             }
         }
+        cancelAcceptTimers(retry_timers);
         if (linfo.http_version != HttpVersionMode::H3) {
             # an accept operation that is being replenished is either submitted before the cancel, or sees the flag set
             # above and is not submitted (see submitAcceptOp())
@@ -2660,6 +2726,7 @@ public class HttpAsyncSocketIoController {
     removeListener(Socket listener) {
         # the drain token of an HTTP/3 listener that stopped accepting and whose operation has not ended
         *HttpDrainToken h3_token;
+        list<int> retry_timers = ();
         string listener_hash = listener.uniqueHash();
         string lhash = listener_hash;
         string conn_listener_hash = listener_hash;
@@ -2753,7 +2820,9 @@ public class HttpAsyncSocketIoController {
             remove accept_counts{lhash};
             remove stopped_accepting{lhash};
             accept_backoff.forget(lhash);
+            retry_timers = takeAcceptTimers(lhash);
         }
+        cancelAcceptTimers(retry_timers);
         # released outside the lock: its destructor decrements the Counter of the listener's drain
         delete h3_token;
         log(LoggerLevel::INFO, "Removed listener %y", lhash);
@@ -3163,13 +3232,17 @@ public class HttpAsyncSocketIoController {
         bool backoff_ended = False;
         {
             AutoWriteLock al(m);
-            if (result.ex) {
-                retry_delay = accept_backoff.error(owner);
-                backoff_started = retry_delay > 0 && accept_backoff.getErrors(owner) == 2;
-            } else {
-                backoff_ended = accept_backoff.success(owner);
-            }
             has_listener = exists listeners{owner};
+            # a series of errors is recorded only for a listener that is registered and accepts connections: the
+            # result of a listener that was removed or has stopped accepting leaves no state behind
+            if (has_listener && !stopped_accepting{owner}) {
+                if (result.ex) {
+                    retry_delay = accept_backoff.error(owner);
+                    backoff_started = retry_delay > 0 && accept_backoff.getErrors(owner) == 2;
+                } else {
+                    backoff_ended = accept_backoff.success(owner);
+                }
+            }
             cnt_check = accept_counts{owner} ?? 0;
             # a draining server, and a listener whose stop has started, accepts no new connections (qore#7690)
             if (has_listener && !server_draining && !stopped_accepting{owner}) {
@@ -3179,14 +3252,6 @@ public class HttpAsyncSocketIoController {
             }
         }
 
-        if (backoff_started) {
-            log(LoggerLevel::WARN, "Accept errors in a row on listener %y (%s: %s): accepting again after a delay "
-                "that grows up to %d ms", owner, result.ex.err, result.ex.desc,
-                HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds());
-        }
-        if (backoff_ended) {
-            log(LoggerLevel::INFO, "Listener %y accepts connections again", owner);
-        }
         if (do_replenish) {
             try {
                 if (retry_delay > 0) {
@@ -3199,8 +3264,18 @@ public class HttpAsyncSocketIoController {
                     owner, ex.err, ex.desc);
             }
         } else {
-            log(LoggerLevel::WARN, "NOT REPLENISHING accept for owner=%s (has_listener=%y cnt=%d)",
+            logAcceptSafe(LoggerLevel::WARN, "NOT REPLENISHING accept for owner=%s (has_listener=%y cnt=%d)",
                 owner, has_listener, cnt_check);
+        }
+        # the messages about a series of errors come after the replenishment, and a logger that fails does not
+        # keep the accept operation from being submitted or the result from being handled
+        if (backoff_started) {
+            logAcceptSafe(LoggerLevel::WARN, "Accept errors in a row on listener %y (%s: %s): accepting again "
+                "after a delay that grows up to %d ms", owner, result.ex.err, result.ex.desc,
+                HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds());
+        }
+        if (backoff_ended) {
+            logAcceptSafe(LoggerLevel::INFO, "Listener %y accepts connections again", owner);
         }
 
         if (result.ex) {
@@ -7927,6 +8002,14 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Logs a message of the handling of an accept result; an exception of the logger is not propagated
+    private:internal logAcceptSafe(int level, string fmt) {
+        try {
+            log(level, "%s", vsprintf(fmt, argv));
+        } catch () {
+        }
+    }
+
     #! Logs a message
     private log(int level, string fmt) {
         # the message is formatted only if it is logged: this is called several times for every request
@@ -8222,6 +8305,10 @@ class HttpListenerDrainState {
 
 #! Internal hashdecl for listener info
 hashdecl HttpListenerInfo {
+    #! The number of the registration of the listener: a listener that is removed and added again under the same
+    #! hash has another one, so that work scheduled for the earlier registration can tell it is stale
+    int registration;
+
     #! The listener socket
     Socket listener;
 

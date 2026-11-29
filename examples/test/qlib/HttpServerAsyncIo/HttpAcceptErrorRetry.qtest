@@ -26,6 +26,18 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
             : HttpAsyncSocketIoController(ctrl, logger, opts) {
     }
 
+    #! the number of timers that delay the accept operations of a listener
+    int getTimerCount(string owner) {
+        AutoReadLock al(m);
+        return (accept_timers{owner} ?? {}).size();
+    }
+
+    #! the number of accept errors in a row that are recorded for a listener
+    int getBackoffErrors(string owner) {
+        AutoReadLock al(m);
+        return accept_backoff.getErrors(owner);
+    }
+
     private submitAcceptOp(Socket listener, HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner) {
@@ -38,6 +50,19 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
             "http_version": http_version,
             "owner": owner,
         });
+    }
+}
+
+#! A logger that fails to log the message of a series of accept errors
+class ThrowingLogger inherits Logger {
+    constructor() : Logger("throwing", LoggerLevel::LevelDebug) {
+    }
+
+    #! fails for the message of a series of accept errors; the rest of the server logs as usual
+    log(int level, string message, ...) {
+        if (argv[0] =~ /Accept errors in a row/) {
+            throw "LOGGER-FAILED", "the logger is broken";
+        }
     }
 }
 
@@ -67,6 +92,10 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         addTestCase("the first error is retried at once, the next ones after a growing delay", \delayTest());
         addTestCase("no accept operation is submitted after the listener stopped accepting", \stopTest());
         addTestCase("an error of a listener that was removed submits nothing", \removedTest());
+        addTestCase("the delay timers are tracked and end with the stop of the listener", \timerTrackingTest());
+        addTestCase("an error of a listener that was removed leaves no state", \removedStateTest());
+        addTestCase("a delayed accept operation of an earlier registration is not submitted", \reRegisteredTest());
+        addTestCase("a failing logger does not keep the accept operation from being submitted", \loggerTest());
         set_return_value(main());
     }
 
@@ -181,5 +210,88 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         feedError(ctrl, s.args);
         feedError(ctrl, s.args);
         assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "an error of a stopped listener submits nothing");
+    }
+
+    timerTrackingTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        feedError(ctrl, s.args);
+        ctrl.submitted.get();
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        assertEq(2, ctrl.getTimerCount(s.args.owner), "the two delayed operations have a timer each");
+        assertEq(3, ctrl.getBackoffErrors(s.args.owner), "three errors in a row");
+
+        # a timer that has fired is forgotten
+        ctrl.submitted.get(HangGuard);
+        ctrl.submitted.get(HangGuard);
+        assertEq(0, ctrl.getTimerCount(s.args.owner), "the timers that fired are forgotten");
+
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        assertEq(2, ctrl.getTimerCount(s.args.owner));
+        srv.stopListener(s.name);
+        assertEq(0, ctrl.getTimerCount(s.args.owner), "the stop of the listener cancels and forgets its timers");
+        assertEq(0, ctrl.getBackoffErrors(s.args.owner), "and ends its series of errors");
+        assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "nothing is submitted after the stop");
+    }
+
+    removedStateTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        srv.stopListener(s.name);
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        assertEq(0, ctrl.getBackoffErrors(s.args.owner), "no series of errors is recorded for a stopped listener");
+        assertEq(0, ctrl.getTimerCount(s.args.owner), "and no timer");
+    }
+
+    reRegisteredTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        # five errors in a row: three delayed operations (200, 400 and 800 ms after the first retry)
+        foreach int i in (xrange(5)) {
+            feedError(ctrl, s.args);
+        }
+        while (ctrl.submitted.size()) {
+            ctrl.submitted.get();
+        }
+        assertTrue(ctrl.getTimerCount(s.args.owner) > 0, "operations wait for their delays");
+
+        # the listener is removed and added again under the same hash
+        ctrl.removeListener(s.args.listener);
+        assertEq(0, ctrl.getTimerCount(s.args.owner), "the removal cancels and forgets the timers");
+        ctrl.addListener(s.args.listener, s.args.target, s.args.ssl, s.args.cert, s.args.key, s.args.http_version);
+        int n = HttpAsyncSocketIoController::DefaultAcceptOps;
+        foreach int i in (xrange(n)) {
+            ctrl.submitted.get(HangGuard);
+        }
+        # none of the delayed operations of the earlier registration is submitted
+        assertTrue(nothingArrives(ctrl.submitted, 1500ms), "the earlier registration's operations are not submitted");
+        ctrl.removeListener(s.args.listener);
+    }
+
+    loggerTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{"logger": new ThrowingLogger()});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        feedError(ctrl, s.args);
+        ctrl.submitted.get(HangGuard);
+        # the second error logs a warning, which fails: the accept operation is still submitted again, after its delay
+        feedError(ctrl, s.args);
+        ctrl.submitted.get(HangGuard);
+        assertEq(2, ctrl.getBackoffErrors(s.args.owner), "the series is recorded");
     }
 }
