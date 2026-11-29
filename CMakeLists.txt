@@ -1453,10 +1453,13 @@ if (NOT QUIC_FOUND_SYSTEM)
     set(ENABLE_OPENSSL ON CACHE BOOL "" FORCE)
     set(ENABLE_GNUTLS OFF CACHE BOOL "" FORCE)
     qore_third_party_source_args(ngtcp2 _qore_ngtcp2_source)
+    # Only the ossl backend is used; the quictls and LibreSSL backends that ENABLE_OPENSSL also covers are reported
+    # as status messages rather than warnings (see cmake/PatchNgtcp2OpenSslForkNotices.cmake)
     FetchContent_Declare(ngtcp2
         ${_qore_ngtcp2_source}
         ${QORE_FETCHCONTENT_URL_OPTIONS}
         PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/PatchFetchContentCheckTarget.cmake
+            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/PatchNgtcp2OpenSslForkNotices.cmake
         ${QORE_FETCHCONTENT_EXCLUDE_FROM_ALL}
     )
     FetchContent_MakeAvailable(ngtcp2)
