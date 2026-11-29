@@ -580,6 +580,10 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         # the pool is stopped at the end, as nothing else stops it; stopWait() runs its queued tasks
         on_exit pool.stopWait();
 
+        # the dispatch of request A ends after its handler stopped the controller: it has ended, with its error
+        # handling, before the hook below is set, so that only B's dispatch reaches the hook (its count ends last)
+        assertEq(0, s.a_listener.getDispatchCounter().waitForZero(HangTimeout), "the dispatch of request A has ended");
+
         # the dispatch of request B, which failed, is about to end its count: the controller is deleted then, in this
         # thread, while B's task waits in the hook
         Queue at_end();
@@ -607,5 +611,6 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq(0, bl.getDispatchCounter().waitForZero(HangTimeout), "the count of request B ends");
         assertEq("SOCKET-CLOSED", readToEnd(s.b), "the connection of request B is closed");
         assertEq(0, h.handled.size(), "the handler of request B does not run");
+        assertEq(0, at_end.size(), "only the dispatch of request B reached the hook");
     }
 }
