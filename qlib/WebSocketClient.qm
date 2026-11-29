@@ -8252,8 +8252,12 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
             processReceivedCppFrame(frame);
             have_frames = True;
         }
-        if (have_frames && on_poll_complete) {
-            on_poll_complete();
+        # the callback is read once: clearCallbacks() clears the member from another thread (qore#8041)
+        if (have_frames) {
+            *code cb = on_poll_complete;
+            if (cb) {
+                cb();
+            }
         }
     }
 
@@ -8296,14 +8300,18 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
         if (isClosed()) {
             recv_channel.send({"type": "closed", "code": getCloseCode(),
                 "reason": getCloseReason()});
-            if (on_poll_complete) {
-                on_poll_complete();
+            # the callback is read once: clearCallbacks() clears the member from another thread (qore#8041)
+            *code cb = on_poll_complete;
+            if (cb) {
+                cb();
             }
         } else if (hasError()) {
             *hash<auto> err = getError();
             recv_channel.send({"type": "error", "error": err});
-            if (on_poll_complete) {
-                on_poll_complete();
+            # the callback is read once: clearCallbacks() clears the member from another thread (qore#8041)
+            *code cb = on_poll_complete;
+            if (cb) {
+                cb();
             }
         }
     }
@@ -8797,8 +8805,12 @@ public class WebSocketClientHcioPollOp {
         # Frames that arrive before start() stay in msg_queue; initialDrain()
         # drains them, and the client schedules their delivery when it drained
         # something (runInitialDrain(), issue #6154).
-        if (have_frames && started && on_poll_complete) {
-            on_poll_complete();
+        # the callback is read once: clearCallbacks() clears the member from another thread (qore#8041)
+        if (have_frames && started) {
+            *code cb = on_poll_complete;
+            if (cb) {
+                cb();
+            }
         }
         # a round is bounded: the frames that it left in the queue are drained by the next round, which is scheduled
         # here, as no notification may come for them (a burst with nothing after it, issue #6156)
@@ -9775,8 +9787,12 @@ public class WebSocketClientHcioPollOp {
     }
 
     private notifyDelivery() {
-        if (started && on_poll_complete) {
-            on_poll_complete();
+        if (started) {
+            # the callback is read once: clearCallbacks() clears the member from another thread (qore#8041)
+            *code cb = on_poll_complete;
+            if (cb) {
+                cb();
+            }
         }
     }
 }
