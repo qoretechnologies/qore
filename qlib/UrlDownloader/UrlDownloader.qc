@@ -148,6 +148,17 @@ public class UrlDownloader {
     hash<UrlDownloadResult> download(string url, *UrlDownloadListener listener, *OutputStream output) {
         hash<UrlDownloadResult> res(<UrlDownloadResult>{"url": url});
         int start = clock_getmicros();
+        # the download runs in a scope of its own: cancel() requests only it, and its release withdraws only that
+        # request, so a cancellation of the thread by anyone else stays pending; it is created before anything is
+        # recorded, so that a download that cannot start leaves the object as it was
+        *CancellationScope dl_scope;
+        try {
+            dl_scope = new CancellationScope(NOTHING, "download cancelled");
+        } catch (hash<ExceptionInfo> ex) {
+            res.cause = ex;
+            throw "DOWNLOAD-ERROR", sprintf("%s: the download cannot start: %s: %s", get_masked_url(url), ex.err,
+                ex.desc), res;
+        }
         {
             AutoLock al(m);
             if (cancelled) {
@@ -157,11 +168,8 @@ public class UrlDownloader {
                 throw "DOWNLOAD-ERROR", "a download is already in progress", res;
             }
             tid = gettid();
-            # the download runs in a scope of its own: cancel() requests only it, and its release withdraws only that
-            # request, so a cancellation of the thread by anyone else stays pending
-            scope = new CancellationScope(NOTHING, "download cancelled");
+            scope = dl_scope;
         }
-        CancellationScope dl_scope = scope;
 
         # the output of the download
         DownloadTarget target();

@@ -222,7 +222,18 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
     #! Polling thread main loop
     private pollThread() {
         on_exit wg.done();
-        CancellationScope scope(NOTHING, "event polling stopped");
+        *CancellationScope scope;
+        try {
+            scope = new CancellationScope(NOTHING, "event polling stopped");
+        } catch (hash<ExceptionInfo> ex) {
+            # polling cannot start: the error is reported, and the provider is no longer active
+            {
+                AutoLock al(sleep_m);
+                started = False;
+            }
+            logPollError(ex);
+            return;
+        }
         {
             AutoLock al(sleep_m);
             poll_tid = gettid();
@@ -244,8 +255,8 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         try {
             pollLoop();
         } catch (hash<ExceptionInfo> ex) {
-            # the thread is cancelled when polling is stopped
-            if (ex.err == "THREAD-CANCELLED" && stop_flag) {
+            # the polling loop's own scope is requested when polling is stopped
+            if (scope.isOwn(ex) && stop_flag) {
                 return;
             }
             rethrow;
@@ -258,9 +269,9 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
             try {
                 pollOnce();
             } catch (hash<ExceptionInfo> ex) {
-                # the cancellation requested when polling is stopped is handled by pollThread(); it is not a polling
-                # error
-                if (ex.err == "THREAD-CANCELLED" && stop_flag) {
+                # the request of the polling loop's scope made when polling is stopped is handled by pollThread(); it
+                # is not a polling error
+                if (poll_scope && poll_scope.isOwn(ex) && stop_flag) {
                     rethrow;
                 }
                 logPollError(ex);
