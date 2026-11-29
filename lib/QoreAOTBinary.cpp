@@ -1999,6 +1999,7 @@ static bool skipAOTSerializedValue(const QoreAOTBinaryReader& reader,
             return skip_fixed(4, "char value");
 
         case QoreAOTValueTag::VT_AMBIENT_DATE:
+            // The AOT5 epoch gates tag 23 during structural validation as well as decoding.
             if (reader.getHeader().version < QORE_AOT_AMBIENT_DATE_VERSION) {
                 error = "ambient date literal in an earlier AOT format";
                 return false;
@@ -4344,6 +4345,8 @@ bool QoreAOTBinaryWriter::writeValue(const QoreValue& v) {
                 return true;
             }
             if (const auto* literal = dynamic_cast<const QoreAmbientDateLiteral*>(dt)) {
+                // Tag 23 is emitted only by writers at or above the AOT5 ambient-date epoch.
+                static_assert(QORE_AOT_BINARY_VERSION >= QORE_AOT_AMBIENT_DATE_VERSION);
                 writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_AMBIENT_DATE));
                 writeU16(literal->year);
                 writeU8(literal->month);
@@ -5660,6 +5663,7 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
         }
 
         case QoreAOTValueTag::VT_AMBIENT_DATE: {
+            // AOT5 introduced tag 23. Check its epoch before consuming any civil fields.
             if (getHeader().version < QORE_AOT_AMBIENT_DATE_VERSION || end - ptr < 11) {
                 error = "invalid ambient date literal record";
                 return QoreValue();

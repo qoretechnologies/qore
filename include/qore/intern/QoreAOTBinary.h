@@ -797,6 +797,8 @@ constexpr uint16_t QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION = QORE_AOT_BATCH_
 //!        iterator then releases its first element when the next accumulator replaces it (qore#7975)
 //! The shared format version for the changes of the AOT4 batch (see v55 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
+//! First format with civil fields for an ambient date literal (#8045). The AOT5 assembler sets this to v56.
+constexpr uint16_t QORE_AOT_AMBIENT_DATE_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! First format version whose user variant signatures record that the variant is deprecated (see v55 above,
 //! qore#7899)
 constexpr uint16_t QORE_AOT_DEPRECATED_VARIANT_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
@@ -1544,8 +1546,6 @@ struct QoreAOTCallRelocations {
 };
 
 //! Value type tags for serialized constant values
-constexpr uint16_t QORE_AOT_AMBIENT_DATE_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
-
 enum class QoreAOTValueTag : uint8_t {
     VT_NOTHING    = 0,
     VT_NULL       = 1,
