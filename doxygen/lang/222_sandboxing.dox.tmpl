@@ -2245,6 +2245,45 @@ pgm.setTempDir(tmp);
     detects IR damaged by accident; neither is a security boundary, as the module's native code could do anything that
     its IR could (qore#6776).
 
+    @subsection sandbox_native_caller_program Identifying the Calling Code in a Binary Module
+    A binary module whose builtin functions and methods decide by the code that calls them (whether that code is
+    sandboxed, which %Program's resources it may reach) asks the library for the %Program of that code with
+    <tt>qore_get_builtin_call_site_program()</tt> (C++ API, feature macro
+    <tt>_QORE_HAS_BUILTIN_CALL_SITE_PROGRAM</tt>), called in the builtin's own C++ code:
+    - it is the %Program that compiled the code that made the call, in every execution mode and in code compiled with
+      \c qcc; neither the current %Program nor the %Program context of the call names that code when the call entered
+      another %Program, as a call of a method of a class or an object that another %Program owns does
+    - a closure, call reference or callback reports the %Program of the code that runs in it, whoever calls it: a
+      closure that a sandboxed %Program created and that the host calls is the sandboxed %Program's code
+    - a call reference to a builtin is the code of the %Program that created it, which gives its identity to the code
+      that it hands the reference to; a reference to a builtin that calls code by name, such as
+      @ref Qore::call_function() "call_function()", gives it for every builtin of every module
+    - a call reference or closure that sandboxed code gets from another %Program, such as with
+      @ref Qore::Program::getCallReference() "Program::getCallReference()" or a closure that an expression of
+      @ref Qore::Program::getExpression() "Program::getExpression()" creates, is not that %Program's code: it keeps
+      the sandbox of the code that got it (see @ref sandbox_provenance), and a builtin that it calls gives \c nullptr
+      if that sandbox does not govern the %Program that the call enters; so does a reference or closure that the
+      %Program's own code creates while sandboxed code called it, while
+      @ref Qore::Program::callFunction() "Program::callFunction()" of the same user function still gives the
+      %Program; a builtin in an argument expression of a call of such a closure or reference to user code that enters
+      another %Program is the calling code's call, and a call of a reference to a builtin method or static method
+      that such code made is judged as a whole
+    - a builtin that a \c background expression calls is the code of the %Program that the expression runs in,
+      unless the sandbox of the code that started the expression does not govern that %Program
+    - library code is not resolved to the code that it serves: a builtin that a module's code calls reports the
+      module's %Program
+    - it is \c nullptr where the calling code cannot be identified (no %Qore thread, the innermost frame of the call
+      stack is not a builtin's, or the builtin was called by another builtin that makes its calls in another %Program,
+      such as @ref Qore::Program::callFunction() "Program::callFunction()"), which the module must treat as sandboxed
+      code
+    - it is meaningful only in the C++ code of the builtin that the library called, and not in a builtin destructor,
+      whose caller is the code that released the object's last reference
+
+    The sandbox that a %Program keeps of the code that created it or added code to it, which governs the %Program's
+    code together with its own sandbox manager, is returned by <tt>qore_program_get_creator_sandbox()</tt> (feature
+    macro <tt>_QORE_HAS_PROGRAM_CREATOR_SANDBOX</tt>); a module that decides whether the code of a %Program is
+    sandboxed checks both.
+
     @subsection sandbox_static_modules Statically Linked Modules
 
     A module compiled by qcc to a <tt>.qo</tt> object and linked into a program is registered by native code (the
