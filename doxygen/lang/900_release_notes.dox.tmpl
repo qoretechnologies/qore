@@ -1568,6 +1568,11 @@
     \c v6only key of the @ref socket_info_hash "socket information hash"
     (<a href="https://github.com/qoretechnologies/qore/issues/7951">issue 7951</a>).
 
+    @par Atomic Rename Without Replacing the Target
+    @ref Qore::rename_no_replace() "rename_no_replace()" renames a path only if the target does not exist, checking
+    and renaming atomically, so that of concurrent renames to one absent target exactly one succeeds
+    (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
+
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
     file-system access of a call to a directory by real path, pinned against concurrent path changes, in addition to
@@ -3174,6 +3179,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::mkdir() "mkdir()" and @ref Qore::mkdir_ex() "mkdir_ex()" with \c parents and
+      @ref Qore::Dir::create() "Dir::create()" failed with \c DIR-CREATE-FAILURE (\c EEXIST) when another thread or
+      process created one of the missing directories at the same time; such a directory is no longer an error
+      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
     - a call of a builtin method, or @ref Qore::Socket::poll() "Socket::poll()" on a @ref Qore::Socket "Socket" object,
       from another thread or from the destructor of a class inherited after the builtin class, while the object's
       destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another

@@ -6,12 +6,16 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires FsUtil
 %requires QUnit
 
 %exec-class MkdirTest
 
 class MkdirTest inherits QUnit::Test {
-    public {}
+    public {
+        #! the number of threads that create the same directories
+        const Threads = 12;
+    }
 
     private {
         #! the base name of the directories the test creates in the temporary directory
@@ -25,6 +29,9 @@ class MkdirTest inherits QUnit::Test {
         addTestCase("mkdirPosTest", \mkdirPosTest());
         addTestCase("mkdirNegTest", \mkdirNegTest());
         addTestCase("mkdirParentTest", \mkdirParentTest());
+        addTestCase("concurrent creation of the same parent directories", \mkdirParentConcurrentTest());
+        addTestCase("concurrent creation of the same parent directories in a sandbox",
+            \mkdirParentConcurrentSandboxTest());
 
         set_return_value(main());
     }
@@ -68,5 +75,82 @@ class MkdirTest inherits QUnit::Test {
         assertEq("DIRECTORY", hstat(dir1).type);
 
         assertEq(0, ret);
+    }
+
+    #! threads that create the same missing parent directories at the same time all succeed: a directory that
+    #! another thread created after it was found missing is not an error (qore#8069)
+    mkdirParentConcurrentTest() {
+        TmpDir tmp(unique_name + "-conc-");
+        for (int round = 0; round < 10; ++round) {
+            string path = tmp.path + DirSep + "r" + round + DirSep + "a" + DirSep + "b" + DirSep + "c";
+            list<auto> results = contend(path, NOTHING);
+            assertEq((map 0, xrange(Threads)), results, "round " + round + ": every creation succeeds");
+            assertTrue(is_dir(path));
+        }
+    }
+
+    #! the same with the directories created as a sandbox file-system policy checked them (pinned)
+    mkdirParentConcurrentSandboxTest() {
+        TmpDir tmp(unique_name + "-conc-sb-");
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(tmp.path, QSEC_ALL);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse("auto sub make(string op, string path) { try { if (op == \"mkdir\") { return mkdir(path, 0755, "
+            "True); } mkdir_ex(path, 0755, True); return 0; } catch (hash<ExceptionInfo> ex) { return ex.err; } }",
+            "sandbox");
+        for (int round = 0; round < 10; ++round) {
+            string path = tmp.path + DirSep + "r" + round + DirSep + "a" + DirSep + "b" + DirSep + "c";
+            list<auto> results = contend(path, sandbox);
+            assertEq((map 0, xrange(Threads)), results, "round " + round + ": every creation succeeds");
+            assertTrue(is_dir(path));
+        }
+    }
+
+    #! creates the directory with its parents in a thread each, all started together; half of the threads with
+    #! mkdir(), half with mkdir_ex()
+    private list<auto> contend(string path, *Program sandbox) {
+        Counter ready(Threads);
+        Counter go(1);
+        Queue q();
+        for (int i = 0; i < Threads; ++i) {
+            background makeOne(i, path, sandbox, ready, go, q);
+        }
+        ready.waitForZero();
+        go.dec();
+        hash<string, auto> by_index;
+        for (int k = 0; k < Threads; ++k) {
+            list<auto> r = q.get();
+            by_index{r[0]} = r[1];
+        }
+        list<auto> results = ();
+        for (int k = 0; k < Threads; ++k) {
+            push results, by_index{k};
+        }
+        return results;
+    }
+
+    private makeOne(int i, string path, *Program sandbox, Counter ready, Counter go, Queue q) {
+        auto result;
+        try {
+            ready.dec();
+            go.waitForZero();
+            string op = (i % 2) ? "mkdir" : "mkdir_ex";
+            if (sandbox) {
+                result = sandbox.callFunction("make", op, path);
+            } else if (op == "mkdir") {
+                result = mkdir(path, 0755, True);
+                if (result) {
+                    result = strerror();
+                }
+            } else {
+                mkdir_ex(path, 0755, True);
+                result = 0;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err + ": " + ex.desc;
+        }
+        q.push((i, result));
     }
 }

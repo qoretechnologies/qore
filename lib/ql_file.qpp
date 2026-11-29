@@ -42,10 +42,21 @@
 #ifdef _Q_WINDOWS
 #include <direct.h>
 #include <io.h>
+#include <windows.h>
 #else
 #include <climits>
 #include <cstdlib>
+#include <cstdio>
+#include <fcntl.h>
 #include <sys/param.h>
+#if defined(__linux__) && !defined(HAVE_RENAMEAT2)
+#include <sys/syscall.h>
+#endif
+#endif
+
+#if defined(__linux__) && !defined(RENAME_NOREPLACE)
+// the flag of renameat2() that refuses to replace the target (qore#8069)
+#define RENAME_NOREPLACE (1 << 0)
 #endif
 
 #ifdef HAVE_GLOB_H
@@ -108,6 +119,187 @@ static bool check_lstat(unsigned code, const QoreString& path, ExceptionSink* xs
    return (sbuf.st_mode & S_IFMT) == code;
 }
 #endif
+
+#ifndef _Q_WINDOWS
+// renames an entry without replacing the target with the atomic call of the system (qore#8069); returns -1 with
+// errno ENOSYS if the system has none
+static int q_renameat_no_replace(int odirfd, const char* oname, int ndirfd, const char* nname) {
+#if defined(HAVE_RENAMEAT2)
+   return renameat2(odirfd, oname, ndirfd, nname, RENAME_NOREPLACE);
+#elif defined(__linux__) && defined(SYS_renameat2)
+   return (int)syscall(SYS_renameat2, odirfd, oname, ndirfd, nname, RENAME_NOREPLACE);
+#elif defined(HAVE_RENAMEATX_NP) && defined(RENAME_EXCL)
+   return renameatx_np(odirfd, oname, ndirfd, nname, RENAME_EXCL);
+#else
+   (void)odirfd;
+   (void)oname;
+   (void)ndirfd;
+   (void)nname;
+   errno = ENOSYS;
+   return -1;
+#endif
+}
+
+// true if the error of the atomic call means that the system or file system does not support it
+static bool q_rename_no_replace_unsupported(int err) {
+   return err == ENOSYS || err == EINVAL || err == ENOTSUP
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+      || err == EOPNOTSUPP
+#endif
+      ;
+}
+
+// renames an entry without replacing the target (qore#8069): with the atomic call of the system, or, where it is not
+// supported, a regular file with a hard link that is made with the target name and the removal of the source
+static void q_renameat_no_replace_intern(const char* fname, int odirfd, const char* oname, int ndirfd,
+      const char* nname, const QoreStringNode* source_path, const QoreStringNode* target_path, ExceptionSink* xsink) {
+   if (!q_renameat_no_replace(odirfd, oname, ndirfd, nname)) {
+      return;
+   }
+   int err = errno;
+   if (err == EEXIST) {
+      xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
+         source_path->c_str(), target_path->c_str());
+      return;
+   }
+   // EINVAL is also the error of a rename that is invalid in itself (a directory renamed into itself, for example):
+   // if renaming the source to itself without replacing it fails with EEXIST, the call is supported and the error
+   // is the rename's own; the probe never changes anything, as its target always exists
+   if (err == EINVAL && q_renameat_no_replace(odirfd, oname, odirfd, oname) && errno == EEXIST) {
+      xsink->raiseErrnoException("RENAME-ERROR", err, "%s('%s', '%s') failed", fname, source_path->c_str(),
+         target_path->c_str());
+      return;
+   }
+   if (!q_rename_no_replace_unsupported(err)) {
+      xsink->raiseErrnoException("RENAME-ERROR", err, "%s('%s', '%s') failed", fname, source_path->c_str(),
+         target_path->c_str());
+      return;
+   }
+
+   // the fallback: a hard link fails if the target exists; it is made for regular files only, as nothing else can be
+   // renamed atomically this way
+   struct stat sbuf;
+   if (fstatat(odirfd, oname, &sbuf, AT_SYMLINK_NOFOLLOW)) {
+      xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname, source_path->c_str(),
+         target_path->c_str());
+      return;
+   }
+   if (!S_ISREG(sbuf.st_mode)) {
+      xsink->raiseException("RENAME-UNSUPPORTED", "%s('%s', '%s'): the system cannot rename the source without "
+         "replacing the target atomically (%s), and only a regular file can be renamed without the system's support; "
+         "nothing was changed", fname, source_path->c_str(), target_path->c_str(), strerror(err));
+      return;
+   }
+   if (linkat(odirfd, oname, ndirfd, nname, 0)) {
+      int lerr = errno;
+      if (lerr == EEXIST) {
+         xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
+            source_path->c_str(), target_path->c_str());
+         return;
+      }
+      if (lerr == EPERM || q_rename_no_replace_unsupported(lerr)) {
+         xsink->raiseException("RENAME-UNSUPPORTED", "%s('%s', '%s'): the system cannot rename the source without "
+            "replacing the target atomically (%s), and the file system does not support the hard link that would "
+            "rename it (%s); nothing was changed", fname, source_path->c_str(), target_path->c_str(), strerror(err),
+            strerror(lerr));
+         return;
+      }
+      xsink->raiseErrnoException("RENAME-ERROR", lerr, "%s('%s', '%s') failed", fname, source_path->c_str(),
+         target_path->c_str());
+      return;
+   }
+   if (unlinkat(odirfd, oname, 0)) {
+      int uerr = errno;
+      // the source cannot be removed: the link made is removed again, so that nothing is changed
+      unlinkat(ndirfd, nname, 0);
+      xsink->raiseErrnoException("RENAME-ERROR", uerr, "%s('%s', '%s') failed: the source cannot be removed",
+         fname, source_path->c_str(), target_path->c_str());
+   }
+}
+#endif
+
+// renames a path, optionally without replacing the target (qore#8069); rename() and rename_no_replace() make the
+// same checks of the sandbox filesystem policy, so that neither gives restricted code more reach than the other
+static void q_rename_path(const char* fname, const QoreStringNode* source_path, const QoreStringNode* target_path,
+      bool no_replace, ExceptionSink* xsink) {
+   if (source_path->empty()) {
+      xsink->raiseException("RENAME-ERROR", "empty source_path argument");
+      return;
+   }
+
+   // new file name
+   if (target_path->empty()) {
+      xsink->raiseException("RENAME-ERROR", "empty target_path argument");
+      return;
+   }
+
+   if (q_check_path(*source_path, "RENAME-ERROR", xsink) || q_check_path(*target_path, "RENAME-ERROR", xsink)) {
+      return;
+   }
+
+   // Check sandbox security restrictions
+   QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+   if (smh) {
+      // Need delete access to source
+      if (!smh->checkFilesystemAccess(source_path->c_str(), QSEC_DELETE, xsink)) {
+         return;
+      }
+      // Need create and delete access to destination (delete because rename can overwrite existing files)
+      if (!smh->checkFilesystemAccess(target_path->c_str(), QSEC_CREATE | QSEC_DELETE, xsink)) {
+         return;
+      }
+   }
+
+#ifndef _Q_WINDOWS
+   // the entries are renamed in the directories that the policy checked, pinned against a concurrent change
+   // (qore#7518)
+   if (smh) {
+      QoreSandboxPinnedPath spin, tpin;
+      if (q_sandbox_pin_path(*smh.get(), source_path->c_str(), QSEC_DELETE, true, spin, xsink)
+            || q_sandbox_pin_path(*smh.get(), target_path->c_str(), QSEC_CREATE | QSEC_DELETE, true, tpin, xsink)) {
+         if (!*xsink) {
+            xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
+               source_path->getBuffer(), target_path->getBuffer());
+         }
+         return;
+      }
+      if (no_replace) {
+         q_renameat_no_replace_intern(fname, spin.dirfd, spin.leaf.c_str(), tpin.dirfd, tpin.leaf.c_str(),
+            source_path, target_path, xsink);
+         return;
+      }
+      if (renameat(spin.dirfd, spin.leaf.c_str(), tpin.dirfd, tpin.leaf.c_str())) {
+         xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname, source_path->getBuffer(),
+            target_path->getBuffer());
+      }
+      return;
+   }
+   if (no_replace) {
+      q_renameat_no_replace_intern(fname, AT_FDCWD, source_path->c_str(), AT_FDCWD, target_path->c_str(),
+         source_path, target_path, xsink);
+      return;
+   }
+#else
+   if (no_replace) {
+      // without MOVEFILE_REPLACE_EXISTING, the move fails if the target exists
+      if (!MoveFileExA(source_path->c_str(), target_path->c_str(), 0)) {
+         DWORD err = GetLastError();
+         if (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS) {
+            xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
+               source_path->c_str(), target_path->c_str());
+         } else {
+            xsink->raiseException("RENAME-ERROR", "%s('%s', '%s') failed: Windows error %lu", fname,
+               source_path->c_str(), target_path->c_str(), (unsigned long)err);
+         }
+      }
+      return;
+   }
+#endif
+   if (rename(source_path->getBuffer(), target_path->getBuffer())) {
+      xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname, source_path->getBuffer(),
+         target_path->getBuffer());
+   }
+}
 
 static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink) {
    // a path with a NUL character names no file; it fails with EINVAL before the sandbox check
@@ -648,54 +840,70 @@ rename("/tmp/myfile", "/tmp/myfile.txt");
     @throw RENAME-ERROR empty string passed for one of the arguments or the operating system returned an error
     @throw RENAME-ERROR a path contains a NUL character; see @ref path_nul_characters
 
-    @note Some operating systems do not allow moving files between filesystems (ex Solaris)
+    @note
+    - Some operating systems do not allow moving files between filesystems (ex Solaris)
+    - an existing target is replaced; see rename_no_replace() for a rename that never replaces a target, also one
+      that is created concurrently
+
+    @see rename_no_replace()
  */
 nothing rename(string source_path, string target_path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (source_path->empty())
-      return xsink->raiseException("RENAME-ERROR", "empty source_path argument");
+   q_rename_path("rename", source_path, target_path, false, xsink);
+   return QoreValue();
+}
 
-   // new file name
-   if (target_path->empty())
-      return xsink->raiseException("RENAME-ERROR", "empty target_path argument");
+//! Renames (or moves) a file or a directory atomically without replacing an existing target
+/** The rename fails with \c PATH-EXISTS-ERROR if the target exists, also if it is created concurrently: of several
+    calls that rename to the same absent target at the same time, exactly one succeeds, and the others fail with
+    \c PATH-EXISTS-ERROR and leave their sources as they were.  The check of the target and the rename are a single
+    atomic operation of the system:
+    - on Linux, \c renameat2() with \c RENAME_NOREPLACE (any type of file, also a directory)
+    - on macOS, \c renameatx_np() with \c RENAME_EXCL (any type of file, also a directory)
+    - on Windows, \c MoveFileEx() without \c MOVEFILE_REPLACE_EXISTING
+    - where the system has no such call, or where the file system does not support it (\c renameat2() and
+      \c renameatx_np() fail with \c EINVAL, \c ENOSYS or \c ENOTSUP), a regular file is renamed by making a hard
+      link to it with the target name (which fails if the target exists) and removing the source; any other type of
+      file (a directory, for example) cannot be renamed atomically then and is refused with \c RENAME-UNSUPPORTED, as
+      is a regular file on a file system without hard links; the rename is never made without the atomic check
 
-   if (q_check_path(*source_path, "RENAME-ERROR", xsink) || q_check_path(*target_path, "RENAME-ERROR", xsink)) {
-      return QoreValue();
-   }
+    The function is subject to the same @ref Qore::SandboxManager "sandbox" filesystem policy checks as
+    @ref Qore::rename() "rename()": it needs delete access to the source and create and delete access to the target,
+    and the entries are renamed in the directories that the policy checked
 
-   // Check sandbox security restrictions
-   QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh) {
-      // Need delete access to source
-      if (!smh->checkFilesystemAccess(source_path->c_str(), QSEC_DELETE, xsink)) {
-         return QoreValue();
-      }
-      // Need create and delete access to destination (delete because rename can overwrite existing files)
-      if (!smh->checkFilesystemAccess(target_path->c_str(), QSEC_CREATE | QSEC_DELETE, xsink)) {
-         return QoreValue();
-      }
-   }
+    @param source_path the path to rename
+    @param target_path the new path, which must not exist
 
-   int rc;
-#ifndef _Q_WINDOWS
-   // the entries are renamed in the directories that the policy checked, pinned against a concurrent change
-   // (qore#7518)
-   if (smh) {
-      QoreSandboxPinnedPath spin, tpin;
-      if (q_sandbox_pin_path(*smh.get(), source_path->c_str(), QSEC_DELETE, true, spin, xsink)
-            || q_sandbox_pin_path(*smh.get(), target_path->c_str(), QSEC_CREATE | QSEC_DELETE, true, tpin, xsink)) {
-         if (!*xsink) {
-            xsink->raiseErrnoException("RENAME-ERROR", errno, "rename('%s', '%s') failed", source_path->getBuffer(),
-               target_path->getBuffer());
-         }
-         return QoreValue();
-      }
-      rc = renameat(spin.dirfd, spin.leaf.c_str(), tpin.dirfd, tpin.leaf.c_str());
-   } else
-#endif
-   rc = rename(source_path->getBuffer(), target_path->getBuffer());
-   if (rc)
-      xsink->raiseErrnoException("RENAME-ERROR", errno, "rename('%s', '%s') failed", source_path->getBuffer(), target_path->getBuffer());
+    @par Example:
+    @code{.py}
+try {
+    rename_no_replace("/tmp/upload.tmp", "/tmp/invoice.pdf");
+} catch (hash<ExceptionInfo> ex) {
+    if (ex.err == "PATH-EXISTS-ERROR") {
+        # another file with the same name arrived first
+    }
+    rethrow;
+}
+    @endcode
 
+    @throw PATH-EXISTS-ERROR the target exists; nothing was changed
+    @throw RENAME-ERROR empty string passed for one of the arguments or the operating system returned an error
+    @throw RENAME-ERROR a path contains a NUL character; see @ref path_nul_characters
+    @throw RENAME-UNSUPPORTED the system or file system cannot rename the source without replacing the target
+    atomically; nothing was changed
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow the rename
+
+    @note
+    - the rename of a regular file with the hard-link fallback makes the source and the target briefly two names of
+      the same file
+    - as with @ref Qore::rename() "rename()", a file cannot be moved to another file system (\c RENAME-ERROR,
+      \c EXDEV)
+
+    @see rename()
+
+    @since %Qore 3.0
+ */
+nothing rename_no_replace(string source_path, string target_path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
+   q_rename_path("rename_no_replace", source_path, target_path, true, xsink);
    return QoreValue();
 }
 
