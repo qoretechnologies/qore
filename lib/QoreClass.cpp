@@ -4705,6 +4705,11 @@ int BCNode::tryResolveClass(QoreClass* cls, bool raise_error) {
                         }
                         type_args.push_back(arg_type);
                     }
+                }
+                if (actual < expected) {
+                    // Explicit arguments belong to the inherits clause. Omitted arguments come from the
+                    // parent declaration and use its namespace and type parameters (#7230).
+                    QoreParseClassHelper parent_context(qc);
                     for (size_t i = actual; i < expected; ++i) {
                         std::unique_ptr<QoreParseTypeInfo> default_pti(
                             qore_parse_type_string_to_pti(qc->getTypeParameterDefaultType(i)));
