@@ -40692,6 +40692,8 @@ static QoreValue f_dbg_sandbox_fail_next_resolutions(const QoreListNode* params,
 static QoreValue f_dbg_fail_next_call_site_records(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     qore_dbg_fail_next_call_site_records(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
 //! Makes the next count owner contexts of objects that trusted class code creates in a method of an object that a
 //! sandbox owns fail as if no memory could be allocated
 /** Tests that such an object is then refused to every sandboxed caller and to trusted code that serves one (qore#7921)
