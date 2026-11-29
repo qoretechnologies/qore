@@ -81,17 +81,30 @@ public class HttpWebSocketTlsWriteWaitsReadTest inherits QUnit::Test {
         int deadline = clock_getmillis() + bound_ms;
         while (True) {
             *hash<SocketPollInfo> pi = op.continuePoll();
-            if (peer.isDataAvailable(0)) {
-                return True;
+            if (op.goalReached() || !pi) {
+                return peer.isDataAvailable(0);
             }
-            int remaining = deadline - clock_getmillis();
-            if (op.goalReached() || !pi || remaining <= 0) {
-                return False;
-            }
-            if (!Socket::poll((pi,), milliseconds(remaining))) {
-                # what the operation waits for does not happen: it is not driven again, as a later pass is not
-                # one that the I/O controller would run
-                return False;
+            # waits for the peer's data, which can arrive after a pass, or for what the operation waits for; the
+            # operation is driven again only for the latter, as the I/O controller would
+            while (True) {
+                if (peer.isDataAvailable(0)) {
+                    return True;
+                }
+                int remaining = deadline - clock_getmillis();
+                if (remaining <= 0) {
+                    return False;
+                }
+                *list<hash<SocketPollInfo>> ready = Socket::poll((pi, <SocketPollInfo>{
+                    "socket": peer,
+                    "events": SOCK_POLLIN,
+                }), milliseconds(remaining));
+                if (!ready) {
+                    # neither comes: the operation stalls
+                    return False;
+                }
+                if (select ready, $1.socket == pi.socket) {
+                    break;
+                }
             }
         }
     }
