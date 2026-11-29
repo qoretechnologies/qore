@@ -4439,6 +4439,20 @@ DLLLOCAL const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool
 */
 DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink);
 
+//! Returns an empty list for the evaluated arguments of a call that the IR interpreter makes through the call's node
+/** The list is one of the thread's spare implicit argument lists if it has one (see thread_pop_implicit_args()), so
+    that such a call allocates no argument list (qore#8056): the arguments of a call are the implicit arguments of the
+    code that it calls.  The caller releases it with thread_release_call_args() when the call has returned.
+*/
+DLLLOCAL QoreListNode* thread_take_call_args();
+
+//! Releases the argument list of a call taken with thread_take_call_args() when the call has returned
+/** The values are released in their order, as the release of the list releases them.  A list that the thread holds
+    alone (the code that was called kept no reference to <tt>$argv</tt>) is kept empty as a spare list instead of being
+    freed; a list that code kept stays that code's, with its values (qore#8056).
+*/
+DLLLOCAL void thread_release_call_args(QoreListNode* args, ExceptionSink* xsink);
+
 DLLLOCAL LocalVarValue* thread_find_lvar(const char* id);
 DLLLOCAL LocalVarValue* thread_try_find_lvar(const char* id);
 DLLLOCAL LocalVarValue* thread_find_lvar(const LocalVar* local);

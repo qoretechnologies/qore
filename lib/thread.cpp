@@ -6262,6 +6262,36 @@ void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
     argv->deref(xsink);
 }
 
+// documented in qore_thread_intern.h
+QoreListNode* thread_take_call_args() {
+    ThreadData* td = thread_data.get();
+    if (td->spare_implicit_argv_count) {
+        QoreListNode* args = td->spare_implicit_argv[--td->spare_implicit_argv_count];
+        qore_list_private::prepareReuse(*args);
+        return args;
+    }
+    QoreListNode* args = new QoreListNode(autoTypeInfo);
+    qore_list_private::get(*args)->implicit_argv = true;
+    return args;
+}
+
+// documented in qore_thread_intern.h
+void thread_release_call_args(QoreListNode* args, ExceptionSink* xsink) {
+    // the values are released before the list goes to the spare lists, so that code that their destructors run takes
+    // another spare list or a new one if it needs one
+    if (qore_list_private::releaseForReuse(*args, xsink)) {
+        assert(args->reference_count() == 1);
+        assert(args->empty());
+        ThreadData* td = thread_data.get();
+        if (td->spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV) {
+            td->spare_implicit_argv[td->spare_implicit_argv_count++] = args;
+            return;
+        }
+        // the spare lists are full: the empty list is freed, which runs no code
+    }
+    args->deref(xsink);
+}
+
 bool runtime_in_object_method(const char* name, const QoreObject* o) {
     ThreadData* td = thread_data.get();
     return (td->current_obj == o && td->current_code == name) ? true : false;
