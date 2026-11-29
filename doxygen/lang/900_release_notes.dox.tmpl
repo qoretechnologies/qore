@@ -102,6 +102,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
+    A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
+    path in its own parse directives, cannot take a library module's name and is private to that code, also when trusted
+    code loads it for that code; load library modules by their name (see @ref program_creator_restrictions;
+    <a href="https://github.com/qoretechnologies/qore/issues/7908">issue 7908</a>).
+
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
     error otherwise (ex: a class type), also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof

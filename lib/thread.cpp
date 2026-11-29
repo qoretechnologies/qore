@@ -8823,6 +8823,23 @@ bool qore_caller_is_untrusted_module_loader() {
     return qore_caller_is_untrusted();
 }
 
+bool qore_switch_target_is_untrusted_module_loader() {
+    ThreadData* td = thread_data.get();
+    // only the target that the walk of the module loader's decisions leaves out (see
+    // qore_caller_program_creation_restrictions_intern())
+    if (!td || !td->switch_helper || !td->switch_helper->isSwitchTarget(td->current_pgm, td->current_pgm_ctx)) {
+        return false;
+    }
+    // the walk with the target counted, as for the restrictions that the Program of a module takes; fails closed
+    QoreParseOptions restrictions;
+    bool lock;
+    return qore_caller_program_creation_restrictions_intern(restrictions, lock, false) || restrictions;
+}
+
+bool qore_caller_or_switch_target_is_untrusted_module_loader() {
+    return qore_caller_is_untrusted_module_loader() || qore_switch_target_is_untrusted_module_loader();
+}
+
 bool qore_caller_is_restricted_or_untrusted() {
     // the in-module domain only marks the Programs of modules
     static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
@@ -10867,12 +10884,16 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
         // the code that loads the library module, which nested loads are checked for (see
         // qore_caller_is_untrusted_module_loader(): any sandbox, qore#7745, and restricted code below module code,
         // qore#7860)
-        const bool untrusted = qore_caller_is_untrusted_module_loader();
+        const bool caller_untrusted = qore_caller_is_untrusted_module_loader();
+        // and trusted code that loads it for a restricted target Program of a parse or module load in another Program,
+        // whose restrictions the walk counted (qore#7908): the module is loaded for that Program's code
+        const bool target_untrusted = !caller_untrusted && qore_switch_target_is_untrusted_module_loader();
+        const bool untrusted = caller_untrusted || target_untrusted;
         // and whether it is restricted as well, for the rules that restrict what code may do (qore#7737): also when
         // only the walk of the restrictions of the calling code finds restricted code (below module code, qore#7860),
         // so that the loads that the initialization makes see it behind the barrier; fails closed
-        bool restricted = false;
-        if (untrusted) {
+        bool restricted = target_untrusted;
+        if (caller_untrusted) {
             restricted = qore_caller_is_restricted_or_untrusted();
             if (!restricted) {
                 QoreParseOptions restrictions;
