@@ -29,6 +29,7 @@
     information.
 */
 
+#include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/QoreAOTBinary.h"
 #include "qore/intern/QoreIR.h"
 
@@ -1995,6 +1996,13 @@ static bool skipAOTSerializedValue(const QoreAOTBinaryReader& reader,
 
         case QoreAOTValueTag::VT_CHAR:
             return skip_fixed(4, "char value");
+
+        case QoreAOTValueTag::VT_AMBIENT_DATE:
+            if (reader.getHeader().version < QORE_AOT_AMBIENT_DATE_VERSION) {
+                error = "ambient date literal in an earlier AOT format";
+                return false;
+            }
+            return skip_fixed(11, "ambient date literal");
 
         case QoreAOTValueTag::VT_ABS_DATE:
             return skip_fixed(16, "absolute date value");
@@ -4334,6 +4342,17 @@ bool QoreAOTBinaryWriter::writeValue(const QoreValue& v) {
                 writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_NOTHING));
                 return true;
             }
+            if (const auto* literal = dynamic_cast<const QoreAmbientDateLiteral*>(dt)) {
+                writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_AMBIENT_DATE));
+                writeU16(literal->year);
+                writeU8(literal->month);
+                writeU8(literal->day);
+                writeU8(literal->hour);
+                writeU8(literal->minute);
+                writeU8(literal->second);
+                writeU32(literal->us);
+                return true;
+            }
             if (dt->isRelative()) {
                 writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_REL_DATE));
                 // For relative dates, store individual components
@@ -5636,6 +5655,26 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
                 return QoreValue();
             }
             return QoreValue::makeStringValue(str, len, QEM.findCreate(enc_name));
+        }
+
+        case QoreAOTValueTag::VT_AMBIENT_DATE: {
+            if (getHeader().version < QORE_AOT_AMBIENT_DATE_VERSION || end - ptr < 11) {
+                error = "invalid ambient date literal record";
+                return QoreValue();
+            }
+            int year = readU16(ptr);
+            int month = *ptr++;
+            int day = *ptr++;
+            int hour = *ptr++;
+            int minute = *ptr++;
+            int second = *ptr++;
+            uint32_t us = readU32(ptr);
+            if (year > 9999 || month > 99 || day > 99 || hour > 99 || minute > 99 || second > 99 || us > 999999) {
+                error = "invalid civil fields in ambient date literal";
+                return QoreValue();
+            }
+            return QoreValue(DateTimeNode::makeAbsolute(loading_pgm ? loading_pgm->currentTZ() : currentTZ(),
+                year, month, day, hour, minute, second, us));
         }
 
         case QoreAOTValueTag::VT_ABS_DATE: {

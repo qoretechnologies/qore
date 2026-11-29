@@ -165,7 +165,7 @@ class SetTimeZoneCompiledTest inherits QUnit::Test {
         assertEq(0, rc, output);
         foreach string zone in ("America/New_York", "UTC") {
             string cmd = sprintf("TZ=%s %s --enable-debug --exec-mode=%s -l TzAmbient -e %s", zone,
-                shellQuote(qore_bin), mode, shellQuote("printf(\"%y\\n\", TzAmbient::dates());"));
+                shellQuote(qore_bin), mode, shellQuote("sub probe() { printf(\"%y\\n\", TzAmbient::dates()); } probe(); probe();"));
             string reference = ExecModeHarness::run("QORE_MODULE_DIR=" + shellQuote(get_script_dir()) + " " + cmd);
             assertEq(reference, ExecModeHarness::run("QORE_MODULE_DIR=" + shellQuote(dir) + " " + cmd),
                 mode + " loading in " + zone);

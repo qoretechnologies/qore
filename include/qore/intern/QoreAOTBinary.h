@@ -1486,6 +1486,8 @@ struct QoreAOTCallRelocations {
 };
 
 //! Value type tags for serialized constant values
+constexpr uint16_t QORE_AOT_AMBIENT_DATE_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
+
 enum class QoreAOTValueTag : uint8_t {
     VT_NOTHING    = 0,
     VT_NULL       = 1,
@@ -1537,6 +1539,8 @@ enum class QoreAOTValueTag : uint8_t {
     //! String in an encoding other than UTF-8 (from format version 24).
     //! Encoded as byte length(u32) + string offset(u32) + encoding name offset(u32).
     VT_STRING_ENC = 22,
+    //! Civil date resolved in the loading Program: year(u16), month/day/hour/minute/second(u8), microseconds(u32).
+    VT_AMBIENT_DATE = 23,
 };
 
 //! Returns true if a string constant cannot be an AOTExprKind::CONST_STRING (see format version 24)
