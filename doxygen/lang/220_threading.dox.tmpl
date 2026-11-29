@@ -697,6 +697,15 @@ background sub () {
     @ref Qore::Thread::CancellationScope::cancel() "CancellationScope::cancel()" needs thread control, as
     @ref Qore::cancel_thread() "cancel_thread()" does.
 
+    A scope that the code of a sandboxed %Program creates is released when the call into that %Program returns, also
+    when the code runs in another %Program (a method of its class imported there, for example).  During that call
+    the scope bounds all the code that the call runs, including host and module code that the sandboxed code calls,
+    so its request can be raised in that code (without the scope's reason and ID).  A
+    @ref Qore::cancel_thread() "cancel_thread()" request of a sandboxed %Program is raised in the same code, as it
+    applies to the threads in any call that originated in the %Program; it is bound to the %Program, while the
+    request of a scope is bound to the call that created the scope and ends with it.  Host code that sandboxed code
+    can call must therefore be exception-safe at its cancellation points, as it must be for any cancellation.
+
     Sandboxed code never runs with cancellation deferred: @ref Qore::defer_thread_cancel() "defer_thread_cancel()"
     called by sandboxed code only calls its code, and when trusted code defers cancellation (in
     @ref Qore::defer_thread_cancel() "defer_thread_cancel()", in the @ref cancel_destructors "destructor of a trusted class",

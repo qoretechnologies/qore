@@ -36,6 +36,7 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/qore_thread_intern.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <cstring>
@@ -128,9 +129,12 @@ void QoreWatchdog::afterFork() {
     // requests again: see qore_cancel_after_fork()), and their references are dropped without the lock, which the
     // last dereference takes
     std::vector<QoreTimedEvent*> left;
+    QoreTimedEvent* fired;
     {
         AutoLocker al(lck);
         left.swap(firing);
+        fired = in_flight;
+        in_flight = nullptr;
         if (!events.empty() && ensureStartedLocked()) {
             // the events of the forking thread do not come; the next timed event fails closed if the thread still
             // cannot be started
@@ -139,6 +143,9 @@ void QoreWatchdog::afterFork() {
     }
     for (QoreTimedEvent* event : left) {
         event->derefEvent();
+    }
+    if (fired) {
+        fired->derefEvent();
     }
 }
 
@@ -196,15 +203,26 @@ void QoreWatchdog::run() {
             // the events handled so far are fired below; the rest stay scheduled and are handled in the next
             // iteration
         }
-        // each event is taken out of firing under the lock before it is fired: a child created with fork() meanwhile
-        // drops the references of the events left there (afterFork()), and never one that this thread still holds
+        // the events are fired in the order handled
+        std::reverse(firing.begin(), firing.end());
+        // each event is moved from firing to in_flight under the lock and fired without it; its reference is then
+        // dropped under the lock when it is not the last one, so a child created with fork() meanwhile finds every
+        // reference that this thread holds in firing or in_flight and drops it (afterFork()).  The last reference
+        // is dropped without the lock, which the destructor takes: a child created between its removal from
+        // in_flight and its deletion does not free the event, which nothing else references
         while (!firing.empty()) {
             QoreTimedEvent* event = firing.back();
             firing.pop_back();
+            in_flight = event;
             sl.unlock();
             event->fireEvent();
-            event->derefEvent();
             sl.lock();
+            in_flight = nullptr;
+            if (!event->derefEventNotLast()) {
+                sl.unlock();
+                event->derefEvent();
+                sl.lock();
+            }
         }
     }
 }

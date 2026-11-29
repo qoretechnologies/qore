@@ -163,6 +163,11 @@ public:
         deref();
     }
 
+    //! Dereferences the budget for the watchdog unless the reference is its last; see QoreTimedEvent
+    DLLLOCAL bool derefEventNotLast() override {
+        return derefNotLast(refs);
+    }
+
     //! Expires the budget at its deadline, or measures the CPU time of its threads; see QoreTimedEvent
     DLLLOCAL int64 onEvent(int64 now) override;
 

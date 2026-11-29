@@ -73,6 +73,8 @@ class CancellationScopeTest inherits QUnit::Test {
             "sandbox planted scope": "active:False,fire:False,host:none,later-cancel:False,host-after:none",
             "sandbox planted cap": "planted:1024,host:10",
             "sandbox redacted": "info:scope:False:False,arg:scope:False:False,desc:False,own:True",
+            "foreign sandbox planted scope": "active:False,fire:False,host:none,later-cancel:False,host-after:none",
+            "foreign sandbox creator": "own:True:True,host:False:False",
             "fork republish": Option::HAVE_LIBRARY_DEBUGGING ? "THREAD-CANCELLED/scope/before fork/requested" : "skipped",
             "fork tid release": Option::HAVE_LIBRARY_DEBUGGING ? "released:True" : "skipped",
         };

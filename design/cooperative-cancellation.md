@@ -1337,6 +1337,18 @@ deferred.  `cancel()` of a scope of another thread needs thread control (`PO_NO_
 memory of a scope is charged to the memory limit of the sandbox call that creates it, and a thread can have at most
 1024 linked scopes (`CANCELLATION-SCOPE-ERROR`), which bounds the watchdog events per thread.
 
+**Call barrier.**  A call into a sandboxed `Program` bounds the scopes that it links: the Program switch
+(`ProgramThreadCountContextHelper::enterSwitched()`) increments `ThreadData::cancel_scope_call_depth` and sets
+`EXIT_SCOPE_BARRIER`, and its exit (`finishExitWork()`) decrements it and releases the scopes linked deeper
+(`releaseCancelScopesAbove()`; the list is ordered by depth).  Code of a sandboxed `Program` that runs in another
+`Program` without a switch (qore#7202: code whose `Program` released it, such as a method of a class imported into
+another `Program`) takes the same barrier in `qore_thread_push_foreign_code_entry()` and
+`qore_thread_pop_foreign_code_entry()` (`ForeignCodeEntrySwitch::scope_barrier`).  The creator of a scope, and the
+`Program` that its reason and ID are given to, is the `Program` whose code runs (`qore_cancel_scope_code_program_id()`:
+`qore_foreign_calling_code_program()`, else the current `Program`).  During the call, the scope bounds all the code
+that the call runs, also host and module code that the sandboxed code calls, as a `cancel_thread()` request of the
+sandbox applies to any call that originated in it (`cancel_scope_applies()`); the scope's request ends with the call.
+
 ### Thread Cleanup and Worker Recycling
 
 A cancellation request applies to the code it was aimed at, and no further.  Once that code has
