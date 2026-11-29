@@ -2567,6 +2567,19 @@ void qore_program_private_base::newProgram() {
 #endif
 }
 
+bool qore_program_private_base::libraryMayDefine(const char* name) const {
+    if (!strcmp(name, "QoreDebug")) {
+        return true;
+    }
+    for (const auto& i : pomaps.pomap) {
+        if (i.second && !strcmp(i.second, name)) {
+            return true;
+        }
+    }
+    QoreNamespace* ns = QoreNS ? QoreNS->findLocalNamespace("Option") : nullptr;
+    return ns && qore_ns_private::getConstantList(ns).inList(name);
+}
+
 void qore_program_private_base::setCreatorChain(const QoreProgram& creator) {
     assert(creator_ids.empty());
     // the creator chain: the creator first, then the Programs that created it

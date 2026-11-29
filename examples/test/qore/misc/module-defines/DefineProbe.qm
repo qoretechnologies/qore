@@ -1,0 +1,46 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A module whose code depends on parse defines (qore#5810); see module-defines.qtest
+
+%modern
+
+module DefineProbe {
+    version = "1.0";
+    desc = "test module whose code depends on parse defines";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+%define DefineProbeOwn
+
+public namespace DefineProbe {
+#! True if the module's code was parsed with the define that the requiring Program sets
+public bool sub sees_host() {
+%ifdef DefineProbeHost
+    return True;
+%else
+    return False;
+%endif
+}
+
+#! True if the module's code was parsed with its own define
+public bool sub sees_own() {
+%ifdef DefineProbeOwn
+    return True;
+%else
+    return False;
+%endif
+}
+
+#! True if the module's code was parsed with Qore's builtin defines
+public bool sub sees_builtin() {
+%ifdef QoreVersionMajor
+    return True;
+%else
+    return False;
+%endif
+}
+}
