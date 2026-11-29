@@ -26682,6 +26682,18 @@ static QoreValue f_dbg_http_idle_clock_offset(const QoreListNode* params, Runtim
     return QoreValue();
 }
 
+//! Debug-only: returns the number of times an HTTP/1 connection started its keep-alive idle time after a response
+static QoreValue f_dbg_http_idle_entries(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_http_idle_entries();
+}
+
+//! Debug-only: waits until HTTP/1 connections started their keep-alive idle time after a response at least the given
+//! number of times (see dbg_http_idle_entries()); False if the wait timed out (qore#7855)
+static QoreValue f_dbg_http_wait_idle_entries(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_wait_http_idle_entries(get_param_value(params, 0).getAsBigInt(),
+        get_param_value(params, 1).getAsBigInt());
+}
+
 //! Debug-only: makes the next hold of a timer callback fail as if its memory could not be allocated
 static QoreValue f_dbg_async_io_fail_next_timer_hold(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -41482,6 +41494,12 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, QoreValue(false), "enqueue_only", bigIntTypeInfo, QoreValue((int64)0), "after");
     qns.addBuiltinVariant("dbg_http_idle_clock_offset", f_dbg_http_idle_clock_offset,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "offset");
+    qns.addBuiltinVariant("dbg_http_idle_entries", f_dbg_http_idle_entries,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_http_wait_idle_entries", f_dbg_http_wait_idle_entries,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_wait_held_timer_callbacks", f_dbg_async_io_wait_held_timer_callbacks,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
