@@ -8,6 +8,8 @@
 # its own module path (ARGV[0] is this directory), and a module (ARGV[2]) is requested by its name as ARGV[1] says:
 # - "requires", "try-module": by a %requires or %try-module directive of the restricted code, which prepends
 #   ../program-creator-restrictions-tenant (not a directory of library code) to its module path;
+# - "requires-path", "try-path": by the path ARGV[4] in a %requires or %try-module directive of the restricted code
+#   (a source module, a separated module's directory or a compiled module);
 # - "append": as "requires", but the restricted code appends the directory;
 # - "spelling": as "requires", with another spelling of the directory;
 # - "subdir": as "requires", with the subdirectory old/ of this directory of library code, which has an older copy of
@@ -19,7 +21,8 @@
 # - "cross-tenant": as "shared", the second one with ../program-creator-restrictions-tenantb, which has a module of
 #   the same name;
 # - "host-inherit": by a %requires directive of a restricted Program that trusted code creates and parses, which
-#   prepended ../program-creator-restrictions-host to its own module path: the restricted Program inherits it
+#   prepended ../program-creator-restrictions-host to its own module path: the restricted Program inherits it, and a
+#   library module loaded for it searches it too
 # prints the result for the restricted code, and which module this code gets when it loads the module named ARGV[3]
 # (by default the module requested) by its name afterwards
 
@@ -37,9 +40,12 @@ string sub source(string dir) {
     string get = sprintf("string sub get() { return call_function('%s::who'); }\n", name);
     switch (how) {
         case "try-module":
+        case "try-path":
             return src + sprintf("%%try-module %s\n%%define PcrDirectiveFailed\n%%endtry\n"
                 "string sub get() {\n%%ifdef PcrDirectiveFailed\n    return 'not loaded';\n%%else\n"
-                "    return call_function('%s::who');\n%%endif\n}\n", name, name);
+                "    return call_function('%s::who');\n%%endif\n}\n", how == "try-path" ? ARGV[4] : name, name);
+        case "requires-path":
+            return src + sprintf("%%requires %s\n", ARGV[4]) + get;
         case "load-module":
         case "fail":
             return src + get;
