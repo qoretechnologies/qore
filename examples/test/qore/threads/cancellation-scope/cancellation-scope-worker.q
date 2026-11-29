@@ -143,6 +143,81 @@ string sub many_scopes(int n) {
 }
 ";
 
+#! the code of a sandboxed Program whose class is imported into a Program of the host: its methods enter the
+#! sandboxed Program when the host's code calls them (qore#7202)
+const ForeignSandboxedSource = "
+%modern
+
+public class ScopeKeeper {
+    public {
+        *CancellationScope kept;
+    }
+
+    # creates a scope that the object keeps after the call returns
+    CancellationScope keep() {
+        kept = new CancellationScope(1s, \"kept\");
+        return kept;
+    }
+
+    # requests the scope kept
+    bool cancelKept(string reason) {
+        return kept.cancel(reason);
+    }
+
+    # what the code itself and host code that it calls see of the request of a scope that it created
+    string ownScope(code probe) {
+        CancellationScope s(NOTHING, \"tenant secret\");
+        s.cancel(\"tenant reason\");
+        *hash<auto> own = thread_cancel_info();
+        *hash<auto> host = probe();
+        s.release();
+        return sprintf(\"own:%y:%y,host:%y:%y\", exists own.reason, exists own.scope_id, exists host.reason,
+            exists host.scope_id);
+    }
+}
+
+sub export_to(Program target) {
+    target.importClass(\"ScopeKeeper\");
+}
+";
+
+#! the code of the host's Program that the class of ForeignSandboxedSource is imported into
+const HostSource = "
+%modern
+
+sub cp() {
+    for (int i = 0; i < 1; ++i) {
+    }
+}
+
+string sub at_cp() {
+    try {
+        cp();
+        return \"none\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# fire: fires the deadline of the scope as the watchdog does
+string sub planted(code fire) {
+    ScopeKeeper o();
+    CancellationScope s = o.keep();
+    list<string> l = ();
+    l += sprintf(\"active:%y\", s.isActive());
+    l += sprintf(\"fire:%y\", fire(s));
+    l += \"host:\" + at_cp();
+    l += sprintf(\"later-cancel:%y\", o.cancelKept(\"later\"));
+    l += \"host-after:\" + at_cp();
+    return l.join(\",\");
+}
+
+string sub creator() {
+    ScopeKeeper o();
+    return o.ownScope(*hash<auto> sub () { return thread_cancel_info(); });
+}
+";
+
 # a cancellation point
 sub cp() {
     for (int i = 0; i < 1; ++i) {
@@ -855,6 +930,30 @@ sub sandbox() {
     }));
 }
 
+#! scopes that the methods of a sandbox's class create when the code of the host's Program that the class is imported
+#! into calls them: each call is bounded as a call into the sandbox, and the sandbox is the scopes' creator (the code
+#! of a sandboxed Program that runs in another Program without entering it is tested by run_unit_tests():
+#! ut_cancel_scope_foreign_code())
+sub foreign_sandbox() {
+    SandboxManager sm();
+    Program tenant(PO_NO_THREAD_CONTROL | PO_NEW_STYLE);
+    tenant.setSandboxManager(sm);
+    tenant.parse(ForeignSandboxedSource, "tenant");
+    Program host_pgm(PO_NEW_STYLE);
+    tenant.callFunction("export_to", host_pgm);
+    # the host's code calls the methods in its own Program
+    host_pgm.parse(HostSource, "host-program");
+
+    # the scope that the call keeps is released when the call returns: its deadline never cancels the host's code
+    # that runs on the thread after the call, and a later call cannot request it
+    code fire = bool sub (CancellationScope s) {
+        return Counted ? call_function("dbg_cancel_scope_fire", s) : False;
+    };
+    out("foreign sandbox planted scope", in_thread(string sub () { return host_pgm.callFunction("planted", fire); }));
+    # the sandbox's code sees the reason and the ID of its own scope; the host's code that it calls does not
+    out("foreign sandbox creator", in_thread(string sub () { return host_pgm.callFunction("creator"); }));
+}
+
 #! a request won but not published when the process forks is made again for the forking thread in the child
 sub fork_republish() {
     if (!Counted) {
@@ -936,5 +1035,6 @@ limits_only_wait();
 clear_window();
 fast_path();
 sandbox();
+foreign_sandbox();
 fork_republish();
 fork_tid_release();

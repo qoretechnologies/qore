@@ -1273,6 +1273,9 @@ public:
     struct ForeignCodeEntrySwitch {
         const ProgramThreadCountContextHelper* ctx;
         size_t pch_count;
+        //! true if the code's Program is sandboxed: the cancellation scopes that the code links are released when the
+        //! entry is removed (see cancel_scope_call_depth)
+        bool scope_barrier = false;
     };
     std::vector<ForeignCodeEntrySwitch> foreign_code_entry_switches;
     // A Program switch which would otherwise hide a restriction on loading native code.
@@ -9344,6 +9347,13 @@ int qore_thread_push_foreign_code_entry(const QoreProgram* code_pgm, ExceptionSi
         }
         return -1;
     }
+    // the code of a sandboxed Program that runs in another Program enters no Program context, so the barrier of the
+    // cancellation scopes that a Program switch into it sets (ProgramThreadCountContextHelper::enterSwitched()) is set
+    // here: the scopes that the code links are released when its entry is removed
+    if (qore_program_is_sandboxed(code_pgm)) {
+        td->foreign_code_entry_switches.back().scope_barrier = true;
+        ++td->cancel_scope_call_depth;
+    }
     return 0;
 }
 
@@ -9359,7 +9369,13 @@ void qore_thread_pop_foreign_code_entry(const QoreProgram* code_pgm) {
             assert(i == entries.size());
             entries.erase(entries.begin() + (i - 1));
             assert(td->foreign_code_entry_switches.size() == entries.size() + 1);
+            bool scope_barrier = td->foreign_code_entry_switches[i - 1].scope_barrier;
             td->foreign_code_entry_switches.erase(td->foreign_code_entry_switches.begin() + (i - 1));
+            if (scope_barrier) {
+                assert(td->cancel_scope_call_depth);
+                --td->cancel_scope_call_depth;
+                td->releaseCancelScopesAbove(td->cancel_scope_call_depth);
+            }
             return;
         }
     }
@@ -18298,6 +18314,15 @@ QoreHashNode* qore_make_thread_cancel_info(const qore_cancel_scope* scope, const
     return h.release();
 }
 
+//! Returns the ID of the Program whose code the current thread runs, for cancellation scopes: the Program that compiled
+//! the code that runs in another Program (qore#7202), or the current Program
+static qore_program_id_t qore_cancel_scope_code_program_id(ThreadData* td) {
+    if (const QoreProgram* code_pgm = qore_foreign_calling_code_program()) {
+        return code_pgm->getProgramId();
+    }
+    return qore_current_program_id(td);
+}
+
 //! Raises THREAD-CANCELLED for an external request (\a scope nullptr) or the request of a scope
 /** The reason and the ID of a scope are given only where the code of the Program that created it runs (\a full);
     any other code sees that a scope was requested, and whether by its deadline
@@ -18362,7 +18387,7 @@ static bool qore_check_scope_cancel(ThreadData* td, int tid, ExceptionSink* xsin
     }
     if (xsink) {
         qore_raise_thread_cancelled(xsink, operation, tid, scope, nullptr,
-            scope->isCreatorProgram(qore_current_program_id(td)));
+            scope->isCreatorProgram(qore_cancel_scope_code_program_id(td)));
     }
     return true;
 }
@@ -18901,7 +18926,7 @@ QoreHashNode* qore_thread_cancel_info() {
         if (td) {
             if (const qore_cancel_scope* scope = qore_find_requested_scope(td)) {
                 return qore_make_thread_cancel_info(scope, nullptr, tid,
-                    scope->isCreatorProgram(qore_current_program_id(td)));
+                    scope->isCreatorProgram(qore_cancel_scope_code_program_id(td)));
             }
         }
     }
@@ -19114,7 +19139,7 @@ qore_cancel_scope* qore_cancel_scope_enter(int64 timeout_ms, const char* reason,
         return nullptr;
     }
     // the reason and the ID of the scope are given to the code of this Program only
-    scope->setCreatorProgramId(qore_current_program_id(td));
+    scope->setCreatorProgramId(qore_cancel_scope_code_program_id(td));
     // the list's reference
     scope->ref();
     td->linkCancelScope(scope);

@@ -18077,6 +18077,78 @@ static void ut_scope_class_frames(UnitTestCounters& c, QoreProgram* parent) {
 
 //! Code compiled in a sandboxed Program that runs in another Program counts as the code of the sandboxed Program
 //! for the update scopes of shared objects (also while it runs the code that it called and after the scope opened),
+//! a cancellation scope that code compiled in a sandboxed Program creates where it runs in another Program (a foreign
+//! code entry, which enters no Program context) is released when the code's entry is removed, as at the return of a
+//! call into the sandboxed Program, and the Program that compiled the code is its creator (qore#7941 with qore#7202)
+static void ut_cancel_scope_foreign_code(UnitTestCounters& c, QoreProgram* parent) {
+    ExceptionSink xsink;
+    auto make_pgm = [parent]() -> QoreProgram* {
+        return parent ? new QoreProgram(parent, QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS))
+            : new QoreProgram(QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS));
+    };
+    QoreProgram* host = make_pgm();
+    QoreProgram* tenant = make_pgm();
+    QoreProgram* other = make_pgm();
+    QoreSandboxManager* sm = new QoreSandboxManager;
+    tenant->setSandboxManager(sm);
+    auto foreign_override = [](const QoreProgram* code_pgm) -> QoreCallParseOptionsOverride {
+        QoreCallParseOptionsOverride o;
+        o.code_pgm = code_pgm;
+        return o;
+    };
+    {
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        UT_ASSERT(c, !xsink, "foreign scope: the host is entered");
+        // a scope of the host's own code, which the foreign code's entry does not bound
+        qore_cancel_scope* own = qore_cancel_scope_enter(-1, "own", &xsink);
+        UT_ASSERT(c, own && !xsink, "foreign scope: the host's scope is created");
+        qore_cancel_scope* kept = nullptr;
+        qore_cancel_scope* not_sandboxed = nullptr;
+        {
+            // the tenant's code runs in the host, as a call of a user variant runs it (UserVariantExecHelper)
+            ProgramThreadCountContextHelper foreign_ctx(&xsink, host, true);
+            UT_ASSERT(c, !foreign_ctx.holdForeignCodeProgram(tenant, &xsink), "foreign scope: the tenant is held");
+            RuntimeParseOptionsOverrideHelper po(foreign_override(tenant));
+            kept = qore_cancel_scope_enter(-1, "kept", &xsink);
+            UT_ASSERT(c, kept && !xsink, "foreign scope: the tenant's code creates a scope");
+            if (kept) {
+                UT_ASSERT(c, kept->isCreatorProgram(tenant->getProgramId()),
+                    "foreign scope: the tenant is the creator of the scope");
+                UT_ASSERT(c, !kept->isCreatorProgram(host->getProgramId()),
+                    "foreign scope: the host is not the creator of the scope");
+                UT_ASSERT(c, kept->isActive(), "foreign scope: the scope is active in the call");
+            }
+        }
+        UT_ASSERT(c, kept && !kept->isActive(),
+            "foreign scope: the scope is released when the tenant's code has been left");
+        UT_ASSERT(c, kept && !qore_cancel_scope_cancel(kept, "later"),
+            "foreign scope: the released scope cannot be requested");
+        UT_ASSERT(c, own && own->isActive(), "foreign scope: the host's scope stays active");
+        {
+            // code of a Program that is not sandboxed sets no barrier: its scope bounds its caller's code as well
+            ProgramThreadCountContextHelper foreign_ctx(&xsink, host, true);
+            UT_ASSERT(c, !foreign_ctx.holdForeignCodeProgram(other, &xsink), "foreign scope: the other is held");
+            RuntimeParseOptionsOverrideHelper po(foreign_override(other));
+            not_sandboxed = qore_cancel_scope_enter(-1, "not sandboxed", &xsink);
+            UT_ASSERT(c, not_sandboxed && !xsink, "foreign scope: the other's code creates a scope");
+            UT_ASSERT(c, not_sandboxed && not_sandboxed->isCreatorProgram(other->getProgramId()),
+                "foreign scope: the other is the creator of its scope");
+        }
+        UT_ASSERT(c, not_sandboxed && not_sandboxed->isActive(),
+            "foreign scope: the scope of code that is not sandboxed stays active");
+        qore_cancel_scope_leave(not_sandboxed);
+        qore_cancel_scope_leave(kept);
+        qore_cancel_scope_leave(own);
+    }
+    UT_ASSERT(c, !xsink, "foreign scope: no exception");
+    xsink.clear();
+    sm->deref(nullptr);
+    other->waitForTerminationAndDeref(&xsink);
+    tenant->waitForTerminationAndDeref(&xsink);
+    host->waitForTerminationAndDeref(&xsink);
+    xsink.clear();
+}
+
 //! the per-Program cache, the check of a builtin's caller and the Program of the calling code (qore#7202)
 /** The code is entered as a call of a user variant enters it (a context that does not switch the Program, the hold
     of the Program that compiled the code and the override that records it), and as the options of a callback install
@@ -32888,6 +32960,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_callback_caller_parse_options(c, rc.getProgram());
     ut_foreign_code_counts_for_scopes(c, rc.getProgram());
     ut_immediate_caller_foreign_code(c, rc.getProgram());
+    ut_cancel_scope_foreign_code(c, rc.getProgram());
     ut_restricted_contexts_count_for_scopes(c, rc.getProgram());
     ut_scope_class_frames(c, rc.getProgram());
 #ifdef DEBUG
