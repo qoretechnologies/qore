@@ -4,9 +4,10 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 #
 # The worker of ConnectionProviderRestrictedCaller.qtest: looks connections up by name, as trusted code, as the code
-# of two sandboxes and as code restricted from external information, and prints one "<caller>.<probe>=<result>" line
-# for each lookup.  It is run in an environment whose QORE_CONNECTION_PROVIDERS names a connection provider module of
-# the host (RcHostConnectionProvider) and one that resolves names for the calling code (RcScopedConnectionProvider)
+# of two sandboxes, as code restricted from external information and as code restricted only from the file system or
+# only from the network, and prints one "<caller>.<probe>=<result>" line for each lookup.  It is run in an
+# environment whose QORE_CONNECTION_PROVIDERS names a connection provider module of the host
+# (RcHostConnectionProvider) and one that resolves names for the calling code (RcScopedConnectionProvider)
 
 %no-child-restrictions
 %new-style
@@ -165,6 +166,9 @@ const Callers = {
     "sbx-a": {"domain": "tenant-a"},
     "sbx-b": {"domain": "tenant-b"},
     "noext": {"po": PO_NO_EXTERNAL_INFO},
+    # code restricted only from other functional domains, which may receive the host's secrets
+    "nofs": {"po": PO_NO_FILESYSTEM},
+    "nonet": {"po": PO_NO_NETWORK},
 };
 
 # the data provider lookups of one caller
