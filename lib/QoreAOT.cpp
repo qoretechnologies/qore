@@ -5655,103 +5655,157 @@ private:
         // boundary between two big guarded statement groups is right after
         // that leading discard.temps.
         constexpr size_t SPLIT_MIN_BLOCK_INSTS = 4;  //!< only split blocks >= this
-        for (size_t bi = 0; bi < fn->blocks.size(); ++bi) {
-            QoreIRBasicBlock* b = fn->blocks[bi].get();
-            if (b->instructions.size() < SPLIT_MIN_BLOCK_INSTS) {
+        // Each block is split into a chain of pieces: the first position is after a statement-end marker cluster
+        // (not at the start, not before the last instruction), and the rest of the block, which keeps the block's
+        // terminator, is split again in the same way while it has SPLIT_MIN_BLOCK_INSTS instructions.  The positions
+        // are found in one scan of the block, the pieces are made once, and the block list is rebuilt once (qore#6379:
+        // each split scanned every Phi of the function and moved the rest of the block list and of the block)
+        std::vector<std::unique_ptr<QoreIRBasicBlock>> blocks;
+        blocks.reserve(fn->blocks.size());
+        // the last piece of each block that was split, whose terminator is the block's
+        std::unordered_map<const QoreIRBasicBlock*, QoreIRBasicBlock*> last_piece;
+        std::vector<size_t> cuts;
+        for (std::unique_ptr<QoreIRBasicBlock>& owned : fn->blocks) {
+            QoreIRBasicBlock* b = owned.get();
+            std::vector<std::unique_ptr<QoreIRInstruction>>& insts = b->instructions;
+            const size_t n = insts.size();
+            cuts.clear();
+            for (size_t first = 0; n - first >= SPLIT_MIN_BLOCK_INSTS;) {
+                size_t pos = 0;
+                for (size_t k = first + 1; k + 1 < n; ++k) {
+                    if (!insts[k - 1] || !isStatementEndMarker(insts[k - 1].get())) {
+                        continue;
+                    }
+                    if (insts[k] && isStatementEndMarker(insts[k].get())) {
+                        continue;  // stay behind the whole cleanup cluster
+                    }
+                    pos = k;
+                    break;
+                }
+                if (!pos) {
+                    break;
+                }
+                cuts.push_back(pos);
+                first = pos;
+            }
+            if (cuts.empty()) {
+                blocks.push_back(std::move(owned));
                 continue;
             }
-            // Find the first split position: after a statement-end marker
-            // cluster.  Any further splitting of the tail happens when the
-            // loop reaches the newly-inserted block.
-            size_t n = b->instructions.size();
-            size_t pos = 0;
-            for (size_t k = 1; k + 1 < n; ++k) {
-                if (!b->instructions[k - 1]
-                        || !isStatementEndMarker(b->instructions[k - 1].get())) {
-                    continue;
+            // the pieces after the head, each with the instructions up to the next cut
+            std::vector<std::unique_ptr<QoreIRBasicBlock>> pieces;
+            pieces.reserve(cuts.size());
+            std::string name = b->name;
+            for (size_t i = 0; i < cuts.size(); ++i) {
+                name += ".osplit" + std::to_string(split_counter++);
+                auto piece = std::make_unique<QoreIRBasicBlock>(name);
+                piece->debug_flow = b->debug_flow;
+                const size_t piece_end = i + 1 < cuts.size() ? cuts[i + 1] : n;
+                piece->instructions.reserve(piece_end - cuts[i] + 1);
+                for (size_t k = cuts[i]; k < piece_end; ++k) {
+                    piece->instructions.push_back(std::move(insts[k]));
                 }
-                if (b->instructions[k]
-                        && isStatementEndMarker(b->instructions[k].get())) {
-                    continue;  // stay behind the whole cleanup cluster
-                }
-                pos = k;
-                break;
+                pieces.push_back(std::move(piece));
             }
-            if (!pos) {
-                continue;
+            insts.resize(cuts[0]);
+            // each piece but the last branches to the next one
+            QoreIRBasicBlock* prev = b;
+            for (std::unique_ptr<QoreIRBasicBlock>& piece : pieces) {
+                auto br = std::make_unique<QoreIRBranchInstruction>();
+                br->target = piece.get();
+                prev->instructions.push_back(std::move(br));
+                SplitRecord rec;
+                rec.head = prev;
+                rec.tail = piece.get();
+                split_records.push_back(rec);
+                prev = piece.get();
             }
-            auto tail = std::make_unique<QoreIRBasicBlock>(
-                b->name + ".osplit" + std::to_string(split_counter++));
-            QoreIRBasicBlock* tail_ptr = tail.get();
-            tail->debug_flow = b->debug_flow;
-            tail->instructions.assign(
-                std::make_move_iterator(b->instructions.begin() + pos),
-                std::make_move_iterator(b->instructions.end()));
-            b->instructions.erase(b->instructions.begin() + pos,
-                b->instructions.end());
-            auto br = std::make_unique<QoreIRBranchInstruction>();
-            br->target = tail_ptr;
-            b->instructions.push_back(std::move(br));
-            fn->blocks.insert(fn->blocks.begin() + bi + 1, std::move(tail));
-            // The head's original out-edges now originate from the tail: any
-            // phi naming the head as an incoming predecessor must be updated
-            // (and is unambiguously restored on unsplit, since the tail
-            // disappears again).
-            for (auto& pb : fn->blocks) {
-                for (auto& inst_ptr : pb->instructions) {
-                    if (inst_ptr && inst_ptr->opcode == QoreIROpcode::Phi) {
-                        auto* phi = static_cast<QoreIRPhiInstruction*>(inst_ptr.get());
-                        for (auto& incoming : phi->incoming) {
-                            if (incoming.block == b) {
-                                incoming.block = tail_ptr;
-                            }
+            last_piece[b] = prev;
+            blocks.push_back(std::move(owned));
+            for (std::unique_ptr<QoreIRBasicBlock>& piece : pieces) {
+                blocks.push_back(std::move(piece));
+            }
+        }
+        // the blocks were moved to the new list, also when none was split
+        fn->blocks = std::move(blocks);
+        if (last_piece.empty()) {
+            return;
+        }
+        // The block's out-edges now originate from its last piece: a Phi naming the block as an incoming predecessor
+        // names that piece (and is unambiguously restored by undoSplits(), since the pieces disappear again)
+        for (auto& pb : fn->blocks) {
+            for (auto& inst_ptr : pb->instructions) {
+                if (inst_ptr && inst_ptr->opcode == QoreIROpcode::Phi) {
+                    auto* phi = static_cast<QoreIRPhiInstruction*>(inst_ptr.get());
+                    for (auto& incoming : phi->incoming) {
+                        auto i = last_piece.find(incoming.block);
+                        if (i != last_piece.end()) {
+                            incoming.block = i->second;
                         }
                     }
                 }
             }
-            SplitRecord rec;
-            rec.head = b;
-            rec.tail = tail_ptr;
-            split_records.push_back(rec);
-            // the tail is revisited by the loop for further splitting
         }
     }
 
     //! Reverse splitLargeBlocks(): merge each tail back into its head and
     //! drop the synthesized Br + block.  Must run after regions are undone.
+    /** In one pass over each chain of pieces, the Phis and the block list (qore#6379)
+    */
     void undoSplits() {
-        for (size_t k = split_records.size(); k-- > 0;) {
-            SplitRecord& rec = split_records[k];
-            assert(!rec.head->instructions.empty());
-            assert(rec.head->instructions.back()->opcode == QoreIROpcode::Br);
-            assert(static_cast<QoreIRBranchInstruction*>(
-                rec.head->instructions.back().get())->target == rec.tail);
-            rec.head->instructions.pop_back();  // synthesized Br
-            rec.head->instructions.insert(rec.head->instructions.end(),
-                std::make_move_iterator(rec.tail->instructions.begin()),
-                std::make_move_iterator(rec.tail->instructions.end()));
-            rec.tail->instructions.clear();
-            // Restore phi incoming-predecessor pointers rewritten by the
-            // split (the tail block is about to disappear).
-            for (auto& pb : fn->blocks) {
-                for (auto& inst_ptr : pb->instructions) {
-                    if (inst_ptr && inst_ptr->opcode == QoreIROpcode::Phi) {
-                        auto* phi = static_cast<QoreIRPhiInstruction*>(inst_ptr.get());
-                        for (auto& incoming : phi->incoming) {
-                            if (incoming.block == rec.tail) {
-                                incoming.block = rec.head;
-                            }
+        if (split_records.empty()) {
+            return;
+        }
+        // the piece after each head and the original block of each piece
+        std::unordered_map<QoreIRBasicBlock*, QoreIRBasicBlock*> next;
+        std::unordered_map<const QoreIRBasicBlock*, QoreIRBasicBlock*> origin;
+        next.reserve(split_records.size());
+        origin.reserve(split_records.size());
+        for (const SplitRecord& rec : split_records) {
+            next[rec.head] = rec.tail;
+        }
+        for (const SplitRecord& rec : split_records) {
+            // the records of a chain are in its order: the origin of a head is known when its tail is seen
+            auto o = origin.find(rec.head);
+            origin[rec.tail] = o != origin.end() ? o->second : rec.head;
+        }
+        // each original block takes the instructions of its pieces back, in their order
+        for (const SplitRecord& rec : split_records) {
+            if (origin.count(rec.head)) {
+                continue;  // not the head of a chain
+            }
+            QoreIRBasicBlock* head = rec.head;
+            for (auto i = next.find(head); i != next.end(); i = next.find(i->second)) {
+                QoreIRBasicBlock* tail = i->second;
+                assert(!head->instructions.empty());
+                assert(head->instructions.back()->opcode == QoreIROpcode::Br);
+                assert(static_cast<QoreIRBranchInstruction*>(head->instructions.back().get())->target == tail);
+                head->instructions.pop_back();  // synthesized Br
+                head->instructions.insert(head->instructions.end(),
+                    std::make_move_iterator(tail->instructions.begin()),
+                    std::make_move_iterator(tail->instructions.end()));
+                tail->instructions.clear();
+            }
+        }
+        // Restore phi incoming-predecessor pointers rewritten by the split (the pieces are about to disappear)
+        for (auto& pb : fn->blocks) {
+            for (auto& inst_ptr : pb->instructions) {
+                if (inst_ptr && inst_ptr->opcode == QoreIROpcode::Phi) {
+                    auto* phi = static_cast<QoreIRPhiInstruction*>(inst_ptr.get());
+                    for (auto& incoming : phi->incoming) {
+                        auto i = origin.find(incoming.block);
+                        if (i != origin.end()) {
+                            incoming.block = i->second;
                         }
                     }
                 }
             }
-            auto pos = std::find_if(fn->blocks.begin(), fn->blocks.end(),
-                    [&](const std::unique_ptr<QoreIRBasicBlock>& b) {
-                return b.get() == rec.tail;
-            });
-            assert(pos != fn->blocks.end());
-            fn->blocks.erase(pos);  // destroys the tail block
         }
+        // the pieces are destroyed
+        fn->blocks.erase(std::remove_if(fn->blocks.begin(), fn->blocks.end(),
+                [&](const std::unique_ptr<QoreIRBasicBlock>& b) {
+            return origin.count(b.get()) > 0;
+        }), fn->blocks.end());
         split_records.clear();
     }
 
