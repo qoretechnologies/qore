@@ -7981,6 +7981,14 @@ static bool qore_aot_check_ir_value_ids(const QoreIRFunction& func, std::string&
                     }
                 }
             }
+            // the values that the frame's exit releases before an iterator (qore#7930)
+            if (const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(inst.get())) {
+                for (const QoreIRValue& v : create->exit_release_values) {
+                    if (!checkRequiredId(v.id, *inst, "an exit-released")) {
+                        return false;
+                    }
+                }
+            }
             if (const auto* path = qore_ir_inst_cast<const QoreIRLValuePathInstruction*>(inst.get())) {
                 for (const LVPathStep& step : path->path) {
                     if (!checkId(step.operand_idx, *inst, "a path", true)) {
@@ -8105,6 +8113,50 @@ bool qore_aot_read_ir_catch_tables(const uint8_t*& ptr, const uint8_t* end, Qore
                 error = "an entry of the exit restoration table has an invalid kind";
                 return false;
             }
+        }
+    }
+    // the values that the frame's exit releases before the iterator of a fold (see
+    // QORE_AOT_EXIT_RELEASE_VALUES_VERSION, qore#7930), which the reader requires: only for an iterator that the exit
+    // releases before the handlers; their ids are checked with those of the instructions (qore_aot_check_ir_value_ids())
+    static_assert(QORE_AOT_EXIT_RELEASE_VALUES_VERSION <= QORE_AOT_BINARY_MIN_VERSION,
+        "the reader requires the exit releases of a serialized IR function");
+    if (!need(4, "exit release", "count")) {
+        return false;
+    }
+    uint32_t count = QoreAOTBinaryReader::readU32(ptr);
+    if (count > total) {
+        error = "the exit release table has more entries than the function has instructions";
+        return false;
+    }
+    std::unordered_set<const QoreIRInstruction*> released;
+    for (uint32_t i = 0; i < count; ++i) {
+        // a u16 block, a u16 instruction and a u16 value count, then the values
+        if (!need(6, "exit release", "entry")) {
+            return false;
+        }
+        uint16_t block = QoreAOTBinaryReader::readU16(ptr);
+        uint16_t inst = QoreAOTBinaryReader::readU16(ptr);
+        uint16_t nvalues = QoreAOTBinaryReader::readU16(ptr);
+        if (block >= func.blocks.size() || inst >= func.blocks[block]->instructions.size()) {
+            error = "an entry of the exit release table is beyond the instructions of the function";
+            return false;
+        }
+        auto* create = qore_ir_inst_cast<QoreIRIteratorCreateInstruction*>(
+            func.blocks[block]->instructions[inst].get());
+        if (!create || create->restore_on_exception_exit != QoreIRExceptionExitRestore::BeforeHandlers) {
+            error = "an entry of the exit release table is not an iterator that the frame's exit releases";
+            return false;
+        }
+        if (!released.insert(create).second || !nvalues) {
+            error = "the exit release table gives an iterator twice or with no values";
+            return false;
+        }
+        if (!need(static_cast<size_t>(nvalues) * 4, "exit release", "values")) {
+            return false;
+        }
+        create->exit_release_values.reserve(nvalues);
+        for (uint16_t v = 0; v < nvalues; ++v) {
+            create->exit_release_values.push_back(QoreIRValue(QoreAOTBinaryReader::readU32(ptr)));
         }
     }
     return true;

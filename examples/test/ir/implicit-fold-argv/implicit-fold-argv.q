@@ -195,8 +195,7 @@ sub nested(Log log) {
     log.kept = ();
     log.add("after");
 }
-# a body raises: the accumulator and the element are released and the arguments of the function are restored (with no
-# handler in the function, the compiled modes release the element first: qore#7930)
+# a body raises: the accumulator and the element are released and the arguments of the function are restored
 sub raises_inner(Log log, ...) {
     try {
         auto r = foldl ($3 ?? fail_on($2, "r3")), new It(log, "r", 4);
@@ -208,6 +207,20 @@ sub raises_inner(Log log, ...) {
     log.add(sprintf("again %d argv %s", r, names(argv[1..])));
 }
 sub raises(Log log) { raises_inner(log, "a", "b"); log.add("after"); }
+# with no handler in the function: the accumulator is released before the element, as by the AST interpreter, also
+# when the exception leaves the function (qore#7930)
+sub raises_no_handler_inner(Log log) {
+    auto r = foldl ($3 ?? fail_on($2, "n2")), new It(log, "n", 3);
+    log.add(names(r));
+}
+sub raises_no_handler(Log log) {
+    try {
+        raises_no_handler_inner(log);
+    } catch (hash<ExceptionInfo> ex) {
+        log.add("catch " + ex.err);
+    }
+    log.add("after");
+}
 # re-entry while a list is released: the destructors of the accumulator and the element run operators
 sub reenter(Log log) {
     auto r = foldl ($3 ?? $2), new ReenterIt(log, "e", 3);
@@ -265,7 +278,7 @@ sub hash_map(Log log) {
 }
 
 const Cases = (
-    "basic", "accumulators", "keep_argv", "nested", "raises", "reenter", "reenter_depth2",
+    "basic", "accumulators", "keep_argv", "nested", "raises", "raises_no_handler", "reenter", "reenter_depth2",
     "pool_full", "dtor_raises", "thread", "hash_map",
 );
 

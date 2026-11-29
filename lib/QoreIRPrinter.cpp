@@ -896,6 +896,12 @@ void QoreIRPrinter::print(const QoreIRFunction& func, std::ostream& out) {
                     if (iter->iterator_func) {
                         out << " <functional>";
                     }
+                    if (!iter->exit_release_values.empty()) {
+                        out << " exit.release";
+                        for (const QoreIRValue& rv : iter->exit_release_values) {
+                            out << " %" << rv.id;
+                        }
+                    }
                 }
             } else if (inst->opcode == QoreIROpcode::IteratorNext
                     || inst->opcode == QoreIROpcode::IteratorNextSelectors

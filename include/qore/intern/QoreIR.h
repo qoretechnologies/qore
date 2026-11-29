@@ -4218,6 +4218,15 @@ public:
     FunctionalOperator* iterator_func;  //!< Optional functional operator for lazy evaluation
     //! Interpreter-only: a plain source borrow ends here, at the adjacent ReleasePlainLocalRead.
     bool interpreter_ends_source_borrow = false;
+    //! Values that the frame's exit on an exception releases, in this order, before the iterator while it is active
+    //! (restore_on_exception_exit is QoreIRExceptionExitRestore::BeforeHandlers): the accumulator of a fold (its Phi
+    //! and the Phi's incoming values) and then its element, as the AST interpreter's fold releases its argument list
+    //! before its functional iterator when the exception unwinds it (qore#7930)
+    /** They are not operands: the loop defines them after this instruction, so the exit releases the reference that
+        the frame holds in their slots, if any, as ReleaseOwnedTemp releases a temporary.  Only a fold with no
+        exception cleanup of its own has them: with a handler of the function around it, its cleanup releases them.
+    */
+    std::vector<QoreIRValue> exit_release_values;
 };
 
 //! Advances iterator and branches based on done status

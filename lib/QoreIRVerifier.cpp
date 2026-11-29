@@ -1832,6 +1832,14 @@ bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& err
                         return false;
                     }
                 }
+            } else if (const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(&inst)) {
+                // the values that the frame's exit releases before the iterator are those of the loop, which it
+                // defines after the iterator: they are released as ReleaseOwnedTemp releases its temporary (qore#7930)
+                for (const QoreIRValue& v : create->exit_release_values) {
+                    if (v.isValid() && !releasedMaybe(v.id)) {
+                        return false;
+                    }
+                }
             } else if (const auto* path = qore_ir_inst_cast<const QoreIRLValuePathInstruction*>(&inst)) {
                 for (const LVPathStep& step : path->path) {
                     use(step.operand_idx);
