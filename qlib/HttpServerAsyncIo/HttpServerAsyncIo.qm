@@ -258,12 +258,17 @@ public namespace HttpServerAsyncIo {
             one that also reads the next request, and calls this callback on a handler pool thread with
             @ref True "True" once the complete response has been written to the socket, or with @ref False "False"
             if writing it failed, the connection was closed first or the controller was stopped, and for a result
-            whose response the controller does not send (one without a \c code, or one that starts a stream).
+            whose response the controller does not send (one without a \c code, or one that starts a stream).  A
+            response whose connection is closed with the connections of its listener just as its send completes can
+            be reported as not sent.
 
             The controller keeps the callback behind a holder that only the call takes: the callback, and what it
             captures, is released in the handler pool thread that calls it, when the call returns, inside that
-            worker's task; only when the handler pool no longer accepts tasks (the controller is stopping) is it
-            called, and released, in a thread of its own.  A target that returns the result keeps no reference of its
+            worker's task; when the handler pool no longer accepts tasks (the controller is stopping), it is called,
+            and released, in a thread of its own.  It is not called, and is released in the thread that releases the
+            controller's last reference to the result, only when the handling of the result fails with an exception
+            before its response is sent, or when the handler pool cancels the task that calls it (the pool was
+            stopped from outside the controller).  A target that returns the result keeps no reference of its
             own to the callback, so that the release of what it captures (and the destructors that it runs) happens
             there.
 

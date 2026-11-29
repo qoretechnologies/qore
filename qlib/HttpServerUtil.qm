@@ -1078,8 +1078,9 @@ public hashdecl HttpResponseInfo {
 
         The server releases the callback, and what it captures, in the thread that calls it, when the call returns:
         for a response that the async I/O controller sends, that is the handler pool thread that calls it, inside
-        that worker's task, also while the connection or the stream still refers to the response (only while the
-        server is stopping can it be a thread of its own).  A handler that keeps no reference of its own to the
+        that worker's task, also while the connection or the stream still refers to the response; it is a thread of
+        its own only while the server is stopping, or for a response that the server discards without a result,
+        whose callback is then called with @ref False "False".  A handler that keeps no reference of its own to the
         callback therefore has the destructors of what the callback captures run there, never on an I/O thread.
 
         A response that does not end the exchange, i.e. a Server-Sent Events stream, a \c 101 protocol upgrade
@@ -1233,8 +1234,9 @@ public hashdecl HttpHandlerResponseInfo {
 
         The server releases the callback, and what it captures, in the thread that calls it, when the call returns:
         for a response that the async I/O controller sends, that is the handler pool thread that calls it, inside
-        that worker's task, also while the connection or the stream still refers to the response (only while the
-        server is stopping can it be a thread of its own).  A handler that keeps no reference of its own to the
+        that worker's task, also while the connection or the stream still refers to the response; it is a thread of
+        its own only while the server is stopping, or for a response that the server discards without a result,
+        whose callback is then called with @ref False "False".  A handler that keeps no reference of its own to the
         callback therefore has the destructors of what the callback captures run there, never on an I/O thread.
 
         A response that does not end the exchange, i.e. a Server-Sent Events stream, a \c 101 protocol upgrade
