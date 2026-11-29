@@ -1904,8 +1904,8 @@ pgm.setTempDir(tmp);
     @ref Qore::Program::callStaticMethod() "callStaticMethod()",
     @ref Qore::Program::callStaticMethodArgs() "callStaticMethodArgs()", @ref Qore::Program::run() "run()", the call
     references of @ref Qore::Program::getCallReference() "getCallReference()" and the expressions of
-    @ref Qore::Program::getExpression() "getExpression()") run it with the freedom of that %Program (see
-    @ref sandbox_program_capability).  When code restricted from external information
+    @ref Qore::Program::getExpression() "getExpression()" that other code created) run it with the freedom of that
+    %Program (see @ref sandbox_program_capability).  When code restricted from external information
     (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") calls into a %Program of the host that is not restricted from
     it, the requests of information of the host that the %Program's code makes for it are answered as they would be
     for that code:
@@ -1919,15 +1919,72 @@ pgm.setTempDir(tmp);
       @ref Util::tmp_location() "tmp_location()" gives the directory of the borrower's %Program, if any (see
       @ref sandbox_temp_dir), or the platform default
 
+    The rule applies to every check of the external-information domain that the %Program's code makes during such a
+    call: the generic check of the caller's domain
+    (@ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"), the functions and methods
+    of user code that declare the domain (\c INVALID-FUNCTION-ACCESS), and the information of the loaded modules
+    (@ref Qore::get_module_hash() "get_module_hash()" and @ref Qore::get_module_list() "get_module_list()" give no
+    file names).  It also applies to the work that the %Program's code starts during the call, which runs as part of
+    it: a thread (the @ref background "background" operator, also a thread that such a thread starts), a task of a
+    @ref Qore::Thread::ThreadPool "ThreadPool", an operation or a task of the
+    @ref Qore::AsyncIoController "AsyncIoController" (also the methods of an operation that the %Program's code
+    implements) and a one-shot timer.  Code that the %Program's code registers during the call for later events (a
+    signal handler, thread initialization code, an exit hook, a repeating callback) runs for the host when the event
+    comes, as do objects that it creates during the call when the host uses them later, and work that the host gives
+    during the call to a thread that it started before.
+
     Module code that the %Program's code calls answers as it does when the borrower calls it directly: the functions
     of the external-information domain that it uses itself are not refused.  A call made where no %Program of the
     borrower is on the stack (from a thread of module code that runs for it) gives no %Program's information.  The
     rule also applies in nested calls into other lent %Programs; every other check of the %Program's code (its file
-    system and network access, for example) and the host's own calls into the %Program are unchanged.  Known
-    limitations (see <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>): a thread that the
-    %Program's code starts in such a call, the values of the \c ENV hash and of constants evaluated when the
-    %Program was parsed, the methods of objects of the host that the borrower holds, and functions imported into the
-    lent %Program from another %Program of the host.
+    system and network access, for example) and the host's own calls into the %Program are unchanged.
+
+    Only the calls made through the %Program object's methods listed above answer as the borrower, as for a lent
+    object (see @ref sandbox_program_capability): a value that the %Program's code hands out (a closure, a call
+    reference, an object of a class of the %Program, a function imported from the %Program) answers for the host when
+    the borrower calls it later, outside such a call; a host that lends a %Program is responsible for what its code
+    returns.  A value that the borrower fetches by name from a global variable of the %Program
+    (@ref Qore::Program::getGlobalVariable() "Program::getGlobalVariable()",
+    @ref Qore::Program::getGlobalVars() "Program::getGlobalVars()" and the same methods of
+    @ref Qore::ProgramControl "ProgramControl", and
+    @ref Qore::ProgramControl::getTopLevelLocalVars() "ProgramControl::getTopLevelLocalVars()", and the values of its
+    @ref conditional_parsing "parse defines"), that an
+    @ref Qore::Expression "Expression" of the %Program gives, or that
+    @ref Qore::Program::deserialize() "Program::deserialize()" creates in it (which runs as a lent call), is refused
+    with
+    \c SANDBOX-ACCESS-ERROR if it holds code of a %Program that is not restricted from external information itself
+    and is not the borrower's (a closure, a call reference or an object of a class of such a %Program, also in a hash,
+    a list, the members of an object or a @ref Qore::Thread::Queue "Queue", or through a weak reference), as that code
+    would answer for the host.  An object that has private data of a builtin class (also through a subclass), which
+    can hold values that cannot be looked at (for example a @ref Qore::File "File" or a @ref Qore::Socket "Socket"),
+    is refused as well (fails closed); objects of the locking and counting classes (@ref Qore::Thread::Mutex "Mutex",
+    @ref Qore::Thread::Counter "Counter", ...), of @ref Qore::Thread::Queue "Queue" (whose values are looked at), of
+    @ref Qore::Serializable "Serializable", of @ref Qore::Program "Program" and of
+    @ref Qore::Expression "Expression" (whose calls are lent calls) are not, nor are objects of a builtin class that
+    keeps no private data for them (such as an abstract iterator class).  The values of the borrower's own %Program
+    are not refused: it reaches them without these calls.
+    Such code cannot compile code into the %Program either (@ref Qore::Expression "Expression",
+    @ref Qore::Program::getExpression() "Program::getExpression()", @ref Qore::Program::parse() "Program::parse()",
+    @ref Qore::Program::parsePending() "Program::parsePending()", and the module loads of the %Program, such as
+    @ref Qore::Program::loadModule() "Program::loadModule()", as a module file could be its own;
+    \c SANDBOX-ACCESS-ERROR), while a %Program that it
+    creates itself is restricted as it is, and parses its code: that code would run as the %Program's code, and could
+    hand code of the %Program to the restricted code through its side effects (a container of the restricted code in
+    a global variable of the %Program, an argument of its callback), which no check of a value can see.  The calling
+    code is resolved as for the functions of the domain, so host code that the restricted code calls (a library
+    function that evaluates an expression for it) is refused as well: an application that evaluates expressions for
+    restricted code in a %Program that it shares, for example while the restricted code's own %Program is not ready,
+    must restrict that %Program from external information (@ref Qore::PO_NO_EXTERNAL_INFO), or use the restricted
+    code's own %Program.  In the same way, a module that keeps a %Program of its own for its callers sets it up when the
+    module is loaded (module initialization runs outside its callers' restrictions), or lazily inside a build that
+    hides its caller and takes no input of it (a capability of
+    @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()" created at module
+    initialization, or a @ref Qore::Thread::LazySharedValue "LazySharedValue" build); set up lazily in plain module
+    code during the call of a restricted caller, its module loads and its parse are refused.  An exception that the %Program's code throws is a value that it hands out as well.  Not covered: the code of the
+    %Program reads the host's values of the \c Qore::ENV, \c Qore::ARGV and
+    \c Qore::QORE_ARGV variables also in such a call (a %Program created with
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" has none); constants of the %Program evaluated when it was
+    parsed are what the host computed then, and are the host's to expose.
 
     @since %Qore 3.0
 
