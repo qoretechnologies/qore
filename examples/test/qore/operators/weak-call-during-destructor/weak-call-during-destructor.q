@@ -54,6 +54,16 @@ class T {
         return name;
     }
 
+    #! uses neither self nor argv: AOT code calls its fast entry without the object's context (qore#8027)
+    int pure(int x) {
+        return x + 1;
+    }
+
+    #! as pure(), but cannot be overridden: AOT code checks the receiver with another guard (qore#8027)
+    final int finalPure(int x) {
+        return x + 10;
+    }
+
     #! a setter (AOT code assigns the member on a fast path)
     string setName(string n) {
         name = n;
@@ -145,6 +155,17 @@ sub call_during_destructor(string how) {
         printf("%s: weak call: %y\n", how, w.work());
     } catch (hash<ExceptionInfo> ex) {
         printf("%s: weak call: %s: %s\n", how, ex.err, ex.desc);
+    }
+    # methods that do not use the object (qore#8027)
+    try {
+        printf("%s: context-independent call: %y\n", how, w.pure(1));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: context-independent call: %s\n", how, ex.err);
+    }
+    try {
+        printf("%s: context-independent final call: %y\n", how, w.finalPure(1));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: context-independent final call: %s\n", how, ex.err);
     }
     try {
         T s = w;
