@@ -91,18 +91,20 @@ void QoreLoggerAppender::setQueue(ExceptionSink* xsink, const QoreObject* queue,
     }
     //printd(5, "QoreLoggerAppender::setQueue() this: %p self: %p old queue: %p qq: %p new: %p\n", this, self,
     //    this->queue, qqueue, queue);
+    // the member holds the reference to the queue object: it is written first, and the appender changes only if
+    // the write is not refused (qore#7950)
+    assert(!queue == !holder);
+    self->setValue("q", queue ? QoreValue(queue->objectRefSelf()) : QoreValue(), xsink);
+    if (*xsink) {
+        return;
+    }
     if (qqueue) {
         qqueue->deref(xsink);
         qqueue = nullptr;
     }
     this->queue = const_cast<QoreObject*>(queue);
     if (queue) {
-        self->setValue("q", queue->objectRefSelf(), xsink);
-        assert(holder);
         qqueue = holder.release();
-    } else {
-        assert(!holder);
-        self->setValue("q", QoreValue(), xsink);
     }
 }
 
@@ -171,10 +173,14 @@ void QoreLoggerAppender::addFilter(ExceptionSink* xsink, const QoreObject* filte
     setFiltersLocked(xsink, l.release());
 }
 
-void QoreLoggerAppender::setFiltersLocked(ExceptionSink* xsink, QoreListNode* l) {
+int QoreLoggerAppender::setFiltersLocked(ExceptionSink* xsink, QoreListNode* l) {
     assert(!owns_refs);
+    // the member holds the list's reference, which a refused write releases: the filters change only after it
+    if (self->setMemberValue("filters", QC_LOGGERAPPENDER, l, xsink)) {
+        return -1;
+    }
     filters = l;
-    self->setMemberValue("filters", QC_LOGGERAPPENDER, l, xsink);
+    return 0;
 }
 
 void QoreLoggerAppender::destructor(ExceptionSink* xsink) {
@@ -209,6 +215,7 @@ void QoreLoggerAppender::removeFilter(ExceptionSink* xsink, const QoreObject* fi
         if (i.getValue().get<const QoreObject>() == filter) {
             // the filters internal member is set to a new list, so that the garbage collector sees the change
             ReferenceHolder<QoreListNode> l(filters->copy(), xsink);
+            // the filter stays in the chain if the change is refused; the extracted reference is released then too
             removed = l->extract(i.index(), 1);
             setFiltersLocked(xsink, l.release());
             return;
@@ -223,9 +230,13 @@ void QoreLoggerAppender::removeAllFilters(ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> removed(xsink);
     QoreAutoRWWriteLocker awl(lock);
     if (filters) {
-        removed = filters->listRefSelf();
+        // the member is written first: the chain is cleared only if the write is not refused (qore#7950)
+        ReferenceHolder<QoreListNode> old(filters->listRefSelf(), xsink);
+        if (self->setMemberValue("filters", QC_LOGGERAPPENDER, QoreValue(), xsink)) {
+            return;
+        }
+        removed = old.release();
         filters = nullptr;
-        self->setMemberValue("filters", QC_LOGGERAPPENDER, QoreValue(), xsink);
     }
 }
 

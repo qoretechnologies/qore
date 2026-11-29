@@ -143,7 +143,12 @@ protected:
     }
 
     //! Sets the filters internal member to the given list and points to it; called with the lock held
-    DLLLOCAL void setFiltersLocked(ExceptionSink* xsink, QoreListNode* l);
+    /** The member is written first: a write that is refused (a shared object changed by restricted code) releases
+        the list and leaves the appender as it was (qore#7950)
+
+        @return 0 if the filters were set, -1 if an exception was raised
+    */
+    DLLLOCAL int setFiltersLocked(ExceptionSink* xsink, QoreListNode* l);
     QoreLoggerAppenderQueue* qqueue = nullptr;
 
     // Native implementation for the serializeImpl() call

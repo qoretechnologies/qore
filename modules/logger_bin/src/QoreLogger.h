@@ -212,7 +212,16 @@ protected:
     bool owns_apps = false;
 
     //! Sets the \c appenders internal member to the appender objects in the list; must be called with the lock held
-    DLLLOCAL void setAppenderMember(ExceptionSink* xsink);
+    /** The member is written before the list changes: a write that is refused (a shared logger changed by
+        restricted code) leaves the logger as it was (qore#7950)
+
+        @param skip an appender of the list that the member leaves out (one that is removed)
+        @param add an appender that the member has at the end (one that is added)
+
+        @return 0 if the member was written, -1 if an exception was raised
+    */
+    DLLLOCAL int setAppenderMember(ExceptionSink* xsink, const QoreObject* skip = nullptr,
+            const QoreObject* add = nullptr);
 
     //! The lock to protect object manipulation
     QoreRWLock lock;
