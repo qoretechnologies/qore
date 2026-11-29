@@ -688,6 +688,17 @@ authenticate();
       variables of a %Program that is restricted from external information itself, once they were emptied, hold what
       was assigned to them in it, and are read as they are; while a %Program is getting the restriction, they are
       read empty
+    - <b>written</b>: such code cannot set them in a %Program that is not restricted from external information
+      (@ref Qore::Program::setGlobalVarValue() "Program::setGlobalVarValue()" and the same method of
+      @ref Qore::ProgramControl "ProgramControl" raise \c SANDBOX-ACCESS-ERROR), whose own code reads them as the
+      arguments and environment of the process (qore#8013)
+
+    The environment of the process is external information as well, for writes as for reads: code restricted from
+    external information cannot change it with @ref Qore::setenv() "setenv()" or @ref Qore::unsetenv() "unsetenv()"
+    (\c SANDBOX-ACCESS-ERROR), also where it may control the process, as other code (the host's, and the modules
+    acting for it) reads it as configuration; the calling code decides, as for the functions of external information
+    (see @ref sandbox_caller_domains), and the code that a restricting sandbox governs is refused them in any case
+    (see @ref sandbox_process_control) (qore#8013)
 
     Only these variables are covered: a value that the code of a %Program stores elsewhere (in another variable, or
     as the result of a call) is that %Program's own data, and code that runs in a %Program, also when restricted code
