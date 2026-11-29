@@ -1883,7 +1883,8 @@ bool QoreOnnxModel::inputDeviceMatchesProvider(const QoreBufferDeviceInfo& dinfo
 }
 
 bool QoreOnnxModel::resolveOutputDeviceInfo(const QoreHashNode* device,
-        QoreBufferDeviceInfo& out, ExceptionSink* xsink) {
+        QoreBufferDeviceInfo& out, bool& provider_host, ExceptionSink* xsink) const {
+    provider_host = false;
     // explicit {kind, device_id} hash overrides policy
     if (device) {
         QoreValue kind_val = device->getKeyValue("kind");
@@ -1951,12 +1952,13 @@ bool QoreOnnxModel::resolveOutputDeviceInfo(const QoreHashNode* device,
     // EP-acceleration providers (CoreML on macOS, OpenVINO, DirectML, WebGPU)
     // accelerate inference but manage their own opaque memory; outputs come back
     // to host transparently.  Satisfy the device_binding intent by resolving to
-    // host with a truthful counter, no fabricated transfer, no error -- this
-    // matches the design's "truthful zero-copy" principle for EP-acceleration
-    // providers that do not expose raw device pointers.
+    // host with a truthful counter (bumped by the caller for each output that it
+    // binds), no fabricated transfer, no error -- this matches the design's
+    // "truthful zero-copy" principle for EP-acceleration providers that do not
+    // expose raw device pointers.
     if (!active_provider.empty() && active_provider != "CPUExecutionProvider"
             && !providerHasRawDeviceMemory(active_provider)) {
-        db_provider_host_resolutions.fetch_add(1, std::memory_order_relaxed);
+        provider_host = true;
         return false;
     }
 
@@ -4518,32 +4520,36 @@ void QoreOnnxIoBinding::bindOutputs(ExceptionSink* xsink) {
 void QoreOnnxIoBinding::bindOutputDevice(const char* name, const QoreHashNode* device,
         ExceptionSink* xsink) {
     std::lock_guard<std::mutex> lock(mutex);
-    bindOutputDeviceUnlocked(name, device, xsink);
+    if (bindOutputDeviceUnlocked(name, device, xsink) && !*xsink) {
+        // the output is bound to host in place of the provider's opaque memory
+        model->db_provider_host_resolutions.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
-void QoreOnnxIoBinding::bindOutputDeviceUnlocked(const char* name, const QoreHashNode* device,
+bool QoreOnnxIoBinding::bindOutputDeviceUnlocked(const char* name, const QoreHashNode* device,
         ExceptionSink* xsink) {
     const TensorMeta* meta = model->findOutputMeta(name);
     if (!meta) {
         xsink->raiseException("ML-ONNX-BINDING-ERROR",
             "unknown ONNX output tensor '%s'", name);
-        return;
+        return false;
     }
 
     QoreBufferDeviceInfo dev;
-    bool use_device = model->resolveOutputDeviceInfo(device, dev, xsink);
+    bool provider_host;
+    bool use_device = model->resolveOutputDeviceInfo(device, dev, provider_host, xsink);
     if (*xsink) {
-        return;
+        return false;
     }
     if (!use_device) {
         // policy/host-fallback selected CPU output memory
         bindOutputUnlocked(name, xsink);
-        return;
+        return provider_host && !*xsink;
     }
 
     Ort::MemoryInfo mem_info = makeOrtMemoryInfo(&dev, xsink);
     if (*xsink) {
-        return;
+        return false;
     }
     try {
         binding->BindOutput(name, mem_info);
@@ -4551,16 +4557,19 @@ void QoreOnnxIoBinding::bindOutputDeviceUnlocked(const char* name, const QoreHas
         xsink->raiseException("ML-ONNX-BINDING-ERROR",
             "failed to bind ONNX output tensor '%s' to %s device %lld: %s", name,
             qore_buffer_device_kind_name(dev.kind), (long long)dev.device_id, e.what());
-        return;
+        return false;
     }
     bound_output_names.push_back(name);
+    return false;
 }
 
 void QoreOnnxIoBinding::bindOutputsDevice(const QoreHashNode* device, ExceptionSink* xsink) {
     std::lock_guard<std::mutex> lock(mutex);
-    // the device is checked before the bound outputs are replaced, so that a device that is refused leaves them
+    // the device is checked before the bound outputs are replaced, so that a device that is refused leaves them;
+    // this check binds no output, so it counts no provider host resolution
     QoreBufferDeviceInfo dev;
-    bool use_device = model->resolveOutputDeviceInfo(device, dev, xsink);
+    bool provider_host;
+    bool use_device = model->resolveOutputDeviceInfo(device, dev, provider_host, xsink);
     if (*xsink) {
         return;
     }
@@ -4571,13 +4580,21 @@ void QoreOnnxIoBinding::bindOutputsDevice(const QoreHashNode* device, ExceptionS
         }
     }
     clearOutputsUnlocked();
+    uint64_t provider_host_resolutions = 0;
     for (const auto& meta : model->output_meta) {
-        bindOutputDeviceUnlocked(meta.name.c_str(), device, xsink);
+        if (bindOutputDeviceUnlocked(meta.name.c_str(), device, xsink)) {
+            ++provider_host_resolutions;
+        }
         if (*xsink) {
-            // no output is left bound: a binding never runs with part of a set of outputs
+            // no output is left bound: a binding never runs with part of a set of outputs, and the outputs
+            // unbound again count no provider host resolution
             clearOutputsUnlocked();
             return;
         }
+    }
+    // one resolution for each output bound to host in place of the provider's opaque memory
+    if (provider_host_resolutions) {
+        model->db_provider_host_resolutions.fetch_add(provider_host_resolutions, std::memory_order_relaxed);
     }
 }
 
