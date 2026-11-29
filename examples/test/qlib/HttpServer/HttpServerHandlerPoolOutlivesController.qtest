@@ -719,13 +719,15 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         on_exit stopServer(srv);
         srv.setHandler("stop", "", NOTHING, h);
         srv.setDefaultHandler("stop", h);
-        listener_opts += <HttpListenerOptionInfo>{
+        # B's listener listens on the host that its client connects to, with the options of the protocol
+        hash<HttpListenerOptionInfo> b_opts = <HttpListenerOptionInfo>{
             "node": "localhost",
             "service": 0,
             "cert": new SSLCertificate(TestCertificates::CertPem),
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
         };
-        hash<auto> li = srv.addListener(listener_opts);
+        b_opts += listener_opts;
+        hash<auto> li = srv.addListener(b_opts);
         hash<auto> other = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
         srv.waitForAsyncIo();
         PoolController ctl = srv.getPoolController();
