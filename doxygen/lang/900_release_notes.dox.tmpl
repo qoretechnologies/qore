@@ -1790,7 +1790,7 @@
 
     @par Sandboxed Module Loads Cannot Replace Library Modules
     Sandboxed and restricted code can no longer extend the process-wide module path, replace a library module, or
-    choose the modules and parse defines that a library module uses; a module that it loads from elsewhere is used
+    choose the dependencies of a library module; a module that it loads from elsewhere is used
     only by its own sandbox (see @ref sandbox_module_init)
 
     @par Reflection Member Access
@@ -2513,7 +2513,7 @@
         @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/6456">issue 6456</a>)
       - the \c "sort_type" and \c "sort_order" options order the files of each poll, also when the data provider
         gives them; they were ignored (<a href="https://github.com/qoretechnologies/qore/issues/7888">issue 7888</a>)
-      - @ref FtpPoller::FtpPoller::getLastError() "getLastError()" gives the errors of a poller also without a logger
+      - @ref FtpPoller::FtpPoller::getLastError() "getLastError()" returns the last poller error even without a logger
         (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
       - see @ref ftppollerv2_2 for all changes
 
@@ -2700,8 +2700,10 @@
       - a client with invalid OAuth2 options raises an error when it is created also when it does not connect, and an
         empty required option counts as missing (see @ref restclientv2_7 for every change in behavior;
         <a href="https://github.com/qoretechnologies/qore/issues/6906">issue 6906</a>)
-      - the public \c getLogger() of the clients returns the logger only to the owner of the client, under tenant
-        isolation (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
+      - under tenant isolation the clients give their logger only to their owner, and a synchronous client protects
+        its tokens, default headers and credentials from borrowers under
+        @ref Qore::SandboxManager::checkSecretAccess() "the secret access rules"
+        (issues <a href="https://github.com/qoretechnologies/qore/issues/7034">7034</a> and <a href="https://github.com/qoretechnologies/qore/issues/7864">7864</a>)
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
@@ -3207,24 +3209,17 @@
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again
       (<a href="https://github.com/qoretechnologies/qore/issues/8055">issue 8055</a>)
-    - a call of a builtin method, or @ref Qore::Socket::poll() "Socket::poll()" on a @ref Qore::Socket "Socket" object,
-      from another thread or from the destructor of a class inherited after the builtin class, while the object's
-      destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another
-      class (<a href="https://github.com/qoretechnologies/qore/issues/8035">issue 8035</a>)
-    - a @ref WebSocketClient::WebSocketClient "WebSocketClient" no longer loses a received message when its delivery
-      callback is cleared by a disconnect while the message is being delivered: the callback is read once before it
-      is called, instead of being called as \c NOTHING, which raised \c REFERENCE-CALL-ERROR in the I/O worker
-      (<a href="https://github.com/qoretechnologies/qore/issues/8041">issue 8041</a>)
-    - on macOS, the error of a binary module that the dynamic loader refuses, and the warning of a source module loaded
-      instead, are given on one line: dyld's message continued on indented lines
-      (<a href="https://github.com/qoretechnologies/qore/issues/8039">issue 8039</a>)
+    - on macOS, a binary module that the dynamic loader refuses now reports the full loader error on one line
+      (see @ref binary_modules and <a href="https://github.com/qoretechnologies/qore/issues/8039">issue 8039</a>)
+    - configuring %Qore with CMake reports a missing optional STL \c slist header as a status message
+      (<a href="https://github.com/qoretechnologies/qore/issues/8038">issue 8038</a>)
     - the deregistration hooks of a @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"
       (@ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl() "deregisterConnectionImpl()") no longer
       see the connection that ended in getConnectionIds() and sendAll(); a stop still waits for them
       (<a href="https://github.com/qoretechnologies/qore/issues/8042">issue 8042</a>)
-    - an accept error that recurs at once on an open listener (as \c EMFILE does) is no longer retried at once in a
-      loop that keeps a worker of the callback dispatcher busy: the second error in a row is retried after a growing
-      delay (@ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff";
+    - an open @ref httpserverintro "HttpServer" listener retries the first accept error immediately and delays further
+      consecutive errors, so a persistent error such as \c EMFILE no longer causes a busy loop (see
+      @ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff" and
       <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
     - a stack overflow in the primary thread of a process with a large environment raises \c STACK-LIMIT-EXCEEDED on
       Linux and macOS; it crashed the process, as the stack limit did not account for the arguments and environment at
@@ -3275,12 +3270,11 @@
     - the error of a locked @ref FileDataProvider::FileDataProvider "FileDataProvider" that refuses a path names no
       host directory to code restricted from external information (@ref filedataprovider_root_lock;
       <a href="https://github.com/qoretechnologies/qore/issues/7927">issue 7927</a>)
-    - bulk reads and writes of @ref dataproviderintro "DataProvider" records with no fields no longer lose them, and
-      the list overloads of bulk creates and upserts align records with different fields instead of refusing them
-      (see @ref dataprovider_bulk_empty_records)
+    - a @ref dataprovider_bulk_empty_records "shaped bulk read" from a record iterator can now return a list of empty
+      records, preserving the row count when every record in the block has no fields
       (<a href="https://github.com/qoretechnologies/qore/issues/7980">issue 7980</a>)
-    - the bulk inserter and upserter of @ref dataproviderintro "DataProvider" write the values of a bulk block that
-      are not lists as a value of each of its records instead of dropping them
+    - the @ref DataProvider::DefaultBulkInserter "default bulk inserter" and the default bulk upserter repeat a
+      scalar column value for every row even when the scalar is the first field in a block
       (<a href="https://github.com/qoretechnologies/qore/issues/7982">issue 7982</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
