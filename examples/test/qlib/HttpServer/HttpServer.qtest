@@ -2302,6 +2302,7 @@ public class HttpServerTest inherits QUnit::Test {
 
         PersistentTestHandler handler();
         epServer.setHandler("persistent", "/persistent", MimeTypeHtml, handler);
+        epServer.setHandler("other", "^other", NOTHING, new OtherSessionRouteTestHandler());
         epServer.setDefaultHandler("persistent", handler);
         int epPort = epServer.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         string epUrl = "http://127.0.0.1:" + epPort;
@@ -2325,6 +2326,15 @@ public class HttpServerTest inherits QUnit::Test {
         hash<auto> resp2 = client.send("continue", "POST", "/persistent/continue");
         assertEq(200, resp2.status_code, "continue should return 200");
         assertEq("continued", resp2.body, "continue body");
+
+        # A request without session headers reaches its own handler on the connection's dedicated thread.
+        # The next request to the session handler still has its transaction context.
+        hash<auto> other = client.send("normal", "POST", "/other/normal");
+        assertEq("other handler", other.body);
+        assertEq(resp1."x-thread-id", other."x-thread-id");
+        hash<auto> again = client.send("continue", "POST", "/persistent/continue");
+        assertEq("continued", again.body);
+        assertEq(resp1."x-thread-id", again."x-thread-id");
 
         # 3. Send Qorus-Connection: End-Persistent header to end the
         #    persistent session (this is how Qorus DataStream clients signal
@@ -4505,6 +4515,13 @@ public class HttpServerTest inherits QUnit::Test {
                 }
             }
         }
+    }
+}
+
+#! A second route on a connection with an active HTTP/1.x session
+class OtherSessionRouteTestHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse({"x-thread-id": string(gettid())}, 200, "other handler");
     }
 }
 
