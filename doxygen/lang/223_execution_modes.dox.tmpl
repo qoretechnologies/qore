@@ -243,19 +243,20 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     that fits the budgets is never split, and its native code is the same.  The split is the one that
     @ref exec_mode_aot "qcc" makes of a large function.
 
-    A function that cannot be split stays on the IR tier: a function that can return to the IR tier from native code,
-    one with debugging steps, one over 200000 IR instructions (\c QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS; \c 0 for no
-    limit), or one with no place to cut.  A split function is checked against \c QORE_JIT_MAX_LLVM_INSTRUCTIONS
+    A function that cannot be split is compiled whole within the budgets, so with the defaults it stays on the IR
+    tier: a function that can return to the IR tier from native code, one over 200000 IR instructions
+    (\c QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS; \c 0 for no limit), or one with no place to cut.  The parts of a split
+    function have the debugging steps of its statements, as the whole function has.  A split function is checked against \c QORE_JIT_MAX_LLVM_INSTRUCTIONS
     part by part, and is not compiled in the batch of a function that calls it.  With \c QORE_JIT_TIMING, a split
     function is reported with the number of its parts and the size of the largest.
 
     \c QORE_JIT_SPLIT_MIN_INSTS sets the size, in IR instructions, from which a function is split (by default one
     more than \c QORE_JIT_MAX_IR_INSTRUCTIONS; a function over \c QORE_JIT_MAX_HANDLER_COST is split whatever its
-    size); \c 0 turns the split off, and so does a \c QORE_JIT_MAX_IR_INSTRUCTIONS of \c 0 when it is not set.
+    size up to \c QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS); \c 0 turns the split off, and so does a \c QORE_JIT_MAX_IR_INSTRUCTIONS of \c 0 when it is not set.
     \c QORE_JIT_SPLIT_TARGET_INSTS sets the size of a part (default \c 1500).
 
     @code{.sh}
-# compile the functions over the IR budget whole on the IR tier, as without the split
+# keep the functions over the IR budget on the IR tier, as without the split
 QORE_JIT_SPLIT_MIN_INSTS=0 qore --exec-mode=jit script.qr
     @endcode
 
