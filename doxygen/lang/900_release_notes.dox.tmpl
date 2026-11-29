@@ -2468,6 +2468,8 @@
         @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/6456">issue 6456</a>)
       - the \c "sort_type" and \c "sort_order" options order the files of each poll, also when the data provider
         gives them; they were ignored (<a href="https://github.com/qoretechnologies/qore/issues/7888">issue 7888</a>)
+      - @ref FtpPoller::FtpPoller::getLastError() "getLastError()" gives the errors of a poller also without a logger
+        (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
       - see @ref ftppollerv2_2 for all changes
 
     - @ref gmaildataproviderintro "GmailDataProvider" module
@@ -3148,6 +3150,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
+      server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
+      failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
+      error (see @ref ftppollerentries; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
     - an appender whose @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" object was deleted no longer
       uses its freed queue: the appender processes its events synchronously, and the queue's consumers return
       (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)
