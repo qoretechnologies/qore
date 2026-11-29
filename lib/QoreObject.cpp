@@ -62,6 +62,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 // Monotonic counter for globally unique object hashes.  Pointer addresses
@@ -919,7 +920,7 @@ static bool qore_object_runtime_member_visible(const qore_class_private* theclas
 
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_private& o, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
-        LexicalSemanticPolicy policy, bool shared_checked, QoreRegisteredObjectList* graph) {
+        LexicalSemanticPolicy policy, uint8_t checked_state, QoreRegisteredObjectList* graph) {
     // a constant of the whole process gets no member from any code (qore#6749)
     if (checkProcessConstantWrite(nullptr, xsink)) {
         return;
@@ -1041,8 +1042,9 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
             makeAccessDeletedObjectException(xsink, theclass->getName());
             return;
         }
-        // shared or registered since the check before the lock (qore#7882)
-        if (!shared_checked && isSharedOrRegistered()) [[unlikely]] {
+        // shared or registered since the check before the lock (qore#7882): also an object that was shared then and
+        // is registered now
+        if (getShareBits() & ~checked_state) [[unlikely]] {
             int rc = checkSharedSinceUnlocked("merge members into", xsink);
             if (rc < 0) {
                 return;
@@ -1065,7 +1067,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
         // marked before the lock is released, once the merge has stored its values; a merge that raised an exception
         // after it stored some of them is marked too (fails closed) (qore#7882)
         if (graph) [[unlikely]] {
-            graph->mark();
+            graph->markPending();
         }
     } else if (raiseIfDeleted(vl, xsink)) {
         // a merge into a deleted object raises also when there is nothing to merge (qore#7055)
@@ -1081,7 +1083,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
     // what the objects merged into an object registered since the test before the lock hold, with no lock of this
     // object held (qore#7882)
     if (since_graph && since_graph->marked) [[unlikely]] {
-        qore_registered_mark_children(*since_graph, nullptr, theclass->getName(), xsink);
+        qore_registered_mark_children(*since_graph, nullptr, theclass->getName(), xsink, obj);
     }
 
     if (ext && !*xsink) {
@@ -1089,30 +1091,71 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
     }
 }
 
-void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink) {
+int qore_object_private::checkObjectMergeChange(ExceptionSink* xsink) const {
     // the members of a shared object cannot be changed by sandboxed code (qore#6843)
-    bool shared_checked = isSharedOrRegistered();
     if (checkSharedChange(nullptr, xsink)) {
-        return;
+        return -1;
+    }
+    // while registered objects' contents are pending, code that a sandbox governs merges no members of another object
+    // (values that are not checked here) into an object that is not registered (qore#7882)
+    if (!isRegistered() && qore_registered_pending_count.load(std::memory_order_acquire)) {
+        int decision = registeredCallerDecision();
+        if (decision == 1 || decision == -1) {
+            raiseRegisteredPendingError("merge the members of another object into", xsink);
+            return -1;
+        }
     }
     // host code: what it merges into a registered object is marked (qore#7882); not in an update scope, as for the
     // other changes made there
-    if (shared_checked && isRegistered() && !registeredCallerDecision()) [[unlikely]] {
-        return mergeRegisteredByHost<false>(o, vl, sdh, xsink, {});
+    if (isRegistered() && !registeredCallerDecision()) {
+        return 1;
     }
-    return mergeImpl<false>(o, vl, sdh, xsink, {}, shared_checked);
+    return 0;
+}
+
+void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink) {
+    uint8_t checked_state = getShareBits();
+    bool pending_any = qore_registered_pending_count.load(std::memory_order_relaxed);
+    if (checked_state || pending_any) [[unlikely]] {
+        int rc = checkObjectMergeChange(xsink);
+        if (rc < 0) {
+            return;
+        }
+        if (rc > 0) {
+            mergeRegisteredByHost<false>(o, vl, sdh, xsink, {});
+        } else {
+            mergeImpl<false>(o, vl, sdh, xsink, {}, checked_state);
+        }
+        // with no lock of an lvalue held: the next write that finds the set not empty drains it otherwise
+        if (pending_any && !qore_auto_vlock_ops(&vl).getRWL()) {
+            qore_registered_pending_drain(xsink);
+        }
+        return;
+    }
+    mergeImpl<false>(o, vl, sdh, xsink, {}, checked_state);
 }
 
 void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) {
-    bool shared_checked = isSharedOrRegistered();
-    if (checkSharedChange(nullptr, xsink)) {
+    uint8_t checked_state = getShareBits();
+    bool pending_any = qore_registered_pending_count.load(std::memory_order_relaxed);
+    if (checked_state || pending_any) [[unlikely]] {
+        int rc = checkObjectMergeChange(xsink);
+        if (rc < 0) {
+            return;
+        }
+        if (rc > 0) {
+            mergeRegisteredByHost<true>(o, vl, sdh, xsink, policy);
+        } else {
+            mergeImpl<true>(o, vl, sdh, xsink, policy, checked_state);
+        }
+        // with no lock of an lvalue held: the next write that finds the set not empty drains it otherwise
+        if (pending_any && !qore_auto_vlock_ops(&vl).getRWL()) {
+            qore_registered_pending_drain(xsink);
+        }
         return;
     }
-    if (shared_checked && isRegistered() && !registeredCallerDecision()) [[unlikely]] {
-        return mergeRegisteredByHost<true>(o, vl, sdh, xsink, policy);
-    }
-    return mergeImpl<true>(o, vl, sdh, xsink, policy, shared_checked);
+    mergeImpl<true>(o, vl, sdh, xsink, policy, checked_state);
 }
 
 template <bool Lexical, typename T>
@@ -1124,22 +1167,22 @@ void qore_object_private::mergeRegisteredByHost(T& src, AutoVLock& vl, SafeDeref
     // their setters), and marks them with the object's lock held once it has stored them
     QoreRegisteredObjectList graph;
     if constexpr (std::is_same_v<T, qore_object_private>) {
-        mergeImpl<Lexical>(src, vl, sdh, xsink, policy, true, &graph);
+        mergeImpl<Lexical>(src, vl, sdh, xsink, policy, getShareBits(), &graph);
     } else {
-        mergeImpl<Lexical>(&src, vl, sdh, xsink, policy, true, &graph);
+        mergeImpl<Lexical>(&src, vl, sdh, xsink, policy, getShareBits(), &graph);
     }
     // what the objects merged hold is marked once the lock of the object is released, waiting for the locks of the
     // objects that it reads: no thread of the library holds an object's lock while it waits for another one (the
     // lvalue paths release the lock of the object that a path leaves before they take the next one), so the lock
     // that the caller's lvalue may hold cannot be part of a cycle; nothing is marked if the merge stored nothing
     if (graph.marked) {
-        qore_registered_mark_children(graph, nullptr, theclass->getName(), xsink);
+        qore_registered_mark_children(graph, nullptr, theclass->getName(), xsink, obj);
     }
 }
 
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
-        LexicalSemanticPolicy policy, bool shared_checked, QoreRegisteredObjectList* graph) {
+        LexicalSemanticPolicy policy, uint8_t checked_state, QoreRegisteredObjectList* graph) {
     // a constant of the whole process gets no member from any code (qore#6749)
     if (!h->empty() && checkMemberWrite(nullptr, h, runtime_get_class(), xsink)) {
         return;
@@ -1197,8 +1240,9 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
             makeAccessDeletedObjectException(xsink, theclass->getName());
             return;
         }
-        // shared or registered since the check before the lock (qore#7882)
-        if (!shared_checked && isSharedOrRegistered()) [[unlikely]] {
+        // shared or registered since the check before the lock (qore#7882): also an object that was shared then and
+        // is registered now
+        if (getShareBits() & ~checked_state) [[unlikely]] {
             int rc = checkSharedSinceUnlocked("merge members into", xsink);
             if (rc < 0) {
                 return;
@@ -1218,7 +1262,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
         // marked before the lock is released, once the merge has stored its values; a merge that raised an exception
         // after it stored some of them is marked too (fails closed) (qore#7882)
         if (graph) [[unlikely]] {
-            graph->mark();
+            graph->markPending();
         }
     } else if (raiseIfDeleted(vl, xsink)) {
         // a merge into a deleted object raises also when there is nothing to merge (qore#7055)
@@ -1234,7 +1278,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
     // what the objects merged into an object registered since the test before the lock hold, with no lock of this
     // object held (qore#7882)
     if (since_graph && since_graph->marked) [[unlikely]] {
-        qore_registered_mark_children(*since_graph, nullptr, theclass->getName(), xsink);
+        qore_registered_mark_children(*since_graph, nullptr, theclass->getName(), xsink, obj);
     }
 
     if (ext && !*xsink) {
@@ -1248,22 +1292,57 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
 }
 
 int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink) const {
+    int decision;
     if (!isRegistered()) {
-        return checkSharedChangeIntern(nullptr, xsink, false);
+        if (isShared() && checkSharedChangeIntern(nullptr, xsink, false)) {
+            return -1;
+        }
+        // while registered objects' contents are pending, the values that code that a sandbox governs merges into an
+        // object that is not registered are checked as for a registered object (qore#7882)
+        if (!qore_registered_pending_count.load(std::memory_order_acquire)) {
+            return 0;
+        }
+        decision = registeredCallerDecision();
+        if (decision != 1 && decision != -1) {
+            return 0;
+        }
+    } else {
+        // the values merged into an object that a process-wide registration accepted are checked as the values of
+        // member writes (qore#7882)
+        decision = registeredCallerDecision();
+        if (decision == 2) {
+            return 0;
+        }
+        if (decision < 0) {
+            raiseRegisteredChangeError("merge members into", nullptr, xsink);
+            return -1;
+        }
+        if (!decision) {
+            // the objects that host code merges are marked by the merge (mergeRegisteredByHost())
+            return 1;
+        }
+        if (isRegisteredContentsPending()) {
+            raiseRegisteredPendingError("merge members into", xsink);
+            return -1;
+        }
     }
-    // the values merged into an object that a process-wide registration accepted are checked as the values of
-    // member writes (qore#7882)
-    int decision = registeredCallerDecision();
-    if (decision == 2) {
-        return 0;
-    }
-    if (decision < 0) {
-        raiseRegisteredChangeError("merge members into", nullptr, xsink);
-        return -1;
-    }
-    if (!decision) {
-        // the objects that host code merges are marked by the merge (mergeRegisteredByHost())
-        return 1;
+    // a member held in external storage or by a member write gate: the value that the merge replaces is the
+    // setter's, which is not known here; fails closed (qore#7882)
+    {
+        const qore_class_private* cls = qore_class_private::get(*theclass);
+        if (cls->has_member_accessors || cls->member_write_gate) {
+            ConstHashIterator hi(h);
+            while (hi.next()) {
+                if (cls->findAccessorMember(hi.getKey())
+                        || (cls->member_write_gate && !cls->members.find(hi.getKey()))) {
+                    std::string what = "merge member '";
+                    what += hi.getKey();
+                    what += "' held in external storage into";
+                    raiseRegisteredChangeError(what.c_str(), nullptr, xsink);
+                    return -1;
+                }
+            }
+        }
     }
     // trusted (governed) code: each value replaces the current value of its member, which it must not detach an
     // object or code from
@@ -1296,32 +1375,45 @@ int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, Exception
 
 void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink) {
     // the members of a shared object cannot be changed by sandboxed code (qore#6843)
-    if (!isSharedOrRegistered()) [[likely]] {
-        return mergeImpl<false>(h, vl, sdh, xsink, {}, false);
+    uint8_t checked_state = getShareBits();
+    bool pending_any = qore_registered_pending_count.load(std::memory_order_relaxed);
+    if (!checked_state && !pending_any) [[likely]] {
+        return mergeImpl<false>(h, vl, sdh, xsink, {}, 0);
     }
     int rc = checkSharedMergeChange(h, xsink);
     if (rc < 0) {
         return;
     }
     if (rc > 0) {
-        return mergeRegisteredByHost<false>(*h, vl, sdh, xsink, {});
+        mergeRegisteredByHost<false>(*h, vl, sdh, xsink, {});
+    } else {
+        mergeImpl<false>(h, vl, sdh, xsink, {}, checked_state);
     }
-    mergeImpl<false>(h, vl, sdh, xsink, {}, true);
+    // registered objects whose contents are still to be read, read again with no lock of this object held (qore#7882)
+    if (pending_any && !qore_auto_vlock_ops(&vl).getRWL()) {
+        qore_registered_pending_drain(xsink);
+    }
 }
 
 void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) {
-    if (!isSharedOrRegistered()) [[likely]] {
-        return mergeImpl<true>(h, vl, sdh, xsink, policy, false);
+    uint8_t checked_state = getShareBits();
+    bool pending_any = qore_registered_pending_count.load(std::memory_order_relaxed);
+    if (!checked_state && !pending_any) [[likely]] {
+        return mergeImpl<true>(h, vl, sdh, xsink, policy, 0);
     }
     int rc = checkSharedMergeChange(h, xsink);
     if (rc < 0) {
         return;
     }
     if (rc > 0) {
-        return mergeRegisteredByHost<true>(*h, vl, sdh, xsink, policy);
+        mergeRegisteredByHost<true>(*h, vl, sdh, xsink, policy);
+    } else {
+        mergeImpl<true>(h, vl, sdh, xsink, policy, checked_state);
     }
-    mergeImpl<true>(h, vl, sdh, xsink, policy, true);
+    if (pending_any && !qore_auto_vlock_ops(&vl).getRWL()) {
+        qore_registered_pending_drain(xsink);
+    }
 }
 
 namespace {
@@ -1403,9 +1495,9 @@ void qore_object_private::raiseRegisteredMarkError(const char* what, ExceptionSi
 }
 
 int qore_registered_mark_children(QoreRegisteredObjectList& graph, const char* member, const char* class_name,
-        ExceptionSink* xsink) noexcept {
+        ExceptionSink* xsink, QoreObject* owner) noexcept {
     try {
-        if (!qore_sandbox_mark_registered_children(graph, xsink)) {
+        if (!qore_sandbox_mark_registered_children(graph, xsink, owner)) {
             return 0;
         }
         if (qore_shared_object_trace()) {
@@ -1429,8 +1521,30 @@ int qore_registered_mark_children(QoreRegisteredObjectList& graph, const char* m
     return -1;
 }
 
+void qore_object_private::raiseRegisteredPendingError(const char* what, ExceptionSink* xsink) const {
+    if (qore_shared_object_trace()) {
+        fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s object of class '%s': a registered object's contents "
+            "are still to be read\n", what, theclass->getName());
+    }
+    if (isRegistered()) {
+        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s an object of class "
+            "'%s' now: a process-wide registration accepted the object, and what it holds could not all be read and "
+            "marked as registered yet", what, theclass->getName());
+    } else {
+        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s an object of class "
+            "'%s' now: the contents of an object that a process-wide registration accepted could not all be read and "
+            "marked as registered yet, and this object may be part of its graph; a change of plain data is allowed",
+            what, theclass->getName());
+    }
+}
+
 void qore_object_private::raiseRegisteredChangeError(const char* what, const char* reason,
         ExceptionSink* xsink) const {
+    // an object that is not registered is checked so while registered objects are pending (qore#7882)
+    if (!isRegistered()) {
+        raiseRegisteredPendingError(what, xsink);
+        return;
+    }
     if (qore_shared_object_trace()) {
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s registered object of class '%s'%s%s\n", what,
             theclass->getName(), reason && *reason ? ": " : "", reason ? reason : "");
@@ -1514,12 +1628,47 @@ int qore_object_private::checkSharedSinceUnlocked(const char* what, ExceptionSin
 
 int qore_object_private::checkSharedLValueChangeIntern(const char* mem, LValueHelper& lvh,
         ExceptionSink* xsink, bool for_remove) const {
+    // registered objects whose contents are still to be read: the process-wide set is drained once the lvalue's
+    // locks are released (qore#7882)
+    bool pending_any = qore_registered_pending_count.load(std::memory_order_acquire);
+    if (pending_any) {
+        lvh.setDrainPending();
+    }
     if (!isRegistered()) {
-        return checkSharedChangeIntern(mem, xsink, false);
+        if (isShared() && checkSharedChangeIntern(mem, xsink, false)) {
+            return -1;
+        }
+        if (!pending_any) {
+            return 0;
+        }
+        // the object may be below a registered object whose contents are pending: code that a sandbox governs changes
+        // it as a registered object, with plain data or registered objects, dropping nothing (qore#7882)
+        int decision = registeredCallerDecision();
+        if (!decision || decision == 2) {
+            return 0;
+        }
+        if (for_remove) {
+            std::string what = "remove member '";
+            what += mem ? mem : "";
+            what += "' of";
+            raiseRegisteredPendingError(what.c_str(), xsink);
+            return -1;
+        }
+        lvh.setRegisteredWrite(const_cast<qore_object_private*>(this), mem, true);
+        return 0;
     }
     int decision = registeredCallerDecision();
     if (decision == 2 || (!decision && for_remove)) {
         return 0;
+    }
+    // a registered object whose contents are still to be read: refused to code that a sandbox governs until a walk has
+    // read them (qore#7882)
+    if (decision && isRegisteredContentsPending()) {
+        std::string what = "change member '";
+        what += mem ? mem : "";
+        what += "' of";
+        raiseRegisteredPendingError(what.c_str(), xsink);
+        return -1;
     }
     // what a registered object uses is not removed by code that a sandbox governs
     if (decision < 0 || for_remove) {
@@ -1903,6 +2052,69 @@ int qore_check_registered_object_change(const QoreObject* obj, QoreRegisteredCha
     }
     // fails closed
     return -1;
+}
+
+int qore_registered_object_mark_top(const QoreObject* parent, const QoreValue value) noexcept {
+    if (!parent || !qore_object_private::get(*parent)->isRegistered()) [[likely]] {
+        return 0;
+    }
+    try {
+        // the lists and hashes of the value, which the caller's storage keeps: no reference is taken or released
+        std::vector<QoreValue> work;
+        std::unordered_set<const void*> visited;
+        work.push_back(value);
+        size_t count = 0;
+        while (!work.empty()) {
+            if (++count > 1000000) {
+                return -1;
+            }
+            QoreValue v = work.back();
+            work.pop_back();
+            switch (v.getType()) {
+                case NT_LIST: {
+                    if (!visited.insert(v.getInternalNode()).second) {
+                        break;
+                    }
+                    ConstListIterator i(v.get<const QoreListNode>());
+                    while (i.next()) {
+                        work.push_back(i.getValue());
+                    }
+                    break;
+                }
+                case NT_HASH: {
+                    if (!visited.insert(v.getInternalNode()).second) {
+                        break;
+                    }
+                    ConstHashIterator i(v.get<const QoreHashNode>());
+                    while (i.next()) {
+                        work.push_back(i.get());
+                    }
+                    break;
+                }
+                case NT_OBJECT:
+                case NT_WEAKREF: {
+                    const QoreObject* o = v.getType() == NT_OBJECT ? v.get<const QoreObject>()
+                        : v.get<const WeakReferenceNode>()->get();
+                    if (o) {
+                        qore_object_private* opriv = qore_object_private::get(*const_cast<QoreObject*>(o));
+                        if (!opriv->process_constant
+                                && (!opriv->isRegistered() || opriv->isRegisteredContentsPending())) {
+                            // marked with its contents pending, and published: if the walk that reads them does not
+                            // run, the next walk of any thread reads them
+                            opriv->setRegisteredContentsPending();
+                            qore_registered_pending_publish(const_cast<QoreObject*>(o));
+                        }
+                    }
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+        return 0;
+    } catch (...) {
+        return -1;
+    }
 }
 
 void qore_registered_object_hand_out(const QoreObject* parent, const QoreValue child, ExceptionSink* xsink) {
@@ -3312,7 +3524,9 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::getLValueImpl(const char* key
     // a member of a shared object is resolved to be written, unless the value of a reference is only read (qore#6843);
     // decided with the object's lock held, which a registration's second walk takes too, so that an object that is
     // registered meanwhile is checked (qore#7882); one test of the byte, the rest out of line
-    if (!lvh.isReadValueOnly() && isSharedOrRegistered()) [[unlikely]] {
+    // while registered objects' contents are pending, every member write is checked as below one (qore#7882)
+    if (!lvh.isReadValueOnly() && (isSharedOrRegistered()
+            || qore_registered_pending_count.load(std::memory_order_relaxed))) [[unlikely]] {
         SharedMemberLValueArgs args{key, len, 0, class_ctx, member_class_ctx, mti, for_remove, xsink};
         return getSharedMemberLValue(args, lvh);
     }
@@ -3604,7 +3818,9 @@ int qore_object_private::getLValueResolvedPrehashed(const char* key,
     qolhh.stayLocked();
     // a member of a shared object is resolved to be written, unless the value of a reference is only read (qore#6843);
     // decided with the object's lock held (qore#7882); one test of the byte, the rest out of line
-    if (!lvh.isReadValueOnly() && isSharedOrRegistered()) [[unlikely]] {
+    // while registered objects' contents are pending, every member write is checked as below one (qore#7882)
+    if (!lvh.isReadValueOnly() && (isSharedOrRegistered()
+            || qore_registered_pending_count.load(std::memory_order_relaxed))) [[unlikely]] {
         SharedMemberLValueArgs args{key, 0, hash, nullptr, member_class_ctx, mti, for_remove, xsink};
         return getSharedMemberLValuePrehashed(args, lvh);
     }
@@ -3799,22 +4015,37 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
     // registered object, the change is decided under the object's lock, where the member's value before the write is
     // known: 1 = value-checked (trusted, governed, code), 0 = its objects are marked (code that no sandbox governs)
     int registered = -1;
-    if (isSharedOrRegistered()) [[unlikely]] {
+    // while registered objects' contents are pending, a write of code that a sandbox governs to an object that is not
+    // registered is checked as for a registered object, and the set is drained once the lock is released (qore#7882)
+    bool pending_any = qore_registered_pending_count.load(std::memory_order_acquire);
+    if (isSharedOrRegistered() || pending_any) [[unlikely]] {
         if (isRegistered()) {
             registered = registeredCallerDecision();
             if (registered == 2) {
                 registered = -1;
-            } else if (registered < 0) {
+            } else if (registered < 0 || (registered == 1 && isRegisteredContentsPending())) {
                 val.discard(xsink);
                 std::string what = "change member '";
                 what += key;
                 what += "' of";
-                raiseRegisteredChangeError(what.c_str(), nullptr, xsink);
+                if (registered < 0) {
+                    raiseRegisteredChangeError(what.c_str(), nullptr, xsink);
+                } else {
+                    raiseRegisteredPendingError(what.c_str(), xsink);
+                }
                 return;
             }
-        } else if (checkSharedChangeIntern(key, xsink, false)) {
-            val.discard(xsink);
-            return;
+        } else {
+            if (isShared() && checkSharedChangeIntern(key, xsink, false)) {
+                val.discard(xsink);
+                return;
+            }
+            if (pending_any) {
+                int decision = registeredCallerDecision();
+                if (decision == 1 || decision == -1) {
+                    registered = 1;
+                }
+            }
         }
     }
     // the objects that host code adds to a registered object, marked once they are stored
@@ -3904,7 +4135,7 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
 
         qore_hash_private::get(*odata)->setKeyValue(key, val, this, xsink);
 
-        graph.mark();
+        graph.markPending();
 
         // calculate and apply delta
         int dt = before ? (after ? 0 : -1) : (after ? 1 : 0);
@@ -3928,7 +4159,11 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
     // (qore#7882); the caller may hold a lock of its own (the lock of the private data of a builtin class that writes
     // a member of its object), which no thread that holds an object's lock waits for in the library
     if (registered == 0) [[unlikely]] {
-        qore_registered_mark_children(graph, key, theclass->getName(), xsink);
+        qore_registered_mark_children(graph, key, theclass->getName(), xsink, obj);
+    }
+    // registered objects whose contents are still to be read, read again with no lock of this object held (qore#7882)
+    if (pending_any) [[unlikely]] {
+        qore_registered_pending_drain(xsink);
     }
 
     // released after the scan has repaired the sets that counted the edge to it; see ~LValueHelper

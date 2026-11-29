@@ -609,8 +609,15 @@ Further rules of the generic path:
   lock is released, what they hold is walked with the ordinary blocking locks, each object found marked before what
   it holds is read (mark-first), so that a reference that governed code kept to an object deeper in the value is
   checked from then on.  The second step is the marking walk (`QoreRegisteredGraphMarker`), which a hand-out
-  (`qore_registered_object_hand_out()`) and a registration of host code use too: it has an explicit work list and no
-  limit of depth or size (marking is linear in the size of the graph), and checks the thread's cancellation.  It waits
+  (`qore_registered_object_hand_out()`) and a registration of host code use too: it has an explicit work list, and
+  each object that it finds is marked pending (`ShareRegisteredPending`) before its parent's pending bit is cleared,
+  so that an object counts as registered and done only when everything that it holds is marked, done or pending.  The
+  walk runs under a barrier of the sandbox limits: it is library work, not the caller's, so the caller's sandbox call
+  budget and memory limit do not stop it (`qore_check_cancel_no_limits()`); a cancellation or an interrupt of the
+  thread still stops it, and its own depth and size limits (`MaxDepth` objects below the start, `MaxValues` values)
+  bound the work that a governed caller can make it do: an object at a limit stays pending, it is never lost, and as
+  its contents can be read the change does not fail for it (the next walk, which the next member write starts, reads
+  it).  It waits
   for the locks of the objects that it reads: no thread of the library holds an object's lock while it waits for
   another one (the lvalue paths release the lock of the object that a path leaves before they take the next one,
   `qore_object_lock_handoff_helper`), so a lock that the caller holds (the lvalue's own, or the lock of the private
@@ -619,13 +626,35 @@ Further rules of the generic path:
   object's lock can wait for.  The change is refused only for the first step: a new value whose lists and hashes are
   nested too deeply or hold too many values.  If the second step cannot mark the whole graph, the change stays made
   and `SANDBOX-REGISTRATION-ERROR` says so ("was made"), and host code removes the value: an object whose contents
-  could not be read (a lock that the thread holds itself, private data whose visitor cannot read it, an allocation
-  failure) keeps `ShareRegisteredPending`, so that the next walk that reaches it reads them, and no object stays
-  marked with what it holds unmarked.  A reference, or a weak reference to a list or a hash, that host code stores in
+  could not be read (a lock that the thread holds itself, private data whose visitor cannot read it now, captured
+  values of a closure that cannot be read, which make the closure's owner pending, an allocation failure, a
+  cancellation; with no error, an object at a limit of the walk) keeps `ShareRegisteredPending` and is published,
+  with a reference, to a process-wide set of pending objects (`qore_registered_pending_publish()`), so that no object
+  stays marked with what it holds unmarked and the pending work is found again without a later walk passing through
+  it.  Every marking walk
+  drains the set first; a member store, a C++ member write and a merge of code whose object is not registered test a
+  counter of the set (`qore_registered_pending_count`, one relaxed load in the member-store fast path) and drain it
+  once the object's lock is released, never under it, so that no Qore code (a destructor, a visitor) runs with the
+  lock held.  While the set is not empty:
+  - a change by governed code of a registered object that is still pending is refused
+    (`SANDBOX-REGISTRATION-ERROR`, "pending"), as is any change of an unmarked object below it, as for an unmarked
+    registered object: a member write of governed code to an object that is not registered is checked as a change of
+    a registered object (plain data only, no attach, no removal), and its merge of another object's members is refused
+  - if a drain cannot finish (a lock that the thread holds already, a busy try-lock of a visitor, an allocation
+    failure, a cancellation), the store goes ahead and the object stays pending; governed changes stay refused (fails
+    closed).  A `File` whose lock another thread holds across a blocking read is the busy try-lock case: its visitor
+    (`qore_file_check_values()`) does not wait, so the `File` object stays pending until a later drain reads it
+  - the cost is the counter test on the member-store path of objects that are not shared or registered; the refusal
+    reaches governed code only while a walk is unfinished, which only an abnormal condition above causes.
+  A reference, or a weak reference to a list or a hash, that host code stores in
   a registered graph (a registration, an attach, a member of an object of the value) is not followed by any walk: the
   storage that it designates is not part of the graph, and whoever else holds that storage can change it.  Governed
   code cannot store one (the registration check and the change check refuse "a reference"); host code must not give a
-  registered graph a reference to storage that governed code can reach.  A merge marks only what it stored:
+  registered graph a reference to storage that governed code can reach.  This includes a hash or a list that governed
+  code supplied and host code keeps in a context of its own (a member of a host object, a global variable): if the
+  governed code still holds a reference to it, or to an lvalue that holds it, storing a reference to that context in
+  a registered graph exposes what the reference designates to changes that no registration check sees.  A merge
+  marks only what it stored:
   the objects that the lists and hashes of the members merged hold, with the object's lock held, and what they hold
   once it is released; the values for members held in external storage are marked by their setters; a merge into an
   object that a registration accepted after the merge tested it, and before it took the object's lock, is marked the
@@ -637,7 +666,16 @@ Further rules of the generic path:
   lock of its storage held (`qore_registered_object_hand_out()`), and one that hands a stored value out marks it
   there too, so that a value that the gate rejects or does not store is not marked.  No gate or accessor of this
   repository's builtin classes stores values (the gates and accessors are those of binary modules such as `jni`;
-  the test module `cppapiuser`'s `MemberWriteProbe` shows the pattern)
+  the test module `cppapiuser`'s `MemberWriteProbe` shows the pattern).  A gate or setter that cannot mark under its
+  lock calls `qore_registered_object_mark_top()` there (it takes no lock, runs no Qore code and releases nothing: the
+  top objects of the value become pending and are published) and `qore_registered_object_hand_out()` once the lock is
+  released; the setter must never wait for a lock while it stores (see `QoreObject::setValue()`).  A merge of
+  governed code into a member held in external storage or stored by a gate is refused, as the core does not know the
+  value that it replaces
+- the known gap of module `jni` (tracked as a follow-up of qore#7882): its field setters store a Qore object or
+  closure in a Java field as a Java wrapper, which no walk reaches; until the module calls
+  `qore_registered_object_mark_top()` at its store and `qore_registered_object_hand_out()` once its lock is released,
+  a Qore object or closure stored into a Java field of a registered graph is not marked
 - an update scope exempts a change only if no code that any sandbox governs, also trusted (governed) code, was
   entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`); a registered object can open
   one as a shared object can.  Library code that fills a cache of its own object, or freezes it, for its caller (who

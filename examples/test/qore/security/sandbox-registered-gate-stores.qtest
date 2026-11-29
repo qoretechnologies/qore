@@ -58,6 +58,11 @@ TBox sub make(string key) {
 string sub attach_own(string key) {
     return run(sub () { kept{key}.v = new TBox(); });
 }
+
+#! the tenant merges a hash into an object that the host registered
+string sub merge_registered(string key, hash<auto> h) {
+    return run(sub () { object o = get_app_registry(key); o += h; });
+}
 ";
     }
 
@@ -66,6 +71,7 @@ string sub attach_own(string key) {
         addTestCase("a value that the gate stores", \storedTest());
         addTestCase("a value that the gate accepts without storing it", \transientTest());
         addTestCase("the tenant's value that the gate rejects or stores", \tenantValueTest());
+        addTestCase("a merge into members held in external storage", \accessorMergeTest());
         set_return_value(main());
     }
 
@@ -142,5 +148,29 @@ string sub attach_own(string key) {
         probe.dyn = stored;
         assertTrue(SandboxManager::isRegisteredObject(stored));
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_own", "stored"));
+    }
+
+    accessorMergeTest() {
+        Program p = tenant();
+        # a member that the accessors of the class hold: the value that a merge replaces is not known to the core, so
+        # the tenant's merge into it is refused, whatever it replaces
+        Qore::CppApiTest::MemberAccessorProbe accessors();
+        HostBox b();
+        accessors.any = b;
+        string ak = key("accessor-merge");
+        set_app_registry(ak, accessors);
+        assertTrue(SandboxManager::isRegisteredObject(accessors));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_registered", ak, {"any": 1}));
+        assertTrue(accessors.any === b, "the object that the member holds is not detached");
+        # the same for an undeclared member that a write gate stores
+        Qore::CppApiTest::MemberWriteProbe gated = registeredProbe("gate-merge");
+        HostBox c();
+        gated.dyn = c;
+        string gk = sprintf("q7882g-%s-%d", "gate-merge", getpid());
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_registered", gk, {"dyn": 1}));
+        assertTrue(gated.dyn === c, "the object that the gate stored is not detached");
+        # host code merges into them
+        accessors += {"any": 2};
+        assertEq(2, accessors.any);
     }
 }

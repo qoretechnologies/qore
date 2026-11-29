@@ -882,8 +882,14 @@ struct QoreRegisteredObjectList {
         release(nullptr);
     }
 
-    //! Marks the objects as registered; takes no lock
+    //! Marks the objects as registered and done; takes no lock (for objects whose graphs were walked already)
     DLLLOCAL void mark();
+
+    //! Marks the objects as registered with their contents still to be read (ShareRegisteredPending); takes no lock
+    /** For the objects that host code attaches with the lock of the registered object held: the walk that runs once
+        the lock is released (qore_sandbox_mark_registered_children()) reads them and clears the bit
+    */
+    DLLLOCAL void markPending();
 
     //! Releases the objects; the exceptions of their destructors go to \a xsink, or are discarded if it is nullptr
     DLLLOCAL void release(ExceptionSink* xsink);
@@ -1123,8 +1129,11 @@ private:
         ColdVivified = 32,
         //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
         ColdLockedWork = ColdVivified | ColdRegisteredWrite,
+        //! the process-wide set of registered objects whose contents are still to be read is drained once the locks
+        //! are released (qore#7882)
+        ColdDrainPending = 64,
         //! the work of the destructor after the locks: the bits above, tested with one instruction
-        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite,
+        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite | ColdDrainPending,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
@@ -1263,6 +1272,8 @@ public:
         //! the name of the class of the object, for the exception of that walk, set with mark_children (the object
         //! itself can be released with the lvalue's locks; its class, whose name this is, outlives the statement)
         const char* class_name = nullptr;
+        //! the registered object, referenced, set with mark_children
+        QoreObject* owner = nullptr;
 
         DLLLOCAL RegisteredMemberWrite(qore_object_private* obj, const char* mem, bool governed)
                 : obj(obj), member(mem ? mem : ""), governed(governed) {
@@ -1292,6 +1303,12 @@ public:
     //! Returns true if the write of a member of a registered object is set up (see setRegisteredWrite())
     DLLLOCAL bool hasRegisteredWrite() const {
         return cold_flags & ColdRegisteredWrite;
+    }
+
+    //! Drains the process-wide set of registered objects whose contents are still to be read once the lvalue's locks
+    //! are released (qore#7882)
+    DLLLOCAL void setDrainPending() {
+        cold_flags |= ColdDrainPending;
     }
 
 private:

@@ -116,6 +116,7 @@ QoreValue member_write_probe(QoreObject* self, AbstractPrivateData* data, const 
         return QoreValue();
     }
     ValueHolder old(xsink);
+    bool stored = false;
     {
         std::lock_guard<std::mutex> lock(probe->mutex);
         if (!probe->values) {
@@ -137,17 +138,23 @@ QoreValue member_write_probe(QoreObject* self, AbstractPrivateData* data, const 
                 self->privateDataValueStored(value);
             }
             // a store into the private data of an object that a process-wide registration accepted marks what it
-            // stores, at the store and under the lock of the storage (qore#7882)
+            // stores: at the store, under the lock of the storage, the objects that it holds, with no lock taken and
+            // no code run (qore#7882)
             if (!*xsink) {
-                qore_registered_object_hand_out(self, value, xsink);
+                qore_registered_object_mark_top(self, value);
                 probe->marked_at_store = value.getType() == NT_OBJECT
                     && qore_object_is_registered(value.get<const QoreObject>());
+                stored = true;
             }
         } else if (operation == QoreMemberWriteOp::Remove) {
             ++probe->removes;
         } else {
             ++probe->deletes;
         }
+    }
+    // what the objects stored hold, once the lock of the storage is released (qore#7882)
+    if (stored) {
+        qore_registered_object_hand_out(self, value, xsink);
     }
     return operation == QoreMemberWriteOp::Assign ? QoreValue() : old.release();
 }

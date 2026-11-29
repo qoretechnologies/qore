@@ -1510,7 +1510,7 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
     o.qv = nullptr;
     // the write of a member of a registered object belongs to the new helper (qore#7882)
     o.registered_write = nullptr;
-    o.cold_flags &= ~(ColdRegisteredWrite | ColdVivified);
+    o.cold_flags &= ~(ColdRegisteredWrite | ColdVivified | ColdDrainPending);
     // the retry of the store belongs to the new helper (qore#7391)
     if (o.cold_flags & BindRetrySet) {
         bind_retry = o.bind_retry;
@@ -1969,6 +1969,12 @@ LValueHelper::~LValueHelper() {
         // host code added to it, are released with no lvalue lock held (qore#7882)
         if (cold_flags & ColdRegisteredWrite) {
             releaseRegisteredWrite();
+        }
+        // registered objects whose contents are still to be read, read again with no lock of the lvalue held
+        // (qore#7882)
+        if (cold_flags & ColdDrainPending) {
+            cold_flags &= ~ColdDrainPending;
+            qore_registered_pending_drain(vl.xsink);
         }
     }
 
@@ -3540,7 +3546,11 @@ void LValueHelper::releaseRegisteredWrite() {
     cold_flags &= ~ColdRegisteredWrite;
     // what the objects that host code added hold is marked with no lock of the lvalue held (qore#7882)
     if (rw->mark_children) {
-        qore_registered_mark_children(rw->graph, rw->member.c_str(), rw->class_name, vl.xsink);
+        qore_registered_mark_children(rw->graph, rw->member.c_str(), rw->class_name, vl.xsink, rw->owner);
+    }
+    if (rw->owner) {
+        rw->owner->deref(vl.xsink);
+        rw->owner = nullptr;
     }
     rw->temp.discard(vl.xsink);
     rw->temp = QoreValue();
@@ -3625,10 +3635,14 @@ void LValueHelper::finishRegisteredWrite() {
         if (qv == &rw.temp) {
             qv = rw.slot;
         }
-        rw.graph.mark();
+        // marked with the pending bit: they are done once the walk after the locks has marked what they hold
+        rw.graph.markPending();
         if (!rw.governed) {
             rw.mark_children = true;
             rw.class_name = rw.obj->theclass->getName();
+            // the registered object, which the walk leaves pending if it cannot walk a call reference of the value
+            rw.owner = rw.obj->obj;
+            rw.owner->ref();
         }
         // the value replaced is released after the scan, as any value that a write replaced
         if (old.hasNode()) {

@@ -1,0 +1,382 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredPendingTest
+
+#! The registered objects whose contents a marking walk could not read yet (qore#7882)
+/** A walk that marks what host code attaches to a registered object marks every object that an object holds before
+    the object counts as done; an object whose contents it leaves unread (a cancellation, its limits, contents that
+    cannot be read now) stays pending in a process-wide set, which a later member store or walk reads again.  While
+    the set is not empty, code that a sandbox governs cannot change a pending object, and changes an object that is
+    not registered (which may be below a pending object) only with plain data.  The walk is exempt from the memory
+    limit of its caller; a merge into an object that a registration accepts meanwhile marks what it stores, also for an
+    object that was shared before.
+*/
+
+#! an object of the host
+class HostBox {
+    public {
+        auto v;
+    }
+}
+
+#! an object of the host with a value and a number
+class HostHolder {
+    public {
+        auto v;
+        int n = 0;
+    }
+}
+
+#! the list that the builder of host_lazy_list() built, read without a hand-out of the lazy value
+our *list<auto> lazy_built;
+
+#! the list that host_lazy_list() makes for its builder (a global variable, which the builder's closure does not
+#! capture, so that the registration of the lazy value does not reach the list)
+our *list<auto> lazy_source;
+
+#! a lazy value of the host with a list of objects, each of which holds another object
+/** The list is made here, so that the builder, which runs in the call of the code that reads the value first, takes
+    no time of that call's budget
+*/
+LazySharedValue sub host_lazy_list() {
+    list<auto> l = ();
+    for (int i = 0; i < 6000; ++i) {
+        HostBox b();
+        b.v = new HostBox();
+        l += b;
+    }
+    lazy_source = l;
+    return new LazySharedValue(list<auto> sub () {
+        list<auto> rv = lazy_source;
+        remove lazy_source;
+        lazy_built = rv;
+        return rv;
+    });
+}
+
+#! the code that the marking walk of a debug build runs with each object before it reads it
+sub host_set_contents_hook(*code c) {
+%ifdef QoreDebug
+    call_function("dbg_registration_contents_hook", c);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_registration_contents_hook() is only available in debug builds";
+%endif
+}
+
+#! the code that a merge of a debug build runs before it takes the object's lock
+sub host_set_mark_hook(*code c) {
+%ifdef QoreDebug
+    call_function("dbg_registration_mark_hook", c);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_registration_mark_hook() is only available in debug builds";
+%endif
+}
+
+#! makes the next marking walk take its size limit as reached at the given step (debug builds)
+sub host_set_marker_limit(int step) {
+%ifdef QoreDebug
+    call_function("dbg_registration_marker_limit", step);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_registration_marker_limit() is only available in debug builds";
+%endif
+}
+
+class SandboxRegisteredPendingTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+    }
+
+    public {
+        const TenantSource = "
+class TBox {
+    public {
+        auto v;
+    }
+}
+
+our hash<auto> kept;
+
+string sub run(code c) {
+    try {
+        c();
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+sub keep(string key, object o) {
+    kept{key} = o;
+}
+
+TBox sub make(string key) {
+    return kept{key} = new TBox();
+}
+
+string sub attach_own(string key) {
+    return run(sub () { kept{key}.v = new TBox(); });
+}
+
+string sub set_n(string key, int v) {
+    return run(sub () { kept{key}.n = v; });
+}
+
+string sub set_data(string key, auto v) {
+    return run(sub () { kept{key}.v = v; });
+}
+
+string sub lazy_get(string key) {
+    return run(sub () { get_app_registry(key).get(); });
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredPendingTest", "1.0", \ARGV) {
+        addTestCase("a walk that the thread's cancellation stops", \cancelTest());
+        addTestCase("a walk that reaches its size limit", \limitTest());
+        addTestCase("a pending object that stays unreadable", \unreadableTest());
+        addTestCase("a walk under the sandbox budget of its caller", \budgetLimitTest());
+        addTestCase("a merge into a shared object registered meanwhile", \sharedMergeRaceTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    private string key(string name) {
+        string k = sprintf("q7882p5-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! \a wall_time_ms: a wall-time limit of the tenant's calls
+    private static Program tenant(*int wall_time_ms) {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        if (wall_time_ms) {
+            sm.setWallTimeLimit(wall_time_ms);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! a store of host code: it drains the set of pending objects
+    private static hostStore() {
+        HostHolder tmp();
+        tmp.v = 1;
+    }
+
+    cancelTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the contents hook is only available in debug builds");
+        }
+        HostHolder h();
+        set_app_registry(key("cancel"), h);
+        HostHolder parent();
+        list<auto> l = ();
+        for (int i = 0; i < 6000; ++i) {
+            l += new HostBox();
+        }
+        # the walk reads the objects found last first: the first element is read last
+        HostBox last = l[0];
+        HostBox grand();
+        last.v = grand;
+        parent.v = l;
+        # the thread is cancelled when the walk reads the parent; the walk stops at its next check
+        bool first = True;
+        int me = gettid();
+        host_set_contents_hook(bool sub (object o) {
+            if (first && o == parent) {
+                first = False;
+                Counter done(1);
+                code canceller = sub () {
+                    on_exit done.dec();
+                    cancel_thread(me, "test");
+                };
+                background canceller();
+                try {
+                    done.waitForZero();
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+            return False;
+        });
+        on_exit host_set_contents_hook();
+        *hash<ExceptionInfo> err;
+        try {
+            h.v = parent;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        try {
+            clear_thread_cancel();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        host_set_contents_hook();
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err, err.desc ?? "no exception");
+        assertTrue(h.v == parent, "the change was made");
+        # every object that the parent holds was marked before the parent counted as read
+        int unmarked = 0;
+        foreach HostBox b in (l) {
+            if (!SandboxManager::isRegisteredObject(b)) {
+                ++unmarked;
+            }
+        }
+        assertEq(0, unmarked, "the objects that the parent holds");
+        assertTrue(SandboxManager::isRegisteredObject(last));
+        # the walk stopped before it read the last object: the next store reads it again
+        hostStore();
+        assertTrue(SandboxManager::isRegisteredObject(grand), "the pending object is read by the next store");
+    }
+
+    limitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the marker limit is only available in debug builds");
+        }
+        Program p = tenant();
+        HostHolder h();
+        set_app_registry(key("limit"), h);
+        HostHolder parent();
+        list<auto> l = ();
+        for (int i = 0; i < 200; ++i) {
+            l += new HostHolder();
+        }
+        HostHolder last = l[0];
+        string gk = key("limit-grand");
+        object grand = p.callFunction("make", gk);
+        last.v = grand;
+        parent.v = l;
+        p.callFunction("keep", "last", last);
+        # the walk stops at its size limit, with no error: the objects still queued are marked, and stay pending
+        host_set_marker_limit(50);
+        h.v = parent;
+        host_set_marker_limit(0);
+        # read before any member write of the host, which reads the pending objects again
+        bool last_marked = SandboxManager::isRegisteredObject(last);
+        bool grand_marked = SandboxManager::isRegisteredObject(grand);
+        # the tenant cannot attach an object to the object below the pending one that it kept, which is not registered
+        # yet; the store, refused, reads the pending objects once the object's lock is released
+        string below_attach = p.callFunction("attach_own", gk);
+        bool grand_after = SandboxManager::isRegisteredObject(grand);
+        assertTrue(last_marked, "marked");
+        assertFalse(grand_marked, "not reached");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", below_attach, "below a pending object");
+        assertTrue(grand_after, "read by the drain of the store");
+        assertEq("changed", p.callFunction("set_n", "last", 5), "a data change of a done object");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_own", gk), "now registered");
+        # an object of the tenant that is not below a registered one: unrestricted again
+        string own = key("limit-own");
+        p.callFunction("make", own);
+        assertEq("changed", p.callFunction("attach_own", own));
+    }
+
+    unreadableTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the contents hook is only available in debug builds");
+        }
+        Program p = tenant();
+        HostHolder h();
+        set_app_registry(key("unreadable"), h);
+        HostHolder parent();
+        HostHolder mid();
+        string ck = key("unreadable-child");
+        object child = p.callFunction("make", ck);
+        mid.v = child;
+        parent.v = mid;
+        p.callFunction("keep", "mid", mid);
+        string own = key("unreadable-own");
+        p.callFunction("make", own);
+        # the contents of mid cannot be read by any walk while the hook says so
+        host_set_contents_hook(bool sub (object o) { return o == mid; });
+        on_exit host_set_contents_hook();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "was made", sub () { h.v = parent; });
+        assertTrue(SandboxManager::isRegisteredObject(mid), "marked");
+        assertFalse(SandboxManager::isRegisteredObject(child), "not reached");
+        # mid stays pending: the tenant cannot change it, and changes objects that are not registered with plain data
+        # only, as they may be below it
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_n", "mid", 1), "the pending object");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_own", ck), "below the pending object");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_own", own), "any object of the tenant");
+        assertEq("changed", p.callFunction("set_data", ck, 3), "plain data");
+        assertFalse(SandboxManager::isRegisteredObject(child), "still not reached");
+        # once mid can be read, the next store drains the set
+        host_set_contents_hook();
+        assertEq("changed", p.callFunction("set_data", ck, 4), "a store of the tenant drains the set");
+        assertTrue(SandboxManager::isRegisteredObject(child), "read by the drain");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_own", ck), "registered");
+        assertEq("changed", p.callFunction("attach_own", own), "unrestricted again");
+        assertEq("changed", p.callFunction("set_n", "mid", 7), "mid is done");
+    }
+
+    budgetLimitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the contents hook is only available in debug builds");
+        }
+        # a tenant with a wall-time limit gets a registered lazy value of the host: the walk that marks the value runs
+        # in the tenant's call, and the limit is reached while it runs: the hook waits until the limit interrupts the
+        # wait (the limit leaves the call ample time to reach the walk, also under valgrind)
+        Program p = tenant(2000);
+        string k = key("budget-lazy");
+        LazySharedValue lazy = host_lazy_list();
+        set_app_registry(k, lazy);
+        bool first = True;
+        host_set_contents_hook(bool sub (object o) {
+            if (first) {
+                first = False;
+                Counter c(1);
+                c.waitForZero(60000);
+            }
+            return False;
+        });
+        on_exit host_set_contents_hook();
+        p.callFunction("lazy_get", k);
+        host_set_contents_hook();
+        list<auto> l = lazy_built;
+        remove lazy_built;
+        assertEq(6000, l.size());
+        int unmarked = 0;
+        foreach HostBox b in (l) {
+            if (!SandboxManager::isRegisteredObject(b) || !SandboxManager::isRegisteredObject(b.v)) {
+                ++unmarked;
+            }
+        }
+        assertEq(0, unmarked, "the walk is not stopped by the caller's sandbox budget");
+    }
+
+    sharedMergeRaceTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the registration hook is only available in debug builds");
+        }
+        HostHolder o();
+        SandboxManager::shareObject(o);
+        string k = key("shared-merge-race");
+        HostHolder child();
+        HostBox grand();
+        child.v = grand;
+        # the object is registered after the merge has tested it and before it takes the object's lock (the hook reads
+        # the object from another variable: the merge's lvalue holds the lock of the one that it changes)
+        list<HostHolder> targets = (o,);
+        host_set_mark_hook(sub () { set_app_registry(k, targets[0]); });
+        on_exit host_set_mark_hook();
+        o += {"v": child};
+        assertTrue(SandboxManager::isRegisteredObject(o), "the object was registered before the merge stored");
+        assertTrue(SandboxManager::isRegisteredObject(child), "the object merged");
+        assertTrue(SandboxManager::isRegisteredObject(grand), "what it holds");
+    }
+}
