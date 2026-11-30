@@ -14367,23 +14367,7 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
     // (e.g., hash<string, bool> -> hash<auto>) from arguments in untyped lists,
     // breaking function overload resolution; the list is one of the thread's spare implicit argument lists, which goes
     // back to them when the call has returned if the called code kept no reference to it (qore#8056)
-    class CallArgsHolder {
-    public:
-        CallArgsHolder(QoreListNode* args, ExceptionSink* xsink) : args(args), xsink(xsink) {
-        }
-        ~CallArgsHolder() {
-            if (args) {
-                thread_release_call_args(args, xsink);
-            }
-        }
-        QoreListNode* operator*() const {
-            return args;
-        }
-    private:
-        QoreListNode* args;
-        ExceptionSink* xsink;
-    };
-    CallArgsHolder arg_list(nargs > 0 ? thread_take_call_args() : nullptr, xsink);
+    QoreCallArgsHolder arg_list(nargs > 0 ? thread_take_call_args() : nullptr, xsink);
     if (nargs > 0) {
         qore_list_private* priv = qore_list_private::get(**arg_list);
         priv->reserve(nargs);

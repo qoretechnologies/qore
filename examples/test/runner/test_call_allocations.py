@@ -70,23 +70,34 @@ def qore_binary():
 RUNTIME_MATCHED_KINDS = ("object", "int", "string")
 
 
-def runtime_matched_script(kind):
-    """Returns a script that calls a function ENV.N times with an argument read from a list, which the parameter's type
-    does not accept when the call is parsed, so that the call is matched at run time (qore#8056): an object, an int
-    or a string, in a function (L=fn) or at the top level (L=top)"""
+#: the numbers of arguments of the calls matched at run time: a spare list holds up to 15 (LIST_PAD) without growing
+RUNTIME_MATCHED_NARGS = (1, 2, 15)
+
+#: a call of more arguments grows its list, which is then freed instead of being kept as a spare list
+RUNTIME_MATCHED_GROWING_NARGS = 16
+
+
+def runtime_matched_script(kind, nargs=1):
+    """Returns a script that calls a function of nargs parameters ENV.N times with arguments read from a list, which
+    the parameters' type does not accept when the call is parsed, so that the call is matched at run time
+    (qore#8056): objects, ints or strings, in a function (L=fn) or at the top level (L=top)"""
     decl, param, body = {
         "object": ("class T { public { int v = 1; } }\nlist<T> l = (new T(), new T(), new T(), new T());",
                    "T o", "return o.v;"),
         "int": ("list<int> l = (1, 2, 3, 4);", "int x", "return x;"),
         "string": ('list<string> l = ("a" + 1, "b" + 2, "c" + 3, "d" + 4);', "string s", "return s.size();"),
     }[kind]
+    # the first parameter is the one that the body reads; the others take the same kind of value
+    ptype, pname = param.split()
+    params = ", ".join([param] + ["%s %s%d" % (ptype, pname, k) for k in range(1, nargs)])
+    args = ", ".join("l[(i + %d) %% 4]" % k if k else "l[i % 4]" for k in range(nargs))
     return """%%modern
 %(decl)s
-int sub f(%(param)s) { %(body)s }
+int sub f(%(params)s) { %(body)s }
 int sub run(int n) {
     int t = 0;
     for (int i = 0; i < n; ++i) {
-        t += f(l[i %% 4]);
+        t += f(%(args)s);
     }
     return t;
 }
@@ -96,10 +107,10 @@ if (ENV.L == "fn") {
 } else {
     int t = 0;
     for (int i = 0; i < n; ++i) {
-        t += f(l[i %% 4]);
+        t += f(%(args)s);
     }
 }
-""" % {"decl": decl, "param": param, "body": body}
+""" % {"decl": decl, "params": params, "body": body, "args": args}
 
 
 def call_script(nargs, allocating=False, distinct=False):
@@ -214,12 +225,12 @@ class CallAllocationTest(unittest.TestCase):
         c1 = self.count(script, mode, location, N1, tag + "-1")
         return {kind: (c1[kind] - c0[kind]) / (N1 - N0) for kind in ("operator new", "malloc")}
 
-    def per_runtime_matched_call(self, kind, mode, location):
+    def per_runtime_matched_call(self, kind, mode, location, nargs=1):
         """Returns the allocation calls of one call matched at run time (qore#8056), by kind of allocation"""
-        script = self.tmp / ("runtime-matched-%s.q" % kind)
+        script = self.tmp / ("runtime-matched-%s-%d.q" % (kind, nargs))
         if not script.exists():
-            script.write_text(runtime_matched_script(kind))
-        tag = "runtime-matched-%s-%s-%s" % (kind, mode, location)
+            script.write_text(runtime_matched_script(kind, nargs))
+        tag = "runtime-matched-%s-%d-%s-%s" % (kind, nargs, mode, location)
         c0 = self.count(script, mode, location, N0, tag + "-0")
         c1 = self.count(script, mode, location, N1, tag + "-1")
         return {kind: (c1[kind] - c0[kind]) / (N1 - N0) for kind in ("operator new", "malloc")}
@@ -247,17 +258,31 @@ class CallAllocationTest(unittest.TestCase):
             with self.subTest(nargs=nargs, mode=mode, location=location):
                 self.assertEqual({"operator new": 0, "malloc": 0}, counts)
 
-    def test_runtime_matched_calls_allocate_nothing(self):
-        # calls whose variant is matched at run time take their argument list from the thread's spare lists (qore#8056)
-        cells = [(kind, mode, "fn") for mode in ("ir", "tiered", "jit") for kind in RUNTIME_MATCHED_KINDS]
-        cells += [(kind, "jit", "top") for kind in RUNTIME_MATCHED_KINDS]
+    def run_runtime_matched_cells(self, cells):
+        """Returns the allocations per call of the cells (kind, mode, location, nargs), run side by side"""
         cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
         with ThreadPoolExecutor(max_workers=max(1, min(4, cpus // 2))) as pool:
             futures = {cell: pool.submit(self.per_runtime_matched_call, *cell) for cell in cells}
-            results = {cell: f.result() for cell, f in futures.items()}
-        for (kind, mode, location), counts in results.items():
-            with self.subTest(kind=kind, mode=mode, location=location):
+            return {cell: f.result() for cell, f in futures.items()}
+
+    def test_runtime_matched_calls_allocate_nothing(self):
+        # calls whose variant is matched at run time take their argument list from the thread's spare lists (qore#8056)
+        cells = [(kind, mode, location, 1) for mode in ("ir", "tiered", "jit") for location in ("fn", "top")
+                 for kind in RUNTIME_MATCHED_KINDS]
+        # the numbers of arguments that a spare list holds without growing
+        cells += [("object", mode, "fn", nargs) for mode in ("ir", "tiered", "jit")
+                  for nargs in RUNTIME_MATCHED_NARGS if nargs != 1]
+        for (kind, mode, location, nargs), counts in self.run_runtime_matched_cells(cells).items():
+            with self.subTest(kind=kind, mode=mode, location=location, nargs=nargs):
                 self.assertEqual({"operator new": 0, "malloc": 0}, counts)
+
+    def test_runtime_matched_calls_of_many_arguments_allocate(self):
+        # negative test: a call of more arguments than a spare list holds grows its list, which is freed when the call
+        # returns, so it allocates in every call
+        cells = [("object", mode, "fn", RUNTIME_MATCHED_GROWING_NARGS) for mode in ("ir", "jit")]
+        for (kind, mode, location, nargs), counts in self.run_runtime_matched_cells(cells).items():
+            with self.subTest(mode=mode, nargs=nargs):
+                self.assertGreaterEqual(counts["malloc"], 1)
 
     def test_allocations_are_counted(self):
         # negative test: a call that allocates is seen, in each mode

@@ -86,6 +86,11 @@ int sub raise_r(R r) {
     throw "TEST-ERROR", r.name;
 }
 
+# a parameter with a default value that the call does not give
+int sub with_default(R r, int k = 2) {
+    return r.v * k;
+}
+
 hash<auto> sub modify_hash(hash<auto> h) {
     h.changed = 1;
     return h;
@@ -205,6 +210,26 @@ sub run() {
         }
     }
 
+    # a builtin function that returns the list of the arguments of its call: the list is kept, and not reused by later
+    # calls
+    {
+        list<R> l = (new R("listed0"), new R("listed1"));
+        list<auto> kept = list(l[0], l[1]);
+        take_r(l[1]);
+        take_r(l[0]);
+        printf("builtin kept: %s %s %d\n", kept[0].name, kept[1].name, kept.size());
+        l = ();
+        log += "builtin list released";
+        kept = ();
+        log += "builtin kept released";
+    }
+
+    # a parameter with a default value
+    {
+        list<R> l = (new R("default"),);
+        printf("default: %d\n", with_default(l[0]));
+    }
+
     # the called code changes its parameter: the caller's value is unchanged
     {
         list<hash<auto>> l = ({"a": 1},);
@@ -229,7 +254,7 @@ sub run() {
 }
 
 run();
-printf("%N\n", log);
+printf("%Y\n", log);
 
 # threads: each takes lists of its own; the counts are checked, as the order of destructions between threads is not
 # deterministic
