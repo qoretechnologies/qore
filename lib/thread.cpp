@@ -6081,6 +6081,17 @@ void CalleeContextHelper::restoreArgv() {
     thread_release_implicit_args(td, old_argv, xsink);
 }
 
+//! Returns the data of the thread's RuntimeConfig, which stays in place for the life of the thread and is looked up once
+//! (see ThreadData::rc and CalleeContextHelper::switchContext()): the object and class contexts of a method call are
+//! switched and restored without a lookup of the thread-local RuntimeConfig, which cost a call (rc_get_tls_ref())
+//! where the unit had less inline room (qore#6624)
+static QORE_INTERN_ALWAYS_INLINE RuntimeConfig::Impl& thread_rc_impl(ThreadData* td) {
+    if (!td->rc) {
+        td->rc = rc_get_tls_impl();
+    }
+    return *td->rc;
+}
+
 ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_class_private* c)
         : td(thread_data.get()) {
     old_obj = td->current_obj;
@@ -6088,7 +6099,7 @@ ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_c
     td->current_obj = obj;
     td->current_class = c;
     qore_scope_class_enter(td, this, c);
-    RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
+    RuntimeConfig::Impl& rc = thread_rc_impl(td);
     old_rc_obj = rc.obj;
     old_rc_class = rc.cls;
     rc.obj = obj;
@@ -6102,7 +6113,7 @@ ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_c
     td->current_obj = obj;
     td->current_class = keep_class ? old_class : c;
     qore_scope_class_enter(td, this, td->current_class);
-    RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
+    RuntimeConfig::Impl& rc = thread_rc_impl(td);
     old_rc_obj = rc.obj;
     old_rc_class = rc.cls;
     rc.obj = obj;
@@ -6119,7 +6130,7 @@ ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_c
     td->current_obj = obj;
     td->current_class = c;
     qore_scope_class_enter(td, this, c);
-    RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
+    RuntimeConfig::Impl& rc = thread_rc_impl(td);
     old_rc_obj = rc.obj;
     old_rc_class = rc.cls;
     rc.obj = obj;
@@ -6137,7 +6148,7 @@ ObjectSubstitutionHelper::~ObjectSubstitutionHelper() {
     qore_scope_class_leave(td, this);
     td->current_obj = old_obj;
     td->current_class = old_class;
-    RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
+    RuntimeConfig::Impl& rc = thread_rc_impl(td);
     rc.obj = old_rc_obj;
     rc.cls = old_rc_class;
 }
