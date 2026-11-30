@@ -232,8 +232,10 @@ int64 qore_callable_origin_restrictions(const QoreValue v) {
     return qore_callable_origin_restrictions_po(v).getLo();
 }
 
-//! returns true if sandbox provenance or origin restrictions are recorded for \a ref; takes no reference
-static bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref) {
+bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref) {
+    if (!call_reference_provenance_count.load(std::memory_order_relaxed)) {
+        return false;
+    }
     auto& registry = call_reference_provenance_registry();
     std::shared_lock<std::shared_mutex> lock(registry.mutex);
     return registry.contexts.find(ref) != registry.contexts.end();
