@@ -131,8 +131,9 @@ Tests whose expectations change:
 
 - `stop()` drains: it stops accepting, sends GOAWAY on HTTP/2 and HTTP/3, sends `Connection: close` on HTTP/1.1 and
   closes idle connections, waits event-driven for at most `drain_timeout` (default 5s), then tears down.
-- `stopNoWait()` starts the same drain in the background; `waitStop(t)` bounds it. The Qorus shutdown
-  (`stopNoWait()` + `waitStop(t)`) keeps working unchanged, verified with a Qorus-style shutdown test.
+- `stopNoWait()` starts the same drain in the background. `waitStop(t)` bounds the caller's wait: it returns -1 if
+  listeners are still running when the timeout expires, and the shutdown goes on. The Qorus shutdown (`stopNoWait()`
+  + `waitStop(t)`) keeps working unchanged, verified with a Qorus-style shutdown test.
 - `stopImmediate()` is today's immediate stop (GOAWAY, then abort). A separate method is used rather than a boolean
   argument, to match the existing stop()/stopNoWait()/waitStop() naming.
 - `drain_timeout` replaces `quic_drain_timeout`; the old name stays as a deprecated alias.
@@ -342,18 +343,22 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   that a stop of the listener returns only after the close; the request is not handled); the
   exception is then raised as before. Nothing is carried in the work item (a member or a key in it was measured at
   +18.5k and +5.5k Ir per pool request).
-- a stopped controller keeps no connection for another request (qore#8088). The result of an HTTP/1.1 request that
-  is handled after the stop (a request that stopped the controller in its handler, or a task of a pool that outlived
-  the stop) is still answered, as `stop()` clears its `stopping` flag when it returns, but `has_been_stopped` (set
-  until `start()`) makes it close its connection after the response, as during a drain (`closesAfterResult()`,
-  `Connection: close`); `addIdleConnection()` keeps no idle connection, and a delayed response is sent at once. The
-  operations that send that response and lingering-close its connection hold the controller until their
-  completions have run (qore#6967). A stop of the stopped controller, and its destructor (whose `stop()` finds
-  `pool_stopped` set), cancel them and close their connections (`cancelLeftConnections()`, which flushes the
-  callbacks, so their completions have run when the stop returns) and keep `stopping` set until `start()`, so that
-  nothing is registered after them and no operation completes into a deleted controller (`repeated_stops` keeps the
-  flag set also when such a stop runs in another thread while the first stop ends); a result handled after such a
-  stop is not answered: its connection is closed. Before, such a result registered its keep-alive connection and its
+- a stopped controller keeps no connection for another request (qore#8088). After the first stop of the
+  controller, an ordinary HTTP/1.1 result (a request that stopped the controller in its handler, or a task of a pool
+  that outlived the stop) may still send its final response, with `Connection: close`: `stop()` clears its `stopping`
+  flag when it returns, but `has_been_stopped` (set until `start()`) makes the result close its connection after the
+  response, as during a drain (`closesAfterResult()`); `addIdleConnection()` keeps no idle connection, and a delayed
+  response is sent at once. A WebSocket or SSE result is refused instead, and a submission that passed its stopping
+  check before a stop is waited for by the stop (both qore#8097, below). The operations that send that response and
+  lingering-close its connection hold the controller until their completions have run (qore#6967). A repeated stop
+  (a stop of the stopped controller, as by its destructor, whose `stop()` finds `pool_stopped` set) cancels the
+  connections that it finds and closes them (`cancelLeftConnections()`), and keeps `stopping` set until `start()`,
+  even if the first stop returns later (`repeated_stops`), so that nothing is registered after it and no operation
+  completes into a deleted controller; a result handled after a repeated stop is not answered: its connection is
+  closed. `cancelLeftConnections()` flushes the cancellation callbacks (`AsyncIoController::flushCallbacks()`,
+  `QoreCallDispatcher::waitForIdle()`): a caller outside the callback dispatcher waits for all counted callbacks; a
+  callback of the dispatcher excludes itself, and the other callbacks that wait in a flush at the same time, from
+  its wait (qore#6508, qore#7509). Before, such a result registered its keep-alive connection and its
   fused send+read operation in the stopped controller, which no later stop cancelled: the connection stayed open
   after the stop and the deletion of the controller.
 - a stopped controller serves no stream (qore#8097): a WebSocket or SSE request handled after the stop (a task of the
@@ -439,7 +444,7 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
 The HTTP/2 and HTTP/3 tasks set `running_stream_conn` and clear it in their existing cleanup.
 
 `removeListener()` also ends the drain of the listener (`listener_drains` is decremented and `draining` recomputed) and
-releases its `h3_token`; `stop()` of the controller releases every `h3_token` and resets the flags. An HTTP/3
+releases its `h3_token`; `stop()` of the controller releases every `h3_token` and resets the drain flags. An HTTP/3
 listener's `h3_token` is released by `endH3Drain()` when its operation ends, which runs while some drain runs or an
 HTTP/3 listener stopped accepting (`h3_stop_tokens`).
 
