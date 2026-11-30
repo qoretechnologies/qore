@@ -1,0 +1,136 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class SandboxPolicyWalkFailClosedTest
+
+#! The policy checks of trusted code that runs for sandboxed code fail closed when the policy of a caller cannot be
+#! resolved (issue #8133)
+/** Code that no sandbox governs (the code of a library or a module) that sandboxed code calls is governed by the
+    policy of its caller; if the caller's policy cannot be resolved, the checks of that code deny instead of allowing,
+    as the checks of the caller's own code do (issue #6942).  A system-policy capability that trusted code created
+    (SandboxManager::createSystemPolicyCall()) still gives its code the system policy, as its policy barrier hides the
+    sandboxed caller.  The checks force a policy that cannot be
+    resolved with a debug builtin, which only debug builds have.
+*/
+class SandboxPolicyWalkFailClosedTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the trusted code that sandboxed code calls
+        const LibrarySource = "%modern
+# the error of a call
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub read(string path) {
+    return run(sub () { ReadOnlyFile::readTextFile(path); });
+}
+string sub network(string path) {
+    return run(sub () { SandboxManager::checkNetworkConnect(\"127.0.0.1\", 80); });
+}
+";
+
+        #! the sandboxed code
+        const SandboxedSource = "%modern
+string sub call(code c, string path) {
+    return c(path);
+}
+";
+    }
+
+    private {
+        #! the directory of the test
+        TmpDir tmp("qore-8133-");
+    }
+
+    constructor() : QUnit::Test("SandboxPolicyWalkFailClosed", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("trusted code called by sandboxed code, " + m, sub () { callerTest(m); });
+            addTestCase("system-policy capability, " + m, sub () { capabilityTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! returns the trusted Program and the sandboxed one, whose policy allows everything or denies the file system
+    private static list<Program> getPrograms(string mode, bool allow_fs = True) {
+        Program lib(PO_NEW_STYLE);
+        lib.setExecMode(Modes{mode});
+        lib.parse(LibrarySource, "library");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(allow_fs);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(Modes{mode});
+        p.setSandboxManager(sm);
+        p.parse(SandboxedSource, "sandboxed");
+        return (lib, p);
+    }
+
+    #! writes a file and returns its path
+    private string writeFile(string name) {
+        string path = tmp.path + "/" + name + ".txt";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("text");
+        f.close();
+        return path;
+    }
+
+    #! The checks of trusted code that sandboxed code calls deny when the caller's policy cannot be resolved
+    private callerTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        string path = writeFile("caller-" + mode);
+        (Program lib, Program p) = SandboxPolicyWalkFailClosedTest::getPrograms(mode);
+        foreach string what in (("read", "network")) {
+            code c = lib.getCallReference(what);
+            # the caller's policy allows it
+            assertEq("ok", p.callFunction("call", c, path), sprintf("%s for a sandboxed caller %s", what, mode));
+            # a caller's policy that cannot be resolved denies it
+            string rv = call_function("dbg_sandbox_unresolve_program", p, auto sub () {
+                return p.callFunction("call", c, path);
+            });
+            assertEq(what == "read" ? "FILESYSTEM-ACCESS-DENIED" : "NETWORK-ACCESS-DENIED", rv,
+                sprintf("%s for a sandboxed caller with an unresolved policy %s", what, mode));
+            # trusted code that no sandboxed code calls is not affected
+            rv = call_function("dbg_sandbox_unresolve_program", p, auto sub () {
+                return lib.callFunction(what, path);
+            });
+            assertEq("ok", rv, sprintf("%s for no sandboxed caller %s", what, mode));
+        }
+    }
+
+    #! A system-policy capability that trusted code created gives its code the system policy, also for a caller whose
+    #! policy cannot be resolved
+    private capabilityTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        string path = writeFile("capability-" + mode);
+        # the sandboxed caller's policy denies the file system, so a read that its policy governed would be denied
+        (Program lib, Program p) = SandboxPolicyWalkFailClosedTest::getPrograms(mode, False);
+        code read = lib.getCallReference("read");
+        assertEq("FILESYSTEM-ACCESS-DENIED", p.callFunction("call", read, path), "read for the caller " + mode);
+        code cap = SandboxManager::createSystemPolicyCall(read);
+        assertEq("ok", p.callFunction("call", cap, path), "capability " + mode);
+        string rv = call_function("dbg_sandbox_unresolve_program", p, auto sub () {
+            return p.callFunction("call", cap, path);
+        });
+        assertEq("ok", rv, "capability for a caller with an unresolved policy " + mode);
+    }
+}

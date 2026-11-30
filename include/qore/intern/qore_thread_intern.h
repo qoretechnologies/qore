@@ -1682,6 +1682,11 @@ DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_base_policy_manager_ref();
 /** (dbg_sandbox_drop_policy(), issues #6913, #6942)
 */
 DLLLOCAL QoreSandboxManager* qore_sandbox_dbg_filter_policy(QoreSandboxManager* sm);
+
+//! Makes the policy managers of \a pgm look as if they could not be referenced on the thread; returns the old Program
+/** (dbg_sandbox_unresolve_program(), issue #8133); nullptr ends it
+*/
+DLLLOCAL const QoreProgram* qore_sandbox_dbg_set_unresolved_program(const QoreProgram* pgm);
 #endif
 
 //! Returns true if \a sm, or a composition that it is a member of, governs the code running on the current thread

@@ -2602,6 +2602,44 @@ QoreSandboxManager* QoreSandboxManager::createWebSafe() {
 // incomplete type issues (QoreSandboxManager is forward-declared in the header)
 //------------------------------------------------------------------------------
 
+static QoreSandboxManager* qore_ref_deny_all_sandbox_manager();
+
+#ifdef DEBUG
+//! set by dbg_sandbox_unresolve_program(): the policy managers of this Program cannot be referenced on the thread
+static thread_local const QoreProgram* qore_sandbox_dbg_unresolved_pgm = nullptr;
+
+const QoreProgram* qore_sandbox_dbg_set_unresolved_program(const QoreProgram* pgm) {
+    const QoreProgram* old = qore_sandbox_dbg_unresolved_pgm;
+    qore_sandbox_dbg_unresolved_pgm = pgm;
+    return old;
+}
+#endif
+
+//! Returns a reference to \a sm for a lookup of a Program's sandbox, or nullptr if it is not set
+/** A manager set on a Program is always referenced by the Program (the slots are written under sm_lock, and a manager
+    is released only after it is taken out of its slot), so it can always be referenced here.  As a defense in depth
+    against a broken invariant, a manager that cannot be referenced fails closed for a policy lookup (issue #8133):
+    the deny-all manager stands for it, so every position of the policy walk where such a Program is visited (the
+    current Program, its callers up to a policy barrier, the Programs of a continued context) denies instead of
+    allowing; a policy barrier or a system-policy capability is honoured, as the Programs that it hides are not visited
+*/
+static QoreSandboxManager* qore_program_ref_sandbox_manager(const QoreProgram* pgm, QoreSandboxManager* sm,
+        bool policy) {
+    if (!sm) {
+        return nullptr;
+    }
+#ifdef DEBUG
+    if (policy && pgm == qore_sandbox_dbg_unresolved_pgm) {
+        return qore_ref_deny_all_sandbox_manager();
+    }
+#endif
+    if (sm->optRef()) {
+        return sm;
+    }
+    assert(!"a sandbox manager set on a Program cannot be referenced");
+    return policy ? qore_ref_deny_all_sandbox_manager() : nullptr;
+}
+
 void qore_program_private::getSandboxManagerRefs(QoreSandboxManager*& own, QoreSandboxManager*& creator,
         bool policy, bool* own_additive, QoreSandboxManager** pending) {
     own = nullptr;
@@ -2631,17 +2669,12 @@ void qore_program_private::getSandboxManagerRefs(QoreSandboxManager*& own, QoreS
     }
     // a manager has to be referenced under the lock, which keeps it from being released in between
     AutoLocker al(sm_lock);
-    QoreSandboxManager* sm = sandbox_manager.load(std::memory_order_relaxed);
-    if (sm && sm->optRef()) {
-        own = sm;
-        if (own_additive) {
-            *own_additive = own_manager_additive.load(std::memory_order_relaxed);
-        }
+    own = qore_program_ref_sandbox_manager(pgm, sandbox_manager.load(std::memory_order_relaxed), policy);
+    if (own && own_additive) {
+        *own_additive = own_manager_additive.load(std::memory_order_relaxed);
     }
-    sm = (policy ? creator_policy_manager : creator_sandbox_manager).load(std::memory_order_relaxed);
-    if (sm && sm->optRef()) {
-        creator = sm;
-    }
+    creator = qore_program_ref_sandbox_manager(pgm,
+        (policy ? creator_policy_manager : creator_sandbox_manager).load(std::memory_order_relaxed), policy);
 }
 
 void qore_program_private::getCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
