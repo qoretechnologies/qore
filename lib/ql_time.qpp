@@ -370,6 +370,43 @@ hashdecl IsoWeekInfo {
     int day;
 }
 
+//! The unit to which <date>::truncate() and <date>::round() truncate or round a date/time value
+/** The enum is based on @ref string_type "string", so a unit given as a string (ex: from a configuration file) can
+    be converted with @ref enum_cast "cast<enum<DateUnit>>()", which raises a \c RUNTIME-CAST-ERROR exception if the
+    string is not the value of a member.
+
+    @par Example:
+    @code{.py}
+# the reporting granularity comes from the configuration as a string, ex: "hour"
+DateUnit unit = cast<enum<DateUnit>>(config.granularity);
+date bucket = event_time.truncate(unit);
+    @endcode
+
+    @see @ref date_truncation_and_rounding
+
+    @since %Qore 3.0
+*/
+enum DateUnit : string {
+    //! a microsecond, the resolution of a date/time value
+    Microsecond = "microsecond",
+    //! a millisecond
+    Millisecond = "millisecond",
+    //! a second
+    Second = "second",
+    //! a minute
+    Minute = "minute",
+    //! an hour
+    Hour = "hour",
+    //! a day, which starts at midnight in the date's time zone
+    Day = "day",
+    //! an ISO-8601 week, which starts on Monday at midnight in the date's time zone
+    Week = "week",
+    //! a month, which starts on the first day of the month at midnight in the date's time zone
+    Month = "month",
+    //! a year, which starts on January 1 at midnight in the date's time zone
+    Year = "year",
+}
+
 /** @defgroup date_and_time_functions Date and Time Functions
     @section date_formatting Date Formatting Codes
     |!Format Code|!Description

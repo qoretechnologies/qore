@@ -175,6 +175,19 @@ enum qore_date_overflow : int {
     QDO_DURATION,
 };
 
+//! The unit to which a date/time value is truncated or rounded: the members of the Qore::DateUnit enum (qore#2947)
+enum qore_date_unit_e : int {
+    QDU_MICROSECOND = 0,
+    QDU_MILLISECOND,
+    QDU_SECOND,
+    QDU_MINUTE,
+    QDU_HOUR,
+    QDU_DAY,
+    QDU_WEEK,
+    QDU_MONTH,
+    QDU_YEAR,
+};
+
 //! the range of the years of an absolute date: one year inside the range of an int on each side, so that the year
 //! fits an int in every time zone (qore#6103)
 #define QORE_DATE_MIN_YEAR (std::numeric_limits<int>::min() + 1)
@@ -743,6 +756,24 @@ public:
         zone = n_zone;
     }
 
+    //! truncates the value to the start of the unit that holds it in local time (qore#2947)
+    /** The result is an instant at or before the value whose local time is the start of the unit: for QDU_HOUR and
+        smaller units the latest such instant (so that an hour repeated when the clock is set back is a unit of its
+        own), for larger units the earliest; if the start of the unit does not exist in local time (it is skipped by a
+        transition), the first instant after it
+
+        @return QDO_NONE, or QDO_ABSOLUTE if the result is out of the range of an absolute date, in which case the
+        value is not changed
+    */
+    DLLLOCAL int truncate(qore_date_unit_e unit);
+
+    //! rounds the value to the start of the unit that holds it (see truncate()) or to the first start of a unit after
+    //! it, whichever is closer in elapsed time; a value at the midpoint is rounded up (qore#2947)
+    /** @return QDO_NONE, or QDO_ABSOLUTE if the result is out of the range of an absolute date, in which case the
+        value is not changed
+    */
+    DLLLOCAL int round(qore_date_unit_e unit);
+
     DLLLOCAL void setTime(int h, int m, int s, int usecs) {
         qore_simple_tm2 tm(epoch + AbstractQoreZoneInfo::getUTCOffset(zone, epoch), us);
         //printd(5, "qore_absolute_time::setTime(h: %d, m: %d, s: %d, usecs: %d) %04d-%02d-%02d\n", h, m, s, usecs,
@@ -1251,6 +1282,24 @@ public:
     //! component
     DLLLOCAL int compare(const qore_relative_time& rt) const;
 
+    //! truncates the value to the given unit: the components smaller than the unit are removed (qore#2947)
+    /** For QDU_HOUR and smaller units, the hours, minutes, seconds and microseconds are taken as one duration, which
+        is truncated toward zero; the value must not be QDU_WEEK, as a relative date has no week component
+
+        @return QDO_NONE, or the qore_date_overflow code of the first component that does not fit, in which case the
+        value is saturated
+    */
+    DLLLOCAL int truncate(qore_date_unit_e unit);
+
+    //! rounds the value to the given unit, which must be QDU_HOUR or smaller (qore#2947)
+    /** The hours, minutes, seconds and microseconds are taken as one duration, which is rounded to the nearest
+        multiple of the unit, a duration at the midpoint away from zero
+
+        @return QDO_NONE, or the qore_date_overflow code of the first component that does not fit, in which case the
+        value is saturated
+    */
+    DLLLOCAL int round(qore_date_unit_e unit);
+
     //! negates the value
     /** @return QDO_NONE, or the qore_date_overflow code of the first component whose negative does not fit (it is
         the smallest int), in which case every such component is saturated
@@ -1678,6 +1727,26 @@ public:
         @return -1
     */
     DLLLOCAL static int raiseOverflow(int code, const char* op, ExceptionSink* xsink);
+
+    //! returns the unit of a Qore::DateUnit value (qore#2947)
+    /** @param v the value, which is a string with the value of a member of Qore::DateUnit
+        @param unit the unit returned
+        @param xsink for a \c DATE-UNIT-ERROR exception if the value is not the value of a member
+
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL static int getUnit(const QoreValue v, qore_date_unit_e& unit, ExceptionSink* xsink);
+
+    //! truncates (if \a round is false) or rounds the value to the given unit in place (qore#2947)
+    /** @param unit the unit
+        @param round true to round, false to truncate
+        @param xsink for a \c DATE-UNIT-ERROR exception if the unit cannot be applied to a relative date, or an
+        \c INVALID-DATE exception if an absolute result is out of range or a component of a relative result does not
+        fit
+
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL int roundTo(qore_date_unit_e unit, bool round, ExceptionSink* xsink);
 
     //! adds a date/time value
     /** It's not legal to call with this=relative and dt=absolute.

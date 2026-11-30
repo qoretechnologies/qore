@@ -33,6 +33,7 @@
 #include "qore/intern/QC_TimeZone.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/qore_date_private.h"
+#include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QorePseudoMethods.h"
 
 //! Methods in this pseudo-class can be executed on @ref date "date/time value types"
@@ -506,6 +507,98 @@ date <date>::midnight() [const;flags=CONSTANT] {
    DateTimeNode* rv = new DateTimeNode(*dt);
    rv->setTime(0, 0, 0);
    return rv;
+}
+
+//! Returns the date truncated to the start of the given unit, in the date's own time zone
+/** For an @ref absolute_dates "absolute date", the result is the start of the millisecond, second, minute, hour,
+    day, ISO-8601 week (Monday), month or year that holds the date in the local time of its
+    @ref time_zones "time zone", with the same time zone; the date is always truncated toward the past, including dates before 1970.  For a
+    @ref relative_dates "relative date", the components smaller than the unit are removed (toward zero).
+
+    See @ref date_truncation_and_rounding for the behavior at daylight saving time transitions.
+
+    @param unit the unit to truncate the date to
+
+    @return the date truncated to the start of the given unit
+
+    @par Example:
+    @code{.py}
+# count the orders per hour for an hourly report
+hash<string, int> per_hour;
+foreach hash<auto> order in (orders) {
+    ++per_hour{order.created.truncate(DateUnit::Hour).format("YYYY-MM-DD HH:mm")};
+}
+    @endcode
+
+    @throw DATE-UNIT-ERROR a @ref relative_dates "relative date" cannot be truncated to
+    @ref Qore::DateUnit "DateUnit::Week", as it has no week component
+    @throw INVALID-DATE an @ref absolute_dates "absolute" result is outside the
+    @ref date_time_arithmetic_range "range of absolute dates", or a component of a @ref relative_dates "relative"
+    result does not fit
+
+    @note <tt>truncate(DateUnit::Day)</tt> gives the same result as midnight() except in a time zone whose clock is
+    changed at midnight: it gives the first instant of the day, while midnight() gives a time on the day before when
+    the clock is set forward over midnight, and the second midnight when the clock is set back to it
+
+    @see
+    - round()
+    - @ref date_truncation_and_rounding
+
+    @since %Qore 3.0
+*/
+date <date>::truncate(enum<DateUnit> unit) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    SimpleRefHolder<DateTimeNode> rv(new DateTimeNode(*dt));
+    if (qore_date_time_ops(*rv).roundTo(unit, false, xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
+}
+
+//! Returns the date rounded to the nearest start of the given unit, in the date's own time zone; a date exactly at the midpoint is rounded up
+/** For an @ref absolute_dates "absolute date", the result is the start of the unit that holds the date in the local
+    time of its @ref time_zones "time zone" (as given by truncate()) or the start of the next one, whichever is closer
+    in elapsed time, with the same time zone: the date is rounded up when it is at or after the midpoint between the
+    two (ex: \c 10:29:59.999999 rounds to \c 10:00 and \c 10:30 to \c 11:00 for
+    @ref Qore::DateUnit "DateUnit::Hour"; for @ref Qore::DateUnit "DateUnit::Day", a day of 24 hours is rounded up
+    from \c 12:00; for @ref Qore::DateUnit "DateUnit::Month", January is rounded up from <tt>Jan 16 12:00</tt> and
+    February in a leap year from <tt>Feb 15 12:00</tt>).
+
+    For a @ref relative_dates "relative date", only @ref Qore::DateUnit "DateUnit::Hour" and smaller units can be used:
+    the hours, minutes, seconds and microseconds are rounded as one duration to the nearest multiple of the unit, a
+    duration exactly at the midpoint away from zero, and the years, months and days are not changed.
+
+    See @ref date_truncation_and_rounding for the behavior at daylight saving time transitions.
+
+    @param unit the unit to round the date to
+
+    @return the date rounded to the nearest start of the given unit
+
+    @par Example:
+    @code{.py}
+# bill call durations rounded to the nearest minute
+date billed = (call.ended - call.started).round(DateUnit::Minute);
+# schedule the follow-up at the nearest full hour
+date follow_up = (now() + 2h).round(DateUnit::Hour);
+    @endcode
+
+    @throw DATE-UNIT-ERROR a @ref relative_dates "relative date" can only be rounded to
+    @ref Qore::DateUnit "DateUnit::Hour" or a smaller unit, as relative days, months and years have no fixed length
+    @throw INVALID-DATE an @ref absolute_dates "absolute" result is outside the
+    @ref date_time_arithmetic_range "range of absolute dates", or a component of a @ref relative_dates "relative"
+    result does not fit
+
+    @see
+    - truncate()
+    - @ref date_truncation_and_rounding
+
+    @since %Qore 3.0
+*/
+date <date>::round(enum<DateUnit> unit) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    SimpleRefHolder<DateTimeNode> rv(new DateTimeNode(*dt));
+    if (qore_date_time_ops(*rv).roundTo(unit, true, xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Returns the number of seconds since the start of the epoch (1970-01-01Z) for the current date for @ref absolute_dates "absolute date/time values"; returns 0 for @ref relative_dates "relative date/time values"
