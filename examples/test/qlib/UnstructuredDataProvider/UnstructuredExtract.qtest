@@ -67,16 +67,19 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
         Queue received();
         #! Guards the state; not held while a request is blocked
         Mutex lck();
+        #! Called with the number of the poll before each poll is answered
+        *code<nothing(int)> on_poll;
     }
 
     setOrigin(string origin) {
         self.origin = origin;
     }
 
-    configure(string mode, int pending_polls = 2) {
+    configure(string mode, int pending_polls = 2, *code<nothing(int)> on_poll) {
         AutoLock al(lck);
         self.mode = mode;
         self.pending_polls = pending_polls;
+        self.on_poll = on_poll;
         requests = ();
         received.clear();
     }
@@ -88,7 +91,8 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
 
     #! Waits for the next request to be received
     waitReceived() {
-        received.get();
+        # bounded, so that a request that never arrives fails the test instead of hanging it
+        received.get(1m);
     }
 
     #! Releases a blocked request
@@ -153,6 +157,26 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
         # a poll of the job
         if (cx.raw_path != JobPath) {
             return reply(404, {"code": "not_found", "message": "no such job"});
+        }
+        if (on_poll) {
+            on_poll(n);
+        }
+        switch (m) {
+            # the first two polls fail transiently, then the job completes
+            case "transient":
+                if (n == 1) {
+                    return reply(502, {"code": "parse_job_failed", "message": "the job may still exist"});
+                }
+                if (n == 2) {
+                    return reply(503, {"code": "authorization_unavailable", "message": "try again"});
+                }
+                break;
+            case "unavailable":
+                return reply(503, {"code": "authorization_unavailable", "message": "try again"});
+            case "expired":
+                return reply(410, {"code": "result_expired", "message": "the result has expired"});
+            case "forbidden_poll":
+                return reply(403, {"code": "forbidden", "message": "not your job"});
         }
         if (m == "pending" || n <= pending_polls) {
             # alternate the two answers of a running job
@@ -264,6 +288,12 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         addTestCase("bad options are refused before a request", \badOptionTest());
         addTestCase("bounded wait: polling times out", \pollTimeoutTest());
         addTestCase("bounded wait: a blocked request times out", \blockedRequestTest());
+        addTestCase("transient poll errors are polled again", \transientPollTest());
+        addTestCase("polls unavailable until the bound: timeout with the job", \unavailablePollTest());
+        addTestCase("final poll errors have the job", \finalPollErrorTest());
+        addTestCase("a result fetched at the bound is kept", \resultAtDeadlineTest());
+        addTestCase("the server wait leaves time for the upload", \preferWaitTest());
+        addTestCase("file_path must be a regular file", \regularFileTest());
         addTestCase("a waiting thread is cancelled", \cancelTest());
         addTestCase("file_path is refused for restricted callers", \sandboxTest());
         set_return_value(main());
@@ -640,9 +670,131 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         on_exit handler.releaseBlocked();
         assertThrows("UNSTRUCTURED-EXTRACT-TIMEOUT", \getProvider(getClient()).doRequest(), {"schema": Schema,
             "file_data": Pdf, "max_wait": 0.25});
+        # the client can give up before the server has recorded the request
+        handler.waitReceived();
         hash<auto> req = handler.getRequests()[0];
         # the server was asked to answer at once
         assertEq("wait=0", req.headers.prefer);
+    }
+
+    transientPollTest() {
+        # a 502 and a 503 while the job runs are polled again, and the job's result is returned
+        handler.configure("transient", 0);
+        TestClock clock();
+        hash<auto> rv = getProvider(getClient(clock)).doRequest({"schema": Schema, "file_data": Pdf,
+            "max_wait": 120, "poll_interval": 3});
+        assertEq("DEMO-001", rv.data.invoice_number);
+        list<hash<auto>> reqs = handler.getRequests();
+        assertEq(4, reqs.size());
+        assertEq((MockTransformHandler::JobPath, MockTransformHandler::JobPath, MockTransformHandler::JobPath),
+            map $1.path, reqs[1..]);
+        # each retry waits the poll interval
+        assertEq((3000, 3000), clock.sleeps);
+    }
+
+    unavailablePollTest() {
+        # the polls fail with 503 until the bound expires: the error has the job, so it can be followed
+        handler.configure("unavailable");
+        TestClock clock();
+        try {
+            getProvider(getClient(clock)).doRequest({"schema": Schema, "file_data": Pdf, "max_wait": 20,
+                "poll_interval": 5});
+            assertTrue(False, "no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UNSTRUCTURED-EXTRACT-TIMEOUT", ex.err);
+            assertEq("job-8146", ex.arg.job_id);
+            assertEq(MockTransformHandler::JobPath, ex.arg.poll_url);
+            assertEq(503, ex.arg.last_error.status_code);
+            assertEq("authorization_unavailable", ex.arg.last_error.code);
+            assertRegex("HTTP 503", ex.desc);
+        }
+        # one poll at each interval of the bound
+        assertEq(4, (select handler.getRequests(), $1.method == "GET").size());
+        assertEq((5000, 5000, 5000, 5000), clock.sleeps);
+    }
+
+    finalPollErrorTest() {
+        # 410: the result expired; final, and the error has the job
+        hash<string, list<auto>> cases = {
+            "expired": ("UNSTRUCTURED-EXTRACT-RESULT-EXPIRED", 410, "result_expired"),
+            "forbidden_poll": ("UNSTRUCTURED-EXTRACT-POLL-ERROR", 403, "forbidden"),
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            handler.configure(c.key);
+            TestClock clock();
+            try {
+                getProvider(getClient(clock)).doRequest({"schema": Schema, "file_data": Pdf});
+                assertTrue(False, c.key + ": no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(c.value[0], ex.err, c.key);
+                assertEq(c.value[1], ex.arg.status_code, c.key);
+                assertEq(c.value[2], ex.arg.code, c.key);
+                assertEq("job-8146", ex.arg.job_id, c.key);
+                assertEq(MockTransformHandler::JobPath, ex.arg.poll_url, c.key);
+            }
+            # not polled again
+            assertEq(1, (select handler.getRequests(), $1.method == "GET").size(), c.key);
+            assertEq((), clock.sleeps, c.key);
+        }
+    }
+
+    resultAtDeadlineTest() {
+        # the completed job is fetched by a poll that ends after the bound: its result is returned
+        TestClock clock();
+        handler.configure("async", 1, sub (int n) {
+            if (n == 2) {
+                clock.now += 10m;
+            }
+        });
+        hash<auto> rv = getProvider(getClient(clock)).doRequest({"schema": Schema, "file_data": Pdf,
+            "max_wait": 60, "poll_interval": 1});
+        assertEq("DEMO-001", rv.data.invoice_number);
+        assertEq(3, handler.getRequests().size());
+
+        # a job that is still running when the bound expires is a timeout
+        TestClock clock2();
+        handler.configure("pending", 0, sub (int n) {
+            if (n == 2) {
+                clock2.now += 10m;
+            }
+        });
+        assertThrows("UNSTRUCTURED-EXTRACT-TIMEOUT", \getProvider(getClient(clock2)).doRequest(),
+            {"schema": Schema, "file_data": Pdf, "max_wait": 60, "poll_interval": 1});
+        assertEq(2, (select handler.getRequests(), $1.method == "GET").size());
+    }
+
+    preferWaitTest() {
+        # the time to upload the document at the assumed rate is kept back from the server's wait
+        assertEq(895, UnstructuredRestClient::UnstructuredRestClientIo::getExtractPreferWait(15 * 60 * 1000, 100));
+        assertEq(795, UnstructuredRestClient::UnstructuredRestClientIo::getExtractPreferWait(15 * 60 * 1000,
+            100 * 1024 * 1024));
+        assertEq(900, UnstructuredRestClient::UnstructuredRestClientIo::getExtractPreferWait(60 * 60 * 1000, 0));
+        assertEq(0, UnstructuredRestClient::UnstructuredRestClientIo::getExtractPreferWait(10 * 1000,
+            10 * 1024 * 1024));
+
+        # on the wire: a 3 MiB document leaves 3 more seconds of the default bound
+        handler.configure("sync");
+        getProvider(getClient()).doRequest({"schema": Schema,
+            "file_data": Pdf + binary(strmul(" ", 3 * 1024 * 1024))});
+        assertEq("wait=892", handler.getRequests()[0].headers.prefer);
+    }
+
+    regularFileTest() {
+        handler.configure("sync");
+        AbstractDataProvider dp = getProvider(getClient());
+        list<string> paths = (tmp.path,);
+        string fifo = tmp.path + "/fifo-8146";
+        assertEq(0, mkfifo(fifo));
+        paths += fifo;
+        if (is_readable("/dev/zero")) {
+            paths += "/dev/zero";
+        }
+        foreach string path in (paths) {
+            assertThrows("UNSTRUCTURED-EXTRACT-ERROR", "not a regular file", \dp.doRequest(), {"schema": Schema,
+                "file_path": path}, path);
+        }
+        # nothing was read or sent
+        assertEq((), handler.getRequests());
     }
 
     cancelTest() {

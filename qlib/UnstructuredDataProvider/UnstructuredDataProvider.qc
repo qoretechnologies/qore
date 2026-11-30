@@ -1090,7 +1090,7 @@ public class UnstructuredExtractDataProvider inherits UnstructuredDataProviderCo
 
     #! Extracts the data and returns it
     /** @throw UNSTRUCTURED-EXTRACT-ERROR not exactly one of \c file_data, \c file_path and \c parse_id was given,
-        or the request is otherwise invalid; see
+        \c file_path is not a regular file, or the request is otherwise invalid; see
         @ref UnstructuredRestClient::UnstructuredRestClientIo::extractData() "UnstructuredRestClientIo::extractData()"
         for this and the other errors
         @throw PERMISSION-DENIED \c file_path was given by code restricted from the file system (see
@@ -1107,6 +1107,11 @@ public class UnstructuredExtractDataProvider inherits UnstructuredDataProviderCo
             # the path is the caller's input: refused before it is read or anything is sent (qore#7806)
             check_caller_file_access("the 'file_path' field of the extract request");
             *hash<StatInfo> info = hstat(req.file_path);
+            # only a regular file is read: a FIFO or a device could block or never end
+            if (info && info.type != "REGULAR") {
+                throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("%y is not a regular file (type: %s); give the path of "
+                    "a document file", req.file_path, info.type);
+            }
             if (info && info.size > UnstructuredRestClient::UnstructuredRestClientIo::ExtractMaxFileSize) {
                 throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("%y is %d bytes long; the extract API accepts at most %d",
                     req.file_path, info.size, UnstructuredRestClient::UnstructuredRestClientIo::ExtractMaxFileSize);

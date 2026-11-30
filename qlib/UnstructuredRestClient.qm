@@ -276,6 +276,24 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         */
         const ExtractPreferMargin = 5000;
 
+        #! The upload rate assumed for the document of an extraction, in bytes per second
+        /** The time to upload the request body is kept back from the server's wait as well (see
+            @ref getExtractPreferWait()), so that a large document still reaches the server, and its \c 202
+            comes back, before the bound of the call expires.  A connection slower than this can still exhaust
+            the bound during the upload; the call then fails with \c UNSTRUCTURED-EXTRACT-TIMEOUT, and a job
+            that the server may have started has no location to follow.
+
+            @since %UnstructuredRestClient 1.0
+        */
+        const ExtractUploadRate = 1024 * 1024;
+
+        #! The HTTP status codes of a job poll that are retried until the bound of the call expires
+        /** The job may still exist and finish when the Transform API answers a poll with one of these.
+
+            @since %UnstructuredRestClient 1.0
+        */
+        const ExtractTransientPollCodes = (500, 502, 503, 504);
+
         #! The extraction profiles that the extract API accepts
         /** @since %UnstructuredRestClient 1.0
         */
@@ -423,8 +441,15 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         @throw UNSTRUCTURED-QUOTA-EXCEEDED the account's quota is exhausted (HTTP 403 \c quota_exceeded)
         @throw UNSTRUCTURED-EXTRACT-FAILED the extraction job failed or was cancelled
         @throw UNSTRUCTURED-EXTRACT-TIMEOUT \c max_wait expired; when the job was accepted, the exception's
-        argument has its \c job_id and \c poll_url
-        @throw REST-RESPONSE-ERROR any other error response
+        argument has its \c job_id and \c poll_url, and \c last_error when the last poll failed transiently
+        @throw UNSTRUCTURED-EXTRACT-RESULT-EXPIRED a poll of the accepted job was answered with HTTP 410: the result
+        expired, and the extraction has to be submitted again
+        @throw UNSTRUCTURED-EXTRACT-POLL-ERROR a poll of the accepted job failed; HTTP 500, 502, 503 and 504 (see
+        @ref ExtractTransientPollCodes) are polled again at \c poll_interval until \c max_wait expires instead
+        @throw REST-RESPONSE-ERROR any other error response of the submission
+
+        Once the job is accepted, every exception's argument has its \c job_id and \c poll_url, so that the job
+        can be followed rather than submitted again.
 
         @par Example
         @code{.py}
@@ -465,8 +490,9 @@ printf("%y\n", result.extracted_data[0].data);
         date deadline = now() + milliseconds(max_wait_ms);
         code<int()> remaining = int sub () { return get_duration_milliseconds(deadline - now()); };
 
-        # ask the server to answer before the bound expires; it answers a longer extraction with 202
-        int prefer_wait = max(0, min(MaxExtractPreferWait, (max_wait_ms - ExtractPreferMargin) / 1000));
+        # ask the server to answer before the bound expires, leaving the time to upload the document and to
+        # receive the answer; it answers a longer extraction with 202
+        int prefer_wait = UnstructuredRestClientIo::getExtractPreferWait(max_wait_ms, prepared.body.size());
         hash<auto> hdr = prepared.hdr + {"Prefer": sprintf("wait=%d", prefer_wait)};
         hash<RestClient::RestResponseInfo> resp = extractRequest("POST",
             <RestClient::RestRequestTarget>{"path": ExtractPath}, prepared.body, hdr, remaining(), NOTHING);
@@ -488,14 +514,28 @@ printf("%y\n", result.extracted_data[0].data);
         hash<auto> job_info = {"job_id": job_id, "poll_url": location};
 
         code<nothing(timeout)> wait = sleeper ?? (nothing sub (timeout delay) { Qore::usleep(int(delay) * 1000); });
+        # a terminal status that was fetched, kept in case the poller reports the bound as expired after the fetch
+        *hash<auto> terminal_status;
+        # the last transient error of a poll, reported if the bound expires
+        *hash<auto> last_error;
         QoreAsyncJobUtils::AsyncJobPoller poller(
             hash<auto> sub (string poll_url) {
                 int left = remaining();
                 if (left <= 0) {
                     throw "UNSTRUCTURED-EXTRACT-TIMEOUT", "the bound of the extraction expired";
                 }
-                hash<RestClient::RestResponseInfo> r = extractRequest("GET", target, NOTHING, NOTHING, left,
-                    job_info);
+                hash<RestClient::RestResponseInfo> r;
+                try {
+                    r = extractRequest("GET", target, NOTHING, NOTHING, left, job_info);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "UNSTRUCTURED-EXTRACT-POLL-ERROR" || !ex.arg."transient") {
+                        rethrow;
+                    }
+                    # the job may still exist: polled again after the interval, until the bound expires
+                    last_error = ex.arg{"status_code", "code", "message"};
+                    return {"status": "processing", "pending": True};
+                }
+                remove last_error;
                 if (r.status_code == 202) {
                     # still running
                     return {"status": (r.body.typeCode() == NT_HASH ? r.body.status : NOTHING) ?? "processing",
@@ -504,6 +544,9 @@ printf("%y\n", result.extracted_data[0].data);
                 if (r.body.typeCode() != NT_HASH || r.body.status.typeCode() != NT_STRING) {
                     throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extraction job's location answered with an "
                         "unexpected body: %y", r.body), job_info;
+                }
+                if (!inlist(r.body.status, ExtractPendingStatuses)) {
+                    terminal_status = r.body;
                 }
                 return r.body;
             },
@@ -530,9 +573,16 @@ printf("%y\n", result.extracted_data[0].data);
             if (ex.err != "UNSTRUCTURED-EXTRACT-TIMEOUT") {
                 rethrow;
             }
-            throw ex.err, sprintf("the extraction did not complete within %y; job %y is still running at %y",
-                milliseconds(max_wait_ms), job_id, location),
-                job_info + {"last_status": ex.arg.last_status.status};
+            # a result fetched before the bound was found to have expired is not discarded; the poller reports the
+            # bound as expired when the fetch that returned it ended after the deadline
+            if (terminal_status) {
+                final_status = terminal_status;
+            } else {
+                throw ex.err, sprintf("the extraction did not complete within %y; job %y may still be running at "
+                    "%y%s", milliseconds(max_wait_ms), job_id, location,
+                    last_error ? sprintf(" (the last poll was answered with HTTP %d)", last_error.status_code) : ""),
+                    job_info + {"last_status": ex.arg.last_status.status, "last_error": last_error};
+            }
         }
         if (inlist(final_status.status, ExtractFailedStatuses)) {
             *hash<auto> err = final_status.error.typeCode() == NT_HASH ? final_status.error : NOTHING;
@@ -583,14 +633,28 @@ printf("%y\n", result.extracted_data[0].data);
                 case "REST-RESPONSE-ERROR":
                     UnstructuredRestClientIo::throwExtractError(ex, job_info);
                     break;
+
+                # cancellation is never turned into another error
+                case "THREAD-CANCELLED":
+                case "PROGRAM-INTERRUPTED":
+                    break;
+
+                default:
+                    # once the job is accepted, every error says which job it is, so that it can be followed
+                    if (job_info) {
+                        throw "UNSTRUCTURED-EXTRACT-POLL-ERROR", sprintf("polling the extraction job %y at %y "
+                            "failed: %s: %s", job_info.job_id, job_info.poll_url, ex.err, ex.desc),
+                            job_info + {"error": ex.err, "transient": False};
+                    }
             }
             rethrow;
         }
     }
 
     #! Maps an error response of the extract API to an exception of its own
-    /** The Transform API answers an error with a flat <tt>{"code": ..., "message": ...}</tt> body.  An error that
-        has no exception of its own returns, and the caller rethrows it unchanged.
+    /** The Transform API answers an error with a flat <tt>{"code": ..., "message": ...}</tt> body.  An error of
+        the submission that has no exception of its own returns, and the caller rethrows it unchanged; every error
+        of a job poll is mapped, and its exception's argument has the job's \c job_id and \c poll_url.
 
         @param ex a \c REST-RESPONSE-ERROR exception
         @param job_info the ID and location of the job being polled, if any
@@ -599,6 +663,10 @@ printf("%y\n", result.extracted_data[0].data);
         @throw UNSTRUCTURED-INVALID-REQUEST any other HTTP 400
         @throw UNSTRUCTURED-INSUFFICIENT-BALANCE HTTP 402
         @throw UNSTRUCTURED-QUOTA-EXCEEDED HTTP 403 with code \c quota_exceeded
+        @throw UNSTRUCTURED-EXTRACT-RESULT-EXPIRED a job poll was answered with HTTP 410: the job's result has
+        expired, and the extraction has to be submitted again
+        @throw UNSTRUCTURED-EXTRACT-POLL-ERROR any other error of a job poll; the argument's \c transient key is
+        @ref True for the statuses in @ref ExtractTransientPollCodes, which are polled again
     */
     static throwExtractError(hash<ExceptionInfo> ex, *hash<auto> job_info) {
         int status_code = ex.arg.status_code ?? 0;
@@ -623,6 +691,15 @@ printf("%y\n", result.extracted_data[0].data);
                 }
                 break;
         }
+        bool is_transient = False;
+        if (!err && job_info) {
+            if (status_code == 410) {
+                err = "UNSTRUCTURED-EXTRACT-RESULT-EXPIRED";
+            } else {
+                err = "UNSTRUCTURED-EXTRACT-POLL-ERROR";
+                is_transient = inlist(status_code, ExtractTransientPollCodes);
+            }
+        }
         if (!err) {
             return;
         }
@@ -633,6 +710,9 @@ printf("%y\n", result.extracted_data[0].data);
             "message": message,
             "body": body,
         };
+        if (err == "UNSTRUCTURED-EXTRACT-POLL-ERROR") {
+            arg."transient" = is_transient;
+        }
         throw err, sprintf("the Unstructured extract API answered HTTP %d%s%s", status_code,
             code ? sprintf(" %s", code) : "", message ? sprintf(": %s", message) : ""), arg;
     }
@@ -814,6 +894,24 @@ printf("%y\n", result.extracted_data[0].data);
             "body": mi.body,
             "hdr": mi.hdr,
         };
+    }
+
+    #! Returns the wait in seconds that an extraction asks the server for in its \c Prefer header
+    /** The bound of the call less @ref ExtractPreferMargin and less the time to upload the request body at
+        @ref ExtractUploadRate, so that the server's answer, a \c 202 with the job's location for a longer
+        extraction, arrives before the bound expires; at most @ref MaxExtractPreferWait and at least \c 0, which
+        asks the server to answer at once
+
+        @param max_wait_ms the bound of the call in milliseconds
+        @param body_size the size of the request body in bytes
+
+        @return the wait in seconds
+
+        @since %UnstructuredRestClient 1.0
+    */
+    static int getExtractPreferWait(int max_wait_ms, int body_size) {
+        int upload_ms = body_size * 1000 / ExtractUploadRate;
+        return max(0, min(MaxExtractPreferWait, (max_wait_ms - ExtractPreferMargin - upload_ms) / 1000));
     }
 
     #! Returns the JSON Schema of an extraction as a JSON string of an object

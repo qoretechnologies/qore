@@ -364,7 +364,14 @@ hash<auto> invoice = dp.doRequest({
     |@c UNSTRUCTURED-INSUFFICIENT-BALANCE|the account's balance does not cover the extraction (HTTP 402)
     |@c UNSTRUCTURED-QUOTA-EXCEEDED|the account's quota is exhausted (HTTP 403 @c quota_exceeded)
     |@c UNSTRUCTURED-EXTRACT-FAILED|the extraction job failed or was cancelled
-    |@c UNSTRUCTURED-EXTRACT-ERROR|the request is invalid, for example with no or several document sources
+    |@c UNSTRUCTURED-EXTRACT-RESULT-EXPIRED|the job's result expired before it was fetched (HTTP 410)
+    |@c UNSTRUCTURED-EXTRACT-POLL-ERROR|a poll of the job failed; HTTP 500, 502, 503 and 504 are polled again \
+        until @c max_wait expires instead
+    |@c UNSTRUCTURED-EXTRACT-ERROR|the request is invalid, for example with no or several document sources, or a \
+        @c file_path that is not a regular file
+
+    Once Unstructured has accepted the job, every error's argument has its @c job_id and @c poll_url, so that the
+    job can be followed instead of being submitted, and billed, again.
 
     @section unstructureddataproviderplatform The Platform API
 
