@@ -232,6 +232,15 @@ int64 qore_callable_origin_restrictions(const QoreValue v) {
     return qore_callable_origin_restrictions_po(v).getLo();
 }
 
+bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref) {
+    if (!call_reference_provenance_count.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    auto& registry = call_reference_provenance_registry();
+    std::shared_lock<std::shared_mutex> lock(registry.mutex);
+    return registry.contexts.find(ref) != registry.contexts.end();
+}
+
 QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCallReferenceNode* ref) {
     if (!call_reference_provenance_count.load(std::memory_order_relaxed)) {
         return nullptr;
@@ -339,6 +348,16 @@ void CallReferenceCallNode::resolveParseArgs() {
 }
 
 // evalImpl(): return value requires a deref(xsink) if not 0
+//! Returns true if the call reference or closure \a r runs user code only: a closure, or a reference to a function or
+//! method that has no builtin variant (qore#8002)
+static bool qore_call_ref_targets_user_code(const ResolvedCallReferenceNode* r, qore_type_t type) {
+    if (type == NT_RUNTIME_CLOSURE) {
+        return true;
+    }
+    const QoreFunction* f = r->getFunction();
+    return f && f->hasUser() && !f->hasBuiltin();
+}
+
 QoreValue CallReferenceCallNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     RuntimeConfig& rc = rc_get_current_ref();
     return evalImpl(rc, needs_deref, xsink);
@@ -375,6 +394,17 @@ QORE_INTERN_ALWAYS_INLINE QoreValue CallReferenceCallNode::evalImplInternal(Runt
     // An evaluated call reference is resolved, as in qore_check_call_target(); parse nodes are never values.
     assert(dynamic_cast<ResolvedCallReferenceNode*>(lv->getInternalNode()));
     auto* r = static_cast<ResolvedCallReferenceNode*>(lv->getInternalNode());
+    // only a call while sandbox provenance is recorded for some call reference, and whose arguments need evaluation,
+    // takes the cold path, which evaluates the arguments of a call of user code with provenance first (qore#8002)
+    if (call_reference_provenance_count.load(std::memory_order_relaxed) && args && args->needs_eval()) [[unlikely]] {
+        return invokeWithProvenance<LexicalInvocation>(rc, r, type, xsink);
+    }
+    return invokeResolved<LexicalInvocation>(rc, r, args, xsink);
+}
+
+template <bool LexicalInvocation>
+QORE_INTERN_ALWAYS_INLINE QoreValue CallReferenceCallNode::invokeResolved(RuntimeConfig& rc,
+        const ResolvedCallReferenceNode* r, QoreListNode* call_args, ExceptionSink* xsink) const {
     // the location of this call is the location of the call stack frame of the called code
     QoreRcCallSiteHelper call_site(rc, loc);
     if (runtime_arg_names) {
@@ -382,13 +412,32 @@ QORE_INTERN_ALWAYS_INLINE QoreValue CallReferenceCallNode::evalImplInternal(Runt
         if constexpr (LexicalInvocation) {
             policy = getSemanticPolicy();
         }
-        return qore_call_ref_invoke_named(r, args, *runtime_arg_names, policy, xsink);
+        return qore_call_ref_invoke_named(r, call_args, *runtime_arg_names, policy, xsink);
     }
     if constexpr (LexicalInvocation) {
-        return qore_resolved_call_reference_node_ops(r).invokeLexical(args, xsink, getSemanticPolicy());
+        return qore_resolved_call_reference_node_ops(r).invokeLexical(call_args, xsink, getSemanticPolicy());
     } else {
-        return r->invoke(args, xsink);
+        return r->invoke(call_args, xsink);
     }
+}
+
+// the arguments of a call of user code (a closure, or a reference to a function or method that has user variants
+// only) with sandbox provenance are evaluated here, by the calling code, before the call records the provenance
+// (QoreSandboxProvenanceHelper): a builtin in an argument expression is then the calling code's own call for
+// qore_get_builtin_call_site_program(), as when compiled code evaluates the arguments before the call, in every
+// execution mode (qore#8002); default arguments are still evaluated by the called code.  Not for a builtin target,
+// which resolves its variant from the arguments that the call evaluates itself
+template <bool LexicalInvocation>
+QORE_INTERN_NOINLINE QoreValue CallReferenceCallNode::invokeWithProvenance(RuntimeConfig& rc,
+        const ResolvedCallReferenceNode* r, qore_type_t type, ExceptionSink* xsink) const {
+    if (!qore_call_ref_targets_user_code(r, type) || !qore_call_reference_has_provenance(r)) {
+        return invokeResolved<LexicalInvocation>(rc, r, args, xsink);
+    }
+    QoreListNodeEvalOptionalRefHolder pre_args(args, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return invokeResolved<LexicalInvocation>(rc, r, *pre_args, xsink);
 }
 
 QoreValue CallReferenceCallNode::evalRuntimeNamedWithArgs(QoreListNode* args, ExceptionSink* xsink) const {
