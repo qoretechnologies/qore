@@ -196,6 +196,8 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
         }
         addTestCase("h3 body_streaming: a request ended with trailers and a complete response end cleanly",
             \bodyStreamingTrailersTest());
+        addTestCase("h3 body_streaming: the server's response goes on after the client answered its STOP_SENDING",
+            \bodyStreamingAfterStopAnswerTest());
         addTestCase("h3 body_streaming: trailers after the server stopped reading the request with an error report "
             "the reset", \bodyStreamingTrailersAfterStopTest());
         set_return_value(main());
@@ -590,6 +592,61 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
             assertEq("QUIC-STREAM-RESET", err.err, "the trailers report the reset of the stream");
             assertRegex("error code 268", err.desc);
         }
+        delete stream;
+        checkReleased(s, "after the stream handle is deleted");
+    }
+
+    #! the server goes on sending its response after the client's RESET_STREAM(H3_NO_ERROR) that answers the server's
+    #! STOP_SENDING
+    /** The handler of the request returns before the client ends the request, so the server stops reading it
+        (STOP_SENDING(H3_NO_ERROR), RFC 9114 section 4.1.2), and the client answers with RESET_STREAM(H3_NO_ERROR):
+        that closes only the client's half of the stream.  Before the fix, the server refused its own sends on the
+        stream after the answer (QUIC-STREAM-CLOSED), and the client got no more data.
+    */
+    bodyStreamingAfterStopAnswerTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        hash<auto> b = startBodyStreaming(mgr);
+        HttpClientStreamHandle stream = b.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        hash<auto> s = getSession(stream);
+
+        # the server's STOP_SENDING, sent when the handler returned, and the client's answer have been processed when
+        # the responses of two later requests on the connection have arrived: the first one's response follows the
+        # STOP_SENDING, the second one's request follows the client's answer
+        syncRequest(mgr, s);
+        syncRequest(mgr, s);
+        hash<auto> rec = call_function("dbg_socket_stream_records", s.sock, s.session_id);
+        assertEq(1, rec.peer_reset_streams, "the client got the server's STOP_SENDING");
+
+        # the server's response goes on
+        b.st.sock.submitQuicStreamData(b.st.session_id, b.st.stream_id, "data: b\n\n", False);
+        b.st.wake();
+        string body = "";
+        while (body != "data: b\n\n") {
+            auto d = stream.readData(HangGuard);
+            if (!exists d) {
+                throw "TEST-HANG", "the data did not arrive within the hang guard";
+            }
+            if (d.typeCode() == NT_HASH) {
+                assertFalse(True, sprintf("the stream is not ended: %y", d));
+                break;
+            }
+            body += d.typeCode() == NT_BINARY ? d.toString() : d;
+        }
+        assertEq("data: b\n\n", body, "the server's response goes on after the client's answer");
+
+        # and ends cleanly
+        b.st.sock.submitQuicStreamData(b.st.session_id, b.st.stream_id, NOTHING, True);
+        b.st.wake();
+        hash<auto> r = readToEnd(stream);
+        assertNothing(r.err, "the response is complete");
+        syncRequest(mgr, s);
         delete stream;
         checkReleased(s, "after the stream handle is deleted");
     }
