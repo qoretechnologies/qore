@@ -4446,10 +4446,10 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     };
     // true for a directory that code that is not trusted added to the module path of the Program searched (see
     // QoreModuleFoundIn::tenant_path; qore#7908)
-    const std::set<std::string>* tenant_dirs = ctx_pgm
-        ? &qore_program_private::get(*ctx_pgm)->tenant_module_paths : nullptr;
-    auto is_tenant_module_dir = [tenant_dirs] (const std::string& dir) -> bool {
-        return tenant_dirs && tenant_dirs->find(dir) != tenant_dirs->end();
+    // (read under the Program's lock: a parse in it can add to them meanwhile)
+    const qore_program_private* tenant_pgm = ctx_pgm ? qore_program_private::get(*ctx_pgm) : nullptr;
+    auto is_tenant_module_dir = [tenant_pgm] (const std::string& dir) -> bool {
+        return tenant_pgm && tenant_pgm->isTenantModulePath(dir);
     };
     // true for a module found in such a directory (QoreModuleFoundIn::tenant_path), except in a directory that is also
     // a directory of the process-wide module path by the same spelling and that is the directory of library code in
@@ -4466,7 +4466,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             return true;
         }
         std::string library_dir;
-        if (findTrustedModule(name, &library_dir).empty()) {
+        if (findTrustedModule(name, &library_dir, true).empty()) {
             return true;
         }
         std::unique_ptr<char, decltype(&free)> real_dir(realpath(dir.c_str(), nullptr), &free);
@@ -5022,8 +5022,16 @@ bool QoreModuleManager::isTrustedModulePath(const char* path, std::string* load_
     module for each active API version and an AOT module, flat (\c dir/name...) and then split
     (\c dir/name/name...), the source module \c dir/name.qm, and a separated module directory \c dir/name with
     \c name.qm in it.  The name is used as is: no pattern matching takes place.
+
+    @param dir the module directory
+    @param name the module's name
+    @param as_search true to find an AOT module exactly as the search does (qore_find_build_qmod(): in a build tree, a
+    link into another build of the source tree is skipped when this build has no such module, and a link whose target
+    is gone is found when it has), so that the result is the module that the search loads from the directory; false to
+    find also an AOT module that the search skips (one that stat() finds), so that a check of a library module's name
+    finds every file that could be one (fails closed)
 */
-static std::string qore_find_module_in_dir(const std::string& dir, const char* name) {
+static std::string qore_find_module_in_dir(const std::string& dir, const char* name, bool as_search) {
     struct stat sb;
     for (bool split : {false, true}) {
         QoreString base(dir.c_str());
@@ -5038,7 +5046,11 @@ static std::string qore_find_module_in_dir(const std::string& dir, const char* n
             } else {
                 path.concat(".qmod");
             }
-            if (!stat(path.c_str(), &sb)) {
+            // qore_find_build_qmod() can replace the path with this build's module: the path found is the one in the
+            // directory, as the search records it
+            QoreString used(path);
+            QoreString found_link;
+            if (qore_find_build_qmod(used, found_link, sb) || (!as_search && !stat(path.c_str(), &sb))) {
                 return path.c_str();
             }
         }
@@ -5056,7 +5068,7 @@ static std::string qore_find_module_in_dir(const std::string& dir, const char* n
     return std::string();
 }
 
-std::string QoreModuleManager::findTrustedModule(const char* name, std::string* found_dir) const {
+std::string QoreModuleManager::findTrustedModule(const char* name, std::string* found_dir, bool as_search) const {
     // a feature name has no directory separator; one that has one names no module in a module directory
     if (!name || !*name || strchr(name, '/') || strchr(name, '\\')) {
         return std::string();
@@ -5066,7 +5078,7 @@ std::string QoreModuleManager::findTrustedModule(const char* name, std::string* 
             if (dir->empty() || (dir == &td.real && td.real == td.named)) {
                 continue;
             }
-            std::string found = qore_find_module_in_dir(*dir, name);
+            std::string found = qore_find_module_in_dir(*dir, name, as_search);
             if (!found.empty()) {
                 if (found_dir) {
                     *found_dir = *dir;
