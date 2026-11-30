@@ -770,7 +770,7 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         on_exit ctrl.stop();
         OkTarget target();
         Socket ls();
-        ls.bind("localhost:0");
+        ls.bind("127.0.0.1:0");
         ls.listen();
         string lhash = ls.uniqueHash();
 
