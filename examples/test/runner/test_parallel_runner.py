@@ -208,23 +208,24 @@ class ParallelRunnerTest(unittest.TestCase):
 
     def test_longest_first(self):
         names = ["a.qtest", "b.qtest", "c.qtest", "d.qtest"]
-        # With two jobs the runner uses its parallel scheduler.  Put all four tests in its serial lane so each
-        # result is printed before the next test starts, and the headers give the exact dispatch order.
         for name in names:
-            self.make_test(name, "exit 0\n", "# test-parallel: serial - observes the dispatch order\n")
+            self.make_test(name, "exit 0\n")
+        # The scheduler creates each numbered job directory before it launches the worker. Record that
+        # parent-side order so the assertion is independent of when each worker gets CPU time (#8083).
+        mkdir = self.bin / "mkdir"
+        mkdir.write_text('#!/bin/sh\n'
+                         'case "$1" in "$TMPDIR"/qore-run-tests.*/[1-4]) echo "${1##*/}" >> "$SHARED/order";; esac\n'
+                         'command -p mkdir "$@"\n')
+        mkdir.chmod(0o755)
         (self.tests / "docker_test/test-durations.tsv").write_text(
             "test\ttest-ubuntu-amd64\nexamples/test/a.qtest\t1\nexamples/test/b.qtest\t40\n"
             "examples/test/c.qtest\t5\nexamples/test/d.qtest\t30\n")
-        # Allow the build check and each serial test its own runner timeout before abandoning the whole subprocess.
-        test_timeout = 60
-        build_check_wait = 60
-        result = self.run_runner(2, {"QORE_TEST_EXTRA_DIRS": "", "TEST_TIMEOUT": str(test_timeout),
-                                     "QORE_TEST_BUILD_CHECK_WAIT": str(build_check_wait)},
-                                 timeout=build_check_wait + len(names) * test_timeout)
+        result = self.run_runner(2, {"QORE_TEST_EXTRA_DIRS": "", "TMPDIR": str(self.shared.resolve())})
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        headers = re.findall(r"^Running test \((\d+)/4\): \./examples/test/(\S+)$", result.stdout, re.MULTILINE)
-        # The numbers still follow the names even though the tests run in descending duration order.
-        self.assertEqual([("2", "b.qtest"), ("4", "d.qtest"), ("3", "c.qtest"), ("1", "a.qtest")], headers)
+        # The job numbers follow the names a, b, c, d; the durations order them b, d, c, a.
+        self.assertEqual(["2", "4", "3", "1"], (self.shared / "order").read_text().splitlines())
+        # the headers keep the numbers of the tests in the order of their names
+        self.assertIn("Running test (2/4): ./examples/test/b.qtest", result.stdout)
 
     def test_shell_that_dies_is_a_failure(self):
         # the shell that runs a test is killed (here by the test itself): the run counts the test as failed and goes
