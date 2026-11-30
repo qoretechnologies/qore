@@ -925,8 +925,7 @@ int sub decision_of(code c) {
         hobj.v = t;
         p.callFunction("keep", "pto", hobj);
         Logger lg("pending-tenant-object");
-        # the host store fails for the logger, read first; hobj is left marked and unread (pending), holding the
-        # tenant's object, which is not marked
+        # the host store fails for the logger; hobj and the tenant's object that it holds are left marked and pending
         *hash<ExceptionInfo> err;
         call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
             runInThread(sub () {
@@ -939,20 +938,25 @@ int sub decision_of(code c) {
         });
         assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
         assertTrue(call_function("dbg_registered_pending", hobj), "pending");
-        # the tenant's change of hobj reads it on demand with the tests of a governed registration: the tenant's object
-        # is not marked by it, the change is refused, and hobj stays pending
+        assertTrue(call_function("dbg_registered_pending", t), "the tenant's object is pending");
+        # the tenant's change of hobj reads it on demand with the tests of a governed registration, which refuse the
+        # tenant's object: the change is refused, and neither object is made done by it
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_n", "pto", 5));
         assertEq(0, hobj.n);
         assertTrue(call_function("dbg_registered_pending", hobj), "still pending");
-        assertFalse(SandboxManager::isRegisteredObject(t), "the tenant's object is not marked");
-        # the tenant's object stays the tenant's
-        assertEq("changed", p.callFunction("attach_own", "pto-t"));
+        assertTrue(call_function("dbg_registered_pending", t), "the tenant's object is still pending");
+        # so the tenant cannot attach hobj to a registered object
+        string rk = key("pending-tenant-object-r2");
+        HostHolder r2();
+        set_app_registry(rk, r2);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_to", rk, "pto"));
+        assertNothing(r2.v);
         # a store of host code that reaches hobj marks it in full; the change is then made
         HostHolder r();
         set_app_registry(key("pending-tenant-object-r"), r);
         r.v = hobj;
         assertFalse(call_function("dbg_registered_pending", hobj), "done");
-        assertTrue(SandboxManager::isRegisteredObject(t), "marked by the host's store");
+        assertFalse(call_function("dbg_registered_pending", t), "read by the host's store");
         assertEq("changed", p.callFunction("set_n", "pto", 5));
         assertEq(5, hobj.n);
     }
