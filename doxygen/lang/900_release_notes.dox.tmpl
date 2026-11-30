@@ -1563,6 +1563,12 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
+    @par Sandboxing Errors Name the Restriction
+    The errors of a class or a constant that the sandboxing restrictions refuse name the functional domain and the
+    parse option that refuses it, as those of functions do, for example <tt>functional domain: FILESYSTEM
+    (restricted by PO_NO_FILESYSTEM)</tt> (see @ref sandboxing;
+    <a href="https://github.com/qoretechnologies/qore/issues/152">issue 152</a>).
+
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
     @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.

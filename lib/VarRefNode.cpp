@@ -606,9 +606,10 @@ int VarRefNewObjectNode::parseInitConstructorCall(const QoreProgramLocation* loc
     // throw an exception if trying to instantiate a class with abstract method variants
     qore_class_private::get(*const_cast<QoreClass*>(qc))->parseCheckAbstractNew(loc);
 
-    if (qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
-        parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' class",
-            qc->getName());
+    if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
+        // the domains that the parse options deny, and the options that deny them (qore#152)
+        parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' class; "
+            "functional domain: %s", qc->getName(), qore_describe_source_domains(denied.getLo()).c_str());
         err = -1;
     }
 

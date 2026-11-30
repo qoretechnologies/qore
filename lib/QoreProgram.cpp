@@ -367,6 +367,12 @@ std::string qore_describe_source_domains(int64 dom) {
     return rv;
 }
 
+int64 qore_parse_options_denied_domains(const QoreParseOptions& po, int64 domain) {
+    QoreParseOptions dom(domain);
+    QoreParseOptions allow = dom & QoreParseOptions::POSITIVE_OPTIONS;
+    return ((dom & ~QoreParseOptions::POSITIVE_OPTIONS & po) | (allow & ~po)).getLo();
+}
+
 ParseOptionMaps::ParseOptionMaps() {
     doMap(PO_NO_GLOBAL_VARS, "PO_NO_GLOBAL_VARS");
     doMap(PO_NO_SUBROUTINE_DEFS, "PO_NO_SUBROUTINE_DEFS");

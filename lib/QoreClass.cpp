@@ -7341,8 +7341,10 @@ int QoreClass::runtimeCheckDomain(const QoreProgram& pgm, ExceptionSink* xsink) 
     // as at parse time (qore_program_private::parseAddDomain()): a restricting domain must not be set in the
     // Program, and a domain the Program has to allow explicitly (e.g. DEBUGGER) must be set
     if (!qore_parse_options_allow_domain(pgm.getParseOptions(), priv->domain)) {
+        // the domains that the parse options deny, and the options that deny them (qore#152)
         xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-            "access to the '%s' class", getName());
+            "access to the '%s' class; functional domain: %s", getName(), qore_describe_source_domains(
+                qore_parse_options_denied_domains(pgm.getParseOptions(), priv->domain)).c_str());
         return -1;
     }
     return 0;
@@ -7356,10 +7358,11 @@ int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, 
             // the code runs in the Program: its network and filesystem options are those of the code itself, which
             // the effective runtime parse options hold and are checked below - those of module code running for a
             // sandboxed caller are the module's own (see get_module_own_access_parse_options())
-            if (!qore_parse_options_allow_domain(pgm->getParseOptions() & ~get_module_own_access_parse_options(),
-                    qc.priv->domain)) {
+            QoreParseOptions po = pgm->getParseOptions() & ~get_module_own_access_parse_options();
+            if (!qore_parse_options_allow_domain(po, qc.priv->domain)) {
                 xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-                    "access to the '%s' class", qc.getName());
+                    "access to the '%s' class; functional domain: %s", qc.getName(), qore_describe_source_domains(
+                        qore_parse_options_denied_domains(po, qc.priv->domain)).c_str());
                 return -1;
             }
         } else if (qc.runtimeCheckDomain(*pgm, xsink)) {
@@ -7372,7 +7375,8 @@ int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, 
     if (pgm && pgm == ::getProgram()
             && !qore_parse_options_allow_domain(runtime_get_parse_options(), qc.priv->domain)) {
         xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-            "access to the '%s' class", qc.getName());
+            "access to the '%s' class; functional domain: %s", qc.getName(), qore_describe_source_domains(
+                qore_parse_options_denied_domains(runtime_get_parse_options(), qc.priv->domain)).c_str());
         return -1;
     }
     return qc.priv->runtimeCheckInstantiateClass(xsink);
