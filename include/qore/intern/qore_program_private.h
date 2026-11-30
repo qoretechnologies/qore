@@ -7616,6 +7616,19 @@ public:
     DLLLOCAL static void getEffectiveModulePathLists(const QoreProgram* pgm, std::vector<std::string>& prepended,
             std::vector<std::string>& appended);
 
+    //! Returns the directories that code that is not trusted added to the module search-path lists of \a pgm in this
+    //! thread
+    /** These are the Program's tenant_module_paths, with the directories of the scopes of AOT modules that code that
+        is not trusted chose (see QoreModulePathScope) whose dependencies this thread is resolving for \a pgm
+
+        @param pgm the Program, or nullptr for none
+     */
+    DLLLOCAL static std::set<std::string> getEffectiveTenantModulePaths(const QoreProgram* pgm);
+
+    //! Returns true if \a dir is a directory that code that is not trusted added to the module search-path lists of
+    //! \a pgm in this thread (see getEffectiveTenantModulePaths())
+    DLLLOCAL static bool isEffectiveTenantModulePath(const QoreProgram* pgm, const std::string& dir);
+
     DLLLOCAL static void runTimeDefine(QoreProgram* pgm, const char* str, QoreValue val, ExceptionSink* xsink) {
         pgm->priv->runTimeDefine(str, val, xsink);
     }
@@ -9061,14 +9074,24 @@ DLLLOCAL QoreProgram* q_get_runtime_call_program(RuntimeConfig& runtime_cfg);
     source, would find, this scope adds the directories, which qcc writes in the module's metadata, to the lists of
     the loading Program for this thread (see qore_program_private::getEffectiveModulePathLists()), also for the
     Programs of the source modules loaded in it, which inherit them.  Scopes nest for a dependency's dependencies.
+
+    The directories of an AOT module that code that is not trusted chose are that code's choice, as its Program
+    records them once it exists (inheritAOTModulePathLists()): such a scope reports them as directories that the code
+    added (qore_program_private::getEffectiveTenantModulePaths()) from the start, so that a dependency found there is
+    never library code and cannot take the name of a library module before the module is mapped either (qore#7908)
 */
 class QoreModulePathScope {
 public:
     //! Adds \a prepended and \a appended to the lists of \a pgm for this thread until destroyed
     /** the lists must outlive the scope
     */
+    /** @param pgm the loading Program, or nullptr for none
+        @param prepended the module's own prepended directories
+        @param appended the module's own appended directories
+        @param tenant true if code that is not trusted chose the module: its directories are that code's choice
+    */
     DLLLOCAL QoreModulePathScope(const QoreProgram* pgm, const std::vector<std::string>& prepended,
-            const std::vector<std::string>& appended);
+            const std::vector<std::string>& appended, bool tenant = false);
 
     DLLLOCAL ~QoreModulePathScope();
 
