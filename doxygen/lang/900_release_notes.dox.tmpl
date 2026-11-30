@@ -3238,6 +3238,10 @@
       that sets only options in effect, and a @ref Qore::Program::disableParseOptions() "disableParseOptions()" call
       that disables only options that are not, as they change nothing; the lock applies to every change as before
       (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
+    - a worker thread that a @ref Qore::Thread::ThreadPool "ThreadPool" cannot start is reported once as a warning
+      naming the pool, and its start is retried as documented (@ref threadpool_worker_start_failure); every failure
+      was printed as an unhandled exception (<a href="https://github.com/qoretechnologies/qore/issues/8063">issue
+      8063</a>)
     - on macOS, a binary module that the dynamic loader refuses now reports the full loader error on one line
       (see @ref binary_modules and <a href="https://github.com/qoretechnologies/qore/issues/8039">issue 8039</a>)
     - configuring %Qore with CMake reports a missing optional STL \c slist header as a status message
