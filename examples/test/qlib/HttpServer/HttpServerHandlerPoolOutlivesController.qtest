@@ -357,6 +357,10 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             stop_done = done;
         }
 
+        # the count of request B when the stop of the controller has returned, before the action that follows it (a
+        # pool that is deleted in its own task cancels B's task in its own thread, which can end B's count at any time
+        # after it, qore#8079)
+        int count_after_stop = -1;
         # request A stops the controller in its own task, where no thread can be started: the pool is not stopped
         h.action = sub () {
             int size = get_default_thread_stack_size();
@@ -366,6 +370,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
                 on_exit set_default_thread_stack_size(size);
                 ctl.stop();
             }
+            count_after_stop = bl.dispatch_counter.getCount();
             if (after_stop) {
                 after_stop(pool, ctl);
             }
@@ -374,7 +379,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq("done", h.done.get(HangTimeout), "the handler of request A has stopped the controller");
         assertRegex("stopping handler pool failed", sig.failed.get(HangTimeout),
             "the thread that stops the handler pool cannot be started");
-        assertEq(1, bl.dispatch_counter.getCount(), "request B is still counted");
+        assertEq(1, count_after_stop, "request B is still counted when the stop of the controller returns");
         return {"srv": srv, "pool": pool, "a": a, "b": b, "listener": bl, "a_listener": al};
     }
 
