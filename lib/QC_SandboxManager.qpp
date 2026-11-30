@@ -3714,6 +3714,11 @@ static bool SandboxManager::callerMayReadExternalInfo() [flags=RET_VALUE_ONLY] {
     host's credentials to restricted code unless it means to grant them; sandboxed callers are refused regardless
     (see @ref sandbox_ambient_host_data).
 
+    A sandbox or @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" (or another restriction of
+    @ref Qore::DOM_EXTERNAL_INFO "DOM_EXTERNAL_INFO") is the boundary for the host's secrets: code restricted only from
+    other functional domains (ex: @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or
+    @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") may receive them, and this method returns @ref True for it.
+
     It reveals only whether the calling code is sandboxed or restricted, so it is not restricted itself.
 
     @return @ref True if the calling code may receive the host's secrets, or the host granted it; @ref False if not
