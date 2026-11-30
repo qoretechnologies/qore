@@ -21118,7 +21118,8 @@ static std::vector<QoreIRValue> qore_ir_fold_exit_values(const QoreIRFunction& f
     argument list takes it over at its last use), before the IteratorNext releases the element's slot.  Before the
     first element they hold nothing.  The Phis that the next accumulator can be (\a fold_results, the values of the
     expression, and the Phis that they are made of: <tt>foldl (($3 ?? $2) ?? $1)</tt>) are left to the
-    accumulator.
+    accumulator, and a Phi that always gives one value (<tt>($1 ?? $1)</tt>) to the optimizer, which replaces it with
+    that value.
 
     Native code holds the value of such a Phi in the slots of its incoming values (see
     qore_ir_create_value_releases()), except a Phi that owns its value in a cleanup slot of its own, as a Phi that
@@ -21133,6 +21134,15 @@ static void qore_ir_insert_fold_phi_releases(QoreIRFunction& func, QoreIRBasicBl
     if (accum_phis.empty() && element_phis.empty()) {
         return;
     }
+    // the Phis of the function, by their values
+    std::unordered_map<uint32_t, const QoreIRPhiInstruction*> phi_defs;
+    for (const auto& b : func.blocks) {
+        for (const auto& i : b->instructions) {
+            if (i->opcode == QoreIROpcode::Phi && i->result.isValid()) {
+                phi_defs.emplace(i->result.id, static_cast<const QoreIRPhiInstruction*>(i.get()));
+            }
+        }
+    }
     // the Phis whose values the next accumulator can be: the values of the expression and the Phis that they are made
     // of
     std::unordered_set<uint32_t> result_phis;
@@ -21143,22 +21153,72 @@ static void qore_ir_insert_fold_phi_releases(QoreIRFunction& func, QoreIRBasicBl
         if (!v.isValid() || !result_phis.insert(v.id).second) {
             continue;
         }
-        for (const auto& b : func.blocks) {
-            for (const auto& i : b->instructions) {
-                if (i->opcode == QoreIROpcode::Phi && i->result.id == v.id) {
-                    for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(i.get())->incoming) {
-                        pending.push_back(inc.value);
-                    }
-                }
+        auto i = phi_defs.find(v.id);
+        if (i != phi_defs.end()) {
+            for (const auto& inc : i->second->incoming) {
+                pending.push_back(inc.value);
             }
         }
     }
+    // returns the one value that a Phi always gives, directly or through such Phis (<tt>($1 ?? $1)</tt>), if any:
+    // the optimizer replaces such a Phi with it (qore_ir_eliminate_redundant_phis()), which would make its release a
+    // release of that value, such as the accumulator that the loop still holds
+    std::unordered_map<uint32_t, QoreIRValue> single_values;
+    std::function<QoreIRValue(QoreIRValue, std::unordered_set<uint32_t>&)> single_value =
+            [&](QoreIRValue v, std::unordered_set<uint32_t>& visiting) -> QoreIRValue {
+        auto d = phi_defs.find(v.id);
+        if (d == phi_defs.end()) {
+            return v;
+        }
+        auto known = single_values.find(v.id);
+        if (known != single_values.end()) {
+            return known->second;
+        }
+        if (!visiting.insert(v.id).second) {
+            // a cycle of Phis gives no value of its own
+            return QoreIRValue();
+        }
+        QoreIRValue single;
+        bool one = true;
+        for (const auto& inc : d->second->incoming) {
+            if (!inc.value.isValid()) {
+                one = false;
+                break;
+            }
+            if (inc.value.id == v.id) {
+                continue;
+            }
+            QoreIRValue iv = single_value(inc.value, visiting);
+            if (!iv.isValid()) {
+                // a value of the cycle being resolved
+                if (visiting.count(inc.value.id)) {
+                    continue;
+                }
+                one = false;
+                break;
+            }
+            if (iv.id == v.id) {
+                continue;
+            }
+            if (single.isValid() && single.id != iv.id) {
+                one = false;
+                break;
+            }
+            single = iv;
+        }
+        visiting.erase(v.id);
+        // a Phi with values of its own is its own value
+        QoreIRValue result = one && single.isValid() ? single : v;
+        single_values.emplace(v.id, result);
+        return result;
+    };
     auto pos = std::find_if(block->instructions.begin(), block->instructions.end(),
         [next](const std::unique_ptr<QoreIRInstruction>& i) { return i.get() == next; });
     assert(pos != block->instructions.end());
     for (const std::vector<QoreIRValue>* phis : {&accum_phis, &element_phis}) {
         for (const QoreIRValue& phi : *phis) {
-            if (result_phis.count(phi.id)) {
+            std::unordered_set<uint32_t> visiting;
+            if (result_phis.count(phi.id) || single_value(phi, visiting).id != phi.id) {
                 continue;
             }
             auto release = std::make_unique<QoreIRInstruction>(QoreIROpcode::ReleaseOwnedTemp);

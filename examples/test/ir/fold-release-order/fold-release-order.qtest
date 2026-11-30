@@ -74,8 +74,8 @@
     interpreter releases its argument list, the accumulator and then the element, when the expression has given the
     next accumulator.  The Phis are now released then, in the order of the fold's exception paths.  The fn_* cases
     run such folds over iterators, lists, typed lists, a select and fused pipelines, nested, a foldr, with a handler,
-    before a raise, chains of Phis, Phis that can give either value, a <tt>?*</tt> operator, and Phis that are the
-    next accumulator.
+    before a raise, chains of Phis, Phis that can give either value, a <tt>?*</tt> operator, Phis that are the
+    next accumulator, and Phis that always give one value, which the optimizer replaces with it.
 
     issue #8089: native code (the JIT and AOT executables) released an element read through a Phi
     (<tt>($3 ?? $2).n</tt>) after the next element was taken, and the last element of a foldr after the source list:
@@ -367,6 +367,12 @@ class FoldReleaseOrderTest inherits QUnit::Test {
                 " rel na1+na2+na3",
             "fn_both_new: new nb1; new nb2; rel nb1; rel nb2; new nb3; rel nb1+nb2; rel nb3; result nb1+nb2+nb3;"
                 " rel nb1+nb2+nb3",
+            "fn_same: rel oa1; rel oa2; rel oa1+oa2; rel oa3; result oa1+oa2+oa3; rel oa1+oa2+oa3",
+            "fn_same_cond: rel ob1; rel ob2; rel ob1+ob2; rel ob3; result ob1+ob2+ob3; rel ob1+ob2+ob3",
+            "fn_same_elem: rel oc1; rel oc2; rel oc2+oc1; rel oc3; result oc3+oc2+oc1; rel oc3+oc2+oc1",
+            "fn_same_foldr: rel od3+od2; rel od1; rel od2; rel od3; result od3+od2+od1; rel od3+od2+od1",
+            "fn_same_pf: rel oe1; rel oe2; rel oe1x; rel oe2x; rel oe3; rel oe1x+oe2x; rel oe3x; result oe1x+oe2x+oe3x;"
+                " rel oe1x+oe2x+oe3x",
         );
 
         #! the line of the case that the debugger dismisses with a debugger attached (the "debug" argument)

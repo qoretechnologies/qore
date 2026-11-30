@@ -898,6 +898,16 @@ class NIt inherits It {
 }
 sub fn_elem_new() { auto r = foldl g($1.n, ($3 ?? $2).n, "none"), new NIt("na"); log += "result " + r.n; }
 sub fn_both_new() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "none"), new NIt("nb"); log += "result " + r.n; }
+# Phis that always give one value, which the optimizer replaces with it: the accumulator or the element is not
+# released before the next element
+sub fn_same() { auto r = foldl g(($1 ?? $1).n, $2.n, "none"), new It("oa"); log += "result " + r.n; }
+sub fn_same_cond() { auto r = foldl g(($2 ? $1 : $1).n, $2.n, "none"), new It("ob"); log += "result " + r.n; }
+sub fn_same_elem() { auto r = foldl g(($2 ?? $2).n, $1.n, "none"), new It("oc"); log += "result " + r.n; }
+sub fn_same_foldr() { auto r = foldr g(($1 ?? $1).n, $2.n, "none"), ahl("od"); log += "result " + r.n; }
+sub fn_same_pf() {
+    auto r = foldl g(($1 ?? $1).n, $2.n, "none"), (map new H($1.n + "x"), new It("oe"));
+    log += "result " + r.n;
+}
 # a raise in the fold's own frame, which the debugger dismisses
 sub foldl_dismiss() {
     int zero = 0;
@@ -941,6 +951,7 @@ const Cases = (
     "fn_pf", "fn_pf_elem", "fn_pf_sel", "fn_foldr", "fn_h", "fn_raise", "fn_raise_h", "fn_empty", "fn_ternary",
     "fn_result", "fn_result_elem", "fn_result_chain", "fn_foldr_both", "fn_foldr_elem", "fn_elem_new",
     "fn_both_new",
+    "fn_same", "fn_same_cond", "fn_same_elem", "fn_same_foldr", "fn_same_pf",
     "foldl_dismiss",
 );
 
