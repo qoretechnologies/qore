@@ -152,6 +152,15 @@ sub host_set_mark_hook(*code c) {
 %endif
 }
 
+#! the code that the next governed registration check of the thread runs after its second walk (debug builds)
+sub host_set_second_walk_hook(*code c) {
+%ifdef QoreDebug
+    call_function("dbg_registration_second_walk_hook", c);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_registration_second_walk_hook() is only available in debug builds";
+%endif
+}
+
 class SandboxRegisteredObjectChangesTest inherits QUnit::Test {
     private {
         #! the keys of the application registry that the test set
@@ -262,6 +271,25 @@ string sub write_through_reference(string key) {
 }
 
 #! a registration whose value the tenant changes between the walk and the mark (with the hook of a debug build)
+#! the tenant attaches a detached object to the value after the first walk read it, and changes that object after the
+#! second walk read it
+string sub register_attached_late(string key) {
+    return run(sub () {
+        HostHolder w = detached(sub () { return host_holder(); });
+        HostHolder x = detached(sub () { return host_holder(); });
+        kept{key} = w;
+        kept{key + '-x'} = x;
+        host_set_mark_hook(sub () { w.v = x; });
+        host_set_second_walk_hook(sub () { x.v = new TBox(); });
+        on_exit {
+            host_set_mark_hook();
+            host_set_second_walk_hook();
+        }
+        set_app_registry(key, w);
+        return 'registered';
+    });
+}
+
 string sub register_changed_before_mark(string key) {
     return run(sub () {
         kept{key} = detached(sub () { return host_holder(); });
@@ -464,6 +492,7 @@ public namespace %s {
         addTestCase("an update scope that runs governed code", \updateScopeTest());
         addTestCase("a reference in a member of a registered object", \referenceTest());
         addTestCase("a change between the walk and the mark of a registration", \markRaceTest());
+        addTestCase("an object attached between the walks of a registration", \lateAttachTest());
         addTestCase("host code that cannot mark what it adds", \hostMarkFailureTest());
         addTestCase("a refused change marks nothing", \overMarkTest());
         addTestCase("host code attaches an object whose child another thread locks", \attachLockedChildTest());
@@ -508,7 +537,7 @@ public namespace %s {
         Program p(PO_NEW_STYLE);
         foreach string f in (("host_new", "host_holder", "host_scoped", "host_queue", "host_appender_queue",
                 "host_appender", "host_file_logger", "host_lazy", "host_registry_get", "host_set_v",
-                "host_set_mark_hook")) {
+                "host_set_mark_hook", "host_set_second_walk_hook")) {
             p.importFunction(f);
         }
         p.importClass("HostHolder");
@@ -679,6 +708,12 @@ public namespace %s {
         # with their contents still to be read: h holds the tenant's object, which is not marked
         assertTrue(call_function("dbg_registered_pending", h), "pending");
         assertFalse(SandboxManager::isRegisteredObject(h.v), "the tenant's object is not marked");
+        # the tenant's own change of h reads it on demand with the tests of a governed registration: the tenant's
+        # object is not marked, the change is refused, and h stays pending
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_n", k, 1));
+        assertEq(0, h.n);
+        assertTrue(call_function("dbg_registered_pending", h), "still pending");
+        assertFalse(SandboxManager::isRegisteredObject(h.v), "the tenant's object is still not marked");
         # the tenant cannot attach h to another registered object, as what it holds is not marked
         string k2 = key("mark-race-other");
         registerIn(p, k2, "host_holder");
@@ -692,6 +727,32 @@ public namespace %s {
         assertFalse(call_function("dbg_registered_pending", h), "done");
         # the tenant's later attaches to h are checked
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", k));
+    }
+
+    lateAttachTest() {
+%ifndef QoreDebug
+        testSkip("the registration hooks are only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("late-attach");
+        # an object that the tenant attaches after the first walk read the value, and that it changes after the second
+        # walk read it: it was not marked when the second walk read it, so it is marked and the value walked again,
+        # which sees the change, and the registration is refused
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("register_attached_late", k));
+        assertNothing(get_app_registry(k));
+        HostHolder w = p.getGlobalVariable("kept"){k};
+        HostHolder x = p.getGlobalVariable("kept"){k + "-x"};
+        assertTrue(w.v == x);
+        assertEq("TBox", x.v.className());
+        assertTrue(call_function("dbg_registered_pending", w), "w pending");
+        assertTrue(call_function("dbg_registered_pending", x), "x pending");
+        assertFalse(SandboxManager::isRegisteredObject(x.v), "the tenant's object is not marked");
+        # the tenant cannot attach w or x to another registered object
+        string k2 = key("late-attach-other");
+        registerIn(p, k2, "host_holder");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_kept", k2, k));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_kept", k2, k + "-x"));
+        assertNothing(cast<HostHolder>(get_app_registry(k2)).v);
     }
 
     hostMarkFailureTest() {
