@@ -1166,10 +1166,10 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
             return;
         }
 
-        // trusted (governed) code merging into a registered object: the values were checked against the members that
-        // they replace with the object's read lock held (checkSharedMergeChange()); they are checked again with the
-        // write lock under which the merge is made, as another thread can change a member in between (qore#7882)
-        bool governed_recheck = !walk && (checked_state & ShareRegistered) && registeredCallerDecision() == 1;
+        // trusted (governed) code merging into a registered object: the values are checked against the members that
+        // they replace once, with the write lock under which the merge is made, so that no member changes in between
+        // (qore#7882)
+        bool governed_check = !walk && (checked_state & ShareRegistered) && registeredCallerDecision() == 1;
 
         // host code merging into a registered object: the whole graph of what it merges is marked before the
         // object's lock is taken (qore#7882); the values for members held in external storage are marked by their
@@ -1231,7 +1231,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
                     continue;
                 }
             }
-            if (governed_recheck) [[unlikely]] {
+            if (governed_check) [[unlikely]] {
                 std::string desc;
                 int rc = registeredMergeValuesCheck(h, desc, xsink);
                 if (rc) {
