@@ -4731,6 +4731,64 @@ DLLLOCAL const QoreListNode* thread_push_two_implicit_args(QoreValue val0, QoreV
 */
 DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink);
 
+//! Returns an empty list for the evaluated arguments of a call that the IR interpreter makes through the call's node
+/** The list is one of the thread's spare implicit argument lists if it has one (see thread_pop_implicit_args()), so
+    that such a call allocates no argument list (qore#8056): the arguments of a call are the implicit arguments of the
+    code that it calls.  The caller releases it with thread_release_call_args() when the call has returned.
+*/
+DLLLOCAL QoreListNode* thread_take_call_args();
+
+//! Releases the argument list of a call taken with thread_take_call_args() when the call has returned
+/** The values are released in their order, as the release of the list releases them.  A list that the thread holds
+    alone (the code that was called kept no reference to <tt>$argv</tt>) is kept empty as a spare list instead of being
+    freed; a list that code kept stays that code's, with its values (qore#8056).
+*/
+DLLLOCAL void thread_release_call_args(QoreListNode* args, ExceptionSink* xsink);
+
+//! Holds an argument list of a call and releases it with thread_release_call_args() when it goes out of scope, also
+//! when a C++ exception unwinds the call (qore#8056)
+class QoreCallArgsHolder {
+public:
+    //! takes over the reference of \a args, which can be nullptr
+    DLLLOCAL QoreCallArgsHolder(QoreListNode* args, ExceptionSink* xsink) : args(args), xsink(xsink) {
+    }
+
+    DLLLOCAL ~QoreCallArgsHolder() {
+        if (args) {
+            thread_release_call_args(args, xsink);
+        }
+    }
+
+    QoreCallArgsHolder(const QoreCallArgsHolder&) = delete;
+    QoreCallArgsHolder& operator=(const QoreCallArgsHolder&) = delete;
+
+    //! returns the list
+    DLLLOCAL QoreListNode* operator*() const {
+        return args;
+    }
+
+    //! returns the list
+    DLLLOCAL QoreListNode* operator->() const {
+        return args;
+    }
+
+    //! returns true if a list is held
+    DLLLOCAL explicit operator bool() const {
+        return args != nullptr;
+    }
+
+    //! gives up the list, whose reference the caller takes over
+    DLLLOCAL QoreListNode* release() {
+        QoreListNode* rv = args;
+        args = nullptr;
+        return rv;
+    }
+
+private:
+    QoreListNode* args;
+    ExceptionSink* xsink;
+};
+
 DLLLOCAL LocalVarValue* thread_find_lvar(const char* id);
 DLLLOCAL LocalVarValue* thread_try_find_lvar(const char* id);
 DLLLOCAL LocalVarValue* thread_find_lvar(const LocalVar* local);
@@ -5873,18 +5931,17 @@ private:
 */
 DLLLOCAL bool qore_reference_program_needs_entry(const QoreProgram* p, int& tid);
 
-//! records in the thread's data that it deletes a Program's data, which qore_reference_program_needs_entry() reads
-/** @return false if the thread has no data (it is not recorded then)
-*/
 //! registers a function that releases an object of the calling thread when the Qore thread's data is deleted
 /** The function runs on the thread that registered it, when the thread ends (or, for the main thread, when
-    qore_cleanup() deletes the thread data), before the thread's thread-local destructors.  Returns false (and
-    registers nothing) if the thread has no thread data, as after qore_cleanup(); the caller then does not release the
-    object.
+    qore_cleanup() deletes the thread data), before the thread's thread-local destructors.
+
+    @return 0 if the function was registered; 1 if the thread has no thread data, as after qore_cleanup(), and nothing
+    was registered (nothing will release the object then); -1 if the registration could not be allocated, and nothing
+    was registered (the caller must not keep the object, as the thread would never release it)
 
     @see QoreThreadLocalObject
 */
-DLLLOCAL bool qore_thread_add_exit_cleanup(void (*fn)(void*), void* data);
+DLLLOCAL int qore_thread_add_exit_cleanup(void (*fn)(void*), void* data);
 
 #ifdef DEBUG
 //! Debug-only: makes QoreThreadLocalObject::getNoThrow() fail to allocate an object in the calling thread
@@ -5894,8 +5951,16 @@ DLLLOCAL void qore_thread_test_set_alloc_fails(bool fails);
 
 //! Debug-only: returns true if QoreThreadLocalObject::getNoThrow() fails to allocate an object in the calling thread
 DLLLOCAL bool qore_thread_test_alloc_fails();
+
+//! Debug-only: makes qore_thread_add_exit_cleanup() fail with -1 (an allocation failure) in the calling thread
+/** For the tests of the handling of a registration that cannot be allocated (QoreThreadLocalObject)
+*/
+DLLLOCAL void qore_thread_test_set_exit_cleanup_fails(bool fails);
 #endif
 
+//! records in the thread's data that it deletes a Program's data, which qore_reference_program_needs_entry() reads
+/** @return false if the thread has no data (it is not recorded then)
+*/
 DLLLOCAL bool qore_thread_program_teardown_enter();
 //! records in the thread's data that it has deleted a Program's data; only after qore_thread_program_teardown_enter()
 //! returned true
@@ -6644,6 +6709,9 @@ template <typename T, typename Tag>
 class QoreThreadLocalObject {
 public:
     //! returns the calling thread's object, creating it if the thread has none
+    /** @throw std::bad_alloc if the object or the registration of its release cannot be allocated; the thread then
+        keeps no object, and a later call tries again
+    */
     DLLLOCAL static T& get() {
         T* p = ptr;
         if (__builtin_expect(!p, 0)) {
@@ -6655,8 +6723,9 @@ public:
     //! returns the calling thread's object, creating it if the thread has none, or nullptr if it cannot be allocated
     /** No exception is thrown for an allocation failure (but the constructor of T can throw).
 
-        A thread without thread data does not keep the object, as nothing would release it: \a owned is then set, and
-        the caller deletes the object when it is done with it.
+        A thread without thread data does not keep the object, as nothing would release it, nor does a thread whose
+        registration of the object's release cannot be allocated: \a owned is then set, and the caller deletes the
+        object when it is done with it.
 
         @param owned set to true if the caller owns the object returned and must delete it, false otherwise
     */
@@ -6675,7 +6744,9 @@ public:
         if (!p) {
             return nullptr;
         }
-        if (!qore_thread_add_exit_cleanup(release, nullptr)) {
+        // registered before the object is kept: an object that the thread keeps is always released
+        if (qore_thread_add_exit_cleanup(release, nullptr)) {
+            // no thread data, or the registration could not be allocated: the thread cannot keep the object
             owned = true;
             return p;
         }
@@ -6684,11 +6755,21 @@ public:
     }
 
 private:
+    //! creates and keeps the calling thread's object
+    /** @throw std::bad_alloc if the object or its exit cleanup cannot be allocated; the thread then keeps nothing
+    */
     DLLLOCAL static T* create() {
-        T* p = new T;
-        ptr = p;
-        qore_thread_add_exit_cleanup(release, nullptr);
-        return p;
+        std::unique_ptr<T> p(new T);
+        // registered before the object is kept, so that the thread never keeps an object that is not released; the
+        // cleanup runs only when the thread's data is deleted, on this thread, so not before the object is kept below
+        // (and it would find no object then, and release nothing)
+        int rc = qore_thread_add_exit_cleanup(release, nullptr);
+        if (rc < 0) {
+            throw std::bad_alloc();
+        }
+        // a thread without thread data (rc == 1) keeps the object, which is never released (see the class doc)
+        ptr = p.release();
+        return ptr;
     }
 
     //! releases the calling thread's object
