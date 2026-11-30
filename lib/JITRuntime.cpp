@@ -15908,7 +15908,7 @@ extern "C" DLLEXPORT int qore_rt_try_enter_native_method_v1(void* storage, QoreA
         // the error
         if (qore_object_private::checkFastCallEntry(obj) || obj->getClass() != target.qc
                 || qore_object_private::get(*obj)->sandbox_provenance
-                || target.method->getNameStr() == "copy") {
+                || qore_method_private::isCopy(*target.method)) {
             return 0;
         }
         receiver_ti = qore_get_object_receiver_type_info(obj);
@@ -25325,15 +25325,6 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
         result = toBits(QoreValue());
         return true;
     }
-    // copy() must go through dispatch_method_on_object → execCopy to create a new object; the length and the bytes
-    // of the name are compared inline (a std::string == const char* that the compiler leaves out of line calls
-    // strlen() at every call)
-    {
-        const std::string& name = method->getNameStr();
-        if (name.size() == 4 && !memcmp(name.data(), "copy", 4)) {
-            return false;
-        }
-    }
     // the variant of an overloaded static method called through an object is the one resolved at parse time, which
     // the arguments may not match at run time: the slow path resolves it again, as the AST call does (qore#5990)
     if (method->isStatic() && qore_method_private::get(*method)->getFunction()->numVariants() != 1) {
@@ -25342,6 +25333,12 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     const UserVariantBase* uvb = variant->getUserVariantBase();
     if (!uvb) {
         // Builtin method — fall back to slow path for proper soft type coercion
+        return false;
+    }
+    // copy() must go through dispatch_method_on_object → execCopy to create a new object (a builtin copy() has no
+    // user variant and has returned above); known from the method's flag, so that the call does not compare its name
+    // (issue #8060)
+    if (__builtin_expect(qore_method_private::isCopy(*method), 0)) {
         return false;
     }
     if (!qore_rt_method_fast_call_eligible(variant) || qore_rt_debugger_attached(uvb)) {
@@ -25667,7 +25664,7 @@ DLLLOCAL bool qore_rt_try_dispatch_method_given_by_name(QoreObject* o, const Qor
     // the calls that dispatch_method_on_object() makes by name: of a method that is not static and not copy(), of an
     // object of another class than the one resolved and than the method's
     if (method->isStatic() || qore_rt_same_class(o->getClass(), qc)
-            || qore_rt_same_class(o->getClass(), method->getClass()) || !strcmp(method->getName(), "copy")) {
+            || qore_rt_same_class(o->getClass(), method->getClass()) || qore_method_private::isCopy(*method)) {
         return false;
     }
     // as the slow path of qore_rt_dot_eval_method_direct_impl() and dispatch_method_on_object() make it, but with the
@@ -25696,8 +25693,9 @@ static uint64_t dispatch_method_on_object(QoreObject* o, const QoreMethod* metho
         QoreListNode* arg_list, ExceptionSink* xsink,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr) {
     // copy() is a special operation that creates a new object — must use execCopy,
-    // not regular method dispatch which would call the copy variant as a normal method
-    if (!strcmp(method->getName(), "copy")) {
+    // not regular method dispatch which would call the copy variant as a normal method; decided when the method was
+    // created, so that each call does not compare the name (issue #8060)
+    if (qore_method_private::isCopy(*method)) {
         return toBits(o->getClass()->execCopy(o, xsink));
     }
     // a static method called through an object is bound to the receiver's declared class, whatever the class of the
