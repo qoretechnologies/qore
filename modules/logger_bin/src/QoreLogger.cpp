@@ -33,14 +33,36 @@
 
 void QoreLogger::setParent(ExceptionSink* xsink, ReferenceHolder<QoreObject>& parent,
         ReferenceHolder<QoreLogger>& p) {
-    QoreAutoRWWriteLocker awl(lock);
-    setParentIntern(xsink, parent, p);
+    // the parent is marked before the lock is taken (qore#7882)
+    QoreLoggerStoreMark sm(self);
+    while (true) {
+        if (sm.mark(*parent, xsink)) {
+            return;
+        }
+        QoreAutoRWWriteLocker awl(lock);
+        if (sm.registeredMeanwhile()) {
+            continue;
+        }
+        setParentIntern(xsink, parent, p);
+        return;
+    }
 }
 
 void QoreLogger::setLevel(ExceptionSink* xsink, ReferenceHolder<QoreObject>& level,
         ReferenceHolder<QoreLoggerLevel>& l) {
-    QoreAutoRWWriteLocker awl(lock);
-    setLevelIntern(xsink, level, l);
+    // the level is marked before the lock is taken (qore#7882)
+    QoreLoggerStoreMark sm(self);
+    while (true) {
+        if (sm.mark(*level, xsink)) {
+            return;
+        }
+        QoreAutoRWWriteLocker awl(lock);
+        if (sm.registeredMeanwhile()) {
+            continue;
+        }
+        setLevelIntern(xsink, level, l);
+        return;
+    }
 }
 
 //! Returns the logger name
@@ -201,20 +223,49 @@ void QoreLogger::addAppender(ExceptionSink* xsink, const QoreObject* appender,
     assert(m);
     bool use_appender = m->isBuiltin();
 
-    QoreAutoRWWriteLocker awl(lock);
-    for (auto& i : appenders) {
-        if (i.app == appender) {
-            xsink->raiseException("LOGGER-ERROR", "Appender already exists in list");
+    QoreLoggerStoreMark sm(self);
+    while (true) {
+        // the new appender list is marked before the lock is taken, once the change is known to be made: the
+        // appender, and the appenders that the list holds now (qore#7882)
+        {
+            QoreAutoRWReadLocker arl(lock);
+            for (auto& i : appenders) {
+                if (i.app == appender) {
+                    xsink->raiseException("LOGGER-ERROR", "Appender already exists in list");
+                    return;
+                }
+            }
+        }
+        if (sm.mark(QoreValue(const_cast<QoreObject*>(appender)), xsink) || markAppenders(sm, xsink)) {
             return;
         }
-    }
-    // the reference to the appender object is held by the appenders internal member: the member is written first, so
-    // that a write that is refused (the object is shared or registered, or was deleted) leaves the appender list as
-    // it was, with no appender that no reference keeps (qore#7882)
-    if (setAppenderMember(xsink, appender)) {
+        QoreAutoRWWriteLocker awl(lock);
+        if (sm.registeredMeanwhile()) {
+            continue;
+        }
+        for (auto& i : appenders) {
+            if (i.app == appender) {
+                xsink->raiseException("LOGGER-ERROR", "Appender already exists in list");
+                return;
+            }
+        }
+        // the reference to the appender object is held by the appenders internal member: the member is written
+        // first, so that a write that is refused (the object is shared or registered, or was deleted) leaves the
+        // appender list as it was, with no appender that no reference keeps (qore#7882)
+        if (setAppenderMember(xsink, appender)) {
+            return;
+        }
+        appenders.push_back(AppenderInfo(const_cast<QoreObject*>(appender), use_appender ? a.release() : nullptr));
         return;
     }
-    appenders.push_back(AppenderInfo(const_cast<QoreObject*>(appender), use_appender ? a.release() : nullptr));
+}
+
+int QoreLogger::markAppenders(QoreLoggerStoreMark& sm, ExceptionSink* xsink) {
+    ValueHolder cur(self->getReferencedMemberNoMethod("appenders", QC_LOGGER, xsink), xsink);
+    if (*xsink) {
+        return -1;
+    }
+    return sm.markElements(cur->getType() == NT_LIST ? cur->get<const QoreListNode>() : nullptr, xsink);
 }
 
 int QoreLogger::setAppenderMember(ExceptionSink* xsink, const QoreObject* add, const QoreObject* skip) {
@@ -234,8 +285,16 @@ int QoreLogger::setAppenderMember(ExceptionSink* xsink, const QoreObject* add, c
 void QoreLogger::removeAppender(ExceptionSink* xsink, const QoreObject* appender) {
     // the appender is released after the lock, so that its destructor, if it runs, does not run with the lock held
     ReferenceHolder<QoreObject> removed(xsink);
-    {
+    QoreLoggerStoreMark sm(self);
+    while (true) {
+        // the appenders that the new list holds are marked before the lock is taken (qore#7882)
+        if (markAppenders(sm, xsink)) {
+            return;
+        }
         QoreAutoRWWriteLocker awl(lock);
+        if (sm.registeredMeanwhile()) {
+            continue;
+        }
         for (app_vec_t::iterator i = appenders.begin(), e = appenders.end(); i != e; ++i) {
             if ((*i).app == appender) {
                 removed = (*i).app->objectRefSelf();
@@ -248,6 +307,7 @@ void QoreLogger::removeAppender(ExceptionSink* xsink, const QoreObject* appender
                 break;
             }
         }
+        return;
     }
 }
 

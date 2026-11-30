@@ -45,7 +45,22 @@ QoreLoggerAppenderWithLayout::QoreLoggerAppenderWithLayout(QoreObject* self, con
 
 //! Assigns a layout to the appender
 void QoreLoggerAppenderWithLayout::setLayout(ExceptionSink* xsink, const QoreObject* layout) {
-    QoreAutoRWWriteLocker awl(lock);
+    // the layout is marked before the lock is taken (qore#7882)
+    QoreLoggerStoreMark sm(self);
+    while (true) {
+        if (sm.mark(QoreValue(const_cast<QoreObject*>(layout)), xsink)) {
+            return;
+        }
+        QoreAutoRWWriteLocker awl(lock);
+        if (sm.registeredMeanwhile()) {
+            continue;
+        }
+        setLayoutLocked(xsink, layout);
+        return;
+    }
+}
+
+void QoreLoggerAppenderWithLayout::setLayoutLocked(ExceptionSink* xsink, const QoreObject* layout) {
     assert(!owns_refs);
     // the reference to the layout is held by the layout internal member, where the garbage collector can follow it:
     // the member is written first, so that a write that is refused (the object is shared or registered, or was

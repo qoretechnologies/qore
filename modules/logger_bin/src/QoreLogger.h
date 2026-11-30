@@ -34,6 +34,8 @@
 
 #include <vector>
 
+class QoreLoggerStoreMark;
+
 //! an appender of a Logger
 /** While the Logger object exists, the reference to the appender object is held by its \c appenders internal member,
     where the deterministic garbage collector can follow it (see design/dgc.md, Pattern A), so that a cycle through an
@@ -226,6 +228,10 @@ protected:
     DLLLOCAL int setAppenderMember(ExceptionSink* xsink, const QoreObject* add = nullptr,
             const QoreObject* skip = nullptr);
 
+    //! Marks the appenders that the appenders internal member holds now with \a sm, before the lock is taken: a
+    //! change of the list stores them again (qore#7882)
+    DLLLOCAL int markAppenders(QoreLoggerStoreMark& sm, ExceptionSink* xsink);
+
     //! The lock to protect object manipulation
     QoreRWLock lock;
 
@@ -236,6 +242,16 @@ public:
     DLLLOCAL void dbgWithLock(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
         QoreAutoRWWriteLocker awl(lock);
         code->execValue(nullptr, xsink).discard(xsink);
+    }
+
+    //! Returns true if the lock that the setters take is free now: the current thread does not hold it, nor does
+    //! another (tests: the code that a marking walk runs, qore#7882)
+    DLLLOCAL bool dbgLockFree() {
+        if (lock.trywrlock()) {
+            return false;
+        }
+        lock.unlock();
+        return true;
     }
 protected:
 #endif

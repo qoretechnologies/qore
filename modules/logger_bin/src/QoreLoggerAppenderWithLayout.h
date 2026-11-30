@@ -47,6 +47,9 @@ public:
     DLLLOCAL void setLayout(ExceptionSink* xsink, const QoreObject* layout);
 
 protected:
+    //! Sets the layout; called with the lock held, once the layout was marked (qore#7882)
+    DLLLOCAL void setLayoutLocked(ExceptionSink* xsink, const QoreObject* layout);
+
     //! Adds the layout; called with the lock held (qore#7848)
     DLLLOCAL virtual void addValuesForCheckLocked(QoreListNode& l) const override {
         if (layout) {
