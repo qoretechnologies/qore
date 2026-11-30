@@ -416,6 +416,10 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_sync_release_taken;
 //! and that went to a callback worker; read by dbg_async_io_sync_release_counts()
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_sync_release_refused;
 
+//! the number of exceptions that callback workers raised and dropped when they called getAndClearDataReadyStreams()
+//! after a step of a poll operation; read by dbg_async_io_data_ready_streams_dropped() (qore#8132)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_data_ready_streams_dropped;
+
 //! holds the thread that converts the end of a synchronous socket call's operation (canceled, or ended with an error)
 //! into an error, before it checks the thread's pending cancellation, when dbg_hold_socket_cancel_conversion() has armed
 //! the hold; see qore_socket_raise_pending_cancel()
