@@ -6339,6 +6339,8 @@ printf("%d connection(s) migrated\n", migrated);
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
         of a connection manager that its sandbox did not create (see
         @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
+        @throw PERMISSION-DENIED code that a sandbox restricts tried to change the logger of a connection manager that
+        it does not own
     */
     setLogger(*LoggerInterface logger) {
         # restricted code that does not own the manager cannot reconfigure it (qore#7830)

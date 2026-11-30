@@ -271,11 +271,12 @@ initialization, also in a first load inside a lent method, or for nobody is not 
 code (loaded by its path or found through a module path that a Program added) has no barrier when unrestricted code
 loads it, as its code runs with the restrictions of that code; every `QoreModuleInitSandboxBarrierHelper` therefore
 also marks the load and initialization of any module with its `QoreModuleStateInitMarker` member, which sets
-`ThreadData::module_init_seq` (a `grant_seq` number, saved and restored, with no allocation). As every barrier is set
-by such a helper just after its mark, the mark also stands for the innermost barrier: `qore_creation_by_lending_code()`
-reads only the mark, and treats one newer than the innermost capability frame as it treated a barrier: the objects
-created then are the module's state, which every Program that requires the module reaches, and are not lent
-(qore#7870).
+`ThreadData::module_init_seq` (a `grant_seq` number, saved and restored, with no allocation), as does the lazy run of
+a qcc-compiled module constant's initializer (`qore_aot_run_pending_constant_init()`), which sets no barrier. As every
+barrier is set by such a helper just after its mark, the mark also stands for the innermost barrier:
+`qore_creation_by_lending_code()` reads only the mark, and treats one newer than the innermost capability frame as it
+treated a barrier: the objects created then are the module's state, which every Program that requires the module
+reaches, and are not lent (qore#7870).
 
 The grant is not set per call: `ProgramThreadCountContextHelper::set()` with the receiver (the method-call entry points:
 `CodeEvaluationHelper`, the JIT fast method paths and the IR interpreter's inline method calls) pushes a
