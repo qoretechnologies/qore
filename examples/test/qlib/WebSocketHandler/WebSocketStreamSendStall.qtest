@@ -446,11 +446,11 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
 
     #! the data that the real client takes does not count while a peer is simulated (qore#8078)
     /** The real client takes the whole first message, larger than the socket buffers can hold, so that the send of
-        that message ends with megabytes taken by the real peer, and then takes nothing.  The simulated peer at a quarter of the minimum rate must be cut off as
-        in testH1SteadyBelowRate(): the progress measured when the send of the first message ended was the real
-        peer's, which raised the window's count above the simulated progress and its allowance for a progress step to
-        the megabytes of the message, so that the cut-off came only after more than a minute.  It flaked
-        testH1SteadyBelowRate() when the socket buffers took the first message.
+        that message ends with megabytes taken by the real peer, and then takes nothing.  The simulated peer at a
+        quarter of the minimum rate must be cut off as in testH1SteadyBelowRate(): the progress measured when the send
+        of the first message ended was the real peer's, which raised the window's count above the simulated progress
+        and its allowance for a progress step to the megabytes of the message, so that the cut-off came only after
+        more than a minute.  It flaked testH1SteadyBelowRate() when the socket buffers took the first message.
     */
     testH1SteadyBelowRateAfterMessage() {
         handler.first_size = H1FirstSize;
@@ -462,12 +462,21 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
         Socket c = h1Connect();
         on_exit c.close();
         # the frame of the first message: a 10-byte header (64-bit length) and the payload
-        int want = H1FirstSize + 10;
-        int got = 0;
-        while (got < want) {
-            got += c.recvBinary(want - got, HangGuard).size();
+        binary hdr;
+        while (hdr.size() < 10) {
+            hdr += c.recvBinary(10 - hdr.size(), HangGuard);
         }
-        assertEq(want, got, "the real client took the first message");
+        assertEq(0x82, hdr[0], "the first frame is a final binary frame");
+        assertEq(127, hdr[1], "the first frame is unmasked, with a 64-bit length");
+        int len = 0;
+        for (int i = 2; i < 10; ++i) {
+            len = (len << 8) | hdr[i];
+        }
+        assertEq(H1FirstSize, len, "the first frame holds the whole first message");
+        int got = 0;
+        while (got < len) {
+            got += c.recvBinary(len - got, HangGuard).size();
+        }
         assertEq(Type::Int, handler.closed.get(HangGuard).type(), "the connection ended");
         assertRegex("took less than the minimum rate", appender.messages.get(HangGuard).msg, "for its rate");
     }
