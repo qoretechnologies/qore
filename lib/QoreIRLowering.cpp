@@ -21160,14 +21160,18 @@ static void qore_ir_insert_fold_phi_releases(QoreIRFunction& func, QoreIRBasicBl
             }
         }
     }
-    // returns the one value that a Phi always gives, directly or through such Phis (<tt>($1 ?? $1)</tt>), if any:
-    // the optimizer replaces such a Phi with it (qore_ir_eliminate_redundant_phis()), which would make its release a
-    // release of that value, such as the accumulator that the loop still holds
+    // returns the one value that a Phi always gives, directly or through such Phis (<tt>($1 ?? $1)</tt>), the Phi
+    // itself if it can give more than one, or an invalid value if it gives only the values of the Phis being resolved
+    // (a cycle of Phis, which gives the values that come into it from outside): the optimizer replaces a Phi that
+    // gives one value with it (qore_ir_eliminate_redundant_phis(), also over several rounds for a cycle), which would
+    // make its release a release of that value, such as the accumulator that the loop still holds.  Only the results
+    // that do not depend on a cycle being resolved are kept
     std::unordered_map<uint32_t, QoreIRValue> single_values;
     std::function<QoreIRValue(QoreIRValue, std::unordered_set<uint32_t>&)> single_value =
             [&](QoreIRValue v, std::unordered_set<uint32_t>& visiting) -> QoreIRValue {
         auto d = phi_defs.find(v.id);
-        if (d == phi_defs.end()) {
+        // a value that is not a Phi, or a Phi whose incoming values are not known yet, is its own value
+        if (d == phi_defs.end() || d->second->incoming.empty()) {
             return v;
         }
         auto known = single_values.find(v.id);
@@ -21175,7 +21179,7 @@ static void qore_ir_insert_fold_phi_releases(QoreIRFunction& func, QoreIRBasicBl
             return known->second;
         }
         if (!visiting.insert(v.id).second) {
-            // a cycle of Phis gives no value of its own
+            // a Phi of the cycle being resolved: its values are those of the cycle
             return QoreIRValue();
         }
         QoreIRValue single;
@@ -21189,15 +21193,8 @@ static void qore_ir_insert_fold_phi_releases(QoreIRFunction& func, QoreIRBasicBl
                 continue;
             }
             QoreIRValue iv = single_value(inc.value, visiting);
-            if (!iv.isValid()) {
-                // a value of the cycle being resolved
-                if (visiting.count(inc.value.id)) {
-                    continue;
-                }
-                one = false;
-                break;
-            }
-            if (iv.id == v.id) {
+            // a value of the cycle being resolved, or a Phi that gives only such values
+            if (!iv.isValid() || iv.id == v.id) {
                 continue;
             }
             if (single.isValid() && single.id != iv.id) {
@@ -21207,9 +21204,10 @@ static void qore_ir_insert_fold_phi_releases(QoreIRFunction& func, QoreIRBasicBl
             single = iv;
         }
         visiting.erase(v.id);
-        // a Phi with values of its own is its own value
-        QoreIRValue result = one && single.isValid() ? single : v;
-        single_values.emplace(v.id, result);
+        QoreIRValue result = !one ? v : single;
+        if (visiting.empty()) {
+            single_values.emplace(v.id, result);
+        }
         return result;
     };
     auto pos = std::find_if(block->instructions.begin(), block->instructions.end(),
@@ -21218,6 +21216,7 @@ static void qore_ir_insert_fold_phi_releases(QoreIRFunction& func, QoreIRBasicBl
     for (const std::vector<QoreIRValue>* phis : {&accum_phis, &element_phis}) {
         for (const QoreIRValue& phi : *phis) {
             std::unordered_set<uint32_t> visiting;
+            // a Phi that gives one value, or only the values of a cycle of Phis, is left to the optimizer
             if (result_phis.count(phi.id) || single_value(phi, visiting).id != phi.id) {
                 continue;
             }
@@ -27132,12 +27131,6 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             count_phi->operands.push_back(path.state.count);
         }
     }
-    // the Phis of the fold's expression that give its accumulator or its element are released before the loop takes
-    // its next element, when the accumulator's Phi has taken the next accumulator (see lowerFoldlNative(), qore#8075)
-    if (fold_accum_phi) {
-        qore_ir_insert_fold_phi_releases(*builder.getFunction(), next_block, next_inst, fold_expr_accum_phis,
-            fold_expr_element_phis, fold_expr_results, loc);
-    }
     if (fold_accum_phi) {
         fold_accum_phi->incoming.push_back({fold_initial_accum, preheader_block});
         fold_accum_phi->operands.push_back(fold_initial_accum);
@@ -27150,6 +27143,11 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             fold_accum_phi->incoming.push_back({path.state.fold_accum, path.block});
             fold_accum_phi->operands.push_back(path.state.fold_accum);
         }
+        // the Phis of the fold's expression that give its accumulator or its element are released before the loop
+        // takes its next element, when the accumulator's Phi has taken the next accumulator (see lowerFoldlNative(),
+        // qore#8075); its incoming values are known now
+        qore_ir_insert_fold_phi_releases(*builder.getFunction(), next_block, next_inst, fold_expr_accum_phis,
+            fold_expr_element_phis, fold_expr_results, loc);
     }
     if (fold_has_accum_phi) {
         fold_has_accum_phi->incoming.push_back({fold_initial_has_accum, preheader_block});
