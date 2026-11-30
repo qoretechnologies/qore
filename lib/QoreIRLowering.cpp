@@ -20880,12 +20880,20 @@ static QoreIRValue qore_ir_observable_release(QoreIRValue v, const QoreTypeInfo*
 /** The values that a functional operator's exception cleanup releases (see qore_ir_create_value_releases()), or that
     the frame's exit releases before a fold's iterator (QoreIRIteratorCreateInstruction::exit_release_values).  An
     incoming value that is one of the later \a values is given at its own place, so that a Phi that can give a fold's
-    accumulator or its element does not release the element before the accumulator's other values (qore#8050)
+    accumulator or its element does not release the element before the accumulator's other values (qore#8050).
+    The values of \a released, which the caller released already, are left out, also as incoming values: the value
+    of a map-select's predicate can be a Phi whose incoming value is a Phi of the predicate that gives the element
+    (<tt>o ?? ($2 ?? $1)</tt> with a local \c o), which the cleanup released before it (qore#8006, qore#8049)
 */
 static std::vector<QoreIRValue> qore_ir_value_release_order(const QoreIRFunction& func,
-        const std::vector<QoreIRValue>& values, QoreIRValue skip) {
+        const std::vector<QoreIRValue>& values, QoreIRValue skip, const std::vector<QoreIRValue>& released = {}) {
     std::vector<QoreIRValue> order;
     std::unordered_set<uint32_t> visited;
+    for (const QoreIRValue& v : released) {
+        if (v.isValid()) {
+            visited.insert(v.id);
+        }
+    }
     // the values given later than the current one, with the number of their remaining places in \a values
     std::unordered_map<uint32_t, size_t> later;
     for (const QoreIRValue& value : values) {
@@ -20977,16 +20985,32 @@ static std::vector<QoreIRValue> qore_ir_fold_body_temps(const QoreIRFunction& fu
     return temps;
 }
 
-//! Releases \a values, in their order, and the incoming values of those that are Phis, except \a skip
+//! Releases \a values, in their order, and the incoming values of those that are Phis, except \a skip and the values
+//! of \a released, which the caller released already (see qore_ir_value_release_order())
 /** For the exception cleanup of a functional operator (see QoreIRLowering::emitForeachExceptionCleanup()): native code
     holds the value of a Phi in the slots of its incoming values, the IR interpreter in the Phi's slot; the path only
     runs on an exception, so none of them is used again
 */
 static void qore_ir_create_value_releases(QoreIRBuilder& builder, const std::vector<QoreIRValue>& values,
-        QoreIRValue skip, const QoreProgramLocation* loc) {
-    for (const QoreIRValue& v : qore_ir_value_release_order(*builder.getFunction(), values, skip)) {
+        QoreIRValue skip, const QoreProgramLocation* loc, const std::vector<QoreIRValue>& released = {}) {
+    for (const QoreIRValue& v : qore_ir_value_release_order(*builder.getFunction(), values, skip, released)) {
         builder.createReleaseOwnedTemp(v, loc);
     }
+}
+
+//! Returns true if the exception cleanup of a map-select releases the value \a value of its predicate itself
+/** It does so when the value can hold an object (\a may_hold_object, the type of the predicate) and is neither the
+    element (<tt>$1</tt>, or the input of a stage of a fused pipeline, released as the element) nor one of the Phis
+    of the predicate that give the element (\a predicate_phis, see qore_ir_predicate_exit_releases()), which the
+    cleanup releases before the element: the caller then lists the value before the element, which it moves to the
+    same list, so that the cleanup releases the predicate's value, the element and the map's value in this order
+    (qore#8049), each once
+*/
+static bool qore_ir_map_select_cleanup_predicate(QoreIRValue value, QoreIRValue element, bool may_hold_object,
+        const std::vector<QoreIRValue>& predicate_phis = {}) {
+    return value.isValid() && value.id != element.id && may_hold_object
+        && std::none_of(predicate_phis.begin(), predicate_phis.end(),
+            [&value](const QoreIRValue& v) { return v.id == value.id; });
 }
 
 //! Returns the Phis of the code of a functional operator (just lowered) that give its values, with their groups
@@ -24594,8 +24618,22 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         }
 
         body_scope.end();
-        loop_cleanup.finish(QoreIRValue(), input_list, qore_ir_observable_release(element_val, elem_type), result_list,
-            ms->loc, {qore_ir_observable_release(map_result, map_type)}, {}, predicate_phis);
+        // an exception in the predicate or the map expression releases the Phis of the predicate that give the
+        // element (qore#8006), the predicate's value (qore#8049), the element and then the map's value, as the AST
+        // interpreter's functional iterator unwinds; the other paths have released the predicate's value already
+        QoreIRValue cleanup_element = qore_ir_observable_release(element_val, elem_type);
+        std::vector<QoreIRValue> cleanup_values;
+        if (qore_ir_map_select_cleanup_predicate(predicate_value, element_val,
+                qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))), predicate_phis)) {
+            cleanup_values.push_back(predicate_value);
+            if (cleanup_element.isValid()) {
+                cleanup_values.push_back(cleanup_element);
+                cleanup_element = QoreIRValue();
+            }
+        }
+        cleanup_values.push_back(qore_ir_observable_release(map_result, map_type));
+        loop_cleanup.finish(QoreIRValue(), input_list, cleanup_element, result_list, ms->loc, cleanup_values, {},
+            predicate_phis);
         // the blocks that the predicate and the map expression created (a ternary, a short-circuit operator) come
         // before the blocks after the loop, as the code runs (see lowerMapNative())
         qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {exit_block, final_block});
@@ -24878,8 +24916,19 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {loop_exit_block, unwrap_check_block,
         unwrap_get_block, unwrap_nothing_block, nothing_block, final_block});
 
-    loop_cleanup.finish(iter_val, input_list, element_val, result_list, ms->loc,
-        {qore_ir_observable_release(map_result, map_type)}, {}, predicate_phis);
+    // an exception in the predicate or the map expression releases the Phis of the predicate that give the element
+    // (qore#8006), the predicate's value (qore#8049), the element and then the map's value, as the AST interpreter's
+    // functional iterator unwinds; the other paths have released the predicate's value already
+    QoreIRValue cleanup_element = element_val;
+    std::vector<QoreIRValue> cleanup_values;
+    if (qore_ir_map_select_cleanup_predicate(predicate_value, element_val,
+            qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))), predicate_phis)) {
+        cleanup_values = {predicate_value, element_val};
+        cleanup_element = QoreIRValue();
+    }
+    cleanup_values.push_back(qore_ir_observable_release(map_result, map_type));
+    loop_cleanup.finish(iter_val, input_list, cleanup_element, result_list, ms->loc, cleanup_values, {},
+        predicate_phis);
     qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count,
         {loop_exit_block, unwrap_check_block, unwrap_get_block, unwrap_nothing_block, final_block});
 
@@ -26032,8 +26081,11 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     std::vector<QoreIRValue> fold_expr_accum_phis;
     std::vector<QoreIRValue> fold_expr_element_phis;
 
+    // \a kept_value: if not null, the predicate's value is not released but returned there, for the caller to
+    // release when the element has been decided on: a map-select stage, whose functional iterator in the AST
+    // interpreter keeps the predicate's value until its map expression has run (qore#8049)
     auto lower_predicate = [&](const QoreValue* pred, const QoreProgramLocation* pred_loc, QoreIRValue element_val,
-            QoreIRValue index_val) -> QoreIRValue {
+            QoreIRValue index_val, QoreIRValue* kept_value = nullptr) -> QoreIRValue {
         // only a terminal streaming operator without a predicate passes none; a stage's predicate is evaluated also
         // when it is the constant NOTHING, which is false, as the AST interpreter does (qore#6071)
         if (!pred) {
@@ -26045,7 +26097,11 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             return QoreIRValue();
         }
         QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, pred_result, pred_loc)->result;
-        releasePredicateValue(pred_result, *pred, element_val, pred_loc);
+        if (kept_value) {
+            *kept_value = pred_result;
+        } else {
+            releasePredicateValue(pred_result, *pred, element_val, pred_loc);
+        }
         return rv;
     };
 
@@ -26525,6 +26581,17 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             withExceptionTarget(builder.createReleaseStageInput(input, stage_result, release_loc));
         }
     };
+    // the values of map-select predicates that releasePredicateValue() releases, which are live while their map
+    // expression runs: an exception that the map expression raises releases the predicate's value first, before the
+    // element and the values of the stages, as the AST interpreter's functional iterator unwinds (qore#8049); the
+    // other paths have released it already, which leaves nothing to release
+    std::vector<QoreIRValue> predicate_values;
+    auto add_predicate_cleanup = [&](QoreIRValue pred_value, const QoreValue& pred_expr, QoreIRValue input) {
+        if (qore_ir_map_select_cleanup_predicate(pred_value, input,
+                qore_ir_type_may_hold_object(getExprTypeInfo(pred_expr)))) {
+            predicate_values.push_back(pred_value);
+        }
+    };
     FusedLoopState state{
         stage_indices, root_index, count_value, fold_accum, fold_has_accum, fold_join_started,
         type_state_phi ? type_state_phi->result : QoreIRValue()};
@@ -26664,11 +26731,17 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             }
             case LazyPipelineStage::MapSelect: {
                 assert(stage.primary);
+                // the predicate's value is released when the element has been decided on: after the map expression
+                // and its temporaries, before the stage's input, as the AST interpreter's functional iterator
+                // releases it (QoreFunctionalMapSelectOperator::getNextImpl(), qore#8049); each path releases it
+                // once, as before
+                QoreIRValue pred_value;
                 QoreIRValue pred_bool = lower_predicate(stage.secondary, stage.loc, element_val,
-                    state.stage_indices[i]);
+                    state.stage_indices[i], &pred_value);
                 if (!pred_bool.isValid()) {
                     return QoreIRValue();
                 }
+                add_predicate_cleanup(pred_value, *stage.secondary, element_val);
 
                 QoreIRValue next_stage_index = builder.createBinaryOp(QoreIROpcode::AddInt,
                     state.stage_indices[i], one, stage.loc)->result;
@@ -26684,6 +26757,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
                 builder.createBranchIf(pred_bool, map_block, skip_block, stage.loc);
 
                 builder.setBlock(skip_block);
+                releasePredicateValue(pred_value, *stage.secondary, element_val, stage.loc);
                 add_continue(updated, stage.loc);
 
                 builder.setBlock(map_block);
@@ -26692,6 +26766,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
                 if (!map_result.isValid()) {
                     return QoreIRValue();
                 }
+                releasePredicateValue(pred_value, *stage.secondary, element_val, stage.loc);
                 stage_value(map_result, *stage.primary, i);
                 release_stage_input(element_val, map_result, element_value_type, stage.loc);
                 element_val = map_result;
@@ -27279,6 +27354,15 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             builder.setBlock(after_block);
         }
     }
+    if (!predicate_values.empty()) {
+        // the value of the predicate of a map-select stage whose map expression raised the exception is released
+        // first (see predicate_values)
+        if (cleanup_element.isValid()) {
+            cleanup_values.insert(cleanup_values.begin(), cleanup_element);
+            cleanup_element = QoreIRValue();
+        }
+        cleanup_values.insert(cleanup_values.begin(), predicate_values.begin(), predicate_values.end());
+    }
     pipeline_cleanup.finish(iter_val, owned_source, cleanup_element, result_list, loc, cleanup_values, partial_values);
     // with no exception cleanup of its own (no handler of the function encloses it), an exception that a fold's
     // expression raises leaves the function: the frame's exit releases the fold's argument list, the accumulator and
@@ -27599,8 +27683,11 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
         bool active;
     } foreach_pre_element_target_scope(*this, foreach_pre_element_cleanup_block);
 
+    // \a kept_value: if not null, the predicate's value is not released but returned there, for the caller to
+    // release when the element has been decided on: a map-select stage, whose functional iterator in the AST
+    // interpreter keeps the predicate's value until its map expression has run (qore#8049)
     auto lower_predicate = [&](const QoreValue* pred, const QoreProgramLocation* pred_loc, QoreIRValue element_val,
-            QoreIRValue index_val) -> QoreIRValue {
+            QoreIRValue index_val, QoreIRValue* kept_value = nullptr) -> QoreIRValue {
         // only a terminal streaming operator without a predicate passes none; a stage's predicate is evaluated also
         // when it is the constant NOTHING, which is false, as the AST interpreter does (qore#6071)
         if (!pred) {
@@ -27612,7 +27699,11 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
             return QoreIRValue();
         }
         QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, pred_result, pred_loc)->result;
-        releasePredicateValue(pred_result, *pred, element_val, pred_loc);
+        if (kept_value) {
+            *kept_value = pred_result;
+        } else {
+            releasePredicateValue(pred_result, *pred, element_val, pred_loc);
+        }
         return rv;
     };
 
@@ -27838,6 +27929,9 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
             withExceptionTarget(builder.createReleaseStageInput(input, stage_result, release_loc));
         }
     };
+    // the values of map-select predicates that are live while their map expression runs, which an exception that the
+    // map expression raises releases first, before the element (qore#8049); the other paths have released them
+    std::vector<QoreIRValue> predicate_values;
     FusedForeachState state{stage_indices, foreach_index};
     QoreIRValue one = builder.createConstInt(1, loc)->result;
 
@@ -27949,10 +28043,17 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
             }
             case LazyPipelineStage::MapSelect: {
                 assert(stage.primary);
+                // the predicate's value is released after the map expression and its temporaries, before the stage's
+                // input, as the AST interpreter's functional iterator releases it (qore#8049)
+                QoreIRValue pred_value;
                 QoreIRValue pred_bool = lower_predicate(stage.secondary, stage.loc, element_val,
-                    state.stage_indices[i]);
+                    state.stage_indices[i], &pred_value);
                 if (!pred_bool.isValid()) {
                     return false;
+                }
+                if (qore_ir_map_select_cleanup_predicate(pred_value, element_val,
+                        qore_ir_type_may_hold_object(getExprTypeInfo(*stage.secondary)))) {
+                    predicate_values.push_back(pred_value);
                 }
 
                 QoreIRValue next_stage_index = builder.createBinaryOp(QoreIROpcode::AddInt,
@@ -27969,6 +28070,7 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
                 builder.createBranchIf(pred_bool, map_block, skip_block, stage.loc);
 
                 builder.setBlock(skip_block);
+                releasePredicateValue(pred_value, *stage.secondary, element_val, stage.loc);
                 add_continue(updated, stage.loc);
 
                 builder.setBlock(map_block);
@@ -27977,6 +28079,7 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
                 if (!map_result.isValid()) {
                     return false;
                 }
+                releasePredicateValue(pred_value, *stage.secondary, element_val, stage.loc);
                 release_foreach_stage_input(element_val, map_result, stage.loc);
                 foreach_input_type = getExprTypeInfo(*stage.primary);
                 element_val = map_result;
@@ -28167,10 +28270,18 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
         builder.createCheckException(loc)->exception_target = getCurrentExceptionTarget();
     }
     if (foreach_exception_cleanup_block) {
-        // the cleanup of an iteration continues to the restoration of the enclosing element, if the loop sets it
+        // the cleanup of an iteration continues to the restoration of the enclosing element, if the loop sets it; the
+        // value of a map-select predicate whose map expression raised the exception is released before the element
+        QoreIRValue cleanup_element = next_inst->result;
+        std::vector<QoreIRValue> cleanup_values;
+        if (!predicate_values.empty()) {
+            cleanup_values = predicate_values;
+            cleanup_values.push_back(cleanup_element);
+            cleanup_element = QoreIRValue();
+        }
         emitForeachExceptionCleanup(foreach_exception_cleanup_block, iteration_element_exception_block
                 ? iteration_element_exception_block : foreach_saved_exception_target, iter_val, source,
-            next_inst->result, foreach_stmt->getLVList(), loc);
+            cleanup_element, foreach_stmt->getLVList(), loc, QoreIRValue(), cleanup_values);
         emitForeachExceptionCleanup(foreach_pre_element_cleanup_block, foreach_saved_exception_target, iter_val,
             source, QoreIRValue(), foreach_stmt->getLVList(), loc);
     }
@@ -28294,8 +28405,10 @@ void QoreIRLowering::emitForeachExceptionCleanup(QoreIRBasicBlock* cleanup_block
     // reference of their own, keeping the temporary until the next element's; the value of a conditional expression
     // is a Phi, whose incoming values native code holds in their own slots, so they are released as well (this path
     // only runs on an exception, so none of them is used again); the values of the stages of a fused pipeline are
-    // released in the order of the stages, as the AST interpreter's functional iterators release them
-    qore_ir_create_value_releases(builder, element_values, element, loc);
+    // released in the order of the stages, as the AST interpreter's functional iterators release them; a value that
+    // first_values released is not released again as an incoming value of a Phi (the value of a map-select's
+    // predicate, see qore_ir_map_select_cleanup_predicate())
+    qore_ir_create_value_releases(builder, element_values, element, loc, first_values);
     if (partial_result.isValid()) {
         builder.createReleaseOwnedTemp(partial_result, loc);
     }
