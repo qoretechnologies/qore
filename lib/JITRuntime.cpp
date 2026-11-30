@@ -7040,7 +7040,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_push_implicit_arg(uint64_t value_bits, Exc
     // a value of NOTHING gives no list, as the AST interpreter's SingleArgvContextHelper and the IR interpreter do, so
     // that $$ is NOTHING (qore#5804); NULL is a value.  The single-element list is one of the thread's spare lists, if
     // it has one (qore#5694); it is pushed with pushIntern() to preserve complex types (e.g., hash<string, bool>)
-    const QoreListNode* old_argv = thread_push_single_implicit_arg(value.refSelf(), false, xsink);
+    // a value that owns nothing (an int, for example) needs no reference; an enum value holds a reference to its
+    // declaration without a node, and needsRef() is true for it as for a node (qore#7917)
+    const QoreListNode* old_argv = thread_push_single_implicit_arg(value.needsRef() ? value.refSelf() : value, false,
+        xsink);
     // the current implicit args are saved for restoration with a reference of their own, which
     // qore_rt_pop_implicit_arg() releases
     QoreValue old_context = old_argv ? const_cast<QoreListNode*>(old_argv)->refSelf() : QoreValue();
@@ -7087,7 +7090,10 @@ extern "C" DLLEXPORT void qore_rt_pop_implicit_arg(uint64_t old_context_bits, Ex
     // context, which qore_rt_set_implicit_argv / qore_rt_push_implicit_arg refSelf'd to keep it alive while it was
     // saved. Now that it's restored to current_implicit_arg, the extra ref is released. The pointer remains valid
     // because the caller (ArgvContextHelper or argvid on the lvstack) still holds its own ref.
-    QoreListNode* old_argv = old_context.get<QoreListNode>();
+    // the saved context is a list or NOTHING: it is read from the value's node, without the type dispatch of
+    // QoreValue::get<>() (qore#7917)
+    assert(old_context.isNothing() || old_context.getType() == NT_LIST);
+    QoreListNode* old_argv = old_context.isPointer() ? static_cast<QoreListNode*>(old_context.getPtr()) : nullptr;
     thread_pop_implicit_args(old_argv, xsink);
     if (old_argv) {
         old_argv->deref(xsink);
