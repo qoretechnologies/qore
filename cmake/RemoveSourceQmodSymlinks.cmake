@@ -1,3 +1,12 @@
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Removes the source qlib/ links to the qmods of one build tree, after a qcc format change.
+
+# Script mode does not inherit the policies of the project: without CMP0009, file(GLOB_RECURSE) follows symbolic
+# links to directories (and warns when it meets one), and a link to a directory in the source qlib/ is no place of
+# the generated qmod links that this script removes.  Links to qmod files are still listed.
+cmake_policy(SET CMP0009 NEW)
+
 if(NOT DEFINED QORE_SOURCE_QLIB_DIR)
     message(FATAL_ERROR "QORE_SOURCE_QLIB_DIR is not defined")
 endif()

@@ -43,8 +43,13 @@ public namespace CsvUtil {
             @param opts a hash of optional options; see @ref abstractcsviterator_options for more information
 
             @throw ABSTRACTCSVITERATOR-ERROR invalid or unknown option; invalid data type for option; \c "header_names" is @ref True "True" and \c "header_lines" is 0 or \c "headers" is also present; unknown field type
+
+            @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+                from the file system cannot create the object; an object that unrestricted code created works for the
+                code that it is lent to (see @ref sandbox_caller_domains,
+                <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
          */
-        constructor(string path, *hash opts)
+        constructor(string path, *hash opts) [dom=FILESYSTEM]
                 : AbstractCsvIterator(CsvByteOrderMark::getLineIterator(new FileInputStream(path), opts.encoding,
                     opts.eol, opts.encoding_errors), opts) {
             m_file_path = path;
@@ -54,8 +59,13 @@ public namespace CsvUtil {
         /** @param path the path to the CSV file to read
             @param spec a hash of field and type definition; see @ref abstractcsviterator_option_field_hash for more information
             @param opts a hash of optional options; see @ref abstractcsviterator_options for more information
+
+            @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+                from the file system cannot create the object; an object that unrestricted code created works for the
+                code that it is lent to (see @ref sandbox_caller_domains,
+                <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
          */
-        constructor(string path, hash spec, hash opts)
+        constructor(string path, hash spec, hash opts) [dom=FILESYSTEM]
                 : AbstractCsvIterator(CsvByteOrderMark::getLineIterator(new FileInputStream(path), opts.encoding,
                     opts.eol, opts.encoding_errors), spec, opts) {
             m_file_path = path;

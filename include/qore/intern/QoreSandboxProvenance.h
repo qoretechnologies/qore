@@ -89,9 +89,13 @@ class QoreObject;
     builtin class: the functional-domain restrictions of the creating code are recorded too if the code runs where the
     creating code is not on the stack (see qore_creation_origin_for()) (qore#6520, qore#6844)
     @param spans true if a base class of the object's class has the code of another Program
+    @param capability if not nullptr, set to true if the object is lent (qore#7052)
+    @param lent_state if not nullptr, set to true if the object's state is lent state (qore#7983): its class's code is
+    a module's (or spans Programs), and the code that creates it is not restricted from a domain that a host grant
+    lends, so that it can hold what that code may use (see qore_object_private::lent_state)
 */
 DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr,
-    bool spans = false, bool* capability = nullptr);
+    bool spans = false, bool* capability = nullptr, bool* lent_state = nullptr);
 //! Returns true if the sandboxes that govern the current code governed the creation of an object (qore#6842)
 /** For sandboxed code: true if every sandbox manager that governs the current code (the members of a composition) is
     one of those that governed the creation of the object, as recorded in its provenance \a creation (the
@@ -231,6 +235,15 @@ DLLLOCAL QoreParseOptions qore_callable_origin_restrictions_po(const QoreValue v
 */
 DLLLOCAL QoreValue qore_sandbox_call_governed(const ResolvedCallReferenceNode* factory, QoreProgram* governed,
     const QoreListNode* args, ExceptionSink* xsink);
+
+//! Returns true if the code that runs now is the host code of a SandboxManager::callGoverned() call whose sandbox owns
+//! the objects that the code creates (qore#8054)
+/** The code of the host that made the call, module code or builtin code (not the code of another Program that the
+    factory calls), in a callGoverned() call, or in a callGovernedComposed() call made by code that no sandbox governs;
+    not in a composition with a sandbox that governs the calling code (host code that serves sandboxed code, whose
+    objects no sandbox owns), also one whose policy a system-policy capability masks
+*/
+DLLLOCAL bool qore_governed_call_owns_creation();
 
 //! Implements SandboxManager::callGovernedComposed() (qore#7962)
 /** As qore_sandbox_call_governed(), except that the sandbox of the call is the composition of the sandbox that

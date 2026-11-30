@@ -330,8 +330,10 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
 
     recompileRestrictionsTest() {
         string path = tmp.path + DirSep + "recompile.qhtml";
-        # code restricted by parse options that renders the template first
-        Program tenant(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS | PO_NO_FILESYSTEM);
+        # code restricted by parse options that renders the template first; not from the file system: the path that
+        # code gives a template manager for a template that it creates is its input, which code restricted from the
+        # file system cannot give (qore#6980; see examples/test/qore/security/file-apis-restricted-hubs.qtest)
+        Program tenant(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
         tenant.parse("string sub render_first(TemplateFileManager tfm, string path, date mtime) {
     return tfm.render(\"recompile.qhtml\", path, mtime, {}).body;
 }", "tenant");

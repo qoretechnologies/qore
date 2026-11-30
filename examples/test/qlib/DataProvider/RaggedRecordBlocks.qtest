@@ -210,11 +210,15 @@ class RaggedRecordBlocksTest inherits QUnit::Test {
     }
 
     emptyRecordsTest() {
-        # records that are all empty have no column to give them: there is no block
+        # records that are all empty have no column to give them: there is no hash-of-lists block, and
+        # getShapedValue() gives them as a list of empty hashes (qore#7980)
         foreach int block_size in (BlockSizes) {
             DefaultBulkRecordInterface bulk(block_size, new RaggedListIterator(({}, {}, {})));
             assertNothing(bulk.getValue(), sprintf("block size %d", block_size));
         }
+        DefaultBulkRecordInterface empty_bulk(100, new RaggedListIterator(({}, {}, {})));
+        assertEq(({}, {}, {}), empty_bulk.getShapedValue());
+        assertNothing(empty_bulk.getShapedValue());
 
         # empty records before a record with a field in the same block are rows with no value
         list<auto> records = ({}, {}, {"a": 1}, {}, {"a": 2});

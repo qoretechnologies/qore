@@ -47,6 +47,16 @@ module ConnectionProvider {
     url     = "http://qore.org";
     license = "MIT";
     init = sub () {
+        # the trusted build that loads the connection provider modules of the environment, also for code restricted
+        # from external information (qore#7693); it can only be created by code that no sandbox governs and that may
+        # use the UNCONTROLLED_API domain (the method is called by name, so that any Program can load the module):
+        # without it, the modules are loaded directly, which such code cannot do (fail closed)
+        try {
+            Priv::provider_build = call_static_method("SandboxManager", "createTrustedBuildCall",
+                \Priv::priv_load_provider_intern());
+        } catch (hash<ExceptionInfo> ex) {
+            # no build: the modules are loaded directly (fail closed for restricted callers)
+        }
         # Register the late-bound scheme-lookup callback for DataProvider's framework-injected
         # `make-api-call` action gating. DataProvider's isRestScheme() predicate uses this hook to
         # walk the connection class hierarchy for RestClient::RestConnection without a hard import
@@ -138,6 +148,12 @@ public *hash sub get_mod_connections() {}
     @ref ConnectionProvider::get_connections() "get_connections()" or
     @ref ConnectionProvider::get_connection_hash() "get_connection_hash()".
 
+    A host that wants to hide its connections and their secrets from code therefore gives that code a sandbox or
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO".  The other restrictions of functional domains
+    (@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" and the like) restrict
+    only their own domains and do not hide them: code restricted only by them gets the host's connections from these
+    functions as other code does, with their credentials.
+
     A connection provider module that resolves names for the calling code itself, and returns to every caller only
     the connections that the caller may use and read (its own, for example), declares it with a public function
     named as given by @ref ConnectionProvider::CallerScopedProviderFunction "CallerScopedProviderFunction" that
@@ -156,6 +172,21 @@ public bool sub get_mod_caller_scoped() {
     (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") it gets them,
     and it can lend a connection to restricted code (see @ref ConnectionProvider::AbstractConnection
     "AbstractConnection").
+
+    A connection object that is lent lends its configuration with it: the code that holds the object can read the
+    connection's URL, options and credentials, as it can use its clients (see @ref sandbox_lent_connections and
+    @ref sandbox_lent_ownership).  Code that may not receive the host's secrets therefore gets connection objects from
+    the functions above only from modules that resolve names for it, and other connection objects only when trusted code
+    lends or grants them or when it creates them itself; other restricted code can look up the host's connections
+    itself.  A host that wants restricted code to use a connection without its credentials lends it a data provider or a
+    client created from the connection instead: a data provider does not give restricted code that it is lent the
+    connection object that it was created from, nor credentials that it keeps itself, while restricted code that created
+    the data provider itself gets them (see
+    @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
+    "AbstractConnection::checkCallerMayReceiveConnection()"), and a client, also the client that a data provider uses
+    and returns, keeps its credentials from restricted code only where its class documents it: a client whose class
+    returns them to the code that holds the object (as the URL methods of @ref Qore::HTTPClient "HTTPClient" do) lends
+    them with it.
 
     Connection provider modules declared in the \c "QORE_CONNECTION_PROVIDERS" environment variable must
     be separated by the platform-specific @ref Qore::PathSep "PathSep" character as in the following
@@ -219,6 +250,11 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       connection's server and directory with its login: a \c url, \c username or \c password constructor option that
       names another target raises \c DATA-PROVIDER-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/7874">issue 7874</a>)
+    - a @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" gives code restricted from external
+      information its directory as the root directory: its URL methods, its information, its ping results and its
+      errors do not name the directory, and its data provider gives that code the paths relative to it (see
+      @ref ConnectionProvider::FilesystemConnection "FilesystemConnection")
+      (<a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>)
     - the @ref FileDataProvider::FileDataProvider "FileDataProvider" that
       @ref ConnectionProvider::FilesystemConnection::getDataProvider() "FilesystemConnection::getDataProvider()"
       returns is rooted at and locked to the connection's directory, and it is read-only if the connection is
@@ -236,6 +272,13 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       refuses code restricted with @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL" also when it calls the
       method through library code, such as a library function that it gives a call reference to the method
       (<a href="https://github.com/qoretechnologies/qore/issues/7394">issue 7394</a>)
+    - a connection object that is lent to restricted code lends its configuration and credentials with it, while a
+      data provider created from a connection does not give restricted code that it is lent the connection object or
+      credentials that it keeps from it, while restricted code that created the data provider itself gets them: the
+      providers' methods that return them call the new
+      @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
+      "AbstractConnection::checkCallerMayReceiveConnection()" (see @ref connectionprovider_caller_scoped)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
     - a connection is a capability of the code that creates it: code restricted from the functional domain of a
       connection's clients (\c NETWORK, \c FILESYSTEM or \c DATABASE) cannot create the connection, by a constructor
       or by deserialization (\c PERMISSION-DENIED), while a connection that unrestricted code created and lends to it
@@ -921,7 +964,7 @@ public AbstractConnection sub get_connection(string conn) {
         list<string> pl = ENV.QORE_CONNECTION_PROVIDERS.split(PathSep);
         foreach string mod in (pl) {
             try {
-                *AbstractConnection rv = priv_try_get_connection(mod, conn, host);
+                *AbstractConnection rv = priv_try_get_connection($#, mod, conn, host);
                 if (rv) {
                     return rv;
                 }
@@ -976,8 +1019,11 @@ public *hash<string, AbstractConnection> sub get_connections(*bool verbose) {
     if (ENV.QORE_CONNECTION_PROVIDERS) {
         list pl = ENV.QORE_CONNECTION_PROVIDERS.split(PathSep);
         foreach string mod in (pl) {
+            # the index of the module in the environment variable (in the map below, $# is the map's)
+            int index = $#;
             try {
-                map h.($1.key) = $1.value, priv_try_get_connections(mod, host).pairIterator(), !exists h.($1.key);
+                map h.($1.key) = $1.value, priv_try_get_connections(index, mod, host).pairIterator(),
+                    !exists h.($1.key);
             } catch (hash<ExceptionInfo> ex) {
                 # the stdout constant needs terminal I/O only when it is written, so that the module can be loaded
                 # by code without it; such code gets no output (qore#6438)
@@ -1042,20 +1088,36 @@ sub priv_throw_unknown_connection(string conn, *list<string> el) {
         el ? sprintf("; errors: %y", el) : "");
 }
 
-# loads the module in a Program of its own; for code that may not receive the host's secrets, returns the Program
-# only for a module that resolves names for the calling code, and gives no error of the other modules, which are the
-# host's (qore#6844)
-*Program sub priv_load_provider(string mod, string script_path, bool host) {
+# the trusted build that loads a module of QORE_CONNECTION_PROVIDERS (see the module's init); no value if the module
+# was initialized under a sandbox
+our *code provider_build;
+
+# loads the module of QORE_CONNECTION_PROVIDERS at the given index into a Program of its own: called through
+# provider_build, it builds only from the environment that the process started with (the module's ENV, which setenv()
+# does not change); the caller gives only the index and the name it read there, which is compared (qore#7693)
+Program sub priv_load_provider_intern(int index, string mod) {
+    list<string> mods = ENV.QORE_CONNECTION_PROVIDERS ? ENV.QORE_CONNECTION_PROVIDERS.split(PathSep) : ();
+    if (index < 0 || index >= mods.size() || mods[index] != mod) {
+        throw "CONNECTION-ERROR", sprintf("QORE_CONNECTION_PROVIDERS has no module %y at index %d", mod, index);
+    }
     Program p();
+    p.loadModule(mods[index]);
+    return p;
+}
+
+# loads the module at the given index of QORE_CONNECTION_PROVIDERS in a Program of its own; for code that may not
+# receive the host's secrets, returns the Program only for a module that resolves names for the calling code, and
+# gives no error of the other modules, which are the host's (qore#6844)
+*Program sub priv_load_provider(int index, string mod, string script_path, bool host) {
     if (host) {
-        p.loadModule(mod);
+        Program p = provider_build ? call_function(provider_build, index, mod) : priv_load_provider_intern(index, mod);
         # we cannot make the following call before the Program::loadModule() call or it will break loading modules
         # from relative paths
         p.setScriptPath(script_path);
         return p;
     }
     try {
-        p.loadModule(mod);
+        Program p = provider_build ? call_function(provider_build, index, mod) : priv_load_provider_intern(index, mod);
         p.setScriptPath(script_path);
         if (priv_is_caller_scoped(p)) {
             return p;
@@ -1067,15 +1129,15 @@ sub priv_throw_unknown_connection(string conn, *list<string> el) {
 
 # returns the connections of the module; for code that may not receive the host's secrets, only those of a module
 # that resolves names for the calling code
-*hash sub priv_try_get_connections(string mod, bool host) {
-    *Program p = priv_load_provider(mod, sprintf("Qore::ConnectionProvider(%s)", mod), host);
+*hash sub priv_try_get_connections(int index, string mod, bool host) {
+    *Program p = priv_load_provider(index, mod, sprintf("Qore::ConnectionProvider(%s)", mod), host);
     return p ? p.callFunction("get_mod_connections") : NOTHING;
 }
 
 # returns the connection from the module; for code that may not receive the host's secrets, only from a module that
 # resolves names for the calling code, otherwise NOTHING
-*ConnectionProvider::AbstractConnection sub priv_try_get_connection(string mod, string conn, bool host) {
-    *Program p = priv_load_provider(mod, sprintf("Qore::ConnectionProvider(%s,%s)", mod, conn), host);
+*ConnectionProvider::AbstractConnection sub priv_try_get_connection(int index, string mod, string conn, bool host) {
+    *Program p = priv_load_provider(index, mod, sprintf("Qore::ConnectionProvider(%s,%s)", mod, conn), host);
     return p ? p.callFunction("get_mod_connection", conn) : NOTHING;
 }
 } # Priv nsmrspace

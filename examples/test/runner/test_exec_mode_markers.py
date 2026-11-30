@@ -185,6 +185,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as a loaded module is not checked again for the next Program (#5803, #6438)
         # - qlib-restricted-callers: each case loads the modules in a restricted Program in a child process of its own
         #   (#6337)
+        # - module-domains-process-info and UtilDomains-<n> (#6954): each case loads a library module first in a
+        #   restricted Program in a child process of its own, whose Programs set their own execution modes, as a
+        #   loaded module is not loaded again for the next Program
         # - nested-module-parse: the module is loaded in a child process whose module path holds it (#5803, #5938)
         # - RestSchemaModuleLazyTypes-<n>: the modules are loaded and compared in child processes
         # - WebSocketProgramEnd: the server whose Program ends with an open connection is a child process; the
@@ -345,6 +348,9 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-2.qtest",
                                  "examples/test/qore/functions/user-functional-domains/qlib-restricted-callers.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/module-domains-process-info.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/UtilDomains-1.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/UtilDomains-2.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",
                                  "examples/test/qlib/DataProvider/QdpNoTty.qtest",
                                  "examples/test/qlib/DataProvider/QdpAppActionOptions.qtest",

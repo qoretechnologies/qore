@@ -23842,7 +23842,18 @@ static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink) {
         xsink->raiseException("HTTP2-ERROR", "connection closed with outstanding HTTP/2 output");
         return -1;
     }
-    return rv < 0 ? -1 : write_events | (read_events ? read_events : SOCK_POLLIN);
+    if (rv < 0) {
+        return -1;
+    }
+    // output whose TLS write waited for a TLS read is written again now that the read has run, as in
+    // SocketHttp2ClientMultiplexPollOperation::continuePoll() (qore#8058)
+    if (write_events == SOCK_POLLIN) {
+        write_events = session.sendPendingData(0, xsink);
+        if (write_events <= 0) {
+            return write_events;
+        }
+    }
+    return write_events | (read_events ? read_events : SOCK_POLLIN);
 }
 
 QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(ExceptionSink* xsink) {
@@ -24612,6 +24623,16 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                     h2_state = H2C_CLOSED;
                     clear_non_block();
                     return nullptr;
+                }
+                // output whose TLS write waited for a TLS read (SOCK_POLLIN: the read of a partial TLS record had to
+                // be retried first) is written again now that the read has run: the pass waits only for the socket
+                // to be readable otherwise, and nothing may come, as when the output is the window update that the
+                // peer waits for (qore#8058)
+                if (write_events == SOCK_POLLIN) {
+                    write_events = h2_session->sendPendingData(0, xsink);
+                    if (*xsink) {
+                        return nullptr;
+                    }
                 }
                 // Check for CONNECT streams that received response headers
                 // but no END_STREAM (RFC 8441: server accepts the tunnel with
