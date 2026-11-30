@@ -62,6 +62,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/BackgroundLValueRootNode.h"
 #include "qore/intern/QoreIR.h"
 #include "qore/intern/QoreClosureNode.h"
@@ -2585,6 +2586,13 @@ void LValueHelper::saveTemp(QoreValue val) {
     if (!val.isReferenceCounted()) {
         return;
     }
+#ifdef DEBUG
+    // the node is taken from the value before the vector grows: a failure leaves it with no owner (qore#8034)
+    if (qore_dbg_lvalue_temp_save_fails()) {
+        val.takeNode();
+        throw std::bad_alloc();
+    }
+#endif
     // save for dereferencing later
     tvec.push_back(val.takeNode());
 }
