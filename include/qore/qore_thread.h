@@ -207,11 +207,21 @@ DLLEXPORT q_trid_t qore_get_trid();
     deletion function.
 
     The list can be changed while threads end and run its functions, also threads that q_deregister_foreign_thread()
-    detaches, which can end at any time, also while qore_cleanup() deletes modules: a thread that ends runs the
-    functions in the list when it starts to run them, and never waits for a change of the list, nor does a change
-    wait for the threads that run the functions.  So a function that is removed while a thread ends can still run on
-    that thread, once, after remove() has returned (binary modules are never unloaded, so the function itself stays
-    valid); it must therefore tolerate running after the deletion function of its module has removed it.
+    detaches, which can end at any time, also while qore_cleanup() deletes modules and while the process exits.  A
+    thread that ends walks the list from its first entry, the most recently added one, to its last, following the link
+    of each entry when it reaches it (it takes no snapshot of the list); it never waits for a change of the list, nor
+    does a change wait for the threads that walk it.  For a walk that runs while the list changes:
+    - an entry added meanwhile is added before the entries that the walk has reached: the walk does not run it;
+    - an entry removed meanwhile runs at most once in that walk: the walk runs it if it reaches it (it had not passed
+      it when the entry was removed, or it reaches it through another entry removed meanwhile, which keeps its link),
+      after remove() has returned, and skips it otherwise; a function that is running when its entry is removed runs
+      to its end.
+
+    So a function and the argument given with it must stay valid after the entry has been removed, as long as a
+    thread that was ending then can run it.  The library gives no way to wait for such a thread, so the function must
+    only use what lives as long as the process (binary modules are never unloaded, so the function itself stays
+    valid), and \a arg must stay valid as long as the process lives too; a function must tolerate running after the
+    deletion function of its module has removed it.
 
     The functions run in the reverse order of their addition.  A function must not throw.
 
@@ -234,8 +244,8 @@ public:
     //! removes the function and argument that push() added; must only be called in the module deletion function
     /** Removes the most recently added entry with the given function and argument, without running the function.
 
-        A thread that is ending while the entry is removed can still run the function, once, after this call has
-        returned; see ThreadCleanupList.
+        A thread that is ending while the entry is removed can still run the function, at most once, after this call
+        has returned; see ThreadCleanupList.
 
         @param func the cleanup function given to push()
         @param arg the argument given to push()

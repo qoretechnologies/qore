@@ -3176,9 +3176,9 @@ int ThreadProgramData::gettid() {
 
 //! An entry of the thread cleanup list (tclist)
 /** The threads that end walk the list with no lock while it is changed (qore#8090): a node is published with a
-    release store of the pointer that links it, and is never freed while the process runs once it has been unlinked
-    (see tcl_retired), so a walker never reads freed memory; an unlinked node keeps its next pointer, so a walker that
-    is on it goes on with the nodes after it.
+    release store of the pointer that links it, and is never freed, also once it has been unlinked (see tcl_retired)
+    and when the process exits (see ~ThreadCleanupList()), so a walker never reads freed memory; an unlinked node
+    keeps its next pointer, so a walker that is on it goes on with the nodes after it.
 */
 class ThreadCleanupNode {
 public:
@@ -3197,8 +3197,8 @@ public:
 static std::atomic<ThreadCleanupNode*> tcl_head{nullptr};
 //! Serializes the changes of the thread cleanup list; never held while a cleanup function runs
 static std::mutex tcl_lock;
-//! The nodes unlinked from the list, kept until ~ThreadCleanupList() at the end of the process (at most one for each
-//! module), as threads that are ending can still be on them (qore#8090)
+//! The nodes unlinked from the list, one for each registration removed (also of a function and argument added more
+//! than once), never freed, as threads that are ending can still be on them (qore#8090)
 static ThreadCleanupNode* tcl_retired = nullptr;
 
 class ThreadParams {
@@ -3633,19 +3633,11 @@ ThreadCleanupList::ThreadCleanupList() {
 }
 
 ThreadCleanupList::~ThreadCleanupList() {
-    // the end of the process: no thread runs the functions any more
-    std::lock_guard<std::mutex> guard(tcl_lock);
-    ThreadCleanupNode* w = tcl_head.exchange(nullptr, std::memory_order_acq_rel);
-    while (w) {
-        ThreadCleanupNode* n = w->next.load(std::memory_order_relaxed);
-        delete w;
-        w = n;
-    }
-    while (tcl_retired) {
-        ThreadCleanupNode* n = tcl_retired->next_retired;
-        delete tcl_retired;
-        tcl_retired = n;
-    }
+    // the nodes are not freed: the destructor runs while the process exits, which does not join its other threads,
+    // and a thread that is ending (a foreign thread that q_deregister_foreign_thread() detaches) can be walking the
+    // list or running one of its functions then, with no lock; freeing them would let it read freed memory, and
+    // waiting for it could wait for as long as a function of a module runs.  The storage stays reachable from
+    // tcl_head and tcl_retired, and is released with the process (qore#8090)
 }
 
 void qore_thread_cleanup_list_ops::execImpl(ThreadCleanupList*) {

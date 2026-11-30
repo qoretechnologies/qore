@@ -53,6 +53,9 @@ static std::mutex stop_lock;
 static std::condition_variable stop_cond;
 static bool stopped = false;
 static bool resume = false;
+// set when the walking thread has ended, also when it failed before it reached cleanup_b(), so that the main thread
+// does not wait for a stop that cannot come
+static bool finished = false;
 
 static void stop_walk() {
     std::unique_lock<std::mutex> guard(stop_lock);
@@ -95,6 +98,7 @@ static void walk(F change, bool stops) {
         std::lock_guard<std::mutex> guard(stop_lock);
         stopped = false;
         resume = false;
+        finished = false;
     }
     std::exception_ptr error;
     std::thread t([&error] {
@@ -107,10 +111,28 @@ static void walk(F change, bool stops) {
         } catch (...) {
             error = std::current_exception();
         }
+        {
+            std::lock_guard<std::mutex> guard(stop_lock);
+            finished = true;
+        }
+        stop_cond.notify_all();
     });
     if (stops) {
-        std::unique_lock<std::mutex> guard(stop_lock);
-        stop_cond.wait(guard, [] { return stopped; });
+        bool did_stop;
+        {
+            std::unique_lock<std::mutex> guard(stop_lock);
+            stop_cond.wait(guard, [] { return stopped || finished; });
+            did_stop = stopped;
+        }
+        if (!did_stop) {
+            // the walk ended without reaching cleanup_b(): the change is not made, and the thread's error, if any, is
+            // the error of the case
+            t.join();
+            if (error) {
+                std::rethrow_exception(error);
+            }
+            require(false, "the walk ended without reaching the entry that stops it");
+        }
     }
     // the list is changed while the walk is on the entry of cleanup_b(); the walk always resumes, also when the
     // change fails a check
@@ -160,6 +182,18 @@ int main() {
         walk([] {}, false);
         require(take_calls().empty(), "the list is not empty after the entries were popped");
 
+        // a walk that ends without reaching the entry that stops it (here: there is none) fails the case instead of
+        // waiting for the stop forever
+        {
+            bool failed = false;
+            try {
+                walk([] {}, true);
+            } catch (std::runtime_error& e) {
+                failed = std::string(e.what()) == "the walk ended without reaching the entry that stops it";
+            }
+            require(failed, "a walk that did not stop was not reported");
+        }
+
         // pop(true) runs the function of the entry after it has removed it, on the thread that pops
         walking = true;
         tclist.push(cleanup_a, nullptr);
@@ -186,10 +220,22 @@ int main() {
             require(tclist.remove(cleanup_a, nullptr), "remove() did not find the last entry");
         }, true);
         // the walk had run c and b, and goes on from b, which keeps its link to a: a function removed while a
-        // thread ends can still run on that thread, once, after it was removed (see ThreadCleanupList)
+        // thread ends can still run on that thread, at most once, after it was removed (see ThreadCleanupList)
         require(take_calls() == "cba", "the walk did not go on from the entry that it was on");
         walk([] {}, false);
         require(take_calls().empty(), "the list is not empty after its entries were removed");
+
+        // an entry removed before the walk reaches it, while the entry that the walk is on is still in the list, is
+        // skipped: the walk follows the link of its entry when it goes on
+        tclist.push(cleanup_a, nullptr);
+        tclist.push(cleanup_b, nullptr);
+        walk([] {
+            require(tclist.remove(cleanup_a, nullptr), "remove() did not find the entry after the walk's");
+        }, true);
+        require(take_calls() == "b", "the walk ran an entry removed before it reached it");
+        require(tclist.remove(cleanup_b, nullptr), "remove() did not find the entry that stopped the walk");
+        walk([] {}, false);
+        require(take_calls().empty(), "the list is not empty after the skip case");
 
         // remove() removes the caller's own entry, not the most recently added one, and does not run its function
         walking = true;
