@@ -10162,6 +10162,31 @@ const QoreMethod* qore_class_private::runtimeFindCommittedMethodForEval(const ch
     return scl->runtimeFindCommittedMethod(nme, access, class_ctx, isClassContext(class_ctx));
 }
 
+void qore_class_private::raiseDeletedOwnerMethodCall(const char* nme, ExceptionSink* xsink) const {
+    xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object that owns class '%s' "
+        "has already been deleted and therefore cannot be accessed at runtime", name.c_str(), nme, name.c_str());
+}
+
+int qore_class_private::runtimeCheckObjectCallOwner(const QoreMethod& m, ExceptionSink* xsink) const {
+    // as getMethodForEval(): a class held by its source Program can be called
+    if (spgm.load()) {
+        return 0;
+    }
+    // a class that its source Program has released can only be called by that Program; otherwise the namespace that
+    // declared the class has been destroyed with the namespace tree of the Program that owned it
+    const qore_program_id_t released = released_spgm_id.load();
+    if (released) {
+        const QoreProgram* current_pgm = ::getProgram();
+        if (current_pgm && released == current_pgm->getProgramId()) {
+            return 0;
+        }
+    } else if (ns || !ns_deleted) {
+        return 0;
+    }
+    raiseDeletedOwnerMethodCall(m.getName(), xsink);
+    return -1;
+}
+
 const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const {
     if (!initialized) {
@@ -10195,9 +10220,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         if (source_pgm_holder.sourceDeleted()
                 || (released ? (!current_pgm || released != current_pgm->getProgramId())
                     : (!source_pgm && !ns && ns_deleted))) {
-            xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object "
-                "that owns class '%s' has already been deleted and therefore cannot be accessed at "
-                "runtime", name.c_str(), nme, name.c_str());
+            raiseDeletedOwnerMethodCall(nme, xsink);
             return nullptr;
         }
         QoreProgram* lookup_pgm = source_pgm ? source_pgm : (released ? pgm : (ns ? ns->getProgram() : pgm));
