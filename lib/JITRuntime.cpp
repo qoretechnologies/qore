@@ -11076,37 +11076,38 @@ static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBa
 
 // also used by the code of the calls that give the references of their arguments to the callee
 // (qore_rt_try_call_function_reference_t())
-/** @param auto_params true if a parameter of type \c auto takes any argument that is not NOTHING, not a reference and
+/** @tparam AUTO_PARAMS true if a parameter of type \c auto takes any argument that is not NOTHING, not a reference and
     needs no evaluation, as the guard of the native fast entries takes it (qore_ir_fast_entry_args_need_no_binding(),
     which skips an untyped parameter): the calls through references (qore#5725); a value's type is never the type
-    \c auto, so acceptsInputUnchecked() refuses every argument of such a parameter
+    \c auto, so acceptsInputUnchecked() refuses every argument of such a parameter.  The test is made only for an
+    argument that acceptsInputUnchecked() refuses, so that the arguments of typed parameters are checked as before
 */
+template <bool AUTO_PARAMS = false>
 static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
-        const uint64_t* args, int nargs, ExceptionSink* xsink, bool auto_params = false) {
+        const uint64_t* args, int nargs, ExceptionSink* xsink) {
     const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
     if (!sig || nargs != static_cast<int>(sig->numParams())) {
         return false;
     }
     for (int i = 0; i < nargs; ++i) {
         QoreValue value = fromBits(args[i]);
-        const QoreTypeInfo* param_ti = sig->getParamTypeInfo(i);
-        if (value.isNothing() || value.needsEval()) {
-            return false;
-        }
-        // an untyped parameter keeps the value as it is, with its complex type (unlike \c any or \c auto!, which
-        // strip it: q_type_strips_complex_type()); a reference is bound as a reference by the generic call path
-        if (auto_params && param_ti == autoTypeInfo) {
-            if (value.getType() == NT_REFERENCE) {
-                return false;
-            }
-            continue;
-        }
-        if (!QoreTypeInfo::acceptsInputUnchecked(param_ti, value.getTypeInfo())
+        if (value.isNothing() || value.needsEval()
+                || !QoreTypeInfo::acceptsInputUnchecked(sig->getParamTypeInfo(i),
+                    value.getTypeInfo())
                 // no-narrow container params must bind through the TLS paths so
                 // applyNoNarrowContainerType() gives them assignment semantics; the parameter's type tells it, as
                 // for isStaticallyFastCallEligible(): the local variables of the signature are freed with the code of
                 // the Program, which a closure stored in another Program outlives (qore#5822)
                 || QoreTypeInfo::isNoNarrowContainer(sig->getParamTypeInfo(i))) {
+            // an untyped parameter keeps the value as it is, with its complex type (unlike \c any or \c auto!,
+            // which strip it: q_type_strips_complex_type()); a reference is bound as a reference by the generic call
+            // path; NOTHING and a value that needs evaluation are refused as for any parameter
+            if constexpr (AUTO_PARAMS) {
+                if (sig->getParamTypeInfo(i) == autoTypeInfo && !value.isNothing() && !value.needsEval()
+                        && value.getType() != NT_REFERENCE) {
+                    continue;
+                }
+            }
             return false;
         }
     }
@@ -16606,7 +16607,7 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(cons
     }
     QoreFunctionReferenceCall call;
     switch (qore_rt_admit_function_reference(node, nargs, true, [args, nargs, xsink](const UserVariantBase* uvb) {
-                return closureDirectArgsNeedNoBinding(uvb, args, nargs, xsink, true);
+                return closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink);
             }, call, xsink)) {
         case QoreFunctionReferenceAdmission::Miss:
             // a reference to a static method or bound to an object and its method (qore#5725)
@@ -27780,7 +27781,7 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_me
         }
     }
     // the arguments need no binding, with the guards of the calls through references to functions
-    if (!closureDirectArgsNeedNoBinding(uvb, args, nargs, xsink, true)) {
+    if (!closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink)) {
         return Admission::Miss;
     }
     // the generic call refuses a reference that code that may not control threads created, if the expression of the
