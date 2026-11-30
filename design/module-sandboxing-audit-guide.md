@@ -486,19 +486,24 @@ calls it.
   must govern the Program, restrictions need a restricted Program, a library module's Program is the module's code)
   for each builtin frame of the walk and for the frame of the calling code.  The record holds the Program that the
   calling code runs in (`ThreadData::current_pgm`, which its builtin calls record; the frame of that code records the
-  Program of its own caller) and the Program that the call enters: for user code the Program that the code runs in (a
-  closure's own Program, a function's Program, the Program that defines the class of the method that the call runs;
-  `qore_call_entered_program()`), which is not the reference's or the object's Program for code that a Program
-  inherited or imported from another one (qore#8010); the calling code's for a builtin, as the own frame of a builtin
-  method or static method that a reference calls records the calling code's Program.  A builtin call that reports the
-  calling code's Program, of a call that enters another Program, is an argument expression of the call (which the
-  calling code evaluates inside the call or before it, depending on the mode and path; the called code and its default
-  argument values run in the Program that it enters) and is not judged by the record.  Every other builtin call of a
-  recorded call is judged: a call of a builtin as a whole, and a call that enters the calling code's own Program,
-  where an argument evaluated inside the call cannot be told from a default argument value of the called code (it
-  fails closed in the modes that evaluate it inside the call).  `dbg_fail_next_call_site_records()` (debug builds)
-  makes the next records fail as if no memory could be allocated, for the test of the lost state.  A `background`
-  expression's builtin fails closed if the sandbox that its thread inherited
+  Program of its own caller) and the Program that the call enters: for user code the Program that the code runs in
+  (for a closure created in the code of a class the source Program of that class, its class context, as for a method,
+  which is not the Program of the closure's object when that is an object of a subclass that another Program declares;
+  for another closure its own Program; a function's Program; the Program that defines the class of the method that the
+  call runs; `qore_call_entered_program()`), which is not the reference's or the object's Program for code that a
+  Program inherited or imported from another one (qore#8010, qore#8025); the calling code's for a method whose call
+  can run a variant inherited from another class, as the variant and its Program are chosen only when the call is
+  dispatched (qore#8025: such a variant runs as code of the Program that compiled it in the Program of the subclass,
+  which the API reports, and the records judge that report as well); the calling code's for a builtin, as the own
+  frame of a builtin method or static method that a reference calls records the calling code's Program.  A builtin
+  call that reports the calling code's Program, of a call that enters another Program, is an argument expression of
+  the call (which the calling code evaluates inside the call or before it, depending on the mode and path; the called
+  code and its default argument values run in the Program that it enters) and is not judged by the record.  Every
+  other builtin call of a recorded call is judged: a call of a builtin as a whole, and a call that enters the calling
+  code's own Program, where an argument evaluated inside the call cannot be told from a default argument value of the
+  called code (it fails closed in the modes that evaluate it inside the call).  `dbg_fail_next_call_site_records()`
+  (debug builds) makes the next records fail as if no memory could be allocated, for the test of the lost state.  A
+  `background` expression's builtin fails closed if the sandbox that its thread inherited
   (`ThreadData::thread_start_sandbox_context`) does not govern the expression's Program.  A reference or closure that
   a Program's own code creates while sandboxed code called it records that sandbox, so it fails closed too, while
   `Program::callFunction()` of the same user function by that sandboxed code still reports the Program (its builtin
