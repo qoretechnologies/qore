@@ -94,6 +94,10 @@ class HostCycle {
     }
 }
 
+#! the only reference of the host to the object of a recursive set that a test writes while the other references are
+#! released
+our *HostCycle cyc_holder;
+
 #! a filter of the host
 class HostFilter inherits LoggerFilter {
     int eval(LoggerEvent event) {
@@ -190,6 +194,10 @@ string sub run(code c) {
 
 sub keep(string key, object o) {
     kept{key} = o;
+}
+
+sub forget(string key) {
+    remove kept{key};
 }
 
 TBox sub make(string key) {
@@ -935,6 +943,25 @@ int sub decision_of(code c) {
         assertTrue(h.v[0] == n3);
         assertTrue(SandboxManager::isRegisteredObject(n3));
         assertTrue(h.self_ref == h, "the cycle is intact");
+
+        # while the write waits, another thread releases every reference to the object but those of its cycle and the
+        # write's own: released after the lvalue's locks, it collects the recursive set with no lock of it held
+        string k2 = key("cyclic-wait-last");
+        {
+            HostCycle c();
+            c.v = 1;
+            set_app_registry(k2, c);
+            cyc_holder = c;
+        }
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () {
+            runInThread(sub () {
+                set_app_registry(k2, NOTHING);
+                remove cyc_holder;
+            });
+        });
+        cyc_holder.v = (new HostBox(),);
+        assertNothing(cyc_holder);
     }
 
     cyclicPendingMemberTest() {
@@ -966,6 +993,38 @@ int sub decision_of(code c) {
         assertEq(5, hobj.n);
         assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
         assertTrue(hobj.self_ref == hobj, "the cycle is intact");
+
+        # the same while every reference to the object but those of its cycle and the write's own is released during
+        # the read on demand: released after the lvalue's locks, it collects the recursive set with no lock of it held
+        {
+            HostCycle c();
+            p.callFunction("keep", "c2", c);
+            cyc_holder = c;
+            *hash<ExceptionInfo> err2;
+            call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+                runInThread(sub () {
+                    try {
+                        h.v = (c, lg);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err2 = ex;
+                    }
+                });
+            });
+            assertEq("SANDBOX-REGISTRATION-ERROR", err2.err);
+            assertTrue(call_function("dbg_registered_pending", c), "pending");
+        }
+        host_set_contents_hook(bool sub (object o) {
+            if (cyc_holder && o == cyc_holder) {
+                remove cyc_holder;
+                p.callFunction("forget", "c2");
+            }
+            return False;
+        });
+        on_exit host_set_contents_hook();
+        assertEq("changed", p.callFunction("set_n", "c2", 6));
+        host_set_contents_hook();
+        assertNothing(cyc_holder);
+        assertNothing(p.getGlobalVariable("kept").c2);
     }
 
     lastReferenceTest() {
