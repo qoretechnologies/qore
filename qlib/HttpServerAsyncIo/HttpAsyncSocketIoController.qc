@@ -2029,27 +2029,15 @@ public class HttpAsyncSocketIoController {
             return;
         }
 
-        auto save;
-        # registered before the dispatch context is saved, so that it also runs when the save raises an exception:
-        # the body is removed when it is called, so it is still there only if the save failed (qore#8116)
+        auto save = target.saveDispatchContext();
         on_exit {
             Priv::running_dispatch = NOTHING;
-            if (exists body) {
-                # the target was deleted by another thread after it was taken above, so that the call of its
-                # saveDispatchContext() raised an exception: the body runs without it, as for a target deleted before
-                # (see runIncompleteHandlerTask()), so that a request is refused, and other work runs once; the
-                # exception of the call is still the task's.  A target that exists raised the exception itself: its
-                # body does not run, and it has no context to restore
-                if (!target) {
-                    runIncompleteHandlerTask(remove body);
-                }
-            } else if (target) {
-                # a target that the request deleted (qore#7996) is no value: it has no context to restore
+            # a target that the request deleted (qore#7996) is no value: it has no context to restore
+            if (target) {
                 target.restoreDispatchContext(save);
             }
         }
-        save = target.saveDispatchContext();
-        (remove body)();
+        body();
     }
 
     #! Runs a task of submitToHandlerPool() whose target was deleted (qore#8091), or logs a task without its body
@@ -6170,6 +6158,63 @@ public class HttpAsyncSocketIoController {
         submitConnectionOp(uh, cinfo);
     }
 
+    #! Sends an InputStream response body that the I/O thread cannot send in this handler-pool thread (see
+    #! handleRequestResult()), then keeps the connection or closes it
+    /** A method of its own, so that the frame of handleRequestResult(), which every request's result goes through, has
+        no slots for this case (qore#8116)
+
+        @param uh the connection's unique hash
+        @param sock the connection's socket
+        @param linfo the connection (hash<HttpActiveConnectionInfo>)
+        @param cx the connection's context
+        @param result the request's result, with its InputStream body
+        @param target the connection's async target
+        @param after_send the holder of the result's after_send callback, if it has one
+        @param close_delimited @ref True if the body is delimited by the close of the connection
+    */
+    private:internal sendStreamedResponse(string uh, Socket sock, auto linfo, hash<auto> cx,
+            hash<HttpRequestResultInfo> result, HttpAsyncTarget target, *Priv::HttpAfterSendHolder after_send,
+            bool close_delimited) {
+        string status_msg = result.status_message ?? "Unknown";
+        timeout send_timeout = result.send_timeout ?? 30s;
+        InputStream is = result.input_stream;
+        try {
+            is.reassignThread();
+            HttpServer::http_send_streamed_response(sock, result.code, status_msg, result.hdr ?? {},
+                auto sub () { return is.read(65536); }, send_timeout);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::ERROR,
+                "HTTP/1.x stream send error for %y: %s: %s", uh, ex.err, ex.desc);
+            try { is.unassignThread(); } catch () {}
+            try { sock.close(); } catch () {}
+            # the stream's code can have deleted the target (see below, qore#8116)
+            if (!target) {
+                endStreamedResponseOfDeletedTarget(uh, sock, linfo, cx, after_send, False);
+                return;
+            }
+            notifyResponseSent(target, after_send, False);
+            return;
+        }
+        try { is.unassignThread(); } catch () {}
+        remove result.input_stream;
+        # the stream's code (read() runs Qore code in this thread) can have deleted the target, which is no value
+        # for its class type then (qore#7760): the response was sent, and the connection ends cleanly (qore#8116)
+        if (!target) {
+            endStreamedResponseOfDeletedTarget(uh, sock, linfo, cx, after_send, True);
+            return;
+        }
+        notifyResponseSent(target, after_send, True);
+
+        # Response fully sent.  Either keep-alive or close.
+        if (result.close || close_delimited || !result.return_to_idle || !sock.isOpen()) {
+            lingeringClose(uh, sock, linfo.listener, cx, target, linfo.ssl ?? False);
+            return;
+        }
+        timeout ttl = result.ttl ?? DefaultIdleTimeout;
+        addIdleConnection(sock, linfo.listener, cx, target, ttl);
+        return;
+    }
+
     #! Returns the maximum time to wait for an HTTP/1.x client to close its side after the last response
     private date getLingeringCloseTimeout() {
         timeout to = pool_opts.lingering_close_timeout ?? DefaultLingeringCloseTimeout;
@@ -7351,43 +7396,7 @@ public class HttpAsyncSocketIoController {
         # whole body in memory.  True streaming with bounded memory.
         bool close_delimited = isCloseDelimitedStream(result);
         if (result.input_stream && (!result.input_stream.isIoThreadSafe() || close_delimited)) {
-            string status_msg = result.status_message ?? "Unknown";
-            timeout send_timeout = result.send_timeout ?? 30s;
-            InputStream is = result.input_stream;
-            try {
-                is.reassignThread();
-                HttpServer::http_send_streamed_response(sock, result.code, status_msg, result.hdr ?? {},
-                    auto sub () { return is.read(65536); }, send_timeout);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR,
-                    "HTTP/1.x stream send error for %y: %s: %s", uh, ex.err, ex.desc);
-                try { is.unassignThread(); } catch () {}
-                try { sock.close(); } catch () {}
-                # the stream's code can have deleted the target (see below, qore#8116)
-                if (!target) {
-                    endStreamedResponseOfDeletedTarget(uh, sock, linfo, cx, after_send, False);
-                    return;
-                }
-                notifyResponseSent(target, after_send, False);
-                return;
-            }
-            try { is.unassignThread(); } catch () {}
-            remove result.input_stream;
-            # the stream's code (read() runs Qore code in this thread) can have deleted the target, which is no value
-            # for its class type then (qore#7760): the response was sent, and the connection ends cleanly (qore#8116)
-            if (!target) {
-                endStreamedResponseOfDeletedTarget(uh, sock, linfo, cx, after_send, True);
-                return;
-            }
-            notifyResponseSent(target, after_send, True);
-
-            # Response fully sent.  Either keep-alive or close.
-            if (result.close || close_delimited || !result.return_to_idle || !sock.isOpen()) {
-                lingeringClose(uh, sock, linfo.listener, cx, target, linfo.ssl ?? False);
-                return;
-            }
-            timeout ttl = result.ttl ?? DefaultIdleTimeout;
-            addIdleConnection(sock, linfo.listener, cx, target, ttl);
+            sendStreamedResponse(uh, sock, linfo, cx, result, target, after_send, close_delimited);
             return;
         }
 
