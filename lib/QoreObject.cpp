@@ -1329,7 +1329,19 @@ int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, Exception
 int qore_object_private::registeredMergeValuesCheck(const QoreHashNode* h, std::string& desc,
         ExceptionSink* xsink) const {
     // the members are checked together, in one check that visits each list and hash once (a value that several
-    // members share, or whose lists are shared, is visited once) and that the limits of the caller stop
+    // members share, or whose lists are shared, is visited once) and that the limits of the caller stop; each member's
+    // old value is compared with its own new value (see qore_registered_changes_check())
+    try {
+        return registeredMergeValuesCheckIntern(h, desc, xsink);
+    } catch (const std::bad_alloc&) {
+        // fails closed
+        xsink->outOfMemory();
+        return -2;
+    }
+}
+
+int qore_object_private::registeredMergeValuesCheckIntern(const QoreHashNode* h, std::string& desc,
+        ExceptionSink* xsink) const {
     std::vector<QoreValue> old_values;
     std::vector<QoreValue> new_values;
     old_values.reserve(h->size());
@@ -1576,12 +1588,18 @@ int qore_object_private::checkRegisteredChange(int kind, const QoreValue* values
     }
     // one check for all the values (QRCK_DATA and QRCK_MEMBER_DATA alike), which visits each list and hash once and
     // which the limits of the caller stop
-    std::string desc;
-    int rc = qore_registered_values_check(values, count, kind == QRCK_ATTACH, &desc, xsink);
-    if (rc) {
-        if (rc == -1) {
-            raiseRegisteredChangeError(what, desc.c_str(), xsink);
+    try {
+        std::string desc;
+        int rc = qore_registered_values_check(values, count, kind == QRCK_ATTACH, &desc, xsink);
+        if (rc) {
+            if (rc == -1) {
+                raiseRegisteredChangeError(what, desc.c_str(), xsink);
+            }
+            return -1;
         }
+    } catch (const std::bad_alloc&) {
+        // fails closed
+        xsink->outOfMemory();
         return -1;
     }
     return 0;
@@ -4182,7 +4200,14 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
         if (registered == 1) [[unlikely]] {
             std::string desc;
             QoreValue ov = odata->getKeyValue(key);
-            int rc = qore_registered_changes_check(&ov, &val, 1, &desc, xsink);
+            int rc;
+            try {
+                rc = qore_registered_changes_check(&ov, &val, 1, &desc, xsink);
+            } catch (const std::bad_alloc&) {
+                // fails closed; the value is released after the lock
+                xsink->outOfMemory();
+                rc = -2;
+            }
             if (rc) {
                 unused_val = val;
                 if (rc == -1) {

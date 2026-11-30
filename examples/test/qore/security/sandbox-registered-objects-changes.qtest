@@ -286,6 +286,16 @@ string sub assign_kept(string key, string other) {
     return run(sub () { kept{key}.v = kept{other}; return 'changed'; });
 }
 
+#! the tenant merges the object that member v holds into member n, and 1 into v
+string sub merge_partial(string key) {
+    return run(sub () { auto x = kept{key}.v; kept{key} += {'v': 1, 'n': x}; return 'changed'; });
+}
+
+#! the tenant moves the object that member v holds to member w
+string sub merge_move(string key) {
+    return run(sub () { auto x = kept{key}.v; kept{key} += {'v': 1, 'w': x}; return 'changed'; });
+}
+
 #! the tenant merges a hash into the object that it kept
 string sub merge_into(string key, hash<auto> h) {
     return run(sub () { kept{key} += h; return 'changed'; });
@@ -597,7 +607,10 @@ public namespace %s {
         addTestCase("the check of a registration is linear in the objects", \linearCheckTest());
         addTestCase("a governed change of a member whose value shares its lists", \sharedListsChangeTest());
         addTestCase("a governed merge is bounded in one check", \mergeBudgetTest());
-        addTestCase("a governed merge stops at a cancellation of its thread", \mergeLimitTest());
+        addTestCase("a governed merge is checked once and stops at a checkpoint", \mergeLimitTest());
+        addTestCase("a governed merge that fails partway drops no object", \partialMergeTest());
+        addTestCase("a governed merge that moves an object between members", \mergeMoveTest());
+        addTestCase("a governed change that replaces a strong reference with a weak one", \weakSwapTest());
         addTestCase("host code that cannot mark what it adds", \hostMarkFailureTest());
         addTestCase("a refused change marks nothing", \overMarkTest());
         addTestCase("host code attaches an object whose child another thread locks", \attachLockedChildTest());
@@ -922,22 +935,85 @@ public namespace %s {
 
     mergeLimitTest() {
 %ifndef QoreDebug
-        testSkip("the registration hook is only available in debug builds");
+        testSkip("the check hooks are only available in debug builds");
 %endif
-        # the check of a governed merge stops at the limits of the caller's sandbox and at a cancellation of its
-        # thread, which is requested here right before the check (the hook runs after the merge decided to check its
-        # values, before it takes the object's lock): refused with the cancellation's error, and not merged
         Program p = tenant();
         string k = key("merge-limit");
         registerIn(p, k, "host_dyn");
         object h = get_app_registry(k);
+        # one governed merge makes one check of its values
+        int count = call_function("dbg_registered_change_check_count");
+        assertEq("\"changed\"", p.callFunction("merge_into", k, {"a": 1, "b": (1, 2), "c": {"x": 1}}));
+        assertEq(count + 1, call_function("dbg_registered_change_check_count"), "one check");
+        # the check stops at the limits of the caller's sandbox and at a cancellation of its thread, at a checkpoint
+        # (every 4096 values), with their own error; the debug hook makes the next checkpoint stop it as a limit would:
+        # refused with the hook's error, which only the check raises, and not merged
         hash<auto> m = map {"m" + $1: map $1, xrange(3000)}, xrange(300);
-        host_set_mark_hook(sub () { cancel_thread(gettid(), "test"); });
-        on_exit host_set_mark_hook();
-        string rv = p.callFunction("merge_into", k, m);
-        host_set_mark_hook();
-        assertRegex("^error: ", rv);
+        call_function("dbg_registered_change_check_stop");
+        assertEq("error: DEBUG-CHANGE-CHECK-STOP", p.callFunction("merge_into", k, m));
         assertNothing(h.m0, "not merged");
+    }
+
+    partialMergeTest() {
+        Program p = tenant();
+        string k = key("partial-merge");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        HostBox b();
+        h.v = b;
+        # the merge writes v first and then fails for n's type: v's object would be dropped by the member written; the
+        # drop rule compares each member with its own new value, and refuses it
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_partial", k));
+        assertTrue(h.v == b, "v still holds the object");
+        assertEq(0, h.n);
+    }
+
+    mergeMoveTest() {
+        Program p = tenant();
+        string k = key("merge-move");
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
+        HostBox b();
+        h.v = b;
+        # moving an object from one member to another drops it from the first member: refused
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_move", k));
+        assertTrue(h.v == b, "v still holds the object");
+        assertNothing(h.w);
+    }
+
+    weakSwapTest() {
+        # a tenant with weak references replaces the strong reference of a member to a registered object with a weak
+        # one: a weak reference does not hold the object, so the change drops it, and is refused
+        Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
+        p.importFunction("host_holder");
+        p.setSandboxManager(manager(True));
+        p.parse("our hash<auto> kept;
+string sub register(string key) {
+    try {
+        kept{key} = SandboxManager::callDetached(sub () { return host_holder(); });
+        set_app_registry(key, kept{key});
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+string sub weak_swap(string key) {
+    try {
+        auto x = kept{key}.v;
+        kept{key}.v := x;
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}", "weak-tenant");
+        string k = key("weak-swap");
+        assertEq("registered", p.callFunction("register", k));
+        HostHolder h = get_app_registry(k);
+        HostBox b();
+        h.v = b;
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("weak_swap", k));
+        remove b;
+        assertNotNothing(h.v, "the member still holds the object strongly");
     }
 
     sharedListsChangeTest() {

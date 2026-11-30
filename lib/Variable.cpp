@@ -3663,7 +3663,9 @@ void LValueHelper::finishRegisteredWrite() {
                 ok = false;
                 rw.governed_raised = true;
             } else {
-                int rc = qore_registered_changes_check(rw.slot, &rw.temp, 1, &desc, vl.xsink);
+                // the limits are not checked again if the operation raised an exception already (a pending
+                // cancellation would be raised twice)
+                int rc = qore_registered_changes_check(rw.slot, &rw.temp, 1, &desc, *vl.xsink ? nullptr : vl.xsink);
                 ok = !rc;
                 // -2: a limit of the caller's sandbox or a cancellation stopped the check (raised)
                 if (rc == -2) {

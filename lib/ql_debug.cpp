@@ -39956,6 +39956,20 @@ static QoreValue f_dbg_registration_mark_hook(const QoreListNode* params, Runtim
     return QoreValue();
 }
 
+//! Makes the next checkpoint of a check of the values of a governed change in the calling thread stop it, as a limit
+//! of the sandbox would (DEBUG-CHANGE-CHECK-STOP; qore#7882)
+static QoreValue f_dbg_registered_change_check_stop(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_registered_change_check_stop_next();
+    return QoreValue();
+}
+
+//! Returns the checks of the changes of registered objects that the calling thread made (qore#7882)
+static QoreValue f_dbg_registered_change_check_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_registered_change_check_count_get();
+}
+
 //! Sets the code that the registration checks of the calling thread run with each object whose members they have read,
 //! before they check them, until it is cleared (tests, qore#7882)
 static QoreValue f_dbg_registration_check_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -40755,6 +40769,10 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_registration_mark_hook", f_dbg_registration_mark_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_registered_change_check_stop", f_dbg_registered_change_check_stop, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_registered_change_check_count", f_dbg_registered_change_check_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_registration_check_hook", f_dbg_registration_check_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registration_second_walk_hook", f_dbg_registration_second_walk_hook, QCF_NO_FLAGS,

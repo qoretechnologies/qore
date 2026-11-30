@@ -1236,7 +1236,7 @@ public:
         the lvalue works on \a temp, a copy of the member's value (a container of it is copied when it is changed, as
         \a temp holds a reference to it), which ~LValueHelper() commits to \a slot, with the object's lock still held:
         - for trusted (governed) code, only if the new value is plain data or registered objects and drops no object
-          or code that the member held (qore_registered_change_passes())
+          or code that the member held (qore_registered_changes_check())
         - for code that no sandbox governs, once the whole graph of the new value is marked as registered
           (QoreRegisteredMarkWalk): the walk takes no lock that another thread holds while the thread holds the
           object's lock; for one that it would wait for, the object's lock is released while the thread waits, and

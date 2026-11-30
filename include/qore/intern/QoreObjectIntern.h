@@ -76,25 +76,21 @@ class LValueHelper;
 //! for trusted (governed) code, whose changes are value-checked, -1 for code that changes no registered object
 //! (restricted code or code that acts for it, code under an isolation domain; fails closed)
 DLLLOCAL int qore_registered_caller_decision();
-//! Returns true if trusted (governed) code may store \a v in a registered object: plain data, or registered objects
-//! that pass the registration check's tests of the object itself (\a attach: \a v must be such an object); else
-//! sets \a desc to a description of what does not pass
-DLLLOCAL bool qore_registered_value_passes(const QoreValue v, bool attach, std::string* desc);
-//! Returns true if trusted (governed) code may replace \a old_value of a member of a registered object with
-//! \a new_value: qore_registered_value_passes() for \a new_value, and no object or code that \a old_value held is
-//! dropped, unless \a new_value is itself a registered object (an attach-class change); else sets \a desc
-DLLLOCAL bool qore_registered_change_passes(const QoreValue old_value, const QoreValue new_value, std::string* desc);
-//! As qore_registered_value_passes() for \a count values in one check, which visits each list and hash once and
-//! bounds the values together (QoreRegisteredValueCheck::MaxValues); with \a xsink, the limits of the calling code's
-//! sandbox and the cancellation of the thread are checked every 4096 values (qore#7882)
+//! Checks whether trusted (governed) code may store \a count values in a registered object: plain data, or registered
+//! objects that pass the registration check's tests of the object itself (\a attach: each value must be such an
+//! object); one check for all the values, which visits each list and hash once and bounds the values together
+//! (QoreRegisteredValueCheck::MaxValues); with \a xsink, the limits of the calling code's sandbox and the
+//! cancellation of the thread are checked every 4096 values (qore#7882)
 /** @return 0 if the values pass, -1 if not (\a desc says why), -2 if a limit or a cancellation stopped the check (its
     exception was raised in \a xsink)
 */
 DLLLOCAL int qore_registered_values_check(const QoreValue* values, size_t count, bool attach, std::string* desc,
         ExceptionSink* xsink);
-//! As qore_registered_change_passes() for \a count members changed together (a merge), in one check: what the old
-//! values hold must be held by the new values together, unless the new value of its member is a registered object;
-//! returns as qore_registered_values_check() (qore#7882)
+//! Checks whether trusted (governed) code may replace the \a old_values of \a count members of a registered object
+//! with \a new_values (a member write, or a merge): qore_registered_values_check() for the new values, and no object
+//! or code that the old value of a member held strongly is dropped by the new value of the same member, unless that
+//! new value is itself a registered object (an attach-class change); the collections share one bound and the limit
+//! checks; returns as qore_registered_values_check() (qore#7882)
 DLLLOCAL int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* new_values, size_t count,
         std::string* desc, ExceptionSink* xsink);
 struct QoreRegisteredObjectList;
@@ -223,6 +219,11 @@ DLLLOCAL void qore_dbg_set_registration_second_walk_hook(ResolvedCallReferenceNo
 //! Sets the code that the registration checks of the calling thread run with each object whose members they have read,
 //! before they check them, until it is cleared (tests, qore#7882)
 DLLLOCAL void qore_dbg_set_registration_check_hook(ResolvedCallReferenceNode* hook);
+//! Makes the next checkpoint of a check of the values of a governed change in the calling thread stop it, as a limit
+//! of the sandbox would (DEBUG-CHANGE-CHECK-STOP; tests, qore#7882)
+DLLLOCAL void qore_dbg_registered_change_check_stop_next();
+//! Returns the checks of the changes of registered objects that the calling thread made (tests, qore#7882)
+DLLLOCAL int64 qore_dbg_registered_change_check_count_get();
 //! Sets the code that the marking walk of registered objects of the calling thread runs with each object that it
 //! marked, before it reads what the object holds (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_registration_contents_hook(ResolvedCallReferenceNode* hook);
@@ -773,6 +774,8 @@ public:
     //! held (qore#7882): returns 0 if they pass, -1 if not (\a desc says why), -2 if a limit of the caller's sandbox
     //! or a cancellation stopped the check (its exception was raised in \a xsink)
     DLLLOCAL int registeredMergeValuesCheck(const QoreHashNode* h, std::string& desc, ExceptionSink* xsink) const;
+    //! see registeredMergeValuesCheck(); may throw std::bad_alloc
+    DLLLOCAL int registeredMergeValuesCheckIntern(const QoreHashNode* h, std::string& desc, ExceptionSink* xsink) const;
 
     DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink,
             bool may_walk = false) const;
