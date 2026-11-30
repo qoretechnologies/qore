@@ -10162,12 +10162,27 @@ static QORE_INTERN_NOINLINE int qore_eval_missing_method_args(QoreObject* self, 
     return 0;
 }
 
+#ifdef DEBUG
+//! Debug-only: the number of calls in this thread that found no method of the name in the class of the object
+static thread_local int64 missing_method_eval_count = 0;
+
+//! Debug-only: returns the number of calls in this thread that went to qore_eval_missing_method(): a call of a name
+//! that is not a method of the object's class (a member holding a call reference, a pseudo-method, methodGate() or an
+//! exception), for the tests that check that a call site resolves such a call without the method lookups (qore#8144)
+int64 qore_dbg_missing_method_eval_count() {
+    return missing_method_eval_count;
+}
+#endif
+
 // Member-call references, pseudo-methods and methodGate are only considered after method lookup fails.
 // Their ownership/locking locals must not reserve stack space on the ordinary method-call path.
 template <bool Lexical>
 static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_private& qcp,
         LexicalSemanticPolicy policy, QoreObject* self, const char* nme, const QoreListNode* args,
         const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    ++missing_method_eval_count;
+#endif
     const QoreMemberInfo* mi = qcp.runtimeGetCallableMemberInfo(nme, class_ctx);
     if (mi) {
         const qore_class_private* member_class_ctx = mi->getClassContext(class_ctx);
@@ -10245,6 +10260,36 @@ static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_
         "<object>::%s() is available (class lang: %s)", self->getClassName(), nme, nme,
         self->getClass()->getLanguage());
     return QoreValue();
+}
+
+const QoreMethod* qore_class_private::getStableMissingMethodPseudoMethod(const char* nme,
+        const qore_class_private* class_ctx) const {
+    // copy() is not dispatched as a method (see evalMethodImpl()); a member that can hold a call reference is chosen
+    // by its value (see qore_eval_missing_method())
+    if (!strcmp(nme, "copy") || runtimeGetCallableMemberInfo(nme, class_ctx)) {
+        return nullptr;
+    }
+    QoreClass* qc = nullptr;
+    return pseudo_classes_find_method(NT_OBJECT, nme, qc);
+}
+
+QoreValue qore_class_private::evalStableMissingMethodPseudoMethod(const QoreMethod& w, QoreObject* self,
+        const char* nme, const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc,
+        ExceptionSink* xsink) const {
+    assert(self);
+    // as in evalMethodImpl()
+    if (qore_object_private::get(*self)->status == OS_DELETED) {
+        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has "
+            "already been deleted", self->getClassName(), nme);
+        return QoreValue();
+    }
+    // the pseudo-method branch of qore_eval_missing_method(): the object is checked again after the arguments
+    // (issue #6056)
+    QoreListNodeEvalOptionalRefHolder call_args(xsink);
+    if (qore_eval_missing_method_args(self, nme, args, class_ctx, call_args, xsink)) {
+        return QoreValue();
+    }
+    return qore_method_private::evalPseudoMethodWithPolicy<false>({}, w, xsink, rc, nullptr, self, *call_args);
 }
 
 template <bool Lexical>

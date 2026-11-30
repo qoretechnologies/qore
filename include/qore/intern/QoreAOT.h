@@ -255,6 +255,9 @@ struct QoreAOTMethodDispatchCacheEntry {
     std::array<const QoreTypeInfo*, MAX_ARGS> arg_types{};
     std::array<uint8_t, MAX_ARGS> arg_states{};
     uint8_t nargs = 0;
+    //! true if the receiver's class has no method of the call's name and \a method is the pseudo-method that the
+    //! call reaches (qore_class_private::getStableMissingMethodPseudoMethod(), qore#8144); \a variant is then nullptr
+    bool pseudo = false;
 };
 
 //! Bounded polymorphic cache owned by one AOT call target.

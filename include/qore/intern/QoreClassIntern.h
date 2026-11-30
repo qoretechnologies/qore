@@ -6511,6 +6511,23 @@ public:
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
             QoreProgram* pgm_ctx = nullptr) const;
 
+    //! returns the pseudo-method that evalMethod() calls for a name that is not a method of this class, if the
+    //! choice depends only on the class and the class context, otherwise nullptr (qore#8144)
+    /** The caller has found no method of the name with getMethodForEval() for \a class_ctx.  A member that can hold
+        a call reference is chosen by its value, which can change, and a name without a pseudo-method goes to
+        methodGate() or raises an exception: nullptr is returned for both.  The result is stable until the method
+        dispatch epoch changes (qore_bump_method_dispatch_epoch()): methods are added and classes destroyed only with
+        a new epoch, and the pseudo-methods of objects are builtin and never change
+    */
+    DLLLOCAL const QoreMethod* getStableMissingMethodPseudoMethod(const char* nme,
+            const qore_class_private* class_ctx) const;
+
+    //! calls the pseudo-method \a w, which getStableMissingMethodPseudoMethod() returned, as evalMethod() calls it
+    //! for a name that is not a method of the class, without the method lookups (qore#8144)
+    DLLLOCAL QoreValue evalStableMissingMethodPseudoMethod(const QoreMethod& w, QoreObject* self, const char* nme,
+            const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc,
+            ExceptionSink* xsink) const;
+
     //! calls the method of the name of an object for builtin code called by code of a class (call_object_method())
     /** As evalMethod() without a class context, except that when that finds no method of the name, a public method
         that the class context of the caller reaches through a \c private:internal parent class of its own, which
