@@ -2763,8 +2763,9 @@ public:
     }
 
     //! Maximum request body size for HTTP/2 streams (0 = unlimited)
-    /** Propagated to Http2Session when created; DATA frame accumulation exceeding
-        this limit causes the stream to be reset with REFUSED_STREAM.
+    /** Propagated to Http2Session when created; the rest of a request body that exceeds this limit is discarded,
+        and the request is answered with an error; the data of an extended CONNECT tunnel that exceeds it resets the
+        tunnel with ENHANCE_YOUR_CALM.
 
         The limit of the socket's HTTP/2 session always has the effect of this value: setting it also sets the
         limit of an existing session, and a new session gets it when it is positive; the session's default of 0 and
