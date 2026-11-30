@@ -59,12 +59,15 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue CopyMethodVariant_call_impl(Lexi
     }
 
     const QoreClass* cls = m->getClass();
-    // copying creates an object of the class: the class and the variant must be allowed by the caller and the class's
-    // Program
+    // copying creates an object of the class: the class must be allowed by the caller and the class's Program; the
+    // copy is decided as CopyMethod::call() and a copy through the object decide it (qore#8108): the variant is checked
+    // for its access, and not for its functional domain against the Program that owns the class, which a copy through
+    // the object does not check either (qore#8121)
     if (check_constructor(caller, cls, v->pgm, xsink)
-        || reflection_check_variant_call(caller, v->variant, cls->getName(), "copy", v->pgm, xsink)) {
+        || caller.checkClassElementAccess(cls, mv->getAccess(), "method", "copy", xsink)) {
         return QoreValue();
     }
+    QoreReflectionCallCheckHelper call_check(caller, v->pgm);
     if constexpr (Lexical) return qore_lexical_reflection_copy(policy, *cls, obj, xsink);
     else return cls->execCopy(obj, xsink);
 }
@@ -109,8 +112,9 @@ auto v = m.call(obj);
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class and method has been destroyed
     @throw METHOD-ERROR the object was not instantiated from the class implementing this method
     @throw CREATE-OBJECT-ERROR the calling code's or the class's Program's sandboxing restrictions do not allow the class (see @ref reflection_caller_privilege)
-    @throw REFLECTION-ACCESS-ERROR the calling code may not execute code in the target Program (see @ref reflection_caller_privilege)
-    @throw INVALID-FUNCTION-ACCESS the calling code's or the class's Program's sandboxing restrictions do not allow the variant (see @ref reflection_caller_privilege)
+    @throw REFLECTION-ACCESS-ERROR the calling code may not execute code in the target Program, or may not use the variant (see @ref reflection_caller_privilege)
+
+    @note the copy is decided as @ref Qore::Reflection::CopyMethod::call() "CopyMethod::call()" and a copy through the object decide it: the functional domain of the variant, which is that of the class, is not checked against the Program that owns the class (issue #8121)
 */
 auto CopyMethodVariant::call(object obj) {
     return CopyMethodVariant_call_impl<false>({}, self, v, args, runtime_cfg, xsink, obj);

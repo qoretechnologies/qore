@@ -65,10 +65,8 @@ class CopyDeletedOwnerTest inherits QUnit::Test {
             rv += map prefix + "-" + c[0] + "-" + $1, Paths;
             if (c[1]) {
                 rv += prefix + "-" + c[0] + "-reflection";
-                # the worker checks the variant of the copy method only for classes without a functional domain
-                if (c[0] != "CopyFs") {
-                    rv += prefix + "-" + c[0] + "-reflection-variant";
-                }
+                # also for a class with a functional domain that the owner restricts (qore#8121)
+                rv += prefix + "-" + c[0] + "-reflection-variant";
             }
         }
         rv += prefix + "-Derived-reflection-base";
