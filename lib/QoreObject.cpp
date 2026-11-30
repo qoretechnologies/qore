@@ -4269,12 +4269,20 @@ QoreValue QoreObject::evalMethod(const char* name, const QoreClass* class_ctx, c
 }
 
 QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink) {
+    // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
+    if (qore_check_method_deleted_owner(method, xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::eval(method, xsink, rc, this, args);
 }
 
 QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreClass* class_ctx, const QoreListNode* args,
         ExceptionSink* xsink) {
+    // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
+    if (qore_check_method_deleted_owner(method, xsink)) {
+        return QoreValue();
+    }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::eval(method, xsink, rc, this, args);
@@ -4283,6 +4291,11 @@ QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreClass* clas
 QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086)
+    if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(method.getFunction()),
+            *method.getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, this, variant, args);
 }
@@ -4290,18 +4303,31 @@ QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreExte
 QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreClass* class_ctx,
         const QoreExternalMethodVariant* variant, const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086)
+    if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(method.getFunction()),
+            *method.getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), xsink)) {
+        return QoreValue();
+    }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, this, variant, args);
 }
 
 QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink) {
+    // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
+    if (qore_check_method_deleted_owner(method, xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::eval(method, xsink, rc, nullptr, args);
 }
 
 QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreClass* class_ctx, const QoreListNode* args,
         ExceptionSink* xsink) {
+    // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
+    if (qore_check_method_deleted_owner(method, xsink)) {
+        return QoreValue();
+    }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::eval(method, xsink, rc, nullptr, args);
@@ -4310,6 +4336,11 @@ QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreClass
 QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086)
+    if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(method.getFunction()),
+            *method.getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, nullptr, variant, args);
 }
@@ -4317,6 +4348,11 @@ QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const Qo
 QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const QoreClass* class_ctx,
         const QoreExternalMethodVariant* variant, const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086)
+    if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(method.getFunction()),
+            *method.getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), xsink)) {
+        return QoreValue();
+    }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, nullptr, variant, args);

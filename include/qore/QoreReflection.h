@@ -357,7 +357,13 @@ public:
     DLLEXPORT unsigned numVariants() const;
 
     //! evaluates the function with the given variant (which must belong to the function) and program (where the function must be defined) and returns the result
-    /** @note Do not use this function with class methods
+    /** The functional domains of the variant, also of a fixed \a variant, are checked as when the call selects the
+        variant: against the options of the Program that the call runs in (the Program that defines a user variant,
+        otherwise \a pgm), and the domains declared on a user variant against those of the code making the call, which
+        is \a pgm if the call enters it first (a function that another Program defines, called in a \a pgm that is not
+        the current Program), otherwise the calling code.
+
+        @note Do not use this function with class methods
     */
     DLLEXPORT QoreValue evalFunction(const QoreExternalVariant* variant, const QoreListNode* args, QoreProgram* pgm,
             ExceptionSink* xsink) const;
@@ -447,10 +453,31 @@ public:
     DLLEXPORT const QoreMethod* getMethod() const;
 
     //! evaluates the function with the given variant (which must belong to the method) and program (where the method must be defined) and returns the result
+    /** The call is decided as a direct call of the method from the calling code: if the class of the method has a
+        Program of its own (its source Program, or the Program of the namespace that a builtin class without one was
+        added to) and the calling code runs in another Program than \a pgm, \a pgm is not entered, the method call
+        enters the Program of the class, and the functional domains of the variant are checked against the options of
+        that Program and, for a builtin method, against those of the calling code; otherwise \a pgm is entered and
+        the domains are checked against the options of the calling code.  A fixed \a variant is checked in the same
+        way (see QoreObject::evalMethodVariant()).
+
+        @param obj the object to call the method on
+        @param variant the variant to call, or nullptr to select it for the arguments
+        @param args the arguments
+        @param pgm the Program where the method is defined
+        @param xsink raises \c INVALID-FUNCTION-ACCESS if the call is not allowed
+    */
     DLLEXPORT QoreValue evalNormalMethod(QoreObject* obj, const QoreExternalMethodVariant* variant,
             const QoreListNode* args, QoreProgram* pgm, ExceptionSink* xsink) const;
 
     //! evaluates the method as a static method with the given variant (which must belong to the method) and program (where the method must be defined) and returns the result
+    /** The call is decided as by evalNormalMethod().
+
+        @param variant the variant to call, or nullptr to select it for the arguments
+        @param args the arguments
+        @param pgm the Program where the method is defined
+        @param xsink raises \c INVALID-FUNCTION-ACCESS if the call is not allowed
+    */
     DLLEXPORT QoreValue evalStaticMethod(const QoreExternalMethodVariant* variant, const QoreListNode* args,
             QoreProgram* pgm, ExceptionSink* xsink) const;
 

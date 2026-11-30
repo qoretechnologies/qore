@@ -1667,6 +1667,26 @@ DLLLOCAL inline int64 qore_get_variant_denied_domains(const AbstractQoreFunction
         : QDOM_DEFAULT;
 }
 
+//! Checks the functional domains of a variant that a call fixes before it is made, as for one selected at run time
+/** Raises \c INVALID-FUNCTION-ACCESS for the domains that a run-time variant search of a call from \a caller_pgm that
+    runs in \a pgm would not allow (see QoreFunction::runtimeFindVariant()): the domains not allowed by \a ppo, the
+    runtime parse options that the call runs with, and those of a builtin method that \a caller_po does not allow if
+    the call enters another Program.
+
+    @param func the function or method of the variant
+    @param variant the variant
+    @param ppo the runtime parse options of the call
+    @param caller_po the runtime parse options of the code making the call
+    @param caller_pgm the Program of the code making the call
+    @param pgm the Program that the call runs in (\a caller_pgm for a call that enters no other Program)
+    @param xsink for the exception
+
+    @return 0 if the call is allowed, -1 if not (exception raised)
+*/
+DLLLOCAL int qore_check_fixed_call_variant_domains(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+        const QoreParseOptions& ppo, const QoreParseOptions& caller_po, const QoreProgram* caller_pgm,
+        const QoreProgram* pgm, ExceptionSink* xsink);
+
 class VRMutex;
 //! returns the runtime parse options that code from another Program is restricted with in the Program it runs in
 /** A user variant that runs in a Program other than the one that defined it (a module function called from a
