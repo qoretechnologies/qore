@@ -7708,6 +7708,14 @@ void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_co
     // the stream was not abandoned, so it is not reported (its persistent session is not closed for it, qore#7786)
     bool answers_stop_sending = is_server_ && app_error_code == NGHTTP3_H3_NO_ERROR
         && stop_sending_streams_.count(stream_id);
+    // it closes only the client's sending side, which the server stopped reading: the server's response on the
+    // stream goes on (RFC 9114 section 4.1.2), so its sends are not refused either; they were, which failed a
+    // streaming response (Server-Sent Events, for example) to a request whose handler returned before the client
+    // ended the request, as soon as the client answered the STOP_SENDING that the end of the handler sent (issue
+    // #8113)
+    if (answers_stop_sending) {
+        return;
+    }
     if (it != streams_.end()) {
         it->second->peer_stop_sending = true;
         it->second->peer_close_error_code = app_error_code;
