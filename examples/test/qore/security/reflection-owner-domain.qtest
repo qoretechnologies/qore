@@ -29,7 +29,7 @@
     method, builtin functions and system classes (called through a reflection object of another %Program with the
     result of a direct call), and the options of the calling code after a refused call.  Once the %Program that owns
     the class through its namespace has been deleted, a call of code of the class with a functional domain is refused
-    (\c PROGRAM-ERROR), as a direct call is.  The checks are in
+    (\c PROGRAM-ERROR), as a direct call is, and so is a copy of an object of the class (qore#8108).  The checks are in
     reflection-owner-domain/reflection-owner-domain-worker.q, which is run in each execution mode.
 */
 class ReflectionOwnerDomainTest inherits QUnit::Test {

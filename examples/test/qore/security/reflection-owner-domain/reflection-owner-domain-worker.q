@@ -304,12 +304,13 @@ check("function-unrestricted", getcwd(), ReflectionDomainCaller::functionCall(ow
     check("deleted-owner-module-object-call", ProgramError, ReflectionDomainCaller::objectCall(doo, "fsTouch"));
     check("deleted-owner-module-static-handle", ProgramError,
         ReflectionDomainCaller::callStaticHandle(h.getStaticMethod("staticFsTouch")));
-    # every functional domain is refused, also one that the Program allowed; code without a domain is not (the copy
-    # method), as in a direct call
+    # every functional domain is refused, also one that the Program allowed; a copy of the object is refused as a
+    # direct call of a method through the object is, although the copy method has no domain (qore#8108)
     check("deleted-owner-allowed-domain", ProgramError,
         run(auto sub () { return h.getNormalMethod("touch").call(doo); }));
-    check("deleted-owner-copy-method-call", True, run(auto sub () { return exists h.getCopyMethod().call(doo); }));
-    check("deleted-owner-direct-copy", True, run(auto sub () { return exists doo.copy(); }));
+    check("deleted-owner-copy-method-call", ProgramError,
+        run(auto sub () { return exists h.getCopyMethod().call(doo); }));
+    check("deleted-owner-direct-copy", ProgramError, run(auto sub () { return exists doo.copy(); }));
 }
 
 map printf("%s\n", $1), results;
