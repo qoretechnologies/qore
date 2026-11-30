@@ -160,6 +160,11 @@ public class HttpAsyncSocketIoController {
         #! target deleted (see dbgSetH3TargetHook()): not readable by subclasses
         static *code<nothing(HttpAsyncSocketIoController, string, string)> dbg_h3_target_hook;
 
+        #! the test hook that an HTTP/1.1 completion calls before it updates the connection's entry, which another
+        #! thread can have removed since the completion read it (see dbgSetConnectionUpdateHook()): not readable by
+        #! subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string, string)> dbg_conn_update_hook;
+
         #! Thread pool configuration for recreation after stop(); internal, as it selects functionality such as the
         #! reverse lookup of peers (qore#7056)
         hash<auto> pool_opts;
@@ -564,6 +569,35 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_h3_target_hook = hook;
+    }
+
+    #! Sets the test hook that an HTTP/1.1 completion calls before it updates the entry of its connection (debug builds
+    #! of the library only)
+    /** For tests: the hook runs in the thread of the completion, after the completion has read the connection's entry
+        and before it takes the lock to update it: when the headers of an SSE or WebSocket response were sent, before
+        the stream starts (\c "stream-start"), and when a request's header was read, before the read of its body
+        starts (\c "body-read"), so that a test can have another thread remove the entry there, as the close of a
+        listener's connections or a stop of the controller does (qore#8044).  It is process-wide (it is called by
+        every controller in the process), so only trusted code with process control can set it, and the method exists
+        only in a debug build of the library
+
+        @param hook the hook, called with the controller, where it is called (\c "stream-start" or \c "body-read")
+        and the unique hash of the connection, or @ref nothing to remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetConnectionUpdateHook(*code<nothing(HttpAsyncSocketIoController, string, string)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the connection update hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the connection update hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_conn_update_hook = hook;
     }
     #! @endcond
 %endif
@@ -4028,6 +4062,15 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Calls the test hook of connection updates (see dbgSetConnectionUpdateHook()); an exception that it raises is
+    #! ignored
+    private:internal callConnectionUpdateHook(string point, string uh) {
+        try {
+            dbg_conn_update_hook(self, point, uh);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
     #! Calls the test hook of HTTP/3 targets (see dbgSetH3TargetHook()); an exception that it raises is ignored
     private:internal callH3TargetHook(string point, string owner) {
         try {
@@ -4049,6 +4092,22 @@ public class HttpAsyncSocketIoController {
         *hash<HttpActiveConnectionInfo> ci = connections{uh};
         if (ci && !(stateOfEntryUnlocked(uh, ci) && stateOfEntryUnlocked(uh, ci).closed)) {
             return False;
+        }
+        try { sock.close(); } catch () {}
+        return True;
+    }
+
+    #! Returns @ref True if the entry of a connection is gone, as a stop of the controller or the close of its
+    #! listener's connections removes it, and closes its socket then (qore#8044); the lock must not be held
+    /** Called on the error path of a completion that read the entry before: once the entry is gone, only the
+        completion could register the connection again
+    */
+    private bool connectionGone(string uh, Socket sock) {
+        {
+            AutoReadLock al(m);
+            if (connections.hasKey(uh)) {
+                return False;
+            }
         }
         try { sock.close(); } catch () {}
         return True;
@@ -5910,9 +5969,21 @@ public class HttpAsyncSocketIoController {
                     # Check if there's a pending streaming operation to start
                     # (SSE/WS headers were sent; now start the streaming op)
                     if (cinfo.pending_stream_op) {
+                        # test hook (a debug build of the library only): another thread can remove the entry here
+                        # (qore#8044)
+                        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_conn_update_hook) {
+                            callConnectionUpdateHook("stream-start", uh);
+                        }
                         hash<HttpActiveConnectionInfo> new_cinfo;
                         {
                             AutoWriteLock al(m);
+                            # the entry is gone if it was removed after it was read above: the close of the listener's
+                            # connections (which HttpServer runs again once the listener's requests have ended) or a
+                            # stop of the controller took it, closed the socket and ended the stream, which is not
+                            # started then (qore#8044)
+                            if (!connections.hasKey(uh)) {
+                                return;
+                            }
                             hash<HttpActiveConnectionInfo> upd =
                                 cast<hash<HttpActiveConnectionInfo>>(connections{uh});
                             upd.state = cinfo.pending_stream_type;
@@ -6299,6 +6370,11 @@ public class HttpAsyncSocketIoController {
                     bool conn_close = (http_get_field(output.hdr, "connection") =~ /close/i);
                     AbstractPollOperation body_op = dispatch_sock.startPollReadHttpBody(cl, False,
                         conn_close);
+                    # test hook (a debug build of the library only): another thread can remove the entry here
+                    # (qore#8044)
+                    if (Option::HAVE_LIBRARY_DEBUGGING && dbg_conn_update_hook) {
+                        callConnectionUpdateHook("body-read", dispatch_uh);
+                    }
                     # Stay in controller tracking — socket is managed during body read
                     hash<HttpActiveConnectionInfo> new_cinfo;
                     {
@@ -6318,6 +6394,13 @@ public class HttpAsyncSocketIoController {
                     submitConnectionOp(dispatch_uh, new_cinfo);
                     return;
                 } catch (hash<ExceptionInfo> ex) {
+                    # the cast of the entry raises an exception if the entry was removed after it was read: a stop of
+                    # the controller, or the close of the listener's connections, took it; the connection is gone,
+                    # and its request is not dispatched (qore#8044).  The entry is tested here, on the error path, so
+                    # that the request path pays nothing for it
+                    if (connectionGone(dispatch_uh, dispatch_sock)) {
+                        return;
+                    }
                     log(LoggerLevel::ERROR, "Error starting body read for %y: %s: %s",
                         dispatch_uh, ex.err, ex.desc);
                     # Fall through to normal dispatch — handler will read body
