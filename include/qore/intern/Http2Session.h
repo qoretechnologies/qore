@@ -1024,6 +1024,23 @@ public:
     */
     DLLLOCAL std::unique_ptr<Http2StreamInfo> takeStreamingHeadersReadyCopy();
 
+    //! Takes what a non-CONNECT streaming stream that is closing has received and not delivered yet
+    /** Called by the client's stream completion callback for a stream that the peer reset: the reset closes the
+        stream in the read that received it, before the read pass delivers the header (takeStreamingHeadersReadyCopy())
+        and the data (takeStreamData()) received with it, and the record of the stream is removed then (qore#8130).
+
+        Serialized with the other uses of the stream's record by the session mutex @c m.
+
+        @param stream_id the stream
+        @param headers set to a copy of the stream's record (status code and headers, without the body) if its
+        header has not been delivered (the record is marked @c headers_streamed), else left empty
+        @param body receives the data that has not been delivered; the record's body is left empty
+
+        @return true if a non-CONNECT streaming stream with that ID was found
+    */
+    DLLLOCAL bool takeStreamingUndelivered(int32_t stream_id, std::unique_ptr<Http2StreamInfo>& headers,
+            std::vector<char>& body);
+
     //! Callback type for stream completion notification (HTTP/2 client multiplexing)
     /** Callback arguments:
         - \c stream_id: the completed stream ID
