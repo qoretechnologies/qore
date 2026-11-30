@@ -1,0 +1,107 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires RestClientIo
+%requires RestClient
+%requires ConnectionProvider
+
+%exec-class LentSerializationNonOwnerTest
+
+#! A sandboxed borrower of a client, a connection or a connection manager cannot get their secrets by serializing them
+#! (qore#7865)
+/** The members that hold the secrets of the classes of the modules (the options and tokens of the clients, the
+    options of the connections) are non-public members of classes that trusted code declares, which the
+    @ref sandbox_serialization "serialization rule" of the sandbox withholds from sandboxed code: the serialization
+    raises SERIALIZATION-ERROR, or gives only the public state, and the connection manager is not serializable.  The
+    test records that, so that a change to the classes (a public member, a class that opts in with SandboxSerializable)
+    that would give the secrets to a borrower fails it.
+*/
+
+const Token = "SECRET-TOKEN";
+const Password = "SECRETPW";
+const ProxyPassword = "psecret";
+
+#! the code of the borrower
+const BorrowerCode = "%modern
+#! serializes the object; returns the error, or \"data\" with the markers of the secrets that the data holds
+string sub tryser(object o) {
+    try {
+        string d = sprintf(\"%y\", o.serialize());
+        string rv = \"data\";
+        foreach string secret in (\"SECRET-TOKEN\", \"SECRETPW\", \"psecret\") {
+            if (d.find(secret) != -1) {
+                rv += \" holds:\" + secret;
+            }
+        }
+        return rv;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+#! serializes the object with the static method; returns the error, or \"data\"
+string sub trystatic(object o) {
+    try {
+        Serializable::serializeToData(o);
+        return \"data\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+class LentSerializationNonOwnerTest inherits QUnit::Test {
+    constructor() : QUnit::Test("lent objects: a borrower cannot serialize their secrets", "1.0", \ARGV) {
+        addTestCase("the clients refuse", \clientTest());
+        addTestCase("the connections give no secret", \connectionTest());
+        addTestCase("the connection manager is not serializable", \managerTest());
+        set_return_value(main());
+    }
+
+    #! a sandboxed borrower
+    private Program getBorrower() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    clientTest() {
+        Program p = getBorrower();
+        RestClientIo::RestClientIo client({"url": "http://127.0.0.1:1", "no_connect": True, "token": Token,
+            "proxy": "http://puser:" + ProxyPassword + "@127.0.0.1:1"});
+        assertEq("SERIALIZATION-ERROR", p.callFunction("tryser", client), "RestClientIo");
+        assertEq("SERIALIZATION-ERROR", p.callFunction("trystatic", client), "RestClientIo, static method");
+        RestClient::RestClient sync({"url": "http://127.0.0.1:1", "token": Token, "do_not_connect": True}, True);
+        assertEq("SERIALIZATION-ERROR", p.callFunction("tryser", sync), "RestClient");
+        assertEq("SERIALIZATION-ERROR", p.callFunction("trystatic", sync), "RestClient, static method");
+    }
+
+    connectionTest() {
+        Program p = getBorrower();
+        RestClient::RestConnection rest("rc", "", "http://user:" + Password + "@127.0.0.1:1", {},
+            {"token": Token, "proxy": "http://puser:" + ProxyPassword + "@127.0.0.1:1"});
+        assertEq("SERIALIZATION-ERROR", p.callFunction("tryser", rest), "RestConnection");
+        ConnectionProvider::HttpConnection http("hc", "", "http://user:" + Password + "@127.0.0.1:1", {},
+            {"proxy": "http://puser:" + ProxyPassword + "@127.0.0.1:1"});
+        # the public state, without a secret
+        assertEq("data", p.callFunction("tryser", http), "HttpConnection");
+    }
+
+    managerTest() {
+        Program p = getBorrower();
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "proxy_url": "http://puser:" + ProxyPassword + "@127.0.0.1:1",
+        });
+        on_exit mgr.closeAll();
+        assertEq("METHOD-DOES-NOT-EXIST", p.callFunction("tryser", mgr), "the manager has no serialize()");
+        assertEq("SERIALIZATION-ERROR", p.callFunction("trystatic", mgr), "the manager, static method");
+    }
+}
