@@ -87,6 +87,16 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
         handoffs.push(linfo);
     }
 
+    #! arms a timer of an accept operation of a listener, as an accept error that is handled late would (qore#8029); the
+    #! timer pushes to the queue when it fires
+    armAcceptTimerForTest(string owner, Queue q) {
+        AutoWriteLock al(m);
+        int id = controller.addTimerDelay(700ms, sub () {
+            q.push(True);
+        }, owner);
+        accept_timers{owner}{id.toString()} = True;
+    }
+
     #! the number of connections that the controller holds
     int getConnectionCount() {
         AutoReadLock al(m);
@@ -185,6 +195,12 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
             "is handed off with its configuration", \staleHandoffTest());
         addTestCase("a connection is refused when published under a registration that is no longer the listener's",
             \publishTest());
+        addTestCase("a connection accepted while the listener was absent is refused if an entry holds the key when it "
+            "is published", \absentTest());
+        addTestCase("a repeated stop cancels an accept timer that was armed after the first stop",
+            \repeatedStopTest());
+        addTestCase("the destructor of a stopped controller cancels an accept timer that was armed after the stop",
+            \destructorTest());
         addTestCase("a failing logger does not keep a failed submission from being reported safely",
             \submitFailureLoggerTest());
         set_return_value(main());
@@ -480,6 +496,12 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         return {"server": server, "client": client};
     }
 
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbgSetAcceptHook())");
+        }
+    }
+
     staleHandoffTest() {
         RecordingAcceptServer srv(<HttpServerOptionInfo>{});
         on_exit srv.stop();
@@ -487,8 +509,12 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         RecordingAcceptController ctrl = s.ctrl;
         hash<auto> old = s.args;
 
+        # the current registration has a configuration of its own: a request body limit that neither the earlier
+        # registration nor the parameters of an operation have
+        int BodyLimit = 123456;
         ctrl.removeListener(old.listener);
-        ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
+        ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version, SSL_VERIFY_NONE,
+            True, False, BodyLimit);
         hash<auto> cur;
         while (ctrl.submitted.size()) {
             cur = ctrl.submitted.get();
@@ -511,11 +537,12 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
             old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, cur.registration);
         hash<auto> h = ctrl.handoffs.get(HangGuard);
         assertEq(cur.registration, h.registration, "handed off with the current listener's configuration");
-        assertEq(old.http_version, h.http_version);
+        assertEq(BodyLimit, h.max_request_body_size, "the stored configuration of the matched registration is used");
         ctrl.removeListener(old.listener);
     }
 
     publishTest() {
+        checkDebug();
         RecordingAcceptServer srv(<HttpServerOptionInfo>{});
         on_exit srv.stop();
         hash<auto> s = start(srv);
@@ -543,6 +570,79 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         assertEq(0, ctrl.getConnectionCount(), "it is not published under a registration that is no longer the "
             "listener's");
         ctrl.removeListener(old.listener);
+    }
+
+    absentTest() {
+        checkDebug();
+        foreach int reg in (0, 1) {
+            # a result whose listener is absent when it is handled; an entry holds the key when the connection is
+            # published (the test hook runs in that window), whether or not the result named a registration
+            RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+            on_exit srv.stop();
+            hash<auto> s = start(srv);
+            RecordingAcceptController ctrl = s.ctrl;
+            hash<auto> old = s.args;
+            ctrl.real_complete = True;
+            on_exit ctrl.real_complete = False;
+
+            ctrl.removeListener(old.listener);
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook",
+                sub (HttpAsyncSocketIoController c, string uh) {
+                    if (c === ctrl) {
+                        ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
+                    }
+                });
+            on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook");
+
+            hash<auto> pair = socketPair();
+            on_exit pair.client.close();
+            ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+                old.target, old.ssl, old.cert, old.key, old.http_version, old.owner,
+                reg ? old.registration : 0);
+            assertFalse(pair.server.isOpen(), sprintf("the connection is closed (registration %d)", reg));
+            assertEq(0, ctrl.getConnectionCount(), "it is not published under a registration of another listener "
+                "entry");
+            ctrl.removeListener(old.listener);
+        }
+
+        # the key stays absent: the connection is published as before
+        RecordingAcceptServer srv2(<HttpServerOptionInfo>{});
+        on_exit srv2.stop();
+        hash<auto> s2 = start(srv2);
+        RecordingAcceptController ctrl2 = s2.ctrl;
+        ctrl2.real_complete = True;
+        on_exit ctrl2.real_complete = False;
+        ctrl2.removeListener(s2.args.listener);
+        hash<auto> pair2 = socketPair();
+        on_exit pair2.client.close();
+        ctrl2.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair2.server)}, s2.args.listener,
+            s2.args.target, s2.args.ssl, s2.args.cert, s2.args.key, s2.args.http_version, s2.args.owner,
+            s2.args.registration);
+        assertEq(1, ctrl2.getConnectionCount(), "published while the key stays absent");
+    }
+
+    repeatedStopTest() {
+        RecordingAcceptController c(AsyncSocketIo::getGlobalAsyncIoController(), NOTHING, {});
+        c.start();
+        c.stop();
+        Queue q();
+        c.armAcceptTimerForTest("repeated-stop", q);
+        assertEq(1, c.getTimerCount("repeated-stop"), "the timer is armed after the first stop");
+        c.stop();
+        assertEq(0, c.getTimerCount("repeated-stop"), "the repeated stop took it");
+        assertTrue(nothingArrives(q, 1500ms), "and cancelled it");
+    }
+
+    destructorTest() {
+        Queue q();
+        {
+            RecordingAcceptController c(AsyncSocketIo::getGlobalAsyncIoController(), NOTHING, {});
+            c.start();
+            c.stop();
+            c.armAcceptTimerForTest("destructor", q);
+            assertEq(1, c.getTimerCount("destructor"));
+        }
+        assertTrue(nothingArrives(q, 1500ms), "the destructor of the stopped controller cancelled the timer");
     }
 
     drainingTest() {

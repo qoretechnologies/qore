@@ -128,6 +128,10 @@ public class HttpAsyncSocketIoController {
         */
         const DefaultAcceptOps = 2;
 
+        #! the registration of a listener information that was made from the parameters of an accept operation because
+        #! its listener was absent when the result was handled (see HttpListenerInfo)
+        const RegistrationAbsent = -1;
+
         #! Timeout for synchronous poll loops (e.g., HTTP/2 response send on handler thread)
         const SyncPollTimeout = 30s;
     }
@@ -3426,8 +3430,12 @@ public class HttpAsyncSocketIoController {
         # (SSL verify flags, etc.); the match is enforced again when the connection is published
         *hash<HttpListenerInfo> linfo = matched;
         if (!linfo) {
-            # Listener was removed; use the parameters we have
+            # Listener was removed; use the parameters we have.  That the listener was absent when the result was
+            # handled is kept through the publication (the absent marker, see HttpListenerInfo.registration): if an
+            # entry holds the key by then, the connection is not published, whether or not the result named a
+            # registration (qore#8029)
             linfo = <HttpListenerInfo>{
+                "registration": RegistrationAbsent,
                 "listener": listener,
                 "target": target,
                 "ssl": ssl,
@@ -3718,7 +3726,7 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Refuses the registration of an accepted connection that the operation of an earlier registration of its
-    #! listener accepted: the listener was removed and added again under the same hash, and the connection is not
+    #! listener accepted (or whose listener was absent when the result was handled, and is present now): the listener was removed and added again under the same hash, and the connection is not
     #! served with the configuration of either registration, the socket is closed (qore#8029); the lock must be held
     /** A listener information that names no registration (the one made from the parameters of an operation, for a
         listener that was removed) is not refused here: the removal is decided by #have_removed_listeners
@@ -3728,7 +3736,14 @@ public class HttpAsyncSocketIoController {
             return False;
         }
         *hash<HttpListenerInfo> cur = listeners{linfo.listener.uniqueHash()};
-        if (!cur || cur.registration == linfo.registration) {
+        # a listener information made from the parameters of the operation, because the listener was absent when the
+        # result was handled, is refused if an entry holds the key now: the connection belongs to neither
+        # registration; while the key stays absent it is published as before
+        if (linfo.registration == RegistrationAbsent) {
+            if (!cur) {
+                return False;
+            }
+        } else if (!cur || cur.registration == linfo.registration) {
             return False;
         }
         try { sock.close(); } catch () {}
@@ -8474,7 +8489,9 @@ class HttpListenerDrainState {
 #! Internal hashdecl for listener info
 hashdecl HttpListenerInfo {
     #! The number of the registration of the listener: a listener that is removed and added again under the same
-    #! hash has another one, so that work scheduled for the earlier registration can tell it is stale
+    #! hash has another one, so that work scheduled for the earlier registration can tell it is stale; -1
+    #! (HttpAsyncSocketIoController::RegistrationAbsent) in a listener information made from the parameters of an
+    #! accept operation whose listener was absent when its result was handled
     int registration;
 
     #! The listener socket
