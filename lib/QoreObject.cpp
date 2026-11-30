@@ -3456,16 +3456,26 @@ QoreValue qore_object_private::evalBuiltinMethodWithPrivateData(const QoreMethod
     return meth->evalImpl(obj, *pd, args, rc, xsink);
 }
 
+#ifdef DEBUG
+std::atomic<uint64_t> qore_raised_private_data_lookup_count{0};
+#endif
+
 AbstractPrivateData* qore_object_private::getReferencedPrivateData(qore_classid_t key, ExceptionSink* xsink) const {
     QoreSafeVarRWReadLocker sl(rml);
 
     if (status == OS_DELETED) {
+#ifdef DEBUG
+        qore_raised_private_data_lookup_count.fetch_add(1, std::memory_order_relaxed);
+#endif
         makeAccessDeletedObjectException(xsink, theclass->getName());
         return nullptr;
     }
 
     AbstractPrivateData* d = privateData ? privateData->getReferencedPrivateData(key) : nullptr;
     if (!d) {
+#ifdef DEBUG
+        qore_raised_private_data_lookup_count.fetch_add(1, std::memory_order_relaxed);
+#endif
         // an object whose destructor is running has given up the private data of its builtin base classes (each
         // builtin base class frees its own as its destructor runs, before the destructors of the classes inherited
         // before it): the object is being deleted, which is not a class mismatch (qore#8035)
@@ -3483,6 +3493,9 @@ AbstractPrivateData* qore_object_private::tryGetReferencedPrivateData(qore_class
     QoreSafeVarRWReadLocker sl(rml);
 
     if (status == OS_DELETED) {
+#ifdef DEBUG
+        qore_raised_private_data_lookup_count.fetch_add(1, std::memory_order_relaxed);
+#endif
         makeAccessDeletedObjectException(xsink, theclass->getName());
         return 0;
     }
