@@ -25313,11 +25313,6 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
         result = toBits(QoreValue());
         return true;
     }
-    // copy() must go through dispatch_method_on_object → execCopy to create a new object; known from the method's
-    // flag, so that the call does not compare its name (issue #8060)
-    if (qore_method_private::isCopy(*method)) {
-        return false;
-    }
     // the variant of an overloaded static method called through an object is the one resolved at parse time, which
     // the arguments may not match at run time: the slow path resolves it again, as the AST call does (qore#5990)
     if (method->isStatic() && qore_method_private::get(*method)->getFunction()->numVariants() != 1) {
@@ -25326,6 +25321,12 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     const UserVariantBase* uvb = variant->getUserVariantBase();
     if (!uvb) {
         // Builtin method — fall back to slow path for proper soft type coercion
+        return false;
+    }
+    // copy() must go through dispatch_method_on_object → execCopy to create a new object (a builtin copy() has no
+    // user variant and has returned above); known from the method's flag, so that the call does not compare its name
+    // (issue #8060)
+    if (__builtin_expect(qore_method_private::isCopy(*method), 0)) {
         return false;
     }
     if (!qore_rt_method_fast_call_eligible(variant) || qore_rt_debugger_attached(uvb)) {
