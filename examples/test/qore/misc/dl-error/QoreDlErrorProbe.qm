@@ -1,0 +1,21 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# qore#8039: the source module that is loaded instead of the binary QoreDlErrorProbe.qmod, which the dynamic loader
+# refuses (see dl-error-one-line.qtest)
+
+%modern
+
+module QoreDlErrorProbe {
+    version = "1.0";
+    desc = "the source module of the dlopen() error test";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace QoreDlErrorProbe {
+    public string sub probe() {
+        return "source module";
+    }
+}

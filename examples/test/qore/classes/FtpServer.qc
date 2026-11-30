@@ -121,6 +121,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         *hash<auto> login;
         #! answer MDTM and SIZE for a directory too, as some servers do (see setDirStat())
         bool dir_stat;
+        bool machine_listings;
+        bool malformed_facts;
         #! the order of the entries of a listing: 0 = the file system's, 1 = by name, 2 = by name descending
         int list_order;
         #! the format of the long listing (LIST): "unix", "dos", "eplf" or "refused" (see setListFormat())
@@ -190,6 +192,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
     */
     setDirStat(bool v = True) {
         dir_stat = v;
+    }
+
+    #! Enables the optional MLST and MLSD commands and advertises them in FEAT
+    setMachineListings(bool enabled = True, bool malformed = False) {
+        machine_listings = enabled;
+        malformed_facts = malformed;
     }
 
     #! Sets the order of the entries of a listing (LIST and NLST)
@@ -388,6 +396,20 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             if (quit || cmd == "")
                 break;
 
+            if (cmd == "FEAT" && machine_listings) {
+                ns.send("211-Features\r\n mLsT Type*;Size*;Modify*;Perm*;\r\n UTF8\r\n211 End\r\n");
+                continue;
+            }
+            if (machine_listings && cmd =~ /^MLST(?: |$)/i) {
+                string name = (cmd =~ x/^MLST (.+)$/i)[0] ?? ".";
+                if (*hash<StatInfo> info = hstat(getPath(name))) {
+                    ns.send("250-Listing\r\n " + machineEntry(name, info) + "250 End\r\n");
+                } else {
+                    ftpSend(ns, 550, "Path unavailable");
+                }
+                continue;
+            }
+
             if (cmd =~ /^EPSV$/i) {
                 if (no_epsv) {
                     ftpSend(ns, 502, "Command not implemented.");
@@ -561,11 +583,17 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 continue;
             }
 
-            if (cmd =~ /^(LIST|NLST)/i) {
+            bool mlsd = machine_listings && cmd =~ /^MLSD(?: |$)/i;
+            if (mlsd || cmd =~ /^(LIST|NLST)/i) {
                 # a real server answers both: LIST with a long listing, NLST with bare names
                 bool long_list = cmd =~ /^LIST/i;
-                if (long_list && list_format == "refused") {
-                    ftpSend(ns, 502, "LIST not implemented.");
+                string dir_path = mlsd && cmd =~ /^MLSD /i ? getPath((cmd =~ x/^MLSD (.+)$/i)[0]) : pwd ?? "";
+                if ((long_list && list_format == "refused") || (mlsd && !is_dir(dir_path))) {
+                    if (mlsd) {
+                        ftpSend(ns, 550, "Directory unavailable");
+                    } else {
+                        ftpSend(ns, 502, "LIST not implemented.");
+                    }
                     # the data channel advertised for this listing will never carry anything
                     termWaitData(data, dcnt, \dataquit);
                     if (data.isOpen()) {
@@ -601,9 +629,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     # write a bunch of data and then exit
                     for (int i = 0; i < 200; ++i)
                         data.send(sprintf("drwxr-xr-x    2 0        0            4096 Jul 08  2016 pub_%s\n", get_random_string(5)));
-                } else if (pwd) {
+                } else if (dir_path) {
                     Dir dir();
-                    dir.chdir(pwd);
+                    dir.chdir(dir_path);
                     list<hash<DirStatInfo>> files = dir.listInfo(regex: ".*");
                     if (list_order) {
                         code sorter = int sub (hash<DirStatInfo> l, hash<DirStatInfo> r) {
@@ -612,7 +640,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                         files = list_order == 1 ? sort(files, sorter) : sort_descending(files, sorter);
                     }
                     string result;
-                    if (long_list) {
+                    if (mlsd) {
+                        map result += machineEntry($1.name, $1), files;
+                    } else if (long_list) {
                         switch (list_format) {
                             case "dos":
                                 map result += sprintf("%s %-14s %s\r\n", $1.mtime.format("MM-DD-YY  HH:mm"),
@@ -745,6 +775,14 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         if (info.type == "REGULAR") {
             return info;
         }
+    }
+
+    private string machineEntry(string name, hash<auto> info) {
+        if (malformed_facts) {
+            return "Type=file;type=dir; " + name + "\r\n";
+        }
+        return sprintf("Type=%s;Size=%d;Modify=%s;Perm=r; %s\r\n",
+            info.type == "DIRECTORY" ? "dir" : "file", info.size, gmtime(info.mtime).format("YYYYMMDDHHmmSS"), name);
     }
 
     #! Returns the target path

@@ -99,6 +99,22 @@
     @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", also where it may control the process (see
     @ref sandbox_program_process_information; <a href="https://github.com/qoretechnologies/qore/issues/8013">issue 8013</a>).
 
+    @par Util Does Not Hand Its Functional Domains to Restricted Callers
+    @ref utilintro "Util"'s network retrieval functions are in the \c NETWORK domain; local files and
+    @ref Util::tmp_location() "tmp_location()" raise \c PERMISSION-DENIED for code restricted from the file system,
+    as does \c %EVAL= for code restricted from embedded logic (see @ref util_3_0).
+
+    @par Util's serialize_to_string() Quotes Strings That Would Not Be Read Back As They Are
+    @ref Util::serialize_to_string() "serialize_to_string()" writes in quotes the strings and hash keys that
+    @ref Util::parse_to_qore_value() "parse_to_qore_value()" would read as another value (ex: \c "123"), and raises
+    \c SERIALIZATION-ERROR for one with both quote characters (see @ref util_3_0).
+
+    @par libqore's Own Calls of Its Functions Cannot Be Interposed on Linux
+    On Linux, \c libqore is linked with \c -Bsymbolic-functions (except where jemalloc is linked into it on musl), so
+    its calls of its own exported functions are direct calls: a function of \c libqore that another object defines
+    (\c LD_PRELOAD, a module or an embedding program) no longer replaces it for \c libqore's own callers; calls from
+    other objects are unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7936">issue 7936</a>).
+
     @par Restricted Code Cannot Compile Code in Unrestricted Programs
     Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse code or load
     a module in a %Program not restricted from external information: a module or an application must restrict such a
@@ -1547,6 +1563,10 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
+    @par Machine-readable FTP listings
+    @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
+    @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.
+
     @par Data-Only Serialization
     The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
     \c SERIALIZATION-ERROR before any code of its class runs, so the data never represents an object (see
@@ -2477,6 +2497,7 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - takes entry types from @ref ftppollerentries "machine-readable listings" when the server advertises MLST
       - uses the \c start_thread capability of the code that a host runs
         (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope")
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
@@ -2778,6 +2799,14 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - a %Program restricted from the network, the file system, external information, embedded logic or reflection
+        can load the module first, as it declares those functional domains (see @ref util_3_0)
+      - @ref Util::serialize_to_string() "serialize_to_string()" quotes the strings and hash keys that
+        @ref Util::parse_to_qore_value() "parse_to_qore_value()" would not read back as they are, so that they are
+        never evaluated, read from a file or converted, and raises \c SERIALIZATION-ERROR for one with both quote
+        characters (see @ref util_3_0)
+      - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads a quoted empty string at the start of the text
+        (ex: <tt>("",)</tt>) as an empty string instead of no value (see @ref util_3_0)
       - @ref Util::serialize_to_string() "serialize_to_string()" preserves one-element lists on a round trip
         through @ref Util::parse_to_qore_value() "parse_to_qore_value()"
         (<a href="https://github.com/qoretechnologies/qore/issues/7901">issue 7901</a>)
@@ -3178,6 +3207,25 @@
       from another thread or from the destructor of a class inherited after the builtin class, while the object's
       destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another
       class (<a href="https://github.com/qoretechnologies/qore/issues/8035">issue 8035</a>)
+    - a @ref WebSocketClient::WebSocketClient "WebSocketClient" no longer loses a received message when its delivery
+      callback is cleared by a disconnect while the message is being delivered: the callback is read once before it
+      is called, instead of being called as \c NOTHING, which raised \c REFERENCE-CALL-ERROR in the I/O worker
+      (<a href="https://github.com/qoretechnologies/qore/issues/8041">issue 8041</a>)
+    - on macOS, the error of a binary module that the dynamic loader refuses, and the warning of a source module loaded
+      instead, are given on one line: dyld's message continued on indented lines
+      (<a href="https://github.com/qoretechnologies/qore/issues/8039">issue 8039</a>)
+    - the deregistration hooks of a @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"
+      (@ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl() "deregisterConnectionImpl()") no longer
+      see the connection that ended in getConnectionIds() and sendAll(); a stop still waits for them
+      (<a href="https://github.com/qoretechnologies/qore/issues/8042">issue 8042</a>)
+    - an accept error that recurs at once on an open listener (as \c EMFILE does) is no longer retried at once in a
+      loop that keeps a worker of the callback dispatcher busy: the second error in a row is retried after a growing
+      delay (@ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff";
+      <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
+    - a stack overflow in the primary thread of a process with a large environment raises \c STACK-LIMIT-EXCEEDED on
+      Linux and macOS; it crashed the process, as the stack limit did not account for the arguments and environment at
+      the top of the stack (see get_stack_size();
+      <a href="https://github.com/qoretechnologies/qore/issues/8031">issue 8031</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
