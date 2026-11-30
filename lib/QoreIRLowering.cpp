@@ -24350,12 +24350,13 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
     // initial accumulator, is in the slot of its own IteratorNext, a later accumulator is the value of the fold's
     // expression (a Phi, whose incoming values are released too), and the element is in the slot of the loop's
     // IteratorNext; the Phis of the expression that give them are released with them (qore#8050)
+    // and on the normal path before the loop takes the next element (see lowerFoldlNative(), qore#8075); found before
+    // the loop's exception cleanup adds its blocks
+    qore_ir_insert_fold_phi_releases(*builder.getFunction(), body_block, body_block_count, {first_val, accum_val},
+        element_val, fold_result, header_block, next_inst, foldr->loc);
     loop_cleanup.finish(iter_val, input_list, QoreIRValue(), QoreIRValue(), foldr->loc,
         qore_ir_fold_exit_values(*builder.getFunction(), body_block, body_block_count, first_val, accum_val,
             element_val), {first_val, accum_val});
-    // and on the normal path before the loop takes the next element (see lowerFoldlNative(), qore#8075)
-    qore_ir_insert_fold_phi_releases(*builder.getFunction(), body_block, body_block_count, {first_val, accum_val},
-        element_val, fold_result, header_block, next_inst, foldr->loc);
     qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {exit_block});
 
     // Exit block: return accumulator (via phi from different sources)

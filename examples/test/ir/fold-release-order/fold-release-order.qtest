@@ -373,6 +373,8 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "fn_same_foldr: rel od3+od2; rel od1; rel od2; rel od3; result od3+od2+od1; rel od3+od2+od1",
             "fn_same_pf: rel oe1; rel oe2; rel oe1x; rel oe2x; rel oe3; rel oe1x+oe2x; rel oe3x; result oe1x+oe2x+oe3x;"
                 " rel oe1x+oe2x+oe3x",
+            "fn_foldr_h: rel of3+of2; rel of1; rel of2; rel of3; result of3+of2+of1; rel of3+of2+of1",
+            "fn_foldr_both_h: rel og3+og2; rel og1; rel og2; rel og3; result og3+og2+og1; rel og3+og2+og1",
         );
 
         #! the line of the case that the debugger dismisses with a debugger attached (the "debug" argument)
