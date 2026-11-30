@@ -1057,8 +1057,8 @@ int sub decision_of(code c) {
         q.push(new HostDtorFlag());
         HostBox x();
         HostHolder hobj();
-        # the walk reads the objects of the list from its end: q, then x
-        hobj.v = (x, q);
+        # the walk reads q, then x
+        hobj.v = (q, x);
         p.callFunction("keep", "queue-held", hobj);
         makePending(hobj, "queue-held");
         # once the read on demand has checked the queue's contents, the host pops the object from the queue: the walk's
