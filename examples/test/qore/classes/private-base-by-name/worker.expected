@@ -1,0 +1,7 @@
+direct static: "P"
+direct method: "Pm"
+call_static_method: "P"
+call_object_method: "Pm"
+static ref: "P"
+method ref: "Pm"
+private only by name: BASE-CLASS-IS-PRIVATE
