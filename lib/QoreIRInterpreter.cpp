@@ -14725,10 +14725,14 @@ dispatch_folded_step_host:
                 // element_type is the element type (e.g., bool); QoreListNode wraps it to list<bool>
                 const QoreTypeInfo* elem_type = substituteRuntimeTypeParams(
                     inst->element_type ? inst->element_type : autoTypeInfo);
-                QoreListNode* list = capacity > 0
-                    ? qore_list_private::newReserved(elem_type, static_cast<size_t>(capacity))
-                    : new QoreListNode(elem_type);
+                QoreListNode* list = new QoreListNode(elem_type);
+                // the slot owns the list before its storage is allocated: storage that cannot be allocated fails the
+                // instruction with std::bad_alloc, and the list is released with the slot (qore#7466); the map path
+                // costs what it did
                 setOwnedValueSlot(values, cleanup, inst->result.id, QoreValue(list), xsink);
+                if (capacity > 0) {
+                    qore_list_private::get(*list)->reserve(static_cast<size_t>(capacity));
+                }
                 ++ip;
                 break;
             }
