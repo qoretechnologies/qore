@@ -33,13 +33,24 @@ public:
         bool bootstrap, const std::string& criterion,
         const std::string& task, int64_t seed);
 
-    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
+    //! fits the model; the field names and the target field, if given, replace the model's only when the fit
+    //! succeeds: a fit that fails leaves the model as it was
+    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
 
     //! Classify a single row (task must be "classification")
     DLLLOCAL QoreHashNode* predictClassification(const RowVectorXd& point, ExceptionSink* xsink) const;
 
+    //! predictClassification() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreHashNode* predictClassificationLocked(const StateLock& lk,
+        const RowVectorXd& point, ExceptionSink* xsink) const;
+
     //! Predict regression for a single row (task must be "regression")
     DLLLOCAL QoreHashNode* predictRegression(const RowVectorXd& point, ExceptionSink* xsink) const;
+
+    //! predictRegression() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreHashNode* predictRegressionLocked(const StateLock& lk,
+        const RowVectorXd& point, ExceptionSink* xsink) const;
 
     //! Classify multiple rows
     DLLLOCAL QoreListNode* predictClassificationMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
@@ -52,21 +63,7 @@ public:
 
     DLLLOCAL QoreHashNode* getFeatureImportances(ExceptionSink* xsink) const;
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "RandomForest"; }
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
-    DLLLOCAL void setTargetField(const std::string& name) {
-        target_field = name;
-    }
-    DLLLOCAL const std::string& getTargetField() const {
-        return target_field;
-    }
 
     //! Get all tree data for ONNX export
     DLLLOCAL QoreListNode* getTreesData(ExceptionSink* xsink) const;
@@ -75,17 +72,37 @@ public:
     DLLLOCAL int getNumTrees() const { return n_trees; }
 
     //! Get number of features
-    DLLLOCAL int getNumFeatures() const { return n_features; }
+    DLLLOCAL int getNumFeatures() const {
+        MLStateLock lk(mtx);
+        return n_features;
+    }
 
     //! Get number of classes (0 for regression)
-    DLLLOCAL int getNumClasses() const { return n_classes; }
+    DLLLOCAL int getNumClasses() const {
+        MLStateLock lk(mtx);
+        return n_classes;
+    }
 
     //! Get class labels
     DLLLOCAL QoreListNode* getClasses(ExceptionSink* xsink) const;
 
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreRandomForest* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
+
+    DLLLOCAL std::string getTargetFieldLocked() const override {
+        return target_field;
+    }
 
 private:
     int n_trees;
@@ -105,7 +122,6 @@ private:
     std::vector<double> classes;
     std::vector<std::string> field_names;
     std::string target_field;
-    mutable std::mutex mtx;
 
     DLLLOCAL int computeMaxFeatures() const;
     DLLLOCAL QoreHashNode* predictInternal(const RowVectorXd& point,

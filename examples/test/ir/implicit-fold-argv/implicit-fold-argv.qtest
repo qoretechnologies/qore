@@ -43,6 +43,7 @@ class ImplicitFoldArgvTest inherits QUnit::Test {
             "nested: nested 66; nested_keep 10 [10, 20, 30, 10, 20, 30]; after",
             "raises: released r1; released r2; released r3; catch BODY r3 argv [\"b\"];"
                 " again 3 argv [\"b\"]; after",
+            "raises_no_handler: released n1; released n2; catch BODY; after",
             "reenter: released e1 6 6 6 [2, 4] [2, 3] \"\";"
                 " released e2 6 6 6 [2, 4] [2, 3] \"\"; reenter e3; released e3 6 6 6 [2, 4] [2, 3] \"\"; after",
             "reenter_depth2: released d111 6 6 6 [2, 4] [2, 3] \"\";"

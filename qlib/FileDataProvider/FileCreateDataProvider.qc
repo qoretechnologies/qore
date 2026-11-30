@@ -70,21 +70,58 @@ public class FileCreateDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
-        if (root.val() && lock) {
+        if (isConfined()) {
             checkPath(\req.path);
         }
         checkReadOnly("create");
 
         # the file created must be under the root directory, also if the path changes after it was checked
         # (qore#7821)
+        bool exclusive = req.exclusive ?? False;
         runConfined(sub () {
-            File f();
-            f.open2(req.path, O_CREAT | O_TRUNC | O_WRONLY, req.mode);
-            f.write(req."data");
+            FileCreateDataProvider::createFile(req.path, req."data", req.mode, exclusive);
         });
         return {
-            "path": req.path,
+            # relative to the root directory for code restricted from external information (qore#7954)
+            "path": getResponsePath(req.path),
         };
+    }
+
+    #! Creates the file of a request
+    /** @param path the path of the file
+        @param data the data of the file
+        @param mode the mode of a new file
+        @param exclusive if True, the file is created exclusively (\c O_EXCL): an existing file is never replaced,
+        also one created concurrently (qore#8069)
+
+        @throw PATH-EXISTS-ERROR \a exclusive is True and the file exists
+    */
+    private:internal static createFile(string path, data data, int mode, bool exclusive) {
+        File f();
+        if (!exclusive) {
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, mode);
+            f.write(data);
+            return;
+        }
+        try {
+            f.open2(path, O_CREAT | O_EXCL | O_WRONLY, mode);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "FILE-OPEN2-ERROR" && ex.arg == Err::EEXIST) {
+                throw "PATH-EXISTS-ERROR", sprintf("file %y already exists", path);
+            }
+            rethrow;
+        }
+        # the file was created by this request: it is removed again if it cannot be written
+        bool done;
+        on_exit {
+            if (!done) {
+                f.close();
+                unlink(path);
+            }
+        }
+        f.write(data);
+        f.close();
+        done = True;
     }
 
     #! Returns the description of a successful request message, if any

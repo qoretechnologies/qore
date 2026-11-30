@@ -673,6 +673,16 @@ bool cpp_api_program_has_sandbox() [flags=RET_VALUE_ONLY] {
     return static_cast<bool>(sm);
 }
 
+//! adds a directory to the process-wide module path as an embedding host does after the library is initialized
+/** With ModuleManager::addModuleDir(), which ignores a caller that is sandboxed or restricted: the directory is not a
+    directory of library code, which are those of the module path when the library is initialized
+
+    @param dir the directory to add
+*/
+nothing cpp_api_add_module_dir(string dir) [dom=MODULES] {
+    ModuleManager::addModuleDir(dir->c_str());
+}
+
 //! adds a namespace to the root namespace of a loaded user module's Program, as a binary module does at runtime
 /** Takes the module Program's parse ownership, as module-jni does when it attaches its \c Jni namespace to a Program
     the first time the Program's Java classes are used, and adds a new namespace through the public
@@ -919,6 +929,74 @@ int cpp_api_queue_private_refs(object queue) [flags=RET_VALUE_ONLY] {
     int refs = pd->reference_count() - 1;
     pd->deref(xsink);
     return refs;
+}
+
+//! runs a check or a wait of a module's own code in a cancellation scope made with the C++ API (issue #7941)
+/** @param timeout_ms the scope's timeout: negative for none, 0 for a scope requested at once
+    @param cancel_first if @ref True, the scope is requested with qore_cancel_scope_cancel() before the check
+    @param wait if @ref True, a wait on a pipe that never becomes readable with qore_cancellable_poll() (without a
+    timeout); otherwise a check with qore_check_cancel()
+
+    @return a hash with: \c id: the scope's ID; \c cancel, \c cancel_again: the results of the requests (if made);
+    \c raised: @ref True if an exception was raised; \c err, \c source, \c scope_id: of the exception;
+    \c own: qore_cancel_scope_owns_exception(); \c requested: qore_cancel_scope_is_requested(); \c thread_requested:
+    qore_is_thread_cancel_requested(); \c after_leave: @ref True if a check raised after the scope was left
+*/
+hash<auto> cpp_api_cancel_scope(int timeout_ms, bool cancel_first, bool wait) {
+#ifdef _QORE_HAS_CANCEL_SCOPE
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    {
+        QoreCancelScopeHelper scope(timeout_ms, "cpp scope", xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        assert(scope.get());
+        rv->setKeyValue("id", qore_cancel_scope_get_id(scope.get()), xsink);
+        if (cancel_first) {
+            rv->setKeyValue("cancel", scope.cancel("cpp cancel"), xsink);
+            rv->setKeyValue("cancel_again", scope.cancel("again"), xsink);
+        }
+        ExceptionSink xs;
+        if (wait) {
+            TestPipe p(xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            struct pollfd pfd = {p.readFd(), POLLIN, 0};
+            int rc = qore_cancellable_poll(&pfd, 1, -1, &xs, "cpp scope wait");
+            rv->setKeyValue("rc", rc, xsink);
+        } else {
+            qore_check_cancel(&xs, "cpp scope check");
+        }
+        rv->setKeyValue("raised", (bool)xs, xsink);
+        if (xs) {
+            rv->setKeyValue("err", xs.getExceptionErr().refSelf(), xsink);
+            QoreValue arg = xs.getExceptionArg();
+            if (arg.getType() == NT_HASH) {
+                const QoreHashNode* h = arg.get<const QoreHashNode>();
+                rv->setKeyValue("source", h->getKeyValue("source").refSelf(), xsink);
+                rv->setKeyValue("scope_id", h->getKeyValue("scope_id").refSelf(), xsink);
+            }
+        }
+        rv->setKeyValue("own", scope.ownsException(xs), xsink);
+        rv->setKeyValue("requested", qore_cancel_scope_is_requested(scope.get()), xsink);
+        rv->setKeyValue("thread_requested", qore_is_thread_cancel_requested(), xsink);
+        xs.clear();
+        // a reference of the caller keeps the scope's state readable after it was left
+        qore_cancel_scope* held = scope.get();
+        qore_cancel_scope_ref(held);
+        scope.leave();
+        rv->setKeyValue("cancel_after_leave", qore_cancel_scope_cancel(held, "late"), xsink);
+        rv->setKeyValue("requested_after_leave", qore_cancel_scope_is_requested(held), xsink);
+        qore_cancel_scope_deref(held);
+        ExceptionSink xs2;
+        rv->setKeyValue("after_leave", qore_check_cancel(&xs2, "after leave"), xsink);
+        xs2.clear();
+    }
+    return rv.release();
+#else
+    return xsink->raiseException("CPP-API-ERROR", "the cancellation scope API is not available");
+#endif
 }
 
 //! waits for a new pipe to become readable with qore_cancellable_poll()

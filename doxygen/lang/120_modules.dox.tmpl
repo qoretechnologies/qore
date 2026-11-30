@@ -1650,7 +1650,11 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
       @ref prepend-module-path "%prepend-module-path", nor a module loaded by its path): a module from anywhere else
       has the restrictions of the %Program that loads it.  The code after the module declaration, including
       @ref conditional_parsing "%ifdef" directives for the restricting parse options, sees the options without these
-      restrictions, as do the \c init and \c del closures.  The code that calls the module is still checked against
+      restrictions, as do the \c init and \c del closures.  The module's %Program has no
+      @ref conditional_parsing "parse defines" of the %Program that loads it, from its source as from its compiled
+      module: only %Qore's built-in defines, the defines of its parse options and those that it sets itself; the loading
+      %Program re-restricts a module through its parse options only (an @ref conditional_parsing "%ifdef" on a
+      restricting parse option after the declaration).  The code that calls the module is still checked against
       its own restrictions.  Each module declares the domains that its own code uses; the modules that it requires do
       not get them.  A declaration must not make the module's public API a way around the caller's restrictions: the
       module's public functions and methods whose effect is the restricted capability itself (changing process-wide
@@ -1930,8 +1934,10 @@ public class Lookup {
     Only restrictions can be masked: a mask cannot grant explicitly-allowed options such as
     @ref Qore::PO_ALLOW_INJECTION "PO_ALLOW_INJECTION" to modules.  The functions change what modules may do in the
     whole process, so code with @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL" cannot call them, and
-    sandboxed code (code governed by a @ref Qore::SandboxManager "SandboxManager") cannot call them either.  The
-    C++ API (\c ModuleManager::setModuleParseOptionMask() and related functions) has no such restriction.
+    code that is sandboxed or acts for sandboxed code (code governed by a @ref Qore::SandboxManager "SandboxManager",
+    the code of a sandboxed %Program also without a manager, and code that such code calls) cannot call them either
+    (\c MODULE-PARSE-OPTION-MASK-ERROR).  The C++ API (\c ModuleManager::setModuleParseOptionMask() and related
+    functions) has no such restriction.
 
     @par Example:
     @code{.py}

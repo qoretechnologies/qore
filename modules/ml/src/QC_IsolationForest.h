@@ -72,16 +72,25 @@ public:
         double threshold, int64_t seed);
 
     //! Fit on an Eigen matrix (thread-safe; blocks concurrent fit/score)
-    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink);
+    //! fits the model; the field names, if given, replace the model's only when the fit succeeds: a fit that fails
+    //! leaves the model as it was
+    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
+
+    //! fit() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL void fitLocked(const StateLock& lk,
+        const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
     //! Score a single row vector; returns anomaly score in [0, 1] (thread-safe after fitting)
     DLLLOCAL QoreHashNode* score(const RowVectorXd& point, ExceptionSink* xsink) const;
 
+    //! score() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreHashNode* scoreLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
+
     //! Score multiple rows (thread-safe after fitting)
     DLLLOCAL QoreListNode* scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const;
 
-    //! Whether the model has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
+    //! scoreMatrix() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* scoreMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
 
     DLLLOCAL std::string getAlgorithmName() const override { return "IsolationForest"; }
 
@@ -89,21 +98,28 @@ public:
     DLLLOCAL int getNumTrees() const { return n_trees; }
     DLLLOCAL int getSampleSize() const { return sample_size; }
     DLLLOCAL double getThreshold() const { return threshold; }
-    DLLLOCAL int getActualSampleSize() const { return actual_sample_size; }
+    DLLLOCAL int getActualSampleSize(const StateLock& lk) const {
+        assert(&lk.model == this);
+        return actual_sample_size;
+    }
 
     //! Get the tree ensemble as a Qore list of lists of hashes
     DLLLOCAL QoreListNode* getTrees(ExceptionSink* xsink) const;
 
-    //! Store field names for hash-based input
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
-
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QoreIsolationForest* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     int n_trees;
@@ -117,9 +133,6 @@ private:
 
     std::vector<IsolationTree> trees;
     std::vector<std::string> field_names;
-
-    //! Mutex protecting fit() against concurrent fit/score calls
-    mutable std::mutex mtx;
 
     //! Build a single isolation tree from a subsample
     DLLLOCAL IsolationTree buildTree(const MatrixXd& data, const std::vector<int>& indices);

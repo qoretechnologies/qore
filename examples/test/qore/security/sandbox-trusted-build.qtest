@@ -648,22 +648,26 @@ code sub mk() {
         return l.size();
     };
 }
-# the same allocation in a thread that the closure starts: the error of the thread is returned
+# the same allocation in a thread that the closure starts: the error of the thread is returned; the closure waits
+# without allocating (see thread_alloc() in TenantSource)
 code sub mk_thread() {
     return string sub () {
-        Qore::Thread::Queue q();
+        Qore::Thread::Counter done(1);
+        string result;
         background sub () {
+            on_exit done.dec();
             try {
                 list<string> l = ();
                 for (int i = 0; i < 200000; ++i) {
                     l += sprintf(\"composite thread entry %d with some padding to use memory\", i);
                 }
-                q.push(\"allocated\");
+                result = \"allocated\";
             } catch (hash<ExceptionInfo> ex) {
-                q.push(ex.err);
+                result = ex.err;
             }
         }();
-        return q.get();
+        done.waitForZero();
+        return result;
     };
 }
 ");
@@ -702,18 +706,22 @@ code sub mk_keeper(int n) {
         return l.size();
     };
 }
-# a closure that runs another closure in a thread that it starts, and returns its result or its error
+# a closure that runs another closure in a thread that it starts, and returns its result or its error; the closure
+# waits without allocating (see thread_alloc() in TenantSource)
 code sub mk_thread(code c) {
     return string sub () {
-        Qore::Thread::Queue q();
+        Qore::Thread::Counter done(1);
+        string result;
         background sub () {
+            on_exit done.dec();
             try {
-                q.push(sprintf(\"%y\", c()));
+                result = sprintf(\"%y\", c());
             } catch (hash<ExceptionInfo> ex) {
-                q.push(ex.err);
+                result = ex.err;
             }
         }();
-        return q.get();
+        done.waitForZero();
+        return result;
     };
 }
 auto sub run_cap(code cap, code c) {
@@ -728,22 +736,31 @@ sub release() {
     const TenantSource = SandboxedSource + "code sub outer(code cap, code inner) {
     return auto sub () { return cap(inner); };
 }
-# a closure of the tenant that allocates in a thread that it starts
+# a closure of the tenant that allocates in a thread that it starts.  The memory limit is shared by the threads of
+# the call, and a thread whose own allocation takes the account over the limit raises at its next cancellation point:
+# after it starts the thread, the closure must not allocate while the thread may be near the limit, or its own wait
+# could raise SANDBOX-MEMORY-LIMIT instead of returning the thread's error.  So it waits with Counter::waitForZero(),
+# which has no arguments (in a build, the default argument of Queue::get() is a list allocated from a new charge,
+# which borrows memory), and takes the result from a local that the thread sets before it decrements the counter,
+# which it does on exit, after its list is released
 code sub thread_alloc(int n) {
     return string sub () {
-        Qore::Thread::Queue q();
+        Qore::Thread::Counter done(1);
+        string result;
         background sub () {
+            on_exit done.dec();
             try {
                 list<string> l = ();
                 for (int i = 0; i < n; ++i) {
                     l += sprintf(\"tenant thread entry %d with some padding to use memory\", i);
                 }
-                q.push(sprintf(\"%d\", l.size()));
+                result = sprintf(\"%d\", l.size());
             } catch (hash<ExceptionInfo> ex) {
-                q.push(ex.err);
+                result = ex.err;
             }
         }();
-        return q.get();
+        done.waitForZero();
+        return result;
     };
 }
 our *list<string> kept;

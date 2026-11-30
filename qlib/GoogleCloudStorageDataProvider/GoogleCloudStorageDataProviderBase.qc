@@ -222,11 +222,40 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         return rest;
     }
 
+    private:internal {
+        #! The program of the code that created the provider (qore#7945)
+        /** Restricted code that is lent the provider is refused its connection and credentials, while restricted code
+            that created it gets them (see
+            @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check"); a copy
+            keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
+            deserializes it, which holds what was serialized
+        */
+        transient *int secret_owner = SandboxManager::getCallerProgramId();
+    }
+
     #! Returns the GCP credential context
-    /** @note public rather than private because the main provider reads it to construct its children
+    /** @throw PERMISSION-DENIED the calling code is restricted and did not create the provider: a data provider does
+        not give restricted code that it is lent the credentials of the connection that it was created from (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
     */
     hash<GcsAuthContext> getAuthContext() {
+        if (ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection(secret_owner,
+                "credential context")) {
+            SandboxManager::checkSecretAccess(secret_owner, "credential context");
+        }
         return auth;
+    }
+
+    #! Gives a child that the provider creates its owner, as the child shares its credential context (qore#7945)
+    /** The child is given the owner only if the calling code owns the child: a child that a provider that is lent
+        creates for the code that it is lent to is the owner's, and the method does not make the calling code the
+        owner of an object that it does not own
+    */
+    private giveSecretOwnerTo(GoogleCloudStorageDataProviderBase child) {
+        *int caller = SandboxManager::getCallerProgramId();
+        if (exists caller && child.secret_owner == caller) {
+            child.secret_owner = secret_owner;
+        }
     }
 
     #! Accepts a LoggerInterface object for logging (or clears it)

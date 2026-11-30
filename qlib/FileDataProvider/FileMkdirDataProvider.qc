@@ -45,7 +45,7 @@ public class FileMkdirDataProvider inherits FileDataProviderBase {
         const RequestType = new FileMkdirRequestDataType();
 
         #! Response type
-        const ResponseType = FilePathDataType;
+        const ResponseType = FileMkdirResponseDataType;
     }
 
     #! Creates the object from constructor options
@@ -70,17 +70,70 @@ public class FileMkdirDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
-        if (root.val() && lock) {
+        if (isConfined()) {
             checkPath(\req.path);
         }
         checkReadOnly("mkdir");
 
         # the directories created must be under the root directory, also if the path changes after it was checked
         # (qore#7821)
-        runConfined(sub () { mkdir(req.path, req.mode, True); });
+        bool exclusive = req.exclusive ?? False;
+        bool created = runConfined(bool sub () {
+            return FileMkdirDataProvider::makeDir(req.path, req.mode, exclusive);
+        });
         return {
-            "path": req.path,
+            # relative to the root directory for code restricted from external information (qore#7954)
+            "path": getResponsePath(req.path),
+            "created": created,
         };
+    }
+
+    #! Creates the directory of a request and its missing parent directories
+    /** The directory itself is created atomically (qore#8069): of concurrent requests for the same directory, only
+        one creates it
+
+        @param path the path of the directory
+        @param mode the mode of the directories created
+        @param exclusive if True, the directory must not exist
+
+        @return True if the directory was created, False if it existed already
+
+        @throw PATH-EXISTS-ERROR \a exclusive is True and the directory exists
+        @throw DIR-CREATE-FAILURE the directory or a parent directory cannot be created, or a file that is not a
+        directory exists at the path
+    */
+    private:internal static bool makeDir(string path, int mode, bool exclusive) {
+        # a trailing directory separator names the same directory
+        while (path.size() > 1 && path[path.size() - 1] == DirSep) {
+            path = path.substr(0, path.size() - 1);
+        }
+        # an existing directory is not created (also the root directory of a provider, whose parent directory a
+        # confined request may not reach); a directory created after this check is found by mkdir_ex() below
+        if (is_dir(path)) {
+            if (exclusive) {
+                throw "PATH-EXISTS-ERROR", sprintf("directory %y already exists", path);
+            }
+            return False;
+        }
+        string parent = dirname(path);
+        if (parent != path && parent != "." && !is_dir(parent)) {
+            mkdir_ex(parent, mode, True);
+        }
+        try {
+            mkdir_ex(path, mode);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DIR-CREATE-FAILURE" || ex.arg != Err::EEXIST) {
+                rethrow;
+            }
+            if (exclusive) {
+                throw "PATH-EXISTS-ERROR", sprintf("directory %y already exists", path);
+            }
+            if (!is_dir(path)) {
+                rethrow;
+            }
+            return False;
+        }
+        return True;
     }
 
     #! Returns the description of a successful request message, if any

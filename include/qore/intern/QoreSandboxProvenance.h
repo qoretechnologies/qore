@@ -102,6 +102,9 @@ class QoreObject;
     the code that creates it is not on the stack, so the restrictions of that code are recorded, and a builtin method
     that checks its caller when it runs applies them (qore#7039); they are restrictions of the creating code's own, so
     a detached call does not leave out the context that records them (qore#7745)
+    @param lent_state if not nullptr, set to true if the object's state is lent state (qore#7983): its class's code is
+    a module's (or spans Programs), and the code that creates it is not restricted from a domain that a host grant
+    lends, so that it can hold what that code may use (see qore_object_private::lent_state)
 
     In a detached call (qore_sandbox_call_detached()), the trusting managers that governed its caller are left out of
     the context that is returned (nullptr if nothing else is recorded); the context of restricted code, and of code
@@ -109,7 +112,7 @@ class QoreObject;
 */
 DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr,
     bool spans = false, bool* capability = nullptr, QoreSandboxContext** undetached = nullptr,
-    bool builtin_class = false);
+    bool builtin_class = false, bool* lent_state = nullptr);
 
 //! Calls code whose creations do not record the trusting sandboxes that govern its caller (qore#7745)
 /** See SandboxManager::callDetached(): refused (\c SANDBOX-CAPABILITY-ERROR) to restricted code and when a sandbox
@@ -315,6 +318,31 @@ DLLLOCAL QoreParseOptions qore_callable_origin_restrictions_po(const QoreValue v
 DLLLOCAL QoreValue qore_sandbox_call_governed(const ResolvedCallReferenceNode* factory, QoreProgram* governed,
     const QoreListNode* args, ExceptionSink* xsink);
 
+//! Returns true if the code that runs now is the host code of a SandboxManager::callGoverned() call whose sandbox owns
+//! the objects that the code creates (qore#8054)
+/** The code of the host that made the call, module code or builtin code (not the code of another Program that the
+    factory calls), in a callGoverned() call, or in a callGovernedComposed() call made by code that no sandbox governs;
+    not in a composition with a sandbox that governs the calling code (host code that serves sandboxed code, whose
+    objects no sandbox owns), also one whose policy a system-policy capability masks
+*/
+DLLLOCAL bool qore_governed_call_owns_creation();
+
+//! Implements SandboxManager::callGovernedComposed() (qore#7962)
+/** As qore_sandbox_call_governed(), except that the sandbox of the call is the composition of the sandbox that
+    governs the calling code (for each purpose: the managers that a policy check and the governance of the calling
+    code use, with the same barrier rules) and the sandbox of \a governed: never weaker than either.  The calling code
+    may be governed by a restricting sandbox; its functional domains must not be restricted.  Refused, before
+    \a factory is called, if the composition has members of different isolation domains
+
+    @param factory the host code to call
+    @param governed the Program whose sandbox is composed with the calling code's (referenced by the caller for the
+    call)
+    @param args the arguments for \a factory
+    @param xsink for exceptions: SANDBOX-CALL-GOVERNED-ERROR if the call is refused, or those of \a factory
+*/
+DLLLOCAL QoreValue qore_sandbox_call_governed_composed(const ResolvedCallReferenceNode* factory,
+    QoreProgram* governed, const QoreListNode* args, ExceptionSink* xsink);
+
 //! Returns the restrictions of the code that authored a callable value or object as parse options (qore#7056)
 /** As qore_callable_origin_restrictions_po(), without the restrictions that module or builtin code recorded when it
     created the value for the code that called it: the restrictions of a closure, function or method of a Program that
@@ -409,6 +437,7 @@ public:
 private:
     const QoreSandboxProvenanceHelper* old_boundary;
     unsigned old_depth;
+    const QoreSandboxContext* old_context;
     QoreSandboxPolicyBarrierHelper barrier;
 };
 

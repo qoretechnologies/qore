@@ -196,6 +196,18 @@ Logger sub host_logger_filter(LoggerFilter filter) {
     return l;
 }
 
+#! a filter of the host
+class HostFilter inherits LoggerFilter {
+    int eval(LoggerEvent event) {
+        return NEUTRAL;
+    }
+}
+
+#! the host creates a logger whose appender of the host has a filter of the host
+Logger sub host_logger_host_filter() {
+    return host_logger_filter(new HostFilter());
+}
+
 #! the host creates a logger whose appender of the host keeps the given callback in a member
 Logger sub host_logger_member(code cb) {
     Logger l = host_logger();
@@ -394,6 +406,12 @@ string sub controller_tenant_layout() {
     });
 }
 
+string sub controller_host_filter() {
+    return controller_takes(sub () {
+        return SandboxManager::callDetached(sub () { return host_logger_host_filter(); });
+    });
+}
+
 string sub controller_tenant_filter() {
     return controller_takes(sub () {
         return SandboxManager::callDetached(sub () { return host_logger_filter(new TFilter()); });
@@ -471,8 +489,9 @@ string sub controller_tenant_file(string path) {
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
         foreach string f in (("host_llm_factory", "host_yaml_handler", "host_location_handler", "host_logger",
-                "host_logger_data", "host_logger_layout", "host_logger_filter", "host_logger_member",
-                "host_logger_event", "host_log", "host_logger_queued", "host_logger_file", "host_pattern_layout")) {
+                "host_logger_data", "host_logger_layout", "host_logger_filter", "host_logger_host_filter",
+                "host_logger_member", "host_logger_event", "host_log", "host_logger_queued", "host_logger_file",
+                "host_pattern_layout")) {
             p.importFunction(f);
         }
         p.setSandboxManager(sm);
@@ -543,10 +562,9 @@ string sub controller_tenant_file(string path) {
         Qore::AsyncIoController::setLogger(sentinel);
         SandboxManager sm = manager(True);
         Program p = tenant(sm);
-        string tmp = make_tmp_dir("q7745-controller-logger-");
-        on_exit remove_tree(tmp);
-        string tenant_file = tmp + DirSep + "tenant.log";
-        string host_file = tmp + DirSep + "host.log";
+        TmpDir tmp("q7745-controller-logger-");
+        string tenant_file = tmp.path + DirSep + "tenant.log";
+        string host_file = tmp.path + DirSep + "host.log";
 
         # left out: the controller keeps its logger
         code refused = sub (string func, *softlist<auto> args) {
@@ -582,6 +600,9 @@ string sub controller_tenant_file(string path) {
         taken("controller_logger", True);
         # with an appender and a layout of the host
         taken("controller_host_data");
+        # with an appender of the host that has a filter of the host: the twin of the tenant filter above, so that a
+        # filter is not the reason why that logger is left out (qore#7932)
+        taken("controller_host_filter");
         # with a kept event whose arguments are data
         taken("controller_kept_event", False);
         # with a queue entry whose parameters are data

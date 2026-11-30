@@ -74,6 +74,9 @@ function(qore_aot_runtime_identity_targets)
             -P ${_QORE_MACROS_INTERN_DIR}/QoreWriteBuiltinDomainTable.cmake)
         set(_qari_domain_byproducts ${_QARI_DOMAIN_TABLE})
     endif()
+    # The target runs in every build, and its scripts rewrite their outputs only when their content changes; it touches
+    # a stamp after them, from which run_tests.sh tells whether the build has a change of a script (qore#7902).
+    set(_qari_ran ${CMAKE_BINARY_DIR}/CMakeFiles/qcc-format-version.stamp)
     add_custom_target(qcc-format-version
         ${_qari_domain_command}
         COMMAND ${CMAKE_COMMAND}
@@ -85,7 +88,8 @@ function(qore_aot_runtime_identity_targets)
             -DINPUT=${_QARI_STAMP}
             -DOUTPUT=${_QARI_HEADER}
             -P ${_QORE_MACROS_INTERN_DIR}/QoreWriteAOTRuntimeIdentity.cmake
-        BYPRODUCTS ${_qari_domain_byproducts} ${_QARI_STAMP} ${_QARI_HEADER}
+        COMMAND ${CMAKE_COMMAND} -E touch ${_qari_ran}
+        BYPRODUCTS ${_qari_domain_byproducts} ${_QARI_STAMP} ${_QARI_HEADER} ${_qari_ran}
         COMMENT "Checking the qcc format-version fingerprint and the AOT runtime identity"
         VERBATIM
     )
@@ -480,11 +484,15 @@ macro(create_git_revision)
     # Build-time refresh: re-run on every build so the embedded hash always
     # matches HEAD.  ALL ensures it runs even when no other target depends
     # on it; libqore is wired to depend on this target in CMakeLists.txt.
+    # It touches a stamp after the script, from which run_tests.sh tells whether
+    # the build has a change of the script (qore#7902).
     add_custom_target(UpdateGitRevision ALL
         COMMAND ${CMAKE_COMMAND}
             -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
             -DOUTPUT_FILE=${_git_rev_file}
             -P ${CMAKE_SOURCE_DIR}/cmake/UpdateGitRevision.cmake
+        COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/CMakeFiles/UpdateGitRevision.stamp
+        BYPRODUCTS ${CMAKE_BINARY_DIR}/CMakeFiles/UpdateGitRevision.stamp
         COMMENT "Updating git-revision.h with source revision"
         VERBATIM)
 endmacro()
@@ -741,7 +749,9 @@ endif()
 if(STL_SLIST_FOUND)
 message(STATUS "STL slist found: ${SLIST_TYPE}")
 else()
-message(WARNING "couldn't find an STL slist")
+# an expected condition, as with libc++, which has none: no Qore source includes the generated header or tests the
+# HAVE_*SLIST macros, and the header is not installed
+message(STATUS "no STL slist found (not required)")
 endif()
 
 configure_file(${CMAKE_SOURCE_DIR}/cmake/stl_slist.in

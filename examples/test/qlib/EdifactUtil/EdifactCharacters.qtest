@@ -415,7 +415,6 @@ public class EdifactCharactersTest inherits QUnit::Test {
             "function": "Antwort – é€😀",
             "notes": ("Notiz für Zürich", "zweite Notiz €"),
         };
-        # (each list has more than one element: a list of one element is read back from the cache as the element)
         # a code with a key other than ASCII
         schema.codelists.uncl = {
             "1001": {

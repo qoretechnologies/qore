@@ -44,39 +44,60 @@ public class DefaultBulkRecordInterface inherits AbstractDataProviderBulkRecordI
         self.i = i;
     }
 
+    #! Returns the next block of records, of up to the block size
+    /** Every field of a record of the block is a column, with one value for each record: a field that a record does
+        not have is @ref nothing in its row.  A block whose records all have no fields is a
+        @ref DataProviderShape::RowRecords "RowRecords" list of empty hashes, as a hash of lists with no columns cannot
+        give the number of its records; the stream ends only when the iterator has no more records (see
+        @ref dataprovider_bulk_empty_records).
+
+        @return a hash-of-lists block, a list of empty hashes, or @ref nothing if there are no more records
+
+        @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+
+        @note This call moves the internal record pointer forward, therefore multiple calls of this methods will
+        return different results as long as data is available
+
+        @since %DataProvider 3.13
+    */
+    private *auto getShapedValueImpl() {
+        list<hash<auto>> recs = ();
+        while (i.next()) {
+            push recs, i.getValue();
+            if (recs.size() >= block_size) {
+                break;
+            }
+        }
+        if (!recs) {
+            return;
+        }
+        # records with no fields have no column to give them in a hash of lists: they are kept as a list, so that
+        # each of them is counted and the stream does not end at them (qore#7980)
+        if (AbstractDataProcessor::hasOnlyEmptyRecords(recs)) {
+            return recs;
+        }
+        # issue #542: each value is one cell of its column, also a list value and NOTHING, and a field that a
+        # record does not have has no value in its row, so every column has one value for each record
+        return AbstractDataProcessor::alignedRecordsToHashList(recs);
+    }
+
     #! Returns a hash of lists according to the block size
-    /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    /** getShapedValue() does not call this method, as getShapedValueImpl() is implemented in this class; it returns
+        the next block that has a field, as a block of records that all have no fields cannot be a hash of lists
+
+        @return a hash-of-lists block or @ref nothing if there are no more records with fields
+
+        @throw INVALID-ITERATOR the iterator is not pointing at a valid element
 
         @note This call moves the internal record pointer forward, therefore multiple calls of this methods will
         return different results as long as data is available
     */
-    private *hash<string, list<auto>> getValueImpl() {
-        hash<string, list<auto>> rv;
-        int cnt = 0;
-        while (i.next()) {
-            hash<auto> rec = i.getValue();
-            # a field the records before this one did not have is a column of its own, with no value for them
-            foreach string key in (keys rec) {
-                if (!rv.hasKey(key)) {
-                    # issue #4457: make sure lists are "list<auto>" type
-                    list<auto> column = ();
-                    for (int row = 0; row < cnt; ++row) {
-                        push column, NOTHING;
-                    }
-                    rv{key} = column;
-                }
-            }
-            # issue #542: append each value as a single column cell; "+=" concatenates the elements of a
-            # list value into the column and drops NOTHING entirely, either of which misaligns the block; a field
-            # this record does not have has no value in its row, so every column has one cell per record
-            foreach string key in (keys rv) {
-                push rv{key}, rec{key};
-            }
-            if (++cnt == block_size) {
-                break;
+    private *hash<auto> getValueImpl() {
+        while (*auto block = getShapedValueImpl()) {
+            if (block.typeCode() == NT_HASH) {
+                return block;
             }
         }
-        return rv;
     }
 }
 }

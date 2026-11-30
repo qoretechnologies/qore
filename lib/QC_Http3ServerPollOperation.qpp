@@ -1567,6 +1567,16 @@ nothing Http3ServerPollOperation::onComplete(hash<SocketPollResultInfo> result) 
     }
 }
 
+//! Sets the incoming WebSocket message size limit for one registered CONNECT stream before accepting it
+/** @param session_id the QUIC session ID
+    @param stream_id the HTTP/3 stream ID
+    @param size the limit in bytes (0 uses the 16 MiB default)
+*/
+nothing Http3ServerPollOperation::setStreamWebSocketMessageLimit(int session_id, int stream_id, int size)
+        [flags=NAMED_ARGS] {
+    priv->setStreamWebSocketMessageLimit(session_id, stream_id, size > 0 ? size : 0);
+}
+
 //! Registers a Queue for stream data delivery
 /** @param session_id the QUIC session ID
     @param stream_id the QUIC stream ID

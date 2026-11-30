@@ -92,6 +92,13 @@ static void Serializable_deserializer(QoreObject& self, const QoreHashNode* sdat
 ///@{
 //! Serialize static class vars of classes serialized
 const QSF_INCLUDE_STATIC_CLASS_VARS = QSF_INCLUDE_STATIC_CLASS_VARS;
+
+//! Serialize only data: an object anywhere in the value raises \c SERIALIZATION-ERROR
+/** See @ref serializable_data_only.
+
+    @since %Qore 3.0
+*/
+const QSF_DATA_ONLY = QSF_DATA_ONLY;
 ///@}
 
 /** @defgroup qore_deserialization_flags Qore Deserialization Flags
@@ -241,6 +248,24 @@ hashdecl ListSerializationInfo {
     themselves; a reference to such an object that a custom deserialization method kept raises
     \c OBJECT-ALREADY-DELETED when it is used.
 
+    @anchor serializable_data_only
+    With the @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" flag, serialization serializes only data: an object anywhere in
+    the value, also a live @ref weak_assignment_operator "weak reference" to an object or an object reachable only
+    through a container that the value references more than once, raises \c SERIALIZATION-ERROR when the
+    serialization reaches it, before any serialization code of its class (a \c serializeMembers() method or a builtin
+    serializer) runs and before any other check of the object, so that serialized data written with this flag never
+    represents an object.  This error therefore takes the place of the errors that the object would raise otherwise,
+    such as the error for an object of a class that does not inherit @ref Qore::Serializable "Serializable" or
+    \c SHARED-OBJECT-ERROR; the errors for other values are raised as without the flag.  A value without objects is
+    serialized as without the flag, with the same output (typed containers, dates, binary values, enums, the values
+    of the plugin types of binary modules and containers referenced more than once), which ordinary deserialization
+    reads.  The methods of an object that serialize the object raise the error for the object itself.
+
+    When serialization writes to an output stream, the value is serialized completely before any data is written, so
+    an error raised while the value is serialized, such as this one, writes nothing to the stream, with or without the
+    flag; an error raised by the output stream or while the serialized data is written can leave part of the data in
+    the stream.
+
     @anchor serializable_sandboxed_code
     Sandboxed code does not get or set the non-public state of the classes that trusted code declared through
     serialization, unless a class opts in with @ref Qore::SandboxSerializable "SandboxSerializable"; see
@@ -286,6 +311,8 @@ hash<SerializationInfo> h = obj.serializeToData();
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given, as the object is not data (see
+    @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
     every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
@@ -309,6 +336,8 @@ obj.serialize(stream);
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given, as the object is not data (see
+    @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
     every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
@@ -333,6 +362,8 @@ binary b = obj.serialize();
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given, as the object is not data (see
+    @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
     every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
@@ -584,6 +615,8 @@ hash<SerializationInfo> h = serializeToData(val);
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR the value holds an object and @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see
+    @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
     every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
@@ -609,6 +642,8 @@ Serializable::serialize(val, stream);
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR the value holds an object and @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see
+    @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
     every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
@@ -634,6 +669,8 @@ binary bin = Serializable::serialize(val);
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR the value holds an object and @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see
+    @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
     every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
@@ -659,7 +696,8 @@ binary bin = Serializable::serializeTrusted(val);
 
     @return serialized data representing the value
 
-    @throw SERIALIZATION-ERROR the value cannot be serialized
+    @throw SERIALIZATION-ERROR the value cannot be serialized, also when it holds an object and
+    @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR an object of the value is shared by every %Program of the process and sandboxed code is
     in the chain of callers (see @ref sandbox_shared_objects)
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
@@ -692,7 +730,8 @@ Serializable::serializeTrusted(val, stream);
     @param output_stream an output stream where the serialized data will be written
     @param flags optional @ref qore_serialization_flags "serialization flags" as a bitfield
 
-    @throw SERIALIZATION-ERROR the value cannot be serialized
+    @throw SERIALIZATION-ERROR the value cannot be serialized, also when it holds an object and
+    @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR an object of the value is shared by every %Program of the process and sandboxed code is
     in the chain of callers (see @ref sandbox_shared_objects)
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
@@ -725,7 +764,8 @@ hash<SerializationInfo> h = Serializable::serializeTrustedToData(val);
 
     @return a serialization hash representing the value
 
-    @throw SERIALIZATION-ERROR the value cannot be serialized
+    @throw SERIALIZATION-ERROR the value cannot be serialized, also when it holds an object and
+    @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see @ref serializable_data_only)
     @throw SHARED-OBJECT-ERROR an object of the value is shared by every %Program of the process and sandboxed code is
     in the chain of callers (see @ref sandbox_shared_objects)
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted

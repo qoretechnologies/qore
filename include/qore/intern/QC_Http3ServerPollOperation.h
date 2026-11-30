@@ -324,6 +324,10 @@ public:
         return qore_socket_object_private(sock_obj).watchQuicResponseSend(session_id, stream_id, xsink);
     }
 
+    DLLLOCAL void setStreamWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size) {
+        qore_socket_object_private(sock_obj).setQuicWebSocketMessageLimit(session_id, stream_id, size);
+    }
+
     //! Drops a watch added with addResponseSendWatch() whose registration with the QUIC session failed
     DLLLOCAL void removeResponseSendWatch(const std::string& stream_key) {
         AutoLocker al(op_lock);

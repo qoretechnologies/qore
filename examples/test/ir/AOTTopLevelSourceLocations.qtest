@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 
 %modern
 %no-child-restrictions
@@ -7,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class AOTTopLevelSourceLocationsTest
@@ -45,8 +47,18 @@ class AOTTopLevelSourceLocationsTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     private string write(string dir, string name, string body) {
@@ -66,11 +78,11 @@ class AOTTopLevelSourceLocationsTest inherits QUnit::Test {
 
     #! asserts that every AOT mode reproduces the AST baseline for \a source
     private checkAllModes(string source, string dir, string what) {
-        string expected = run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, source));
+        string expected = runProgram(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, source), what + ": AST");
         assertTrue(expected.find(":-1") == -1, what + ": AST baseline has a real line: " + expected);
         foreach string mode in (AotModes) {
             string exe = compile(source, dir, mode);
-            assertEq(expected, run(sprintf("%s %s", env, exe)),
+            assertEq(expected, runProgram(sprintf("%s %s", env, exe), what + ": executable"),
                 sprintf("%s matches the AST baseline (%s)", what,
                     mode.val() ? mode : "with debug info"));
             unlink(exe);
@@ -128,10 +140,10 @@ try {
 }
 ");
         string expected = "STRIPPED-LOC:4\n";
-        assertEq(expected, run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, source)),
+        assertEq(expected, runProgram(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, source), "AST"),
             "AST baseline reports the throw line");
         string exe = compile(source, tmp.path, "--strip-source --strip-debug-info");
-        assertEq(expected, run(sprintf("%s %s", env, exe)),
+        assertEq(expected, runProgram(sprintf("%s %s", env, exe), "executable"),
             "source-stripped AOT reports the top-level throw line");
     }
 

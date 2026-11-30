@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
@@ -10,6 +11,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 
 %exec-class AOTSiblingNameCollisionTest
 
@@ -76,7 +78,8 @@ class AOTSiblingNameCollisionTest inherits QUnit::Test {
             assertEq(0, rv.rc, order.join(" ") + ": " + rv.err);
             rv = run(sprintf("%s %s", env, exe));
             assertEq(0, rv.rc, rv.err);
-            assertEq("target\n", rv.out, order.join(" "));
+            assertEq("target\n", rv.stdout, order.join(" "));
+            assertEq("", rv.stderr, order.join(" ") + ": stderr");
             unlink(exe);
         }
     }
@@ -107,10 +110,12 @@ class AOTSiblingNameCollisionTest inherits QUnit::Test {
     }
 
     #! runs a shell command; returns its exit code and its standard output and error, merged
+    #! runs a command in its default environment; returns its exit status, its output on stdout and stderr apart from
+    #! the warnings of the module loader and the native compilation trace, which are not output of the command, its
+    #! output on stdout and its other output on stderr
     private static hash<auto> run(string cmd) {
-        int rc;
-        string out = backquote(cmd + " 2>&1", \rc);
-        return {"rc": rc, "out": out, "err": out};
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        return {"rc": r.rc, "out": r.out, "err": r.out, "stdout": r.stdout, "stderr": r.stderr};
     }
 
     public {

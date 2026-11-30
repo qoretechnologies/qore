@@ -46,7 +46,7 @@ qclass HoltWinters [arg=QoreHoltWinters* hw; ns=Qore::ML; vparent=AbstractMLTime
 
 //! Creates a HoltWinters instance with the given options
 /** @param options a hash with the following keys:
-    - \c period (int, required): seasonal period length
+    - \c period (int, required): seasonal period length; 2 to 715827882
     - \c alpha (float, default 0.2): level smoothing factor (0 < alpha < 1)
     - \c beta (float, default 0.1): trend smoothing factor (0 < beta < 1)
     - \c gamma (float, default 0.3): seasonal smoothing factor (0 < gamma < 1)
@@ -100,9 +100,10 @@ HoltWinters::constructor(hash<auto> options) {
         phi = v.getAsFloat();
     }
 
-    if (period < 2) {
+    // fit() keeps a step counter of at least two periods in an int
+    if (period < 2 || period > INT32_MAX / 3) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
-            "period must be >= 2; got " QLLD, period);
+            "period must be in 2 to %d; got " QLLD, INT32_MAX / 3, period);
         return;
     }
 
@@ -170,7 +171,7 @@ hash<HoltWintersResult> HoltWinters::update(float value) {
 }
 
 //! Forecasts N steps ahead
-/** @param steps number of steps to forecast (>= 1)
+/** @param steps number of steps to forecast (1 to 2147483647)
     @return a list of forecasted float values
 
     @par Example:
@@ -178,10 +179,15 @@ hash<HoltWintersResult> HoltWinters::update(float value) {
 list<float> next_12 = hw.forecast(12);
     @endcode
 
-    @throw ML-HOLTWINTERS-ERROR model not fitted or steps < 1
+    @throw ML-HOLTWINTERS-ERROR model not fitted, \a steps out of range, or a forecast that does not fit in the
+    available memory
 */
 list<float> HoltWinters::forecast(int steps) {
-    return hw->forecast(steps, xsink);
+    if (steps < 1 || steps > INT32_MAX) {
+        xsink->raiseException("ML-HOLTWINTERS-ERROR", "steps must be in 1 to %d; got " QLLD, INT32_MAX, steps);
+        return QoreValue();
+    }
+    return hw->forecast(static_cast<int>(steps), xsink);
 }
 
 //! Returns the configured seasonal period

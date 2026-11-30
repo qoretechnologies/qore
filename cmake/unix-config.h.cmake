@@ -108,6 +108,8 @@
 #cmakedefine HAVE_REALLOC
 #cmakedefine HAVE_REALPATH
 #cmakedefine HAVE_REGCOMP
+#cmakedefine HAVE_RENAMEAT2
+#cmakedefine HAVE_RENAMEATX_NP
 #cmakedefine HAVE_ROUND
 #cmakedefine HAVE_SELECT
 #cmakedefine HAVE_SETEGID

@@ -96,4 +96,23 @@ public class IrsWorker {
         return results.get();
     }
 }
+
+#! an object that unrestricted code creates and lends to other code: its methods make what the module makes for the
+#! code that calls them (the borrower)
+public class IrsLender {
+    #! returns irs_escape_closure()
+    code closure() {
+        return irs_escape_closure();
+    }
+
+    #! returns a new IrsMakerObject
+    IrsMakerObject object() {
+        return new IrsMakerObject();
+    }
+
+    #! returns a new IrsWorker
+    IrsWorker worker() {
+        return new IrsWorker();
+    }
+}
 }

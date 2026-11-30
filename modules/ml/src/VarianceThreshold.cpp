@@ -12,28 +12,23 @@
 #include "ml_serialization.h"
 
 #include <memory>
+#include <new>
 
 QoreVarianceThreshold::QoreVarianceThreshold(double threshold)
     : threshold(threshold) {
 }
 
-void QoreVarianceThreshold::fit(const MatrixXd& X, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
-
-    if (X.rows() == 0 || X.cols() == 0) {
-        xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR",
-            "cannot fit on empty data");
-        return;
-    }
-
-    n_features = (int)X.cols();
-    variances.resize(n_features);
-    support.resize(n_features);
+//! computes the variance of each column of @p X and the features whose variance is above @p threshold
+static void vtComputeSupport(const MatrixXd& X, double threshold, VectorXd& variances, std::vector<bool>& support,
+        int& n_selected) {
+    Eigen::Index nf = X.cols();
+    variances.resize(nf);
+    support.assign(nf, false);
     n_selected = 0;
 
     // Compute per-feature variance
     VectorXd mean = X.colwise().mean();
-    for (int f = 0; f < n_features; ++f) {
+    for (Eigen::Index f = 0; f < nf; ++f) {
         double var = 0;
         for (int64_t i = 0; i < X.rows(); ++i) {
             double d = X(i, f) - mean(f);
@@ -46,28 +41,21 @@ void QoreVarianceThreshold::fit(const MatrixXd& X, ExceptionSink* xsink) {
             ++n_selected;
         }
     }
-
-    fitted = true;
 }
 
-MatrixXd QoreVarianceThreshold::transform(const MatrixXd& X,
-        ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
-
-    if (!fitted) {
-        xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR",
-            "selector has not been fitted");
+//! returns the columns of @p X that @p support selects
+static MatrixXd vtSelect(const MatrixXd& X, const std::vector<bool>& support, int n_selected,
+        ExceptionSink* xsink) {
+    MatrixXd result;
+    try {
+        result.resize(X.rows(), n_selected);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR", "not enough memory for an output of " QLLD
+            " rows of %d columns", (int64)X.rows(), n_selected);
         return MatrixXd();
     }
-    if ((int)X.cols() != n_features) {
-        xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR",
-            "input has %d features, expected %d", (int)X.cols(), n_features);
-        return MatrixXd();
-    }
-
-    MatrixXd result(X.rows(), n_selected);
     int col = 0;
-    for (int f = 0; f < n_features; ++f) {
+    for (size_t f = 0; f < support.size(); ++f) {
         if (support[f]) {
             result.col(col) = X.col(f);
             ++col;
@@ -76,17 +64,82 @@ MatrixXd QoreVarianceThreshold::transform(const MatrixXd& X,
     return result;
 }
 
+int QoreVarianceThreshold::fitAside(const MatrixXd& X, VectorXd& new_variances, std::vector<bool>& new_support,
+        int& new_selected, ExceptionSink* xsink) const {
+    if (X.rows() == 0 || X.cols() == 0) {
+        xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR",
+            "cannot fit on empty data");
+        return -1;
+    }
+    try {
+        vtComputeSupport(X, threshold, new_variances, new_support, new_selected);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR", "not enough memory to fit " QLLD " features",
+            (int64)X.cols());
+        return -1;
+    }
+    return 0;
+}
+
+void QoreVarianceThreshold::fit(const MatrixXd& X, ExceptionSink* xsink) {
+    MLStateLock lk(mtx);
+
+    // the new fit is built aside and replaces the previous one only when it is complete
+    VectorXd new_variances;
+    std::vector<bool> new_support;
+    int new_selected;
+    if (fitAside(X, new_variances, new_support, new_selected, xsink)) {
+        return;
+    }
+    n_features = (int)X.cols();
+    variances.swap(new_variances);
+    support.swap(new_support);
+    n_selected = new_selected;
+    fitted = true;
+}
+
+MatrixXd QoreVarianceThreshold::transform(const MatrixXd& X,
+        ExceptionSink* xsink) const {
+    MLStateLock lk(mtx);
+
+    if (!fitted) {
+        xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR",
+            "selector has not been fitted");
+        return MatrixXd();
+    }
+    if (X.cols() != n_features) {
+        xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR",
+            "input has " QLLD " features, expected %d", (int64)X.cols(), n_features);
+        return MatrixXd();
+    }
+    return vtSelect(X, support, n_selected, xsink);
+}
+
 MatrixXd QoreVarianceThreshold::fitTransform(const MatrixXd& X,
         ExceptionSink* xsink) {
-    fit(X, xsink);
+    MLStateLock lk(mtx);
+
+    // the fit and the transform succeed together, or the previous fit is kept
+    VectorXd new_variances;
+    std::vector<bool> new_support;
+    int new_selected;
+    if (fitAside(X, new_variances, new_support, new_selected, xsink)) {
+        return MatrixXd();
+    }
+    MatrixXd result = vtSelect(X, new_support, new_selected, xsink);
     if (*xsink) {
         return MatrixXd();
     }
-    return transform(X, xsink);
+    n_features = (int)X.cols();
+    variances.swap(new_variances);
+    support.swap(new_support);
+    n_selected = new_selected;
+    fitted = true;
+    return result;
 }
 
 QoreListNode* QoreVarianceThreshold::getVariances(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR", "not fitted");
         return nullptr;
@@ -99,7 +152,7 @@ QoreListNode* QoreVarianceThreshold::getVariances(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreVarianceThreshold::getSupport(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-VARIANCE-THRESHOLD-ERROR", "not fitted");
         return nullptr;
@@ -113,7 +166,7 @@ QoreListNode* QoreVarianceThreshold::getSupport(ExceptionSink* xsink) const {
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreVarianceThreshold::serializeState() const {
+std::vector<uint8_t> QoreVarianceThreshold::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeScalar(buf, threshold);
     MLSerialization::writeInt32(buf, n_features);

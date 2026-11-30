@@ -29,6 +29,9 @@
 #include "QC_Lasso.h"
 #include "QC_SparseMatrix.h"
 
+#include <new>
+#include <stdexcept>
+
 // Extern declarations for hashdecls (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclLassoResult;
 extern const TypedHashDecl* hashdeclLassoModelInfo;
@@ -66,7 +69,7 @@ qclass Lasso [arg=QoreLasso* lasso; ns=Qore::ML; vparent=AbstractMLRegressor];
     - \c alpha (float): regularization strength; larger values mean stronger regularization (default: 1.0)
     - \c fit_intercept (bool): whether to fit an intercept term (default: True)
     - \c normalize (bool): whether to normalize features before fitting (default: False)
-    - \c max_iter (int): maximum number of coordinate descent iterations (default: 1000)
+    - \c max_iter (int): maximum number of coordinate descent iterations; 1 to 2147483647 (default: 1000)
     - \c tol (float): convergence tolerance for the duality gap (default: 1e-4)
     - \c warm_start (bool): if True, reuse coefficients from a previous fit() as initialization (default: False)
 
@@ -79,7 +82,7 @@ Lasso::constructor(*hash<auto> options) {
     double alpha = 1.0;
     bool fit_intercept = true;
     bool normalize = false;
-    int max_iter = 1000;
+    int64 max_iter = 1000;
     double tol = 1e-4;
     bool warm_start = false;
 
@@ -99,7 +102,7 @@ Lasso::constructor(*hash<auto> options) {
         }
         v = options->getKeyValue("max_iter");
         if (!v.isNullOrNothing()) {
-            max_iter = static_cast<int>(v.getAsBigInt());
+            max_iter = v.getAsBigInt();
         }
         v = options->getKeyValue("tol");
         if (!v.isNullOrNothing()) {
@@ -115,8 +118,8 @@ Lasso::constructor(*hash<auto> options) {
         xsink->raiseException("ML-LASSO-ERROR", "alpha must be >= 0; got %f", alpha);
         return;
     }
-    if (max_iter <= 0) {
-        xsink->raiseException("ML-LASSO-ERROR", "max_iter must be > 0; got %d", max_iter);
+    if (max_iter < 1 || max_iter > INT32_MAX) {
+        xsink->raiseException("ML-LASSO-ERROR", "max_iter must be 1 to 2147483647; got " QLLD, max_iter);
         return;
     }
     if (tol <= 0.0) {
@@ -124,7 +127,8 @@ Lasso::constructor(*hash<auto> options) {
         return;
     }
 
-    self->setPrivate(CID_LASSO, new QoreLasso(alpha, fit_intercept, normalize, max_iter, tol, warm_start));
+    self->setPrivate(CID_LASSO, new QoreLasso(alpha, fit_intercept, normalize, static_cast<int>(max_iter), tol,
+        warm_start));
 }
 
 //! Creates a copy of the Lasso
@@ -206,9 +210,7 @@ nothing Lasso::fit(list<hash<auto>> data, string target_field) {
         y(i) = target_v.getAsFloat();
     }
 
-    lasso->setFieldNames(feat_names);
-    lasso->setTargetField(target);
-    lasso->fit(X, y, xsink);
+    lasso->fit(X, y, xsink, &feat_names, &target);
 }
 
 //! Trains the model on a numeric feature matrix and target vector
@@ -238,17 +240,14 @@ nothing Lasso::fitMatrix(list<list<float>> X, list<float> y) {
     @throw ML-LASSO-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<LassoResult> Lasso::predict(hash<auto> record) {
-    const std::vector<std::string>& feat_names = lasso->getFieldNames();
-    if (feat_names.empty()) {
-        xsink->raiseException("ML-LASSO-ERROR",
-            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*lasso);
+    RowVectorXd point;
+    if (lasso->getRecordRow(lk, record, point, "ML-LASSO-ERROR",
+            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, feat_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return lasso->predict(point, xsink);
+    return lasso->predictLocked(lk, point, xsink);
 }
 
 //! Predicts target values for multiple rows in matrix form
@@ -371,5 +370,12 @@ nothing Lasso::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list<float> y) 
     if (*xsink) {
         return QoreValue();
     }
-    lasso->fitSparse(X->getMatrix(), target, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        lasso->fitSparse(X->getMatrix(), target, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-LASSO-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-LASSO-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }

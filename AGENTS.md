@@ -168,6 +168,10 @@
   code 159; the valgrind log shows "Process terminating with default action of signal 31 (SIGSYS)").  This happens
   with or without a Qore signal handler, at any wake-up including the one at exit; seen with valgrind 3.25.1 (musl)
   and 3.26.0 (glibc).
+- Run the tests and code that read or write Parquet or Arrow IPC data with the dataframe module with
+  `ARROW_DEFAULT_MEMORY_POOL=system` under valgrind: the module allocates every Arrow buffer from Arrow's default
+  memory pool, mimalloc in the Debian and Ubuntu Arrow packages, and valgrind reports an `Invalid free()` for every
+  block of mimalloc, as it intercepts `free()` there but not `mi_malloc_aligned()` (#6210).
 - A test of signal handling skips under `-b` (`HAVE_SIGNAL_HANDLING` is `False`).  To check one under valgrind, use a
   verification build whose `QORE_STATUS_SIGNAL` (`include/qore/intern/QoreSignal.h`) is another signal, such as
   `SIGUSR2`; never commit that change.

@@ -31,7 +31,10 @@ public class DataProviderBulkRecordIterator inherits AbstractDataProviderRecordI
         AbstractDataProviderBulkRecordInterface bulk;
 
         #! The current iterator for the current block
-        HashListIterator i;
+        /** a @ref Qore::HashListIterator "HashListIterator" for a hash-of-lists block, or a
+            @ref Qore::ListIterator "ListIterator" for a block of records that all have no fields
+        */
+        AbstractIterator i;
 
         #! Valid flag
         bool valid = True;
@@ -110,14 +113,24 @@ public class DataProviderBulkRecordIterator inherits AbstractDataProviderRecordI
         if (i && i.next()) {
             return True;
         }
-        *hash<string, auto> block = bulk.getValue();
-        if (!block || !block.firstValue().lsize()) {
-            remove i;
-            valid = False;
-            return False;
+        *auto block = bulk.getShapedValue();
+        if (exists block) {
+            # a block of records that all have no fields is a list of empty hashes; it does not end the stream
+            # (qore#7980)
+            if (AbstractDataProcessor::hasOnlyEmptyRecords(block)) {
+                i = new ListIterator(block);
+                return i.next();
+            }
+            hash<auto> h = AbstractDataProviderBulkRecordInterface::toHashList(block);
+            if (h && h.firstValue().lsize()) {
+                i = new HashListIterator(h);
+                return i.next();
+            }
         }
-        i = new HashListIterator(block);
-        return i.next();
+        # a block with no records ends the stream
+        remove i;
+        valid = False;
+        return False;
     }
 
     #! Retrieves the next record if the iterator is valid
