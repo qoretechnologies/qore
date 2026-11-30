@@ -196,7 +196,9 @@ public class ModelRegistry {
         al.unlock();
         if (op == "quantize") {
             # the quantizer writes its script and runs Python outside of the directory; the options that name a
-            # program or a file were refused above
+            # program or a file were refused above; the models that it inspects are confined to the directory
+            # (qore#6943)
+            args[2].inspection_root = dir;
             return ModelRegistry::callOnnxTool(op, args);
         }
         # the files that the ONNX runtime uses (the files that its session options name, the external data of the
@@ -231,6 +233,11 @@ public class ModelRegistry {
         caller runs it itself, so that the policy of a sandbox that governs it applies
     */
     private:internal static auto runOnnxTool(string op, list<auto> args) {
+        if (op == "quantize") {
+            # the quantizer runs Python: judged here, for the code that called the registry, as the capability's code
+            # is the registry's own (qore#6943)
+            check_caller_domain_access(DOM_EXTERNAL_PROCESS, "running the Python quantization program");
+        }
         *code run = onnx_tool;
         # also in a method of a registry that the host lent to such code: the tools judge the code that it is lent to
         if (run && SandboxManager::isLentToRestricted(DOM_FILESYSTEM) && !SandboxManager::isSandboxed()) {
