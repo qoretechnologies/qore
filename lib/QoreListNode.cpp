@@ -1133,6 +1133,11 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
         }
         return nl.release();
     }
+    // the storage of the result is allocated before any value is evaluated: a push that grew the list could fail with
+    // std::bad_alloc after the evaluated value had left its holder, which then lost it (qore#8009)
+    if (length) {
+        nl->priv->reserve(length);
+    }
     for (size_t i = 0; i < length; ++i) {
         QoreValue v = qore_list_eval_entry(entry[i], xsink);
         if (*xsink) {
@@ -1141,6 +1146,8 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
             return nullptr;
         }
         //printd(5, "qore_list_private::eval() %d: '%s'\n", i, v->getFullTypeName());
+        // the push does not grow the list
+        assert(i + 1 < nl->priv->allocated);
         nl->push(v, xsink);
         assert(!*xsink);
     }
