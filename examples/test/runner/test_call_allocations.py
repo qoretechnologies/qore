@@ -16,8 +16,8 @@ background compilation of the tiered mode is done before the loop's steady state
 The counts are counts of calls, which do not depend on the load of the host or on the layout of the heap.  A function
 that allocates in every call (it builds a string) shows that the count sees the allocations.
 
-A call whose argument's type is not known to be the type of the parameter when it is parsed (an object, an int or a
-string read from a list, which can give NOTHING) is matched at run time: the IR interpreter's generic call code and the
+A call of a function of two variants whose arguments have no type when it is parsed (an object, an int or a string
+read from a list<auto>) is matched at run time: the IR interpreter's generic call code and the
 native code's call helper built a new argument list for it, the generic call code also a copy of the call's node, and
 the helper an exception sink, in every call (3 calls of operator new and 5 of malloc).  They take the list from the
 thread's spare implicit argument lists now, which get it back when the called code kept no reference to it (qore#8056),
@@ -78,22 +78,30 @@ RUNTIME_MATCHED_GROWING_NARGS = 16
 
 
 def runtime_matched_script(kind, nargs=1):
-    """Returns a script that calls a function of nargs parameters ENV.N times with arguments read from a list, which
-    the parameters' type does not accept when the call is parsed, so that the call is matched at run time
-    (qore#8056): objects, ints or strings, in a function (L=fn) or at the top level (L=top)"""
-    decl, param, body = {
-        "object": ("class T { public { int v = 1; } }\nlist<T> l = (new T(), new T(), new T(), new T());",
-                   "T o", "return o.v;"),
-        "int": ("list<int> l = (1, 2, 3, 4);", "int x", "return x;"),
-        "string": ('list<string> l = ("a" + 1, "b" + 2, "c" + 3, "d" + 4);', "string s", "return s.size();"),
+    """Returns a script that calls a function of nargs parameters ENV.N times with arguments read from a list<auto>,
+    whose values have no type when the call is parsed, of a function with two variants that differ in the type of
+    the first parameter, so that the variant of the call is matched at run time (qore#8056): objects, ints or
+    strings, in a function (L=fn) or at the top level (L=top)
+
+    A function of a single variant is not enough: its call is compiled as a direct call, which checks the types of
+    the arguments at run time and makes no argument list, so its cells would measure no call matched at run time"""
+    decl, param, body, other = {
+        "object": ("class T { public { int v = 1; } }\nlist<auto> l = (new T(), new T(), new T(), new T());",
+                   "T o", "return o.v;", "string"),
+        "int": ("list<auto> l = (1, 2, 3, 4);", "int x", "return x;", "string"),
+        "string": ('list<auto> l = ("a" + 1, "b" + 2, "c" + 3, "d" + 4);', "string s", "return s.size();", "bool"),
     }[kind]
     # the first parameter is the one that the body reads; the others take the same kind of value
     ptype, pname = param.split()
-    params = ", ".join([param] + ["%s %s%d" % (ptype, pname, k) for k in range(1, nargs)])
+    rest = "".join(", %s %s%d" % (ptype, pname, k) for k in range(1, nargs))
+    params = param + rest
+    # the other variant, which the calls do not match: its first parameter takes another type
+    other_params = "%s %s%s" % (other, pname, rest)
     args = ", ".join("l[(i + %d) %% 4]" % k if k else "l[i % 4]" for k in range(nargs))
     return """%%modern
 %(decl)s
 int sub f(%(params)s) { %(body)s }
+int sub f(%(other_params)s) { return -1; }
 int sub run(int n) {
     int t = 0;
     for (int i = 0; i < n; ++i) {
@@ -110,7 +118,7 @@ if (ENV.L == "fn") {
         t += f(%(args)s);
     }
 }
-""" % {"decl": decl, "params": params, "body": body, "args": args}
+""" % {"decl": decl, "params": params, "other_params": other_params, "body": body, "args": args}
 
 
 def call_script(nargs, allocating=False, distinct=False):
