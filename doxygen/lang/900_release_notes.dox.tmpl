@@ -2231,6 +2231,11 @@
     \c qore_register_program_cleanup_callback() lets a module release data it caches for a %Program's declarations
     (<a href="https://github.com/qoretechnologies/qore/issues/5517">issue 5517</a>).
 
+    @par C++ API: Finalizing a Builtin Class Without a Namespace
+    \c QoreClass::finalizeBuiltinWithoutRegistration() lets a @ref binary_modules "binary module" finalize a builtin
+    class that it does not add to a namespace, so that the subclasses created before the class was complete get its
+    members (<a href="https://github.com/qoretechnologies/qore/issues/7701">issue 7701</a>).
+
     @par Builtin Classes Can Hold Undeclared Members in External Storage
     A builtin class can handle writes to its undeclared members with a callback registered with
     \c QoreClass::setMemberWriteGate(), and its \c memberGate() method and write gate are inherited by %Qore
@@ -3415,6 +3420,9 @@
       as a class created from Java by the \c jni module) gets the ancestors that the parent class gets afterwards,
       so that its objects are instances of them and keep their private data
       (<a href="https://github.com/qoretechnologies/qore/issues/7614">issue 7614</a>)
+    - such a subclass also gets the members of the parent class and of its later ancestors when the parent class is
+      registered, so that its objects initialize and find them
+      (<a href="https://github.com/qoretechnologies/qore/issues/7701">issue 7701</a>)
     - if allocation fails while @ref Qore::Program::importClass() "Program::importClass()" imports a class or while
       %Qore copies the classes of a %Program's namespace, it releases the copies made and leaves the source unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>, issues #7840 and #7841)

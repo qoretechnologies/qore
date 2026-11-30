@@ -1095,7 +1095,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
     // the values for members held in external storage are written with their setters, without the object lock
     ReferenceHolder<QoreHashNode> rest(xsink);
     ReferenceHolder<QoreHashNode> ext(xsink);
-    if (qore_class_private::get(*theclass)->has_member_accessors && !h->empty()) {
+    if (qore_class_private::get(*theclass)->mayHaveMemberAccessors() && !h->empty()) {
         rest = h->copy();
         takeAccessorMembersForMerge(*rest, ext);
         h = *rest;
@@ -1577,7 +1577,7 @@ QoreValue qore_update_shared_object(QoreObject* obj, q_shared_object_update_t up
 
 void qore_object_private::takeAccessorMembersForMerge(QoreHashNode* h, ReferenceHolder<QoreHashNode>& ext) const {
     const qore_class_private* cls = qore_class_private::get(*theclass);
-    if (!cls->has_member_accessors) {
+    if (!cls->mayHaveMemberAccessors()) {
         return;
     }
     // collect the keys first, as the hash is modified
@@ -2548,7 +2548,7 @@ void qore_object_private::takeMembers(QoreLValueGeneric& rv, LValueHelper& lvh, 
     }
     // members held in external storage are taken one at a time, as their accessors and gates run without locks; so
     // are the members of an object whose lock the lvalue holds, as it is a member of the object itself (qore#7107)
-    if (theclass->hasMemberWriteGate() || qore_class_private::get(*theclass)->has_member_accessors
+    if (theclass->hasMemberWriteGate() || qore_class_private::get(*theclass)->mayHaveMemberAccessors()
             || qore_auto_vlock_ops(&lvh.vl).getRWL() == &rml) {
         takeExternalMembers(rv, lvh, l, for_delete);
         return;
@@ -4425,7 +4425,7 @@ bool qore_object_private::memberReadRunsNoCode(const char* mem) const {
 bool qore_object_private::tryReadUniqueWeakMember(const std::string& name, QoreValue& result) {
     const qore_class_private* cls = qore_class_private::get(*theclass);
     // A gate, accessor or notification can run user code as part of ordinary lvalue navigation.
-    if (cls->member_write_gate || cls->memberGate || cls->has_member_accessors || cls->memberNotification) {
+    if (cls->member_write_gate || cls->memberGate || cls->mayHaveMemberAccessors() || cls->memberNotification) {
         return false;
     }
     const qore_class_private* reader_ctx = runtime_get_class();

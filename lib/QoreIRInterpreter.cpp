@@ -26696,7 +26696,7 @@ static __attribute__((noinline, cold)) QoreValue plusEqualsWeakObject(LValueHelp
         // released its lock when it holds that of the object merged into or merged from (qore#7107), and before the
         // setters of members held in external storage run
         const QoreVarRWLock* vl_lock = qore_auto_vlock_ops(&v.getAutoVLock()).getRWL();
-        if (qore_class_private::get(*o->getClass())->has_member_accessors
+        if (qore_class_private::get(*o->getClass())->mayHaveMemberAccessors()
                 || (vl_lock && (vl_lock == &qore_object_private::get(*o)->rml
                     || (rtype == NT_OBJECT && vl_lock == &qore_object_private::get(*right.get<QoreObject>())->rml)))) {
             // the lvalue releases its locks and temporaries here; the object is kept by the reference taken above,
@@ -26968,7 +26968,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
         // type is needed only with accessor members or such a lock, so a merge into an object in a local variable
         // costs nothing more
         const QoreVarRWLock* vl_lock = qore_auto_vlock_ops(&v.getAutoVLock()).getRWL();
-        bool accessors = qore_class_private::get(*o->getClass())->has_member_accessors;
+        bool accessors = qore_class_private::get(*o->getClass())->mayHaveMemberAccessors();
         if (accessors || vl_lock) {
             qore_type_t rtype = right.getType();
             // a merge that can bind a reference element binds it before it takes the object's lock, and with no
@@ -27231,7 +27231,7 @@ static __attribute__((noinline, cold)) QoreValue minusEqualsWeakObject(LValueHel
         const qore_class_private* cls = qore_class_private::get(*o->getClass());
         // as for an object that the lvalue holds (doMinusEqualsOnLValue()): the members are removed after the lvalue
         // has released the object's lock when it holds it (qore#7107), and before a member gate or an accessor runs
-        if (cls->has_member_accessors || cls->member_write_gate
+        if (cls->mayHaveMemberAccessors() || cls->member_write_gate
                 || qore_auto_vlock_ops(&v.getAutoVLock()).getRWL() == &qore_object_private::get(*o)->rml) {
             // the lvalue releases its locks and temporaries here; the object is kept by the reference taken above,
             // which becomes the value of the operator, and is released with no lock held
@@ -27422,7 +27422,7 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
             const qore_class_private* cls = qore_class_private::get(*o->getClass());
             // the lvalue holds the object's lock when it is a member of the object itself (`t.o = t; t.o -= "a"`):
             // the members are then removed after the lvalue has released it (qore#7107)
-            if (cls->has_member_accessors || cls->member_write_gate
+            if (cls->mayHaveMemberAccessors() || cls->member_write_gate
                     || qore_auto_vlock_ops(&v.getAutoVLock()).getRWL() == &qore_object_private::get(*o)->rml) {
                 return removeExternalObjectMembers(v, o, right, xsink);
             }

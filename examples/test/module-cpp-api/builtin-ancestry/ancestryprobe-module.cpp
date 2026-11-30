@@ -63,6 +63,31 @@
     - <tt>AncestryProbe::copyResolve()</tt>: the classes of a scenario are copied and the copies are resolved as the
       copy of a whole namespace does, with the libqore debug function \c qore_dbg_copy_and_resolve_classes(), while
       the parent class of a class is still getting base classes and once it is complete (qore#7704)
+    - <tt>AncestryProbe::lateMembers(bool virt)</tt>: \c A gets a later ancestor with a member with an initial value,
+      and a member of its own after it is closed and before it is registered (as the jni module adds the fields of a
+      Java class); the members of \c A, \c B and \c C (created in the gap) and their objects (qore#7701)
+    - <tt>AncestryProbe::memberReaders(int n)</tt>: \c A gets \a n later ancestors, each with a member, while another
+      thread reads the members of \c B; in a debug build, the reader holds an iterator of the members of \c B made
+      before \c A is complete and reads it, the new members and an object of \c B while the completion holds the new
+      members published (the libqore test hook \c qore_dbg_set_member_publish_hook()) (qore#7701)
+    - <tt>AncestryProbe::openIntermediate(bool a_first)</tt>, <tt>AncestryProbe::twoOpenParentsMembers(bool
+      a1_first)</tt>: the members of a subclass of an open class that inherits an open class, and of a subclass of
+      two open classes, completed in either order (qore#7701)
+    - <tt>AncestryProbe::contextStorageRace()</tt>: the list of the members that a class context has a storage of
+      in an object of \c B, built by another thread while \c A is completed, is not cached (qore#7701)
+    - <tt>AncestryProbe::abandonedParent()</tt>: a parent class that is not registered but finalized with
+      QoreClass::finalizeBuiltinWithoutRegistration() completes the members of its subclass (qore#7701)
+    - <tt>AncestryProbe::lateAccessor()</tt>, <tt>AncestryProbe::copyAccessorRace(Program target, code cb)</tt>: a
+      later ancestor with a member with accessors, read by B and C, and by an import copy of B made while another
+      thread completes A (qore#7701)
+    - <tt>AncestryProbe::gapObject()</tt>: an object of B created in the gap, used once A is complete (qore#7701)
+    - <tt>AncestryProbe::hiddenMember(string mode)</tt>: a member of B that A declares private:internal and an
+      ancestor of A declares as well, built again as in a B created once A is complete (qore#7701)
+    - <tt>AncestryProbe::retiredCopy(code cb)</tt>: an import copy of B made in the gap is retired before A is
+      complete (qore#7701)
+    - <tt>AncestryProbe::copyInGap(Program target, code cb, bool abstract)</tt>: \c B is imported into \a target by
+      \a cb in the gap; the copy gets the members and abstract methods of the later ancestors of \c A once \c A is
+      complete (qore#7701, qore#7702)
 
     Qore Programming Language
 
@@ -97,6 +122,7 @@
 #include <vector>
 #include <cassert>
 #include <condition_variable>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
@@ -1679,6 +1705,965 @@ QoreValue f_copy_resolve(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsi
     copy_resolve(copy_and_resolve, classes, c, "complete", **rv, xsink);
     return rv.release();
 }
+
+//! returns true if the member map of \a qc has a member with the name \a name (its own or an inherited one:
+//! QoreClass::findLocalMember() searches the class's member map, which has the inherited members too)
+bool class_has_member(const QoreClass& qc, const char* name) {
+    return qc.findLocalMember(name) != nullptr;
+}
+
+//! returns the number of the members that \a qc declares (QoreClassMemberIterator skips the inherited ones, but
+//! walks the whole member map)
+int64 class_member_count(const QoreClass& qc) {
+    int64 n = 0;
+    QoreClassMemberIterator i(qc);
+    while (i.next()) {
+        ++n;
+    }
+    return n;
+}
+
+//! returns the value of the member \a name of \a obj as an integer, -1 if it has no value
+int64 object_member_int(QoreObject& obj, const char* name, ExceptionSink* xsink) {
+    ValueHolder v(obj.getReferencedMemberNoMethod(name, xsink), xsink);
+    return v->isNothing() ? -1 : v->getAsBigInt();
+}
+
+//! returns the error of the exception that QoreClass::runtimeCheckInstantiateClass() raises for \a qc, or an empty
+//! string if the class can be instantiated
+QoreStringNode* instantiate_error(const QoreClass& qc) {
+    ExceptionSink xs;
+    if (!qc.runtimeCheckInstantiateClass(&xs)) {
+        return new QoreStringNode;
+    }
+    QoreValue err = xs.getExceptionErr();
+    QoreStringNode* rv = new QoreStringNode(err.getType() == NT_STRING ? err.get<const QoreStringNode>()->c_str()
+        : "?");
+    xs.clear();
+    return rv;
+}
+
+//! adds to \a rv, with the prefix \a prefix: for each member of \a names, \c <prefix>_has_<name> (if the member map
+//! of \a qc has it) and \c <prefix>_obj_<name> (its value in a new object of \a qc, -1 if none); \c <prefix>_error is
+//! the error of the exception raised if an object cannot be created, or an empty string; no object is created if the
+//! class cannot be instantiated (a debug build asserts that it can when an object is created)
+void check_members(QoreClass& qc, const std::string& prefix, const std::vector<const char*>& names, QoreHashNode& rv,
+        ExceptionSink* xsink) {
+    for (const char* n : names) {
+        rv.setKeyValue(prefix + "_has_" + n, class_has_member(qc, n), xsink);
+    }
+    {
+        ReferenceHolder<QoreStringNode> err(instantiate_error(qc), xsink);
+        if (!err->empty()) {
+            rv.setKeyValue(prefix + "_error", err.release(), xsink);
+            return;
+        }
+    }
+    ExceptionSink xs;
+    ReferenceHolder<QoreObject> obj(qc.execConstructor(nullptr, &xs), &xs);
+    std::string error;
+    if (xs) {
+        QoreValue err = xs.getExceptionErr();
+        error = err.getType() == NT_STRING ? err.get<const QoreStringNode>()->c_str() : "?";
+        xs.clear();
+    } else {
+        for (const char* n : names) {
+            rv.setKeyValue(prefix + "_obj_" + n, object_member_int(**obj, n, xsink), xsink);
+        }
+        obj->doDelete(xsink);
+    }
+    rv.setKeyValue(prefix + "_error", new QoreStringNode(error), xsink);
+}
+
+
+//! AncestryProbe::lateMembers(bool virt): the members of the later ancestors of a class that a subclass inherited
+//! while the class got base classes (qore#7701)
+/** A gets a later ancestor with a member with an initial value, and a member of its own after it is closed and before
+    it is registered, as the jni module adds the fields of a Java class after initializeBuiltin(); B and C (a subclass
+    of B) are created in the gap
+*/
+QoreValue f_late_members(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    bool virt = HARD_QORE_VALUE_BOOL(args, 0);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* early = s.create("Early");
+    early->addMember("earlyMember", Public, bigIntTypeInfo, QoreValue(1), xsink);
+    s.add(early);
+    QoreClass* late = s.create("LateM");
+    late->addMember("lateMember", Public, bigIntTypeInfo, QoreValue(LateValue), xsink);
+    s.add(late);
+    QoreClass* a = s.create("A");
+    a->addMember("aMember", Public, bigIntTypeInfo, QoreValue(2), xsink);
+    a->addBaseClass(early, virt);
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a, virt);
+    b->addMember("bMember", Public, bigIntTypeInfo, QoreValue(3), xsink);
+    b->initializeBuiltin();
+    s.add(b);
+    QoreClass* c = s.create("C");
+    c->addBaseClass(b, virt);
+    c->initializeBuiltin();
+    s.add(c);
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("b_late_before", class_has_member(*b, "lateMember"), xsink);
+    a->addBaseClass(late, virt);
+    a->initializeBuiltin();
+    // A is closed: it gets a member of its own before it is registered (the jni module's populateQoreClass())
+    if (a->addMember("aField", Public, bigIntTypeInfo, QoreValue(5), xsink)) {
+        return QoreValue();
+    }
+    s.add(a);
+    std::vector<const char*> names = {"earlyMember", "aMember", "lateMember", "aField"};
+    check_members(*a, "a", names, **rv, xsink);
+    names.push_back("bMember");
+    check_members(*b, "b", names, **rv, xsink);
+    check_members(*c, "c", names, **rv, xsink);
+    // the data of B and C are final once A is complete (debug builds: qore_dbg_class_data_final())
+    if (final_query_t is_final = reinterpret_cast<final_query_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_data_final"))) {
+        rv->setKeyValue("b_data_final", is_final(b), xsink);
+        rv->setKeyValue("c_data_final", is_final(c), xsink);
+    }
+    return rv.release();
+}
+
+//! the test hook of memberReaders(): called after the new members of a subclass are published, with the lock of the
+//! completion held (see qore_dbg_set_member_publish_hook())
+void member_publish_hook(const QoreClass* qc) {
+    ReaderHandshake* h = reader_handshake;
+    if (!h || qc != h->target) {
+        return;
+    }
+    h->set(ReaderState::Published);
+    h->wait(ReaderState::ReaderDone);
+}
+
+//! returns the libqore function that sets the test hook of the publication of the members of a subclass completed
+//! (debug builds only), or nullptr
+hook_setter_t get_member_hook_setter() {
+    return reinterpret_cast<hook_setter_t>(dlsym(RTLD_DEFAULT, "qore_dbg_set_member_publish_hook"));
+}
+
+//! the results of the reader thread of memberReaders()
+struct MemberReaderResult {
+    //! the number of members declared by the class of the iterator made before the change, read after it
+    int64 old_seen = -1;
+    //! the number of members declared by the class of an iterator made after the change
+    int64 new_seen = -1;
+    //! the number of the later members found by name after the change
+    int64 found = -1;
+    //! the number of the later members of an object created after the change with their initial values
+    int64 obj_found = -1;
+    //! true if the reader failed with an exception
+    bool failed = false;
+};
+
+//! AncestryProbe::memberReaders(int n): A gets \a n later ancestors, each with a member with an initial value, while
+//! another thread reads the members of B, a subclass created in the gap (qore#7701)
+QoreValue f_member_readers(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    int64 n = HARD_QORE_VALUE_INT(args, 0);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    std::vector<QoreClass*> lates;
+    std::vector<std::string> names;
+    lates.reserve(n);
+    names.reserve(n);
+    for (int64 i = 0; i < n; ++i) {
+        QoreClass* qc = s.create("L");
+        names.push_back("late" + std::to_string(i));
+        if (qc->addMember(names.back().c_str(), Public, bigIntTypeInfo, QoreValue(i), xsink)) {
+            return QoreValue();
+        }
+        s.add(qc);
+        lates.push_back(qc);
+    }
+    QoreClass* a = s.create("A");
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a, true);
+    if (b->addMember("bMember", Public, bigIntTypeInfo, QoreValue(-5), xsink)) {
+        return QoreValue();
+    }
+    b->initializeBuiltin();
+    s.add(b);
+
+    hook_setter_t setter = get_member_hook_setter();
+    QoreProgram* pgm = getProgram();
+    MemberReaderResult r;
+    {
+        ReaderHandshake h;
+        h.target = b;
+        // the member hook is set and cleared by the guard; the ancestry hook is not used
+        struct MemberHookGuard {
+            MemberHookGuard(hook_setter_t setter) : setter(setter) {
+                if (setter) {
+                    setter(member_publish_hook);
+                }
+            }
+            ~MemberHookGuard() {
+                if (setter) {
+                    setter(nullptr);
+                }
+            }
+            MemberHookGuard(const MemberHookGuard&) = delete;
+            MemberHookGuard& operator=(const MemberHookGuard&) = delete;
+            hook_setter_t setter;
+        } hook_guard(setter);
+        ReaderGuard g(nullptr, h);
+        g.reader = std::thread([&]() {
+          // an exception (std::bad_alloc) ends the reader, which then does not leave the completion waiting
+          try {
+            // an iterator of the members of B before the change, positioned on its first member (B's own member, after
+            // the inherited ones, which it walks)
+            QoreClassMemberIterator old_it(*b);
+            bool old_valid = old_it.next();
+            if (!setter) {
+                return;
+            }
+            h.set(ReaderState::HaveView);
+            if (!h.wait(ReaderState::Published)) {
+                return;
+            }
+            // the new members are published and the completion waits in the hook: the old iterator is still
+            // readable, and new lookups see the new members
+            int64 seen = old_valid ? 1 : 0;
+            while (old_valid && old_it.next()) {
+                ++seen;
+            }
+            r.old_seen = seen;
+            r.new_seen = class_member_count(*b);
+            int64 found = 0;
+            for (const std::string& name : names) {
+                if (b->findLocalMember(name.c_str())) {
+                    ++found;
+                }
+            }
+            r.found = found;
+            // an object created now gets the members with their initial values; the thread is registered as a Qore
+            // thread and enters the Program of the caller for it
+            QoreForeignThreadHelper foreign;
+            if (!foreign) {
+                h.set(ReaderState::ReaderDone);
+                return;
+            }
+            ExceptionSink xs;
+            {
+                QoreExternalProgramContextHelper pch(&xs, pgm);
+                ReferenceHolder<QoreObject> obj(xs ? nullptr : b->execConstructor(nullptr, &xs), &xs);
+                if (!xs) {
+                    int64 obj_found = 0;
+                    for (int64 i = 0; i < (int64)names.size(); ++i) {
+                        if (object_member_int(**obj, names[i].c_str(), &xs) == i) {
+                            ++obj_found;
+                        }
+                    }
+                    r.obj_found = obj_found;
+                    obj->doDelete(&xs);
+                }
+            }
+            xs.clear();
+            h.set(ReaderState::ReaderDone);
+          } catch (...) {
+            r.failed = true;
+            h.set(ReaderState::Abort);
+          }
+        });
+        if (!setter || h.wait(ReaderState::HaveView)) {
+            for (QoreClass* qc : lates) {
+                a->addBaseClass(qc, true);
+            }
+            a->initializeBuiltin();
+            s.add(a);
+        }
+    }
+    int64 found = 0;
+    for (const std::string& name : names) {
+        if (class_has_member(*b, name.c_str())) {
+            ++found;
+        }
+    }
+    rv->setKeyValue("found", found, xsink);
+    rv->setKeyValue("hook", setter != nullptr, xsink);
+    rv->setKeyValue("old_seen", r.old_seen, xsink);
+    rv->setKeyValue("new_seen", r.new_seen, xsink);
+    rv->setKeyValue("found_in_hook", r.found, xsink);
+    rv->setKeyValue("obj_found_in_hook", r.obj_found, xsink);
+    rv->setKeyValue("reader_failed", r.failed, xsink);
+    return rv.release();
+}
+
+//! AncestryProbe::copyInGap(Program target, code cb, bool abstract): B is imported into \a target by \a cb in the gap
+//! (qore#7701, qore#7702)
+/** The classes are created in a namespace of the calling Program; \a cb is called in the gap with the path of B, to
+    import it into \a target as \c "DataB"; A then gets a later ancestor with a member with an initial value, and with
+    \a abstract, a later interface with an abstract method.  Returns the members of the copy and of an object of it
+    (check_members() with the prefix \c "copy"), and the error of its instantiation check (\c copy_instantiate_error)
+*/
+QoreValue f_copy_in_gap(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> target(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(cb, const ResolvedCallReferenceNode, args, 1);
+    bool abstract = HARD_QORE_VALUE_BOOL(args, 2);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    QoreNamespace* ns = getProgram()->getRootNS()->findCreateNamespacePath(abstract ? "AncestryProbeDataAbstract"
+        : "AncestryProbeData");
+    Scenario s(ns);
+    QoreClass* early = s.create("Early");
+    s.add(early);
+    QoreClass* late = s.create("LateM");
+    late->addMember("lateMember", Public, bigIntTypeInfo, QoreValue(LateValue), xsink);
+    s.add(late);
+    QoreClass* iface = nullptr;
+    if (abstract) {
+        iface = s.create("I");
+        iface->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo);
+        s.add(iface);
+    }
+    QoreClass* a = s.create("A");
+    a->addBaseClass(early, true);
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a, true);
+    b->addMember("bMember", Public, bigIntTypeInfo, QoreValue(3), xsink);
+    b->initializeBuiltin();
+    s.add(b);
+    {
+        ReferenceHolder<QoreListNode> cb_args(new QoreListNode(autoTypeInfo), xsink);
+        cb_args->push(new QoreStringNode(s.path(b)), xsink);
+        ValueHolder v(cb->invoke(*cb_args, xsink), xsink);
+    }
+    // A is completed also if the callback raised an exception
+    a->addBaseClass(late, true);
+    if (iface) {
+        a->addBaseClass(iface, true);
+    }
+    a->initializeBuiltin();
+    s.add(a);
+    if (*xsink) {
+        return QoreValue();
+    }
+    const QoreClass* copy = target->findClass("DataB", xsink);
+    if (!copy) {
+        if (!*xsink) {
+            xsink->raiseException("ANCESTRY-PROBE-ERROR", "class 'DataB' not found in the target Program");
+        }
+        return QoreValue();
+    }
+    rv->setKeyValue("copy_instantiate_error", instantiate_error(*copy), xsink);
+    check_members(*const_cast<QoreClass*>(copy), "copy", {"bMember", "lateMember"}, **rv, xsink);
+    return rv.release();
+}
+//! AncestryProbe::openIntermediate(bool a_first): C inherits B, which is open and inherits A, which is open too; A
+//! and B get later ancestors with members, and B gets a member of its own after it is closed, then they are
+//! registered, A first if \a a_first, else B first (qore#7701)
+QoreValue f_open_intermediate(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    bool a_first = HARD_QORE_VALUE_BOOL(args, 0);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* early = s.create("Early");
+    early->addMember("earlyMember", Public, bigIntTypeInfo, QoreValue(1), xsink);
+    s.add(early);
+    QoreClass* late_a = s.create("LateA");
+    late_a->addMember("lateA", Public, bigIntTypeInfo, QoreValue(LateValue), xsink);
+    s.add(late_a);
+    QoreClass* late_b = s.create("LateB");
+    late_b->addMember("lateB", Public, bigIntTypeInfo, QoreValue(43), xsink);
+    s.add(late_b);
+    QoreClass* a = s.create("A");
+    a->addBaseClass(early, true);
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a, true);
+    QoreClass* c = s.create("C");
+    c->addBaseClass(b, true);
+    c->addMember("cMember", Public, bigIntTypeInfo, QoreValue(3), xsink);
+    c->initializeBuiltin();
+    s.add(c);
+    if (*xsink) {
+        return QoreValue();
+    }
+    auto complete_a = [&]() {
+        a->addBaseClass(late_a, true);
+        a->initializeBuiltin();
+        s.add(a);
+    };
+    auto complete_b = [&]() -> int {
+        b->addBaseClass(late_b, true);
+        b->initializeBuiltin();
+        if (b->addMember("bField", Public, bigIntTypeInfo, QoreValue(5), xsink)) {
+            return -1;
+        }
+        s.add(b);
+        return 0;
+    };
+    if (a_first) {
+        complete_a();
+        // C waits for B, which is not complete
+        rv->setKeyValue("c_lateA_between", class_has_member(*c, "lateA"), xsink);
+        if (complete_b()) {
+            return QoreValue();
+        }
+    } else {
+        if (complete_b()) {
+            return QoreValue();
+        }
+        // B and C wait for A, which is not complete
+        rv->setKeyValue("c_lateA_between", class_has_member(*c, "lateA"), xsink);
+        rv->setKeyValue("b_lateA_between", class_has_member(*b, "lateA"), xsink);
+        complete_a();
+    }
+    std::vector<const char*> names = {"earlyMember", "lateA", "lateB", "bField"};
+    check_members(*b, "b", names, **rv, xsink);
+    names.push_back("cMember");
+    check_members(*c, "c", names, **rv, xsink);
+    return rv.release();
+}
+
+//! AncestryProbe::twoOpenParentsMembers(bool a1_first): B inherits A1 and A2, which are both open; each gets a later
+//! ancestor with a member, and they are registered, A1 first if \a a1_first, else A2 first (qore#7701)
+QoreValue f_two_open_parents_members(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    bool a1_first = HARD_QORE_VALUE_BOOL(args, 0);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* l1 = s.create("L");
+    l1->addMember("l1", Public, bigIntTypeInfo, QoreValue(1), xsink);
+    s.add(l1);
+    QoreClass* l2 = s.create("L");
+    l2->addMember("l2", Public, bigIntTypeInfo, QoreValue(2), xsink);
+    s.add(l2);
+    QoreClass* a1 = s.create("A");
+    QoreClass* a2 = s.create("A");
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a1, true);
+    b->addBaseClass(a2, true);
+    b->initializeBuiltin();
+    s.add(b);
+    if (*xsink) {
+        return QoreValue();
+    }
+    auto complete = [&](QoreClass* a, QoreClass* l) {
+        a->addBaseClass(l, true);
+        a->initializeBuiltin();
+        s.add(a);
+    };
+    if (a1_first) {
+        complete(a1, l1);
+    } else {
+        complete(a2, l2);
+    }
+    // B waits for the other parent class
+    rv->setKeyValue("between_l1", class_has_member(*b, "l1"), xsink);
+    rv->setKeyValue("between_l2", class_has_member(*b, "l2"), xsink);
+    if (a1_first) {
+        complete(a2, l2);
+    } else {
+        complete(a1, l1);
+    }
+    check_members(*b, "b", {"l1", "l2"}, **rv, xsink);
+    return rv.release();
+}
+
+typedef int64 (*storage_count_t)(const QoreClass*, const QoreClass*);
+
+//! AncestryProbe::contextStorageRace(): the members that the class context of a later ancestor has a storage of in
+//! an object of B are looked up by another thread, which builds the list before A is complete and decides whether to
+//! keep it after (qore#7701)
+/** The lookup is made with the libqore debug function \c qore_dbg_class_context_storage_count(); its test hook
+    (\c qore_dbg_set_context_storage_hook()) makes it wait between the build of the list and the decision to cache it,
+    while A is completed; the list built from the old members of B must not be cached.  Returns nothing in a release
+    build
+*/
+QoreValue f_context_storage_race(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
+    hook_setter_t setter = reinterpret_cast<hook_setter_t>(dlsym(RTLD_DEFAULT, "qore_dbg_set_context_storage_hook"));
+    storage_count_t count = reinterpret_cast<storage_count_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_class_context_storage_count"));
+    if (!setter || !count) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    // A declares a private:internal member, and a later ancestor a public member of the same name: the member of B
+    // that holds them gets the storage of the class context of the later ancestor when its members are built again
+    // (the private:internal members of a class context itself are found in its own members, whatever B has)
+    QoreClass* late = s.create("LateI");
+    if (late->addMember("q", Public, bigIntTypeInfo, QoreValue(7), xsink)) {
+        return QoreValue();
+    }
+    s.add(late);
+    QoreClass* a = s.create("A");
+    if (a->addMember("q", Internal, bigIntTypeInfo, QoreValue(1), xsink)) {
+        return QoreValue();
+    }
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a, true);
+    b->initializeBuiltin();
+    s.add(b);
+
+    int64 during = -1;
+    bool failed = false;
+    {
+        ReaderHandshake h;
+        h.target = b;
+        struct HookGuard {
+            HookGuard(hook_setter_t setter) : setter(setter) {
+                setter(member_publish_hook);
+            }
+            ~HookGuard() {
+                setter(nullptr);
+            }
+            HookGuard(const HookGuard&) = delete;
+            HookGuard& operator=(const HookGuard&) = delete;
+            hook_setter_t setter;
+        } hook_guard(setter);
+        ReaderGuard g(nullptr, h);
+        g.reader = std::thread([&]() {
+            try {
+                QoreForeignThreadHelper foreign;
+                // the lookup waits in the hook (member_publish_hook(): Published, then ReaderDone) after it has
+                // built the list
+                during = count(b, late);
+            } catch (...) {
+                failed = true;
+                h.set(ReaderState::Abort);
+            }
+        });
+        // the lookup has built the list from the members of B before A is complete
+        if (h.wait(ReaderState::Published)) {
+            a->addBaseClass(late, true);
+            a->initializeBuiltin();
+            s.add(a);
+            // the lookup decides whether to cache the list now
+            h.set(ReaderState::ReaderDone);
+        }
+    }
+    rv->setKeyValue("during", during, xsink);
+    rv->setKeyValue("reader_failed", failed, xsink);
+    rv->setKeyValue("b_has_q", class_has_member(*b, "q"), xsink);
+    // a lookup now finds the member of the later ancestor: the list built from the old members was not cached
+    rv->setKeyValue("after", count(b, late), xsink);
+    // the reference: the same classes, with the first lookup made once A is complete
+    {
+        QoreClass* late2 = s.create("LateI");
+        late2->addMember("q", Public, bigIntTypeInfo, QoreValue(7), xsink);
+        s.add(late2);
+        QoreClass* a2 = s.create("A");
+        a2->addMember("q", Internal, bigIntTypeInfo, QoreValue(1), xsink);
+        QoreClass* b2 = s.create("B");
+        b2->addBaseClass(a2, true);
+        b2->initializeBuiltin();
+        s.add(b2);
+        a2->addBaseClass(late2, true);
+        a2->initializeBuiltin();
+        s.add(a2);
+        rv->setKeyValue("fresh", count(b2, late2), xsink);
+    }
+    return rv.release();
+}
+
+//! AncestryProbe::abandonedParent(): A is closed, gets a member and is abandoned (not registered in a namespace), as
+//! the jni module abandons a class whose name another class took meanwhile; it is finalized with
+//! QoreClass::finalizeBuiltinWithoutRegistration() where libqore has it (qore#7701)
+QoreValue f_abandoned_parent(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* late = s.create("LateM");
+    late->addMember("lateMember", Public, bigIntTypeInfo, QoreValue(LateValue), xsink);
+    s.add(late);
+    QoreClass* b = s.create("B");
+    typedef int64 (*dep_count_t)(const QoreProgram*);
+    dep_count_t dep_count = reinterpret_cast<dep_count_t>(dlsym(RTLD_DEFAULT, "qore_dbg_program_dep_count"));
+    QoreProgram* pgm = getProgram();
+    {
+        // A is created for the calling Program, as the jni module creates its classes: it takes a dependency
+        // reference to it; A outlives the release of this reference: the list of ancestors of B references it
+        std::string aname = "A" + std::to_string(++class_seq);
+        std::string apath = "AncestryProbeScenario::" + aname;
+        int64 dep_before = dep_count ? dep_count(pgm) : -1;
+        QoreClassHolder a(new QoreBuiltinClass(pgm, aname.c_str(), apath.c_str()));
+        QoreClass* ac = a;
+        if (dep_count) {
+            rv->setKeyValue("dep_created", dep_count(pgm) - dep_before, xsink);
+        }
+        b->addBaseClass(ac, true);
+        b->initializeBuiltin();
+        s.add(b);
+        ac->addBaseClass(late, true);
+        ac->initializeBuiltin();
+        if (ac->addMember("aField", Public, bigIntTypeInfo, QoreValue(5), xsink)) {
+            return QoreValue();
+        }
+#ifdef _QORE_HAS_QORECLASS_FINALIZE_WITHOUT_REGISTRATION
+        ac->finalizeBuiltinWithoutRegistration();
+        // the dependency reference to the Program is released
+        if (dep_count) {
+            rv->setKeyValue("dep_finalized", dep_count(pgm) - dep_before, xsink);
+        }
+        // a second call does nothing
+        ac->finalizeBuiltinWithoutRegistration();
+        if (dep_count) {
+            rv->setKeyValue("dep_again", dep_count(pgm) - dep_before, xsink);
+        }
+        rv->setKeyValue("api", true, xsink);
+#else
+        rv->setKeyValue("api", false, xsink);
+#endif
+        check_members(*ac, "a", {"lateMember", "aField"}, **rv, xsink);
+    }
+    check_members(*b, "b", {"lateMember", "aField"}, **rv, xsink);
+    return rv.release();
+}
+
+//! the value that the getter of the accessor members of the probe returns
+constexpr int64 AccessorValue = 77;
+
+QoreValue accessor_get(QoreObject*, AbstractPrivateData*, const char*, const void*, ExceptionSink*) {
+    return QoreValue(AccessorValue);
+}
+
+void accessor_set(QoreObject*, AbstractPrivateData*, const char*, const void*, QoreValue, ExceptionSink*) {
+}
+
+//! returns a new registered class that has the private data of a later ancestor (a constructor) and a member with
+//! accessors, as the jni module declares the fields of a Java class
+QoreClass* create_accessor_class(Scenario& s) {
+    QoreClass* qc = s.create("LateAcc");
+    qc->addConstructor(nullptr, late_constructor);
+    qc->setDestructor(late_destructor);
+    qc->addBuiltinMemberWithAccessors("acc", Public, bigIntOrNothingTypeInfo, accessor_get, accessor_set);
+    s.add(qc);
+    return qc;
+}
+
+//! AncestryProbe::lateAccessor(): a later ancestor of A has a member with accessors; B and C, created in the gap,
+//! read it through the accessors once A is complete (qore#7701)
+QoreValue f_late_accessor(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* late = create_accessor_class(s);
+    QoreClass* a = s.create("A");
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a, false);
+    b->initializeBuiltin();
+    s.add(b);
+    QoreClass* c = s.create("C");
+    c->addBaseClass(b, false);
+    c->initializeBuiltin();
+    s.add(c);
+    a->addBaseClass(late, false);
+    a->initializeBuiltin();
+    s.add(a);
+    check_members(*a, "a", {"acc"}, **rv, xsink);
+    check_members(*b, "b", {"acc"}, **rv, xsink);
+    check_members(*c, "c", {"acc"}, **rv, xsink);
+    return rv.release();
+}
+
+//! AncestryProbe::gapObject(): an object of B created in the gap is used once A is complete (qore#7701)
+QoreValue f_gap_object(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* early = s.create("Early");
+    early->addMember("earlyMember", Public, bigIntTypeInfo, QoreValue(1), xsink);
+    s.add(early);
+    QoreClass* late = s.create("LateM");
+    late->addMember("lateMember", Public, bigIntOrNothingTypeInfo, QoreValue(LateValue), xsink);
+    s.add(late);
+    QoreClass* a = s.create("A");
+    a->addBaseClass(early, false);
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a, false);
+    b->addMember("bMember", Public, bigIntTypeInfo, QoreValue(3), xsink);
+    b->initializeBuiltin();
+    s.add(b);
+    if (*xsink) {
+        return QoreValue();
+    }
+    // the object of the gap
+    ReferenceHolder<QoreObject> obj(b->execConstructor(nullptr, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    a->addBaseClass(late, false);
+    a->initializeBuiltin();
+    s.add(a);
+    // it keeps the members that it was created with; the member of the later ancestor was not initialized in it, and
+    // can be assigned
+    rv->setKeyValue("gap_bMember", object_member_int(**obj, "bMember", xsink), xsink);
+    rv->setKeyValue("gap_lateMember", object_member_int(**obj, "lateMember", xsink), xsink);
+    obj->setValue("lateMember", QoreValue((int64)5), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("gap_lateMember_assigned", object_member_int(**obj, "lateMember", xsink), xsink);
+    obj->doDelete(xsink);
+    // a new object gets it
+    check_members(*b, "b", {"earlyMember", "lateMember", "bMember"}, **rv, xsink);
+    return rv.release();
+}
+
+typedef QoreHashNode* (*member_state_t)(const QoreClass*, const char*);
+
+//! AncestryProbe::hiddenMember(string mode): B declares a member that A declares private:internal and that an
+//! ancestor of A declares as well; the member of B, built again, is the same as in a B created once A is complete
+//! (qore#7701)
+/** \a mode: \c "open": B is created while A gets base classes, and A gets a later ancestor that declares the member;
+    \c "closed": A inherits an early ancestor that declares the member, and B is created after A is closed and before
+    it is registered (the jni module's populate window), when the member of A has the parent declaration of the early
+    ancestor.  Returns the context state of the members of B (\c b_<member>_context_size,
+    \c b_<member>_parent_members) and of the reference (\c ref_...), with the debug function
+    \c qore_dbg_class_member_state(), and the public member of objects of both; nothing in a release build
+*/
+QoreValue f_hidden_member(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    member_state_t state = reinterpret_cast<member_state_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_member_state"));
+    if (!state) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(mode_str, const QoreStringNode, args, 0);
+    bool closed = !strcmp(mode_str->c_str(), "closed");
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    auto make = [&](bool gap, const char* prefix) -> int {
+        // the ancestor that declares the members as well: early in the closed mode, later in the open mode
+        QoreClass* anc = s.create("AncH");
+        if (anc->addMember("h", Public, bigIntTypeInfo, QoreValue(9), xsink)
+                || anc->addMember("h2", Public, bigIntTypeInfo, QoreValue(8), xsink)) {
+            return -1;
+        }
+        s.add(anc);
+        QoreClass* a = s.create("A");
+        if (a->addMember("h", Internal, bigIntTypeInfo, QoreValue(1), xsink)) {
+            return -1;
+        }
+        if (closed) {
+            a->addBaseClass(anc, false);
+        }
+        QoreClass* b = s.create("B");
+        auto make_b = [&]() -> int {
+            b->addBaseClass(a, false);
+            if (b->addMember("h", Public, bigIntTypeInfo, QoreValue(3), xsink)
+                    || b->addMember("h2", Internal, bigIntTypeInfo, QoreValue(4), xsink)) {
+                return -1;
+            }
+            b->initializeBuiltin();
+            s.add(b);
+            return 0;
+        };
+        if (!closed) {
+            if (gap && make_b()) {
+                return -1;
+            }
+            a->addBaseClass(anc, false);
+        }
+        a->initializeBuiltin();
+        // the populate window of the closed mode: A is closed and gets a member before it is registered
+        if (closed && gap && make_b()) {
+            return -1;
+        }
+        if (a->addMember("aField", Public, bigIntTypeInfo, QoreValue(5), xsink)) {
+            return -1;
+        }
+        s.add(a);
+        if (!gap && make_b()) {
+            return -1;
+        }
+        std::string p(prefix);
+        for (const char* m : {"h", "h2"}) {
+            ReferenceHolder<QoreHashNode> h(state(b, m), xsink);
+            if (h) {
+                rv->setKeyValue(p + "_" + m + "_context_size", h->getKeyValue("context_size").refSelf(), xsink);
+                rv->setKeyValue(p + "_" + m + "_parent_members", h->getKeyValue("parent_members").refSelf(), xsink);
+            }
+        }
+        // the public members only: a read of a private:internal member from outside the class asserts in a debug
+        // build
+        check_members(*b, p, {"h", "aField"}, **rv, xsink);
+        return 0;
+    };
+    if (make(true, "b") || make(false, "ref")) {
+        return QoreValue();
+    }
+    return rv.release();
+}
+
+typedef int64 (*link_count_t)();
+
+//! AncestryProbe::retiredCopy(code cb): \a cb imports B in the gap into a Program, which names a type derived from the
+//! copy and is deleted, so that the copy is retired rather than freed; A is completed afterwards (qore#7701)
+/** Returns the number of the links of the registry of the data before the import (\c links_before), after \a cb
+    (\c links_after_cb) and after A is complete (\c links_after), with \c qore_dbg_data_link_count(); nothing in a
+    release build
+*/
+QoreValue f_retired_copy(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    link_count_t links = reinterpret_cast<link_count_t>(dlsym(RTLD_DEFAULT, "qore_dbg_data_link_count"));
+    if (!links) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(cb, const ResolvedCallReferenceNode, args, 0);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    QoreNamespace* ns = getProgram()->getRootNS()->findCreateNamespacePath("AncestryProbeRetired");
+    Scenario s(ns);
+    QoreClass* late = s.create("LateM");
+    late->addMember("lateMember", Public, bigIntTypeInfo, QoreValue(LateValue), xsink);
+    s.add(late);
+    QoreClass* a = s.create("A");
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a, true);
+    b->initializeBuiltin();
+    s.add(b);
+    rv->setKeyValue("links_before", links(), xsink);
+    {
+        ReferenceHolder<QoreListNode> cb_args(new QoreListNode(autoTypeInfo), xsink);
+        cb_args->push(new QoreStringNode(s.path(b)), xsink);
+        ValueHolder v(cb->invoke(*cb_args, xsink), xsink);
+    }
+    rv->setKeyValue("links_after_cb", links(), xsink);
+    // A is completed also if the callback raised an exception: a retired copy is not completed
+    a->addBaseClass(late, true);
+    a->initializeBuiltin();
+    s.add(a);
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("links_after", links(), xsink);
+    rv->setKeyValue("b_has_lateMember", class_has_member(*b, "lateMember"), xsink);
+    return rv.release();
+}
+
+//! the state of copyAccessorRace()
+struct CopyRaceState {
+    std::mutex m;
+    std::condition_variable cv;
+    const QoreClass* target = nullptr;
+    //! the point of the copy constructor (see qore_dbg_set_class_copy_hook()) at which the copy waits
+    int point = 0;
+    //! 0: waiting, 1: the copy waits in the hook, 2: A is complete, -1: aborted
+    int state = 0;
+
+    void set(int s) {
+        std::lock_guard<std::mutex> al(m);
+        if (state != -1) {
+            state = s;
+        }
+        cv.notify_all();
+    }
+
+    bool wait(int s) {
+        std::unique_lock<std::mutex> al(m);
+        cv.wait(al, [&] { return state == s || state == -1; });
+        return state != -1;
+    }
+};
+
+CopyRaceState* copy_race = nullptr;
+
+void copy_race_hook(const QoreClass* old, int point) {
+    CopyRaceState* r = copy_race;
+    if (!r || old != r->target || point != r->point) {
+        return;
+    }
+    // the copy reads the state of B only once A is complete, by the other thread
+    r->set(1);
+    r->wait(2);
+}
+
+typedef void (*class_hook_setter_t)(void (*)(const QoreClass*, int));
+
+//! AncestryProbe::copyAccessorRace(Program target, code cb, int point): B is imported into \a target as \c "AccB" by
+//! \a cb while another thread completes A, whose later ancestor has a member with accessors: the copy waits in the
+//! test hook of the copy (\c qore_dbg_set_class_copy_hook()) at the point \a point until A is complete: 1 after its
+//! initializer list copied the flag of the accessors, 2 after it copied the list of ancestors (qore#7701, qore#7614);
+//! nothing in a release build
+QoreValue f_copy_accessor_race(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    class_hook_setter_t setter = reinterpret_cast<class_hook_setter_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_class_copy_hook"));
+    if (!setter) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> target(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(cb, const ResolvedCallReferenceNode, args, 1);
+    int point = static_cast<int>(HARD_QORE_VALUE_INT(args, 2));
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    // A and its later ancestor in a namespace of no Program, which the other thread registers A in; B in a namespace
+    // of the calling Program, to import it
+    Scenario s;
+    QoreNamespace* ns = getProgram()->getRootNS()->findCreateNamespacePath("AncestryProbeAccessor");
+    Scenario sb(ns);
+    QoreClass* late = create_accessor_class(s);
+    QoreClass* a = s.create("A");
+    QoreClass* b = sb.create("B");
+    b->addBaseClass(a, false);
+    b->initializeBuiltin();
+    sb.add(b);
+
+    CopyRaceState r;
+    r.target = b;
+    r.point = point;
+    bool failed = false;
+    bool completed = false;
+    {
+        struct Guard {
+            Guard(class_hook_setter_t setter, CopyRaceState& r) : setter(setter), r(r) {
+                copy_race = &r;
+                setter(copy_race_hook);
+            }
+            ~Guard() {
+                r.set(-1);
+                if (worker.joinable()) {
+                    worker.join();
+                }
+                setter(nullptr);
+                copy_race = nullptr;
+            }
+            Guard(const Guard&) = delete;
+            Guard& operator=(const Guard&) = delete;
+            class_hook_setter_t setter;
+            CopyRaceState& r;
+            std::thread worker;
+        } g(setter, r);
+        g.worker = std::thread([&]() {
+            try {
+                QoreForeignThreadHelper foreign;
+                if (!r.wait(1)) {
+                    return;
+                }
+                a->addBaseClass(late, false);
+                a->initializeBuiltin();
+                s.add(a);
+                completed = true;
+                r.set(2);
+            } catch (...) {
+                failed = true;
+                r.set(-1);
+            }
+        });
+        ReferenceHolder<QoreListNode> cb_args(new QoreListNode(autoTypeInfo), xsink);
+        cb_args->push(new QoreStringNode(sb.path(b)), xsink);
+        ValueHolder v(cb->invoke(*cb_args, xsink), xsink);
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("worker_failed", failed, xsink);
+    rv->setKeyValue("a_complete", completed, xsink);
+    check_members(*b, "b", {"acc"}, **rv, xsink);
+    rv->setKeyValue("b_late", has_ancestor(b, late), xsink);
+    const QoreClass* copy = target->findClass("AccB", xsink);
+    if (!copy) {
+        if (!*xsink) {
+            xsink->raiseException("ANCESTRY-PROBE-ERROR", "class 'AccB' not found in the target Program");
+        }
+        return QoreValue();
+    }
+    // the copy has the later ancestor (its private data is set by the constructor of the ancestor) and its member
+    rv->setKeyValue("copy_late", has_ancestor(copy, late), xsink);
+    if (has_ancestor(copy, late)) {
+        check_members(*const_cast<QoreClass*>(copy), "copy", {"acc"}, **rv, xsink);
+    }
+    return rv.release();
+}
 }
 
 static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
@@ -1733,6 +2718,29 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
         QORE_PARAM_NO_ARG, "ns_path", bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "step");
     module_ns->addBuiltinVariant("copyResolve", f_copy_resolve, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo);
+    module_ns->addBuiltinVariant("lateMembers", f_late_members, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "virt");
+    module_ns->addBuiltinVariant("memberReaders", f_member_readers, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    module_ns->addBuiltinVariant("openIntermediate", f_open_intermediate, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "a_first");
+    module_ns->addBuiltinVariant("twoOpenParentsMembers", f_two_open_parents_members, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "a1_first");
+    module_ns->addBuiltinVariant("contextStorageRace", f_context_storage_race, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo);
+    module_ns->addBuiltinVariant("abandonedParent", f_abandoned_parent, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo);
+    module_ns->addBuiltinVariant("lateAccessor", f_late_accessor, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo);
+    module_ns->addBuiltinVariant("gapObject", f_gap_object, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo);
+    module_ns->addBuiltinVariant("hiddenMember", f_hidden_member, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "mode");
+    module_ns->addBuiltinVariant("retiredCopy", f_retired_copy, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo,
+        1, codeTypeInfo, QORE_PARAM_NO_ARG, "cb");
+    module_ns->addBuiltinVariant("copyAccessorRace", f_copy_accessor_race, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "target", codeTypeInfo, QORE_PARAM_NO_ARG,
+        "cb", bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");
+    module_ns->addBuiltinVariant("copyInGap", f_copy_in_gap, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 3,
+        objectTypeInfo, QORE_PARAM_NO_ARG, "target", codeTypeInfo, QORE_PARAM_NO_ARG, "cb", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "abstract");
 }
 
 static void ancestryprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
