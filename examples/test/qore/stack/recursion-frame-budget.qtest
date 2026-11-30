@@ -191,9 +191,12 @@ int sub run(string f) {
             },
             # measured: ast 2641, 2641, 2526; ir 4495, 5991, 4447
             # ir static method measured: 4766 (CI 66455, AG; develop growth since calibration, not an AG member)
+            # ir function: 4810 raised by the 80 B that the debugger's dismissal of an operation in a try block (#7904:
+            # 5569a20e53, 89f790b92a) added to the -Og frame of QoreIRInterpreter::execute() (4000 -> 4080 B, gdb and
+            # -fstack-usage); measured 4739 before it, 4815 with it (AOT4 c11aabad58; CI 73704: 4798)
             "aarch64-linux-gnu debug": {
                 "ast": {"function": 2830, "method": 2830, "static method": 2700},
-                "ir": {"function": 4810, "method": 6400, "static method": 5070},
+                "ir": {"function": 4890, "method": 6400, "static method": 5070},
             },
             # measured: ast 2752, 2608, 2608; ir 4686, 5614, 4655
             "aarch64-alpine-linux-musl release": {
@@ -202,9 +205,11 @@ int sub run(string f) {
             },
             # measured: ast 2639, 2641, 2526; ir 4495, 5983, 4447
             # ir static method measured: 4766 (CI 66455, AG; develop growth since calibration, not an AG member)
+            # ir function: 4810 raised by the 80 B of #7904 in QoreIRInterpreter::execute() (see aarch64-linux-gnu
+            # debug); measured 4755 before it (CI 73553), 4815 with it (CI 73704)
             "aarch64-alpine-linux-musl debug": {
                 "ast": {"function": 2820, "method": 2830, "static method": 2700},
-                "ir": {"function": 4810, "method": 6390, "static method": 5070},
+                "ir": {"function": 4890, "method": 6390, "static method": 5070},
             },
         };
     }
