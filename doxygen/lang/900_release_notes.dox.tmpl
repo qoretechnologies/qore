@@ -2570,6 +2570,7 @@
         @ref httpserverhttp3)
       - limits on decompressed request bodies, HTTP/1.0 compliance fixes, and the \c after_send callback (see
         @ref httpserver_after_send)
+      - a trusted handler can request closure of an individual HTTP/1.x session during setup (see @ref http_session_token)
       - the thread of a persistent HTTP/1.x connection does not count against \c max_handler_threads
         (<a href="https://github.com/qoretechnologies/qore/issues/5758">issue 5758</a>)
       - the \c http_fields_at_top_level option gives the fields of a request only under \c "headers" (see

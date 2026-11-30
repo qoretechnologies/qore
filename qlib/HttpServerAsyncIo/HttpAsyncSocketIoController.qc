@@ -316,6 +316,10 @@ public class HttpAsyncSocketIoController {
         /** Guarded by persistent_queue_mutex like @ref persistent_queues
         */
         hash<string, string> persistent_session_tokens;
+        # Pending and registered HTTP/1 attempts, under persistent_queue_mutex. A close creates one completion
+        # counter shared by all callers; only the request's owner thread signals completion after cleanup.
+        hash<string, hash<auto>> session_attempts;
+        hash<string, string> pending_attempts_by_key;
     }
 
     private:internal {
@@ -1843,6 +1847,67 @@ public class HttpAsyncSocketIoController {
         body();
     }
 
+    #! Reserves a new HTTP/1 session attempt before dispatching to its handler
+    string reservePersistentSessionAttempt(string key, object owner) {
+        string attempt = get_random_bytes(16).toHex();
+        persistent_queue_mutex.lock();
+        on_exit persistent_queue_mutex.unlock();
+        session_attempts{attempt} = {"key": key, "owner": owner};
+        pending_attempts_by_key{key} = attempt;
+        return attempt;
+    }
+
+    #! Requests owner-thread cleanup and returns its completion counter, including during initial dispatch
+    *Counter closePersistentSessionAttempt(string attempt, object owner) {
+        persistent_queue_mutex.lock();
+        on_exit persistent_queue_mutex.unlock();
+        if (!session_attempts{attempt} || session_attempts{attempt}.owner !== owner) {
+            return NOTHING;
+        }
+        return closeAttemptIntern(attempt);
+    }
+
+    #! Called under persistent_queue_mutex; a second close waits for the same cleanup
+    private:internal Counter closeAttemptIntern(string attempt) {
+        if (!session_attempts{attempt}.done) {
+            session_attempts{attempt}.done = new Counter(1);
+            if (*Queue q = session_attempts{attempt}.queue) {
+                q.push({"type": "close"});
+            }
+        }
+        return session_attempts{attempt}.done;
+    }
+
+    #! Registers an attempt's queue unless the close arrived first
+    bool registerPersistentAttemptQueue(string attempt, string key, Queue q, object owner) {
+        persistent_queue_mutex.lock();
+        on_exit persistent_queue_mutex.unlock();
+        if (pending_attempts_by_key{key} != attempt || session_attempts{attempt}.owner !== owner
+                || session_attempts{attempt}.done) {
+            return False;
+        }
+        remove pending_attempts_by_key{key};
+        session_attempts{attempt}.queue = q;
+        registerPersistentQueueIntern(key, q, NOTHING, owner, attempt);
+        return True;
+    }
+
+    #! Ends an attempt after its owner has finished cleanup, also on an exception or a nonpersistent response
+    finishPersistentSessionAttempt(string attempt) {
+        *hash<auto> state;
+        {
+            persistent_queue_mutex.lock();
+            on_exit persistent_queue_mutex.unlock();
+            state = remove session_attempts{attempt};
+            if (state && pending_attempts_by_key{state.key} == attempt) {
+                remove pending_attempts_by_key{state.key};
+            }
+        }
+        if (state.done) {
+            state.done.dec();
+        }
+    }
+
     #! Registers a persistent queue for a connection
     /** Called by a handler pool thread when entering dedicated persistent mode.
         Subsequent requests on the same connection will be routed to the Queue
@@ -1854,11 +1919,15 @@ public class HttpAsyncSocketIoController {
 
     */
     registerPersistentQueue(string key, Queue q, *code<bool(hash<auto>)> filter, *object owner) {
-        string token = getSessionToken(key);
         persistent_queue_mutex.lock();
         on_exit persistent_queue_mutex.unlock();
-        persistent_queues{key} = {"queue": q, "filter": filter, "owner": owner};
-        persistent_session_tokens{token} = key;
+        registerPersistentQueueIntern(key, q, filter, owner);
+    }
+
+    private:internal registerPersistentQueueIntern(string key, Queue q, *code<bool(hash<auto>)> filter,
+            *object owner, *string attempt) {
+        persistent_queues{key} = {"queue": q, "filter": filter, "owner": owner, "attempt": attempt};
+        persistent_session_tokens{getSessionToken(key)} = key;
     }
 
     #! Returns the session token of a connection's internal key
@@ -1937,7 +2006,9 @@ public class HttpAsyncSocketIoController {
 
         persistent_queue_mutex.lock();
         on_exit persistent_queue_mutex.unlock();
-        if (!persistent_queues{key} || persistent_queues{key}.queue !== queue) {
+        *string attempt = persistent_queues{key}.attempt;
+        if (!persistent_queues{key} || persistent_queues{key}.queue !== queue
+                || (attempt && session_attempts{attempt}.done)) {
             return False;
         }
         if (before_push) {
@@ -2012,7 +2083,12 @@ public class HttpAsyncSocketIoController {
     bool signalPersistentQueuesForConnection(string uh, *Queue close_ack, *object owner) {
         persistent_queue_mutex.lock();
         on_exit persistent_queue_mutex.unlock();
-        return signalPersistentQueueIntern(uh, close_ack, owner);
+        # A disconnect or drain can arrive while the owner is still setting up the session.
+        *string pending = (!owner && !close_ack) ? pending_attempts_by_key{uh} : NOTHING;
+        if (pending) {
+            closeAttemptIntern(pending);
+        }
+        return signalPersistentQueueIntern(uh, close_ack, owner) || exists pending;
     }
 
     #! Signals the persistent queue of the session with the given session token
