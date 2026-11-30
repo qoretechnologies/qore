@@ -39,6 +39,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -1438,7 +1439,7 @@ public:
     /** Called without the object's lock, once the object is marked deleted and the storage is detached from it with the
         lock held
     */
-    DLLLOCAL void cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet& tid);
+    DLLLOCAL void cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, std::optional<QoreInternalDataSet>& tid);
 
 #ifdef DEBUG
     //! Test hook run by cleanup() once the private data of a deleted object is freed, before its members are released

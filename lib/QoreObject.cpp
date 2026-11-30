@@ -371,8 +371,12 @@ void qore_object_private::obliterateMembers(ExceptionSink* xsink) {
     // detached with the lock held, as in doDeleteIntern()
     KeyList* pd = privateData;
     privateData = nullptr;
-    QoreInternalDataSet tid;
-    internal_data.moveTo(tid);
+    // the private:internal members are taken in the lock; the set that takes them is constructed only for an object
+    // that has any, as most have none (qore#6929)
+    std::optional<QoreInternalDataSet> tid;
+    if (!internal_data.empty()) {
+        internal_data.moveTo(tid.emplace());
+    }
     QoreHashNode* td = data;
     data = nullptr;
     removeInvalidateRSetIntern();
@@ -408,7 +412,8 @@ void QoreInternalDataSet::copyFrom(const QoreInternalDataSet& old) {
     });
 }
 
-void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet& tid) {
+void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td,
+        std::optional<QoreInternalDataSet>& tid) {
     // the private data was detached from the object with its lock held, when the object was marked deleted: a thread
     // that takes the lock later finds none, also while it is freed here
     assert(!privateData);
@@ -428,7 +433,9 @@ void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNod
         td->deref(xsink);
     }
 
-    tid.release(xsink);
+    if (tid) {
+        tid->release(xsink);
+    }
 }
 
 void qore_object_private::incScanPrivateData() {
@@ -3389,7 +3396,8 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
     }
 
     KeyList* pd;
-    QoreInternalDataSet tid;
+    // constructed only for an object that has private:internal members, as most have none (qore#6929)
+    std::optional<QoreInternalDataSet> tid;
     QoreHashNode* td;
     {
         QoreAutoVarRWWriteLocker al(rml);
@@ -3402,7 +3410,9 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
         pd = privateData;
         privateData = nullptr;
 
-        internal_data.moveTo(tid);
+        if (!internal_data.empty()) {
+            internal_data.moveTo(tid.emplace());
+        }
 
         td = data;
         data = nullptr;
