@@ -27725,8 +27725,11 @@ static uint64_t qore_rt_call_static_method_direct_impl(const QoreMethod* method,
     @param ref_pgm the Program that the reference gives the call (the Program of the code that created a reference to
     a static method, the Program of the object of a reference bound to an object)
     @param variant set to the variant of the call, if it is admitted
+
+    @tparam CHECK_BACKGROUND false if the caller made the background operator's refusal of the reference itself
+    (checkBackgroundCreator()), before the other refusals of the generic call
 */
-template <typename Ref>
+template <bool CHECK_BACKGROUND, typename Ref>
 static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_method_reference(const Ref* ref,
         const QoreMethod* method, const QoreProgram* ref_pgm, uint64_t* args, int nargs,
         const AbstractQoreFunctionVariant*& variant, ExceptionSink* xsink) {
@@ -27746,7 +27749,9 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_me
     // declared functional domain, no no-narrow container parameter, no implicit arguments
     // (MethodVariantBase::isStaticallyFastMethodCallEligible())
     const MethodVariantBase* mvb = v->getMethodVariantBase();
-    if (!mvb || mvb->getAccess() != Public || mvb->isAbstract() || !mvb->isStaticallyFastMethodCallEligible()) {
+    if (!mvb || mvb->getAccess() != Public || mvb->isAbstract() || !mvb->isStaticallyFastMethodCallEligible()
+            // the class that the variant's body is of: also without type parameters
+            || mvb->getClassPriv()->hasTypeParams()) {
         return Admission::Miss;
     }
     const UserVariantBase* uvb = v->getUserVariantBase();
@@ -27786,8 +27791,10 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_me
     }
     // the generic call refuses a reference that code that may not control threads created, if the expression of the
     // background operator makes the call itself (qore#7087), before anything else
-    if (ref->checkBackgroundCreator(xsink)) {
-        return Admission::Refused;
+    if constexpr (CHECK_BACKGROUND) {
+        if (ref->checkBackgroundCreator(xsink)) {
+            return Admission::Refused;
+        }
     }
     variant = v;
     return Admission::Admitted;
@@ -27838,8 +27845,8 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
             return false;
         }
         const AbstractQoreFunctionVariant* variant = nullptr;
-        switch (qore_rt_admit_method_reference(ref, method, ref->StaticMethodCallReferenceNode::getProgram(), args,
-                nargs, variant, xsink)) {
+        switch (qore_rt_admit_method_reference<true>(ref, method, ref->StaticMethodCallReferenceNode::getProgram(),
+                args, nargs, variant, xsink)) {
             case QoreFunctionReferenceAdmission::Miss:
                 return false;
             case QoreFunctionReferenceAdmission::Refused:
@@ -27864,15 +27871,29 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
         assert(ref == dynamic_cast<const RunTimeResolvedMethodReferenceNode*>(node));
         const QoreMethod* method = ref->getMethod();
         QoreObject* obj = const_cast<QoreObject*>(ref->getObject());
+        if (!method || method->isStatic() || !obj) {
+            return false;
+        }
+        // the refusals that the generic call makes first, in its order: the background operator's refusal of a
+        // reference that code that may not control threads created (qore#7087), then the exceptions of the reference's
+        // object (a deleted object, and the checks of a direct call through the object: checkObject()), before
+        // anything of the object or its class is read; a refusal is the generic call's, so a later miss repeats
+        // nothing that it did not
+        if (ref->checkBackgroundCreator(xsink) || ref->checkObjectForFastCall(xsink)) {
+            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+            result = toBits(QoreValue());
+            return true;
+        }
         // the generic call runs the method of the reference on the object: the fast call takes an object of the
         // method's class only, not of a generic class, and a user method, which runs in the Program of its class,
         // which the reference gives the call (getMethodProgram())
-        if (!method || method->isStatic() || !obj || obj->getClass() != method->getClass()
+        if (obj->getClass() != method->getClass()
                 || QoreTypeInfo::getParameterizedClassType(qore_get_object_receiver_type_info(obj))) {
             return false;
         }
         const AbstractQoreFunctionVariant* variant = nullptr;
-        switch (qore_rt_admit_method_reference(ref, method, ref->getMethodProgram(), args, nargs, variant, xsink)) {
+        switch (qore_rt_admit_method_reference<false>(ref, method, ref->getMethodProgram(), args, nargs, variant,
+                xsink)) {
             case QoreFunctionReferenceAdmission::Miss:
                 return false;
             case QoreFunctionReferenceAdmission::Refused:
@@ -27882,18 +27903,15 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
             case QoreFunctionReferenceAdmission::Admitted:
                 break;
         }
-        // the exceptions of the reference's object, before the call, as the generic call raises them
-        if (ref->checkObjectForFastCall(xsink)) {
-            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
-            result = toBits(QoreValue());
-            return true;
-        }
         // the reference holds the object weakly: the call holds it while the method runs, as the generic call does
         // (qore_object_private::startCall() in CodeContextHelper), so that a method that releases the last strong
         // reference to its object, or another thread that does, does not destroy it during the call; a call that
-        // the object refuses (deleted or being destroyed by another thread meanwhile) raises the generic call's error
+        // the object refuses (deleted or being destroyed by another thread meanwhile) raises the generic call's error.
+        // A call on the thread's current object takes no hold, as in the generic call, whose caller holds it; its
+        // deletion was checked above (checkObject(), as checkCurrentObjectCall())
         qore_object_private* opriv = qore_object_private::get(*obj);
-        if (opriv->startCall(qore_class_private::get(*method->getClass()), method->getName(), xsink)) {
+        const bool hold_object = obj != runtime_get_stack_object();
+        if (hold_object && opriv->startCall(qore_class_private::get(*method->getClass()), method->getName(), xsink)) {
             clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
             result = toBits(QoreValue());
             return true;
@@ -27907,9 +27925,11 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
                 qore_object_private* opriv;
                 ExceptionSink* xsink;
                 ~ObjectCallHold() {
-                    opriv->endCall(xsink);
+                    if (opriv) {
+                        opriv->endCall(xsink);
+                    }
                 }
-            } hold{opriv, xsink};
+            } hold{hold_object ? opriv : nullptr, xsink};
             QoreSandboxProvenanceHelper provenance(ref);
 #ifdef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
             // this unit makes only the calls that give the references of their temporary arguments
@@ -27923,8 +27943,9 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
         }
         if (!made && *xsink && !had_exception) {
             // the release of the hold destroyed the object (another thread released its last strong reference
-            // meanwhile), whose destructor raised an exception: the call is not made, as the generic call would not
-            // make it on a deleted object
+            // meanwhile), whose destructor raised an exception: the call is not made, and the generic call's error of
+            // a deleted object follows, as the generic call would refuse the call
+            ref->checkObjectForFastCall(xsink);
             clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
             result = toBits(QoreValue());
             return true;
