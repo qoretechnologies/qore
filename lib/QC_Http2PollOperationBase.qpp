@@ -315,8 +315,8 @@ namespace {
 struct DbgH2ServerDrainReadFailure {
     QoreThreadLock m;
     QoreCondition cond;
-    // the next drain read of a pass with a poll info fails; read without the lock by every drain read, so that the
-    // drains take the lock only when the hook is armed
+    // the next drain read of a pass with a poll info that has a stream's data fails; read without the lock by every
+    // drain read that has data, so that the drains take the lock only when the hook is armed
     std::atomic<bool> armed{false};
     // the pass whose drain read failed has ended
     bool done = false;
@@ -1002,11 +1002,6 @@ void Http2PollOperationPriv::drainStreamQueues(ExceptionSink* xsink) {
             }
         }
         while (!full) {
-#ifdef DEBUG
-            if (dbgFailDrainRead(xsink)) {
-                return;
-            }
-#endif
             BinaryNode* data = qore_socket_object_private(sock).readHttp2StreamDataForAsyncPoll(stream_id, 0, xsink);
             if (*xsink) {
                 return;
@@ -1018,6 +1013,14 @@ void Http2PollOperationPriv::drainStreamQueues(ExceptionSink* xsink) {
                 data->deref(xsink);
                 break;
             }
+#ifdef DEBUG
+            // only a read that has the stream's data fails: a pass without data for the stream, such as the one that
+            // the write of a response makes, leaves the hook armed for the pass that the data makes (issue #8112)
+            if (dbgFailDrainRead(xsink)) {
+                data->deref(xsink);
+                return;
+            }
+#endif
             if (info.frame_state) {
                 // Frame-state fast path: feed raw bytes to the C++ frame
                 // decoder, which pushes typed message hashes to info.queue
