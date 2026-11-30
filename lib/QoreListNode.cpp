@@ -1512,13 +1512,14 @@ bool QoreListNode::derefImpl(ExceptionSink* xsink) {
 }
 
 // documented in qore_list_private.h
-bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink) {
+bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink, size_t max_allocated) {
     qore_list_private* p = list.priv;
     if (!p->implicit_argv || list.reference_count() != 1 || p->freed || !p->valid
             || p->weak_pinned.load(std::memory_order_relaxed) || p->weak_holders.load(std::memory_order_relaxed)
             || p->weakRefs.hasHolders() || p->eval_pos_map
-            // only storage of the size of a new list's is kept (a list that code kept and grew is freed)
-            || p->allocated > LIST_PAD + 1) {
+            // only storage of the size of a new list's is kept (a list that code kept and grew is freed), or of the
+            // size given (the larger spare list of a thread for calls of many arguments, see thread_take_call_args())
+            || p->allocated > max_allocated) {
         return false;
     }
     // a list whose values the last release would leave to the loop of free_nested_containers() is released by it, so
