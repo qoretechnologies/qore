@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 client connections that the server ends mid-stream: RST_STREAM, GOAWAY, QUIC stream resets and connection closes
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 client streams ended mid-stream by resets, GOAWAY and closes
 
 /*  SseStreamTruncation.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -155,6 +155,15 @@ public class SseStreamTruncationTest inherits QUnit::Test {
         addTestCase("h2: a closed connection ends the queue with an error", \h2CloseTest());
         addTestCase("h2: an SSE parser installed after the reset ends its queue with an error",
             \h2InstallAfterResetTest());
+        # RFC 9113 section 8.1: a response that ends before the request, with the request body still open
+        foreach string mode in (("sse", "raw")) {
+            addTestCase("h2: request open: a complete response and RST_STREAM(NO_ERROR) end cleanly (" + mode + ")",
+                \h2RequestOpenTest(), (mode, "complete"));
+            addTestCase("h2: request open: a complete response with trailers and RST_STREAM(NO_ERROR) end cleanly ("
+                + mode + ")", \h2RequestOpenTest(), (mode, "trailers"));
+            addTestCase("h2: request open: a partial response and RST_STREAM(NO_ERROR) end with an error (" + mode
+                + ")", \h2RequestOpenTest(), (mode, "partial"));
+        }
         # HttpServer
         foreach string proto in (("h2", "h3")) {
             addTestCase(proto + ": HttpServer: the end of the stream ends the queue with NOTHING",
@@ -417,6 +426,108 @@ public class SseStreamTruncationTest inherits QUnit::Test {
         readEvents(q);
         *hash<auto> err = readEnd(q);
         assertEq("HTTP2-STREAM-RESET", err.err);
+    }
+
+    #! Reads frames until the HEADERS frame of a request arrives, and returns its stream ID
+    /** The request's body may stay open: no END_STREAM is waited for
+    */
+    private static int readRequestHeaders(RawHttp2Connection conn) {
+        while (True) {
+            hash<auto> f = conn.readFrame(HangGuard);
+            if (f.type == FrameHeaders) {
+                return f.stream_id;
+            }
+        }
+    }
+
+    #! A response that the server sends while the request body is still open, followed by RST_STREAM(NO_ERROR)
+    /** @param mode \c "sse": the events are read from a Queue (installSseState()); \c "raw": the body is read with
+        readData()
+        @param ending \c "complete": the response ends with END_STREAM on its last DATA frame; \c "trailers": with
+        trailers (a HEADERS frame with END_STREAM); \c "partial": without END_STREAM
+
+        The response and the reset are sent with one write, so that the client receives them together.  Only a
+        reset after the end of the response is a clean end (RFC 9113 section 8.1)
+    */
+    h2RequestOpenTest(string mode, string ending) {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = getH2Manager();
+        on_exit mgr.closeAll();
+        hash<auto> s = acquireRawH2(mgr, srv);
+        on_exit s.conn.close();
+        HttpClientStreamHandle stream = s.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        # the request body stays open (body_streaming); the SSE parser is installed after the response header
+        stream.startStreaming("POST", "/sse", {"Accept": MimeTypeSse}, True, NOTHING, NOTHING, mode == "sse");
+        int sid = SseStreamTruncationTest::readRequestHeaders(s.conn);
+        # ":status: 200" (static entry 8), then content-type (entry 31) as a literal with its indexed name
+        list<binary> frames = (RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders, sid,
+            parse_hex_string(sprintf("880f10%02x", MimeTypeSse.size())) + binary(MimeTypeSse)),);
+        foreach string e in (Events) {
+            bool last = $# == (Events.size() - 1);
+            push frames, RawHttp2Connection::makeFrame(FrameData, last && ending == "complete" ? FlagEndStream : 0,
+                sid, binary(e));
+        }
+        if (ending == "trailers") {
+            # a literal field without indexing with a new name: "x-trailer: 1"
+            push frames, RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders | FlagEndStream, sid,
+                <0009> + binary("x-trailer") + <01> + binary("1"));
+        }
+        binary rst = RawHttp2Connection::makeFrame(FrameRstStream, 0, sid, <00000000>);
+        # a partial response reset in the same read fails before its header is dispatched, so readData() would
+        # return the error before the SSE parser could be installed: for SSE the reset follows the parser's events
+        bool rst_later = mode == "sse" && ending == "partial";
+        if (!rst_later) {
+            push frames, rst;
+        }
+        s.conn.sendFrames(frames);
+
+        *hash<auto> err;
+        if (mode == "sse") {
+            hash<auto> rv = stream.readData(HangGuard);
+            assertEq(200, rv.status_code, "the response header is read before the parser is installed");
+            Queue q();
+            stream.installSseState(q, NOTHING, rv.body);
+            readEvents(q);
+            if (rst_later) {
+                s.conn.sendFrames((rst,));
+            }
+            err = readEnd(q);
+        } else {
+            string body;
+            while (True) {
+                auto rv = stream.readData(HangGuard);
+                if (!exists rv) {
+                    throw "TEST-ERROR", "the stream did not end within the hang guard";
+                }
+                if (rv.typeCode() == NT_HASH) {
+                    if (rv.error) {
+                        err = rv.error;
+                        break;
+                    }
+                    if (rv.end_stream) {
+                        break;
+                    }
+                    continue;
+                }
+                body += rv.typeCode() == NT_BINARY ? rv.toString() : rv;
+            }
+            if (!err) {
+                assertEq((foldl $1 + $2, Events), body, "the whole body arrives");
+            }
+        }
+        if (ending == "partial") {
+            assertEq("HTTP2-STREAM-RESET", err.err, "a response without END_STREAM is truncated");
+            assertRegex("before the end of the response", err.desc);
+        } else {
+            assertNothing(err, "RST_STREAM(NO_ERROR) after a complete response is a clean end");
+        }
     }
 
     private HttpClientConnectionManager getServerManager(string proto) {

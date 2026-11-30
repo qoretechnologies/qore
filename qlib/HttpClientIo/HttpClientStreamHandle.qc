@@ -1876,8 +1876,9 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         hash with \c err (\c AWS-EVENT-STREAM-FORMAT-ERROR or \c AWS-EVENT-STREAM-CRC-ERROR) and \c desc, then
         \c NOTHING, and the rest of the stream is discarded; the end of the stream pushes \c NOTHING, after an error
         if it ended inside a frame; a stream that did not end completely (reset by the server, or ended by the close
-        of its connection) pushes an error item before \c NOTHING, as with @ref startSseStreaming().  \a notifier is signaled after queue updates.  Pass \c sse_install_eligible =
-        \c True to @ref startStreaming() if the decoder may be installed after the response has ended.
+        of its connection) pushes an error item before \c NOTHING, as with @ref startSseStreaming().  \a notifier is
+        signaled after queue updates.  Pass \c sse_install_eligible = \c True to @ref startStreaming() if the decoder
+        may be installed after the response has ended.
 
         @param queue Queue that will receive the decoded frames
         @param notifier optional EventNotifier signaled after queue updates
