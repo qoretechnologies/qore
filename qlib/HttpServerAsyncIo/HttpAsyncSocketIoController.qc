@@ -168,6 +168,14 @@ public class HttpAsyncSocketIoController {
         #! Thread pool configuration for recreation after stop(); internal, as it selects functionality such as the
         #! reverse lookup of peers (qore#7056)
         hash<auto> pool_opts;
+
+        #! the key of this controller's registration in Priv::HttpTargetRegistry (see replaceDestroyedTarget(),
+        #! qore#8116)
+        *string target_registry_key;
+
+        #! the target that takes the place of a destroyed target in the entries of connections (see
+        #! replaceDestroyedTarget(), qore#8116); created when a target is first replaced
+        *Priv::DeletedTargetRefusal destroyed_target_refusal;
     }
 
     private {
@@ -378,6 +386,13 @@ public class HttpAsyncSocketIoController {
                 io_operation_timeout);
         }
         self.handler_pool = new Priv::HttpHandlerPool(opts);
+        # a target that is destroyed replaces itself in the entries of this controller (qore#8116); the registration
+        # holds the controller by a weak reference, so that it does not keep the controller alive, and a call made
+        # while the controller is destroyed raises an exception, which the registry ignores
+        HttpAsyncSocketIoController weak_self := self;
+        target_registry_key = Priv::HttpTargetRegistry::add(sub (HttpAsyncTarget target) {
+            weak_self.replaceDestroyedTarget(target);
+        });
     }
 
     #! Updates the logger used for HTTP-level async I/O diagnostics
@@ -614,6 +629,9 @@ public class HttpAsyncSocketIoController {
                 dbg_destructor_hook(self);
             } catch (hash<ExceptionInfo> ex) {
             }
+        }
+        if (target_registry_key) {
+            Priv::HttpTargetRegistry::del(target_registry_key);
         }
         stop();
     }
@@ -8862,6 +8880,56 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Replaces a target that is destroyed in the entries of this controller's connections with one that refuses their
+    #! requests (qore#8116); called by the target's destructor (see Priv::HttpTargetRegistry)
+    /** A deleted object is no value for its class type (qore#7760): a completion that assigns the target of an entry
+        that holds a deleted target raises an exception, so that an HTTP/1.1 or HTTP/2 connection whose target was
+        deleted outside the refusal of a request (between two requests, or by a handler that returns a result) got no
+        response to its next request, and its client waited for its timeout.  The target replaces itself while it is
+        destroyed, before it is deleted, so that a request makes no test of its target.  The entries of the listeners
+        are not changed: a listener whose target was deleted accepts no new connections (see handleAcceptResult()),
+        and the entries of an HTTP/3 listener's requests, which a request tests its listener's target for, are not
+        changed either (see handleHttp3Request(), qore#8016).
+
+        The lock is not taken again by a thread that holds it for writing (an entry released under the lock was the last
+        reference to the target, so that no entry holds it), and a thread that holds it for reading, which cannot
+        change the entries, leaves them as they are (the refusals of the requests whose target was deleted replace it
+        then, see replaceDeletedTargetOfConnection())
+
+        @param target the target that is destroyed
+    */
+    private:internal replaceDestroyedTarget(HttpAsyncTarget target) {
+        if (m.writeLockOwner()) {
+            replaceDestroyedTargetIntern(target);
+            return;
+        }
+        if (m.readLockOwner()) {
+            return;
+        }
+        AutoWriteLock al(m);
+        replaceDestroyedTargetIntern(target);
+    }
+
+    #! Replaces a target that is destroyed in the entries of this controller; the lock is held for writing
+    private:internal replaceDestroyedTargetIntern(HttpAsyncTarget target) {
+        int conns = 0;
+        foreach string uh in (keys connections) {
+            if (connections{uh}.target == target && connections{uh}.state != HttpConnectionState::Http3
+                    && connections{uh}.state != HttpConnectionState::Http3Sending) {
+                connections{uh}.target = destroyed_target_refusal
+                    ?? (destroyed_target_refusal = new Priv::DeletedTargetRefusal(self));
+                ++conns;
+            }
+        }
+        if (conns) {
+            try {
+                log(LoggerLevel::ERROR, "the async target of %d connection%s was deleted: %s requests are refused",
+                    conns, conns == 1 ? "" : "s", conns == 1 ? "its" : "their");
+            } catch () {
+            }
+        }
+    }
+
     #! Starts the refusal of an HTTP/2 request whose async target was deleted: logs it (qore#8091), and replaces the
     #! connection's deleted target (see replaceDeletedTargetOfConnection(), qore#8116); raises no exception
     /** Called before the connection's reading is resumed, so that the resume, and the connection's next requests, find
@@ -9698,6 +9766,58 @@ hashdecl HttpDelayedResponseInfo {
 
     #! Connection/session owner used for cancellation and callback drain
     string owner;
+}
+
+#! The HTTP async I/O controllers that a destroyed async target replaces itself in (qore#8116)
+/** Each controller registers a callback that holds it by a weak reference; HttpAsyncTarget's destructor calls every
+    callback (see HttpAsyncSocketIoController::replaceDestroyedTarget()).  The callbacks are called without the
+    registry's lock held: a controller's lock, which a callback takes, can be held by a thread that destroys a target,
+    and a callback of a controller that is destroyed meanwhile raises an exception, which is ignored
+*/
+class HttpTargetRegistry {
+    private:internal {
+        #! the callbacks of the registered controllers, by key
+        static hash<string, code<nothing(HttpServerAsyncIo::HttpAsyncTarget)>> callbacks = {};
+        #! the lock of \c callbacks and \c seq
+        static Mutex lck();
+        #! the number of the last registration
+        static int seq = 0;
+    }
+
+    #! Registers a controller's callback; returns its key
+    static string add(code<nothing(HttpServerAsyncIo::HttpAsyncTarget)> callback) {
+        AutoLock al(lck);
+        string key = string(++seq);
+        callbacks{key} = callback;
+        return key;
+    }
+
+    #! Removes a controller's registration
+    static del(string key) {
+        AutoLock al(lck);
+        remove callbacks{key};
+    }
+
+    #! Replaces the target that is destroyed in the entries of every registered controller; raises no exception
+    static targetDestroyed(HttpServerAsyncIo::HttpAsyncTarget target) {
+        if (target instanceof DeletedTargetRefusal) {
+            return;
+        }
+        try {
+            hash<string, code<nothing(HttpServerAsyncIo::HttpAsyncTarget)>> cbs;
+            {
+                AutoLock al(lck);
+                cbs = callbacks;
+            }
+            foreach code<nothing(HttpServerAsyncIo::HttpAsyncTarget)> cb in (cbs.iterator()) {
+                try {
+                    cb(target);
+                } catch () {
+                }
+            }
+        } catch () {
+        }
+    }
 }
 
 #! The async target of an HTTP/3 listener whose own target was deleted (qore#8016), and of the entry of an HTTP/1.1
