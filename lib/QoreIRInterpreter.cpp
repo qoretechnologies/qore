@@ -3050,6 +3050,34 @@ static __attribute__((noinline)) void qore_ir_reserve_sized_list(QoreListNode* l
     priv->grow(capacity);
 }
 
+//! Executes HashKeyAccessInt: the int of a key of a typed hash, or no value (qore#8036)
+/** A value that the NaN-boxed representation cannot hold is a node that the slot owns: it is released with the
+    slot's cleanup, as for ListGetInt.  Out of line, so that the interpreter loop has only its call.
+
+    @return true if an exception was raised
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_exec_hash_key_access_int(IRValueSlots& values, IRCleanupSlots& cleanup,
+        const QoreIRHashKeyAccessInstruction* hka_inst, ExceptionSink* xsink) {
+    QoreValue raw_base = getIRValue(values, hka_inst->operands[0]);
+    QoreIROperandHolder base_holder(raw_base, xsink);
+    if (xsink && *xsink) {
+        return true;
+    }
+    QoreValue base = *base_holder;
+    QoreValue out;
+    if (base.getType() == NT_HASH) {
+        const QoreHashNode* h = base.get<const QoreHashNode>();
+        bool exists = false;
+        QoreValue v = h->getKeyValueExistence(hka_inst->key_name.c_str(), exists);
+        // a key with no value gives no value, as a missing key does and as the AST interpreter reads it
+        if (exists && !v.isNothing()) {
+            out = v.getAsBigInt();
+        }
+    }
+    setOwnedValueSlot(values, cleanup, hka_inst->result.id, out, xsink);
+    return false;
+}
+
 //! list.string.join or list.string.join.identity-map: sets the result of the join of <list>::join(), or of join() if
 //! the instruction is a call of join(), in its slot; returns false for an exception (qore#7731)
 /** Out of line, so that the interpreter loop has only its call (see qore_ir_push_temp_mark_pair())
@@ -16544,26 +16572,13 @@ load_local_done:
                 break;
             }
             case QoreIROpcode::HashKeyAccessInt: {
-                auto* hka_inst = static_cast<QoreIRHashKeyAccessInstruction*>(inst);
-                QoreValue raw_base = getIRValue(values, hka_inst->operands[0]);
-                QoreIROperandHolder base_holder(raw_base, xsink);
-                if (xsink && *xsink) {
+                // out of line (qore#8036)
+                if (qore_ir_exec_hash_key_access_int(values, cleanup,
+                        static_cast<const QoreIRHashKeyAccessInstruction*>(inst), xsink)) {
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
                 }
-                QoreValue base = *base_holder;
-                QoreValue out;
-                if (base.getType() == NT_HASH) {
-                    const QoreHashNode* h = base.get<const QoreHashNode>();
-                    bool exists = false;
-                    QoreValue v = h->getKeyValueExistence(hka_inst->key_name.c_str(), exists);
-                    // a key with no value gives no value, as a missing key does and as the AST interpreter reads it
-                    if (exists && !v.isNothing()) {
-                        out = v.getAsBigInt();
-                    }
-                }
-                setValueSlot(values, hka_inst->result.id, out, xsink);
                 ++ip;
                 break;
             }
