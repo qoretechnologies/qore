@@ -90,6 +90,9 @@ class TestFileTimeTest inherits QUnit::Test {
         addTestCase("touch is handed the UTC time and reads it in UTC", \testCommand());
         addTestCase("several files and names that a shell or touch would misread", \testNames());
         addTestCase("a failure to set the time raises an error", \testErrors());
+        addTestCase("touch -d is handed the UTC time to the microsecond", \testExactCommand());
+        addTestCase("files are set instants to the microsecond", \testExactTimes());
+        addTestCase("a failure to set exact times raises an error", \testExactErrors());
         set_return_value(main());
     }
 
@@ -264,5 +267,65 @@ class TestFileTimeTest inherits QUnit::Test {
         assertThrows("TEST-FILE-TIME-ERROR", "relative date", \TestFileTime::set_file_times(), (2s, tmp.path + "/f"));
         assertThrows("TEST-FILE-TIME-ERROR", "relative date", \TestFileTime::touch_stamp(), 2s);
         assertFalse(is_file(tmp.path + "/f"), "no file is created for a relative date");
+    }
+
+    #! the time handed to touch -d is the UTC time with its microseconds, and touch(1) runs in UTC
+    testExactCommand() {
+        assertEq("2026-10-25T00:30:00.000005", TestFileTime::touch_date(2026-10-25T02:30:00.000005+02:00), "with DST");
+        assertEq("2026-10-25T01:30:00.999999", TestFileTime::touch_date(2026-10-25T02:30:00.999999+01:00),
+            "without DST, not rounded");
+        assertEq("TZ=UTC0 touch -d 2026-03-29T01:00:00.250000",
+            TestFileTime::touch_exact_command(2026-03-29T03:00:00.25+02:00));
+        assertThrows("TEST-FILE-TIME-ERROR", "relative date", \TestFileTime::touch_date(), 2s);
+    }
+
+    #! several instants with several files each, with names that need quoting, set to the microsecond
+    testExactTimes() {
+        TmpDir tmp("qore-test-file-time-exact-");
+        if (!TestFileTime::exact_file_times(tmp.path)) {
+            testSkip("the touch(1) in the PATH does not set a fraction of a second (busybox)");
+        }
+        Dir dir();
+        dir.chdir(tmp.path);
+        assertEq((), dir.list(), "the check leaves no file behind");
+        list<string> first = map tmp.path + "/" + $1, ("plain", "it's", "-t");
+        list<string> second = map tmp.path + "/" + $1, ("with space", "$(false)`false`");
+        # more instants than one shell is given, so that the commands run in several shells
+        list<hash<FileTimes>> times = (
+            <FileTimes>{"when": 2026-10-25T02:30:00.000001+02:00, "paths": first},
+            <FileTimes>{"when": 2026-10-25T01:30:00.999999Z, "paths": second},
+        );
+        for (int i = 0; i < 70; ++i) {
+            times += <FileTimes>{"when": 2026-01-01T00:00:00Z + microseconds(i), "paths": (tmp.path + "/n" + i,)};
+        }
+        TestFileTime::set_exact_file_times(times);
+        foreach string path in (first) {
+            assertEq(1792888200 * 1000000 + 1, hstat(path).mtime.getEpochMicroseconds(), path);
+        }
+        foreach string path in (second) {
+            assertEq(1792891800 * 1000000 + 999999, hstat(path).mtime.getEpochMicroseconds(), path);
+        }
+        for (int i = 0; i < 70; ++i) {
+            assertEq(1767225600 * 1000000 + i, hstat(tmp.path + "/n" + i).mtime.getEpochMicroseconds(), "n" + i);
+        }
+        assertEq(75, dir.list().size(), "no other file is created");
+    }
+
+    #! an exact time that cannot be set raises an error, with what touch(1) reported
+    testExactErrors() {
+        TmpDir tmp("qore-test-file-time-exact-errors-");
+        string missing = tmp.path + "/no-such-dir/file";
+        if (TestFileTime::exact_file_times(tmp.path)) {
+            assertThrows("TEST-FILE-TIME-ERROR", "touch\\(1\\) exit code [1-9][0-9]*: .*no-such-dir",
+                \TestFileTime::set_exact_file_times(),
+                ((<FileTimes>{"when": 2026-10-25T01:30:00Z, "paths": (missing,)},),));
+        }
+        assertFalse(is_file(missing), "no file is created in a missing directory");
+        assertThrows("TEST-FILE-TIME-ERROR", "no file is given", \TestFileTime::set_exact_file_times(),
+            ((<FileTimes>{"when": 2026-10-25T01:30:00Z, "paths": ()},),));
+        assertThrows("TEST-FILE-TIME-ERROR", "relative date", \TestFileTime::set_exact_file_times(),
+            ((<FileTimes>{"when": 2s, "paths": (tmp.path + "/f",)},),));
+        assertFalse(is_file(tmp.path + "/f"), "no file is created for a relative date");
+        assertThrows("TEST-FILE-TIME-ERROR", "not a directory", \TestFileTime::exact_file_times(), missing);
     }
 }

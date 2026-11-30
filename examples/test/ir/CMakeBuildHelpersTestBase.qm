@@ -36,6 +36,7 @@ module CMakeBuildHelpersTestBase {
 %requires Util
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../TestFileTime.qm
 
 /** The tests of the exported CMake build helpers build CMake projects with the cmake in the PATH and the Qore under
     test:
@@ -47,6 +48,10 @@ module CMakeBuildHelpersTestBase {
       built for it, so that no file comes near the time limit of a test and test shards run them side by side
 
     A test build runs @ref CMakeBuildHelpersTestBase::BuildJobsVar jobs when that is set, otherwise one per CPU.
+    Every build of a case runs through @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild() "runBuild()", which
+    then moves the times of the files of the case back, so that the next change is seen by a build tool that compares
+    whole seconds (qore#8152); the cases compare the times of their files with
+    @ref CMakeBuildHelpersTestBase::CMakeBuildTest::mtime() "mtime()".
 
     @par Example:
     @code{.py}
@@ -61,7 +66,7 @@ class MyTest inherits CMakeBuildHelpersTestBase::GenericQccObjectTest {
     testScenario() {
         TmpDir tmp("qore-cmake-qcc-scenario-", NOTHING, cmakeTmpBase());
         hash<GenericQccProject> project = buildGenericBaseline(tmp.path);
-        string out = run(buildCommand(project.build_dir));
+        string out = runBuild(project.root, buildCommand(project.build_dir));
     }
 }
     @endcode
@@ -75,6 +80,26 @@ public const BuildJobsVar = "QORE_TEST_BUILD_JOBS";
     on a machine with one CPU still runs two jobs; an explicit @ref BuildJobsVar is used as given
 */
 public const MinDerivedBuildJobs = 2;
+
+#! How far @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild() "runBuild()" moves the times of the files of a
+#! case back
+/** One second is enough for a build tool that compares whole seconds (GNU Make 3.81, the make of macOS): a file the
+    build wrote at \c t is moved to <tt>t - 1s</tt> (or to the start of that second), whose second is before the
+    second of every time from \c t on; see @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild() "runBuild()"
+*/
+public const BuildTimeShift = 1s;
+
+#! The files whose time is a name rather than an order, which @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild()
+#! "runBuild()" leaves as they are, by file name
+/** The sidecar beside a group's batch stamp dates the group's last whole-group publication, and a frozen dependency
+    graph names that publication by the sidecar's time in microseconds (\c batchStampGeneration() in
+    \c tools/qore-qo-source-order): moving the sidecar back would rename the publication, and every frozen graph would
+    name one the group no longer reports.  It is only a byproduct of the batch bootstrap rule otherwise, so a sidecar
+    that is not moved back looks newer than it is to the build tool, which changes nothing.
+*/
+public const TimeIdentityFiles = {
+    ".qcc-batch-bootstrap.stamp.publication": True,
+};
 
 #! The base class of the tests of the exported CMake build helpers
 /** Finds the Qore under test and the cmake in the PATH, and provides the helpers the cases share
@@ -97,6 +122,10 @@ public class CMakeBuildTest inherits QUnit::Test {
         *string qore_package_error;
         #! True once the package configuration was checked against the Qore under test (see checkQorePackage())
         bool qore_package_checked;
+        #! how many times runBuild() moved the files of each case back, by the directory of the case
+        hash<string, int> time_shifts = {};
+        #! True if touch(1) sets the times of the files of the cases to the microsecond, once determined
+        *bool exact_file_times;
     }
 
     #! Finds the Qore under test, the package configuration (QoreConfig.cmake) that belongs to it, and the cmake in the
@@ -233,6 +262,144 @@ public class CMakeBuildTest inherits QUnit::Test {
         return backquote("{ " + cmd + "; } 2>&1");
     }
 
+    #! Runs a build of a case, then moves the times of every file and directory of the case back by @ref BuildTimeShift
+    /** A build tool decides what to rebuild by comparing the times of files, and one that compares whole seconds
+        (GNU Make 3.81, the make of macOS) does not see a change made within the second of the build before it: a file
+        the change writes and a file the build wrote then have the same time, and a target is current unless a
+        prerequisite is newer (qore#8152).  So after each build, every file and directory below \a root is moved back
+        by the same @ref BuildTimeShift, to the microsecond (@ref TestFileTime::set_exact_file_times()):
+        - whatever the next edit or build writes is at least one whole second newer than everything already there,
+          with every build tool
+        - the order of the files already there and their ties are kept, so a missing dependency edge is still
+          caught: a stamp that a build did not rewrite stays tied with the target that depends on it, and the
+          target is not rebuilt
+        - nothing is moved into the future, and no build tool reports a clock skew
+
+        With a touch(1) that does not set a fraction of a second (busybox, see
+        @ref TestFileTime::exact_file_times()), the files are moved to the whole second (by
+        @ref TestFileTime::set_file_times()), and a build tool that compares sub-second times sees the files already
+        there as one that compares whole seconds does: two of them in one second are tied.
+
+        The files are moved back only below \a root: a case falls behind the files outside it that its builds read
+        (qcc, the Qore library, the CMake helpers of the Qore under test) by @ref BuildTimeShift for each build, so
+        those must be older than the case by more than that when it starts, as they are when the Qore under test is
+        not rebuilt while the test runs.
+
+        Symbolic links are not followed, and two kinds of files are left as they are (keepsTime()): the files of
+        @ref TimeIdentityFiles, and the files dated in the first @ref BuildTimeShift after the epoch, which qcc gives
+        stamps that must be older than everything (they cannot be moved back without going before the epoch, and
+        GNU Make 3.81 takes a time a few seconds before the epoch for one far in the future).  Compare the times of
+        the files of a case with mtime(), which adds back what the builds moved.
+
+        @param root the directory of the case (its @ref FsUtil::TmpDir "TmpDir"), which holds every file its builds
+        read and write: the sources, the build trees and whatever else it writes
+        @param command the shell command that runs the build
+
+        @return what the command printed (stdout and stderr)
+
+        @throw TEST-FILE-TIME-ERROR the times of a file cannot be set
+    */
+    private string runBuild(string root, string command) {
+        string out = run(command);
+        shiftFileTimes(root);
+        return out;
+    }
+
+    #! Moves the times of every file and directory below \a root back by @ref BuildTimeShift, to a whole second
+    private:internal shiftFileTimes(string root) {
+        @assert(is_dir(root));
+        if (!exists exact_file_times) {
+            exact_file_times = TestFileTime::exact_file_times(root);
+        }
+        # the files by their new time, in microseconds (or whole seconds) since the epoch, so that one touch(1) sets
+        # the times of all files of one time
+        hash<string, list<string>> by_time = {};
+        collectFileTimes(root, exact_file_times, \by_time);
+        if (exact_file_times) {
+            TestFileTime::set_exact_file_times(map <TestFileTime::FileTimes>{
+                "when": 1970-01-01Z + microseconds($1.key.toInt()),
+                "paths": $1.value,
+            }, by_time.pairIterator());
+        } else {
+            foreach hash<auto> i in (by_time.pairIterator()) {
+                date when = 1970-01-01Z + seconds(i.key.toInt());
+                list<string> paths = i.value;
+                # bounded command lines
+                for (int start = 0; start < paths.size(); start += 256) {
+                    TestFileTime::set_file_times(when, paths[start..(min(start + 256, paths.size()) - 1)]);
+                }
+            }
+        }
+        time_shifts{root} = (time_shifts{root} ?? 0) + 1;
+    }
+
+    #! Adds the files and directories below \a dir to \a by_time, by their time moved back by @ref BuildTimeShift
+    /** @param dir the directory
+        @param exact if the key is the time in microseconds since the epoch, otherwise in whole seconds
+        @param by_time the paths, by the key of their new time
+    */
+    private:internal static collectFileTimes(string dir, bool exact, reference<hash<string, list<string>>> by_time) {
+        Dir d();
+        if (!d.chdir(dir)) {
+            throw "SHIFT-FILE-TIMES-ERROR", sprintf("%y is not a directory that can be read", dir);
+        }
+        foreach string name in (d.list()) {
+            string path = dir + "/" + name;
+            *hash<StatInfo> info = hlstat(path);
+            # a file removed meanwhile, or a symbolic link, which is not followed
+            if (!info || info.type == "SYMBOLIC-LINK") {
+                continue;
+            }
+            if (!keepsTime(name, info.mtime)) {
+                date when = info.mtime - BuildTimeShift;
+                string key = string(exact ? when.getEpochMicroseconds() : get_epoch_seconds(when));
+                if (by_time{key}) {
+                    by_time{key} += path;
+                } else {
+                    by_time{key} = (path,);
+                }
+            }
+            if (info.type == "DIRECTORY") {
+                collectFileTimes(path, exact, \by_time);
+            }
+        }
+    }
+
+    #! Returns the time of \a path with the shifts of the builds of its case added back: comparable across them
+    /** runBuild() moves the files of a case back by @ref BuildTimeShift after each build of the case; this adds
+        @ref BuildTimeShift back for each of them, so that a file that no build rewrote keeps its value across builds,
+        and a file that a build wrote has a later value than every file that was there before that build.  The time of
+        a file outside every case, and of a file that runBuild() leaves as it is (keepsTime()), is the time of the
+        file.  Where runBuild() moves the files to the whole second (with busybox touch(1)), a value read before a
+        build from a file that a build has not moved yet has a fraction of a second that the build drops.
+
+        Use fileTime() for the time that a build tool sees, to set the time of another file from it, for example.
+    */
+    private date mtime(string path) {
+        date when = fileTime(path);
+        if (keepsTime(basename(path), when)) {
+            return when;
+        }
+        foreach hash<auto> i in (time_shifts.pairIterator()) {
+            if (path.startsWith(i.key + "/")) {
+                return when + i.value * BuildTimeShift;
+            }
+        }
+        return when;
+    }
+
+    #! Returns True if runBuild() leaves the time of a file as it is: a file of @ref TimeIdentityFiles, or one dated in
+    #! the first @ref BuildTimeShift after the epoch
+    private:internal static bool keepsTime(string name, date when) {
+        return TimeIdentityFiles{name} || when < 1970-01-01Z + BuildTimeShift;
+    }
+
+    #! Returns the time of \a path, as a build tool sees it
+    private date fileTime(string path) {
+        hash<auto> info = hstat(path);
+        return info.mtime;
+    }
+
     #! Returns the directory for the temporary directories of the test cases, named as CMake names it
     /** The standard temporary location is a real path, but CMake names paths by its own translations (below
         realpath("/tmp") by their path below /tmp, as on macOS, where /tmp is a link to /private/tmp, and below the
@@ -286,11 +453,6 @@ public class CMakeBuildTest inherits QUnit::Test {
 
     private string read(string path) {
         return ReadOnlyFile::readTextFile(path) ?? "";
-    }
-
-    private date mtime(string path) {
-        hash<auto> info = hstat(path);
-        return info.mtime;
     }
 
     #! Counts non-overlapping occurrences of \a needle in \a text.
@@ -370,6 +532,8 @@ public class CMakeBuildTest inherits QUnit::Test {
 
 #! The generic qcc object helper project of @ref CMakeBuildHelpersTestBase::GenericQccObjectTest, once built
 public hashdecl GenericQccProject {
+    #! the directory of the case, which holds the source and the build directory (see CMakeBuildTest::runBuild())
+    string root;
     #! the source directory
     string src_dir;
     #! the build directory
@@ -415,7 +579,7 @@ public class GenericQccObjectTest inherits CMakeBuildTest {
         still the ones the baseline's shared parse published.
     */
     private settleGenericBaseline(hash<GenericQccProject> project) {
-        string settled = run(buildCommand(project.build_dir));
+        string settled = runBuild(project.root, buildCommand(project.build_dir));
         assertEq(0, occurrences(settled, "qcc: script-context .qo"),
             "the first build after the baseline's reconfiguration compiles nothing: " + settled);
     }
@@ -426,7 +590,7 @@ public class GenericQccObjectTest inherits CMakeBuildTest {
     */
     private publishProviderAlone(hash<GenericQccProject> project) {
         write(project.provider, read(project.provider) + "# published by a single-component compile\n");
-        string single = run(buildCommand(project.build_dir));
+        string single = runBuild(project.root, buildCommand(project.build_dir));
         assertTrue(single.find("compiling 1 stale component(s) incrementally") != -1,
             "a comment in the provider compiles its component alone: " + single);
         assertEq(1, occurrences(single, "qcc: script-context .qo"),
@@ -1033,7 +1197,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/qo-objects.txt\" \"${QO_OBJECTS}\")
             requireQccTestHooks();
             # qcc moves the source itself when it reaches its input validation (its test hook runs the command
             # there, synchronously), so the change happens exactly between the parse and the publication
-            build1 = run(sprintf(
+            build1 = runBuild(root, sprintf(
                 "QORE_QCC_TEST_INPUT_VALIDATION_MARKER=%s "
                 "QORE_QCC_TEST_INPUT_VALIDATION_SOURCE=%s "
                 "QORE_QCC_TEST_INPUT_VALIDATION_COMMAND=%s "
@@ -1053,7 +1217,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/qo-objects.txt\" \"${QO_OBJECTS}\")
             assertEq(-1, build1.find("retrying ("),
                 "input-change handling never enters a retry loop: " + build1);
         } else {
-            build1 = run(buildCommand(build_dir));
+            build1 = runBuild(root, buildCommand(build_dir));
             assertEq(-1, build1.find("moved during compilation"),
                 "the plain baseline's sources do not change during its first build: " + build1);
         }
@@ -1125,6 +1289,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/qo-objects.txt\" \"${QO_OBJECTS}\")
         assertTrue(provider_object != "",
             "provider object is present in the generated object list");
         return <GenericQccProject>{
+            "root": root,
             "src_dir": src_dir,
             "build_dir": build_dir,
             "provider": provider,
