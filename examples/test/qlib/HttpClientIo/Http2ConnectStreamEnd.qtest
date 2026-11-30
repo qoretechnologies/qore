@@ -154,7 +154,12 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
     }
 
     #! Sends the end of the tunnel
-    private static sendEnd(RawHttp2Connection conn, int sid, string ending) {
+    /** @param conn the server's connection
+        @param sid the tunnel's stream ID
+        @param ending the end: see endTest()
+        @param last_sid the last stream ID of a GOAWAY: a stream that it keeps, below the tunnel's
+    */
+    private static sendEnd(RawHttp2Connection conn, int sid, string ending, int last_sid = 0) {
         switch (ending) {
             case "end":
                 conn.sendFrame(FrameData, FlagEndStream, sid);
@@ -173,8 +178,9 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
                 ));
                 break;
             case "goaway":
-                # last stream ID 0: the server says that it did not process the request
-                conn.goaway(0);
+                # the last stream ID excludes the tunnel: the server says that it did not process the request
+                @assert(last_sid < sid);
+                conn.goaway(last_sid);
                 break;
             default:
                 throw "TEST-ERROR", sprintf("unknown ending %y", ending);
@@ -224,6 +230,16 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
             }
         }
+        # a GOAWAY keeps a request made before the tunnel, whose response is a barrier after the end of the tunnel:
+        # a connection that sent GOAWAY takes no new request
+        Counter done();
+        on_exit done.waitForZero(HangGuard);
+        *Queue held_q;
+        int held_sid;
+        if (ending == "goaway") {
+            held_q = requestAsync(mgr, srv, "/held", done);
+            held_sid = s.conn.readRequest(HangGuard);
+        }
         stream.startStreaming("CONNECT", "/ws", {":protocol": "websocket"}, True);
         int sid = Http2ConnectStreamEndTest::readRequestHeaders(s.conn);
         s.conn.respondHeaders(sid, "application/octet-stream");
@@ -232,7 +248,7 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
 
         if (mode == "read") {
             s.conn.sendFrame(FrameData, 0, sid, binary("x"));
-            Http2ConnectStreamEndTest::sendEnd(s.conn, sid, ending);
+            Http2ConnectStreamEndTest::sendEnd(s.conn, sid, ending, held_sid);
             string body;
             *hash<auto> err;
             while (True) {
@@ -254,6 +270,10 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
             }
             assertEq("x", body, "the data precedes the end of the tunnel");
             checkEnd(err, ending);
+            if (ending == "goaway") {
+                s.conn.respond(held_sid, "held");
+                assertEq("held", getResponse(held_q).body, "the request that the GOAWAY kept is answered");
+            }
             return;
         }
 
@@ -261,7 +281,7 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
         stream.getConnectionView().registerStreamQueue(stream.getStreamId(), q);
         stream.installFrameState(q);
         s.conn.sendFrame(FrameData, 0, sid, WsTextFrame);
-        Http2ConnectStreamEndTest::sendEnd(s.conn, sid, ending);
+        Http2ConnectStreamEndTest::sendEnd(s.conn, sid, ending, held_sid);
         auto msg = q.get(HangGuard);
         assertEq("text", msg.type, "the message precedes the end of the tunnel");
         assertEq("x", msg.data.toString());
@@ -275,9 +295,12 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
             assertNothing(q.get(HangGuard), "NOTHING follows the error");
         }
         checkEnd(err, ending);
-        if (ending != "goaway") {
-            # the end of the tunnel has been processed when a later response on the connection has arrived: nothing
-            # follows the end in the Queue (a connection that sent GOAWAY takes no new request)
+        # the end of the tunnel has been processed when a later response on the connection has arrived: nothing
+        # follows the end in the Queue
+        if (ending == "goaway") {
+            s.conn.respond(held_sid, "held");
+            assertEq("held", getResponse(held_q).body, "the request that the GOAWAY kept is answered");
+        } else {
             syncRequest(mgr, srv, s.conn);
         }
         assertEq(0, q.size(), "the Queue ends once");
