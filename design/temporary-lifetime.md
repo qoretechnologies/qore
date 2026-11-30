@@ -355,6 +355,18 @@ their order, pairs the marks of the temp scopes with the temporaries in that ord
 a value whose cleanup slot it has already created.  Laid out before the blocks of a ternary or the continuation of a
 call that can raise (in a `try` block), the release of the predicate's value was lost in native code, and the temp scope
 of a hash map-select's key took the predicate's value and released it before the value expression ran (qore#8093).
+A predicate whose value borrows the values of plain locals - a plain read (`o`), an object cast of such a value
+(`cast<*Obj>(o)`) or a Phi whose incoming values are all such values or constants (`o ?? o`, `c ? o : cast<*Obj>(o)`,
+`o ?? NOTHING`; `qore_ir_predicate_borrows_locals()`), when the expression gives such values in the AST interpreter
+(`qore_ir_expr_borrows_locals()`: not an assignment, whose IR reads the local after writing it, while its value is the
+assignment's own reference) - is the exception: the AST interpreter borrows it from the variable, so a write
+of the local in the operator's expressions or in the rest of the statement destroys the value, while the compiled code
+holds references of its own (a plain read in its frame slot until the next element's read or the end of the
+statement, a cast and the IR interpreter's Phi in theirs).  A map-select and a hash map-select release such a value and
+the reads of the locals right after the conversion to a bool, with nothing in the exception cleanup
+(`qore_ir_lower_predicate_bool()`), and `QoreIRFunction::releasePlainLocalReadsBeforeWrites()` removes the releases of
+the reads in a function that creates no reference when the statement does not write the local after the read, where
+they cannot be observed (`elidable_predicate_reads`; qore#8093, qore#8125).
 
 An exception that leaves the operator releases, in the AST interpreter's order, the element, the values that map
 expressions gave last (only those that can hold an object: native code keeps a released value in a cleanup slot on

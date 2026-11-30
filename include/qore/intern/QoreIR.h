@@ -5557,9 +5557,11 @@ public:
         assigned. Transient AOT shortcuts that omit NOTHING guards require this
         stronger proof. */
     std::unordered_set<uint32_t> exact_assigned_boxed_local_loads;
-    //! Plain local reads (LoadLocal values) that a map-select or a hash map-select gave as its predicate's value
-    /** The operator releases such a value right after its conversion to a bool; releasePlainLocalReadsBeforeWrites()
-        removes that release when it cannot be observed (qore#8093) */
+    //! Plain local reads (LoadLocal values) whose values a map-select's or a hash map-select's predicate borrows
+    /** The read itself, or the operand of an object cast or an incoming value of a Phi that gives the predicate's value
+        (o, cast<*Obj>(o), o ?? o); the operator releases such a read right after the predicate's conversion to a bool,
+        and releasePlainLocalReadsBeforeWrites() removes that release when it cannot be observed (qore#8093,
+        qore#8125) */
     std::unordered_set<uint32_t> elidable_predicate_reads;
     //! Enforced declared value type for each exact assigned boxed local load.
     std::unordered_map<uint32_t, const QoreTypeInfo*>
@@ -5983,11 +5985,12 @@ public:
         released when the call returns instead (see the IR interpreter's buildValueUseCounts()).  The pass can run
         again on the same function (qore#5712).
 
-        In a function that creates no reference, the release that a map-select or a hash map-select makes of its
-        predicate that is such a read right after its conversion to a bool (elidable_predicate_reads) is removed when
-        the statement does not write the local after the read: the frame's slot releases the read at the next
-        element's read or at the end of the statement, and the variable keeps the value until then, so the release
-        cannot be observed and only costs an instruction for each element (qore#8093).
+        In a function that creates no reference, the release that a map-select or a hash map-select makes of such a
+        read whose value its predicate borrows (the predicate itself, or under an object cast or a Phi) right after
+        the predicate's conversion to a bool (elidable_predicate_reads) is removed when the statement does not write
+        the local after the read: the frame's slot releases the read at the next element's read or at the end of the
+        statement, and the variable keeps the value until then, so the release cannot be observed and only costs an
+        instruction for each element (qore#8093, qore#8125).
 
         Must run after computeIROnlyLocals().
     */
