@@ -1973,7 +1973,12 @@ bool qore_ir_compute_function_effect_summaries(
                         || (inst->opcode == QoreIROpcode::Invoke
                             && static_cast<const QoreIRInvokeInstruction*>(inst)
                                 ->invoke_opcode == QoreIROpcode::CallClosureDirect)))) {
-                    if (has_ref_args || !callee) {
+                    // a builtin of the DEBUGGER domain can set the caller's variables by name
+                    // (set_local_var_value(), set_thread_var_value(), Program::setThreadVarValue()), which no static
+                    // write records: native code that keeps a top-level local variable across the call reloads it
+                    // (qore#2685)
+                    if (has_ref_args || !callee
+                            || (!callee->isUser() && (callee->getFunctionality() & QDOM_DEBUGGER))) {
                         effect.local_may_invalidate = true;
                         effect.local_may_modify_runtime_locals = true;
                         effect.local_modified_runtime_locals.clear();

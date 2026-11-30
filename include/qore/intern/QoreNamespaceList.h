@@ -191,6 +191,7 @@ public:
     }
 
     DLLLOCAL void getGlobalVars(QoreHashNode& h) const;
+    DLLLOCAL void getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const;
 
     //! Recursively resolves cross-namespace parent hashdecl pointers in all namespaces
     /** This must be called after the entire namespace tree is constructed.

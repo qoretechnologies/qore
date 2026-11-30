@@ -1,0 +1,94 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ThreadVarsApiTest
+
+#! The Program methods and the restrictions of get_thread_vars() and set_thread_var_value() (qore#2685)
+/** The functions are in the DEBUGGER functional domain, as get_local_vars() and set_local_var_value(): code without
+    PO_ALLOW_DEBUGGER cannot use them, and a Program with PO_NO_DEBUGGING refuses them, also through its Program object
+*/
+class ThreadVarsApiTest inherits QUnit::Test {
+    public {
+        #! a Program with top-level local variables and a thread_local variable
+        const Source = "int x = 1;
+thread_local string tl = \"a\";
+int sub get_x() { return x; }
+string sub get_tl() { return tl; }
+";
+    }
+
+    constructor() : QUnit::Test("thread vars API", "1.0") {
+        addTestCase("Program methods", \programTest());
+        addTestCase("the DEBUGGER domain is required", \domainTest());
+        addTestCase("PO_NO_DEBUGGING refuses the functions", \noDebuggingTest());
+        addTestCase("a variable name with a NUL character", \nulTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program whose top-level code has run in the current thread
+    private static Program getProgram(int po = 0) {
+        Program p(PO_NEW_STYLE | po);
+        p.parse(Source, "thread-vars-api");
+        p.run();
+        return p;
+    }
+
+    programTest() {
+        Program p = ThreadVarsApiTest::getProgram();
+        hash<auto> h = p.getThreadVars();
+        assertEq({"type": "local", "value": 1, "declaredType": "int"}, h.x);
+        assertEq({"type": "thread_local", "value": "a", "declaredType": "string"}, h.tl);
+        p.setThreadVarValue("x", 2);
+        p.setThreadVarValue("tl", "b");
+        assertEq(2, p.callFunction("get_x"));
+        assertEq("b", p.callFunction("get_tl"));
+        assertThrows("RUNTIME-TYPE-ERROR", \p.setThreadVarValue(), ("x", "text"));
+        assertThrows("UNKNOWN-VARIABLE", \p.setThreadVarValue(), ("nosuch", 1));
+        assertEq(2, p.callFunction("get_x"));
+        # another thread has no values: the Program's top-level code did not run there
+        Queue q();
+        background q.push(p.getThreadVars());
+        hash<auto> other = q.get();
+        assertFalse(other.hasKey("x"), "the top-level variables are not instantiated in another thread");
+        assertEq(NOTHING, other.tl.value);
+    }
+
+    #! code without PO_ALLOW_DEBUGGER cannot use the functions
+    domainTest() {
+        Program p(PO_NEW_STYLE);
+        assertThrows("PARSE-EXCEPTION", \p.parse(), ("auto sub f() { return get_thread_vars(); }",
+            "domain"));
+        Program p2(PO_NEW_STYLE);
+        assertThrows("PARSE-EXCEPTION", \p2.parse(), ("sub f() { set_thread_var_value(\"x\", 1); }",
+            "domain"));
+    }
+
+    #! a Program that does not allow debugging refuses the functions and its methods
+    noDebuggingTest() {
+        Program p = ThreadVarsApiTest::getProgram(PO_NO_DEBUGGING);
+        assertThrows("DEBUGGING", \p.getThreadVars());
+        assertThrows("DEBUGGING", \p.setThreadVarValue(), ("x", 2));
+        assertEq(1, p.callFunction("get_x"));
+        # the code of such a Program cannot call the functions either
+        Program q(PO_NEW_STYLE | PO_NO_DEBUGGING | PO_ALLOW_DEBUGGER);
+        q.parse("int y = 1; auto sub f() { return get_thread_vars(); } sub s() { set_thread_var_value(\"y\", 2); }",
+            "no-debugging");
+        q.run();
+        assertThrows("DEBUGGING", \q.callFunction(), "f");
+        assertThrows("DEBUGGING", \q.callFunction(), "s");
+    }
+
+    nulTest() {
+        Program p = ThreadVarsApiTest::getProgram();
+        assertThrows("UNKNOWN-VARIABLE", \p.setThreadVarValue(), ("x\x00y", 1));
+        assertThrows("UNKNOWN-VARIABLE", \set_thread_var_value(), ("x\x00y", 1));
+    }
+}
