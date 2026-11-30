@@ -30,10 +30,12 @@
     Service Unavailable; see qore#8016), and its stream, or its HTTP/1.1 connection, ends.
 
     The target is deleted at each point between the request's preparation and its response: in the preparation, which
-    returns no result, so that the task is submitted with the deleted target; after the task was submitted, before it
-    takes its target (the controller's submission test hook); and in the task, when the target's dispatch context is
-    saved, before the request's handler runs.  The tests synchronize on the target's calls, never on time; timeouts
-    only bound a failing run.
+    returns no result, so that the task is submitted with the deleted target (also for an HTTP/1.1 request whose body
+    the controller reads before the preparation); after the task was submitted, before it takes its target (the
+    controller's submission test hook); and in the task, when the target's dispatch context is saved, before the
+    request's handler runs.  A target deleted after an HTTP/1.1 response was sent (an InputStream response, which the
+    handler-pool thread sends itself) gets no refusal after the response: the connection is closed, as before.  The
+    tests synchronize on the target's calls, never on time; timeouts only bound a failing run.
 */
 
 %modern
@@ -67,6 +69,37 @@ class OkHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         handled.push(hdr.path);
         return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! A response body that deletes the request's target once it has been read whole (not I/O-thread-safe, so that the
+#! handler-pool thread sends it itself)
+class DeletingStream inherits InputStream {
+    private {
+        *HttpAsyncTarget target;
+        Queue deleted;
+        bool done;
+    }
+
+    constructor(HttpAsyncTarget target, Queue deleted) {
+        self.target = target;
+        self.deleted = deleted;
+    }
+
+    *binary read(int limit) {
+        if (!done) {
+            done = True;
+            return binary("ok");
+        }
+        *HttpAsyncTarget t = remove target;
+        if (t) {
+            delete t;
+            deleted.push("/stream");
+        }
+    }
+
+    int peek() {
+        return done ? -1 : ord("o");
     }
 }
 
@@ -133,6 +166,15 @@ class DeletingTarget inherits HttpAsyncTarget {
     }
 
     hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        if (info.hdr.path == "/stream") {
+            # the response is sent, then its body deletes the target
+            return <HttpRequestResultInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeText, "Content-Length": "2"},
+                "input_stream": new DeletingStream(self, deleted),
+                "return_to_idle": True,
+            };
+        }
         return d.onHttpRequest(info);
     }
 
@@ -252,6 +294,10 @@ class TestServer inherits HttpServer {
 class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
     constructor() : QUnit::Test("HTTP server: requests whose async target is deleted before their response", "1.0",
             \ARGV) {
+        addTestCase("h1: the target is deleted in the preparation of a request whose body was read; the request is "
+            "refused", \deletedTargetTest(), ("h1", "prepare", True));
+        addTestCase("h1: the target is deleted after the response was sent by the handler-pool thread; no refusal "
+            "follows the response", \deletedAfterResponseTest());
         foreach string proto in (("h1", "h2", "h3")) {
             addTestCase(proto + ": the target is deleted in the request's preparation; the request is refused",
                 \deletedTargetTest(), (proto, "prepare"));
@@ -303,8 +349,9 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
     /** @param proto \c "h1", \c "h2" or \c "h3"
         @param point where the target is deleted: \c "prepare", \c "queued" or \c "save" (see the paths of
         DeletingTarget::prepareHttpRequest())
+        @param with_body an HTTP/1.1 request with a body, which the controller reads before the preparation
     */
-    deletedTargetTest(string proto, string point) {
+    deletedTargetTest(string proto, string point, *bool with_body) {
         if (proto == "h3" && !Option::HAVE_HTTP3) {
             testSkip("HTTP/3 is not available");
         }
@@ -330,7 +377,11 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
                 Socket sock();
                 on_exit sock.close();
                 sock.connect("127.0.0.1:" + port, HangTimeout);
-                sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
+                if (with_body) {
+                    sock.send(sprintf("POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4\r\n\r\nbody", path));
+                } else {
+                    sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
+                }
                 try {
                     resp = sock.readHTTPHeader(HangTimeout);
                     # the connection is closed after the response
@@ -386,5 +437,48 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
         # the request is not answered as a failure, and no deleted object is used
         assertEq((), mlog.matching(DeletedObjectErrors + "|Internal Server Error|not handled|missing target"
             + "|Failed to (submit|cancel)"), "the request is refused, and no deleted object is used");
+    }
+
+    #! A target deleted after an HTTP/1.1 response was sent gets no refusal after the response (qore#8091)
+    /** The handler-pool thread sends an InputStream response itself; its body deletes the target once it has been read
+        whole, and the report of the response's transmission then fails on the deleted target: the connection is
+        closed, as before, and the request is not refused, as its response was sent
+    */
+    deletedAfterResponseTest() {
+        MessageLog mlog();
+        Logger logger("deleted-target-requests", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        OkHandler h();
+        TestServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        on_exit HttpServerDeletedTargetRequestsTest::stopServer(srv);
+        srv.setHandler("ok", "", NOTHING, h);
+        srv.setDefaultHandler("ok", h);
+        srv.waitForAsyncIo();
+        Queue deleted = srv.dt.deleted;
+        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        Socket sock();
+        on_exit sock.close();
+        sock.connect("127.0.0.1:" + port, HangTimeout);
+        sock.send("GET /stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        # everything that the server sends until it closes the connection
+        binary all;
+        while (True) {
+            try {
+                all += sock.recvBinary(65536, HangTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOCKET-CLOSED", ex.err, "the connection is closed after the response");
+                break;
+            }
+        }
+        assertEq("/stream", deleted.get(HangTimeout), "the target was deleted after the response");
+        # the connection is closed when the report of the response's transmission fails, which can cut the response
+        # off (as before qore#8091), but no refusal follows it
+        string text = all.toString();
+        assertEq((), (text =~ x/(HTTP\/1\.1 503)/g) ?? (), "no refusal follows the response");
+        assertTrue(text == "" || text =~ /^HTTP\/1\.1 200 /, sprintf("the response, if any, is the handler's: %y", text));
+        HttpServerDeletedTargetRequestsTest::stopServer(srv);
+        assertEq((), mlog.matching("was deleted: the request is refused"), "the request is not refused");
     }
 }
