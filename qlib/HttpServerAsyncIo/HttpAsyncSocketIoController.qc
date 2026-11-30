@@ -213,6 +213,9 @@ public class HttpAsyncSocketIoController {
         #! True if the handler pool has been stopped and needs recreation in start()
         bool pool_stopped = False;
 
+        #! The number of stops of the controller after it was stopped (see stop(), qore#8088)
+        int repeated_stops = 0;
+
         #! True while the server or a listener drains: from startDrain() or startListenerDrain() until the
         #! controller stops
         /** Every write of a connection's entry tests only this flag (see withDrainToken()), so that a server that
@@ -555,6 +558,9 @@ public class HttpAsyncSocketIoController {
             if (pool_stopped) {
                 handler_pool = new Priv::HttpHandlerPool(pool_opts);
                 pool_stopped = False;
+                # a stop of the stopped controller kept the flag set (see stop(), qore#8088); not cleared while a
+                # stop runs in another thread, which sets pool_stopped last
+                stopping = False;
             }
         }
         if (!controller.running()) {
@@ -1068,16 +1074,37 @@ public class HttpAsyncSocketIoController {
         dispatch_counter.dec();
     }
 
+    #! Stops the controller: its listeners and connections are closed, and its handler pool is stopped
+    /** The result of an HTTP/1.1 request that is handled after the stop (a request that stopped the controller in its
+        handler) is answered, and its connection is closed after the response.  A stop of a stopped controller, as by
+        its destructor, cancels the operations that such a result left (the lingering close of its connection) and
+        closes their connections; nothing is registered after it until the controller is started again (qore#8088)
+    */
     stop() {
+        # the number of stops of the stopped controller before this stop (see below)
+        int repeated_before;
         try {
-            stopIntern();
+            AutoReadLock al(m);
+            repeated_before = repeated_stops;
+        } catch (hash<ExceptionInfo> ex) {
+            logShutdownException("reading the stop count", ex);
+        }
+        # True if the controller was stopped already
+        bool stopped_already;
+        try {
+            stopped_already = stopIntern();
         } catch (hash<ExceptionInfo> ex) {
             logShutdownException("stopping controller", ex);
         }
-        # Reset stopping flag so the controller can be restarted
+        # Reset stopping flag so that the result of a request handled after the stop can still be answered (its
+        # connection is closed after the response, see closesAfterResult()); a stop of a stopped controller keeps it
+        # set until start(), as nothing would cancel what is registered after it, also when it ran in another thread
+        # while this stop ended (qore#8088)
         try {
             AutoWriteLock al(m);
-            stopping = False;
+            if (!stopped_already && repeated_stops == repeated_before) {
+                stopping = False;
+            }
             draining = False;
             server_draining = False;
             listener_drains = 0;
@@ -1093,7 +1120,8 @@ public class HttpAsyncSocketIoController {
         }
     }
 
-    private:internal stopIntern() {
+    #! Stops the controller; returns @ref True if it was stopped already (see stop())
+    private:internal bool stopIntern() {
         # Set stopping flag first — prevents handler tasks from submitting new operations
         # Copy keys under lock, then cancel without holding the lock
         # to avoid deadlock with controller callbacks that also acquire m
@@ -1117,58 +1145,81 @@ public class HttpAsyncSocketIoController {
         # the drain tokens of HTTP/3 listeners that stopped accepting
         list<HttpDrainToken> h3_listener_tokens = ();
 
+        # the connections of a stopped controller (see below)
+        *hash<string, hash<HttpActiveConnectionInfo>> left_connections;
+        # True if the controller was stopped already
+        bool repeated;
         {
             AutoWriteLock al(m);
             # Guard against multiple stop() calls (e.g., explicit stop + destructor)
             if (pool_stopped) {
-                return;
-            }
-            stopping = True;
-            has_been_stopped = True;
-            listener_keys = keys listeners;
-            if (connections) {
-                conn_keys = keys connections;
-                conn_sockets = ();
-                stream_ops_to_abort = ();
-                foreach string uh in (conn_keys) {
-                    hash<HttpActiveConnectionInfo> cinfo =
-                        cast<hash<HttpActiveConnectionInfo>>(connections{uh});
-                    if (cinfo.state != HttpConnectionState::Http3
-                            && cinfo.state != HttpConnectionState::Http3Sending) {
-                        push conn_sockets, cinfo.sock;
-                    }
-                    if (cinfo.stream_op) {
-                        push stream_ops_to_abort, cinfo.stream_op;
-                    }
+                # the stopped controller keeps no connection for another request, but the response of a request
+                # handled after the stop is sent, and its connection closed, with operations that it registers (they
+                # hold the controller until their completions have run, qore#6967): they are cancelled, and their
+                # connections closed, so that none completes into a deleted controller; nothing is registered after
+                # this stop, which keeps the stopping flag set until start(), also when the first stop returns after
+                # it (see stop(), qore#8088)
+                repeated = True;
+                ++repeated_stops;
+                stopping = True;
+                if (connections) {
+                    left_connections = connections;
+                    connections = {};
                 }
-            }
-            detached_listeners = listeners;
-            # the drains of the listeners end with the stop: their HTTP/3 tokens are released below, outside the
-            # lock, so that a wait for the drain of a listener returns (qore#7692)
-            foreach HttpListenerDrainState lds in (listener_states.iterator()) {
-                lds.closed = True;
-                if (lds.h3_token) {
-                    push h3_listener_tokens, remove lds.h3_token;
-                }
-            }
-            listener_states = {};
-            conn_states = {};
-            h3_stop_tokens = 0;
-            detached_connections = connections;
-            if (delayed_responses) {
-                delayed_response_timer_ids = ();
-                foreach hash<HttpDelayedResponseInfo> delayed in (
-                        hash_values(delayed_responses)) {
-                    if (delayed.timer_id) {
-                        delayed_response_timer_ids += delayed.timer_id;
+            } else {
+                stopping = True;
+                has_been_stopped = True;
+                listener_keys = keys listeners;
+                if (connections) {
+                    conn_keys = keys connections;
+                    conn_sockets = ();
+                    stream_ops_to_abort = ();
+                    foreach string uh in (conn_keys) {
+                        hash<HttpActiveConnectionInfo> cinfo =
+                            cast<hash<HttpActiveConnectionInfo>>(connections{uh});
+                        if (cinfo.state != HttpConnectionState::Http3
+                                && cinfo.state != HttpConnectionState::Http3Sending) {
+                            push conn_sockets, cinfo.sock;
+                        }
+                        if (cinfo.stream_op) {
+                            push stream_ops_to_abort, cinfo.stream_op;
+                        }
                     }
                 }
-                delayed_responses = {};
+                detached_listeners = listeners;
+                # the drains of the listeners end with the stop: their HTTP/3 tokens are released below, outside the
+                # lock, so that a wait for the drain of a listener returns (qore#7692)
+                foreach HttpListenerDrainState lds in (listener_states.iterator()) {
+                    lds.closed = True;
+                    if (lds.h3_token) {
+                        push h3_listener_tokens, remove lds.h3_token;
+                    }
+                }
+                listener_states = {};
+                conn_states = {};
+                h3_stop_tokens = 0;
+                detached_connections = connections;
+                if (delayed_responses) {
+                    delayed_response_timer_ids = ();
+                    foreach hash<HttpDelayedResponseInfo> delayed in (
+                            hash_values(delayed_responses)) {
+                        if (delayed.timer_id) {
+                            delayed_response_timer_ids += delayed.timer_id;
+                        }
+                    }
+                    delayed_responses = {};
+                }
+                listeners = {};
+                quic_listener_hash_by_http_listener = {};
+                connections = {};
+                accept_counts = {};
             }
-            listeners = {};
-            quic_listener_hash_by_http_listener = {};
-            connections = {};
-            accept_counts = {};
+        }
+        if (repeated) {
+            if (left_connections) {
+                cancelLeftConnections(left_connections);
+            }
+            return True;
         }
         # released outside the lock: their destructors decrement the Counters of the drains
         h3_listener_tokens = ();
@@ -1416,6 +1467,38 @@ public class HttpAsyncSocketIoController {
                 logShutdownException("closing an HTTP/3 listener socket", ex);
             }
         }
+        return False;
+    }
+
+    #! Cancels and closes the connections of a stopped controller (see stopIntern(), qore#8088)
+    /** Called with no lock held; raises no exception
+
+        @param conns the connections, removed from \c connections
+    */
+    private:internal cancelLeftConnections(hash<string, hash<HttpActiveConnectionInfo>> conns) {
+        foreach hash<auto> i in (conns.pairIterator()) {
+            try {
+                controller.cancelByOwner(i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                logShutdownException("cancelling left connection owner " + i.key, ex);
+            }
+            hash<HttpActiveConnectionInfo> cinfo = cast<hash<HttpActiveConnectionInfo>>(i.value);
+            # not the shared UDP socket of an HTTP/3 listener
+            if (cinfo.state != HttpConnectionState::Http3 && cinfo.state != HttpConnectionState::Http3Sending) {
+                try {
+                    controller.cancelAndClose(cinfo.sock);
+                } catch (hash<ExceptionInfo> ex) {
+                    logShutdownException("cancelling and closing left connection socket " + i.key, ex);
+                }
+            }
+        }
+        # the completions of the cancelled operations have run when the stop returns
+        try {
+            controller.flushCallbacks();
+        } catch (hash<ExceptionInfo> ex) {
+            logShutdownException("flushing left cancellation callbacks", ex);
+        }
+        endSseStreams(conns);
     }
 
     #! Ends the streams of connections removed by a stop of the controller; see dispatchSseStreamEnd()
@@ -2905,8 +2988,9 @@ public class HttpAsyncSocketIoController {
         hash<HttpActiveConnectionInfo> cinfo;
         {
             AutoWriteLock al(m);
-            # a draining server, or a draining listener, closes a connection when it has no request left (qore#7692)
-            if (stopping || (draining && drainsListenerUnlocked(listener))) {
+            # a draining server, or a draining listener, closes a connection when it has no request left (qore#7692);
+            # a stopped controller keeps none, as no stop would cancel it (qore#8088)
+            if (stopping || has_been_stopped || (draining && drainsListenerUnlocked(listener))) {
                 try { sock.close(); } catch () {}
                 return;
             }
@@ -3548,10 +3632,11 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Returns @ref True if a result that returns its connection to the idle state closes the connection instead: the
-    #! server or the connection's listener drains, or the listener was removed or its connections closed (qore#5899,
-    #! qore#5991, qore#7692); only called while one of these may hold
+    #! server or the connection's listener drains, the listener was removed or its connections closed, or the
+    #! controller was stopped (qore#5899, qore#5991, qore#7692, qore#8088); only called while one of these may hold
     private bool closesAfterResult(auto linfo) {
-        return (draining && drainsConn(linfo.listener))
+        return has_been_stopped
+            || (draining && drainsConn(linfo.listener))
             || (have_removed_listeners && linfo.listener && listenerRemoved(linfo.listener));
     }
 
@@ -6232,9 +6317,12 @@ public class HttpAsyncSocketIoController {
         # the response is not, as the server closes a long-lived connection with its protocol's close
         # The same holds for a draining listener (qore#7692), and for a request that returns after its listener was
         # removed, or its connections closed: the connection is not kept for another request on the removed listener
-        # (qore#5991).
+        # (qore#5991); and for a request whose result is handled after the controller was stopped (a request that
+        # stopped the controller in its handler, or a task of a handler pool that outlived the stop): no stop cancels
+        # a connection that the stopped controller keeps (qore#8088).
         if (result.return_to_idle && (draining
-                || (have_removed_listeners && linfo.listener && listenerRemoved(linfo.listener)))) {
+                || (have_removed_listeners && linfo.listener && listenerRemoved(linfo.listener))
+                || has_been_stopped)) {
             # while only other listeners drain, the connection is kept (see closesAfterResult())
             if (closesAfterResult(linfo)) {
                 result.close = True;
@@ -6252,10 +6340,15 @@ public class HttpAsyncSocketIoController {
                 "responses cannot be paced on the dispatcher pool", response_delay, uh);
             response_delay = 0ms;
         }
-        if (response_delay > 0ms) {
+        # a stopped controller keeps no delayed response, which no stop would cancel: the response is sent at once
+        # (qore#8088)
+        if (response_delay > 0ms && has_been_stopped) {
+            response_delay = 0ms;
+        } else if (response_delay > 0ms) {
             {
                 AutoWriteLock al(m);
-                if (stopping) {
+                # stopped since the check above: the connection is closed, as during the stop
+                if (stopping || has_been_stopped) {
                     try { sock.close(); } catch () {}
                     return;
                 }
