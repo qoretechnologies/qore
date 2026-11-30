@@ -5998,8 +5998,12 @@ public:
             return !isNoOptionChange(current, po, set, reset);
         }
         if (frame) {
+            // the restrictions that the parsing thread's scoped options get are noted before they are applied (see
+            // qore_program_restrictions_seen; qore#8023)
             QoreParseOptions before = frame->view(pwo.parse_options.loadShared());
-            frame->applyChange(before, withImplications(set ? ((before & ~reset) | po) : (before & ~po)), po, set);
+            QoreParseOptions after = withImplications(set ? ((before & ~reset) | po) : (before & ~po));
+            qore_note_program_parse_options(after);
+            frame->applyChange(before, after, po, set);
             if (!set) {
                 frame->directive_compat &= ~po;
             } else if (directive) {
@@ -6590,6 +6594,8 @@ public:
     DLLLOCAL QoreParseOptions linkModuleHeaderFrame(ParseOptionsOverlayFrame& frame, const QoreParseOptions& header_po) {
         assert(frame.kind == ParseOptionsOverlayFrame::MODULE_HEADER);
         QoreParseOptions added = header_po & ~pwo.parse_options.load();
+        // noted before the frame applies them (see qore_program_restrictions_seen; qore#8023)
+        qore_note_program_parse_options(added);
         linkDeltaFrame(frame);
         frame.add |= added;
         frame.remove &= ~added;

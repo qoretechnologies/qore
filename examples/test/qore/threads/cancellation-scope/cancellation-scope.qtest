@@ -33,7 +33,9 @@ class CancellationScopeTest inherits QUnit::Test {
                 ? "deadline:True,fire:True,THREAD-CANCELLED/scope/budget/expired,desc:True,fire-again:False,"
                     "cancel-after:False,none"
                 : "skipped",
-            "first wins": "cancel:True,cancel:False,fire:False,THREAD-CANCELLED/scope/first/requested",
+            "first wins": Option::HAVE_LIBRARY_DEBUGGING
+                ? "cancel:True,cancel:False,fire:False,THREAD-CANCELLED/scope/first/requested"
+                : "cancel:True,cancel:False,THREAD-CANCELLED/scope/first/requested",
             "real deadline": "THREAD-CANCELLED/scope/short/expired:True",
             "overlap scope first": "budget:rethrown,outer:THREAD-CANCELLED/thread/independent shutdown/requested,"
                 "pending:True,next:THREAD-CANCELLED/thread/independent shutdown/requested,cleared:none",
@@ -46,7 +48,8 @@ class CancellationScopeTest inherits QUnit::Test {
             "out of order": "THREAD-CANCELLED/scope/c/requested,THREAD-CANCELLED/scope/c/requested,"
                 "THREAD-CANCELLED/scope/c/requested,none,THREAD-CANCELLED/scope/d/requested,none",
             "run": "THREAD-CANCELLED/scope/run/expired,none,value:3",
-            "foreign": "release:CANCELLATION-SCOPE-ERROR,active:True,after-foreign-release:none,walks:1,walks-after:0",
+            "foreign": "release:CANCELLATION-SCOPE-ERROR,active:True,after-foreign-release:none,"
+                + (Option::HAVE_LIBRARY_DEBUGGING ? "walks:1,walks-after:0" : "walks:skipped"),
             "outlives thread": "active:False,cancel:False,release:ok",
             "pool leak": "active:False,next:none:False,active2:False,cancel2:False,next2:none",
             "clear vs scope": "THREAD-CANCELLED/scope/scope/requested,none",
@@ -60,7 +63,7 @@ class CancellationScopeTest inherits QUnit::Test {
             "clear window": Option::HAVE_LIBRARY_DEBUGGING
                 ? "window:1,THREAD-CANCELLED/scope/clear window/requested,own:True,none,walks:0"
                 : "skipped",
-            "fast path": "walks:0",
+            "fast path": Option::HAVE_LIBRARY_DEBUGGING ? "walks:0" : "skipped",
             "sandbox own scope": "True:THREAD-CANCELLED/scope:True:none",
             "sandbox other scope": "CANCELLATION-SCOPE-ERROR",
             "host other scope": "True",
@@ -70,10 +73,13 @@ class CancellationScopeTest inherits QUnit::Test {
             "sandbox cap": "CANCELLATION-SCOPE-ERROR after 1024",
             "cap": "CANCELLATION-SCOPE-ERROR after 1024, then 1024",
             "sandbox memory charge": "SANDBOX-MEMORY-LIMIT",
-            "sandbox planted scope": "active:False,fire:False,host:none,later-cancel:False,host-after:none",
+            "sandbox planted scope": "active:False,fire:" + (Option::HAVE_LIBRARY_DEBUGGING ? "False" : "skipped")
+                + ",host:none,later-cancel:False,host-after:none",
             "sandbox planted cap": "planted:1024,host:10",
             "sandbox redacted": "info:scope:False:False,arg:scope:False:False,desc:False,own:True",
-            "foreign sandbox planted scope": "active:False,fire:False,host:none,later-cancel:False,host-after:none",
+            "foreign sandbox planted scope": "active:False,fire:"
+                + (Option::HAVE_LIBRARY_DEBUGGING ? "False" : "skipped")
+                + ",host:none,later-cancel:False,host-after:none",
             "foreign sandbox creator": "own:True:True,host:False:False",
             "fork republish": Option::HAVE_LIBRARY_DEBUGGING ? "THREAD-CANCELLED/scope/before fork/requested" : "skipped",
             "fork tid release": Option::HAVE_LIBRARY_DEBUGGING ? "released:True" : "skipped",

@@ -10162,6 +10162,35 @@ const QoreMethod* qore_class_private::runtimeFindCommittedMethodForEval(const ch
     return scl->runtimeFindCommittedMethod(nme, access, class_ctx, isClassContext(class_ctx));
 }
 
+void qore_class_private::raiseDeletedOwnerMethodCall(const char* nme, ExceptionSink* xsink) const {
+    xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object that owns class '%s' "
+        "has already been deleted and therefore cannot be accessed at runtime", name.c_str(), nme, name.c_str());
+}
+
+int qore_class_private::runtimeCheckObjectCallOwner(const QoreMethod& m, ExceptionSink* xsink) const {
+    return runtimeCheckObjectCallOwner(m.getName(), xsink);
+}
+
+int qore_class_private::runtimeCheckObjectCallOwner(const char* nme, ExceptionSink* xsink) const {
+    // as getMethodForEval(): a class held by its source Program can be called
+    if (spgm.load()) {
+        return 0;
+    }
+    // a class that its source Program has released can only be called by that Program; otherwise the namespace that
+    // declared the class has been destroyed with the namespace tree of the Program that owned it
+    const qore_program_id_t released = released_spgm_id.load();
+    if (released) {
+        const QoreProgram* current_pgm = ::getProgram();
+        if (current_pgm && released == current_pgm->getProgramId()) {
+            return 0;
+        }
+    } else if (ns || !ns_deleted) {
+        return 0;
+    }
+    raiseDeletedOwnerMethodCall(nme, xsink);
+    return -1;
+}
+
 const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const {
     if (!initialized) {
@@ -10195,9 +10224,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         if (source_pgm_holder.sourceDeleted()
                 || (released ? (!current_pgm || released != current_pgm->getProgramId())
                     : (!source_pgm && !ns && ns_deleted))) {
-            xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object "
-                "that owns class '%s' has already been deleted and therefore cannot be accessed at "
-                "runtime", name.c_str(), nme, name.c_str());
+            raiseDeletedOwnerMethodCall(nme, xsink);
             return nullptr;
         }
         QoreProgram* lookup_pgm = source_pgm ? source_pgm : (released ? pgm : (ns ? ns->getProgram() : pgm));
@@ -11644,6 +11671,15 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
             "already been deleted", old->getClassName());
         return nullptr;
     }
+    qore_object_private* old_priv = qore_object_private::get(*old);
+    // every copy is made here: it is decided as a direct call of a method through the object (getMethodForEval()),
+    // which is refused once the Program that owns the object's class has been deleted, whether the class has a
+    // functional domain or not, also when the class copied is a base class of the object's class (the reflection API)
+    // (qore#8108); the common case is one pointer test, or three
+    const qore_class_private* old_cls = qore_class_private::get(*old_priv->theclass);
+    if (!old_cls->runtimeObjectCallOwnerLive() && old_cls->runtimeCheckObjectCallOwner("copy", xsink)) {
+        return nullptr;
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     // check for illegal private calls
     if (copyMethod && copyMethod->isPrivate() && cls != getStackClass()) {
@@ -11652,7 +11688,6 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         return nullptr;
     }
 
-    qore_object_private* old_priv = qore_object_private::get(*old);
     // a shared object is copied for sandboxed code only by a class that declares copy() (qore#7667); checked before
     // anything is made, so that a refused copy runs no code
     if (old_priv->isShared()) [[unlikely]] {

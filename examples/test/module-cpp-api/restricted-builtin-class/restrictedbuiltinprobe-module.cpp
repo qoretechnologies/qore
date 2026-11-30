@@ -29,14 +29,22 @@
     name)</tt> adds such a class with a constructor without arguments (\c UNCONTROLLED_API), one with an \c int
     argument (\c FILESYSTEM), a copy method, the methods \c touch() and \c fsTouch() and the static methods
     \c staticTouch() and \c staticFsTouch(), in the same domains: a call through the reflection API is decided
-    against the options of that Program as well (qore#8073).  <tt>RestrictedBuiltinProbe::makeOwned(string
-    name)</tt> returns an object of such a class of the calling Program that has no Program of its own.
+    against the options of that Program as well (qore#8073); and the methods \c plainTouch() and
+    <tt>argTouch(int i)</tt> and the static method \c staticPlainTouch() in the default domain (qore#8098).
+    <tt>RestrictedBuiltinProbe::makeOwned(string name)</tt> returns an object of such a class of the calling Program
+    that has no Program of its own.
     <tt>RestrictedBuiltinProbe::apiStaticCall()</tt> and <tt>RestrictedBuiltinProbe::apiNormalCall()</tt> call a method
     of a class of a Program with QoreExternalMethodFunction::evalStaticMethod() and evalNormalMethod(), which take the
     Program, \c apiFunctionCall() a function of a Program with QoreExternalFunction::evalFunction(), and
     \c objStaticCall(), \c objNormalCall() and \c classConstruct() with the calls of QoreObject and
     QoreClass that take none, with a fixed variant or one selected for the arguments: such a call is decided against
     the options of the Program that owns the class, as a direct call is (qore#8086).
+    <tt>RestrictedBuiltinProbe::addCopyClass(string name, int domain, bool with_copy, bool derived)</tt> adds a class
+    in the functional domain \a domain, with a constructor, the method \c plainTouch() (default domain) and a copy
+    method if \a with_copy is true, which inherits the class <tt>RestrictedBuiltinProbe::CopyBase</tt> (which no
+    Program owns; a constructor, a copy method and \c plainTouch()) if \a derived is true, to the namespace of the
+    calling Program, which owns it; and \c apiCopy() copies an object with QoreClass::execCopy(): a copy of an object
+    is decided as a direct call of a method through the object is (qore#8108).
 
     Qore Programming Language
 
@@ -318,6 +326,14 @@ QoreValue f_addOwnedClass(const void* ptr, const QoreListNode* args, RuntimeConf
         boolTypeInfo);
     c->addStaticMethod(nullptr, "staticFsTouch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_FILESYSTEM,
         boolTypeInfo);
+    // methods and a static method in the default domain, one with a parameter for calls with named arguments
+    // (qore#8098)
+    c->addMethod(nullptr, "plainTouch", (q_external_method_t)ProbeClass_touch, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
+        boolTypeInfo);
+    c->addMethod(nullptr, "argTouch", (q_external_method_t)ProbeClass_touch, Public, QCF_NAMED_ARGS, QDOM_DEFAULT,
+        boolTypeInfo, {bigIntTypeInfo}, {QoreValue()}, {"i"});
+    c->addStaticMethod(nullptr, "staticPlainTouch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
+        boolTypeInfo);
     c->initializeBuiltin();
     // the namespace takes the class, which the Program of the namespace owns
     ns->addSystemClass(cls.release());
@@ -340,6 +356,52 @@ QoreValue f_makeOwned(const void* ptr, const QoreListNode* args, RuntimeConfig& 
         return QoreValue();
     }
     return new QoreObject(cls, nullptr, new ProbeData);
+}
+
+//! the class of the module that no Program owns and that the classes of addCopyClass() can inherit
+QoreClass* CopyBaseClass = nullptr;
+
+//! adds a builtin class with a functional domain, with or without a copy method, that inherits CopyBase or not, to the
+//! namespace of the calling Program, which owns it (qore#8108)
+QoreValue f_addCopyClass(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreStringNode* name = get_param_value(args, 0).get<const QoreStringNode>();
+    int64 domain = get_param_value(args, 1).getAsBigInt();
+    bool with_copy = get_param_value(args, 2).getAsBool();
+    bool derived = get_param_value(args, 3).getAsBool();
+    QoreProgram* pgm = getProgram();
+    if (!pgm) {
+        xsink->raiseException("RESTRICTED-BUILTIN-PROBE-ERROR", "there is no calling Program");
+        return QoreValue();
+    }
+    QoreNamespace* ns = pgm->getRootNS()->findCreateNamespacePathAll("RestrictedBuiltinProbe");
+    if (ns->findLocalClass(name->c_str())) {
+        xsink->raiseException("RESTRICTED-BUILTIN-PROBE-ERROR", "class %s exists already", name->c_str());
+        return QoreValue();
+    }
+    std::string path = "RestrictedBuiltinProbe::";
+    path += name->c_str();
+    // no source Program: the class is owned by the Program of the namespace that it is added to
+    QoreClassHolder cls(new QoreBuiltinClass(name->c_str(), path.c_str(), domain));
+    QoreClass* c = cls;
+    if (derived) {
+        // the private data of the object is the base class's as well
+        c->addBuiltinVirtualBaseClass(CopyBaseClass);
+    }
+    c->addConstructor(nullptr, (q_external_constructor_t)OwnedClass_constructor);
+    if (with_copy) {
+        c->setCopy(nullptr, OwnedClass_copy);
+    }
+    c->addMethod(nullptr, "plainTouch", (q_external_method_t)ProbeClass_touch, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
+        boolTypeInfo);
+    c->initializeBuiltin();
+    ns->addSystemClass(cls.release());
+    return QoreValue();
+}
+
+//! copies an object with the copy call of the public C++ API (qore#8108)
+QoreValue f_apiCopy(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(args, 0).get<QoreObject>();
+    return obj->getClass()->execCopy(obj, xsink);
 }
 
 //! returns the Program of a Program object argument, referenced, or nullptr with an exception raised
@@ -540,6 +602,18 @@ void restrictedbuiltinprobe_module_init(QoreModuleInitContext& ctx, ExceptionSin
     ProbeNs.addBuiltinVariant(nullptr, "objNormalCall", f_objNormalCall, QCF_NO_FLAGS, QDOM_DEFAULT, autoTypeInfo,
         4, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo, QORE_PARAM_NO_ARG, "meth", boolTypeInfo,
         QORE_PARAM_NO_ARG, "fixed", boolTypeInfo, QORE_PARAM_NO_ARG, "ctx");
+    // a builtin class of the module, which no Program owns, that the classes of addCopyClass() can inherit
+    CopyBaseClass = new QoreClass("CopyBase", "RestrictedBuiltinProbe::CopyBase");
+    CopyBaseClass->addConstructor(nullptr, (q_external_constructor_t)OwnedClass_constructor);
+    CopyBaseClass->setCopy(nullptr, OwnedClass_copy);
+    CopyBaseClass->addMethod(nullptr, "plainTouch", (q_external_method_t)ProbeClass_touch, Public, QCF_NO_FLAGS,
+        QDOM_DEFAULT, boolTypeInfo);
+    ProbeNs.addSystemClass(CopyBaseClass);
+    ProbeNs.addBuiltinVariant(nullptr, "addCopyClass", f_addCopyClass, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo,
+        4, stringTypeInfo, QORE_PARAM_NO_ARG, "name", bigIntTypeInfo, QORE_PARAM_NO_ARG, "domain", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "with_copy", boolTypeInfo, QORE_PARAM_NO_ARG, "derived");
+    ProbeNs.addBuiltinVariant(nullptr, "apiCopy", f_apiCopy, QCF_NO_FLAGS, QDOM_DEFAULT, objectTypeInfo, 1,
+        objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
     ProbeNs.addBuiltinVariant(nullptr, "classConstruct", f_classConstruct, QCF_NO_FLAGS, QDOM_DEFAULT, autoTypeInfo,
         4, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", boolTypeInfo, QORE_PARAM_NO_ARG, "fixed", listTypeInfo,
         QORE_PARAM_NO_ARG, "args", bigIntTypeInfo, QORE_PARAM_NO_ARG, "overload");
