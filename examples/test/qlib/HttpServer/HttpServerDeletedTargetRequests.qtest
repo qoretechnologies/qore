@@ -46,6 +46,11 @@
     target is deleted before its dispatch context is saved, so that the save raises an exception, is refused (the
     target deletes itself in saveDispatchContext() and raises an exception, which is what the task sees when another
     thread deleted the target; an HTTP/2 or HTTP/3 task still ends without its request then, see qore#8116).
+
+    qore#8116: an HTTP/1.1 or HTTP/2 connection whose target was deleted outside the refusal of a request (after a
+    response, or by a request's handler that returns a result) kept the deleted target in its entry, and its next
+    request got no response (an exception where the request's completion assigned the target).  The target replaces
+    itself in the controller's entries when it is destroyed, and the connection's next request is refused.
 */
 
 %modern
@@ -200,6 +205,16 @@ class DeletingTarget inherits HttpAsyncTarget {
                 "after_send": sub (bool ok) { sent.push(ok); },
             };
         }
+        if (info.hdr.path == "/result") {
+            # the request's handler runs, then the target deletes itself and returns the handler's result: the
+            # connection's next request finds the deleted target in the connection's entry (qore#8116)
+            HttpAsyncTarget dd = d;
+            Queue q = deleted;
+            hash<HttpRequestResultInfo> rv = dd.onHttpRequest(info);
+            delete self;
+            q.push("/result");
+            return rv;
+        }
         return d.onHttpRequest(info);
     }
 
@@ -352,6 +367,13 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
                 "refused", \deletedTargetTest(), (proto, "queued"));
             addTestCase(proto + ": the target is deleted in the request's task before its handler runs; the request "
                 "is refused", \deletedTargetTest(), (proto, "save"));
+        }
+        foreach string proto in (("h1", "h2", "h3")) {
+            addTestCase(proto + ": the target is deleted between two requests of a connection; the second one is "
+                "refused", \deletedBetweenRequestsTest(), (proto, "between"));
+            addTestCase(proto + ": the target is deleted by a request's handler that returns a result; the request "
+                "is answered (refused for HTTP/1.1), and the connection's next request is refused",
+                \deletedBetweenRequestsTest(), (proto, "result"));
         }
         set_return_value(main());
     }
@@ -535,6 +557,151 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
             assertEq(1, mlog.matching("^the async target of .* was deleted: the request is refused").size(),
                 "the refusal is logged once");
         }
+
+        HttpServerDeletedTargetRequestsTest::stopServer(srv);
+        # the request is not answered as a failure, and no deleted object is used
+        assertEq((), mlog.matching(DeletedObjectErrors + "|Internal Server Error|not handled|missing target"
+            + "|Failed to (submit|cancel)"), "the request is refused, and no deleted object is used");
+    }
+
+    #! Reads an HTTP/1.1 response from the socket; returns its header with its body as \c body
+    private static hash<auto> readResponse(Socket sock) {
+        hash<auto> resp = sock.readHTTPHeader(HangTimeout);
+        int len = (resp."content-length" ?? 0).toInt();
+        if (len) {
+            resp.body = sock.recv(len, HangTimeout);
+        }
+        return resp;
+    }
+
+    #! A target deleted after a request of a connection was answered refuses the connection's next request (qore#8116)
+    /** An HTTP/2 connection whose target was deleted outside the refusal of a request (between two requests, or by a
+        request's handler that returns a result) kept the deleted target in its entry, and its next request raised an
+        exception on it before it was dispatched: the request got no response, and its client waited for its timeout.
+
+        @param proto \c "h1", \c "h2" or \c "h3"
+        @param point \c "between": the test deletes the target after the first response was received; \c "result":
+        the first request's handler runs, then the target deletes itself and returns the handler's result (see
+        DeletingTarget::onHttpRequest())
+    */
+    deletedBetweenRequestsTest(string proto, string point) {
+        if (proto == "h3" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        MessageLog mlog();
+        Logger logger("deleted-target-requests", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        OkHandler h();
+        TestServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        on_exit HttpServerDeletedTargetRequestsTest::stopServer(srv);
+        srv.setHandler("ok", "", NOTHING, h);
+        srv.setDefaultHandler("ok", h);
+        srv.waitForAsyncIo();
+        # the target's Queue, which the deleted target no longer gives
+        Queue deleted = srv.dt.deleted;
+        string path = point == "result" ? "/result" : "/first";
+        # deletes the target after the first response, for "between"
+        code delete_target = sub () {
+            if (point == "between") {
+                *DeletingTarget t = srv.dt;
+                delete t;
+                deleted.push("/" + point);
+            }
+        };
+
+        hash<auto> first;
+        hash<auto> next;
+        int connections = 1;
+        switch (proto) {
+            case "h1": {
+                int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+                Socket sock();
+                on_exit sock.close();
+                sock.connect("127.0.0.1:" + port, HangTimeout);
+                try {
+                    sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
+                    first = HttpServerDeletedTargetRequestsTest::readResponse(sock);
+                    if (point == "result") {
+                        # an HTTP/1.1 request whose target was deleted before its result was sent is refused, and its
+                        # connection is closed (qore#8091)
+                        first.end = HttpServerDeletedTargetRequestsTest::readToEnd(sock);
+                        break;
+                    }
+                    delete_target();
+                    sock.send("GET /next HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    next = HttpServerDeletedTargetRequestsTest::readResponse(sock);
+                    # the connection is closed after the refusal
+                    next.end = HttpServerDeletedTargetRequestsTest::readToEnd(sock);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (first) {
+                        next = {"error": ex.err + ": " + ex.desc};
+                    } else {
+                        first = {"error": ex.err + ": " + ex.desc};
+                    }
+                }
+                break;
+            }
+            default: {
+                string url;
+                if (proto == "h2") {
+                    url = "https://127.0.0.1:" + srv.addListener(<HttpListenerOptionInfo>{
+                        "node": "127.0.0.1",
+                        "service": 0,
+                        "cert": new SSLCertificate(TestCertificates::CertPem),
+                        "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                        "enable_h3": False,
+                    }).port;
+                } else {
+                    try {
+                        url = "https://127.0.0.1:" + srv.addQuicListener(<HttpListenerOptionInfo>{
+                            "node": "127.0.0.1",
+                            "cert": new SSLCertificate(TestCertificates::CertPem),
+                            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                        }).port;
+                    } catch (hash<ExceptionInfo> ex) {
+                        testSkip(sprintf("no HTTP/3 listener: %s: %s", ex.err, ex.desc));
+                    }
+                }
+                HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "protocol": proto,
+                    "accept_all_certs": True,
+                    "logger": new Logger("deleted-target-requests-client", LoggerLevel::getLevelError()),
+                    "request_timeout": HangTimeout,
+                    "connect_timeout": HangTimeout,
+                });
+                on_exit mgr.closeAll();
+                try {
+                    first = mgr.request(url, "GET", path);
+                } catch (hash<ExceptionInfo> ex) {
+                    first = {"error": ex.err + ": " + ex.desc};
+                }
+                delete_target();
+                try {
+                    next = mgr.request(url, "GET", "/next");
+                } catch (hash<ExceptionInfo> ex) {
+                    next = {"error": ex.err + ": " + ex.desc};
+                }
+                connections = mgr.getStats().total_connections;
+                break;
+            }
+        }
+
+        assertEq("/" + point, deleted.get(HangTimeout), "the target was deleted");
+        if (proto == "h1" && point == "result") {
+            assertEq(503, first.status_code, sprintf("the request is refused: %y", first.error ?? first));
+            assertEq("SOCKET-CLOSED", first.end, "the connection is closed after the refusal");
+        } else {
+            assertEq(200, first.status_code, sprintf("the first request is answered: %y", first.error ?? first));
+            assertEq("ok", first.body, "the first request's handler answers it");
+            assertEq(503, next.status_code, sprintf("the next request is refused: %y", next.error ?? next));
+            assertEq(1, connections, "both requests use one connection");
+            if (proto == "h1") {
+                assertEq("SOCKET-CLOSED", next.end, "the connection is closed after the refusal");
+            }
+        }
+        assertEq(1, h.handled.size(), "only the first request's handler runs");
 
         HttpServerDeletedTargetRequestsTest::stopServer(srv);
         # the request is not answered as a failure, and no deleted object is used

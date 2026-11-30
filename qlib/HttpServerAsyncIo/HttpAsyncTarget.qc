@@ -44,6 +44,16 @@ public namespace HttpServerAsyncIo {
     socket I/O on the listener is not supported in async mode.
 */
 public class HttpAsyncTarget {
+    #! Replaces this target in the entries of the HTTP async I/O controllers that hold it, with a target that refuses
+    #! their requests (qore#8116)
+    /** A deleted object is no value for its class type: an HTTP/1.1 or HTTP/2 connection whose target is deleted
+        refuses its next requests (with \c 503, Service Unavailable) instead of leaving them unanswered.  Raises no
+        exception
+    */
+    destructor() {
+        Priv::HttpTargetRegistry::targetDestroyed(self);
+    }
+
     #! Called when an HTTP request is ready (header fully parsed)
     /** This is the main callback for handling HTTP requests. The implementation
         should:
