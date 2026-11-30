@@ -322,8 +322,10 @@ int sub generic_bg<T>(T a, T b) {
     return 2;
 }
 
-#! an object counted while it exists, which a background thread can release
-class CountedBg inherits Counted {
+#! an object counted while it exists, which a background thread can release; not a Counted: a derived class's
+#! destructor runs before that of its parent class, so a thread that waits for the count could read Counted's counts
+#! before the parent's destructor updated them
+class CountedBg {
     public {
         #! the number of objects of the class that exist
         static Counter live();
@@ -352,8 +354,10 @@ class CallSetupTarget {
     }
 }
 
-#! a class with twenty methods: the list of their names has storage of more than 256 bytes, more than the argument
-#! list of a call with one argument
+#! a class with forty methods: the storage of the list of their names (40 entries and the padding of a list's storage,
+#! of 8 bytes each) is more than 256 bytes, both as reserved for all names (440 bytes) and as a list grows to hold them
+#! one by one (384 bytes for its 33rd entry), and that of the argument list of a call with one argument is less
+#! (128 bytes)
 class MethodListTarget {
     m1() {
     }
@@ -414,6 +418,66 @@ class MethodListTarget {
 
     m20() {
     }
+
+    m21() {
+    }
+
+    m22() {
+    }
+
+    m23() {
+    }
+
+    m24() {
+    }
+
+    m25() {
+    }
+
+    m26() {
+    }
+
+    m27() {
+    }
+
+    m28() {
+    }
+
+    m29() {
+    }
+
+    m30() {
+    }
+
+    m31() {
+    }
+
+    m32() {
+    }
+
+    m33() {
+    }
+
+    m34() {
+    }
+
+    m35() {
+    }
+
+    m36() {
+    }
+
+    m37() {
+    }
+
+    m38() {
+    }
+
+    m39() {
+    }
+
+    m40() {
+    }
 }
 
 #! the comparison of min() in call_setup_call()
@@ -450,12 +514,12 @@ int sub call_setup_call(string name, int kind, CallSetupTarget t, MethodListTarg
         case "background": {
             CountedBg a();
             CountedBg b();
-            background generic_bg<Counted>(a, b);
+            background generic_bg<CountedBg>(a, b);
             return 1;
         }
         # QoreClass::getMethodList() held its list by a raw pointer while it made the names; only the allocation of
         # the storage of the list of the names fails (more than 256 bytes), not those of the argument list of the call
-        # (256 bytes), which the interpreters lose in another way (fixed separately)
+        # (128 bytes), which the interpreters lose in another way (fixed separately)
         case "method-list":
             return get_method_list(mt).size();
         # the IR interpreter makes this call of a builtin function (with a temporary argument) with a copy of the call
@@ -725,12 +789,15 @@ class AllocFailureChild {
             # last: a background call whose objects are left behind would be counted by the calls after it
             "background": -3,
         };
+        # the background call is not made here: its thread releases the call's argument list some time after the
+        # objects, which the lists counted while it runs would count
         for (int i = 0; i < 50; ++i) {
             foreach hash<auto> c in (calls.pairIterator()) {
-                call_setup_call(c.key, c.value, t, mt, (new Counted(), new Counted(), new Counted()), 0);
+                if (c.key != "background") {
+                    call_setup_call(c.key, c.value, t, mt, (new Counted(), new Counted(), new Counted()), 0);
+                }
             }
         }
-        CountedBg::live.waitForZero();
         # the first exception for lack of memory makes what it needs once
         try {
             fail_next_allocation();
@@ -767,20 +834,22 @@ class AllocFailureChild {
                         rethrow;
                     }
                 }
-                # the objects of a background call that was made are released by its thread
+                # the objects of a background call that was made are released by its thread; a background call that
+                # failed was not made, and the objects that it did not leave were released when the call returned
                 if (CountedBg::live.waitForZero(30s)) {
                     int left = CountedBg::live.getCount();
                     printf("%s: allocation %d: %d object(s) of the background call left\n", name, n, left);
                     ++leaked;
                     break;
                 }
+                # the last call, which succeeds, is not checked: a background call's thread can still hold its lists
+                if (!call_failed) {
+                    break;
+                }
                 int left = live_lists() - lists;
                 if (left) {
                     printf("%s: allocation %d: %d list(s) left\n", name, n, left);
                     ++leaked;
-                }
-                if (!call_failed) {
-                    break;
                 }
             }
             printf("%s: failed: %y lists: %d balanced: %y\n", name, failed, leaked,

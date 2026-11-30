@@ -49,6 +49,12 @@
 */
 DLLLOCAL const name_vec_t* qore_intern_call_arg_names(name_vec_t&& names);
 
+//! releases the argument list of a call whose node could not be made (std::bad_alloc; qore#8071)
+/** the list can hold the last reference of an object, whose destructor can raise an exception, which is dropped as
+    the destructor of the call node drops it
+*/
+DLLLOCAL void qore_release_call_args(QoreListNode* args);
+
 //! the arguments of a call initialized by FunctionCallBase::parseInitCallArgs() for
 //! FunctionCallBase::parseFindCallVariant(), which can be called later: a call whose method is bound once the abstract
 //! methods of the classes are resolved (qore#7411)
@@ -211,9 +217,7 @@ public:
         }
     } catch (...) {
         // the members are destroyed here; the argument list is released through the parameter
-        if (n_args) {
-            n_args->deref(nullptr);
-        }
+        qore_release_call_args(n_args);
         throw;
     }
 
@@ -587,6 +591,8 @@ public:
 
     //! returns a copy of the call with the given temporary arguments, of the class of this call and with its semantic
     //! policy (see qore_make_function_call())
+    /** takes \a n_args over, also when the copy cannot be made (std::bad_alloc): it is released then (qore#8071)
+    */
     DLLLOCAL virtual FunctionCallNode* copyWithArgs(QoreListNode* n_args) const;
 
     //! returns the call as a named call whose variant is resolved at run time by parameter name
@@ -741,9 +747,7 @@ public:
         tmp_args = tmp;
     }
 
-    DLLLOCAL virtual FunctionCallNode* copyWithArgs(QoreListNode* n_args) const {
-        return new RuntimeNamedFunctionCallNode(*this, n_args);
-    }
+    DLLLOCAL virtual FunctionCallNode* copyWithArgs(QoreListNode* n_args) const;
 
 protected:
     using FunctionCallNode::evalImpl;

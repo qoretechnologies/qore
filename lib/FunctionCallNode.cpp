@@ -1784,8 +1784,39 @@ QoreListNode* AbstractFunctionCallNode::copyEvalTmpArgs(ReferenceHolder<QoreList
     return *holder;
 }
 
+void qore_release_call_args(QoreListNode* args) {
+    if (args) {
+        ExceptionSink xsink;
+        args->deref(&xsink);
+    }
+}
+
 FunctionCallNode* FunctionCallNode::copyWithArgs(QoreListNode* n_args) const {
-    return qore_make_function_call(getSemanticPolicy(), *this, n_args);
+    // the copy is made without the arguments, which it takes over once it exists (this cannot fail): the node's
+    // storage is allocated before its constructor runs, so a copy given the arguments that could not be allocated
+    // lost them (qore#8071)
+    FunctionCallNode* rv;
+    try {
+        rv = qore_make_function_call(getSemanticPolicy(), *this, static_cast<QoreListNode*>(nullptr));
+    } catch (...) {
+        qore_release_call_args(n_args);
+        throw;
+    }
+    rv->args = n_args;
+    return rv;
+}
+
+FunctionCallNode* RuntimeNamedFunctionCallNode::copyWithArgs(QoreListNode* n_args) const {
+    // see FunctionCallNode::copyWithArgs()
+    RuntimeNamedFunctionCallNode* rv;
+    try {
+        rv = new RuntimeNamedFunctionCallNode(*this, nullptr);
+    } catch (...) {
+        qore_release_call_args(n_args);
+        throw;
+    }
+    rv->args = n_args;
+    return rv;
 }
 
 // a named call resolved at run time by parameter name
