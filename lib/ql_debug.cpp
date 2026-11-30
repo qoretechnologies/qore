@@ -3093,6 +3093,13 @@ static void ut_fork_aot_lazy_constant_lock(UnitTestCounters& c) {
     UT_ASSERT_EQ(c, 0, qore_aot_ut_fork_lazy_constant_lock(), "the lazy constant initialization lock in the child");
 }
 
+//! A child created with fork() while another thread holds the lock of the debug table of the sites of smart locks
+//! gets the lock free and the table empty (qore#8166): the lock is not acquired before fork(), as it is taken with a
+//! smart lock's own lock held
+static void ut_fork_smart_lock_sites(UnitTestCounters& c) {
+    UT_ASSERT_EQ(c, 0, qore_dbg_ut_fork_smart_lock_sites(), "the smart lock site table in the child");
+}
+
 //! A value that another thread was computing for the first time when the process was forked is computed in the child
 /** A function-local static is initialized under a guard of the C++ runtime: a child process created with fork()
     while another thread was initializing it waited for the guard forever.  The settings read from the environment
@@ -33682,6 +33689,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_fork_jit_sync_compile_waiter(c);
     ut_fork_aot_module_state(c);
     ut_fork_aot_lazy_constant_lock(c);
+    ut_fork_smart_lock_sites(c);
     ut_fork_lazy_value_in_first_use(c);
     ut_once_init_concurrent(c);
     ut_llvm_target_init_once(c);

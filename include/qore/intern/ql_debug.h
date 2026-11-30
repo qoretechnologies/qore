@@ -394,6 +394,12 @@ DLLLOCAL bool qore_dbg_hash_foreign_member_hash();
 //! hasher (qore#7750)
 DLLLOCAL std::map<std::string, uint64_t> qore_dbg_get_keyed_hash_sites();
 
+//! the debug table of the sites of the smart locks held exclusively (qore#8166) in a child created with fork(): kept
+//! when no other thread holds its lock, and, when another thread holds it, the lock is free and the table empty (the
+//! old one abandoned, still reachable) in the child, and the parent's table is unchanged; returns 0 if so, or a mask
+//! of the checks that failed
+DLLLOCAL int qore_dbg_ut_fork_smart_lock_sites();
+
 //! notes that thread \a tid starts waiting on a lock, for dbg_lock_wait_wait(); called by VLock::waitOn()
 DLLLOCAL void qore_dbg_note_lock_wait(const AbstractSmartLock* asl, int tid);
 
