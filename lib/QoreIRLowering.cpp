@@ -12,6 +12,7 @@
 #include <cstring>
 #include <exception>
 
+#include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/QoreJITIncludes.h"
 #include "qore/intern/qore_encoding_private.h"
 #include <qore/intern/QoreIRLowering.h>
@@ -10199,8 +10200,11 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
         const char* buf = str->getBuffer();
         return builder.createConstString(std::string(buf ? buf : "", str->size()))->result;
     }
-    if (expr.getType() == NT_DATE && expr.isValue()) {
+    if (expr.getType() == NT_DATE && !expr.needsEval()) {
         const DateTimeNode* dt = expr.get<const DateTimeNode>();
+        if (dynamic_cast<const QoreAmbientDateLiteral*>(dt)) {
+            return builder.createLoadConstant(nullptr, expr, nullptr)->result;
+        }
         bool is_relative = dt->isRelative();
         if (!is_relative) {
             const char* region = AbstractQoreZoneInfo::getRegionName(dt->getZone());

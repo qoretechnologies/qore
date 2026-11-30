@@ -3275,6 +3275,7 @@ struct QoreAOTDebugMetadata {
     // Borrowed input: the open of the reader that this object is made from, whose decompressed metadata getReader()
     // reads instead of opening the input again while it is alive (qore#6702)
     QoreAOTBinaryReaderRef open_ref;
+    const std::optional<const AbstractQoreZoneInfo*> ambient_literal_zone;
 
     // the sections that the reader of this object reads
     static constexpr QoreAOTSectionType retained_types[] = {
@@ -3284,7 +3285,8 @@ struct QoreAOTDebugMetadata {
     };
 
     QoreAOTDebugMetadata(const QoreAOTBinaryReader& reader, const uint8_t* data, uint32_t size,
-            AOTMetadataStorage storage = AOTMetadataStorage::Copy, bool keep_decoded = false) {
+            AOTMetadataStorage storage = AOTMetadataStorage::Copy, bool keep_decoded = false)
+            : ambient_literal_zone(reader.ambient_literal_zone) {
         if (!data || !size) {
             return;
         }
@@ -3375,6 +3377,7 @@ struct QoreAOTDebugMetadata {
         std::string open_error;
         // the copy is made from metadata that the reader of the module checked against its checksum (qore#6451)
         if (retained_reader->open(metadata.data(), static_cast<uint32_t>(metadata.size()), open_error, false)) {
+            retained_reader->ambient_literal_zone = ambient_literal_zone;
             this->reader = std::move(retained_reader);
         }
     }
@@ -3395,6 +3398,7 @@ struct QoreAOTDebugMetadata {
                 return nullptr;
             }
         }
+        retained_reader->ambient_literal_zone = ambient_literal_zone;
         // Force retained sections to decode before publishing the reader for
         // concurrent immutable access.
         for (QoreAOTSectionType type : retained_types) {
@@ -10467,9 +10471,12 @@ static bool applyAOTTimeZoneToProgram(QoreProgram* pgm, const QoreAOTBinaryReade
     restrictions that the header's domains leave; -1 if it is the same as \a ignore_time_zone
 */
 static bool applyAOTModuleCommandsToProgram(QoreProgram* pgm,
-        const QoreAOTBinaryReader& reader,
+        QoreAOTBinaryReader& reader,
         const char* label, std::string& error, bool ignore_time_zone = false,
         int ignore_time_zone_after_header = -1) {
+    // A literal before the first directive uses the zone inherited by this image, even if its value is read
+    // from a lazy function context after the directive has changed the Program.
+    reader.ambient_literal_zone = pgm->currentTZ();
     // the directives of the image also set the Program's time zone (qore#6270)
     if (!applyAOTTimeZoneToProgram(pgm, reader, label, error, ignore_time_zone,
             ignore_time_zone_after_header < 0 ? ignore_time_zone : static_cast<bool>(ignore_time_zone_after_header))) {

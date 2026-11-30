@@ -46,6 +46,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -796,6 +797,8 @@ constexpr uint16_t QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION = QORE_AOT_BATCH_
 //!        iterator then releases its first element when the next accumulator replaces it (qore#7975)
 //! The shared format version for the changes of the AOT4 batch (see v55 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
+//! First format with civil fields for an ambient date literal (#8045). The AOT5 assembler sets this to v56.
+constexpr uint16_t QORE_AOT_AMBIENT_DATE_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! First format version whose user variant signatures record that the variant is deprecated (see v55 above,
 //! qore#7899)
 constexpr uint16_t QORE_AOT_DEPRECATED_VARIANT_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
@@ -1594,6 +1597,8 @@ enum class QoreAOTValueTag : uint8_t {
     //! String in an encoding other than UTF-8 (from format version 24).
     //! Encoded as byte length(u32) + string offset(u32) + encoding name offset(u32).
     VT_STRING_ENC = 22,
+    //! Civil date resolved in the loading Program: year(u16), month/day/hour/minute/second(u8), microseconds(u32).
+    VT_AMBIENT_DATE = 23,
 };
 
 //! Returns true if a string constant cannot be an AOTExprKind::CONST_STRING (see format version 24)
@@ -2292,6 +2297,10 @@ public:
     //! value and fails narrowing.  Mutable so readValue can be called on a
     //! const-referenced reader (common from handler paths).
     mutable bool wrap_const_ref_in_rcr = false;
+
+    //! Zone inherited when loading this image, before replaying any %set-time-zone directive.
+    //! An engaged null pointer represents UTC.
+    std::optional<const AbstractQoreZoneInfo*> ambient_literal_zone;
 
     //! When true, VT_CONST_REF returns a deferred RuntimeConstantRefNode if
     //! the ConstantEntry exists but its value has not been materialized yet.
