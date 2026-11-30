@@ -341,7 +341,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         string err_path = tmp.path + "/stderr.txt";
         string script = get_script_path();
         # a compiled test has no interpreter options, and its child runs the script with the interpreter in the
-        # default execution mode; the QUNIT_* variables of the environment (QUNIT_INCLUDE etc) select the child's cases
+        # default execution mode; the child runs all its cases: it inherits the QUNIT_* variables of the environment,
+        # and a filter that skips any of them fails the check below, as their filter would skip this case too
         list<string> cmd = (TestInterpreter::qore_interpreter(),) + TestInterpreter::interpreter_options(script)
             + (script,);
         string command = sprintf("%s=1 %s 2>%s", ChildEnv, (map shell_quote($1), cmd).join(" "),
