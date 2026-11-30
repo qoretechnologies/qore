@@ -39,7 +39,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
-#include <optional>
 #include <set>
 #include <vector>
 
@@ -160,15 +159,28 @@ public:
         return !first_done && f(first_id, first);
     }
 
-    //! moves the hashes to the empty set \a dst, leaving this set empty
-    DLLLOCAL void moveTo(QoreInternalDataSet& dst) {
-        assert(dst.empty());
-        dst.first_id = first_id;
-        dst.first = first;
-        dst.more = more;
+    //! the hashes of a set taken from it (detach()), which release() releases; no destructor, so that a deletion of
+    //! an object, which takes them, costs nothing more for an object without private:internal members
+    struct Detached {
+        //! the class ID of the class context of first
+        qore_classid_t first_id;
+        //! the hash of the first class context, or nullptr if the set was empty
+        QoreHashNode* first;
+        //! the hashes of the other class contexts, or nullptr
+        cdmap_t* more;
+    };
+
+    //! takes the hashes of the set, which must not be empty, leaving it empty
+    DLLLOCAL Detached detach() {
+        assert(first);
+        Detached rv{first_id, first, more};
         first = nullptr;
         more = nullptr;
+        return rv;
     }
+
+    //! clears and releases the hashes taken from a set with detach()
+    DLLLOCAL static void release(const Detached& d, ExceptionSink* xsink);
 
     //! clears and releases the hashes (the members of a deleted object)
     /** inline for the empty set, as every deleted object releases its set, and most have no private:internal member
@@ -1439,7 +1451,10 @@ public:
     /** Called without the object's lock, once the object is marked deleted and the storage is detached from it with the
         lock held
     */
-    DLLLOCAL void cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, std::optional<QoreInternalDataSet>& tid);
+    //! releases the private data \a pd, the members \a td and the private:internal members \a tid (whose first is
+    //! nullptr if the object had none) of a deleted object
+    DLLLOCAL void cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td,
+        const QoreInternalDataSet::Detached& tid);
 
 #ifdef DEBUG
     //! Test hook run by cleanup() once the private data of a deleted object is freed, before its members are released

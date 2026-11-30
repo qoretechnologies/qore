@@ -371,11 +371,11 @@ void qore_object_private::obliterateMembers(ExceptionSink* xsink) {
     // detached with the lock held, as in doDeleteIntern()
     KeyList* pd = privateData;
     privateData = nullptr;
-    // the private:internal members are taken in the lock; the set that takes them is constructed only for an object
-    // that has any, as most have none (qore#6929)
-    std::optional<QoreInternalDataSet> tid;
+    // the private:internal members are taken in the lock, only from an object that has any, as most have none
+    // (qore#6929)
+    QoreInternalDataSet::Detached tid{0, nullptr, nullptr};
     if (!internal_data.empty()) {
-        internal_data.moveTo(tid.emplace());
+        tid = internal_data.detach();
     }
     QoreHashNode* td = data;
     data = nullptr;
@@ -400,6 +400,15 @@ void QoreInternalDataSet::releaseIntern(ExceptionSink* xsink) {
     more = nullptr;
 }
 
+void QoreInternalDataSet::release(const Detached& d, ExceptionSink* xsink) {
+    // a set that holds the hashes again releases them in the order of the class IDs (releaseIntern())
+    QoreInternalDataSet s;
+    s.first_id = d.first_id;
+    s.first = d.first;
+    s.more = d.more;
+    s.releaseIntern(xsink);
+}
+
 void QoreInternalDataSet::copyFrom(const QoreInternalDataSet& old) {
     assert(empty());
     old.forEach([this] (qore_classid_t id, QoreHashNode* h) -> bool {
@@ -413,7 +422,7 @@ void QoreInternalDataSet::copyFrom(const QoreInternalDataSet& old) {
 }
 
 void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td,
-        std::optional<QoreInternalDataSet>& tid) {
+        const QoreInternalDataSet::Detached& tid) {
     // the private data was detached from the object with its lock held, when the object was marked deleted: a thread
     // that takes the lock later finds none, also while it is freed here
     assert(!privateData);
@@ -433,8 +442,8 @@ void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNod
         td->deref(xsink);
     }
 
-    if (tid) {
-        tid->release(xsink);
+    if (tid.first) {
+        QoreInternalDataSet::release(tid, xsink);
     }
 }
 
@@ -3396,8 +3405,8 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
     }
 
     KeyList* pd;
-    // constructed only for an object that has private:internal members, as most have none (qore#6929)
-    std::optional<QoreInternalDataSet> tid;
+    // taken only from an object that has private:internal members, as most have none (qore#6929)
+    QoreInternalDataSet::Detached tid{0, nullptr, nullptr};
     QoreHashNode* td;
     {
         QoreAutoVarRWWriteLocker al(rml);
@@ -3411,7 +3420,7 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
         privateData = nullptr;
 
         if (!internal_data.empty()) {
-            internal_data.moveTo(tid.emplace());
+            tid = internal_data.detach();
         }
 
         td = data;
