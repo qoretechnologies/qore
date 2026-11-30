@@ -532,6 +532,15 @@ public:
             : AbstractFunctionCallNode(loc, NT_FUNCTION_CALL, a), c_str(name) {
     }
 
+    //! Evaluates the call with the evaluated arguments \a call_args, which it can take over, and returns an owned value
+    /** The call that a copy of the node made with the arguments (FunctionCallNode(const FunctionCallNode&,
+        QoreListNode*)) makes when it is evaluated, without the copy, which allocates: the IR interpreter's call of a
+        function whose variant is matched at run time allocates nothing for the call (qore#8056).  \a call_args stays
+        the caller's, which releases it when the call has returned.  Not for a call resolved at run time by parameter
+        name (a RuntimeNamedFunctionCallNode).
+    */
+    DLLLOCAL QoreValue evalWithTmpArgs(QoreListNode* call_args, RuntimeConfig& rc, ExceptionSink* xsink) const;
+
     DLLLOCAL virtual ~FunctionCallNode() {
         printd(5, "FunctionCallNode::~FunctionCallNode(): fe: %p c_str: %p (%s) args: %p\n", fe, c_str,
             c_str ? c_str : "n/a", args);

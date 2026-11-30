@@ -100,6 +100,15 @@ public:
         return evalImpl(b, rc, needs_deref, xsink);
     }
 
+    //! Returns the value that a weak reference that an evaluation returned refers to, as eval() returns it
+    /** @param rv the value that the evaluation returned
+        @param needs_deref whether \a rv is owned; set to whether the value returned is
+        @param xsink for an exception that the release of \a rv raises
+
+        A value that is not a weak reference is returned as it is (qore#8056)
+    */
+    DLLLOCAL static QoreValue resolveEvalResult(QoreValue rv, bool& needs_deref, ExceptionSink* xsink);
+
 };
 
 //! The library-internal operations of AutoVLock (qore#4380)
