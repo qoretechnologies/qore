@@ -156,6 +156,10 @@ public class HttpAsyncSocketIoController {
         #! dbgSetRunningDispatchEndHook()): not readable by subclasses
         static *code<nothing(HttpAsyncSocketIoController, string)> dbg_running_dispatch_end_hook;
 
+        #! the test hook that a completion of an HTTP/3 listener's operation calls where the controller can find its
+        #! target deleted (see dbgSetH3TargetHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string, string)> dbg_h3_target_hook;
+
         #! Thread pool configuration for recreation after stop(); internal, as it selects functionality such as the
         #! reverse lookup of peers (qore#7056)
         hash<auto> pool_opts;
@@ -531,6 +535,35 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_running_dispatch_end_hook = hook;
+    }
+
+    #! Sets the test hook that a completion of an HTTP/3 listener's operation calls where it can find the listener's
+    #! target deleted (debug builds of the library only)
+    /** For tests: the hook runs in the thread of the completion, at the start of an accept-level completion of the
+        listener's operation (\c "accept", before the operation is submitted again or the listener's first request is
+        handled) and after a request has tested whether the listener's target was deleted (\c "request"), so that a
+        test can have another thread delete the target there (qore#8067).  It is process-wide (it is called by every
+        controller in the process), so only trusted code with process control can set it, and the method exists only
+        in a debug build of the library
+
+        @param hook the hook, called with the controller, where it is called (\c "accept" or \c "request") and the
+        hash that the listener is registered with, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetH3TargetHook(*code<nothing(HttpAsyncSocketIoController, string, string)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the HTTP/3 target hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the HTTP/3 target hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_h3_target_hook = hook;
     }
     #! @endcond
 %endif
@@ -2330,6 +2363,17 @@ public class HttpAsyncSocketIoController {
         }
         hash<auto> socket_info = listener.getSocketInfo(False);
         string http_listener_hash = http_listener.uniqueHash();
+        # the connection entry of the listener's requests (see handleHttp3Request()), with the target, which a
+        # request copies as it is, also when another thread has deleted the target (qore#8067)
+        hash<HttpActiveConnectionInfo> h3_conn = <HttpActiveConnectionInfo>{
+            "sock": listener,
+            "listener": http_listener,
+            "cx": {},
+            "target": target,
+            "state": HttpConnectionState::Http3,
+            "is_http2": False,
+            "ssl": True,
+        };
 
         {
             AutoWriteLock al(m);
@@ -2353,6 +2397,7 @@ public class HttpAsyncSocketIoController {
                 "http_listener_hash": http_listener_hash,
                 "socket_info": socket_info,
                 "max_request_body_size": max_request_body_size,
+                "h3_conn": h3_conn,
             };
             quic_listener_hash_by_http_listener{http_listener_hash} = lhash;
             # a listener added again is no longer removed
@@ -3947,6 +3992,14 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Calls the test hook of HTTP/3 targets (see dbgSetH3TargetHook()); an exception that it raises is ignored
+    private:internal callH3TargetHook(string point, string owner) {
+        try {
+            dbg_h3_target_hook(self, point, owner);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
     #! Returns @ref True if a connection of the given listener drains (see drainsConnUnlocked()); the lock must be held;
     #! only called while #draining is set
     private bool drainsListenerUnlocked(*HttpServer::HttpListenerInterface listener) {
@@ -3996,8 +4049,9 @@ public class HttpAsyncSocketIoController {
     #! Submits a QUIC accept operation on a UDP listener
     /** @param listener the UDP socket of the listener
         @param target the async target of the listener; nullable, as handleQuicAcceptResult() passes its own nullable
-        target (with a value: a deleted target was replaced there, qore#8016), whose call would otherwise check its
-        arguments at runtime
+        target, whose call would otherwise check its arguments at runtime; no value, or a target that another thread
+        deletes before the operation's completion context is set, is accepted there (qore#8067): the listener's
+        requests take the target from the listener's connection entry (see handleHttp3Request())
         @param owner the hash that the listener is registered with
     */
     private submitQuicAcceptOp(Socket listener, *HttpAsyncTarget target, string owner) {
@@ -4070,10 +4124,11 @@ public class HttpAsyncSocketIoController {
     #! Handles QUIC accept result
     /** @param result the result of the listener's operation
         @param listener the UDP socket of the listener
-        @param target the async target of the listener; a target that was deleted (by a handler's code, for example)
-        is no value for its class type (qore#7760): a target that refuses the listener's requests takes its place,
-        and the listener stops accepting at its first request, which is logged once (see
-        Priv::DeletedTargetRefusal, qore#8016)
+        @param target the async target of the listener, which is only given back to the operation when it is
+        submitted again: no value, or a target that was deleted (by a handler's code or by another thread, as a
+        deleted object is no value for its class type, qore#7760), is accepted there (qore#8067); the listener's
+        requests take the target from the listener's connection entry, and refuse a deleted one (see
+        handleHttp3Request())
         @param owner the hash that the listener is registered with
         @param h3op the listener's operation
     */
@@ -4082,10 +4137,9 @@ public class HttpAsyncSocketIoController {
         if (result.canceled) {
             return;
         }
-        # a deleted target serves no request: the operation goes on with a target that refuses them, so that the
-        # sessions of the listener are served until they end (qore#8016)
-        if (!target) {
-            target = new Priv::DeletedTargetRefusal(self, owner);
+        # test hook (a debug build of the library only): another thread can delete the target here (qore#8067)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_h3_target_hook) {
+            callH3TargetHook("accept", owner);
         }
 
         if (result.ex) {
@@ -4183,7 +4237,7 @@ public class HttpAsyncSocketIoController {
             linfo = listeners{owner};
         }
 
-        handleHttp3Request(linfo, h3op, request, listener, target, owner);
+        handleHttp3Request(linfo, h3op, request, listener, owner);
     }
 
     #! Handles an HTTP/3 request from a QUIC connection
@@ -4191,17 +4245,20 @@ public class HttpAsyncSocketIoController {
         @param h3op the listener's operation
         @param request the request
         @param listener the UDP socket of the listener
-        @param target the async target of the listener; a target that was deleted (by a handler's code, for example)
-        is no value for its class type (qore#7760): a target that refuses the request takes its place, and the
-        listener stops accepting, which is logged once (see Priv::DeletedTargetRefusal, qore#8016)
         @param old_uh the key of the listener's entry in \c connections, or the listener's hash for its first request
+
+        The request's connection entry is a copy of the listener's (HttpListenerInfo::h3_conn), with the listener's
+        async target.  A target that was deleted (by a handler's code, for example) is no value for its class type
+        (qore#7760): a target that refuses the request takes its place, and the listener stops accepting, which is
+        logged once (see Priv::DeletedTargetRefusal, qore#8016).  The target is never assigned from a value that
+        another thread can delete after it was tested, which raised an exception that ended the listener's operation
+        (qore#8067): the copy keeps it as it is, and a target deleted after the test makes its first use, the
+        request's preparation, raise an exception, upon which the request is refused and the listener stops accepting
+        (see refuseHttp3RequestOfDeletedTarget()); a target deleted after the preparation is handled as before: the
+        request fails, and the listener's next request is refused
     */
     private handleHttp3Request(hash<HttpListenerInfo> linfo, Http3ServerPollOperation h3op,
-            hash<auto> request, Socket listener, *HttpAsyncTarget target, string old_uh) {
-        # a deleted target serves no request: the operation goes on with a target that refuses them (qore#8016)
-        if (!target) {
-            target = new Priv::DeletedTargetRefusal(self, listener.uniqueHash());
-        }
+            hash<auto> request, Socket listener, string old_uh) {
         int session_id = request.session_id;
         int stream_id = request.stream_id;
 
@@ -4250,19 +4307,21 @@ public class HttpAsyncSocketIoController {
                 "familystr": "ipv4",
             },
         });
-        # the request's target is used as new_cinfo.target below, whose type is not nullable: the nullable target
-        # (qore#8016) as the argument of a method with a non-nullable parameter (submitToHandlerPool(), for example),
-        # or as the object of a method call, would make each such call check it at runtime
-        hash<HttpActiveConnectionInfo> new_cinfo = <HttpActiveConnectionInfo>{
-            "sock": listener,
-            "listener": linfo.http_listener,
-            "cx": cx,
-            "target": target,
-            "state": HttpConnectionState::Http3,
-            "stream_op": h3op,
-            "is_http2": False,
-            "ssl": True,
-        };
+        # the request's entry is a copy of the listener's, whose target the copy keeps as it is, also when another
+        # thread has deleted it, while an initialization or an assignment of the entry's target raises an exception
+        # for a deleted target, which no test before it can exclude (qore#8067); the target's type is not nullable,
+        # so that its calls below (submitToHandlerPool(), for example) do not check it at runtime
+        hash<HttpActiveConnectionInfo> new_cinfo = linfo.h3_conn;
+        new_cinfo.cx = cx;
+        new_cinfo.stream_op = h3op;
+        # a deleted target serves no request: the operation goes on with a target that refuses them (qore#8016)
+        if (!new_cinfo.target) {
+            new_cinfo.target = new Priv::DeletedTargetRefusal(self, base_uh);
+        }
+        # test hook (a debug build of the library only): another thread can delete the target here (qore#8067)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_h3_target_hook) {
+            callH3TargetHook("request", base_uh);
+        }
         *Future peer_info_future = startPeerInfoFuture(new_cinfo.cx.peer);
         if (exists peer_info_future) {
             new_cinfo.cx{"peer-info-future"} = peer_info_future;
@@ -4499,6 +4558,11 @@ public class HttpAsyncSocketIoController {
                 return;
             }
         } catch (hash<ExceptionInfo> ex) {
+            # the target was deleted after the test above, by another thread (qore#8067)
+            if (!new_cinfo.target) {
+                refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id, cleanup_stream);
+                return;
+            }
             log(LoggerLevel::ERROR, "Error preparing HTTP/3 request session=%d stream=%d: %s: %s",
                 session_id, stream_id, ex.err, ex.desc);
             try {
@@ -4600,6 +4664,30 @@ public class HttpAsyncSocketIoController {
                 } catch () {}
             }
         }
+    }
+
+    #! Refuses an HTTP/3 request whose listener's target was deleted after the request tested it (qore#8067)
+    /** As for a target that was deleted before (Priv::DeletedTargetRefusal, qore#8016): the listener stops accepting,
+        which is logged once, and the request is answered with 503 (Service Unavailable); the listener's operation
+        was submitted again before.  A method of its own, so that its code is out of the path of every request
+
+        @param uh the key of the listener's entry in \c connections
+        @param cinfo the request's connection entry
+        @param owner the hash that the listener is registered with
+        @param session_id the request's QUIC session
+        @param stream_id the request's stream
+        @param cleanup_stream @ref True if the session's record of the stream is released once the request has been
+        handled
+    */
+    private:internal refuseHttp3RequestOfDeletedTarget(string uh, hash<HttpActiveConnectionInfo> cinfo, string owner,
+            int session_id, int stream_id, bool cleanup_stream) {
+        on_exit if (cleanup_stream) {
+            try {
+                cinfo.sock.cleanupQuicStream(session_id, stream_id);
+            } catch () {}
+        }
+        stopAcceptingOfDeleted(owner, "async target");
+        handleHttp3MultiplexedResult(uh, cinfo, session_id, stream_id, Priv::DeletedTargetRefusal::refusal());
     }
 
     #! Handles HTTP/3 multiplexed response from handler thread
@@ -5648,7 +5736,7 @@ public class HttpAsyncSocketIoController {
                             linfo = listeners{lkey};
                         }
                         if (linfo) {
-                            handleHttp3Request(linfo, h3op, request, cinfo.sock, cinfo.target, uh);
+                            handleHttp3Request(linfo, h3op, request, cinfo.sock, uh);
                         }
                     } else {
                         # No request, continue reading
@@ -9073,6 +9161,12 @@ hashdecl HttpListenerInfo {
     */
     *Http3ServerPollOperation h3op;
 
+    #! The connection entry that each request of a QUIC listener copies (QUIC listeners only)
+    /** It holds the listener's target, so that a request does not assign the target to its entry: a copy of an entry
+        keeps a target that another thread has deleted, while its assignment raises an exception, which ended the
+        listener's operation (qore#8067)
+    */
+    *hash<HttpActiveConnectionInfo> h3_conn;
 }
 
 #! Internal hashdecl for active connection info
@@ -9202,8 +9296,8 @@ class DeletedTargetRefusal inherits HttpServerAsyncIo::HttpAsyncTarget {
             hash<auto> cx) {
     }
 
-    #! The answer of a request
-    private static hash<HttpServerAsyncIo::HttpRequestResultInfo> refusal() {
+    #! The answer of a request; also of one whose target was deleted after the request tested it (qore#8067)
+    static hash<HttpServerAsyncIo::HttpRequestResultInfo> refusal() {
         return <HttpServerAsyncIo::HttpRequestResultInfo>{
             "code": 503,
             "hdr": {"Content-Type": "text/plain"},
