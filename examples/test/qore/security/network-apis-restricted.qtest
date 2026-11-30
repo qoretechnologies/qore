@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires FtpPoller
 %requires ServerSentEventClient
 %requires HttpClientDataProvider
@@ -100,6 +101,11 @@ string sub add_listener(HttpServer::HttpServer server, bool async) {
 ";
     }
 
+    private {
+        #! the directory of the UNIX domain socket paths, which are never opened
+        TmpDir tmp("qore-6943-");
+    }
+
     constructor() : QUnit::Test("NetworkApisRestricted", "1.0", \ARGV) {
         foreach string mode in (keys Modes) {
             string m = mode;
@@ -163,17 +169,20 @@ string sub add_listener(HttpServer::HttpServer server, bool async) {
 
     #! A client cannot use a UNIX domain socket for code restricted from the file system
     private socketTest(string mode) {
+        # the path of a UNIX domain socket and its form in a URL
+        string path = tmp.path + "/x.sock";
+        string upath = encode_url(path, True);
         Program nofs = getProgram("nofs", mode);
-        assertEq("PERMISSION-DENIED", nofs.callFunction("new_obj", "TelnetClient::TelnetClient", "/tmp/x.sock"),
+        assertEq("PERMISSION-DENIED", nofs.callFunction("new_obj", "TelnetClient::TelnetClient", path),
             "nofs telnet UNIX socket " + mode);
         assertEq("PERMISSION-DENIED", nofs.callFunction("new_obj", "SmtpClient::SmtpClient",
-            "smtp://socket=%2Ftmp%2Fx.sock"),
+            "smtp://socket=" + upath),
             "nofs SMTP UNIX socket " + mode);
         list<list<string>> sockets = (
-            ("TelnetClient::TelnetClient", "telnet://socket=%2Ftmp%2Fx.sock"),
-            ("Pop3Client::Pop3Client", "pop3://u:p@socket=%2Ftmp%2Fx.sock"),
-            ("ImapClient::ImapClient", "imap://u:p@socket=%2Ftmp%2Fx.sock"),
-            ("MllpUtil::MllpListener", "/tmp/x.sock"),
+            ("TelnetClient::TelnetClient", "telnet://socket=" + upath),
+            ("Pop3Client::Pop3Client", "pop3://u:p@socket=" + upath),
+            ("ImapClient::ImapClient", "imap://u:p@socket=" + upath),
+            ("MllpUtil::MllpListener", path),
         );
         foreach list<string> c in (sockets) {
             assertEq("PERMISSION-DENIED", nofs.callFunction("new_obj", c[0], c[1]), sprintf("nofs %s %y %s", c[0],
@@ -190,9 +199,9 @@ string sub add_listener(HttpServer::HttpServer server, bool async) {
         }
         # an unrestricted caller creates the clients (they connect when used)
         Program unr = getProgram("unrestricted", mode);
-        assertEq("ok", unr.callFunction("new_obj", "TelnetClient::TelnetClient", "/tmp/x.sock"),
+        assertEq("ok", unr.callFunction("new_obj", "TelnetClient::TelnetClient", path),
             "unrestricted telnet UNIX socket " + mode);
-        assertEq("ok", unr.callFunction("new_obj", "SmtpClient::SmtpClient", "smtp://socket=%2Ftmp%2Fx.sock"),
+        assertEq("ok", unr.callFunction("new_obj", "SmtpClient::SmtpClient", "smtp://socket=" + upath),
             "unrestricted SMTP UNIX socket " + mode);
         foreach list<string> c in (sockets) {
             # a listener of a UNIX domain socket binds when it is started
