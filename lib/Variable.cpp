@@ -1844,8 +1844,7 @@ LValueHelper::~LValueHelper() {
     // Whether the write removed no value that a recursive set can count: then its scan can be handed to a member
     // of the root's set that has real references (RObject::deferScanToPinnedMember()).  Decided before the removed
     // values are released: a value that needs a scan qualifies only if it is an object in no recursive set.
-    // (a value kept for lack of memory counts as a removed value, qore#8081)
-    bool insertion_only = removal_objects.empty() && !hasPending();
+    bool insertion_only = removal_objects.empty();
     for (nvec_t::iterator i = tvec.begin(), e = tvec.end(); insertion_only && i != e; ++i) {
         if (needs_scan(*i) && ((*i)->getType() != NT_OBJECT
             || qore_object_private::get(*static_cast<QoreObject*>(*i))->rset.load(std::memory_order_acquire))) {
@@ -1858,6 +1857,10 @@ LValueHelper::~LValueHelper() {
     // set if the scan of the root scanned the objects of the values removed and replaced
     bool removals_scanned = false;
     if (robj) {
+        // a value kept for lack of memory counts as a removed value (qore#8081)
+        if (hasPending()) [[unlikely]] {
+            insertion_only = false;
+        }
         // recalculate recursive references for objects if necessary
         // a member removed from an object that the lvalue holds through a weak reference changes the object's graph
         // as one removed through a strong reference does (objectRemoved(), which sets robj), although the weak
@@ -1953,6 +1956,11 @@ LValueHelper::~LValueHelper() {
         if (cold_flags & ColdBindRetryAllocated) {
             releaseAllocatedBindRetry();
         }
+        // the values that tvec could not take for lack of memory, after the scans, in the order in which they were
+        // kept (qore#8081)
+        if (cold_flags & ColdPendingRelease) {
+            releasePending();
+        }
     }
 
     // Release the values the write replaced or removed only now, after the scan: the recursive sets they were in
@@ -1963,23 +1971,6 @@ LValueHelper::~LValueHelper() {
     // only makes it look held from outside while the scan runs.
     for (nvec_t::iterator i = tvec.begin(), e = tvec.end(); i != e; ++i) {
         discard(*i, vl.xsink);
-    }
-    // the values that tvec could not take for lack of memory, in the order in which they were kept (qore#8081)
-    if (hasPending()) [[unlikely]] {
-        for (AbstractQoreNode*& n : pending_release) {
-            if (n) {
-                discard(n, vl.xsink);
-                n = nullptr;
-            }
-        }
-        if (pending_values) {
-            for (QoreValue& v : *pending_values) {
-                v.discard(vl.xsink);
-            }
-            delete pending_values;
-            pending_values = nullptr;
-        }
-        cold_flags &= ~ColdPendingRelease;
     }
 
     for (RObject* o : removal_objects) {
@@ -2684,6 +2675,23 @@ void LValueHelper::keepPendingRelease(AbstractQoreNode* n) noexcept {
     }
     assert(false);
     discard(n, vl.xsink);
+}
+
+__attribute__((cold, noinline)) void LValueHelper::releasePending() {
+    for (AbstractQoreNode*& n : pending_release) {
+        if (n) {
+            discard(n, vl.xsink);
+            n = nullptr;
+        }
+    }
+    if (pending_values) {
+        for (QoreValue& v : *pending_values) {
+            v.discard(vl.xsink);
+        }
+        delete pending_values;
+        pending_values = nullptr;
+    }
+    cold_flags &= ~ColdPendingRelease;
 }
 
 void LValueHelper::adoptPendingValues(arg_vec_t* values) noexcept {

@@ -1932,6 +1932,9 @@ public:
         return cold_flags & ColdPendingRelease;
     }
 
+    //! Releases the values kept for lack of memory, after the locks (see ColdPendingRelease); out of line and cold
+    DLLLOCAL void releasePending();
+
     //! Makes the storage of the values kept for lack of memory valid (see ColdPendingRelease)
     DLLLOCAL void initPending() noexcept {
         if (!(cold_flags & ColdPendingRelease)) {
