@@ -79,14 +79,17 @@ our K o(0);
 our Queue res();
 our Queue fe();
 
+# the counter of the fast entries exists in a Debug build only: the scenarios do not need it
+our bool counting = ARGV[0] == \"fast-entries\";
+
 sub run_call() {
-    int b = call_function(\"dbg_get_method_fast_entry_count\");
+    int b = counting ? call_function(\"dbg_get_method_fast_entry_count\") : 0;
     try {
         res.push(o.m(1));
     } catch (hash<ExceptionInfo> ex) {
         res.push(\"ex:\" + ex.err);
     }
-    fe.push(call_function(\"dbg_get_method_fast_entry_count\") - b);
+    fe.push(counting ? call_function(\"dbg_get_method_fast_entry_count\") - b : 0);
 }
 
 sub drop_last_reference() {

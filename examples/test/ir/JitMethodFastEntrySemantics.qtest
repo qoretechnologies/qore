@@ -143,8 +143,11 @@ our list<string> out;
 our list<string> fe_out;
 our K gk = new K();
 
+# the counter of the fast entries exists in a Debug build only, and the outputs of the modes do not need it
+our bool counting = ARGV[0] == \"fast-entries\";
+
 int sub fe() {
-    return call_function(\"dbg_get_method_fast_entry_count\");
+    return counting ? call_function(\"dbg_get_method_fast_entry_count\") : 0;
 }
 
 sub note(string name, any v, int taken) {
