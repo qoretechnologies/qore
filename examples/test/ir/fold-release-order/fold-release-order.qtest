@@ -36,6 +36,19 @@
     value of the stage before it) is now released before the accumulator, the fold's values as for a fold over an
     iterator, and the element before the next element is taken.
 
+    issue #8006: a map-select or a hash map-select whose predicate gave the element through a Phi
+    (<tt>($2 ?? $1).n</tt>, a predicate that reads the implicit arguments) released the element after its partial
+    result and its source when its expression raised: the Phi had the class of a member read's receiver, which the
+    frame's exit releases after the other temporaries, and with a handler in the function the operator's exception
+    cleanup left it to the handler.  The AST interpreter's operators hold no reference of their own to such a value: a
+    Phi of elements and implicit arguments is now ordered as the element, and the exception cleanup releases the
+    temporaries of the predicate before the element.  Native code also releases the iterators of every function last
+    created first on the exits that release them all, not only in a function with a fold.  The sx_* cases run
+    select, map-select and hash map-select over iterators and typed lists, nested, with and without a handler, with
+    elements whose destructors print, and nested operators in functions without a fold that raise in a call, a
+    constructor, a builtin operator and an iterator's next(); the sx_v_* cases chains of Phis, a ?: operator, a
+    select and a map with a handler and a fold's expression.
+
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
     body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
     destructor, before a raise, in a foreach statement, in two and three operators (two and three maps with their
@@ -198,10 +211,85 @@ class FoldReleaseOrderTest inherits QUnit::Test {
                 " rel sp12; rel sp13; rel so+so; result so+so+so; rel so+so+so; rel so",
             "pf_normal_sel: rel sf1; rel sf2; rel sf1+sf2; rel sf3; result sf1+sf2+sf3; rel sf1+sf2+sf3",
             "foldl_dismiss: rel at1; rel at2; catch DIVISION-BY-ZERO",
+            "sx_v_sel_h: rel va3; rel va1; rel va2; inner catch",
+            "sx_v_sel_n_h: rel vb3; rel vb1; rel vb2; inner catch",
+            "sx_v_map_h: rel vc1; rel vc2; rel vc3; inner catch",
+            "sx_v_map_n_h: rel vd1; rel vd2; rel vd3; inner catch",
+            "sx_v_fold: rel ve1; rel ve2; rel ve3; catch BODY",
+            "sx_v_chain: rel vg3; rel vg1; rel vg2; catch BODY",
+            "sx_v_ternary: rel vh3; rel vh1; rel vh2; catch BODY",
+            "sx_v_ternary_h: rel vi3; rel vi1; rel vi2; inner catch",
+            "sx_v_foreach: rel vj1; rel vj2; rel vj3; catch BODY",
+            "sx_sel: rel sa3; rel sa1; rel sa2; catch BODY",
+            "sx_sel_list: rel sb1; rel sb2; rel sb3; catch BODY",
+            "sx_sel_lit: rel sq3; rel sq1; rel sq2; rel iterator sq; catch BODY",
+            "sx_msel_body: rel sc3; rel sc1; rel sc2; catch BODY",
+            "sx_msel_pred: rel sd3; rel sd1; rel sd2; catch BODY",
+            "sx_msel_both: rel se3; rel se1; rel se2; catch BODY",
+            "sx_msel_new: rel sf1; rel sf2x; rel sf2; rel sf1x; catch BODY",
+            "sx_msel_list: rel sr1; rel sr2; rel sr3; catch BODY",
+            "sx_sel_print: rel ta3; rel ta1; rel ta2; catch BODY",
+            "sx_msel_print: rel tb3; rel tb1; rel tb2; catch BODY",
+            "sx_sel_h: rel ua3; rel ua1; rel ua2; inner catch",
+            "sx_msel_body_h: rel ub3; rel ub1; rel ub2; inner catch",
+            "sx_msel_pred_h: rel uc3; rel uc1; rel uc2; inner catch",
+            "sx_msel_print_h: rel ud3; rel ud1; rel ud2; inner catch",
+            "sx_sel_nested: rel iterator shsg1; rel shsg11; rel shsg12; rel shsg13; rel shsg22; rel shsg21;"
+                " rel iterator shsg2; rel sg2; rel sg1; rel iterator sg; catch BODY",
+            "sx_msel_nested: rel iterator sjsi1; rel si1; rel sjsi22; rel sjsi21; rel iterator sjsi2; rel si2;"
+                " rel sjsi11; rel sjsi12; rel sjsi13; rel iterator si; catch BODY",
+            "sx_sel_in_map: rel iterator slsk1; rel sk1; rel slsk22; rel slsk21; rel iterator slsk2; rel sk2;"
+                " rel slsk11; rel slsk12; rel slsk13; rel iterator sk; catch BODY",
+            "sx_msel_in_sel: rel iterator vfve1; rel vfve11; rel vfve12; rel vfve13; rel vfve22; rel vfve21;"
+                " rel iterator vfve2; rel ve2; rel ve1; rel iterator ve; catch BODY",
+            "sx_nested_h: rel iterator vhvg1; rel vg1; rel vhvg22; rel vhvg21; rel iterator vhvg2; rel vg2; rel vhvg11;"
+                " rel vhvg12; rel vhvg13; rel iterator vg; inner catch",
+            "sx_two_maps: rel iterator snsm1; rel sm1; rel snsm22; rel snsm21; rel iterator snsm2; rel sm2; rel snsm11;"
+                " rel snsm12; rel iterator sm; catch BODY",
+            "sx_map_sel: rel iterator spso1; rel so1; rel spso22; rel spso21; rel iterator spso2; rel so2; rel spso11;"
+                " rel spso12; rel iterator so; catch BODY",
+            "sx_three: rel iterator wcwbwa11; rel wbwa11; rel wcwbwa121; rel iterator wcwbwa12; rel wbwa12;"
+                " rel wcwbwa111; rel wcwbwa112; rel iterator wbwa1; rel wa1; rel iterator wa; catch BODY",
+            "sx_two_maps_list: rel wd2; rel wd1; rel iterator wd; rel we1; rel we2; rel we3; catch BODY",
+            "sx_two_maps_bi: rel wgwf11; rel wgwf12; rel iterator wgwf1; rel wf1; rel wgwf21; rel wgwf22;"
+                " rel iterator wgwf2; rel wf2; rel iterator wf; catch DIVISION-BY-ZERO",
+            "sx_next3: rel xaxbxc111; rel xaxbxc112; rel iterator xaxbxc11; rel xbxc11; rel xaxbxc121;"
+                " rel iterator xaxbxc12; rel xbxc12; rel iterator xbxc1; rel xc1; rel iterator xc; catch NEXT",
+            "sx_next_sel: rel iterator xdxexf11; rel xexf11; rel iterator xdxexf12; rel xdxexf121; rel xexf12;"
+                " rel xdxexf111; rel xdxexf112; rel iterator xexf1; rel xf1; rel iterator xf; catch NEXT",
+            "sx_msel_pred_only: rel ya3; rel ya1; rel ya2; catch BODY",
+            "sx_msel_tlist_h: rel yb1; rel yb2; rel yb3; inner catch",
+            "sx_hmsel: rel yc3; rel yc1; rel yc2; catch BODY",
+            "sx_hmsel2: rel yd3; rel yd1; rel yd2; catch BODY",
+            "sx_hmsel_h: rel ye3; rel ye1; rel ye2; inner catch",
+            "sx_hmsel_tlist: rel yf1; rel yf2; rel yf3; catch BODY",
+            "sx_hmsel_tlist_h: rel yg1; rel yg2; rel yg3; inner catch",
+            "sx_msel_recv: rel yh1; rel yh2; rel yh3; catch BODY",
+            "sx_msel_pred_raise: rel yi3; rel yi1; rel yi2; catch BODY",
+            "sx_msel_lit: rel yj3; rel yj1; rel yj2; rel iterator yj; catch BODY",
+            "sx_ctor: rel zbza11; rel zbza12; rel iterator zbza1; rel za1; rel iterator za; catch CTOR",
+            "sx_ctor3: rel zezdzc111; rel zezdzc112; rel iterator zezdzc11; rel zdzc11; rel zezdzc121;"
+                " rel iterator zezdzc12; rel zdzc12; rel iterator zdzc1; rel zc1; rel iterator zc; catch CTOR",
+            "sx_ctor_sel: rel zgzf12; rel zgzf11; rel iterator zgzf1; rel zf1; rel iterator zf; catch CTOR",
+            "sx_bi: rel zizh11; rel zizh12; rel iterator zizh1; rel zh1; rel iterator zh; catch DIVISION-BY-ZERO",
+            "sx_iters: rel ua112; rel ua111; rel iterator ua11; rel iterator ua1; rel iterator ua; catch BODY",
+            "sx_iters_bi: rel ub111; rel ub112; rel iterator ub11; rel iterator ub1; rel iterator ub;"
+                " catch DIVISION-BY-ZERO",
+            "sx_iters_sel: rel iterator uc11; rel iterator uc1; rel iterator uc; catch RUNTIME-OVERLOAD-ERROR",
         );
 
         #! the line of the case that the debugger dismisses with a debugger attached (the "debug" argument)
         const DismissedLine = "foldl_dismiss: rel at1; rel at2; after";
+
+        #! the start of the lines that the destructor of an element of the sx_*_print cases prints
+        const PrintPrefix = "  dtor ";
+
+        #! the lines that the destructors print, in the order of the releases, before the line of their case
+        const PrintedLines = (
+            "  dtor ta3\n  dtor ta1\n  dtor ta2\nsx_sel_print: ",
+            "  dtor tb3\n  dtor tb1\n  dtor tb2\nsx_msel_print: ",
+            "  dtor ud3\n  dtor ud1\n  dtor ud2\nsx_msel_print_h: ",
+        );
     }
 
     private {
@@ -232,9 +320,13 @@ class FoldReleaseOrderTest inherits QUnit::Test {
     #! checks the output of the AST interpreter, which the other modes must give
     private astTest() {
         string out = ast();
-        list<string> lines = select out.split("\n"), $1;
+        # the lines that the destructors of PH print are checked in their places
+        list<string> lines = select out.split("\n"), $1 && !$1.equalPartial(PrintPrefix);
         foreach string line in (AstLines) {
             assertTrue(inlist(line, lines), line);
+        }
+        foreach string printed in (PrintedLines) {
+            assertTrue(out.find(printed) != -1, printed);
         }
         # every case runs three times
         assertEq(3 * AstLines.size(), lines.size());
