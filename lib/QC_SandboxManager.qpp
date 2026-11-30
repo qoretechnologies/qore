@@ -2140,6 +2140,12 @@ static code SandboxManager::createSystemPolicyCall(code call) [dom=UNCONTROLLED_
     a capability (see @ref sandbox_manager_classes)
 
     @note
+    - code restricted only by its parse options (ex: @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") that no
+      restricting sandbox governs is not restricted (see @ref sandbox_manager_classes), so it can create a capability
+      for its own callback; the callback is that code, which runs with its own parse options and the checks that
+      apply to it (it can, for example, compile code into a %Program that may read external information no more than
+      without the capability: see @ref sandbox_lent_program_information), so the capability lifts none of its
+      restrictions (qore#8014)
     - create the capability during trusted startup or module initialization, before any tenant code runs, and keep
       it where tenant code cannot reach it: a \c private:internal static member (a \c private member is visible to
       a sandboxed subclass; see design/module-sandboxing-audit-guide.md); a sandboxed caller that gets the capability
@@ -2206,6 +2212,10 @@ static code SandboxManager::createTrustedBuildCall(code call) [dom=UNCONTROLLED_
       arguments that the governed %Program's code passes to their methods later (URLs, paths) are used with the
       objects' rights, and are still checked against the sandbox's policy; code that the governed %Program gives them
       (callbacks) runs as that %Program's code, with its restrictions, also when the factory calls it
+    - the governed %Program's sandbox owns them, as it owns the objects of its own code
+      (@ref sandbox_object_ownership): the host code changes their non-public state in the call (it gives a data
+      provider its logger, for example), and so does the governed %Program's code later; not an object that a method
+      of an object that another sandbox owns creates
 
     Two axes are kept apart: the functional-domain restrictions of the code that creates an object (here the host's)
     and the sandbox that governs the object (here the governed %Program's).

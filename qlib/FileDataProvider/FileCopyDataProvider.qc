@@ -75,7 +75,7 @@ public class FileCopyDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
-        if (root.val() && lock) {
+        if (isConfined()) {
             checkPath(\req.source);
             checkPath(\req.target);
         }
@@ -84,9 +84,8 @@ public class FileCopyDataProvider inherits FileDataProviderBase {
         # directory, also if the paths change after they were checked (qore#7821)
         # relative to the root directory for code restricted from external information (qore#7954)
         return {
-            "target": getResponsePath(runConfined(string sub () {
-                return copy_path(req.source, req.target, req.follow_symlinks, req.overwrite);
-            })),
+            "target": getResponsePath(runFsUtilConfined("copy_path",
+                (req.source, req.target, req.follow_symlinks, req.overwrite))),
         };
     }
 

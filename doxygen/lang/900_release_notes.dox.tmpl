@@ -93,6 +93,28 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Code Restricted from External Information Cannot Change the Environment
+    @ref Qore::setenv() "setenv()", @ref Qore::unsetenv() "unsetenv()" and setting the process-information variables
+    of another %Program raise \c SANDBOX-ACCESS-ERROR for code restricted with
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", also where it may control the process (see
+    @ref sandbox_program_process_information; <a href="https://github.com/qoretechnologies/qore/issues/8013">issue 8013</a>).
+
+    @par Util Does Not Hand Its Functional Domains to Restricted Callers
+    @ref utilintro "Util"'s network retrieval functions are in the \c NETWORK domain; local files and
+    @ref Util::tmp_location() "tmp_location()" raise \c PERMISSION-DENIED for code restricted from the file system,
+    as does \c %EVAL= for code restricted from embedded logic (see @ref util_3_0).
+
+    @par Util's serialize_to_string() Quotes Strings That Would Not Be Read Back As They Are
+    @ref Util::serialize_to_string() "serialize_to_string()" writes in quotes the strings and hash keys that
+    @ref Util::parse_to_qore_value() "parse_to_qore_value()" would read as another value (ex: \c "123"), and raises
+    \c SERIALIZATION-ERROR for one with both quote characters (see @ref util_3_0).
+
+    @par libqore's Own Calls of Its Functions Cannot Be Interposed on Linux
+    On Linux, \c libqore is linked with \c -Bsymbolic-functions (except where jemalloc is linked into it on musl), so
+    its calls of its own exported functions are direct calls: a function of \c libqore that another object defines
+    (\c LD_PRELOAD, a module or an embedding program) no longer replaces it for \c libqore's own callers; calls from
+    other objects are unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7936">issue 7936</a>).
+
     @par Restricted Code Cannot Compile Code in Unrestricted Programs
     Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse code or load
     a module in a %Program not restricted from external information: a module or an application must restrict such a
@@ -114,6 +136,12 @@
     A closure created in a method of a class imported from another @ref Qore::Program "Program" runs in the %Program
     that compiled it, as the method does, so the names that its code looks up at run time resolve there (see
     @ref closure_program; <a href="https://github.com/qoretechnologies/qore/issues/7202">issue 7202</a>).
+
+    @par Restricted Code Gets No Private State of Library Objects That Trusted Code Created
+    Code restricted from the file system, the network or external information gets no non-public members of an object
+    of a library module's class that unrestricted code created in \c %%y and \c %%N output, and its serialization of
+    such an object raises \c SERIALIZATION-ERROR (see @ref sandbox_serialization;
+    <a href="https://github.com/qoretechnologies/qore/issues/7983">issue 7983</a>).
 
     @par Data Provider Actions Refuse Local Paths of Code Restricted From the File System
     Code restricted from the file system cannot give a local path or file location in the request of a qlib data
@@ -146,10 +174,10 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/7657">issue 7657</a>).
 
     @par Sandboxed Code Serializes and Deserializes Only the Public State of Trusted Classes
-    Code with sandboxed callers cannot serialize (\c SERIALIZATION-ERROR), show with \c %%y or set by
-    deserialization the non-public state of classes declared by trusted code that it has no private access to, unless
-    a class inherits @ref Qore::SandboxSerializable "SandboxSerializable"; trusted code keeps its forms (see
-    @ref sandbox_trusted_serialization).
+    Code with sandboxed callers, or restricted from a domain that a lent object is lent for, cannot serialize
+    (\c SERIALIZATION-ERROR), show with \c %%y or set by deserialization the non-public state of classes declared by
+    trusted code that it has no private access to, unless a class inherits @ref Qore::SandboxSerializable
+    "SandboxSerializable"; trusted code keeps its forms (see @ref sandbox_trusted_serialization).
 
     @par Operators Change the Container of a Weak Reference Held by Their Lvalue
     The operators that change an lvalue's list or hash (+=, hash -=, push, unshift, pop, shift, splice, extract, trim,
@@ -1527,7 +1555,17 @@
     connection's: code that polled another directory with it uses a connection to that directory
     (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
 
+    @par Library APIs Refuse the Files of Code Restricted from the File System
+    Code restricted from the file system can no longer call FsUtil's path functions or create the file iterators,
+    writers and appenders of CsvUtil, FixedLengthUtil and Logger, and library APIs that use a file at a path that it
+    gives raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
+    <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
+
+    @par Machine-readable FTP listings
+    @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
+    @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.
 
     @par Data-Only Serialization
     The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
@@ -1587,6 +1625,12 @@
     @ref Qore::get_caller_program_id() "get_caller_program_id()" and its C++ API \c qore_get_caller_program_id() give
     the ID of the Program of a frame of the call stack without building a @ref Qore::CallStackInfo "CallStackInfo"
     hash (<a href="https://github.com/qoretechnologies/qore/issues/7581">issue 7581</a>).
+
+    @par The Program of the Code That Calls a Builtin
+    Binary modules identify the %Program of the code that calls their builtins with
+    \c qore_get_builtin_call_site_program() and the sandbox of the code that created a %Program with
+    \c qore_program_get_creator_sandbox() in the C++ API (@ref sandbox_native_caller_program,
+    <a href="https://github.com/qoretechnologies/qore/issues/7028">issue 7028</a>).
 
     @par Leading Command-Line Options
     @ref Qore::GetOpt::parseLeading() "GetOpt::parseLeading()" lets a wrapper parse its options and leave the
@@ -2323,7 +2367,7 @@
 
     - @ref dataproviderintro "DataProvider" module
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
-        a saved form against the installed action and destination variant
+        a saved form against the installed action, destination variant, and current option values
       - @ref dpql_list_functions "DPQL list functions" flatten and group lists, select records by extreme keys, and compute percentiles
       - @ref dpql_list_reducers "DPQL list reducers" compute totals, averages, and extrema over values or record fields
       - the process-wide registration and setter APIs declare the \c PROCESS @ref function_domains "functional domain"
@@ -2453,6 +2497,7 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - takes entry types from @ref ftppollerentries "machine-readable listings" when the server advertises MLST
       - uses the \c start_thread capability of the code that a host runs
         (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope")
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
@@ -2754,6 +2799,14 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - a %Program restricted from the network, the file system, external information, embedded logic or reflection
+        can load the module first, as it declares those functional domains (see @ref util_3_0)
+      - @ref Util::serialize_to_string() "serialize_to_string()" quotes the strings and hash keys that
+        @ref Util::parse_to_qore_value() "parse_to_qore_value()" would not read back as they are, so that they are
+        never evaluated, read from a file or converted, and raises \c SERIALIZATION-ERROR for one with both quote
+        characters (see @ref util_3_0)
+      - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads a quoted empty string at the start of the text
+        (ex: <tt>("",)</tt>) as an empty string instead of no value (see @ref util_3_0)
       - @ref Util::serialize_to_string() "serialize_to_string()" preserves one-element lists on a round trip
         through @ref Util::parse_to_qore_value() "parse_to_qore_value()"
         (<a href="https://github.com/qoretechnologies/qore/issues/7901">issue 7901</a>)
@@ -3150,6 +3203,25 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a call of a builtin method, or @ref Qore::Socket::poll() "Socket::poll()" on a @ref Qore::Socket "Socket" object,
+      from another thread or from the destructor of a class inherited after the builtin class, while the object's
+      destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another
+      class (<a href="https://github.com/qoretechnologies/qore/issues/8035">issue 8035</a>)
+    - a @ref WebSocketClient::WebSocketClient "WebSocketClient" no longer loses a received message when its delivery
+      callback is cleared by a disconnect while the message is being delivered: the callback is read once before it
+      is called, instead of being called as \c NOTHING, which raised \c REFERENCE-CALL-ERROR in the I/O worker
+      (<a href="https://github.com/qoretechnologies/qore/issues/8041">issue 8041</a>)
+    - on macOS, the error of a binary module that the dynamic loader refuses, and the warning of a source module loaded
+      instead, are given on one line: dyld's message continued on indented lines
+      (<a href="https://github.com/qoretechnologies/qore/issues/8039">issue 8039</a>)
+    - the deregistration hooks of a @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"
+      (@ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl() "deregisterConnectionImpl()") no longer
+      see the connection that ended in getConnectionIds() and sendAll(); a stop still waits for them
+      (<a href="https://github.com/qoretechnologies/qore/issues/8042">issue 8042</a>)
+    - an accept error that recurs at once on an open listener (as \c EMFILE does) is no longer retried at once in a
+      loop that keeps a worker of the callback dispatcher busy: the second error in a row is retried after a growing
+      delay (@ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff";
+      <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
     - a stack overflow in the initial thread raises \c STACK-LIMIT-EXCEEDED with a large environment, and where a
       program initialized the library in a thread with its own stack storage; it crashed the process, as the stack
       limit was not derived from the verified bounds of the stack (see get_stack_size();
@@ -3158,6 +3230,14 @@
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
       error (see @ref ftppollerentries; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
+    - the descriptions, connection information and debug log messages of the data providers of the
+      \c WebSocketClient, \c ServerSentEventClient, \c DiscordDataProvider, \c SalesforceRestDataProvider and
+      \c SwaggerDataProvider modules show the URL of their client without its password
+      (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
+    - on macOS, @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()", \c getchar() and the
+      reads of binary integers return the end of a named pipe whose last writer has closed it instead of
+      sometimes waiting forever
+      (@ref file_fifo_end; <a href="https://github.com/qoretechnologies/qore/issues/8008">issue 8008</a>)
     - an appender whose @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" object was deleted no longer
       uses its freed queue: the appender processes its events synchronously, and the queue's consumers return
       (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)

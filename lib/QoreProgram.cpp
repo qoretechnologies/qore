@@ -1947,6 +1947,14 @@ int64 qore_program_private_base::setModuleOwnDomainsIntern(int64 n_dom, bool app
         pwo.parse_options &= ~QoreParseOptions(removed);
         noteOwnOptionsChanged();
     }
+    // a module Program created with the restriction inherited from the Program loading it has empty
+    // process-information variables (initProcessInfoVars()); once its declared domains remove the restriction, they
+    // get the values that they have in a Program created without it, as the module's code reads them for every later
+    // caller, not only for the one that loaded it first (qore#6954); code restricted from external information still
+    // gets them empty (withholdProcessInfo())
+    if ((removed & PO_NO_EXTERNAL_INFO) && !restrictsExternalInfo()) {
+        fillProcessInfoVars();
+    }
     // the module's %ifdef directives see the options it has
     for (auto& i : pomaps.pomap) {
         if (i.first && (removed & i.first) == i.first) {
@@ -1965,6 +1973,41 @@ QoreValue qore_program_private_base::getRestrictedProcessInfoValue(const Var* v)
         return new QoreHashNode(autoTypeInfo);
     }
     return new QoreListNode(stringTypeInfo);
+}
+
+QoreValue qore_program_private_base::getProcessInfoValue(const Var* v) const {
+    assert(isProcessInfoVar(v));
+    if (v == env_var) {
+        return ENV ? QoreValue(ENV->copy()) : QoreValue(new QoreHashNode(autoTypeInfo));
+    }
+    // an application that embeds the library without a command line (qore_setup_argv() is not called) has no
+    // ARGV and no QORE_ARGV: the variables, whose type is a list, get an empty list
+    QoreListNode* l = v == argv_var ? ARGV : QORE_ARGV;
+    return l ? QoreValue(l->copy()) : QoreValue(new QoreListNode(stringTypeInfo));
+}
+
+void qore_program_private_base::fillProcessInfoVars() {
+    for (Var* v : {argv_var, qore_argv_var, env_var}) {
+        if (!v) {
+            continue;
+        }
+        ExceptionSink sink;
+        QoreValue old;
+        {
+            LValueHelper lvh(&sink);
+            if (!v->getLValue(lvh, false)) {
+                // the old value is held here, so that the assignment releases none under the variable's lock
+                old = lvh.getReferencedValue();
+                lvh.assign(getProcessInfoValue(v), "<process information>");
+            }
+        }
+        // the old value is released without the variable's lock: its release can run the code of destructors
+        parkProcessInfoValue(old);
+        if (sink) {
+            // no caller can take the exception: it is reported as an exception that nothing handles
+            sink.handleExceptions();
+        }
+    }
 }
 
 bool qore_program_private_base::withholdProcessInfo() const {
@@ -2567,6 +2610,19 @@ void qore_program_private_base::newProgram() {
 #endif
 }
 
+bool qore_program_private_base::libraryMayDefine(const char* name) const {
+    if (!strcmp(name, "QoreDebug")) {
+        return true;
+    }
+    for (const auto& i : pomaps.pomap) {
+        if (i.second && !strcmp(i.second, name)) {
+            return true;
+        }
+    }
+    QoreNamespace* ns = QoreNS ? QoreNS->findLocalNamespace("Option") : nullptr;
+    return ns && qore_ns_private::getConstantList(ns).inList(name);
+}
+
 void qore_program_private_base::setCreatorChain(const QoreProgram& creator) {
     assert(creator_ids.empty());
     // the creator chain: the creator first, then the Programs that created it
@@ -3151,9 +3207,11 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         exec_class_rv.discard(xsink);
         exec_class_rv = QoreValue();
 
-        // clear the sandbox managers if set
+        // clear the sandbox managers if set; the references to the managers of the creator's sandbox are kept for
+        // qore_program_get_creator_sandbox() until the data that modules keep in the Program is released (del()), so
+        // that a module that asks while its data is released finds them (qore#7028); they govern no code meanwhile
         {
-            releaseSandboxManagers(xsink);
+            releaseSandboxManagers(xsink, true);
         }
 
         // delete code
@@ -3173,6 +3231,9 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         }
 
         del(xsink);
+
+        // the managers of the creator's sandbox that were kept above (qore#7028)
+        releaseRetiredCreatorSandbox(xsink);
 
         // release parse caches now that the program is cleared; their structure is changed under the stripe lock
         // (see recordLock())
@@ -4500,6 +4561,15 @@ int qore_program_private::setGlobalVarValue(const char* name, QoreValue val, Exc
 
    if (!v) {
       xsink->raiseException("UNKNOWN-VARIABLE", "there is no global variable \"%s\"", name);
+      return -1;
+   }
+
+   // the process-information variables are external information, as for their reads (getGlobalVariableVal()):
+   // code restricted from external information cannot set those of a Program that may read external information,
+   // whose code reads them as the environment and arguments of the process (qore#8013)
+   if (isProcessInfoVar(v) && withholdProcessInfo()) {
+      xsink->raiseException("SANDBOX-ACCESS-ERROR", "code restricted from external information cannot set the "
+         "process-information variable \"%s\" of a Program that may read external information", v->getName());
       return -1;
    }
 
