@@ -242,11 +242,21 @@ class AllocFailureTest inherits QUnit::Test {
         # with a helper that runs it (do_op_background_helper()), without a copy of its call node
         hash<string, hash<string, bool>> calls = {
             "ast": {
+                "function-12": False,
+                "function-20": False,
+                "method-12": False,
+                "method-20": False,
                 "min": True,
+                "method-list": True,
                 "background": True,
             },
             "ir": {
+                "function-12": True,
+                "function-20": True,
+                "method-12": True,
+                "method-20": True,
                 "min": True,
+                "method-list": True,
                 "background": False,
             },
         };

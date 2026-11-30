@@ -716,7 +716,12 @@ class AllocFailureChild {
         MethodListTarget mt();
         # name: the kind of the allocations that fail (see call_setup_call())
         hash<string, int> calls = {
+            "function-12": -3,
+            "function-20": -3,
+            "method-12": -3,
+            "method-20": -3,
             "min": -3,
+            "method-list": 257,
             # last: a background call whose objects are left behind would be counted by the calls after it
             "background": -3,
         };

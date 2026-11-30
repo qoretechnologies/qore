@@ -2582,6 +2582,35 @@ private:
     std::unique_ptr<uint64_t[]> heap;
 };
 
+//! The NaN-boxed arguments of a call: in a buffer on the stack for up to eight arguments, otherwise in an array
+//! allocated for them, which is freed when the call fails with an exception as well (qore#8071)
+/** The array was held by a raw pointer and freed after the call, so a call that failed with an exception (a failed
+    allocation: std::bad_alloc) lost it
+*/
+class IRCallArgArray {
+public:
+    DLLLOCAL explicit IRCallArgArray(int nargs) : args(nargs <= SmallBufSize ? buf : new uint64_t[nargs]) {
+    }
+
+    DLLLOCAL ~IRCallArgArray() {
+        if (args != buf) {
+            delete[] args;
+        }
+    }
+
+    IRCallArgArray(const IRCallArgArray&) = delete;
+    IRCallArgArray& operator=(const IRCallArgArray&) = delete;
+
+    DLLLOCAL uint64_t* get() {
+        return args;
+    }
+
+private:
+    static constexpr int SmallBufSize = 8;
+    uint64_t buf[SmallBufSize];
+    uint64_t* args;
+};
+
 //! Returns the node as a CallReferenceCallNode if it is a named call through a call reference, otherwise nullptr
 /** Out of line: the main loop of QoreIRInterpreter::execute() tests for it only in the fallback of a Call that is
     not a function call, and the inlined type test there changes the code of the loop's other paths (+2 to +8
@@ -2617,38 +2646,32 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreParseListNode* pargs = sfcn->getParseArgs();
         const QoreListNode* sargs = sfcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
-        SetSelfFunctionCallNode* call_node =
-            new SetSelfFunctionCallNode(*sfcn, arg_list);
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
+        // held until the call node takes it: an allocation that fails releases it (qore#7466)
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
+        // the call node is held while do_op_background() copies it, which can fail (qore#8071)
+        ReferenceHolder<SetSelfFunctionCallNode> call_node(new SetSelfFunctionCallNode(*sfcn, arg_list.release()),
+            xsink);
         // do_op_background() runs a copy; releasing the node releases its reference to the object as well
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background foo(args) — free function call
     if (auto* fcn = qore_get_function_call_node(inner)) {
         const QoreParseListNode* pargs = fcn->getParseArgs();
         const QoreListNode* fargs = fcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (fargs ? fargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
-        FunctionCallNode* call_node = fcn->copyWithArgs(arg_list);
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
+        // copyWithArgs() takes the argument list over, also when it fails
+        ReferenceHolder<FunctionCallNode> call_node(fcn->copyWithArgs(arg_list.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background Class::staticMethod(args)
     if (auto* smcn = qore_get_static_method_call_node(inner)) {
         const QoreParseListNode* pargs = smcn->getParseArgs();
         const QoreListNode* sargs = smcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 0, actual_nargs, values);
-        StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list);
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
+        ReferenceHolder<StaticMethodCallNode> call_node(new StaticMethodCallNode(*smcn, arg_list.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background obj.method(args) — receiver pre-evaluated in operand 0
     if (auto* devn = dynamic_cast<const QoreDotEvalOperatorNode*>(inner)) {
@@ -2656,34 +2679,23 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         if (!m) {
             return {false, QoreValue()};
         }
-        QoreValue recv = getIRValue(values, operands[0]);
-        if (recv.needsRef()) {
-            recv.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 1, nargs_ops, values);
-        MethodCallNode* new_m = new MethodCallNode(*m, arg_list);
-        QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(devn->loc, recv, new_m);
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        // the receiver's reference, the arguments and the method call are held until the call node takes them
+        ValueHolder recv(getIRValue(values, operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
+        ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(*m, arg_list.release()), xsink);
+        ReferenceHolder<QoreDotEvalOperatorNode> call_node(
+            new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background callref(args) — call-ref pre-evaluated in operand 0
     if (auto* crcn = qore_get_call_reference_call_node(inner)) {
-        QoreValue callee = getIRValue(values, operands[0]);
-        if (callee.needsRef()) {
-            callee.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(operands, 1, nargs_ops, values);
-        CallReferenceCallNode* call_node =
-            new CallReferenceCallNode(crcn->loc, callee, arg_list);
+        ValueHolder callee(getIRValue(values, operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
+        ReferenceHolder<CallReferenceCallNode> call_node(
+            new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release()), xsink);
         // a named call keeps the names of its arguments
         call_node->setRuntimeArgNames(crcn->getRuntimeArgNames());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     return {false, QoreValue()};
 }
@@ -2697,18 +2709,17 @@ static std::pair<bool, QoreValue> runBackgroundMetadata(
     }
 
     if (bg_inst->kind == QoreIRBackgroundKind::DotEval) {
-        QoreValue recv = getIRValue(values, bg_inst->operands[0]);
-        if (recv.needsRef()) {
-            recv.refSelf();
-        }
-        QoreListNode* arg_list =
-            buildArgListFromIROperands(bg_inst->operands, 1, bg_inst->operands.size(), values);
-        MethodCallNode* new_m = new MethodCallNode(&loc_builtin, strdup(bg_inst->name.c_str()), arg_list);
-        QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(&loc_builtin, recv, new_m);
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        // the receiver's reference, the arguments and the method call are held until the call node takes them: an
+        // allocation that fails releases them (qore#7466); the call node is held while do_op_background() copies
+        // it, which can fail (qore#8071)
+        ValueHolder recv(getIRValue(values, bg_inst->operands[0]).refSelf(), xsink);
+        ReferenceHolder<QoreListNode> arg_list(
+            buildArgListFromIROperands(bg_inst->operands, 1, bg_inst->operands.size(), values), xsink);
+        ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(&loc_builtin, strdup(bg_inst->name.c_str()),
+            arg_list.release()), xsink);
+        ReferenceHolder<QoreDotEvalOperatorNode> call_node(
+            new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
 
     if (bg_inst->kind == QoreIRBackgroundKind::StaticMethod) {
@@ -5403,7 +5414,11 @@ public:
     IRGivenCallArgs(const IRGivenCallArgs&) = delete;
     IRGivenCallArgs& operator=(const IRGivenCallArgs&) = delete;
 
-    //! gives the reference of the slot of argument \a i to the call; the caller removed the slot's cleanup entry
+    //! gives the reference of the slot of argument \a i to the call; the caller removes the slot's cleanup entry
+    //! after it
+    /** the first argument given allocates the buffers of a call with more than SMALL arguments: a failed allocation
+        (std::bad_alloc) leaves the slot with its cleanup entry, which releases it (qore#8071)
+    */
     DLLLOCAL void give(int i, QoreValue& slot) {
         assert(i >= 0 && i < nargs);
         if (!cleanups) {
@@ -5468,6 +5483,12 @@ private:
         } else {
             // one allocation: the owned values, the cleanup slots, then the argument slots
             static_assert(sizeof(uint64_t*) == sizeof(uint64_t) && sizeof(QoreValue*) == sizeof(uint64_t));
+#ifdef DEBUG
+            // the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -3); qore#8071)
+            if (qore_dbg_call_setup_fails()) {
+                throw std::bad_alloc();
+            }
+#endif
             heap = new uint64_t[nargs * 3];
             owned = heap;
             cleanups = reinterpret_cast<uint64_t**>(heap + nargs);
@@ -5522,8 +5543,10 @@ struct IRConsumedCallArgs {
                 continue;
             }
             if (values[id].needsRef()) {
-                removeAllCleanupEntries(cleanup, id);
+                // the slot loses its cleanup entry only once the call holds its reference (see
+                // IRGivenCallArgs::give())
                 given.give(static_cast<int>(i - 1 - arg_start), values[id]);
+                removeAllCleanupEntries(cleanup, id);
             }
         }
     }
@@ -8419,13 +8442,15 @@ static inline void giveLastUseCallArgSlot(IRValueSlots& values, IRCleanupSlots& 
         return;
     }
     assert(id >= borrowed_temps.size() || borrowed_temps[id] <= 0);
-    removeAllCleanupEntries(cleanup, id);
     if (borrowed_slots && borrowed_slots->find(id) != borrowed_slots->end()) {
+        removeAllCleanupEntries(cleanup, id);
         // a borrowed slot holds no reference (the arguments of the call have been read from the slots)
         slot = QoreValue();
         return;
     }
+    // the slot loses its cleanup entry only once the call holds its reference (see IRGivenCallArgs::give())
     given.give(pos, slot);
+    removeAllCleanupEntries(cleanup, id);
 }
 
 //! Gives the references of the arguments whose last use is the call to the call (see consumeLastUseCallArgSlots())
@@ -9247,9 +9272,8 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
             object_type_info = qore_substitute_type_params_if_needed(object_type_info);
             // Build NaN-boxed arg array from pre-computed IR operands
             int nargs = static_cast<int>(inv->operands.size());
-            constexpr int SMALL_BUF = 8;
-            uint64_t nb_buf[SMALL_BUF];
-            uint64_t* nb_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+            IRCallArgArray nb_args_array(nargs);
+            uint64_t* nb_args = nb_args_array.get();
             for (int i = 0; i < nargs; ++i) {
                 nb_args[i] = toBits(getIRValue(values, inv->operands[i]));
             }
@@ -9266,7 +9290,6 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                     priv->pushIntern(val);
                 }
             }
-            if (nargs > SMALL_BUF) delete[] nb_args;
             // the argument list took references of its own: it holds the last ones of the arguments given to the
             // call, which the constructor moves into its parameters, as the AST interpreter does
             bool tmp_args = false;
@@ -9557,9 +9580,8 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                         : qore_rt_call_closure_1(ref_bits, arg0, xsink));
                 }
                 // N-arg path: use stack buffer for small arg counts
-                constexpr int SMALL_BUF = 8;
-                uint64_t small_buf[SMALL_BUF];
-                uint64_t* args = nargs <= SMALL_BUF ? small_buf : new uint64_t[nargs];
+                IRCallArgArray args_array(nargs);
+                uint64_t* args = args_array.get();
                 for (int i = 0; i < nargs; ++i) {
                     args[i] = toBits(getIRValue(values, inv->operands[i + 1]));
                 }
@@ -9571,9 +9593,6 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 uint64_t result_bits = inline_done ? 0 : (GIVEN
                     ? qore_rt_call_closure_fast_consume_args(ref_bits, args, arg_cleanups, nargs, xsink)
                     : qore_rt_call_closure_fast(ref_bits, args, nargs, xsink));
-                if (nargs > SMALL_BUF) {
-                    delete[] args;
-                }
                 return inline_done ? inline_result : fromBits(result_bits);
             }
             return raiseIRAstFallback(xsink, "invoke", func, block, ip, inv, op, inv->expr);
@@ -11060,9 +11079,8 @@ static QORE_IR_INLINE_SITE void irCallClosure(Given& given, IRValueSlots& values
                 : qore_rt_call_closure_1(ref_bits, arg0, xsink));
         }
     } else {
-        constexpr int SMALL_BUF = 8;
-        uint64_t small_buf[SMALL_BUF];
-        uint64_t* args = nargs <= SMALL_BUF ? small_buf : new uint64_t[nargs];
+        IRCallArgArray args_array(nargs);
+        uint64_t* args = args_array.get();
         for (int i = 0; i < nargs; ++i) {
             args[i] = toBits(getIRValue(values, inst->operands[i + 1]));
         }
@@ -11074,9 +11092,6 @@ static QORE_IR_INLINE_SITE void irCallClosure(Given& given, IRValueSlots& values
                 ? qore_rt_call_closure_fast_consume_args(ref_bits, args, given.get(), nargs,
                     xsink)
                 : qore_rt_call_closure_fast(ref_bits, args, nargs, xsink));
-        }
-        if (nargs > SMALL_BUF) {
-            delete[] args;
         }
     }
 }
@@ -11630,6 +11645,7 @@ DLLLOCAL QORE_IR_COLD_NOINLINE QoreValue irCallSelfMethodGiven(const IRConsumedC
         }
     }
     given.release();
+    // the call takes the argument list over, also when the copy fails
     SelfFunctionCallNode clone(*call, arg_list);
     return evalTmpCallAndRef(&clone, xsink);
 }
@@ -17696,9 +17712,8 @@ load_local_done:
                     qore_substitute_type_params_if_needed(no_inst->object_type_info);
                 // Build NaN-boxed arg array from pre-computed IR operand values
                 int nargs = static_cast<int>(no_inst->operands.size());
-                constexpr int SMALL_BUF = 8;
-                uint64_t nb_buf[SMALL_BUF];
-                uint64_t* nb_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                IRCallArgArray nb_args_array(nargs);
+                uint64_t* nb_args = nb_args_array.get();
                 for (int i = 0; i < nargs; ++i) {
                     nb_args[i] = toBits(getIRValue(values, no_inst->operands[i]));
                 }
@@ -17715,7 +17730,6 @@ load_local_done:
                     rv = qore_rt_new_object_nb(qc, variant, object_type_info, nb_args, nargs, xsink);
                 }
                 qore_ir_clear_call_site(rl_cache.loc_ptr);
-                if (nargs > SMALL_BUF) delete[] nb_args;
                 if (xsink && *xsink) {
                     // a constructed object whose given argument raised an exception when it was released
                     fromBits(rv).discard(xsink);
@@ -23138,9 +23152,8 @@ load_local_done:
                     }
 
                     // Build NaN-boxed args array from operands
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    IRCallArgArray nanboxed_args_array(nargs);
+                    uint64_t* nanboxed_args = nanboxed_args_array.get();
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i]));
                     }
@@ -23161,7 +23174,6 @@ load_local_done:
                             used_inline_ir, inline_may_invalidate_external_caches, xsink);
                     }
 
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (xsink && *xsink) {
                         res.discard(xsink);
                         return returnAfterUnhandledException();
@@ -23233,9 +23245,8 @@ load_local_done:
                         ++ip;
                         break;
                     }
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    IRCallArgArray nanboxed_args_array(nargs);
+                    uint64_t* nanboxed_args = nanboxed_args_array.get();
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, static_inst->operands[i]));
                     }
@@ -23265,7 +23276,6 @@ load_local_done:
                         irCallStaticDirect(no_given, static_inst, pgm, rl_cache, receiver_type_info, explicit_inst,
                             nanboxed_args, nargs, res, used_inline_ir, inline_may_invalidate_external_caches, xsink);
                     }
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (xsink && *xsink) {
                         res.discard(xsink);
                         return returnAfterUnhandledException();
@@ -23588,9 +23598,8 @@ load_local_done:
                 // Fast path: bypass QoreListNode when variant is resolved
                 if (direct_inst->variant) {
                     int nargs = static_cast<int>(direct_inst->operands.size());
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    IRCallArgArray nanboxed_args_array(nargs);
+                    uint64_t* nanboxed_args = nanboxed_args_array.get();
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i]));
                     }
@@ -23609,7 +23618,6 @@ load_local_done:
                         irCallMethodDirect(no_given, direct_inst, self, pgm, nanboxed_args, nargs, res, used_inline_ir,
                             inline_may_invalidate_external_caches, xsink);
                     }
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (xsink && *xsink) {
                         res.discard(xsink);
                         return returnAfterUnhandledException();
@@ -23718,9 +23726,8 @@ load_local_done:
                 // Fast path: bypass QoreListNode when variant is resolved
                 if (invoke_inst->variant) {
                     int nargs = static_cast<int>(invoke_inst->operands.size());
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    IRCallArgArray nanboxed_args_array(nargs);
+                    uint64_t* nanboxed_args = nanboxed_args_array.get();
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, invoke_inst->operands[i]));
                     }
@@ -23739,7 +23746,6 @@ load_local_done:
                         irInvokeMethodDirect(no_given, invoke_inst, self, pgm, nanboxed_args, nargs, res,
                             used_inline_ir, inline_may_invalidate_external_caches, xsink);
                     }
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (invoke_inst->has_ref_args) {
                         cleanupLocalCaches();
                     } else {
@@ -23887,9 +23893,8 @@ load_local_done:
 
                 // Build NaN-boxed args array from operands[1..n-1]
                 int nargs = static_cast<int>(direct_inst->operands.size()) - 1;
-                constexpr int SMALL_BUF = 8;
-                uint64_t nb_buf[SMALL_BUF];
-                uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                IRCallArgArray nanboxed_args_array(nargs);
+                uint64_t* nanboxed_args = nanboxed_args_array.get();
                 for (int i = 0; i < nargs; ++i) {
                     nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i + 1]));
                 }
@@ -23907,7 +23912,6 @@ load_local_done:
                     irDotEvalMethodDirect(no_given, direct_inst, base, pgm, explicit_inst, nanboxed_args, nargs, res,
                         called_external, xsink);
                 }
-                if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
 
                 if (xsink && *xsink) {
                     res.discard(xsink);
@@ -23960,9 +23964,8 @@ load_local_done:
 
                 // Build NaN-boxed args array from operands[1..n-1]
                 int nargs = static_cast<int>(de_invoke_inst->operands.size()) - 1;
-                constexpr int SMALL_BUF = 8;
-                uint64_t nb_buf[SMALL_BUF];
-                uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                IRCallArgArray nanboxed_args_array(nargs);
+                uint64_t* nanboxed_args = nanboxed_args_array.get();
                 for (int i = 0; i < nargs; ++i) {
                     nanboxed_args[i] = toBits(getIRValue(values, de_invoke_inst->operands[i + 1]));
                 }
@@ -23980,7 +23983,6 @@ load_local_done:
                     irInvokeDotEvalMethodDirect(no_given, de_invoke_inst, base, pgm, explicit_inst, nanboxed_args,
                         nargs, res, called_external, xsink);
                 }
-                if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
 
                 // Method call runs in its own frame and cannot modify caller's locals
                 // Only invalidate if we actually called external code
