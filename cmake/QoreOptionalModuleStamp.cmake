@@ -16,9 +16,9 @@
 # module listed them no more, and this script saw that list in the build of the compile without it, before that
 # compile.  Neither the content of the module (a module installed again unchanged) nor the time of the list (which a
 # compile can give it in the second, or at the time, of an earlier list) tells that.  A list that a compile rewrites
-# with the same content is the same generation, which rebuilds nothing; the stamp is rewritten only for a present path
-# of a new generation, and <stamp>.list only after a compile that changed the list.  A damaged <stamp>.list (or one
-# that is lost) is replaced, with a generation after the stamp's.
+# with the same content is the same generation, which rebuilds nothing; the stamp is rewritten only while a path is
+# present, when the generation or the present paths change, and <stamp>.list only after a compile that changed the
+# list.  A damaged <stamp>.list (or one that is lost) is replaced, with a generation after the stamp's.
 #
 # -DCANDIDATES=<qmod>.d.optional  -DSTAMP=<qmod>.optional.stamp
 

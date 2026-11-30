@@ -152,8 +152,9 @@ content it saw last and the generation): a module that is removed after the rebu
 again without it, and then installed again, is seen too, as the check saw the list without its paths before that
 compile, which lists them again (qore#8161).  Neither the module's content (it may be installed again unchanged) nor
 the list's time (a compile can give it the second, or the time, of an earlier list) tells that.  A list that a
-compile rewrites with the same content keeps its generation, and the stamp is rewritten only for a present path of
-a new generation, so that a build that compiles nothing leaves it as it is.  The directive is looked for in the module's `.qm` and `.qc` files when CMake configures the module: a directive
+compile rewrites with the same content keeps its generation, and the stamp is rewritten only while a path is present,
+when the generation or the present paths change, so that a build that compiles nothing leaves it as it is.  The
+directive is looked for in the module's `.qm` and `.qc` files when CMake configures the module: a directive
 added to a module is taken into account when CMake runs again, and one in a file that an `%include` directive opens
 is not seen.  A module that requires the module is not rebuilt: its depfile lists the source of the module, not its
 `.qmod`, and the loader does not refuse it either (its metadata records only its own failed directives), although it
