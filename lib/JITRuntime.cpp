@@ -16813,18 +16813,6 @@ static bool qore_rt_try_call_function_reference(const AbstractQoreNode* node, ui
 DLLLOCAL std::atomic<int64_t> qore_dbg_function_reference_native_calls{0};
 #endif
 
-#ifndef NDEBUG
-//! returns true if sandbox provenance is recorded for the reference (qore_get_call_reference_provenance())
-static bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref) {
-    QoreSandboxContext* context = qore_get_call_reference_provenance(ref);
-    if (!context) {
-        return false;
-    }
-    context->deref();
-    return true;
-}
-#endif
-
 //! the outcome of qore_rt_call_ref_t()
 enum class QoreCallRefOutcome {
     //! nothing was done: the caller makes the call through the generic call path
