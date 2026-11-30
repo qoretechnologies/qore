@@ -1466,6 +1466,11 @@ private:
     The managers of Programs entered inside the barrier still win, so a callback re-entering
     sandboxed code, and the module code it calls, remains sandboxed.
 
+    The confinements of the calls on the thread (SandboxManager::callWithFilesystemRoot(), qore#7821) are combined with
+    the result; the policy of the code fails closed before they are (qore_sandbox_policy_fail_closed(), issue #6942),
+    as a confinement restricts only the file system.  A result of nullptr for the code of a Program that a policy
+    governs fails closed in QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy).
+
     @since Qore 3.0
 */
 DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_policy_manager_ref();
@@ -1554,9 +1559,37 @@ DLLLOCAL QoreStringNode* qore_get_caller_temp_dir();
     combining them: it allocates nothing and returns as soon as one of them refuses uncontrolled APIs.  It runs on
     every call of an uncontrolled API by code that a sandbox governs (qore#5741).
 
+    @param policy resolve the policy managers (true) or the governing ones (false)
+    @param found if not nullptr, set to true if any manager was visited, so that the caller can tell a policy that
+    allows uncontrolled APIs from one that cannot be resolved (issue #6942)
+
     @since Qore 3.0
 */
-DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy);
+DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found = nullptr);
+
+//! Applies the fail-closed rule of the policy lookup to \a sm, a policy manager (referenced) that a walk resolved
+/** Returns \a sm if it is set; otherwise, for the code of a Program that a policy governs (not during library
+    initialization), the policy of the code that a new walk resolves (a manager set since the first walk), or a
+    manager that denies every access if it resolves none, and nullptr for any other code (issues #6913, #6942); used
+    where the policy is resolved without QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy) (a capture of the
+    sandbox, the creator policy of a new Program, the policy recorded by a datasource setter)
+
+    @return a referenced manager, or nullptr
+*/
+DLLLOCAL QoreSandboxManager* qore_sandbox_policy_fail_closed(QoreSandboxManager* sm);
+
+//! Returns the policy manager of the code (referenced), without the confinements of the thread, or nullptr
+/** The walk of qore_find_thread_sandbox_policy_manager_ref() before the confinements of the calls on the thread
+    (SandboxManager::callWithFilesystemRoot()) are combined with its result
+*/
+DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_base_policy_manager_ref();
+
+#ifdef DEBUG
+//! Returns \a sm, or nullptr with its reference released while a debug hook drops the policy of the thread
+/** (dbg_sandbox_drop_policy(), issues #6913, #6942)
+*/
+DLLLOCAL QoreSandboxManager* qore_sandbox_dbg_filter_policy(QoreSandboxManager* sm);
+#endif
 
 //! Returns true if \a sm, or a composition that it is a member of, governs the code running on the current thread
 /** The governing sandboxes are resolved as for QoreSandboxManagerHelper::All (see qore_caller_tenant_isolated());
