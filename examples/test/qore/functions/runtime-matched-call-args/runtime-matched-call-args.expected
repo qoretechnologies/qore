@@ -14,7 +14,8 @@ builtin kept: listed0 listed1 2
 default: 2
 hash: {a: 1} {a: 1, changed: 1}
 recursion: 21
-many: 2
+many: 6
+many nested: 2
 - "t0"
 - "t1"
 - "after objects"
@@ -68,6 +69,25 @@ many: 2
 - "rec-20"
 - "rec-top"
 - "after recursion"
+- "nm: nested many 2"
+- "nm-0"
+- "nm-1"
+- "nm-2"
+- "nm-3"
+- "nm-4"
+- "nm-5"
+- "nm-6"
+- "nm-7"
+- "nm-8"
+- "nm-9"
+- "nm-10"
+- "nm-11"
+- "nm-12"
+- "nm-13"
+- "nm-14"
+- "nm-15"
+- "nm-16"
+- "nm"
 - "m0"
 - "m1"
 - "m2"
