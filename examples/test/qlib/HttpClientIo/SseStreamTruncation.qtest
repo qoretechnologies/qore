@@ -30,6 +30,10 @@
     stays a clean end.  The HTTP/1.1 and HTTP/3 cases check that those protocols end a truncated stream in the same
     way.
 
+    qore#8130: the header and the data of an HTTP/2 streaming response that the client received in the same read as
+    the reset of the stream were dropped with the stream, so the error item came before events that the server had
+    sent; the HTTP/2 cases send the reset with the frames before it, so that the client receives them together.
+
     Each case reads the events that the server sent before the server ends the stream, so the events are known to
     precede the end of the stream in the Queue.  The HTTP/2 cases that are not served by HttpServer use
     RawHttp2TestServer, which sends the frames of the test as they are.
@@ -155,6 +159,8 @@ public class SseStreamTruncationTest inherits QUnit::Test {
         addTestCase("h2: a closed connection ends the queue with an error", \h2CloseTest());
         addTestCase("h2: an SSE parser installed after the reset ends its queue with an error",
             \h2InstallAfterResetTest());
+        addTestCase("h2: the header, the events and the reset received together: each event precedes the error",
+            \h2ResetWithDataTest());
         # RFC 9113 section 8.1: a response that ends before the request, with the request body still open
         foreach string mode in (("sse", "raw")) {
             addTestCase("h2: request open: a complete response and RST_STREAM(NO_ERROR) end cleanly (" + mode + ")",
@@ -417,8 +423,11 @@ public class SseStreamTruncationTest inherits QUnit::Test {
         s.conn.respondHeaders(sid, MimeTypeSse);
         hash<auto> rv = stream.readData(HangGuard);
         assertEq(200, rv.status_code, "the response header is read before the parser is installed");
-        map s.conn.sendFrame(FrameData, 0, sid, binary($1)), Events;
-        s.conn.rstStream(sid, Cancel);
+        # the events and the reset are sent with one write, so that the client receives them together: the data
+        # of the events, which the client has not delivered when the reset closes the stream, precedes the error
+        # (qore#8130)
+        s.conn.sendFrames(getEventFrames(sid) + RawHttp2Connection::makeFrame(FrameRstStream, 0, sid,
+            parse_hex_string(sprintf("%08x", Cancel))));
         # the reset has been processed when a later response on the connection has arrived
         syncRawH2(mgr, srv, s.conn);
         Queue q();
@@ -426,6 +435,47 @@ public class SseStreamTruncationTest inherits QUnit::Test {
         readEvents(q);
         *hash<auto> err = readEnd(q);
         assertEq("HTTP2-STREAM-RESET", err.err);
+    }
+
+    #! Returns a DATA frame without END_STREAM for each event of Events
+    private static list<binary> getEventFrames(int sid) {
+        return map RawHttp2Connection::makeFrame(FrameData, 0, sid, binary($1)), Events;
+    }
+
+    #! Returns the HEADERS frame of an SSE response with status 200
+    private static binary getSseHeadersFrame(int sid) {
+        # ":status: 200" (static entry 8), then content-type (entry 31) as a literal with its indexed name
+        return RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders, sid,
+            parse_hex_string(sprintf("880f10%02x", MimeTypeSse.size())) + binary(MimeTypeSse));
+    }
+
+    #! The response header, the events and the reset of a stream arrive together: each event precedes the error
+    /** qore#8130: the data that the client received in the read with the reset was dropped with the stream, and
+        with the header that it received in the same read, a response's header as well
+    */
+    h2ResetWithDataTest() {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = getH2Manager();
+        on_exit mgr.closeAll();
+        hash<auto> s = acquireRawH2(mgr, srv);
+        on_exit s.conn.close();
+        HttpClientStreamHandle stream = s.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        Queue q = stream.startSseStreaming("GET", "/sse", {"Accept": MimeTypeSse});
+        int sid = s.conn.readRequest(HangGuard);
+        # one write: the client receives the frames together
+        s.conn.sendFrames((getSseHeadersFrame(sid),) + getEventFrames(sid)
+            + RawHttp2Connection::makeFrame(FrameRstStream, 0, sid, parse_hex_string(sprintf("%08x", Cancel))));
+        readEvents(q);
+        *hash<auto> err = readEnd(q);
+        assertEq("HTTP2-STREAM-RESET", err.err);
+        assertRegex("error_code=8", err.desc);
     }
 
     #! Reads frames until the HEADERS frame of a request arrives, and returns its stream ID
@@ -466,9 +516,7 @@ public class SseStreamTruncationTest inherits QUnit::Test {
         # the request body stays open (body_streaming); the SSE parser is installed after the response header
         stream.startStreaming("POST", "/sse", {"Accept": MimeTypeSse}, True, NOTHING, NOTHING, mode == "sse");
         int sid = SseStreamTruncationTest::readRequestHeaders(s.conn);
-        # ":status: 200" (static entry 8), then content-type (entry 31) as a literal with its indexed name
-        list<binary> frames = (RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders, sid,
-            parse_hex_string(sprintf("880f10%02x", MimeTypeSse.size())) + binary(MimeTypeSse)),);
+        list<binary> frames = (getSseHeadersFrame(sid),);
         foreach string e in (Events) {
             bool last = $# == (Events.size() - 1);
             push frames, RawHttp2Connection::makeFrame(FrameData, last && ending == "complete" ? FlagEndStream : 0,
@@ -479,13 +527,9 @@ public class SseStreamTruncationTest inherits QUnit::Test {
             push frames, RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders | FlagEndStream, sid,
                 <0009> + binary("x-trailer") + <01> + binary("1"));
         }
-        binary rst = RawHttp2Connection::makeFrame(FrameRstStream, 0, sid, <00000000>);
-        # a partial response reset in the same read fails before its header is dispatched, so readData() would
-        # return the error before the SSE parser could be installed: for SSE the reset follows the parser's events
-        bool rst_later = mode == "sse" && ending == "partial";
-        if (!rst_later) {
-            push frames, rst;
-        }
+        # the header and the data that the client receives in the read with the reset precede the error
+        # (qore#8130)
+        push frames, RawHttp2Connection::makeFrame(FrameRstStream, 0, sid, <00000000>);
         s.conn.sendFrames(frames);
 
         *hash<auto> err;
@@ -495,9 +539,6 @@ public class SseStreamTruncationTest inherits QUnit::Test {
             Queue q();
             stream.installSseState(q, NOTHING, rv.body);
             readEvents(q);
-            if (rst_later) {
-                s.conn.sendFrames((rst,));
-            }
             err = readEnd(q);
         } else {
             string body;
@@ -518,9 +559,8 @@ public class SseStreamTruncationTest inherits QUnit::Test {
                 }
                 body += rv.typeCode() == NT_BINARY ? rv.toString() : rv;
             }
-            if (!err) {
-                assertEq((foldl $1 + $2, Events), body, "the whole body arrives");
-            }
+            # the body arrives before the error of a partial response as well (qore#8130)
+            assertEq((foldl $1 + $2, Events), body, "the whole body arrives");
         }
         if (ending == "partial") {
             assertEq("HTTP2-STREAM-RESET", err.err, "a response without END_STREAM is truncated");
