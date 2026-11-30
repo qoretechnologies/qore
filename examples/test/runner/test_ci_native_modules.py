@@ -303,12 +303,18 @@ class NativeModuleFarmTest(unittest.TestCase):
         AOT4 batch's images, built for module API 2.3 while it loads 2.4, failed DatasourcePool.qtest in pipeline
         73546)"""
         mods = self.module_dir("mods", ("pgsql-api-2.0.qmod", "mysql-api-2.0.qmod", "mysql-api-2.1.qmod",
-                                        "oracle-api-2.0.qmod", "yaml-api-2.1.qmod"))
+                                        "oracle-api-2.0.qmod", "freetds-api-2.0.qmod", "freetds-api-2.1.qmod",
+                                        "firebird-api-2.0.qmod", "yaml-api-2.1.qmod"))
         db_env = {
             "QORE_DB_CONNSTR": "pgsql:u/p@db%host",
             "QORE_DB_CONNSTR_PGSQL": "pgsql:u/p@db%host:5432",
             "QORE_DB_CONNSTR_MYSQL": "mysql:u/p@db%host",
             "QORE_DB_CONNSTR_ORACLE": "oracle:u/p@db%host",
+            # a suffixed variable: its driver is the datasource string's type, whatever the name says
+            "QORE_DB_CONNSTR_ORACLE_SYS": "oracle:sys/p@db%host",
+            # MSSQL through the freetds driver, which has a build for the loaded API: kept
+            "QORE_DB_CONNSTR_MSSQL": "freetds:u/p@db%host",
+            "QORE_DB_CONNSTR_FIREBIRD": "firebird:u/p@db%host",
             "QORE_DB_CONNSTR_ODD": "no driver here",
         }
         for shell in SHELLS:
@@ -319,17 +325,23 @@ class NativeModuleFarmTest(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual("", result.stderr)
                 start, end = result.stdout.split("done\n")
+                # exactly the variables unset, each with its driver
                 db = ("; database tests not run, as their DBI driver is left out (variable unset): "
-                      "QORE_DB_CONNSTR (pgsql) QORE_DB_CONNSTR_ORACLE (oracle) QORE_DB_CONNSTR_PGSQL (pgsql)\n")
+                      "QORE_DB_CONNSTR (pgsql) QORE_DB_CONNSTR_FIREBIRD (firebird) QORE_DB_CONNSTR_ORACLE (oracle) "
+                      "QORE_DB_CONNSTR_ORACLE_SYS (oracle) QORE_DB_CONNSTR_PGSQL (pgsql)\n")
                 self.assertIn(db, start)
                 self.assertIn(db, end)
-                self.assertIn("oracle pgsql (oracle-api-2.0 pgsql-api-2.0); this job does not test them", start)
-                # the variables of the drivers that have a build, and those that are not datasource strings, stay
-                self.assertIn("db: QORE_DB_CONNSTR_MYSQL=mysql:u/p@db%host\ndb: QORE_DB_CONNSTR_ODD=no driver here\n"
-                              "end\n", end)
-                self.assertNotIn("db: QORE_DB_CONNSTR=", end)
-                self.assertNotIn("db: QORE_DB_CONNSTR_PGSQL=", end)
-                self.assertNotIn("db: QORE_DB_CONNSTR_ORACLE=", end)
+                self.assertEqual(1, start.count("database tests not run"))
+                self.assertIn("firebird oracle pgsql (firebird-api-2.0 oracle-api-2.0 pgsql-api-2.0); this job does "
+                              "not test them", start)
+                # the variables of the drivers that have a build (mysql, freetds), and those that are not datasource
+                # strings, stay, with their values
+                self.assertIn("db: QORE_DB_CONNSTR_MSSQL=freetds:u/p@db%host\n"
+                              "db: QORE_DB_CONNSTR_MYSQL=mysql:u/p@db%host\n"
+                              "db: QORE_DB_CONNSTR_ODD=no driver here\nend\n", end)
+                for var in ("QORE_DB_CONNSTR", "QORE_DB_CONNSTR_PGSQL", "QORE_DB_CONNSTR_ORACLE",
+                            "QORE_DB_CONNSTR_ORACLE_SYS", "QORE_DB_CONNSTR_FIREBIRD"):
+                    self.assertNotIn(f"db: {var}=", end)
 
     def test_stale_db_driver_fails_without_transition(self):
         """Outside QORE_CI_NATIVE_MODULE_API_TRANSITION mode a DBI driver without a build for the loaded module API
@@ -339,6 +351,39 @@ class NativeModuleFarmTest(unittest.TestCase):
         self.assertNotEqual(0, result.returncode, result.stdout)
         self.assertIn("so their tests would be skipped: pgsql (pgsql-api-2.0); ", result.stderr)
         self.assertNotIn("database tests not run", result.stdout + result.stderr)
+
+    def test_db_env_unchanged_outside_transition(self):
+        """Without QORE_CI_NATIVE_MODULE_API_TRANSITION, the QORE_DB_CONNSTR* variables and the output are exactly as
+        without them (every module has a build for the loaded API)"""
+        mods = self.module_dir("mods", ("pgsql-api-2.1.qmod", "mysql-api-2.1.qmod", "yaml-api-2.1.qmod"))
+        db_env = {"QORE_DB_CONNSTR_PGSQL": "pgsql:u/p@db%host", "QORE_DB_CONNSTR_MYSQL": "mysql:u/p@db%host"}
+        with_db = self.run_farm_db(self.fake_qore("2.1"), mods, db_env)
+        for f in self.farm.iterdir():
+            f.unlink()
+        without = self.run_farm_db(self.fake_qore("2.1"), mods, {})
+        self.assertEqual(0, with_db.returncode, with_db.stderr)
+        self.assertEqual(without.stderr, with_db.stderr)
+        self.assertEqual(without.stdout.replace("end\n", "db: QORE_DB_CONNSTR_MYSQL=mysql:u/p@db%host\n"
+                                                "db: QORE_DB_CONNSTR_PGSQL=pgsql:u/p@db%host\nend\n"), with_db.stdout)
+
+    def test_db_unset_keeps_exit_status(self):
+        """The function returns 0 after unsetting variables in transition mode, and a command that fails after it
+        still fails the script under set -e (no status is masked)"""
+        mods = self.module_dir("mods", ("pgsql-api-2.0.qmod", "yaml-api-2.1.qmod"))
+        env = {k: v for k, v in os.environ.items()
+               if k != "QORE_CI_NATIVE_MODULE_API_TRANSITION" and not k.startswith("QORE_DB_CONNSTR")}
+        env.update({"QORE_CI_NATIVE_MODULE_API_TRANSITION": "1", "QORE_DB_CONNSTR_PGSQL": "pgsql:u/p@db%host"})
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                for f in self.farm.iterdir():
+                    f.unlink()
+                result = subprocess.run([shell, "-c", 'set -e; . "$1"; shift; qore_ci_native_module_farm "$@"; '
+                                         'echo "farm rc=$?"; (exit 3); echo "not reached"',
+                                         shell, str(HELPER), str(self.fake_qore("2.1")), str(self.farm), str(mods)],
+                                        capture_output=True, text=True, timeout=60, env=env)
+                self.assertEqual(3, result.returncode, result.stdout + result.stderr)
+                self.assertIn("farm rc=0\n", result.stdout)
+                self.assertNotIn("not reached", result.stdout)
 
     def test_no_notice(self):
         """A job whose modules all have a build for the loaded API prints no notice without the override"""
