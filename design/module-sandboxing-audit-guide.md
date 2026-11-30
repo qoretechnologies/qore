@@ -207,6 +207,12 @@ application's sandbox even though the I/O executes in the module's program.
   rule costs unrestricted code one relaxed load of a process-wide flag (`qore_sandboxed_code_active()`, set once code
   in the process is sandboxed) on the null path.  Debug builds can drop the resolved policy of the calling thread with
   `dbg_sandbox_drop_policy()` (`examples/test/qore/security/sandbox-policy-lookup-fail-closed.qtest`).
+  Every place that resolves a policy without the helper applies the same rule
+  (`qore_sandbox_policy_fail_closed()`): a capture of the sandbox (`QoreSandboxCapture`, the context that a thread,
+  task or operation continues), the creator policy of a Program that the code creates, and the policy that a
+  datasource records for the code that configures it.  The `Policy` check of uncontrolled APIs
+  (`qore_sandbox_allows_uncontrolled_apis()`, which visits the managers without combining them) refuses them when
+  no manager is visited for such code.
 - The explicit `QoreSandboxManagerHelper(QoreProgram* pgm)` constructor still means "this
   specific program" and does **not** walk the stack; use the no-arg form for I/O on behalf
   of user code.

@@ -28169,6 +28169,19 @@ static QoreValue f_dbg_sandbox_drop_policy(const QoreListNode* params, RuntimeCo
     return call->invoke(nullptr, xsink);
 }
 
+//! Captures the sandbox of the calling code (QoreSandboxCapture) and describes the policy manager of the capture
+/** Returns a hash with \c has_policy (the capture has a policy manager) and \c fs_restricts (it restricts the file
+    system), so that a capture of code whose policy cannot be resolved is shown to fail closed (issue #6942)
+*/
+static QoreValue f_dbg_sandbox_capture_policy(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreSandboxCapture capture;
+    ReferenceHolder<QoreSandboxManager> policy(capture.getPolicyManagerRef(), xsink);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("has_policy", static_cast<bool>(policy), xsink);
+    rv->setKeyValue("fs_restricts", policy && policy->filesystemRestricts(), xsink);
+    return rv.release();
+}
+
 //! Starts a UDP send to a numeric IPv4 address with the C++ API (QoreSocket::startSendTo()) in the context of a Program
 /** The call is made in the context of \a pgm, as a call by its code is, so that the policy of its sandbox applies
 
@@ -42522,6 +42535,10 @@ void init_debug_functions(QoreNamespace& qns) {
         "name");
     qns.addBuiltinVariant("dbg_sandbox_drop_policy", f_dbg_sandbox_drop_policy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
+    // refused (its policy cannot be resolved) can still describe a capture of its sandbox
+    qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,
+        QDOM_DEFAULT, hashTypeInfo);
     qns.addBuiltinVariant("dbg_socket_start_send_to", f_dbg_socket_start_send_to, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "ip",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "port");

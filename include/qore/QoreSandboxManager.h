@@ -1165,6 +1165,9 @@ private:
     that a host attaches only for resource limits, interrupts or I/O policy, and that allows uncontrolled APIs, therefore
     does not make its code count as restricted.
 
+    With QoreSandboxManagerHelper::Policy, the check fails closed as the policy lookup does (issue #6942): the code of
+    a Program that a policy governs whose policy cannot be resolved is refused uncontrolled APIs.
+
     @param purpose how the governing sandboxes are resolved
 
     @return true if the code may use uncontrolled APIs, false if a governing sandbox refuses them
