@@ -3245,6 +3245,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the type in the declaration of a global variable is resolved in the namespace of the variable, before the code
+      that uses the variable, not in the namespace of the code that used it first; a use with the namespace path
+      aborted a debug build (see @ref global_variable_type_resolution;
+      <a href="https://github.com/qoretechnologies/qore/issues/8047">issue 8047</a>)
     - a @ref Qore::Program "Program" created while restricted code is on the call stack takes and locks the
       functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a
       Program with fewer restrictions (@ref program_creator_restrictions;
