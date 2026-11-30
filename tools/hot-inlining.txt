@@ -64,5 +64,5 @@ QoreIntPreIncrementOperatorNode::evalImpl LValueHelper::preIncrementBigIntInline
 QoreIRInterpreter::execute qore_rt_try_self_call_fast_object
 # the AST-visible body locals of the callee of a JIT fast call (execJITWithDeopt(), inlined into each fast-call
 # function): GCC stopped inlining it into the fast method call when the unit grew (qore#8033, jit fs row +3 Ir)
-qore_rt_call_method_fast_impl UserVariantBase::getASTVisibleBodyLocals
-qore_rt_call_fast UserVariantBase::getASTVisibleBodyLocals
+qore_rt_call_method_fast_impl qore_rt_ast_visible_body_locals
+qore_rt_call_fast qore_rt_ast_visible_body_locals
