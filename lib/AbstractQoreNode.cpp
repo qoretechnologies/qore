@@ -376,6 +376,17 @@ QoreValue qore_abstract_node_ops::evalImpl(AbstractQoreNode* b, RuntimeConfig& r
     return rv;
 }
 
+// documented in QoreMiscMembersOps.h
+QoreValue qore_abstract_node_ops::resolveEvalResult(QoreValue rv, bool& needs_deref, ExceptionSink* xsink) {
+    qore_type_t t = rv.getType();
+    if (t == NT_WEAKREF || t == NT_WEAKREF_HASH || t == NT_WEAKREF_LIST) {
+        bool rv_owned = needs_deref;
+        needs_deref = weak_eval_needs_deref(t, rv_owned);
+        return eval_resolve_weakref(rv, rv_owned, xsink);
+    }
+    return rv;
+}
+
 bool AbstractQoreNode::getAsBool() const {
     return getAsBoolImpl();
 }

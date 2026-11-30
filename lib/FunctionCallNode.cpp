@@ -43,6 +43,7 @@
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreAllocFailure.h"
 
 #include <string>
@@ -1908,6 +1909,25 @@ QORE_INTERN_ALWAYS_INLINE QoreValue FunctionCallNode::evalImplInternal(RuntimeCo
 
 QoreValue FunctionCallNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {
     return evalImplInternal<false>(rc, needs_deref, xsink);
+}
+
+// documented in FunctionCallNode.h
+QoreValue FunctionCallNode::evalWithTmpArgs(QoreListNode* call_args, RuntimeConfig& rc, ExceptionSink* xsink) const {
+    // the evaluation of a copy of the node: AbstractQoreNode::eval() of the copy, which checks no stack (a copy's
+    // eval_checks_stack is false), and evalImplInternal<false>() with a temporary argument list that is evaluated once
+    assert(!runtime_arg_names);
+    QoreRcCallSiteHelper call_site(rc, loc);
+    QoreFunction* func = fe->getFunction();
+    QoreProgram* call_pgm = pgm ? pgm : ::getProgram();
+    if (!call_pgm) {
+        call_pgm = rc.getProgram();
+    }
+    const unsigned call_flags = pgm ? QCEF_DEFER_DOMAIN_PO : 0;
+    QoreValue rv = func->evalFunctionTmpArgs(variant, call_args, call_pgm, rc, xsink,
+        getExplicitTypeParamInstantiation(), call_flags);
+    bool needs_deref = true;
+    rv = qore_abstract_node_ops::resolveEvalResult(rv, needs_deref, xsink);
+    return needs_deref ? rv : rv.refSelf();
 }
 
 QoreValue FunctionCallNode::evalLexical(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {

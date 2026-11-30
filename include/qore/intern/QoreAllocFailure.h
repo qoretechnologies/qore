@@ -70,9 +70,8 @@ DLLLOCAL void qore_dbg_fail_lvalue_temp_save(int64 n);
 DLLLOCAL bool qore_dbg_lvalue_temp_save_fails();
 
 //! Makes the \a n th allocation of the setup of a call that follows in the current thread fail with std::bad_alloc
-//! (debug builds only; qore#8071): of the storage of a member of a copy of a call node (FunctionCallBase), of the
-//! buffers of the temporary arguments that the IR interpreter gives to a call or of the argument list of a call of
-//! the comparison of a sort or min()/max() of a list (do_args()); 0 disarms it
+//! (debug builds only; qore#8071): of the storage of a member of a copy of a call node (FunctionCallBase) or of the
+//! argument list of a call of the comparison of a sort or min()/max() of a list (do_args()); 0 disarms it
 DLLLOCAL void qore_dbg_fail_call_setup(int64 n);
 
 //! true if the debug hook armed with qore_dbg_fail_call_setup() makes this allocation of the setup of a call fail

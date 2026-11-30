@@ -429,8 +429,13 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @note Worker processes run in their own process groups, so they are not stopped by a signal sent to the
         process building the index; call this method when that process is asked to stop
+
+        @throw PERMISSION-DENIED the calling code is restricted from running external processes (see
+            @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     static int cancelWorkers() [dom=PROCESS_CONTROL] {
+        # the workers are external processes of the host (qore#6943)
+        check_caller_domain_access(DOM_EXTERNAL_PROCESS, "cancelling the index worker processes");
 %ifdef NoProcess
         {
             AutoLock al(worker_lock);
@@ -511,12 +516,21 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         Rebuild after installing order-processing providers; equivalent source and AOT packaging retains the
         same dependencies, while a changed order-line action or option remains part of the new index content.
         @since %ProviderIndex 1.0
+
+        @throw PERMISSION-DENIED worker processes are requested and the calling code is restricted from running
+            external processes (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     public static hash<auto> createDataProviderIndex(hash<DataProviderIndexInfo> index = <DataProviderIndexInfo>{},
             *string dir, hash<ProviderIndexCreateOptions> opts = <ProviderIndexCreateOptions>{})
             [dom=PROCESS_CONTROL,FILESYSTEM] {
         # the index replaces the index that the host published, before anything is loaded or built (qore#7611)
         checkPublishedIndexChange("ProviderIndex::createDataProviderIndex", "replace");
+        if (opts.workers > 0) {
+            # the workers are external processes that run with the module's access, also a command that the caller
+            # gives (qore#6943): refused before anything is changed
+            check_caller_domain_access(DOM_EXTERNAL_PROCESS, "running the index worker processes");
+        }
 
         # Includes module loading and deferred output-type warm-up, not only serialization.
         DataProviderStaticMetadataHelper static_metadata();

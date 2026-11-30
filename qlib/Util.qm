@@ -113,6 +113,10 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - added @ref Util::check_caller_domain_access() "check_caller_domain_access()" and
+      @ref Util::check_creator_domain_access() "check_creator_domain_access()", which refuse an operation of any
+      functional domain that library code performs for a caller restricted from it (see @ref sandbox_caller_domains;
+      <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     - the module declares the functional domains of its own code (\c NETWORK, \c FILESYSTEM, \c EXTERNAL_INFO,
       \c EMBEDDED_LOGIC and \c REFLECTION), so a %Program restricted from them can load it first, and its members do
       not hand them to restricted callers: @ref Util::get_free_port() "get_free_port()",
@@ -3297,6 +3301,87 @@ public sub check_creator_file_access(string what) {
     if (SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
         throw "PERMISSION-DENIED", sprintf("%s cannot be used: the calling code is restricted from the FILESYSTEM "
             "functional domain", what);
+    }
+}
+
+# the names of the functional domains of a mask that the code is restricted from, for the errors of
+# check_caller_domain_access() (lent: True) and check_creator_domain_access()
+string sub util_restricted_domain_names(int domain, bool lent) {
+    hash<string, int> names = {
+        "FILESYSTEM": DOM_FILESYSTEM,
+        "NETWORK": DOM_NETWORK,
+        "EXTERNAL_INFO": DOM_EXTERNAL_INFO,
+        "EXTERNAL_PROCESS": DOM_EXTERNAL_PROCESS,
+        "DATABASE": DOM_DATABASE,
+        "PROCESS_CONTROL": DOM_PROCESS_CONTROL,
+        "THREAD_CONTROL": DOM_THREAD_CONTROL,
+        "THREAD_CLASS": DOM_THREAD_CLASS,
+        "THREAD_INFO": DOM_THREAD_INFO,
+        "GUI": DOM_GUI,
+        "TERMINAL_IO": DOM_TERMINAL_IO,
+        "LOCALE_CONTROL": DOM_LOCALE_CONTROL,
+        "MODULE": DOM_MODULE,
+        "DEBUGGER": DOM_DEBUGGER,
+        "INJECTION": DOM_INJECTION,
+        "EMBEDDED_LOGIC": DOM_EMBEDDED_LOGIC,
+        "REFLECTION": DOM_REFLECTION,
+        "UNCONTROLLED_API": DOM_UNCONTROLLED_API,
+    };
+    list<string> rv = map $1.key, names.pairIterator(), (domain & $1.value) && (lent
+        ? SandboxManager::isLentToRestricted($1.value) : SandboxManager::isCallerRestricted($1.value));
+    return rv ? rv.join(" and ") : sprintf("%d", domain);
+}
+
+#! Refuses an operation of a functional domain that library code performs for a caller restricted from the domain
+/** Library code runs with its own %Program's options, so a builtin operation of a functional domain (starting a
+    process, connecting to a host) that it performs for its caller is not refused for a caller restricted from that
+    domain by its parse options (see @ref sandbox_caller_domains).  Library code calls this function before such an
+    operation that it performs with an argument that its caller gives (a program to run, a host to connect to), as
+    check_caller_file_access() does for the file system.
+
+    The calling code is judged as by @ref Qore::SandboxManager::isLentToRestricted()
+    "SandboxManager::isLentToRestricted()": in a method of an object that the host lent to restricted code, the code
+    that the object was lent to counts, as the argument is that code's input.
+
+    @param domain the functional domain (ex: @ref Qore::DOM_EXTERNAL_PROCESS "DOM_EXTERNAL_PROCESS")
+    @param what a description of the operation for the error message, ex: <tt>"running the python program"</tt>
+
+    @throw PERMISSION-DENIED the calling code (or, in a lent object's method, the code that the object was lent to) is
+    restricted from the functional domain
+
+    @par Example:
+    @code{.py}
+# the program is the caller's input: quoted for the shell (a fixed command or an argument list is safer)
+check_caller_domain_access(DOM_EXTERNAL_PROCESS, sprintf("running the program %y", program));
+string out = backquote(sprintf("'%s' --version", replace(program, "'", "'\\''")));
+    @endcode
+
+    @since %Util 3.0
+*/
+public sub check_caller_domain_access(int domain, string what) {
+    if (SandboxManager::isLentToRestricted(domain)) {
+        throw "PERMISSION-DENIED", sprintf("%s cannot be performed: the calling code is restricted from the %s "
+            "functional domain", what, util_restricted_domain_names(domain, True));
+    }
+}
+
+#! Refuses an operation of a functional domain that the code that creates an object is restricted from
+/** As check_creator_file_access() for any functional domain: library code that creates an object that will perform
+    an operation of the domain with the creator's options (for example a client that connects to the host that its
+    creator gives) calls this function in the constructor; an object that a method of an object that the host lent
+    creates is created with the access that the host lent.
+
+    @param domain the functional domain (ex: @ref Qore::DOM_NETWORK "DOM_NETWORK")
+    @param what a description of the operation for the error message, ex: <tt>"connecting to the host"</tt>
+
+    @throw PERMISSION-DENIED the calling code is restricted from the functional domain
+
+    @since %Util 3.0
+*/
+public sub check_creator_domain_access(int domain, string what) {
+    if (SandboxManager::isCallerRestricted(domain)) {
+        throw "PERMISSION-DENIED", sprintf("%s cannot be performed: the calling code is restricted from the %s "
+            "functional domain", what, util_restricted_domain_names(domain, False));
     }
 }
 
