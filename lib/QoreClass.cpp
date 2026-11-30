@@ -18007,16 +18007,20 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     // cancellation of the thread, as for any lock
     uint64_t runs_seen = init_runs.load(std::memory_order_acquire);
 #ifdef DEBUG
-    {
-        int holder = init_gate.get_tid();
-        if (holder > 0 && holder != q_gettid()) {
-            static_var_init_hook(this, 2);
+    // the access reports that it waits exactly when the gate is held by another thread: it tries the gate without
+    // blocking first, as a check of the holder before a blocking entry races with the initializer's own entry
+    // (qore#8138)
+    if (init_gate.tryEnter() < 0) {
+        static_var_init_hook(this, 2);
+        if (init_gate.enter(xsink) < 0) {
+            return -1;
         }
     }
-#endif
+#else
     if (init_gate.enter(xsink) < 0) {
         return -1;
     }
+#endif
     ON_BLOCK_EXIT([this] () { init_gate.exit(); });
     if (eval_init.load(std::memory_order_acquire)) {
         return 0;
