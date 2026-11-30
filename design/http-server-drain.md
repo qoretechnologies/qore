@@ -440,4 +440,9 @@ wrapped async target) to show the response is delivered whole over HTTP/1.1, HTT
 `examples/test/qlib/HttpServer/HttpServerHandlerPoolOutlivesController.qtest` stops the controller in a task of its own
 pool while no thread can be created (`set_default_thread_stack_size(1 << 50)`), with a request queued in the held pool
 (`qore_test_thread_pool_hold_dispatch()`), and deletes the pool in its own task, in a task of another pool and in
-another thread, restarts the controller, or deletes it (qore#7784).
+another thread, restarts the controller, or deletes it (qore#7784). It deletes the controller only when no other
+thread uses it: the task of the request that stopped the controller handles that request's result after its handler
+returned, with the controller's lock, and a deletion while another thread holds the lock (the deleting destructor's
+own `stop()` releases it to a waiting thread just before the lock is destroyed) raises `LOCK-ERROR` in the deleting
+thread; the test waits for that request's count to end first, and checks that no result is being handled when the
+controller is deleted (qore#8079).
