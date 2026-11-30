@@ -68,6 +68,14 @@
     the statement's iterators and temporaries in the order of the exit of an exception check, and the AOT executable
     cases also run with C++ unwinding.
 
+    issue #8076: a foldr with no handler in the function whose expression gave its accumulator and its element
+    through Phis and raised released the list's elements before the accumulator in the compiled modes: its reverse
+    iterator (IteratorCreateReverse) had no exit lists, so the Phis were released with the statement's temporaries,
+    after the source list.  The reverse iterator is now an iterator-create instruction with the exit lists of a
+    foldl, and the temporaries of the foldr's expression are released before them.  The rx_* cases run such foldrs
+    over lists, typed lists and a select, the first element as the accumulator, chains of Phis, Phis that can give
+    either value, temporaries of the expression and nested foldrs.
+
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
     body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
     destructor, before a raise, in a foreach statement, in two and three operators (two and three maps with their
@@ -319,6 +327,17 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "fx_sel_h: rel lj1; rel lj2; rel lj1+lj2; rel lj3; inner catch",
             "fx_either: rel lk1; rel lk2; catch BODY",
             "fx_either_h: rel ll1; rel ll2; inner catch",
+            "rx_list: rel ja3+ja2; rel ja1; rel ja2; rel ja3; catch BODY",
+            "rx_tlist: rel jb3+jb2; rel jb1; rel jb2; rel jb3; catch BODY",
+            "rx_elem: rel jc3+jc2; rel jc1; rel jc2; rel jc3; catch BODY",
+            "rx_acc: rel jd3+jd2; rel jd1; rel jd2; rel jd3; catch BODY",
+            "rx_first: rel je1; rel je2; rel je3; catch BODY",
+            "rx_chain: rel jf3+jf2; rel jf1; rel jf2; rel jf3; catch BODY",
+            "rx_either: rel jg1; rel jg2; rel jg3; catch BODY",
+            "rx_sel: rel jh3+jh2; rel jh1; rel jh2; rel jh3; catch BODY",
+            "rx_call_temps: rel bji2; rel aji2; rel ji1; rel ji2; rel ji3; catch BODY",
+            "rx_inner_src: rel jj1; rel jj2; rel iterator jj; rel jk1; rel jk2; rel jk3; catch BODY",
+            "rx_nested: rel jl3+jl2; rel jl1; rel jl2; rel jl3; rel jm1; rel jm2; rel jm3; catch BODY",
         );
 
         #! the line of the case that the debugger dismisses with a debugger attached (the "debug" argument)

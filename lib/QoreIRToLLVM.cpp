@@ -39619,6 +39619,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             return true;
         }
         case QoreIROpcode::IteratorCreateReverse: {
+            const auto* iter_inst = static_cast<const QoreIRIteratorCreateInstruction*>(inst);
             auto* iterable_val = getVal(inst->operands[0].id, error);
             if (!iterable_val) { return false; }
             // Box the iterable value if needed
@@ -39665,6 +39666,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 builder->CreateStore(result, iter_alloca);
                 iterator_cleanup_allocas.push_back(iter_alloca);
                 registerPositionedIterator(inst, iter_alloca);
+                // the values of a foldr that the frame's exit releases before the iterator, as for a foldl
+                // (qore#8076)
+                if (!iter_inst->exit_release_values.empty() || !iter_inst->exit_release_temps.empty()) {
+                    fold_exit_release_iterators[iter_alloca] = iter_inst;
+                }
                 invoke_alloca_map[inst->result.id] = iter_alloca;
             }
 

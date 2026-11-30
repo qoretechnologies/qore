@@ -889,10 +889,14 @@ void QoreIRPrinter::print(const QoreIRFunction& func, std::ostream& out) {
             } else if (inst->opcode == QoreIROpcode::IteratorCreate
                     || inst->opcode == QoreIROpcode::IteratorCreateIterate
                     || inst->opcode == QoreIROpcode::IteratorCreateSelectors
-                    || inst->opcode == QoreIROpcode::IteratorCreateSource) {
+                    || inst->opcode == QoreIROpcode::IteratorCreateSource
+                    || inst->opcode == QoreIROpcode::IteratorCreateReverse) {
                 auto* iter = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(inst.get());
                 if (iter) {
-                    out << " %" << iter->iterable.id;
+                    // the iterable of a foldr's iterator is its operand, printed above (qore#8076)
+                    if (inst->opcode != QoreIROpcode::IteratorCreateReverse) {
+                        out << " %" << iter->iterable.id;
+                    }
                     if (iter->iterator_func) {
                         out << " <functional>";
                     }
