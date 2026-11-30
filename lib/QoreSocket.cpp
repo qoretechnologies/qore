@@ -13197,6 +13197,12 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
 #ifdef DEBUG
     bool dbg_forced_error_ssl = false;
     bool dbg_forced_want_write = false;
+    // test hook: a write waits for the socket to be readable without writing, as while the read of a partly received
+    // TLS record must be retried first (resumePendingIo()), until a read returns data (dbg_tls_write_waits_read();
+    // qore#8065)
+    if (action == WRITE && qs.dbg_tls_write_waits_read.load(std::memory_order_acquire)) {
+        return SOCK_POLLIN;
+    }
 #endif
     if (retry_events || (awaiting_drain && (*awaiting_drain || staged || outer))) {
         int rc = resumePendingIo(xsink, mname, action, real_io, awaiting_drain);
@@ -13241,6 +13247,10 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         if (rc > 0) {
             int next_events = 0;
 #ifdef DEBUG
+            // the read has returned data: the writes held by dbg_tls_write_waits_read() go on (qore#8065)
+            if (action == READ && real_io) {
+                qs.dbg_tls_write_waits_read.store(false, std::memory_order_release);
+            }
             // Test-only hook to simulate SSL partial writes that require repeated polling.  The counts are shared by
             // every thread doing SSL I/O, so they are atomic, and they are only written while the hook is in use.
             static std::atomic<int> force_count{0};
