@@ -511,7 +511,7 @@ printf("%y\n", result.extracted_data[0].data);
                 "at", {"job_id": job_id};
         }
         hash<RestClient::RestRequestTarget> target = getExtractPollTarget(location);
-        hash<auto> job_info = {"job_id": job_id, "poll_url": location};
+        hash<auto!> job_info = {"job_id": job_id, "poll_url": location};
 
         code<nothing(timeout)> wait = sleeper ?? (nothing sub (timeout delay) { Qore::usleep(int(delay) * 1000); });
         # a terminal status that was fetched, kept in case the poller reports the bound as expired after the fetch
@@ -704,7 +704,7 @@ printf("%y\n", result.extracted_data[0].data);
             return;
         }
         # the request is not repeated in the exception: it can carry the whole document
-        hash<auto> arg = (job_info ?? {}) + {
+        hash<auto!> arg = (job_info ?? {}) + {
             "status_code": status_code,
             "code": code,
             "message": message,
@@ -849,7 +849,7 @@ printf("%y\n", result.extracted_data[0].data);
                     throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("'%s' cannot be given with 'parse_id'", field);
                 }
             }
-            hash<auto> body = {
+            hash<auto!> body = {
                 "parse_id": request.parse_id,
                 "schema": parse_json(schema_json),
             };

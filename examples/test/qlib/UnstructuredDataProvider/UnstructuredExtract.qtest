@@ -294,6 +294,9 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         addTestCase("a result fetched at the bound is kept", \resultAtDeadlineTest());
         addTestCase("the server wait leaves time for the upload", \preferWaitTest());
         addTestCase("file_path must be a regular file", \regularFileTest());
+        addTestCase("a request of strings", \stringRequestTest());
+        addTestCase("max_wait and poll_interval as int and float through the action", \waitOptionTypesTest());
+        addTestCase("max_wait and poll_interval through the client", \clientWaitOptionTypesTest());
         addTestCase("a waiting thread is cancelled", \cancelTest());
         addTestCase("file_path is refused for restricted callers", \sandboxTest());
         set_return_value(main());
@@ -777,6 +780,73 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         getProvider(getClient()).doRequest({"schema": Schema,
             "file_data": Pdf + binary(strmul(" ", 3 * 1024 * 1024))});
         assertEq("wait=892", handler.getRequests()[0].headers.prefer);
+    }
+
+    #! A request whose values are all strings is a hash of strings; the action adds values of other types to it
+    stringRequestTest() {
+        string path = tmp.path + "/strings-8146.pdf";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Pdf);
+        f.close();
+        handler.configure("sync");
+        AbstractDataProvider dp = getProvider(getClient());
+        hash<string, string> req = {"schema": SchemaString, "file_path": path};
+        assertEq("DEMO-001", dp.doRequest(req).data.invoice_number);
+        # as the example builds it, with the bound added afterwards
+        hash<auto!> req2 = {"schema": SchemaString, "file_path": path};
+        req2.max_wait = 240.0;
+        assertEq("DEMO-001", dp.doRequest(req2).data.invoice_number);
+        list<hash<auto>> reqs = handler.getRequests();
+        assertEq(2, reqs.size());
+        assertEq(Pdf, binary(getParts(reqs[0]).input.body));
+        assertEq("wait=235", reqs[1].headers.prefer);
+    }
+
+    #! max_wait and poll_interval are seconds, as an int or a float, through the action
+    waitOptionTypesTest() {
+        # max_wait, poll_interval, the Prefer wait and the sleep between polls
+        list<list<auto>> cases = (
+            (30, 2, "wait=25", 2000),
+            (30.5, 2.5, "wait=25", 2500),
+            (60.0, 1, "wait=55", 1000),
+            (45, 0.25, "wait=40", 250),
+            # numeric strings are accepted as well
+            ("20", "3", "wait=15", 3000),
+        );
+        foreach list<auto> c in (cases) {
+            handler.configure("async", 1);
+            TestClock clock();
+            hash<auto> rv = getProvider(getClient(clock)).doRequest({"schema": Schema, "file_data": Pdf,
+                "max_wait": c[0], "poll_interval": c[1]});
+            string label = sprintf("max_wait %y, poll_interval %y", c[0], c[1]);
+            assertEq("DEMO-001", rv.data.invoice_number, label);
+            assertEq(c[2], handler.getRequests()[0].headers.prefer, label);
+            assertEq((c[3],), clock.sleeps, label);
+        }
+        # not a number
+        AbstractDataProvider dp = getProvider(getClient());
+        assertThrows("TYPE-VALUE-ERROR", "max_wait", \dp.doRequest(), {"schema": Schema, "file_data": Pdf,
+            "max_wait": "soon"});
+    }
+
+    #! The client takes timeouts: milliseconds as an int, or a relative date
+    clientWaitOptionTypesTest() {
+        list<list<auto>> cases = (
+            (30000, 2500, "wait=25", 2500),
+            (30s, 2500ms, "wait=25", 2500),
+            (2m, 1, "wait=115", 1),
+        );
+        foreach list<auto> c in (cases) {
+            handler.configure("async", 1);
+            TestClock clock();
+            hash<auto> rv = getClient(clock).extractData({"schema": Schema, "file_data": Pdf},
+                {"max_wait": c[0], "poll_interval": c[1]});
+            string label = sprintf("max_wait %y, poll_interval %y", c[0], c[1]);
+            assertEq("DEMO-001", rv.extracted_data[0].data.invoice_number, label);
+            assertEq(c[2], handler.getRequests()[0].headers.prefer, label);
+            assertEq((c[3],), clock.sleeps, label);
+        }
     }
 
     regularFileTest() {
