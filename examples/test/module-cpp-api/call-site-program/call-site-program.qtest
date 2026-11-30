@@ -104,6 +104,18 @@ code sub mk_hfn() { return \\host_inherited_fn(); }
 our object hobj;
 code sub mk_hm() { hobj = new HostInherited(); return \\hobj.m(); }
 hash<auto> sub call_hsm() { return HostInherited::sm(); }
+# a closure that the inherited host code makes on an object of a tenant subclass, and a tenant subclass that adds
+# variants to inherited host methods
+class TenantSub inherits HostInherited {}
+our object gtc;
+code sub mk_sub_closure() { gtc = new TenantSub(); return gtc.mkcl(); }
+class TenantVariants inherits HostVariants {
+    static hash<auto> s(int x) { return CallSiteProbe::report(); }
+    hash<auto> m(int x) { return CallSiteProbe::report(); }
+}
+code sub mk_vs() { return \\TenantVariants::s(); }
+our object gtv;
+code sub mk_vm() { gtv = new TenantVariants(); return \\gtv.m(); }
 code sub mk_report_closure() { return hash<auto> sub () { return CallSiteProbe::report(); }; }
 list<auto> sub nest(code c) { list<auto> l = c(); push l, CallSiteProbe::report(); return l; }
 code sub mk_arg_ref() { return \\ident(); }
@@ -484,6 +496,17 @@ code sub mk_closure_background() {
             checkCallSite(tl + "method reference", -1, r(), False);
             # the inherited code that the tenant calls directly is the host's code (as without a reference)
             checkCallSite(tl + "direct call of the inherited code", host_id, t.callFunction("call_hsm"), False);
+            # a closure that an inherited host method makes on an object of a tenant subclass runs in the host's
+            # Program (the closure's class context), not in the object's (qore#8025)
+            r = t.callFunction("mk_sub_closure");
+            checkCallSite(tl + "closure of inherited code on a tenant subclass object", -1, r(), False);
+            # a call of a tenant subclass's method that runs the inherited host variant (qore#8025)
+            r = t.callFunction("mk_vs");
+            checkCallSite(tl + "static method reference, inherited host variant", -1, r(), False);
+            checkCallSite(tl + "static method reference, tenant variant", t.getProgramId(), r(1), False);
+            r = t.callFunction("mk_vm");
+            checkCallSite(tl + "method reference, inherited host variant", -1, r(), False);
+            checkCallSite(tl + "method reference, tenant variant", t.getProgramId(), r(1), False);
         }
     }
 
@@ -547,6 +570,13 @@ code sub mk_closure_background() {
 #! host code that the tenants inherit (qore#8010)
 public class HostInherited {
     static hash<auto> sm() { return CallSiteProbe::report(); }
+    hash<auto> m() { return CallSiteProbe::report(); }
+    code mkcl() { return hash<auto> sub () { return CallSiteProbe::report(); }; }
+}
+
+#! host code with methods that a tenant subclass adds variants to (qore#8025)
+public class HostVariants {
+    static hash<auto> s() { return CallSiteProbe::report(); }
     hash<auto> m() { return CallSiteProbe::report(); }
 }
 
