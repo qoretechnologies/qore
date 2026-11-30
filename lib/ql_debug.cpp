@@ -27086,6 +27086,13 @@ static QoreValue f_dbg_async_io_sync_release_counts(const QoreListNode* params, 
     return h.release();
 }
 
+//! Debug-only: returns the number of exceptions that callback workers raised and dropped when they called
+//! getAndClearDataReadyStreams() after a step of a poll operation (qore#8132)
+static QoreValue f_dbg_async_io_data_ready_streams_dropped(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_data_ready_streams_dropped.load(std::memory_order_relaxed));
+}
+
 //! Debug-only: waits until the Socket has an operation on the async I/O controller; returns false on the timeout
 static QoreValue f_dbg_socket_wait_controller_op(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -37565,6 +37572,7 @@ std::atomic<qore_dbg_tls_read_want_hook_t> qore_dbg_tls_read_want_hook{nullptr};
 std::atomic<int64_t> qore_dbg_ssl_close_notify_count{0};
 std::atomic<int64_t> qore_dbg_sync_release_taken{0};
 std::atomic<int64_t> qore_dbg_sync_release_refused{0};
+std::atomic<int64_t> qore_dbg_data_ready_streams_dropped{0};
 
 namespace {
 //! the state of the HTTP/1 client send-failure test hooks
@@ -42211,6 +42219,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_sync_release_counts", f_dbg_async_io_sync_release_counts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_async_io_data_ready_streams_dropped", f_dbg_async_io_data_ready_streams_dropped,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_wait_controller_op", f_dbg_socket_wait_controller_op,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK | QDOM_NETWORK, boolTypeInfo, 2,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
