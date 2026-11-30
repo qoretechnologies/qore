@@ -266,7 +266,7 @@ public class DeepSeekRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "DeepSeek API key for authentication",
                     "type": "string",
                     "desc": "The DeepSeek API key used for Bearer authentication.\n\n"
@@ -276,7 +276,7 @@ public class DeepSeekRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "Select the stable API or the beta API for prefix completion and strict tools.",
                     "allowed_values": (
@@ -287,7 +287,7 @@ public class DeepSeekRestConnection inherits RestClient::RestConnection {
                     "default_value": DeepSeekRestClientBase::DefaultApiVersion,
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "DeepSeek chat model name",
                     "desc": "Model ID for chat through this connection. Use the app's `List Models` "
                         "action to inspect available models. Custom model IDs are accepted.",

@@ -16,7 +16,7 @@
           "message": "Clé 1 ou Clé 2 de la page Clés et point de terminaison de la ressource Azure. Les deux clés fonctionnent."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "ID d'application (client) de l'application Entra. Attribuez-lui l'accès à cette ressource Azure OpenAI."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X2lk.display_name": {
-          "source": "Entra Client ID",
+          "source": "Entra client ID",
           "message": "ID client Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X2lk.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Valeur du secret client de l’application Entra, pas l’identificateur de secret."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X3NlY3JldA.display_name": {
-          "source": "Entra Client Secret",
+          "source": "Entra client secret",
           "message": "Secret client Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X3NlY3JldA.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Version de l’API pour les URL de déploiement du fournisseur LLM et des anciens déploiements. Les actions v1 n’exigent pas de version d’API. Utilisez une date prise en charge ou une version préliminaire."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfYXBpX3ZlcnNpb24.display_name": {
-          "source": "Legacy API Version",
+          "source": "Legacy API version",
           "message": "Version d’API héritée"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfYXBpX3ZlcnNpb24.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Déploiement utilisé par le fournisseur de modèles linguistiques. Dans le portail Azure Foundry, ouvrez Modèles et points de terminaison, puis copiez le nom du déploiement. Les actions peuvent choisir un autre déploiement."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZGVwbG95bWVudA.display_name": {
-          "source": "Default Model Deployment",
+          "source": "Default model deployment",
           "message": "Déploiement de modèle par défaut"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZGVwbG95bWVudA.short_desc": {
@@ -116,7 +116,7 @@
           "message": "Laissez vide pour sélectionner automatiquement la portée de jeton pour ce point de terminaison. Les projets Foundry utilisent `https://ai.azure.com/.default`; les ressources Azure OpenAI utilisent `https://cognitiveservices.azure.com/.default`."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZW50cmFfc2NvcGU.display_name": {
-          "source": "Entra Scope",
+          "source": "Entra scope",
           "message": "Portée Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZW50cmFfc2NvcGU.short_desc": {
@@ -128,7 +128,7 @@
           "message": "Laissez vide pour utiliser l'identité attribuée par le système de l'hôte. Pour une identité attribuée par l'utilisateur, indiquez son ID client. L'hôte doit fournir l'accès à l'identité managée Azure."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfbWFuYWdlZF9pZGVudGl0eV9jbGllbnRfaWQ.display_name": {
-          "source": "Managed Identity Client ID",
+          "source": "Managed identity client ID",
           "message": "ID client de l'identité gérée"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfbWFuYWdlZF9pZGVudGl0eV9jbGllbnRfaWQ.short_desc": {
@@ -140,7 +140,7 @@
           "message": "ID du locataire ou domaine de l’application Entra utilisée pour l’authentification."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfdGVuYW50X2lk.display_name": {
-          "source": "Entra Tenant ID",
+          "source": "Entra tenant ID",
           "message": "ID du locataire Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfdGVuYW50X2lk.short_desc": {

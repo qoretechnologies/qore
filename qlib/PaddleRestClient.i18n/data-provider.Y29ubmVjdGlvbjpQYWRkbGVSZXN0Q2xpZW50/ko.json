@@ -32,7 +32,7 @@
           "message": "이 연결이 작동하는 Paddle 환경이며, 이는 대상 URL을 결정합니다.\n\n- `api`: **생산** - `https://api.paddle.com`\n- `sandbox-api`: **샌드박스** - `https://sandbox-api.paddle.com`\n\n두 환경은 완전히 별개이며, 서로 다른 데이터를 보유하고 있으며, 서로 다른 API 키를 수락하므로, `token`에 있는 키와 일치해야 합니다.\n\n기본값은 **샌드박스**이므로, 이 값을 설정하지 않으면 실제 고객의 청구가 아닌 테스트 데이터와 통신합니다."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "인스턴스 유형"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Paddle API 키 (`pdl_live_apikey_…` 또는 `pdl_sdbx_apikey_…`), 베어러 토큰으로 전송됩니다.\n\n**얻는 방법:**\n1. 이 연결이 대상으로 하는 환경의 Paddle 대시보드에 로그인합니다\n2. Paddle > 개발자 도구 > 인증으로 이동합니다\n3. API 키를 생성하고, 이 통합에 필요한 권한을 부여합니다\n\n**참고:** 키는 하나의 환경에만 속합니다. 샌드박스 키는 생산 환경에서 거부되며, 그 반대도 마찬가지입니다. `instance_type`를 일치시켜야 합니다."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

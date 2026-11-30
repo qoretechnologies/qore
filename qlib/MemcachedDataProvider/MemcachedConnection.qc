@@ -55,14 +55,14 @@ public class MemcachedConnection inherits ConnectionProvider::AbstractConnection
         #! Connection options
         const ConnectionOptions = {
             "connect_timeout": <ConnectionOptionInfo>{
-                "display_name": "Connect Timeout",
+                "display_name": "Connect timeout",
                 "short_desc": "Connection timeout in milliseconds",
                 "type": "timeout",
                 "desc": "Connection timeout in milliseconds (default: 30000)",
                 "default_value": 30000,
             },
             "io_timeout": <ConnectionOptionInfo>{
-                "display_name": "I/O Timeout",
+                "display_name": "I/O timeout",
                 "short_desc": "Read/write timeout in milliseconds",
                 "type": "timeout",
                 "desc": "I/O timeout in milliseconds for read/write operations (default: 15000)",

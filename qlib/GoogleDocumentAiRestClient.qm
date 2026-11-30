@@ -382,13 +382,13 @@ public class GoogleDocumentAiRestConnection inherits RestClient::RestConnection 
             },
             "options": GoogleDocumentAiRestClientBase::connectionOptions() + {
                 "gcp_project_id": <ConnectionOptionInfo>{
-                    "display_name": "GCP Project ID",
+                    "display_name": "GCP project ID",
                     "short_desc": "GCP project that owns the Document AI processors",
                     "type": "string",
                     "desc": "GCP project ID (required for the process URL).",
                 },
                 "gcp_region": <ConnectionOptionInfo>{
-                    "display_name": "GCP Region",
+                    "display_name": "GCP region",
                     "short_desc": "Document AI processor region",
                     "type": "string",
                     "desc": "Document AI region (e.g. `us`, `eu`).  Determines the "
@@ -398,7 +398,7 @@ public class GoogleDocumentAiRestConnection inherits RestClient::RestConnection 
                     "allowed_values_creatable": True,
                 },
                 "gcp_sa_json_path": <ConnectionOptionInfo>{
-                    "display_name": "Google Credential Location",
+                    "display_name": "Google credential location",
                     "short_desc": "Location of a service-account or authorized-user credential file",
                     "type": "file-as-string",
                     "desc": "Location of a GCP service-account or authorized-user JSON file; processed with "
@@ -410,7 +410,7 @@ public class GoogleDocumentAiRestConnection inherits RestClient::RestConnection 
                     "sensitive": True,
                 },
                 "gcp_quota_project_id": <ConnectionOptionInfo>{
-                    "display_name": "Quota Project",
+                    "display_name": "Quota project",
                     "short_desc": "Optional project used for API quota and billing",
                     "type": "string",
                     "desc": "Overrides `GOOGLE_CLOUD_QUOTA_PROJECT` and the credential file's `quota_project_id`. "

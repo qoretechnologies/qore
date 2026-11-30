@@ -565,7 +565,7 @@ public class LinkedInRestConnectionBase inherits RestClient::RestConnection {
 
         #! The \c linkedin_version connection option, shared by both connection classes
         const LinkedInVersionOption = <ConnectionOptionInfo>{
-            "display_name": "LinkedIn API Version",
+            "display_name": "LinkedIn API version",
             "short_desc": "The LinkedIn API version to send in the LinkedIn-Version header",
             "type": "string",
             "desc": "The LinkedIn API version in `YYYYMM` form, sent in the `LinkedIn-Version` "

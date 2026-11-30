@@ -16,7 +16,7 @@
           "message": "Der Tavily-API-Schlüssel, der als Bearer-Token gesendet wird. Schlüssel beginnen mit `tvly-`; holen Sie sich einen über das [Tavily-Dashboard](https://app.tavily.com/).\n\nDer Verbindungstest liest die Kreditnutzung Ihres Kontos mit diesem Schlüssel, daher scheitert die Verbindung, wenn Tavily den Schlüssel nicht akzeptiert, anstatt als gesund zu erscheinen."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

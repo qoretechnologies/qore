@@ -32,7 +32,7 @@
           "message": "認証用の ClickFunnels API ベアラートークン。**チーム一覧 > あなたのチーム > チーム設定 > デベロッパー ポータル** でトークンを生成してください"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "API URL を構築するために使用する ClickFunnels チームのサブドメイン。たとえば、ClickFunnels の URL が `https://myteam.myclickfunnels.com` の場合、チーム値は `myteam` になります"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.display_name": {
-          "source": "Team Subdomain",
+          "source": "Team subdomain",
           "message": "チーム サブドメイン"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.short_desc": {

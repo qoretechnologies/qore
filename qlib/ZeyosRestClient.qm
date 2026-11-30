@@ -301,20 +301,20 @@ public class ZeyosRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "appsecret": <ConnectionOptionInfo>{
-                    "display_name": "Zeyos App Secret",
+                    "display_name": "Zeyos app secret",
                     "short_desc": "Sets the Zeyos application secret",
                     "type": "string",
                     "desc": "Sets the Zeyos application secret",
                     "sensitive": True,
                 },
                 "identifier": <ConnectionOptionInfo>{
-                    "display_name": "Zeyos Identifier",
+                    "display_name": "Zeyos identifier",
                     "short_desc": "Sets the Zeyos identifier",
                     "type": "string",
                     "desc": "Sets the Zeyos identifier; if none is provided, a random identifier string is used",
                 },
                 "instance": <ConnectionOptionInfo>{
-                    "display_name": "Zeyos Instance",
+                    "display_name": "Zeyos instance",
                     "short_desc": "Sets the Zeyos instance name",
                     "type": "string",
                     "desc": "Sets the Zeyos instance name (first segment of URI path)",

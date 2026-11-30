@@ -28,7 +28,7 @@
           "message": "Która regionalna API płacowa jest używana przez działania pracowników.\n\nXero nie ma jednego wspólnego API płacowego: Australię obsługiwane jest przez `payroll.xro/1.0` a Nową Zelandię i Wielką Brytanię przez `payroll.xro/2.0`, a te dwie wersje różnią się tym, co akceptują. Pozostaw to puste dla organizacji, która nie używa płac Xero; wtedy działania pracowników będą informować, że region nie jest ustawiony, zamiast zgadywać."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.display_name": {
-          "source": "Payroll Region",
+          "source": "Payroll region",
           "message": "Region płacowy"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.short_desc": {

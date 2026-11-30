@@ -256,7 +256,7 @@ public class MailgunRestConnection inherits RestClient::RestConnection {
                     "default_value": MailgunRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Mailgun API key for authentication",
                     "type": "string",
                     "desc": "The Mailgun API key for authentication.\n\n"
@@ -269,7 +269,7 @@ public class MailgunRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api_region": <ConnectionOptionInfo>{
-                    "display_name": "API Region",
+                    "display_name": "API region",
                     "short_desc": "Mailgun API region",
                     "type": "string",
                     "desc": "Select the Mailgun API region based on where your account is hosted:\n\n"
@@ -293,7 +293,7 @@ public class MailgunRestConnection inherits RestClient::RestConnection {
                     ),
                 },
                 "api_domain": <ConnectionOptionInfo>{
-                    "display_name": "Sending Domain",
+                    "display_name": "Sending domain",
                     "short_desc": "Mailgun sending domain",
                     "type": "string",
                     "desc": "The Mailgun sending domain to use for email operations.\n\n"

@@ -362,7 +362,7 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"http": "unstructured", "https": "unstructured"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Unstructured.io API key",
                     "type": "string",
                     "desc": "The Unstructured.io API key — sent as the "

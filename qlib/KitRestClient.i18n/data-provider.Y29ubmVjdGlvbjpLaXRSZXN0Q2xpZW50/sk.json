@@ -16,7 +16,7 @@
           "message": "Kľúč API Kit používaný pre overenie pomocou hlavičky `X-Kit-Api-Key`.\n\n**Ako získať váš kľúč API:**\n1. Prihláste sa do svojho účtu Kit\n2. Prejdite na **Nastavenia** > **Vývojár</a>\n3. Vytvorte nový kľúč API V4\n\nLimit rýchlosti: 120 požiadaviek za 60 sekúnd s overením pomocou kľúča API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

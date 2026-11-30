@@ -24,7 +24,7 @@
           "message": "Klucz API Systeme.io używany do uwierzytelniania przez nagłówek `X-API-Key`.\n\n**Aby uzyskać klucz API:**\n1. Zaloguj się do swojego konta Systeme.io\n2. Przejdź do **Ustawień profilu**\n3. Przejdź do sekcji **Klucze API publiczne**\n4. Kliknij **Utwórz**, aby wygenerować nowy klucz\n5. Natychmiast skopiuj klucz (nie będzie można go później odzyskać)\n\n**Ważne:** Klucze API są widoczne tylko bezpośrednio po ich utworzeniu. Jeśli stracisz klucz, musisz go usunąć i utworzyć nowy."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
