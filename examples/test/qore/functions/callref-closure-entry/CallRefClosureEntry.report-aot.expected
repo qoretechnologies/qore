@@ -1,0 +1,36 @@
+plain: native
+captured int: native
+captured float: native
+captured bool: native
+captured values of each kind, two arguments: native
+captured values in another order: native
+no arguments: native
+as auto: native
+wide int: native
+tagged float: native
+distinct environments: native
+body with a call: native
+body with a call and a captured variable: generic
+loop reading a captured variable: generic
+temporary arguments given to the call: generic
+temporary string arguments given to the call: native
+captured variable read twice: native
+captured variable written by another closure: generic
+captured variable written by its creator: native
+captured variable deleted: generic
+captured variable deleted by another closure: generic
+nested closures: native
+closure created in a method: generic
+closure created in a static method: generic
+closure created in another thread: native
+closure called in another thread: native
+native exception: native
+nested native exception: native
+native exceptions in a try block: native
+native exception in a loop: native
+optional result: native
+argument of another type: generic
+float argument for an int parameter: generic
+too few arguments: generic
+too many arguments: generic
+named argument: generic

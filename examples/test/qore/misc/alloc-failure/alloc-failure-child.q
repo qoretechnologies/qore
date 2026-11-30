@@ -168,6 +168,11 @@ int sub push_objects(int n) {
     return l.size();
 }
 
+#! maps a list of a known size: the IR (CreateSizedList) and native code make the result with the size of the source
+int sub map_sized(list<int> l) {
+    return (map $1 + 1, l).size();
+}
+
 #! makes a list of new objects with map
 int sub map_objects(int n) {
     list<Counted> l = map new Counted(), xrange(n);
@@ -298,9 +303,68 @@ class Grower {
     }
 }
 
-#! the number of lists that exist in the process
+#! the number of lists that exist in the process, without the empty lists that the thread keeps for reuse as
+#! implicit or call argument lists, whose number changes with the calls that it makes (qore#8056)
 int sub live_lists() {
     return call_function("dbg_live_list_count");
+}
+
+#! a function called with an object made for the call, a temporary argument that the call takes over
+int sub arg_function(Counted c, int n) {
+    return n;
+}
+
+#! the targets of the method calls of arg_list_call()
+class ArgListTarget {
+    static int staticMethod(Counted c, int n) {
+        return n;
+    }
+
+    int method(Counted c, int n) {
+        return n;
+    }
+
+    int selfCall(int n) {
+        return method(new Counted(), n);
+    }
+}
+
+#! a subclass, whose objects make a call with named arguments of a method of ArgListTarget resolve its variant at run
+#! time
+class ArgListSub inherits ArgListTarget {
+}
+
+#! a subclass of Dir, whose objects make a call with named arguments of a method of Dir resolve its variant at run time
+class ArgListDir inherits Dir {
+}
+
+#! makes a call of the shape \a name with the \a n th allocation of a string's or a list's storage failing from the
+#! start of the call; the call is made in a function of its own: compiled code ends the function in which an allocation
+#! fails with the exception (see compiled())
+int sub arg_list_call(string name, Dir d, ArgListTarget t, code c, int n) {
+    call_function("dbg_fail_allocation", n, 0);
+    switch (name) {
+        # a call of a builtin method with named arguments: its argument list is made when the call is made
+        case "named-builtin":
+            return d.listNames(regex: "^no-such-entry-7466", regex_options: 0).size();
+        # the same with named arguments bound to the parameters at run time, which took the reference of an argument
+        # before its slot could be allocated
+        case "named-method":
+            return t.method(c: new Counted(), n: n);
+        case "function":
+            return arg_function(new Counted(), n);
+        case "static":
+            return ArgListTarget::staticMethod(new Counted(), n);
+        case "method":
+            return t.method(new Counted(), n);
+        case "self":
+            return t.selfCall(n);
+        case "closure":
+            return c(new Counted(), n);
+        case "call-function":
+            return call_function(\arg_function(), new Counted(), n);
+    }
+    return 0;
 }
 
 #! a generic function, whose calls have explicit type arguments, which a copy of the call copies
@@ -476,10 +540,8 @@ int sub call_setup_call(string name, int kind, MethodListTarget mt, list<Counted
         # (128 bytes), which the interpreters lose in another way (fixed separately)
         case "method-list":
             return get_method_list(mt).size();
-        # the IR interpreter makes this call of a builtin function (with a temporary argument) with a copy of the call
-        # node that takes the argument list over: a copy that failed lost it; min() calls the comparison with an
-        # argument list made by do_args(), which took the references of the values before the list's storage was
-        # allocated (dbg_fail_allocation(n, -3) fails its allocation)
+        # min() calls the comparison with an argument list made by do_args(), which took the references of the values
+        # before the list's storage was allocated (dbg_fail_allocation(n, -3) fails its allocation)
         case "min": {
             *Counted c = min(l, \cmp_counted());
             return c ? 1 : 0;
@@ -494,8 +556,12 @@ class AllocFailureChild {
             case "compiled": compiled(); break;
             case "locked": locked(); break;
             case "counts": counts(); break;
+            case "sized-list": sizedList(True); break;
+            case "sized-list-no-count": sizedList(False); break;
             case "member-counts": memberCounts(); break;
             case "call-setup": callSetup(); break;
+            case "arg-lists": argLists(True); break;
+            case "arg-lists-no-objects": argLists(False); break;
             case "locked-unhandled": lockedUnhandled(); break;
             case "unhandled-direct": unhandled(False); break;
             case "unhandled-nested": unhandled(True); break;
@@ -617,6 +683,29 @@ class AllocFailureChild {
         printf("caller local: %s\n", caller_local);
     }
 
+    #! a map whose result, made with the size of its source, cannot get its storage fails with the exception, and the
+    #! result list is released: as many lists exist as before (qore#7466); the lists are not counted with \a count
+    #! False (the AST interpreter, which holds one list more after a failed allocation, not lost)
+    static sizedList(bool count) {
+        list<int> small = (1, 2, 3, 4);
+        for (int i = 0; i < 50; ++i) {
+            map_sized(small);
+        }
+        list<int> l = range(99999);
+        int lists = live_lists();
+        try {
+            fail_next_allocation();
+            printf("no exception: %d\n", map_sized(l));
+        } catch (hash<ExceptionInfo> ex) {
+            printf("caught %s\n", ex.err);
+        }
+        disarm();
+        if (count) {
+            printf("lists: %d\n", live_lists() - lists);
+        }
+        printf("again: %d\n", map_sized(l));
+    }
+
     #! the value that an operation of compiled code was storing when its list could not grow is released: as many
     #! objects are destroyed as were created
     static counts() {
@@ -721,6 +810,63 @@ class AllocFailureChild {
             printf("%s: balanced: %y\n", c.key, Counted::created == Counted::destroyed);
             printf("%s: hashes: %d\n", c.key, live_hashes() - hashes);
         }
+    }
+
+    #! the calls whose argument list cannot be allocated, or another allocation of the call: each allocation of a
+    #! string's or a list's storage that the call makes fails in turn; the call fails with the exception, and the
+    #! argument lists that it made are released: as many lists exist as before, and as many objects are destroyed as
+    #! were created (qore#7466; an argument list that could not get its storage was lost in the IR interpreter); the
+    #! objects are not counted with \a objects False (the AST interpreter, whose evaluation of an argument list does
+    #! not release the value that it could not store; see counts())
+    static argLists(bool objects) {
+        Dir d = new ArgListDir();
+        ArgListTarget t = new ArgListSub();
+        code c = int sub (Counted c, int n) { return n; };
+        list<string> names = ("named-builtin", "named-method", "function", "static", "method", "self", "closure",
+            "call-function");
+        for (int i = 0; i < 50; ++i) {
+            foreach string name in (names) {
+                arg_list_call(name, d, t, c, 0);
+            }
+        }
+        # a call that a mode makes without an argument list or another allocation (a direct call in the IR) does not
+        # fail: only that some call failed is printed
+        int failed = 0;
+        foreach string name in (names) {
+            int leaked = 0;
+            int created = Counted::created;
+            int destroyed = Counted::destroyed;
+            for (int n = 1; n <= 12; ++n) {
+                int lists = live_lists();
+                try {
+                    arg_list_call(name, d, t, c, n);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                        ++failed;
+                    } else {
+                        printf("%s: %d: %s: %s\n", name, n, ex.err, ex.desc);
+                    }
+                }
+                # a call that made fewer allocations than n leaves the failure armed: then the call of disarm() takes
+                # it, which disarms it as well
+                try {
+                    disarm();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "MEMORY-ALLOCATION-ERROR") {
+                        rethrow;
+                    }
+                }
+                if (live_lists() != lists) {
+                    printf("%s: allocation %d: %d list(s) left\n", name, n, live_lists() - lists);
+                    ++leaked;
+                }
+            }
+            printf("%s: lists: %d\n", name, leaked);
+            if (objects) {
+                printf("%s: balanced: %y\n", name, Counted::created - created == Counted::destroyed - destroyed);
+            }
+        }
+        printf("failed: %y\n", failed > 0);
     }
 
     #! the setup of calls that fails for lack of memory: each allocation of the setup of a call (the copy of a call

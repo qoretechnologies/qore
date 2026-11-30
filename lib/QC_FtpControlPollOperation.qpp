@@ -1080,7 +1080,7 @@ QoreHashNode* FtpPortAcceptPollOperationPriv::handleAcceptComplete(ExceptionSink
     }
 
     // Extract QoreSocketObject from the QoreObject
-    client_sock_obj = output.release().get<QoreObject>();
+    client_sock_obj = output.releaseAs<QoreObject>();
     client_sock = static_cast<QoreSocketObject*>(
         (*client_sock_obj)->getReferencedPrivateData(CID_SOCKET, xsink));
     if (*xsink || !client_sock) {

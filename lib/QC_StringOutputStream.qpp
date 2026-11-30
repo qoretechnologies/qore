@@ -54,7 +54,7 @@
 
     @since %Qore 0.8.13
  */
-qclass StringOutputStream [arg=StringOutputStream* os; ns=Qore; vparent=OutputStream; flags=final];
+qclass StringOutputStream [arg=StringOutputStream* os; ns=Qore; vparent=OutputStream; flags=final,noQoreValues];
 
 //! Creates the StringOutputStream
 /** This variant assumes the @ref default_encoding for the string

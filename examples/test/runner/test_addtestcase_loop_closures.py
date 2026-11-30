@@ -20,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[3]
 
 FOREACH = re.compile(r"\bforeach\s+(?:[\w:<>*,\s]+?\s+)?(\w+)\s+in\s*\(")
 ADD_CLOSURE = re.compile(r"\baddTestCase\s*\(")
+# Match each literal or comment as a whole so delimiters inside it do not affect the surrounding code.
+# Qore single quotes and backticks use their contents verbatim; $# is the implicit element index.
+NON_CODE = re.compile(r'''"(?:[^"\\]|\\.)*"|'[^']*'|`[^`]*`|/\*.*?\*/|(?<!\$)\#[^\n]*''', re.S)
 
 
 def block_after(text, pos):
@@ -38,13 +41,9 @@ def block_after(text, pos):
     return text[start:]
 
 
-def strip_comments(text):
-    return re.sub(r"#[^\n]*", "", text)
-
-
 def offenders(text):
     """returns the loop variables of the foreach loops whose addTestCase() closure uses them"""
-    text = strip_comments(text)
+    text = NON_CODE.sub(" ", text)
     rv = []
     for m in FOREACH.finditer(text):
         var = m.group(1)
@@ -101,6 +100,21 @@ foreach string mode in (("ast", "ir")) {
 foreach string mode in (("ast", "ir")) {
     addTestCase(mode, \\checkMode(), mode);
 }"""))
+
+    def test_literal_format_option_does_not_capture_the_loop_variable(self):
+        source = r'''
+foreach string mode in (modes) {
+    string copy = mode;
+    addTestCase(mode, sub () { run(sprintf("--exec-mode=%s", copy)); });
+}'''
+        self.assertEqual([], offenders(source))
+        self.assertEqual(["mode"], offenders(source.replace('", copy', '", mode')))
+
+    def test_literal_delimiters_do_not_hide_a_capture(self):
+        self.assertEqual(["mode"], offenders(r'''
+foreach string mode in (modes) {
+    addTestCase(mode, sub () { log("quoted \"#)\"", '}'); check($#, mode); });
+}'''))
 
 
 if __name__ == "__main__":

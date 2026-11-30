@@ -28,7 +28,8 @@ sub freed_copy() {
         list<auto!> src = (1, 2, 3);
         wl := src;
     }
-    list<auto!> c = wl;
+    # held as auto: a typed variable takes the freed list as no value (qore#7760)
+    auto c = wl;
     try {
         remove c[0];
     } catch (hash<ExceptionInfo> ex) {

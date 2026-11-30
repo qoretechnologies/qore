@@ -1,0 +1,25 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of program-creator-restrictions.qtest: it compiles the code of its callers in evaluation Programs of its
+# own Program
+
+%modern
+%allow-debugger
+
+module PcrEval {
+    version = "1.0";
+    desc = "compiles the code of its callers in evaluation Programs (program-creator-restrictions.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrEval {
+#! parses the code in a new evaluation Program of the module's Program and returns what its f() returns
+public auto sub eval(string src, softint po = PO_NEW_STYLE) {
+    Program p = ProgramControl::getProgram().createEvalProgram(po);
+    p.parse(src, "pcr-eval");
+    return p.callFunction("f");
+}
+}

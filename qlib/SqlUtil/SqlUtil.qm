@@ -8620,16 +8620,18 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         resolver is registered (see sqlutil_register_ds_credential_resolver()).
     */
     public sub sqlutil_register_ds_deserializer(*code new_ds_get) [dom=PROCESS_CONTROL] {
-        # the deserializer is process-wide and is given every caller's datasource configuration (qore#6747)
-        DataProvider::checkSharedRegistration("SqlUtil configuration", "datasource deserializer", "",
+        # the deserializer is process-wide and is given every caller's datasource configuration (qore#6747); code
+        # that a trusted (governed) sandbox governs sets only one with no code or provenance of a sandbox (qore#7838)
+        DataProvider::checkSharedRegistrationOf("SqlUtil configuration", "datasource deserializer", "", new_ds_get,
             !exists new_ds_get);
         ds_get = new_ds_get;
     }
 
     #! registers a closure or call reference taking a string type and string datasource configuration that will return an AbstractDatasource
     public sub sqlutil_register_ds_serializer(*code new_ds_do) [dom=PROCESS_CONTROL] {
-        # the serializer is process-wide and is given every caller's datasources (qore#6747)
-        DataProvider::checkSharedRegistration("SqlUtil configuration", "datasource serializer", "", !exists new_ds_do);
+        # the serializer is process-wide and is given every caller's datasources (qore#6747, qore#7838)
+        DataProvider::checkSharedRegistrationOf("SqlUtil configuration", "datasource serializer", "", new_ds_do,
+            !exists new_ds_do);
         ds_do = new_ds_do;
     }
 
@@ -8694,9 +8696,9 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         @since %SqlUtil 3.11.0
     */
     public sub sqlutil_register_ds_credential_resolver(*code new_ds_resolve) [dom=PROCESS_CONTROL] {
-        # the resolver is process-wide and gives the credentials of every caller's datasources
-        DataProvider::checkSharedRegistration("SqlUtil configuration", "datasource credential resolver", "",
-            !exists new_ds_resolve);
+        # the resolver is process-wide and gives the credentials of every caller's datasources (qore#7838)
+        DataProvider::checkSharedRegistrationOf("SqlUtil configuration", "datasource credential resolver", "",
+            new_ds_resolve, !exists new_ds_resolve);
         ds_resolve = new_ds_resolve;
     }
 
@@ -8849,7 +8851,7 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         */
         static *AbstractTable get(string dskey, string name) [dom=PROCESS_CONTROL] {
             # a table cached by other code holds its connection: sandboxed code gets cached tables only through
-            # getCached(), for its own datasource (qore#6747)
+            # getCached(), for its own datasource (qore#6747); any manager: a read of the cache (qore#7838)
             if (!DataProvider::mayRegisterShared()) {
                 # the key is not shown, as it has the user name and the database name of the connection (issue #6988)
                 throw "PERMISSION-DENIED", sprintf("sandboxed code cannot read table %y of a connection from the "
@@ -8881,7 +8883,7 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             # the key is the one that the datasource gives, which a subclass of AbstractDatasource chooses:
             # code restricted from the PROCESS_CONTROL domain of put() gets only a table of its own datasource from
             # the cache, and does not fill it (qore#6337)
-            # sandboxed code likewise (qore#6747)
+            # sandboxed code likewise (qore#6747); any manager: the table is resolved on the caller's thread (qore#7838)
             bool restricted = SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)
                 || !DataProvider::mayRegisterShared();
             if (cached && (!restricted || cached.getDatasource() == ds)) {
@@ -8896,7 +8898,8 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
 
         #! Caches the given table unless another thread cached one first; returns the table in the cache
         static AbstractTable put(string dskey, string name, AbstractTable t) [dom=PROCESS_CONTROL] {
-            # a table placed by sandboxed code would be given to other callers (qore#6747)
+            # a table placed by sandboxed code would be given to other callers (qore#6747); any manager: a cache of
+            # the tables that callers resolve on their own threads (qore#7838)
             DataProvider::checkSharedRegistration("SqlUtil table cache", "table", name);
             return TableCache::putIntern(dskey, name, t);
         }
@@ -8914,7 +8917,7 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
 
         #! Discards cached tables; see @ref SqlUtil::sqlutil_clear_table_cache() "sqlutil_clear_table_cache()"
         static clear(*string dskey, *string name) [dom=PROCESS_CONTROL] {
-            # the cache is process-wide (qore#6747)
+            # the cache is process-wide (qore#6747); any manager, as for put() (qore#7838)
             DataProvider::checkSharedRegistration("SqlUtil table cache", "table", name ?? "*", True);
             TableCache::lck.lock();
             on_exit TableCache::lck.unlock();
@@ -8976,8 +8979,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         @since %SqlUtil 3.2.0
     */
     public sub sqlutil_register_table_resolver(*code new_table_resolve) [dom=PROCESS_CONTROL] {
-        # the resolver is process-wide and is given every caller's datasources (qore#6747)
-        DataProvider::checkSharedRegistration("SqlUtil configuration", "table resolver", "",
+        # the resolver is process-wide and is given every caller's datasources (qore#6747, qore#7838)
+        DataProvider::checkSharedRegistrationOf("SqlUtil configuration", "table resolver", "", new_table_resolve,
             !exists new_table_resolve);
         table_resolve = new_table_resolve;
     }

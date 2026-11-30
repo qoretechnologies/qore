@@ -41,12 +41,18 @@
 #include <memory>
 #include <string>
 
+class QoreSandboxContext;
+
 DLLLOCAL extern qore_classid_t CID_LAZYSHAREDVALUE;
 DLLLOCAL extern QoreClass* QC_LAZYSHAREDVALUE;
 DLLLOCAL extern qore_classid_t CID_LAZYSHAREDMAP;
 DLLLOCAL extern QoreClass* QC_LAZYSHAREDMAP;
 
 DLLLOCAL QoreClass* initLazySharedValueClass(QoreNamespace& ns);
+
+//! the values that the private data of a LazySharedValue or LazySharedMap holds, for the value-aware registration
+//! checks (qore#7745)
+DLLLOCAL QoreListNode* qore_lazy_shared_check_values(AbstractPrivateData* pd);
 DLLLOCAL QoreClass* initLazySharedMapClass(QoreNamespace& ns);
 
 #ifdef DEBUG
@@ -108,12 +114,28 @@ public:
         return build_cap;
     }
 
+    //! returns a new list of the builder and the published values, referenced, or nullptr for lack of memory
+    //! (qore#7745)
+    /** Taken under the lock of the build state, which no thread holds while it runs a builder or waits
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck() const;
+
 protected:
     //! the builder, run directly when the trusted build barrier would hide nothing of the caller
     ResolvedCallReferenceNode* builder = nullptr;
     //! the builder as a trusted build capability (SandboxManager::createTrustedBuildCall()); nullptr for a private
     //! value
     ResolvedCallReferenceNode* build_cap = nullptr;
+    //! the trusting sandboxes that governed the code that created a process-shared value (referenced), or nullptr
+    /** The build is detached from them (QoreSandboxDetachHelper): what the builder creates does not record them, so
+        that the published value does not bring their interrupts and limits to every caller (qore#7745); nullptr if no
+        sandbox governed the creating code, or one with an isolation domain did (nothing is detached then)
+    */
+    QoreSandboxContext* detach_ctx = nullptr;
+    //! true if code that a sandbox governs created a process-shared value: the value is checked in depth when it is
+    //! published (members, captured values, builtin private data), also when the build is not detached (qore#7745);
+    //! also for a builder whose provenance records a sandbox or whose code is of a sandboxed Program (qore#7838)
+    bool deep_publish = false;
     //! the lock of the build state
     mutable QoreThreadLock l;
     //! signaled when a build ends
@@ -124,6 +146,9 @@ protected:
 
     //! Releases the values and the builder when the object is destroyed
     DLLLOCAL virtual void cleanup(ExceptionSink* xsink);
+
+    //! Adds the published values to \a l, referenced; called with the lock held (qore#7745)
+    DLLLOCAL virtual void addValuesForCheck(QoreListNode& l) const = 0;
 
     //! Returns the value of \a entry, building it on this thread or waiting for the thread that builds it
     /** Called with the lock held; the lock is held again when it returns.
@@ -168,6 +193,12 @@ public:
 protected:
     //! the entry of the value
     std::shared_ptr<QoreLazySharedEntry> entry;
+
+    DLLLOCAL void addValuesForCheck(QoreListNode& l) const override {
+        if (entry->built) {
+            l.push(entry->value.refSelf(), nullptr);
+        }
+    }
     //! set once the value is published
     std::atomic<bool> built{false};
 
@@ -198,6 +229,14 @@ public:
 protected:
     //! the entries by key (UTF-8)
     std::map<std::string, std::shared_ptr<QoreLazySharedEntry>> entries;
+
+    DLLLOCAL void addValuesForCheck(QoreListNode& l) const override {
+        for (const auto& i : entries) {
+            if (i.second->built) {
+                l.push(i.second->value.refSelf(), nullptr);
+            }
+        }
+    }
     //! the most entries, 0 for no limit
     int64 max_size;
 

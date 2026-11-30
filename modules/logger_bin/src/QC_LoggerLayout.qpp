@@ -35,7 +35,7 @@
 //! Abstract class that defines the interface for logger layouts
 /** Event data (@ref LoggerEvent) are formatted before the record is passed to the target
 */
-qclass LoggerLayout [ns=Qore::Logger; arg=QoreLoggerLayout* ll];
+qclass LoggerLayout [ns=Qore::Logger; arg=QoreLoggerLayout* ll; flags=noQoreValues];
 
 //! Returns a formatted string for an input pattern
 /**

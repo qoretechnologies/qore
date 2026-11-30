@@ -244,6 +244,19 @@ public:
         return filename;
     }
 
+    //! Returns the requests of the failed %try-module directives that an AOT module (qmod) was compiled with, those
+    //! of the modules it requires included (QoreAOTModuleFileInfo); empty for a module loaded from its source
+    /** The module of a qmod that requires the module is compiled with them too (qore#6157)
+    */
+    DLLLOCAL const std::vector<std::string>& getUnavailableOptionalModules() const {
+        return unavailable_optional_modules;
+    }
+
+    //! Sets the requests of the failed %try-module directives that an AOT module was compiled with (qore#6157)
+    DLLLOCAL void setUnavailableOptionalModules(const std::vector<std::string>& specs) {
+        unavailable_optional_modules = specs;
+    }
+
     DLLLOCAL const char* getDesc() const {
         return desc.c_str();
     }
@@ -436,6 +449,9 @@ public:
     }
 
 protected:
+    //! the requests of the failed %try-module directives that an AOT module was compiled with (qore#6157)
+    std::vector<std::string> unavailable_optional_modules;
+
     QoreString filename,
         name,
         desc,

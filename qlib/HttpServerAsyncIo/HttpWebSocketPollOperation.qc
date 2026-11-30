@@ -198,7 +198,9 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         bool do_call = False;
         {
             AutoLock al(dispatch_mutex);
-            done_callback = cb;
+            # handed over, so that this frame keeps no reference to it while scheduleDoneCallback() hands it over
+            # to the thread that runs it (qore#7986)
+            done_callback = remove cb;
             if (completed && !done_signaled) {
                 done_signaled = True;
                 do_call = True;
@@ -229,13 +231,21 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         }
         # work of the module cleanup that ends the connection (the cancel of its operation) hands itself over to the
         # thread that runs the end, on the handler pool or a thread of its own (qore#7339)
-        cb = AsyncIoController::wrapModuleCleanupWork(cb);
+        cb = AsyncIoController::wrapModuleCleanupWork(remove cb);
         if (c && t) {
+            # the callback is handed over to the task that runs it, and given back only if the submission fails, so
+            # that it is released in the worker, not in this thread (qore#7986)
+            *code<nothing()> unsubmitted;
             try {
-                c.submitToHandlerPool(t, cb);
+                c.submitToHandlerPoolOrGiveBack(t, remove cb, \unsubmitted);
                 return;
             } catch () {
                 # the pool is stopping or refuses the task: run it on a thread of its own
+                cb = remove unsubmitted;
+                if (!cb) {
+                    # a task took the callback: it runs there
+                    return;
+                }
             }
         }
         try {

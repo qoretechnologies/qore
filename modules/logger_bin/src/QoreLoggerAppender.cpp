@@ -434,3 +434,28 @@ void QoreLoggerAppender::setupMethods() {
     processEventImplMeth = cls->findMethod("processEventImpl");
     assert(processEventImplMeth);
 }
+
+QoreListNode* QoreLoggerAppender::getValuesForCheck() {
+    // the filters, queue and layout are the internal members too, which the check also walks (qore#7848)
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        if (lock.tryrdlock()) {
+            return nullptr;
+        }
+        ON_BLOCK_EXIT_OBJ(lock, &QoreRWLock::unlock);
+        if (filters) {
+            rv->push(filters->refSelf(), nullptr);
+        }
+        if (queue) {
+            rv->push(queue->objectRefSelf(), nullptr);
+        }
+        addValuesForCheckLocked(**rv);
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_logger_appender_check_values(AbstractPrivateData* pd) {
+    return static_cast<QoreLoggerAppender*>(pd)->getValuesForCheck();
+}

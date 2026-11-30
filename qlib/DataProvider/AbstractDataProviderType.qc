@@ -1406,21 +1406,24 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
     #! Raises an exception if the caller cannot change this type, because it is shared by every Program of the process
     /** For the methods of subclasses that change the type; public, so that a subclass declared in a sandboxed Program
-        can call it
+        can call it.  A type that is shared by every %Program can be changed by code that creates shared objects
+        (trusted code, also where a trusted, governed, sandbox without an isolation domain governs it), by the
+        registry's own changes while a registration that the value-aware checks allowed runs detached, and, under a
+        sandbox with an isolation domain (the tenant boundary for process-wide state), only by the tenant whose
+        sandbox created the type (see Qore::SandboxManager::isObjectOwnedByCaller()); restricted code and code that
+        acts for it cannot change it (all fail closed; qore#7879, qore#7745)
 
         @param what what is changed, for the error message
 
-        @throw SANDBOX-REGISTRATION-ERROR the type is shared, and the caller cannot change shared objects
+        @throw SANDBOX-REGISTRATION-ERROR the type is shared, and the caller is restricted or acts for restricted
+        code, or a sandbox with an isolation domain (or a mixed or unresolvable one) governs it and did not create the
+        type
 
         @since DataProvider 3.12
     */
     checkChange(string what) {
-        # the classification that makes the type shared (qore#7737): code that creates shared objects (trusted code,
-        # also where a trusted, governed, sandbox governs it) changes them; restricted code and code acting for it do
-        # not (fails closed) (qore#7879)
-        if (shared_object && !SandboxManager::createsSharedObjects()) {
-            throw "SANDBOX-REGISTRATION-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
-                "change the %s of data type %y, which is shared by every Program of the process", what, getName());
+        if (shared_object && !DataProviderSandboxState::mayChangeShared(self)) {
+            DataProviderSandboxState::refuseSharedChange(sprintf("change the %s of data type %y", what, getName()));
         }
     }
 

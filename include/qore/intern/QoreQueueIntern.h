@@ -390,6 +390,11 @@ public:
         return q.priv;
     }
 
+    //! returns a new list of the values in the queue, referenced, or nullptr for lack of memory (qore#7745)
+    /** Taken under the queue's lock, which no thread holds while it runs code of its own
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck() const;
+
     //! appends a reference to each value in the queue to \a vals, which the caller must release (qore#7693)
     /** The vector's capacity is reserved first, so that no value is referenced that cannot be stored
     */
@@ -405,5 +410,8 @@ public:
         }
     }
 };
+
+//! the values that the private data of a Queue holds, for the value-aware registration checks (qore#7745)
+DLLLOCAL QoreListNode* qore_queue_check_values(AbstractPrivateData* pd);
 
 #endif // _QORE_QOREQUEUEINTERN_H

@@ -59,23 +59,17 @@
 #endif
 
 static QoreListNode* do_args(const QoreValue& e1, const QoreValue& e2) {
-    QoreListNode* l = new QoreListNode(autoTypeInfo);
-    qore_list_private* ll = qore_list_private::get(*l);
+#ifdef DEBUG
+    // the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -3)): fails as the
+    // allocation of the list's storage would
+    if (qore_dbg_call_setup_fails()) {
+        throw std::bad_alloc();
+    }
+#endif
     // the storage is allocated before the references are taken, so that a failed allocation (std::bad_alloc) loses
     // nothing (qore#8071)
-    try {
-#ifdef DEBUG
-        // the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -3))
-        if (qore_dbg_call_setup_fails()) {
-            throw std::bad_alloc();
-        }
-#endif
-        ll->reserve(2);
-    } catch (...) {
-        // the list is empty: it holds no value to release
-        l->deref(nullptr);
-        throw;
-    }
+    QoreListNode* l = qore_list_private::newReserved(autoTypeInfo, 2);
+    qore_list_private* ll = qore_list_private::get(*l);
     // cannot grow the list
     ll->pushIntern(e1.refSelf());
     ll->pushIntern(e2.refSelf());
@@ -548,7 +542,7 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         l = init.get<QoreListNode>();
         lti = qore_list_private::get(*l)->complexTypeInfo;
         if (lti && (QoreTypeInfo::equal(typeInfo, lti) || qore_list_keeps_typed_callables(typeInfo, lti))) {
-            return holder.release().get<QoreListNode>();
+            return holder.releaseAs<QoreListNode>();
         }
         // try to fold the type
         if (!l->is_unique()) {
@@ -574,7 +568,7 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
                 return nullptr;
             }
 
-            if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+            if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
                 if (ctor_args) {
                     if (acceptConstructorArg<Lexical>(vti, i.index(), entry, xsink, policy)) {
                         return nullptr;
@@ -600,7 +594,7 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         // value and releases the one it converted, which must not be released or read again (qore#7300)
         if (ctor_args) {
             // a single argument of the constructor, which is the element of the list
-            if (!QoreTypeInfo::superSetOf(vti, holder->getTypeInfo())) {
+            if (!QoreTypeInfo::storesValueUnchecked(vti, *holder)) {
                 acceptConstructorArg<Lexical>(vti, 0, *holder, xsink, policy);
             }
         } else if constexpr (Lexical) {
@@ -627,11 +621,12 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         l->priv->valid = true;
     }
     l->priv->complexTypeInfo = typeInfo;
-    return holder.release().get<QoreListNode>();
+    return holder.releaseAs<QoreListNode>();
 }
 
 #ifdef DEBUG
 std::atomic<int64> qore_dbg_live_lists{0};
+std::atomic<int64> qore_dbg_spare_lists{0};
 
 //! the number of lists that the current thread has created; see q_get_list_create_count()
 static thread_local int64 list_create_count = 0;
