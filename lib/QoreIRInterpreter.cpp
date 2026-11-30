@@ -2563,7 +2563,8 @@ static QoreListNode* buildArgListFromIROperands(
     // back to the thread's spare lists (see buildArgList(); qore#8056); a list that is kept with a node that another
     // thread evaluates (a background expression) is a new one
     // held until it is returned: the reservation can fail with std::bad_alloc; the list holds no value then
-    QoreCallArgsHolder arg_list(spare_list ? thread_take_call_args() : new QoreListNode(autoTypeInfo), nullptr);
+    QoreCallArgsHolder arg_list(spare_list ? thread_take_call_args(end - first) : new QoreListNode(autoTypeInfo),
+        nullptr);
     qore_list_private* priv = qore_list_private::get(**arg_list);
     priv->reserve(end - first);
     for (size_t i = first; i < end; ++i) {
@@ -4099,14 +4100,14 @@ static void updateLocalVarFromLvalue(
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
 //! Returns a new list of the evaluated arguments of a call
-/** The list is one of the thread's spare implicit argument lists if it has one (thread_take_call_args()): a call that
+/** The list is one of the thread's spare argument lists if it has one (thread_take_call_args()): a call that
     releases it with thread_release_call_args() once it has returned (evalTmpCallAndRef()) allocates no list for its
     arguments (qore#8056); a list released otherwise is freed as any other.
 */
 static QoreListNode* buildArgList(const IRValueSlots& values,
         const std::vector<QoreIRValue>& operands, size_t start_index, ExceptionSink* xsink) {
     // held until it is returned: the reservation can fail with std::bad_alloc
-    QoreCallArgsHolder args(thread_take_call_args(), xsink);
+    QoreCallArgsHolder args(thread_take_call_args(operands.size() - start_index), xsink);
     qore_list_private* priv = qore_list_private::get(**args);
     priv->reserve(operands.size() - start_index);
     for (size_t i = start_index; i < operands.size(); ++i) {
