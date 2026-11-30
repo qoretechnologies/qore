@@ -6210,14 +6210,18 @@ LValueRemoveHelper::LValueRemoveHelper(const QoreValue& exp, ExceptionSink* n_xs
 }
 
 LValueRemoveHelper::LValueRemoveHelper(const ReferenceNode& ref, ExceptionSink* n_xsink, bool fd) : xsink(n_xsink), for_del(fd) {
+    try {
+        doRemoveReference(ref);
+    } catch (...) {
+        releaseRemoved();
+        throw;
+    }
+}
+
+void LValueRemoveHelper::doRemoveReference(const ReferenceNode& ref) {
     RuntimeReferenceHelper rrh(ref, xsink);
     if (rrh) {
-        try {
-            doRemove(lvalue_ref::get(&ref)->vexp);
-        } catch (...) {
-            releaseRemoved();
-            throw;
-        }
+        doRemove(lvalue_ref::get(&ref)->vexp);
     }
 }
 
@@ -7436,12 +7440,9 @@ int LocalVarValue::getLValue(LValueHelper& lvh, bool for_remove, const QoreTypeI
 
 void LocalVarValue::remove(LValueRemoveHelper& lvrh, const QoreTypeInfo* typeInfo) {
     if (val.getType() == NT_REFERENCE) {
-        ReferenceNode* ref = reinterpret_cast<ReferenceNode*>(val.v.n);
-        // the lvalue of a reference of a deleted Program is freed with it
-        QoreReferenceProgramHelper rph(*lvalue_ref::get(ref), lvrh.getExceptionSink());
-        if (rph) {
-            lvrh.doRemove(lvalue_ref::get(ref)->vexp);
-        }
+        // the lvalue is removed in the reference's context, as the reference's other uses resolve it: a reference to a
+        // member of self removed the member of the current stack object, which a function has none of (qore#8094)
+        lvrh.doRemoveReference(*reinterpret_cast<ReferenceNode*>(val.v.n));
         return;
     }
 
@@ -7528,11 +7529,8 @@ void ClosureVarValue::remove(LValueRemoveHelper& lvrh) {
     if (val.getType() == NT_REFERENCE) {
         ReferenceHolder<ReferenceNode> ref(reinterpret_cast<ReferenceNode*>(val.v.n->refSelf()), lvrh.getExceptionSink());
         sl.release();
-        // the lvalue of a reference of a deleted Program is freed with it
-        QoreReferenceProgramHelper rph(*lvalue_ref::get(*ref), lvrh.getExceptionSink());
-        if (rph) {
-            lvrh.doRemove(lvalue_ref::get(*ref)->vexp);
-        }
+        // in the reference's context, as for a local variable (qore#8094)
+        lvrh.doRemoveReference(**ref);
         return;
     }
 
