@@ -272,6 +272,15 @@ string sub call(code c) {
     return run(c);
 }
 
+string sub call_desc(code c) {
+    try {
+        c();
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
 #! the tenant attaches the object that it kept to an object that the host registered
 string sub attach_to(string rkey, string key) {
     return run(sub () { object r = get_app_registry(rkey); r.v = kept{key}; });
@@ -1055,9 +1064,10 @@ int sub decision_of(code c) {
         Program p = tenant();
         # 450,000 objects with one member each are within the bound of a governed registration (each object and its
         # member count once)
-        assertEq("changed", p.callFunction("call", sub () {
-            set_app_registry(key("checked-count-reg"), map new HostBox(), xrange(450000));
-        }));
+        string rk = key("checked-count-reg");
+        list<HostBox> rl = map new HostBox(), xrange(450000);
+        # (made here: objects made in the tenant's call would record its sandbox)
+        assertEq("changed", p.callFunction("call_desc", sub () { set_app_registry(rk, rl); }));
         # the same shape in a pending object: the read on demand counts each value once too, and passes
         HostHolder hobj();
         hobj.v = map new HostBox(), xrange(450000);

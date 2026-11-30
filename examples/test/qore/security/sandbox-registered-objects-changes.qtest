@@ -107,6 +107,14 @@ bool sub host_dtor_ran() {
     return host_dtor_flag;
 }
 
+#! an object of the host with no declared members, whose members merges add
+class HostDyn {
+}
+
+HostDyn sub host_dyn() {
+    return new HostDyn();
+}
+
 HostHolder sub host_holder() {
     return new HostHolder();
 }
@@ -635,7 +643,7 @@ public namespace %s {
         foreach string f in (("host_new", "host_holder", "host_scoped", "host_queue", "host_appender_queue",
                 "host_appender", "host_file_logger", "host_lazy", "host_registry_get", "host_set_v",
                 "host_set_mark_hook", "host_set_second_walk_hook", "host_set_check_hook", "host_dtor_obj",
-                "host_dtor_ran")) {
+                "host_dtor_ran", "host_dyn")) {
             p.importFunction(f);
         }
         p.importClass("HostHolder");
@@ -898,8 +906,8 @@ public namespace %s {
     mergeBudgetTest() {
         Program p = tenant();
         string k = key("merge-budget");
-        registerIn(p, k, "host_holder");
-        HostHolder h = get_app_registry(k);
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
         # a governed merge is checked in one check for all its values, bounded as the value of a registration is: 400
         # members of 3,000 values each are too many together (one check for each member would pass each of them)
         hash<auto> m = map {"m" + $1: map $1, xrange(3000)}, xrange(400);
@@ -917,13 +925,14 @@ public namespace %s {
         # and not merged
         Program rp = tenant();
         string k = key("merge-limit");
-        registerIn(rp, k, "host_holder");
-        HostHolder h = get_app_registry(k);
-        Program p = tenant(True, 5);
-        assertEq("\"kept\"", p.callFunction("keep", k));
+        registerIn(rp, k, "host_dyn");
+        object h = get_app_registry(k);
+        # a limit of 1 ms: the check of 900,000 values takes longer; the object is given to the tenant with no call
+        Program p = tenant(True, 1);
+        p.setGlobalVarValue("kept", {k: h});
         hash<auto> m = map {"m" + $1: map $1, xrange(3000)}, xrange(300);
         string rv = p.callFunction("merge_into", k, m);
-        assertRegex("^error: ", rv);
+        assertEq("error: SANDBOX-TIMEOUT", rv);
         assertNothing(h.m0, "not merged");
     }
 
