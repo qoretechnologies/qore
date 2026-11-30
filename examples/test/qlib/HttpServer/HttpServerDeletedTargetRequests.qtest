@@ -552,9 +552,6 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
         response's transmission failed on the deleted target, which closed the connection at once
     */
     deletedAfterResponseTest() {
-        if (!Option::HAVE_LIBRARY_DEBUGGING) {
-            testSkip("the lingering close hook needs a debug build of the library");
-        }
         MessageLog mlog();
         Logger logger("deleted-target-requests", LoggerLevel::getLevelInfo());
         logger.addAppender(mlog);
@@ -571,14 +568,19 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
         # the connections whose lingering close completed
         Queue lingering_closed();
         HttpAsyncSocketIoController io = srv.getHttpAsyncIo();
-        # the hook only exists in a debug build of the library, so it's called dynamically
-        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook",
-            sub (HttpAsyncSocketIoController c, string uh) {
-                if (c == io) {
-                    lingering_closed.push(uh);
-                }
-            });
-        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook");
+        # the hook only exists in a debug build of the library, so it's called dynamically; the lingering close is
+        # checked only there
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook",
+                sub (HttpAsyncSocketIoController c, string uh) {
+                    if (c == io) {
+                        lingering_closed.push(uh);
+                    }
+                });
+        }
+        on_exit if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook");
+        }
         int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         Socket sock();
         on_exit sock.close();
@@ -611,8 +613,10 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
         assertEq(True, stream_sent.get(HangTimeout), "the response is reported as sent");
         # the server shut its side of the connection down; it closes the connection once the client closes its side
         sock.close();
-        *string uh = lingering_closed.get(HangTimeout);
-        assertEq(Type::String, uh.type(), "the connection ends with a lingering close");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            *string uh = lingering_closed.get(HangTimeout);
+            assertEq(Type::String, uh.type(), "the connection ends with a lingering close");
+        }
         HttpServerDeletedTargetRequestsTest::stopServer(srv);
         assertEq((), mlog.matching("was deleted: the request is refused"), "the request is not refused");
     }
