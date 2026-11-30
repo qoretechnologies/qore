@@ -834,11 +834,6 @@ static size_t q_primary_stack_page_size() {
 //! The default stack guard gap of the Linux kernel, in pages: the space that it keeps free below a stack that grows
 #define QORE_LINUX_DEFAULT_STACK_GUARD_GAP_PAGES 256
 
-//! The most of the primary thread's stack that is verified page by page when \c /proc is not available
-/** See q_linux_scan_primary_stack(); a larger stack size limit is reduced to this size there
-*/
-#define QORE_PRIMARY_STACK_SCAN_MAX (64 * 1024 * 1024)
-
 //! Returns the stack guard gap of the Linux kernel from its command line (the \c stack_guard_gap parameter)
 /** The kernel keeps the gap free between a stack that grows on demand and the mapping below it: \c stack_guard_gap=
     gives it in pages, as decimal digits only (the kernel ignores any other value); 256 pages by default.  The last
@@ -897,14 +892,16 @@ static size_t q_linux_stack_guard_gap_from_cmdline(const char* cmdline, size_t p
 }
 
 //! Returns the stack guard gap of the running Linux kernel
-/** The gap is that of the kernel's command line (\c /proc/cmdline); if it cannot be read, or is empty (a container
-    can hide it), the kernel's default gap, which a gap set at boot changes only rarely
+/** The gap is that of the kernel's command line (\c /proc/cmdline), or the kernel's default gap if the command line
+    does not set it.  If the command line cannot be read (no \c /proc), or has no parameter (a container can hide it),
+    the gap is not known: a gap set at boot can be larger than the default one
 
     @param page_size the page size
+    @param known set to true if the gap is known, false if not
 
-    @return the gap in bytes
+    @return the gap in bytes; the default gap if it is not known
 */
-static size_t q_linux_stack_guard_gap(size_t page_size) {
+static size_t q_linux_stack_guard_gap(size_t page_size, bool& known) {
     std::string cmdline;
     FILE* f = fopen("/proc/cmdline", "re");
     if (f) {
@@ -918,6 +915,8 @@ static size_t q_linux_stack_guard_gap(size_t page_size) {
             cmdline.clear();
         }
     }
+    // a kernel's command line has at least one parameter; one that has none was replaced (bound to an empty file)
+    known = cmdline.find_first_not_of(" \t\n") != std::string::npos;
     return q_linux_stack_guard_gap_from_cmdline(cmdline.c_str(), page_size);
 }
 
@@ -953,14 +952,22 @@ static int q_find_stack_mapping(FILE* f, size_t pos, QoreStackMapping& m) {
             continue;
         }
         unsigned long long from, to;
-        if (sscanf(line, "%llx-%llx", &from, &to) != 2 || from >= to) {
+        // the pathname field follows the address range, the permissions, the offset, the device and the inode
+        int path_offset = -1;
+        if (sscanf(line, "%llx-%llx %*s %*s %*s %*s %n", &from, &to, &path_offset) < 2 || from >= to) {
             continue;
         }
         if (static_cast<size_t>(from) <= pos && pos < static_cast<size_t>(to)) {
             m.from = static_cast<size_t>(from);
             m.to = static_cast<size_t>(to);
             m.prev_end = prev_end;
-            m.growable = strstr(line, "[stack]") != nullptr;
+            // the process's stack has exactly the pathname "[stack]" (a file's pathname can contain the string)
+            m.growable = false;
+            if (path_offset > 0) {
+                const char* path = line + path_offset;
+                size_t len = strcspn(path, "\n");
+                m.growable = len == 7 && !strncmp(path, "[stack]", 7);
+            }
             return 0;
         }
         prev_end = static_cast<size_t>(to);
@@ -971,8 +978,10 @@ static int q_find_stack_mapping(FILE* f, size_t pos, QoreStackMapping& m) {
 //! Determines the bounds of the initial thread's stack from its mapping and its thread attributes
 /** - the stack of the process (the main thread's, which grows on demand): its top is the end of its mapping, and the
       size limit counts from there (the arguments and the environment of the process, at the top, count against it);
-      the stack cannot grow into the mapping below it, less the stack guard gap.  A position as far below the top as
-      the size limit or more leaves an exhausted stack: the stack cannot grow any more
+      the stack cannot grow into the mapping below it, less the stack guard gap; if the gap is not known, any mapping
+      below the stack can stop its growth, so only the mapped part of the stack is used (where a mapping lies below
+      it).  A position as far below the top as the size limit or more leaves an exhausted stack: the stack cannot grow
+      any more
     - a stack that does not grow (another thread's stack, which the C library or the program allocated, or a stack
       that the main thread switched to): the bounds of the thread's stack (its attributes, \c attr_base and
       \c attr_top), within the mapping where it is known; without the attributes (a stack that the main thread
@@ -985,6 +994,7 @@ static int q_find_stack_mapping(FILE* f, size_t pos, QoreStackMapping& m) {
     @param main_thread true if the thread is the process's main thread
     @param m the mapping that holds \a pos, or nullptr if it is not known
     @param gap the stack guard gap
+    @param gap_known true if the gap is known (see q_linux_stack_guard_gap())
     @param attr_base the lowest address of the thread's stack from its attributes, or 0 if not known
     @param attr_top the highest address + 1 of the thread's stack from its attributes, or 0 if not known
     @param top set to the top of the stack (its highest address + 1)
@@ -992,7 +1002,7 @@ static int q_find_stack_mapping(FILE* f, size_t pos, QoreStackMapping& m) {
     @return 0 if the bounds were determined, -1 if they cannot be from this information
 */
 static int q_primary_stack_bounds(size_t pos, size_t& size, bool main_thread, const QoreStackMapping* m,
-        size_t gap, size_t attr_base, size_t attr_top, size_t& top) {
+        size_t gap, bool gap_known, size_t attr_base, size_t attr_top, size_t& top) {
     if (m && !(m->from <= pos && pos < m->to)) {
         m = nullptr;
     }
@@ -1004,7 +1014,12 @@ static int q_primary_stack_bounds(size_t pos, size_t& size, bool main_thread, co
             return 0;
         }
         if (m->prev_end) {
-            size_t lower = m->prev_end > SIZE_MAX - gap ? SIZE_MAX : m->prev_end + gap;
+            // the stack's growth into the gap below its mapped part is only verified with a known gap; its mapped
+            // part is usable without growth
+            size_t lower = !gap_known ? m->from : (m->prev_end > SIZE_MAX - gap ? SIZE_MAX : m->prev_end + gap);
+            if (lower > m->from) {
+                lower = m->from;
+            }
             size_t room = top > lower ? top - lower : 0;
             if (room < size) {
                 size = room;
@@ -1075,50 +1090,38 @@ static const char* q_linux_execfn(size_t page, size_t& top) {
     return execfn;
 }
 
-//! Verifies the room below the main thread's stack when its mappings cannot be read (no \c /proc)
-/** Each page below the stack position, down to the size limit below the top of the stack and the stack guard gap
-    below that, is checked with \c mincore(), which fails with \c ENOMEM for a page that is not mapped: the pages
-    mapped right below the position are the stack, and a page mapped below a page that is not is another mapping,
-    which the stack cannot grow into, less the gap.  A mapping placed right below the stack (with \c MAP_FIXED), which
-    leaves no unmapped page between them, cannot be told from the stack so.
+//! Determines the mapped part of the main thread's stack when its mappings cannot be read (no \c /proc)
+/** Without \c /proc, the kernel's stack guard gap is not known (see q_linux_stack_guard_gap()), so the stack's growth
+    below its mapped part is not verified: only the mapped part is used, which the thread can use without growth.  The
+    pages right below the stack position are checked with \c mincore(), which fails with \c ENOMEM for a page that is
+    not mapped, down to the first page that is not mapped, or the size limit below the top of the stack.  A mapping
+    placed right below the stack (with \c MAP_FIXED), which leaves no unmapped page between them, cannot be told from
+    the stack so.
 
     @param pos the current stack position
     @param top the top of the stack
-    @param size the stack size limit; set to the size that the thread can use below \a top
-    @param gap the stack guard gap
+    @param size the stack size limit; set to the size of the mapped part of the stack below \a top, at most the limit
 
-    @return 0 if the room was verified, -1 if a page could not be checked
+    @return 0 if the mapped part was determined, -1 if a page could not be checked
 */
-static int q_linux_scan_primary_stack(size_t pos, size_t top, size_t& size, size_t gap) {
+static int q_linux_mapped_primary_stack(size_t pos, size_t top, size_t& size) {
     size_t page = q_primary_stack_page_size();
-    if (size > QORE_PRIMARY_STACK_SCAN_MAX) {
-        size = QORE_PRIMARY_STACK_SCAN_MAX;
-    }
     size_t lowest = top > size ? top - size : 0;
-    size_t target = lowest > gap ? lowest - gap : 0;
     // the lowest page of the stack mapped so far
     size_t stack_bottom = pos & ~(page - 1);
-    bool in_stack = true;
     unsigned char vec;
-    for (size_t p = stack_bottom; p >= page && p - page >= target; ) {
-        p -= page;
-        if (!mincore(reinterpret_cast<void*>(p), page, &vec)) {
-            if (in_stack) {
-                stack_bottom = p;
-                continue;
+    while (stack_bottom >= page && stack_bottom - page >= lowest) {
+        size_t p = stack_bottom - page;
+        if (mincore(reinterpret_cast<void*>(p), page, &vec)) {
+            if (errno != ENOMEM) {
+                return -1;
             }
-            // another mapping, at p
-            size_t lower = p + page > SIZE_MAX - gap ? SIZE_MAX : p + page + gap;
-            size_t room = top > lower ? top - lower : 0;
-            if (room < size) {
-                size = room;
-            }
-            return 0;
+            break;
         }
-        if (errno != ENOMEM) {
-            return -1;
-        }
-        in_stack = false;
+        stack_bottom = p;
+    }
+    if (top - stack_bottom < size) {
+        size = top - stack_bottom;
     }
     return 0;
 }
@@ -1138,15 +1141,17 @@ static int q_linux_scan_primary_stack(size_t pos, size_t top, size_t& size, size
     - on Linux (glibc and musl): from the mapping that holds the position (\c /proc/self/maps) and, for a stack that
       does not grow, the thread's stack attributes; see q_primary_stack_bounds().  The mapping that holds the
       program's file name (see below) is the process's stack, which grows, also where it is not labeled so (under
-      valgrind).  The stack guard gap is taken from
-      the kernel's command line (\c /proc/cmdline).  Without \c /proc, for the main thread: the top of the stack is
-      the end of the page of the program's file name (\c AT_EXECFN), the last string at the top of the stack, and the
-      room below the stack is checked page by page (see q_linux_scan_primary_stack()); for another thread: its stack
-      attributes.  musl's \c pthread_getattr_np() reports only the part of the main thread's stack that is mapped so
-      far, and its top below the strings of the arguments and environment, so it is not used for the main thread
+      valgrind).  The stack guard gap is taken from the kernel's command line (\c /proc/cmdline); where it is not
+      known, only the mapped part of the main thread's stack is used.  Without \c /proc, for the main thread: the
+      top of the stack is the end of the page of the program's file name (\c AT_EXECFN), the last string at the top
+      of the stack, and only the mapped part of the stack below it is used, as the stack guard gap is not known (see
+      q_linux_mapped_primary_stack()); for another thread: its stack attributes.  musl's \c pthread_getattr_np()
+      reports only the part of the main thread's stack that is mapped so far, and its top below the strings of the
+      arguments and environment, so it is not used for the main thread
     - on Darwin: \c pthread_get_stackaddr_np(), whose size (\c pthread_get_stacksize_np()) bounds the size as well
     - otherwise: the thread's stack attributes, whose size bounds the size as well; where the platform has no
-      interface for them, the size limit below the position, which is not verified (as before qore#8031)
+      interface for them, an estimate: the size limit below the position, which is not verified (as before
+      qore#8031; see qore#8103)
 
     @param pos the current stack position
     @param size the stack size limit of the thread: its stack resource limit or the size assumed for it; set to the
@@ -1158,7 +1163,8 @@ static size_t q_get_primary_stack_top(size_t pos, size_t& size) {
 #ifdef __linux__
     size_t page = q_primary_stack_page_size();
     bool main_thread = static_cast<pid_t>(syscall(SYS_gettid)) == getpid();
-    size_t gap = q_linux_stack_guard_gap(page);
+    bool gap_known = false;
+    size_t gap = q_linux_stack_guard_gap(page, gap_known);
     QoreStackMapping m;
     bool have_mapping = false;
     {
@@ -1192,16 +1198,16 @@ static size_t q_get_primary_stack_top(size_t pos, size_t& size) {
     }
 #endif
     size_t top = 0;
-    if (!q_primary_stack_bounds(pos, size, main_thread, have_mapping ? &m : nullptr, gap, attr_base, attr_top,
-            top)) {
-        printd(5, "q_get_primary_stack_top() pos: %llx top: %llx mapping: %d main: %d gap: %lld size: %lld\n",
+    if (!q_primary_stack_bounds(pos, size, main_thread, have_mapping ? &m : nullptr, gap, gap_known,
+            attr_base, attr_top, top)) {
+        printd(5, "q_get_primary_stack_top() pos: %llx top: %llx mapping: %d main: %d gap: %lld (%s) size: %lld\n",
             (unsigned long long)pos, (unsigned long long)top, (int)have_mapping, (int)main_thread, (int64)gap,
-            (int64)size);
+            gap_known ? "known" : "not known", (int64)size);
         return top;
     }
 #ifdef QORE_HAVE_AT_EXECFN
-    // without /proc, for the main thread: the top of the stack from the program's file name, and the room below the
-    // stack checked page by page
+    // without /proc, for the main thread: the top of the stack from the program's file name, and the mapped part of
+    // the stack below it, as the stack guard gap is not known
     if (main_thread && !have_mapping && execfn && execfn_top > pos) {
         top = execfn_top;
         if (top - pos >= size) {
@@ -1210,7 +1216,7 @@ static size_t q_get_primary_stack_top(size_t pos, size_t& size) {
                 (unsigned long long)pos, (unsigned long long)top);
             return q_primary_stack_exhausted(pos, size);
         }
-        if (!q_linux_scan_primary_stack(pos, top, size, gap)) {
+        if (!q_linux_mapped_primary_stack(pos, top, size)) {
             if (top - pos >= size) {
                 return q_primary_stack_exhausted(pos, size);
             }
@@ -1250,8 +1256,9 @@ static size_t q_get_primary_stack_top(size_t pos, size_t& size) {
         return top;
     }
 #else
-    // no interface gives the bounds of the stack on this platform: the size limit below the position, as before
-    // qore#8031, as an exhausted stack would leave every program without a stack
+    // no interface gives the bounds of the stack on this platform: an ESTIMATE, not verified bounds: the size limit
+    // below the position, as before qore#8031, as an exhausted stack would leave every program without a stack (see
+    // qore#8103 for the porting gap)
     printd(5, "q_get_primary_stack_top() pos: %llx: no stack bounds on this platform\n", (unsigned long long)pos);
     return pos;
 #endif
@@ -1285,7 +1292,7 @@ DLLLOCAL int q_dbg_stack_guard_gap(const char* cmdline, size_t page_size, size_t
     @return 0 if the bounds were determined, -1 if not, or where they are not determined so (not Linux)
 */
 DLLLOCAL int q_dbg_primary_stack_bounds(const char* maps, size_t maps_len, size_t pos, size_t& size,
-        bool main_thread, size_t gap, size_t attr_base, size_t attr_top, size_t& top) {
+        bool main_thread, size_t gap, bool gap_known, size_t attr_base, size_t attr_top, size_t& top) {
 #if defined(QORE_PRIMARY_STACK_FROM_TOP) && defined(__linux__)
     QoreStackMapping m;
     bool have_mapping = false;
@@ -1297,8 +1304,8 @@ DLLLOCAL int q_dbg_primary_stack_bounds(const char* maps, size_t maps_len, size_
         ON_BLOCK_EXIT(fclose, f);
         have_mapping = !q_find_stack_mapping(f, pos, m);
     }
-    return q_primary_stack_bounds(pos, size, main_thread, have_mapping ? &m : nullptr, gap, attr_base, attr_top,
-        top);
+    return q_primary_stack_bounds(pos, size, main_thread, have_mapping ? &m : nullptr, gap, gap_known, attr_base,
+        attr_top, top);
 #else
     (void)maps;
     (void)maps_len;
@@ -1306,11 +1313,37 @@ DLLLOCAL int q_dbg_primary_stack_bounds(const char* maps, size_t maps_len, size_
     (void)size;
     (void)main_thread;
     (void)gap;
+    (void)gap_known;
     (void)attr_base;
     (void)attr_top;
     (void)top;
     return -1;
 #endif
+}
+
+//! The stack size assumed for the initial thread where its stack has no size limit, or the limit cannot be read
+#define QORE_PRIMARY_STACK_DEFAULT_SIZE (8 * 1024 * 1024)
+
+//! Returns the stack size limit of the initial thread from its stack resource limit (\c RLIMIT_STACK)
+/** A limit of 0 is a limit: the main thread's stack cannot grow, so it is exhausted (see q_get_primary_stack_top());
+    a thread whose stack does not grow uses the size of its own stack instead.  Without a limit (\c RLIM_INFINITY),
+    or if it cannot be read, the size is QORE_PRIMARY_STACK_DEFAULT_SIZE (the main thread's stack is extended
+    automatically; on Alpine Linux get_stack_size() reports 128 KB for it)
+
+    @param have true if the limit was read
+    @param cur the soft limit
+    @param infinite true if the soft limit is \c RLIM_INFINITY
+*/
+static size_t q_primary_stack_size_limit(bool have, uint64_t cur, bool infinite) {
+    if (!have || infinite) {
+        return QORE_PRIMARY_STACK_DEFAULT_SIZE;
+    }
+    return cur > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(cur);
+}
+
+//! Test hook of dbg_primary_stack_size_limit(); see q_primary_stack_size_limit()
+DLLLOCAL size_t q_dbg_primary_stack_size_limit(bool have, uint64_t cur, bool infinite) {
+    return q_primary_stack_size_limit(have, cur, infinite);
 }
 
 static int initial_thread = -1;
@@ -2008,25 +2041,16 @@ public:
                 stack_size = 1024 * 1024;
 #else
 #ifdef HAVE_GETRLIMIT
-                // use rlimit to determine the main thread\s stack size
+                // the stack resource limit; RLIM_INFINITY means "no limit" (common in containers with
+                // `ulimit -s unlimited`), and a limit of 0 is a limit (qore#8031)
                 rlimit rl;
-                // RLIM_INFINITY means "no limit" (common in containers with
-                // `ulimit -s unlimited`). Using it as a size would underflow
-                // stack_limit below, so fall through to the 8MB default.
-                if (!getrlimit(RLIMIT_STACK, &rl) && rl.rlim_cur
-                        && rl.rlim_cur != RLIM_INFINITY) {
-                    stack_size = rl.rlim_cur;
-                    printd(5, "rlimit: stack size: %lld bytes\n", (int64)rl.rlim_cur);
-                } else
+                bool have_rlimit = !getrlimit(RLIMIT_STACK, &rl);
+                stack_size = q_primary_stack_size_limit(have_rlimit, have_rlimit ? static_cast<uint64_t>(rl.rlim_cur)
+                    : 0, have_rlimit && rl.rlim_cur == RLIM_INFINITY);
+#else
+                stack_size = q_primary_stack_size_limit(false, 0, false);
 #endif
-                {
-                    // all other knows OSes use an 8MB stack for the main thread
-                    // Linux extends the main stack automatically, but the default is MB
-                    // on Alpine Linux get_stack_size() will report a 128K stack size, so we hardcode it here
-                    // in case it's too small
-                    stack_size = 8 * 1024 * 1024;
-                    printd(5, "stack size: %lld (%lld)\n", (int64)stack_size, (int64)(get_stack_size()));
-                }
+                printd(5, "stack size: %lld (%lld)\n", (int64)stack_size, (int64)(get_stack_size()));
 #endif
                 // issue #4392: add 64K of additional stack in the primary thread
                 stack_guard += QORE_PRIMARY_THREAD_EXTRA_STACK_GUARD;

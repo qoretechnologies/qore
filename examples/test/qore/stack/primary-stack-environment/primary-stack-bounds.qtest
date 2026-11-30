@@ -71,6 +71,9 @@ class PrimaryStackBoundsTest inherits QUnit::Test {
         addTestCase("the main thread's stack, which grows", \mainStackTest());
         addTestCase("a stack that does not grow", \fixedStackTest());
         addTestCase("no bounds", \noBoundsTest());
+        addTestCase("a stack guard gap that is not known", \unknownGapTest());
+        addTestCase("the pathname of the process's stack", \stackPathnameTest());
+        addTestCase("the stack size limit from RLIMIT_STACK", \sizeLimitTest());
         set_return_value(main());
     }
 
@@ -130,11 +133,12 @@ class PrimaryStackBoundsTest inherits QUnit::Test {
             "exhausted: at the size limit");
         assertEq(<StackBounds>{"top": pos, "size": 0}, bounds(maps, pos, 32 * KB, True, Gap),
             "exhausted: past the size limit");
-        # the mapping below leaves less room than the depth of the position: exhausted
+        # a mapping within the gap below the stack (placed with MAP_FIXED): the stack cannot grow, but its mapped part
+        # is usable
         near = sprintf("%x-%x rw-p 00000000 00:00 0", StackFrom - 2 * MB, StackFrom - Gap + 100 * KB);
         maps = (near, stack).join("\n") + "\n";
-        assertEq(<StackBounds>{"top": pos, "size": 0}, bounds(maps, pos, 8 * MB, True, Gap),
-            "exhausted: no room below");
+        assertEq(<StackBounds>{"top": StackTop, "size": StackTop - StackFrom}, bounds(maps, pos, 8 * MB, True, Gap),
+            "a mapping within the gap");
 
         # the main thread on a stack of its own, which does not grow: the mapping bounds the size below the position
         string own = "7f2000000000-7f2000100000 rw-p 00000000 00:00 0";
@@ -197,19 +201,81 @@ class PrimaryStackBoundsTest inherits QUnit::Test {
             "another thread without bounds");
     }
 
+    #! without the kernel's command line (no /proc, or one that is empty), the stack guard gap is not known: a
+    #! mapping below the stack, however far, can stop the stack's growth, so only the mapped part of the stack is used
+    unknownGapTest() {
+        string stack = sprintf("%x-%x rw-p 00000000 00:00 0                          [stack]", StackFrom, StackTop);
+        int pos = StackTop - 64 * KB;
+        # a mapping far below
+        string maps = (LowMapping, stack).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": StackTop, "size": StackTop - StackFrom}, bounds(maps, pos, 8 * MB, True),
+            "a mapping far below");
+        # a mapping 4 MB below
+        string near = sprintf("%x-%x rw-p 00000000 00:00 0", StackTop - 5 * MB, StackTop - 4 * MB);
+        maps = (LowMapping, near, stack).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": StackTop, "size": StackTop - StackFrom}, bounds(maps, pos, 8 * MB, True),
+            "a mapping 4 MB below");
+        # the size limit is still the limit where it is smaller than the mapped part
+        assertEq(<StackBounds>{"top": StackTop, "size": 100 * KB}, bounds(maps, pos, 100 * KB, True),
+            "the size limit within the mapped part");
+        # no mapping below: no gap applies
+        assertEq(<StackBounds>{"top": StackTop, "size": 8 * MB}, bounds(stack + "\n", pos, 8 * MB, True),
+            "no mapping below");
+        # a stack that does not grow needs no gap
+        int from = 0x7f1000800000;
+        int to = 0x7f1000a00000;
+        maps = (LowMapping, sprintf("%x-%x rw-p 00000000 00:00 0", from, to)).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": to, "size": 2 * MB}, bounds(maps, to - 32 * KB, 8 * MB, False, NOTHING, from,
+            to), "a thread stack");
+    }
+
+    #! only a mapping whose pathname is exactly "[stack]" is the process's stack, which grows
+    stackPathnameTest() {
+        int pos = StackTop - 64 * KB;
+        foreach string path in ("/usr/lib/x[stack]", "/usr/lib/[stack]", "[stack]x", "[stack:1234]", "[stack] (deleted)") {
+            string line = sprintf("%x-%x rw-p 00000000 08:01 99                         %s", StackFrom, StackTop,
+                path);
+            string maps = (LowMapping, line).join("\n") + "\n";
+            # a stack that does not grow, which the main thread switched to: the size limit below the position,
+            # within the mapping
+            assertEq(<StackBounds>{"top": pos, "size": pos - StackFrom}, bounds(maps, pos, 8 * MB, True, Gap),
+                sprintf("pathname %y", path));
+        }
+        # the process's stack, also with no space before the pathname's padding and with no newline at the end
+        foreach string line in (sprintf("%x-%x rw-p 00000000 00:00 0 [stack]", StackFrom, StackTop),
+                sprintf("%x-%x rw-p 00000000 00:00 0                          [stack]", StackFrom, StackTop)) {
+            assertEq(<StackBounds>{"top": StackTop, "size": 8 * MB}, bounds((LowMapping, line).join("\n"), pos,
+                8 * MB, True, Gap), sprintf("line %y", line));
+        }
+    }
+
+    #! RLIMIT_STACK gives the size limit of the main thread's stack, also when it is 0; without a limit, or if it
+    #! cannot be read, the size is 8 MB
+    sizeLimitTest() {
+        assertEq(0, call_function("dbg_primary_stack_size_limit", True, 0, False), "a limit of 0");
+        assertEq(MB, call_function("dbg_primary_stack_size_limit", True, MB, False), "1 MB");
+        assertEq(8 * MB, call_function("dbg_primary_stack_size_limit", True, 0, True), "unlimited");
+        assertEq(8 * MB, call_function("dbg_primary_stack_size_limit", False, 0, False), "not read");
+        # with a limit of 0, the process's stack is exhausted
+        string stack = sprintf("%x-%x rw-p 00000000 00:00 0 [stack]", StackFrom, StackTop);
+        int pos = StackTop - 64 * KB;
+        assertEq(<StackBounds>{"top": pos, "size": 0}, bounds(stack + "\n", pos,
+            call_function("dbg_primary_stack_size_limit", True, 0, False), True, Gap), "exhausted with a limit of 0");
+    }
+
     #! returns the stack guard gap that the kernel command line sets (dbg_stack_guard_gap())
     private static *int gap(string cmdline, int page_size) {
         return call_function("dbg_stack_guard_gap", cmdline, page_size);
     }
 
-    #! returns the bounds from the given mappings, or nothing (dbg_primary_stack_bounds())
-    private static *hash<auto> rawBounds(string maps, int pos, int size, bool main_thread, int gap, int attr_base,
+    #! returns the bounds from the given mappings, or nothing (dbg_primary_stack_bounds()); no gap: not known
+    private static *hash<auto> rawBounds(string maps, int pos, int size, bool main_thread, *int gap, int attr_base,
             int attr_top) {
         return call_function("dbg_primary_stack_bounds", maps, pos, size, main_thread, gap, attr_base, attr_top);
     }
 
     #! returns the bounds from the given mappings, thread kind, gap and attributes
-    private hash<StackBounds> bounds(string maps, int pos, int size, bool main_thread, int gap, int attr_base = 0,
+    private hash<StackBounds> bounds(string maps, int pos, int size, bool main_thread, *int gap, int attr_base = 0,
             int attr_top = 0) {
         *hash<auto> h = rawBounds(maps, pos, size, main_thread, gap, attr_base, attr_top);
         assertEq(Type::Hash, h.type(), "bounds determined");
