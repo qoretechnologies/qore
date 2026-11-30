@@ -2031,15 +2031,27 @@ public class HttpAsyncSocketIoController {
             return;
         }
 
-        auto save = target.saveDispatchContext();
+        auto save;
+        # registered before the dispatch context is saved, so that it also runs when the save raises an exception:
+        # the body is removed when it is called, so it is still there only if the save failed (qore#8116)
         on_exit {
             Priv::running_dispatch = NOTHING;
-            # a target that the request deleted (qore#7996) is no value: it has no context to restore
-            if (target) {
+            if (exists body) {
+                # the target was deleted by another thread after it was taken above, so that the call of its
+                # saveDispatchContext() raised an exception: the body runs without it, as for a target deleted before
+                # (see runIncompleteHandlerTask()), so that a request is refused, and other work runs once; the
+                # exception of the call is still the task's.  A target that exists raised the exception itself: its
+                # body does not run, and it has no context to restore
+                if (!target) {
+                    runIncompleteHandlerTask(remove body);
+                }
+            } else if (target) {
+                # a target that the request deleted (qore#7996) is no value: it has no context to restore
                 target.restoreDispatchContext(save);
             }
         }
-        body();
+        save = target.saveDispatchContext();
+        (remove body)();
     }
 
     #! Runs a task of submitToHandlerPool() whose target was deleted (qore#8091), or logs a task without its body
@@ -6657,7 +6669,10 @@ public class HttpAsyncSocketIoController {
         # the dispatch that this thread runs, which a drain that the cancel waits for ends (see waitDrain())
         Priv::running_dispatch = dispatch_counter;
         on_exit endRunningDispatch(uh, dispatch_counter);
-        # a target that was deleted (no value) has no preparation to cancel: its request is refused (qore#8091)
+        # a target that was deleted (no value) has no preparation to cancel: its request is refused (qore#8091).
+        # close_sock is always True here: an HTTP/1.1 dispatch is made only from the states of a TCP connection
+        # (handleHeaderComplete(), handleBodyComplete()), never from those of an HTTP/3 listener, whose requests are
+        # dispatched, and refused, by handleHttp3Request() (qore#8016, qore#8116)
         if (!target && close_sock && sock) {
             canceled = True;
             refuseHttp1RequestOfDeletedTarget(uh, sock, conn_info.listener, conn_info.cx);
@@ -7351,6 +7366,12 @@ public class HttpAsyncSocketIoController {
             }
             try { is.unassignThread(); } catch () {}
             remove result.input_stream;
+            # the stream's code (read() runs Qore code in this thread) can have deleted the target, which is no value
+            # for its class type then (qore#7760): the response was sent, and the connection ends cleanly (qore#8116)
+            if (!target) {
+                endStreamedResponseOfDeletedTarget(uh, sock, linfo, cx, after_send);
+                return;
+            }
             notifyResponseSent(target, after_send, True);
 
             # Response fully sent.  Either keep-alive or close.
@@ -7665,6 +7686,48 @@ public class HttpAsyncSocketIoController {
         if (after_send) {
             dispatchResponseSendResult(target, after_send, sent);
         }
+    }
+
+    #! Ends an HTTP/1.x connection whose response this handler-pool thread sent itself, and whose target was deleted
+    #! meanwhile (qore#8116)
+    /** An InputStream response that the I/O thread cannot send is sent by the handler-pool thread, whose stream code
+        can delete the target.  The response was sent completely: it is reported as sent (the after_send callback runs
+        once, as it must), and the connection, which cannot be kept without its target, is closed with a lingering
+        close, so that the client gets the whole response: an immediate close with unread data from the client (a
+        pipelined request, for example) resets the connection, which can cut the response off.  A target that answers
+        nothing (Priv::DeletedTargetRefusal) takes the deleted one's place in the report and in the connection's
+        entry, as neither can have no target.  A method of its own, so that the path of the response has no code for
+        this case; raises no exception
+
+        @param uh the connection's unique hash
+        @param sock the connection's socket
+        @param linfo the connection (hash<HttpActiveConnectionInfo>)
+        @param cx the connection's context
+        @param after_send the holder of the result's after_send callback, if it has one
+    */
+    private:internal endStreamedResponseOfDeletedTarget(string uh, Socket sock, auto linfo, hash<auto> cx,
+            *Priv::HttpAfterSendHolder after_send) {
+        *HttpAsyncTarget target;
+        try {
+            log(LoggerLevel::DEBUG, "the async target of %y was deleted after its response was sent: the connection "
+                "is closed", uh);
+            target = new Priv::DeletedTargetRefusal(self);
+            notifyResponseSent(target, after_send, True);
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                log(LoggerLevel::ERROR, "cannot report the response of %y, whose async target was deleted, as sent: "
+                    "%s: %s", uh, ex.err, ex.desc);
+            } catch () {
+            }
+        }
+        try {
+            if (target) {
+                lingeringClose(uh, sock, linfo.listener, cx, target, linfo.ssl ?? False);
+                return;
+            }
+        } catch () {
+        }
+        try { sock.close(); } catch () {}
     }
 
     #! Handles idle timeout
@@ -8391,7 +8454,7 @@ public class HttpAsyncSocketIoController {
             # a target that was deleted (no value) cannot take the task, and has no preparation to cancel: the request
             # is refused below with the same response (qore#8091)
             if (!dispatch_target) {
-                logRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id);
+                startRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id);
             } else {
                 log(LoggerLevel::ERROR, "Failed to submit HTTP/2 multiplexed handler for stream=%d "
                     "on %y: %s: %s", dispatch_stream_id, dispatch_uh, ex.err, ex.desc);
@@ -8689,7 +8752,7 @@ public class HttpAsyncSocketIoController {
             # a target that was deleted (no value) cannot take the task, and has no preparation to cancel: the request
             # is refused below with the same response (qore#8091)
             if (!dispatch_target) {
-                logRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id);
+                startRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id);
             } else {
                 log(LoggerLevel::ERROR, "Failed to submit HTTP/2 extended CONNECT handler for stream=%d "
                     "on %y: %s: %s", dispatch_stream_id, dispatch_uh, ex.err, ex.desc);
@@ -8718,8 +8781,11 @@ public class HttpAsyncSocketIoController {
         read (by another thread, or by its own code), in its preparation, before or after its task took it, cannot
         answer the request.  As for an HTTP/3 request (see Priv::DeletedTargetRefusal, qore#8016), the request is
         answered with 503 (Service Unavailable), which ends its stream, and is logged; the connection's other streams
-        go on.  The listener's accepts are stopped by its next accept, which takes the deleted target (qore#8011).  A
-        method of its own, so that its code is out of the path of every request; its own code raises no exception
+        go on: the connection's entry takes a target that refuses their requests in the place of the deleted one
+        (Priv::DeletedTargetRefusal), as the entry, whose target is read for each request and when the connection's
+        reading is resumed, cannot have a deleted target (qore#8116).  The listener's accepts are stopped by its next
+        accept, which takes the deleted target (qore#8011).  A method of its own, so that its code is out of the path
+        of every request; its own code raises no exception
 
         @param uh the connection's key
         @param sock the connection's socket
@@ -8731,7 +8797,8 @@ public class HttpAsyncSocketIoController {
     */
     private:internal refuseHttp2RequestOfDeletedTarget(string uh, Socket sock, int stream_id, bool resume = False,
             *Http2PollOperation h2op, *code<nothing()> cleanup_stream) {
-        logRefusalOfDeletedTarget(uh, stream_id);
+        # first, so that the connection's reading can be resumed, and its next requests are refused
+        startRefusalOfDeletedTarget(uh, stream_id);
         if (resume && h2op) {
             try {
                 resumeMultiplexedReading(h2op, uh, HttpConnectionState::Http2);
@@ -8754,11 +8821,33 @@ public class HttpAsyncSocketIoController {
         }
     }
 
-    #! Logs the refusal of an HTTP/2 request whose async target was deleted (qore#8091); raises no exception
-    private:internal logRefusalOfDeletedTarget(string uh, int stream_id) {
+    #! Replaces the deleted async target of a connection's entry with one that refuses its requests (qore#8116)
+    /** A deleted object is no value for its class type (qore#7760): an entry with a deleted target cannot be copied to
+        its type, which the resume of the connection's reading and the dispatch of its next request do, so that the
+        connection hung.  The lock is taken; an entry that is gone, or whose target exists, is not changed
+
+        @param uh the connection's key
+    */
+    private:internal replaceDeletedTargetOfConnection(string uh) {
+        AutoWriteLock al(m);
+        if (connections{uh} && !connections{uh}.target) {
+            connections{uh}.target = new Priv::DeletedTargetRefusal(self);
+        }
+    }
+
+    #! Starts the refusal of an HTTP/2 request whose async target was deleted: logs it (qore#8091), and replaces the
+    #! connection's deleted target (see replaceDeletedTargetOfConnection(), qore#8116); raises no exception
+    /** Called before the connection's reading is resumed, so that the resume, and the connection's next requests, find
+        a target that refuses them
+    */
+    private:internal startRefusalOfDeletedTarget(string uh, int stream_id) {
         try {
             log(LoggerLevel::ERROR, "the async target of HTTP/2 stream %d on %y was deleted: the request is refused",
                 stream_id, uh);
+        } catch () {
+        }
+        try {
+            replaceDeletedTargetOfConnection(uh);
         } catch () {
         }
     }
