@@ -3281,6 +3281,8 @@
       program initialized the library in a thread with its own stack storage; it crashed the process, as the stack
       limit was not derived from the bounds of the stack (see get_stack_size();
       <a href="https://github.com/qoretechnologies/qore/issues/8031">issue 8031</a>)
+    - copying a @ref list_type "list" now releases the partially built copy if an element cannot be copied because
+      memory is exhausted (<a href="https://github.com/qoretechnologies/qore/issues/7950">issue 7950</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
