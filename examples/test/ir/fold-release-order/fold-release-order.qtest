@@ -29,6 +29,13 @@
     exception unwinds the expression (QoreIRIteratorCreateInstruction::exit_release_temps); the compiled modes released
     them after them, with the statement's temporaries.
 
+    issue #7974: a fold over a fused pipeline (map and select stages over an iterator) released its accumulator and
+    element in another order than the AST interpreter when its expression or a stage raised with no handler in the
+    function, and its element, the value of the last stage, when the next value of the stage replaced it, after the
+    next element, also on the normal path and with a handler; the input of a stage that raises (the element, or the
+    value of the stage before it) is now released before the accumulator, the fold's values as for a fold over an
+    iterator, and the element before the next element is taken.
+
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
     body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
     destructor, before a raise, in a foreach statement, in two and three operators (two and three maps with their
@@ -126,6 +133,70 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "foldl_before_first: catch NEXT",
             "foldl_on_error: rel ba1; rel ba2; on_error; catch BODY",
             "foldl_on_exit: rel bb1; rel bb2; on_exit; catch BODY",
+            "pf_map: rel pa1; rel pa2; rel pa1x; rel pa2x; catch BODY",
+            "pf_map3: rel pb1; rel pb2; rel pb1x; rel pb2x; rel pb3; rel pb1x+pb2x; rel pb3x; catch BODY",
+            "pf_stage: rel pc1; rel pc2; rel pc1x; rel pc2x; rel pc3; rel pc1x+pc2x; catch STAGE",
+            "pf_stage2: rel pd1; rel pd2; rel pd1x; catch STAGE",
+            "pf_sel: rel pe1; rel pe2; rel pe3; rel pe1+pe2; catch BODY",
+            "pf_sel_fold: rel pf1; rel pf2; rel pf1+pf2; rel pf3; catch BODY",
+            "pf_first: rel pg1; rel pg2; rel pg1x; rel pg2x; catch BODY",
+            "pf_first3: rel ph1; rel ph2; rel ph1x; rel ph3; rel ph2x; rel ph3x; catch BODY",
+            "pf_coalesce: rel pi1; rel pi2; rel pi1x; catch STAGE",
+            "pf_args: rel pj1; rel pj2; rel pj1x; rel pj2x; rel pj3; rel pj1x+pj2x; rel pj3x; catch BODY",
+            "pf_args_stage: rel pk1; rel pk2; rel pk1x; rel pk2x; rel pk3; rel pk1x+pk2x; catch STAGE",
+            "pf_two_maps: rel pl1; rel pl1x; rel pl2; rel pl2x; rel pl1xx; rel pl2xx; catch BODY",
+            "pf_two_maps_inner: rel pm1; rel pm1x; rel pm2; rel pm1xx; catch STAGE",
+            "pf_two_maps_outer: rel pn1; rel pn1x; rel pn2; rel pn2x; rel pn1xx; rel pn2xx; rel pn3; rel pn3x;"
+                " rel pn1xx+pn2xx; catch STAGE",
+            "pf_three_maps: rel po1; rel po1x; rel po1xx; rel po2; rel po2x; rel po2xx; rel po1xxx; rel po2xxx;"
+                " rel po3; rel po3x; rel po3xx; rel po1xxx+po2xxx; rel po3xxx; catch BODY",
+            "pf_sel_map: rel pp1; rel pp2; rel pp1x; rel pp2x; rel pp3; rel pp1x+pp2x; rel pp3x; catch BODY",
+            "pf_sel_map_stage: rel pq1; rel pq2; rel pq1x; rel pq2x; rel pq3; rel pq1x+pq2x; catch STAGE",
+            "pf_map_sel: rel pr1; rel pr2; rel pr1x; rel pr2x; rel pr3; rel pr1x+pr2x; rel pr3x; catch BODY",
+            "pf_map_sel_stage: rel ps1; rel ps2; rel ps1x; rel ps2x; rel ps3; rel ps3x; rel ps1x+ps2x; catch BODY",
+            "pf_map_sel_map: rel pt1; rel pt1x; rel pt2; rel pt2x; rel pt1xx; rel pt2xx; rel pt3; rel pt3x;"
+                " rel pt1xx+pt2xx; rel pt3xx; catch BODY",
+            "pf_sel_skip: rel pu1; rel pu2; rel pu3; rel pu1x; rel pu3x; catch BODY",
+            "pf_two_sels: rel py1; rel py2; rel py3; rel py1+py2; catch BODY",
+            "pf_takewhile: rel pz1; rel pz2; rel pz3; rel pz1+pz2; catch BODY",
+            "pf_takewhile_map: rel qg1; rel qg2; rel qg1x; rel qg2x; rel qg3; rel qg1x+qg2x; rel qg3x; catch BODY",
+            "pf_map_select: rel qh1; rel qh2; rel qh1x; rel qh2x; rel qh3; rel qh1x+qh2x; catch BODY",
+            "pf_map_select_fold: rel qi1; rel qi2; rel qi1x; rel qi2x; rel qi3; rel qi1x+qi2x; rel qi3x; catch BODY",
+            "pf_take: rel qj1; rel qj2; rel qj1x; rel qj2x; catch BODY",
+            "pf_sel_loop: rel qk01; rel qk02; rel qk01+qk02; rel qk03; rel qk01+qk02+qk03; rel qk12; rel qk11;"
+                " catch BODY",
+            "pf_sel_temp: rel tql1; rel tql2; rel ql1; rel ql2; rel tql3; rel ql3; rel ql1+ql2; catch BODY",
+            "pf_sel_temp_handler: rel tqm1; rel tqm2; rel qm1; rel qm2; rel tqm3; rel qm3; rel qm1+qm2; inner catch",
+            "pf_sel_nested: rel qr2; rel qr1; catch BODY",
+            "pf_sel_dismiss: rel qn2; rel qn1; catch DIVISION-BY-ZERO",
+            "pf_sel_map_dismiss: rel qo1; rel qo2; rel qo2x; rel qo1x; catch DIVISION-BY-ZERO",
+            "pf_sel_fold_dismiss: rel qp1; rel qp2; catch DIVISION-BY-ZERO",
+            "pf_map_fold_dismiss: rel qq1; rel qq2; rel qq1x; rel qq2x; catch DIVISION-BY-ZERO",
+            "pf_local: rel pw1; rel pw2; rel pv; catch BODY",
+            "pf_local_assigned: rel px1; rel px2; rel px1x; rel px2x; catch BODY",
+            "pf_nested: rel qb1; rel qb2; rel qa1; rel qa2; rel qa1x; rel qa2x; rel iterator qa; rel qb1y; rel qb2y;"
+                " rel iterator qb; catch BODY",
+            "pf_nested_outer: rel qd1; rel qd2; rel qc1; rel qc2; rel qc1x; rel qc2x; rel iterator qc; rel qc1x+qc2x;"
+                " rel qd1y; rel qd2y; rel iterator qd; catch BODY",
+            "pf_in_map: rel qe1; rel qe2; rel qe1x; rel qe2x; rel qe3; rel qe1x+qe2x; rel qe3x; rel iterator qe;"
+                " rel qf1; rel iterator qf; catch BODY",
+            "pf_map_handler: rel ra1; rel ra2; rel ra1x; rel ra2x; inner catch",
+            "pf_stage_handler: rel rb1; rel rb2; rel rb1x; rel rb2x; rel rb3; rel rb1x+rb2x; inner catch",
+            "pf_sel_handler: rel rc1; rel rc2; rel rc3; rel rc1+rc2; inner catch",
+            "pf_first_handler: rel rd1; rel rd2; rel rd1x; rel rd2x; inner catch",
+            "pf_two_maps_handler: rel re1; rel re1x; rel re2; rel re2x; rel re1xx; rel re2xx; rel re3; rel re3x;"
+                " rel re1xx+re2xx; inner catch",
+            "pf_normal: rel sa1; rel sa2; rel sa1x; rel sa2x; rel sa3; rel sa1x+sa2x; rel sa3x;"
+                " result sa1x+sa2x+sa3x; rel sa1x+sa2x+sa3x",
+            "pf_normal_first: rel sb1; rel sb2; rel sb1x; rel sb3; rel sb2x; result sb3x; rel sb3x",
+            "pf_normal_add: rel sc1; rel sc2; rel sc1x; rel sc2x; rel sc3; rel sc1x+sc2x; rel sc3x;"
+                " result sc1x+sc2x+sc3x; rel sc1x+sc2x+sc3x",
+            "pf_normal_two_maps: rel sd1; rel sd1x; rel sd2; rel sd2x; rel sd1xx; rel sd2xx; rel sd3; rel sd3x;"
+                " rel sd1xx+sd2xx; rel sd3xx; result sd1xx+sd2xx+sd3xx; rel sd1xx+sd2xx+sd3xx",
+            "pf_normal_sel_map: rel se1; rel se2; rel se3; rel se1x; rel se3x; result se1x+se3x; rel se1x+se3x",
+            "pf_normal_local: rel sp01; rel sp02; rel sp03; rel so+so; result so+so+so; rel so+so+so; rel sp11;"
+                " rel sp12; rel sp13; rel so+so; result so+so+so; rel so+so+so; rel so",
+            "pf_normal_sel: rel sf1; rel sf2; rel sf1+sf2; rel sf3; result sf1+sf2+sf3; rel sf1+sf2+sf3",
             "foldl_dismiss: rel at1; rel at2; catch DIVISION-BY-ZERO",
         );
 

@@ -25774,6 +25774,12 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     // list, which it releases before the pipeline's cleanup (qore#5883)
     QoreIRBasicBlock* fold_expr_exception_block = nullptr;
     std::vector<QoreIRValue> fold_expr_exception_values;
+    // the element that a fold's expression gets (the value of the last stage), which the frame's exit releases after
+    // the accumulator and before the iterator when the expression raises with no handler in the function (qore#7974)
+    QoreIRValue fold_exit_element;
+    // the temporaries of the fold's expression, which the frame's exit releases before the fold's values when the
+    // expression raises with no handler in the function (see QoreIRIteratorCreateInstruction::exit_release_temps)
+    std::vector<QoreIRValue> fold_expr_temps;
 
     auto lower_predicate = [&](const QoreValue* pred, const QoreProgramLocation* pred_loc, QoreIRValue element_val,
             QoreIRValue index_val) -> QoreIRValue {
@@ -25795,11 +25801,12 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     // the fold expression runs with (accumulator, element) as the implicit argument list also at run time only when
     // it needs it, decided once before it is lowered, as for foldl and foldr (qore#5691)
     bool fold_expr_needs_context = root.fold_expr && qore_ir_body_needs_implicit_context(*root.fold_expr, 2);
-    auto lower_fold_expr = [&](QoreIRValue accum_val, QoreIRValue element_val) -> QoreIRValue {
+    // the expression is lowered in a temp scope of its own if \a scoped is set to true
+    auto lower_fold_expr = [&](QoreIRValue accum_val, QoreIRValue element_val, bool* scoped) -> QoreIRValue {
         assert(root.fold_expr);
         if (fold_expr_needs_context) {
             return lowerWithImplicitArgs(accum_val, element_val, QoreIRValue(), loc, nullptr, error,
-                [&]() { return lowerElementExpression(*root.fold_expr, loc, error); });
+                [&]() { return lowerElementExpression(*root.fold_expr, loc, error, scoped); });
         }
 
         VirtualImplicitContext saved = virtual_implicit;
@@ -25809,7 +25816,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         virtual_implicit.active = true;
         virtual_implicit.runtime = false;
 
-        QoreIRValue fold_result = lowerElementExpression(*root.fold_expr, loc, error);
+        QoreIRValue fold_result = lowerElementExpression(*root.fold_expr, loc, error, scoped);
 
         virtual_implicit = saved;
         return fold_result;
@@ -26162,6 +26169,54 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             }
         }
     }
+    // a fold with no exception cleanup of its own (no handler of the function encloses it) whose element, the input of
+    // a predicate stage after the last stage that gives a value of its own, can hold an object: the AST interpreter
+    // releases the element before the accumulator when the predicate raises an exception (the stage's functional
+    // iterator holds it), and after it when the fold's expression raises one (the fold's argument list holds it), so
+    // the predicate's exception goes to a block that releases the element and then leaves the function, and the
+    // frame's exit releases the fold's values (see QoreIRIteratorCreateInstruction::exit_release_values) after it,
+    // which finds the element released (qore#7974)
+    size_t fold_pred_first_stage = stages.size();
+    if (!pipeline_cleanup.get() && root_foldl && !root_string_join) {
+        fold_pred_first_stage = 0;
+        for (size_t i = 0; i < stages.size(); ++i) {
+            if (stages[i].kind == LazyPipelineStage::Map || stages[i].kind == LazyPipelineStage::MapSelect) {
+                fold_pred_first_stage = i + 1;
+            }
+        }
+    }
+    QoreIRBasicBlock* fold_pred_exception_block = nullptr;
+    QoreIRValue fold_pred_element;
+    // lowers the predicate of the stage \a i, whose input is \a element: with the block above as its exception target
+    // if the input is the fold's element
+    auto lower_stage_predicate = [&](size_t i, const QoreValue* pred, QoreIRValue element,
+            const QoreTypeInfo* element_type, QoreIRValue index_val) -> QoreIRValue {
+        if (i < fold_pred_first_stage || !qore_ir_type_may_hold_object(element_type)) {
+            return lower_predicate(pred, stages[i].loc, element, index_val);
+        }
+        if (!fold_pred_exception_block) {
+            fold_pred_exception_block = createBlock("stream.fused.fold.predicate.exception");
+            if (!fold_pred_exception_block) {
+                error = "IR builder failed to create the fused fold predicate exception block";
+                return QoreIRValue();
+            }
+            fold_pred_element = element;
+        }
+        // no stage after the first one checked gives a value of its own
+        assert(fold_pred_element.id == element.id);
+        struct TargetScope {
+            std::vector<QoreIRBasicBlock*>& stack;
+            TargetScope(std::vector<QoreIRBasicBlock*>& s, QoreIRBasicBlock* b) : stack(s) {
+                stack.push_back(b);
+            }
+            ~TargetScope() {
+                stack.pop_back();
+            }
+        } target_scope(exception_stack, fold_pred_exception_block);
+        // the raise releases nothing before the block runs, as in a pipeline with a cleanup of its own
+        UnmarkedExceptionTempScope pred_scope(builder, true);
+        return lower_predicate(pred, stages[i].loc, element, index_val);
+    };
     // records the value of a map stage for its release (see stage_values), unless it is the element or a value of
     // an earlier stage, or it cannot hold an object, whose release cannot be observed.  A fold uses the values of its
     // last map stages, which its accumulator can be: they are released by the code that uses them, or replaced by
@@ -26283,7 +26338,8 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             }
             case LazyPipelineStage::StreamTakeWhile:
             case LazyPipelineStage::StreamTakeUntil: {
-                QoreIRValue pred_bool = lower_predicate(stage.primary, stage.loc, element_val, state.stage_indices[i]);
+                QoreIRValue pred_bool = lower_stage_predicate(i, stage.primary, element_val, element_value_type,
+                    state.stage_indices[i]);
                 if (!pred_bool.isValid()) {
                     return QoreIRValue();
                 }
@@ -26312,7 +26368,8 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
                 break;
             }
             case LazyPipelineStage::Select: {
-                QoreIRValue pred_bool = lower_predicate(stage.primary, stage.loc, element_val, state.stage_indices[i]);
+                QoreIRValue pred_bool = lower_stage_predicate(i, stage.primary, element_val, element_value_type,
+                    state.stage_indices[i]);
                 if (!pred_bool.isValid()) {
                     return QoreIRValue();
                 }
@@ -26500,6 +26557,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             // an exception that the fold's expression raises releases the fold's argument list, the accumulator and
             // then the element, first, as the AST interpreter's fold does, and then the pipeline's values (see
             // fold_expr_exception_block)
+            fold_exit_element = element_val;
             if (pipeline_cleanup.get() && !fold_expr_exception_block) {
                 fold_expr_exception_block = createBlock("stream.fused.fold.expr.exception");
                 if (!fold_expr_exception_block) {
@@ -26511,12 +26569,23 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             if (fold_expr_exception_block) {
                 exception_stack.push_back(fold_expr_exception_block);
             }
-            fold_result = lower_fold_expr(state.fold_accum, element_val);
+            QoreIRBasicBlock* fold_expr_block = builder.getBlock();
+            size_t fold_expr_block_count = builder.getFunction()->blocks.size();
+            bool fold_expr_scoped = false;
+            fold_result = lower_fold_expr(state.fold_accum, element_val, &fold_expr_scoped);
             if (fold_expr_exception_block) {
                 exception_stack.pop_back();
             }
             if (!fold_result.isValid()) {
                 return QoreIRValue();
+            }
+            // the temporaries of the fold's expression, which the AST interpreter releases while an exception unwinds
+            // the expression (the source of an inner fold, a temporary that a method is called on), before the fold's
+            // argument list, when it evaluates the expression in a temp scope of the element (qore#7976, see
+            // lowerFoldlNative()); taken before the exception paths of the loop are added
+            if (!pipeline_cleanup.get() && fold_expr_scoped) {
+                fold_expr_temps = qore_ir_fold_body_temps(*builder.getFunction(), fold_expr_block,
+                    fold_expr_block_count, {state.fold_accum, element_val, fold_result});
             }
             fold_exit_block = builder.getBlock();
         }
@@ -26637,6 +26706,20 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         }), stage_values.end());
     }
     next_inst->release_values = stage_values;
+    // a fold's element, a value of its last map stages, is released with the values of the stages before the next
+    // element is taken, as the AST interpreter's fold releases its argument list once its expression has given the
+    // next accumulator, and not when the next value of the stage replaces it, after that element and the stages'
+    // values for it, which a stage that raises with no handler in the function left in their slots (qore#7974); a
+    // value that the accumulator's Phi took over left its slot, and one that the Phi or a call took a reference of its
+    // own to keeps it
+    if (fold_exit_element.isValid()) {
+        for (const QoreIRValue& v : fold_last_values) {
+            if (v.id != next_inst->result.id && std::none_of(next_inst->release_values.begin(),
+                    next_inst->release_values.end(), [&v](const QoreIRValue& rv) { return rv.id == v.id; })) {
+                next_inst->release_values.push_back(v);
+            }
+        }
+    }
 
     for (size_t i = 0; i < stage_phis.size(); ++i) {
         if (i && !(i % 100) && qore_check_cancel(nullptr, "fused streaming incoming lowering")) {
@@ -26880,6 +26963,15 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     // the values of the stages that can hold an object, and the pipeline's value, which can be a value of the last
     // stage
     std::vector<QoreIRValue> cleanup_values = stage_values;
+    // the values of a fold's last map stages, in the order of the stages: the input of the map stage that raises the
+    // exception, which the AST interpreter's functional map iterator holds while it evaluates its value, is released
+    // before the accumulator (qore#7974)
+    for (const QoreIRValue& v : fold_last_values) {
+        if (v.id != element_val.id && std::none_of(cleanup_values.begin(), cleanup_values.end(),
+                [&v](const QoreIRValue& cv) { return cv.id == v.id; })) {
+            cleanup_values.push_back(v);
+        }
+    }
     if (std::find_if(cleanup_values.begin(), cleanup_values.end(),
             [&](const QoreIRValue& v) { return v.id == element_val.id; }) == cleanup_values.end()
             && qore_ir_type_may_hold_object(element_value_type)) {
@@ -26919,6 +27011,61 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         }
     }
     pipeline_cleanup.finish(iter_val, owned_source, cleanup_element, result_list, loc, cleanup_values, partial_values);
+    // with no exception cleanup of its own (no handler of the function encloses it), an exception that a fold's
+    // expression raises leaves the function: the frame's exit releases the fold's argument list, the accumulator and
+    // then the element, before the iterator, as the AST interpreter's fold does; one that a stage raises finds the
+    // element of the fold's last call released already (see release_values above), and releases the input of the
+    // stage, which the AST interpreter's functional iterator of the stage holds, and then the accumulator (qore#7974,
+    // see lowerFoldlNative() and QoreIRIteratorCreateInstruction::exit_release_values, whose last value is the
+    // element)
+    if (!pipeline_cleanup.get() && fold_accum_phi && fold_exit_element.isValid()) {
+        std::vector<QoreIRValue> values = qore_ir_value_release_order(*builder.getFunction(),
+            {fold_accum_phi->result}, fold_exit_element);
+        values.push_back(fold_exit_element);
+        // the inputs of the stages: the iterator's element and the values of the map stages, each released on its own
+        // (a temp scope of its own, see QoreIRIteratorCreateInstruction::exit_release_temps) and before the fold's
+        // values; only the input of the stage that raised the exception is in its slot then, as each map stage
+        // releases its input once it has its value (see release_stage_input), and none is when the fold's
+        // expression raises it.  The fold's element, the input of a predicate stage after the last map stage, is
+        // released by the predicate's exception block (see fold_pred_exception_block).  The temporaries of the
+        // fold's expression come first; none is in its slot while a stage runs
+        std::vector<QoreIRValue> temps = std::move(fold_expr_temps);
+        auto add_input = [&](QoreIRValue v) {
+            if (!v.isValid() || v.id == fold_exit_element.id
+                    || std::any_of(values.begin(), values.end(), [&v](const QoreIRValue& ev) { return ev.id == v.id; })
+                    || std::any_of(temps.begin(), temps.end(), [&v](const QoreIRValue& tv) { return tv.id == v.id; })) {
+                return;
+            }
+            if (!temps.empty()) {
+                temps.push_back(QoreIRValue());
+            }
+            temps.push_back(v);
+        };
+        // the element of a list of values that hold no objects is not released (see qore_ir_observable_release())
+        add_input(base_source_element_type ? qore_ir_observable_release(iter_element, base_source_element_type)
+            : iter_element);
+        for (const QoreIRValue& v : stage_values) {
+            add_input(v);
+        }
+        for (const QoreIRValue& v : fold_last_values) {
+            add_input(v);
+        }
+        iter_inst->exit_release_values = std::move(values);
+        iter_inst->exit_release_temps = std::move(temps);
+    }
+    // the exception block of the predicates that check the fold's element: it releases the element, which the
+    // predicate's functional iterator holds, and the exception leaves the function, whose exit releases the fold's
+    // accumulator, as the AST interpreter does (see fold_pred_first_stage)
+    if (fold_pred_exception_block) {
+        // an exception path: its releases have no region handler (qore#6072)
+        FunctionalLoopExceptionCleanup::SuspendRegion suspend(builder);
+        QoreIRBasicBlock* after_block = builder.getBlock();
+        builder.getFunction()->moveBlockToEnd(fold_pred_exception_block);
+        builder.setBlock(fold_pred_exception_block);
+        builder.createReleaseOwnedTemp(fold_pred_element, loc)->exception_cleanup_release = true;
+        builder.createRethrow(nullptr, loc)->synthetic = true;
+        builder.setBlock(after_block);
+    }
     builder.setBlock(final_block);
     auto* result_phi = builder.createPhi(final_incoming, loc);
     // a pipeline that stops before its iterator is exhausted (a take, takewhile or takeuntil stage, or first, any and

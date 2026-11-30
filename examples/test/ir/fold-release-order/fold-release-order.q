@@ -3,9 +3,9 @@
 %allow-weak-references
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
 # accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
-# (qore#7930, qore#7976).  With the argument "debug", the cases run with a debugger attached, so that the functions of
-# an AOT executable run their debug IR, the frames hold the values of their returns, and the debugger dismisses the
-# DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the function goes on after it)
+# (qore#7930, qore#7976, qore#7974).  With the argument "debug", the cases run with a debugger attached, so that the
+# functions of an AOT executable run their debug IR, the frames hold the values of their returns, and the debugger
+# dismisses the DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the function goes on after it)
 
 our list<string> log;
 
@@ -320,6 +320,191 @@ sub foldl_on_exit() {
     on_exit log += "on_exit";
     auto r = foldl f($2, "bb2"), new It("bb");
 }
+# a fold over a fused pipeline (map and select stages over an iterator) whose expression or stage raises, with and
+# without a handler in the function, and on the normal path: the fold's element, the value of its last stage, is
+# released when the fold's expression has given the next accumulator, and the frame's exit releases the accumulator
+# and then the element before the iterator (qore#7974)
+H sub m(H h, string name) { if (h.n == name) { throw "STAGE"; } return new H(h.n + "x"); }
+sub pf_map() { auto r = foldl g($1.n, $2.n, "pa2x"), (map new H($1.n + "x"), new It("pa")); }
+sub pf_map3() { auto r = foldl g($1.n, $2.n, "pb3x"), (map new H($1.n + "x"), new It("pb")); }
+sub pf_stage() { auto r = foldl g($1.n, $2.n, "none"), (map m($1, "pc3"), new It("pc")); }
+sub pf_stage2() { auto r = foldl g($1.n, $2.n, "none"), (map m($1, "pd2"), new It("pd")); }
+sub pf_sel() { auto r = foldl g($1.n, $2.n, "none"), (select new It("pe"), b($1, "pe3")); }
+sub pf_sel_fold() { auto r = foldl g($1.n, $2.n, "pf3"), (select new It("pf"), b($1, "none")); }
+# the first element is the accumulator: the element itself ($2), and given to a call with the accumulator
+sub pf_first() { auto r = foldl f($2, "pg2x"), (map new H($1.n + "x"), new It("pg")); }
+sub pf_first3() { auto r = foldl f($2, "ph3x"), (map new H($1.n + "x"), new It("ph")); }
+sub pf_coalesce() { auto r = foldl ($1 ?? f($2, "none")), (map m($1, "pi2"), new It("pi")); }
+sub pf_args() { auto r = foldl g2($1, $2, "pj3x"), (map new H($1.n + "x"), new It("pj")); }
+sub pf_args_stage() { auto r = foldl g2($1, $2, "none"), (map m($1, "pk3"), new It("pk")); }
+# two and three map stages, a map before and after a select
+sub pf_two_maps() { auto r = foldl g($1.n, $2.n, "pl2xx"), (map m($1, "none"), (map m($1, "none"), new It("pl"))); }
+sub pf_two_maps_inner() {
+    auto r = foldl g($1.n, $2.n, "none"), (map m($1, "none"), (map m($1, "pm2"), new It("pm")));
+}
+sub pf_two_maps_outer() {
+    auto r = foldl g($1.n, $2.n, "none"), (map m($1, "pn3x"), (map m($1, "none"), new It("pn")));
+}
+sub pf_three_maps() {
+    auto r = foldl g($1.n, $2.n, "po3xxx"), (map m($1, "none"), (map m($1, "none"), (map m($1, "none"),
+        new It("po"))));
+}
+sub pf_sel_map() { auto r = foldl g($1.n, $2.n, "pp3x"), (map m($1, "none"), (select new It("pp"), b($1, "none"))); }
+sub pf_sel_map_stage() {
+    auto r = foldl g($1.n, $2.n, "none"), (map m($1, "pq3"), (select new It("pq"), b($1, "none")));
+}
+sub pf_map_sel() { auto r = foldl g($1.n, $2.n, "pr3x"), (select (map m($1, "none"), new It("pr")), b($1, "none")); }
+sub pf_map_sel_stage() {
+    auto r = foldl g($1.n, $2.n, "none"), (select (map m($1, "none"), new It("ps")), b($1, "ps3x"));
+}
+sub pf_map_sel_map() {
+    auto r = foldl g($1.n, $2.n, "pt3xx"), (map m($1, "none"), (select (map m($1, "none"), new It("pt")),
+        b($1, "none")));
+}
+# a select that skips an element
+sub pf_sel_skip() {
+    auto r = foldl g($1.n, $2.n, "pu3x"), (map m($1, "none"), (select new It("pu"), $1.n != "pu2"));
+}
+# two selects, a takewhile, a map with a select expression and a take stage
+sub pf_two_sels() {
+    auto r = foldl g($1.n, $2.n, "none"), (select (select new It("py"), b($1, "none")), b($1, "py3"));
+}
+sub pf_takewhile() { auto r = foldl g($1.n, $2.n, "none"), (takewhile b($1, "pz3"), new It("pz")); }
+sub pf_takewhile_map() {
+    auto r = foldl g($1.n, $2.n, "qg3x"), (takewhile b($1, "none"), (map m($1, "none"), new It("qg")));
+}
+sub pf_map_select() { auto r = foldl g($1.n, $2.n, "none"), (map m($1, "none"), new It("qh"), b($1, "qh3")); }
+sub pf_map_select_fold() { auto r = foldl g($1.n, $2.n, "qi3x"), (map m($1, "none"), new It("qi"), b($1, "none")); }
+sub pf_take() { auto r = foldl g($1.n, $2.n, "qj2x"), (map m($1, "none"), (take 2, new It("qj"))); }
+# a fold over a select whose predicate raises in the second iteration of a loop
+sub pf_sel_loop() {
+    for (int i = 0; i < 2; ++i) {
+        auto r = foldl g($1.n, $2.n, "none"), (select new It("qk" + i), b($1, i ? "qk12" : "none"));
+    }
+}
+# a select whose predicate raises with a temporary of its own, with and without a handler, and folds whose predicate
+# or expression raises an exception that the debugger dismisses (see foldl_dismiss)
+sub pf_sel_temp() {
+    auto r = foldl g($1.n, $2.n, "none"), (select new It("ql"), new H("t" + $1.n).raise("tql3") != "");
+}
+sub pf_sel_temp_handler() {
+    try {
+        auto r = foldl g($1.n, $2.n, "none"), (select new It("qm"), new H("t" + $1.n).raise("tqm3") != "");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub pf_sel_nested() {
+    auto r = foldl g($1.n, $2.n, "none"), (select new It("qr"),
+        (map ($1.n == "qr2" ? g("x", "y", "y") : $1), ($1,)).size() > 0);
+}
+sub pf_sel_dismiss() {
+    int zero = 0;
+    auto r = foldl g($1.n, $2.n, "none"), (select new It("qn"), $1.n == "qn2" ? (1 / zero) : 1);
+    log += "after";
+}
+sub pf_sel_map_dismiss() {
+    int zero = 0;
+    auto r = foldl g($1.n, $2.n, "none"), (select (map new H($1.n + "x"), new It("qo")),
+        $1.n == "qo2x" ? (1 / zero) : 1);
+    log += "after";
+}
+sub pf_sel_fold_dismiss() {
+    int zero = 0;
+    auto r = foldl ($2.n == "qp2" ? (1 / zero) : $2), (select new It("qp"), True);
+    log += "after";
+}
+sub pf_map_fold_dismiss() {
+    int zero = 0;
+    auto r = foldl ($2.n == "qq2x" ? (1 / zero) : $2), (map new H($1.n + "x"), new It("qq"));
+    log += "after";
+}
+# values read from locals: a map stage that gives a local, and one that a select's predicate assigns
+sub pf_local() {
+    H l = new H("pv");
+    auto r = foldl g($1.n, $2.n, "pv"), (map l, new It("pw"));
+}
+sub pf_local_assigned() {
+    H l;
+    auto r = foldl g($1.n, $2.n, "px2x"), (map l, (select new It("px"), b(l = new H($1.n + "x"), "none")));
+}
+# nested: a fold over a pipeline in the expression of a fold over a pipeline, and in a map
+sub pf_nested() {
+    auto r = foldl g($1.n, (foldl g($1.n, $2.n, "qa2x"), (map new H($1.n + "x"), new LIt("qa"))).n, "none"),
+        (map new H($1.n + "y"), new LIt("qb"));
+}
+sub pf_nested_outer() {
+    auto r = foldl g($1.n, (foldl g($1.n, $2.n, "none"), (map new H($1.n + "x"), new LIt("qc"))).n, "qc1x+qc2x"),
+        (map new H($1.n + "y"), new LIt("qd"));
+}
+sub pf_in_map() {
+    list r = map (foldl g($1.n, $2.n, "qe3x"), (map new H($1.n + "x"), new LIt("qe", 3))), new LIt("qf", 2);
+}
+# a handler in the function
+sub pf_map_handler() {
+    try {
+        auto r = foldl g($1.n, $2.n, "ra2x"), (map new H($1.n + "x"), new It("ra"));
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub pf_stage_handler() {
+    try {
+        auto r = foldl g($1.n, $2.n, "none"), (map m($1, "rb3"), new It("rb"));
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub pf_sel_handler() {
+    try {
+        auto r = foldl g($1.n, $2.n, "none"), (select new It("rc"), b($1, "rc3"));
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub pf_first_handler() {
+    try {
+        auto r = foldl f($2, "rd2x"), (map new H($1.n + "x"), new It("rd"));
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub pf_two_maps_handler() {
+    try {
+        auto r = foldl g($1.n, $2.n, "none"), (map m($1, "re3x"), (map m($1, "none"), new It("re")));
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+# the normal path
+sub pf_normal() {
+    auto r = foldl g($1.n, $2.n, "none"), (map new H($1.n + "x"), new It("sa"));
+    log += "result " + r.n;
+}
+sub pf_normal_first() { auto r = foldl $2, (map new H($1.n + "x"), new It("sb")); log += "result " + r.n; }
+sub pf_normal_add() {
+    auto r = foldl new H($1.n + "+" + $2.n), (map new H($1.n + "x"), new It("sc"));
+    log += "result " + r.n;
+}
+sub pf_normal_two_maps() {
+    auto r = foldl g($1.n, $2.n, "none"), (map m($1, "none"), (map m($1, "none"), new It("sd")));
+    log += "result " + r.n;
+}
+sub pf_normal_sel_map() {
+    auto r = foldl g($1.n, $2.n, "none"), (map m($1, "none"), (select new It("se"), $1.n != "se2"));
+    log += "result " + r.n;
+}
+sub pf_normal_local() {
+    H l = new H("so");
+    for (int i = 0; i < 2; ++i) {
+        auto r = foldl g($1.n, $2.n, "none"), (map l, new It("sp" + i));
+        log += "result " + r.n;
+    }
+}
+sub pf_normal_sel() {
+    auto r = foldl g($1.n, $2.n, "none"), (select new It("sf"), b($1, "none"));
+    log += "result " + r.n;
+}
 # a raise in the fold's own frame, which the debugger dismisses
 sub foldl_dismiss() {
     int zero = 0;
@@ -339,6 +524,14 @@ const Cases = (
     "foldl_dtor_raises", "foldl_acc_dtor_raises", "foldl_in_foreach", "foldl_ret", "foldl_arg", "foldl_in_maps",
     "foldl_in_three", "foldl_in_maps_iters", "foldl_in_maps_lists", "foldl_in_maps3", "foldl_in_maps_new",
     "foldl_in_maps_handler", "foldl_weak", "foldl_locals", "foldl_before_first", "foldl_on_error", "foldl_on_exit",
+    "pf_map", "pf_map3", "pf_stage", "pf_stage2", "pf_sel", "pf_sel_fold", "pf_first", "pf_first3", "pf_coalesce",
+    "pf_args", "pf_args_stage", "pf_two_maps", "pf_two_maps_inner", "pf_two_maps_outer", "pf_three_maps", "pf_sel_map",
+    "pf_sel_map_stage", "pf_map_sel", "pf_map_sel_stage", "pf_map_sel_map", "pf_sel_skip", "pf_two_sels",
+    "pf_takewhile", "pf_takewhile_map", "pf_map_select", "pf_map_select_fold", "pf_take", "pf_sel_loop", "pf_sel_temp",
+    "pf_sel_temp_handler", "pf_sel_nested", "pf_sel_dismiss", "pf_sel_map_dismiss", "pf_sel_fold_dismiss",
+    "pf_map_fold_dismiss", "pf_local", "pf_local_assigned", "pf_nested", "pf_nested_outer", "pf_in_map",
+    "pf_map_handler", "pf_stage_handler", "pf_sel_handler", "pf_first_handler", "pf_two_maps_handler", "pf_normal",
+    "pf_normal_first", "pf_normal_add", "pf_normal_two_maps", "pf_normal_sel_map", "pf_normal_local", "pf_normal_sel",
     "foldl_dismiss",
 );
 

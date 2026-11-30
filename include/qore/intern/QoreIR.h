@@ -4242,7 +4242,8 @@ public:
     //! Values that the frame's exit on an exception releases, in this order, before the iterator while it is active
     //! (restore_on_exception_exit is QoreIRExceptionExitRestore::BeforeHandlers): the accumulator of a fold (its Phi
     //! and the Phi's incoming values) and then its element, as the AST interpreter's fold releases its argument list
-    //! before its functional iterator when the exception unwinds it (qore#7930)
+    //! before its functional iterator when the exception unwinds it (qore#7930); the element of a fold over a fused
+    //! pipeline, the value of its last stage, is the last value (qore#7974)
     /** They are not operands: the loop defines them after this instruction, so the exit releases the reference that
         the frame holds in their slots, if any, as ReleaseOwnedTemp releases a temporary.  Only a fold with no
         exception cleanup of its own has them: with a handler of the function around it, its cleanup releases them.
@@ -4259,6 +4260,11 @@ public:
         qore_ir_order_exception_release() gives for them in this order, as the frame's exit orders the temporaries of a
         statement; a value whose slot holds no reference of the frame is left out.  Only a fold with no exception cleanup of its own has them, as the
         exit_release_values.
+
+        A fold over a fused pipeline gives the inputs of its stages after the temporaries of its expression, each in a
+        scope of its own: the iterator's element and the values of the map stages that a later stage gets, as the
+        AST interpreter's functional iterator of a stage that raises an exception releases its input before the
+        fold's argument list (qore#7974).
     */
     std::vector<QoreIRValue> exit_release_temps;
 };
