@@ -1104,6 +1104,13 @@ public:
         default behavior of the no-argument constructor) for anything else, notably
         interrupt/force-terminate checks, which must never be suppressed by a barrier
 
+        A @ref Policy lookup fails closed: for the code of a Program that a policy governs (a sandbox manager of its
+        own, or the policy manager of the code that created it), a lookup that resolves no policy gives a manager that
+        denies every access instead of no manager, so that a check written as
+        <tt>if (policy && !policy->checkFilesystemAccess(...))</tt> refuses the access; no manager is given only
+        for code that no policy governs (and while library code is initialized), which a module can therefore
+        treat as unrestricted (issue #6942)
+
         @since Qore 3.0
     */
     QoreSandboxManagerHelper(Purpose purpose);
