@@ -6624,6 +6624,49 @@ static T* qore_rt_thread_front_cache() {
     return cache.get();
 }
 
+//! The number of entries of a set of the front caches of the AOT path resolution (qore#8150)
+/** A front cache was direct-mapped by the address of the path: two paths of a request whose addresses gave the same
+    slot evicted each other at each use, so that the cost of a request depended on where the strings of unrelated code
+    were placed in the images (a class added to a module moved the rows of a request).  A set holds this many keys,
+    the most recently entered first, so that the paths that share a set do not evict each other
+*/
+static constexpr size_t QORE_RT_FRONT_CACHE_WAYS = 4;
+
+#ifdef DEBUG
+//! the lookups of the current thread that its front caches of the AOT path resolution did not answer (qore#8150)
+static thread_local uint64_t qore_rt_dbg_front_cache_miss_count = 0;
+
+//! Returns the number of the lookups of the current thread that its AOT path front caches did not answer (debug
+//! builds only; for tests, qore#8150)
+extern "C" DLLEXPORT uint64_t qore_rt_dbg_front_cache_misses() {
+    return qore_rt_dbg_front_cache_miss_count;
+}
+#endif
+
+//! Returns the first entry of the set of a key in a front cache of \a N entries (qore#8150)
+template <typename T, size_t N>
+static QORE_INTERN_ALWAYS_INLINE T* qore_rt_front_cache_set(T* cache, uintptr_t hash) {
+    static_assert(N % QORE_RT_FRONT_CACHE_WAYS == 0, "a front cache holds whole sets");
+    constexpr size_t sets = N / QORE_RT_FRONT_CACHE_WAYS;
+    static_assert(sets && !(sets & (sets - 1)), "the number of sets of a front cache is a power of two");
+    return cache + (hash & (sets - 1)) * QORE_RT_FRONT_CACHE_WAYS;
+}
+
+//! Returns the entry of a set that a new key takes (qore#8150)
+/** The entry of the same key (of an earlier generation or epoch) if \a same is not negative; else the set's entries
+    move down one place, the last one is dropped, and the first one is given
+*/
+template <typename T>
+static T* qore_rt_front_cache_take(T* set, int same) {
+    if (same >= 0) {
+        return set + same;
+    }
+    for (size_t i = QORE_RT_FRONT_CACHE_WAYS - 1; i > 0; --i) {
+        set[i] = std::move(set[i - 1]);
+    }
+    return set;
+}
+
 //! Resolves a hashdecl path of an AOT context for the receiver given, without the caches
 static const TypedHashDecl* qore_rt_resolve_hashdecl_path(QoreAOTContext* ctx, const char* hd_path,
         const QoreTypeInfo* receiver_type_info, ExceptionSink* xsink) {
@@ -6664,8 +6707,9 @@ static const TypedHashDecl* qore_rt_resolve_hashdecl_path_cached(QoreAOTContext*
         const QoreTypeInfo* receiver_type_info = nullptr;
         const TypedHashDecl* hd = nullptr;
     };
-    // large enough for the hashdecls that a request path uses, so that they do not evict each other (qore#7765)
-    static constexpr size_t HASHDECL_FRONT_CACHE_SIZE = 64;
+    // large enough for the hashdecls that a request path uses, so that they do not evict each other (qore#7765), in
+    // sets of QORE_RT_FRONT_CACHE_WAYS entries (qore#8150)
+    static constexpr size_t HASHDECL_FRONT_CACHE_SIZE = 32 * QORE_RT_FRONT_CACHE_WAYS;
     static constinit QoreEnvFlag disable_front_cache_env("QORE_DISABLE_AOT_HASHDECL_FRONT_CACHE");
     HashDeclFrontCacheEntry* front_cache = disable_front_cache_env.get()
         ? nullptr : qore_rt_thread_front_cache<HashDeclFrontCacheEntry, HASHDECL_FRONT_CACHE_SIZE>();
@@ -6673,18 +6717,30 @@ static const TypedHashDecl* qore_rt_resolve_hashdecl_path_cached(QoreAOTContext*
     hash ^= reinterpret_cast<uintptr_t>(receiver_type_info) >> 4;
     hash ^= ctx->hashdecl_cache_generation;
     // no front cache when it is disabled or cannot be allocated
-    HashDeclFrontCacheEntry* front_entry = front_cache
-        ? &front_cache[hash & (HASHDECL_FRONT_CACHE_SIZE - 1)] : nullptr;
-    const bool disable_front_cache = !front_entry;
-    if (!disable_front_cache
-            && front_entry->generation == ctx->hashdecl_cache_generation
-            && front_entry->epoch == epoch
-            && front_entry->path_address == hd_path
-            // Concrete paths come from AOT globals whose lifetime matches the context.
-            // Receiver-dependent debug/JIT paths also verify content across module reuse.
-            && (!receiver_dependent || front_entry->path == hd_path)
-            && front_entry->receiver_type_info == receiver_type_info) {
-        return front_entry->hd;
+    HashDeclFrontCacheEntry* front_set = front_cache
+        ? qore_rt_front_cache_set<HashDeclFrontCacheEntry, HASHDECL_FRONT_CACHE_SIZE>(front_cache, hash) : nullptr;
+    const bool disable_front_cache = !front_set;
+    // the entry of the same path and receiver that is out of date, which a new entry of the key replaces
+    int front_same = -1;
+    if (!disable_front_cache) {
+        for (size_t i = 0; i < QORE_RT_FRONT_CACHE_WAYS; ++i) {
+            const HashDeclFrontCacheEntry& e = front_set[i];
+            if (e.path_address != hd_path || e.receiver_type_info != receiver_type_info) {
+                continue;
+            }
+            if (e.generation == ctx->hashdecl_cache_generation
+                    && e.epoch == epoch
+                    // Concrete paths come from AOT globals whose lifetime matches the context.
+                    // Receiver-dependent debug/JIT paths also verify content across module reuse.
+                    && (!receiver_dependent || e.path == hd_path)) {
+                return e.hd;
+            }
+            front_same = static_cast<int>(i);
+            break;
+        }
+#ifdef DEBUG
+        ++qore_rt_dbg_front_cache_miss_count;
+#endif
     }
 
     // the context's map is keyed by the receiver's type and the serial of its class, which is never reused, so it
@@ -6704,6 +6760,7 @@ static const TypedHashDecl* qore_rt_resolve_hashdecl_path_cached(QoreAOTContext*
         auto i = ctx->hashdecl_path_cache.find(key);
         if (i != ctx->hashdecl_path_cache.end()) {
             if (!disable_front_cache) {
+                HashDeclFrontCacheEntry* front_entry = qore_rt_front_cache_take(front_set, front_same);
                 front_entry->generation = ctx->hashdecl_cache_generation;
                 front_entry->epoch = epoch;
                 front_entry->path_address = hd_path;
@@ -6731,6 +6788,7 @@ static const TypedHashDecl* qore_rt_resolve_hashdecl_path_cached(QoreAOTContext*
         qore_rt_aot_path_cache_add(ctx->hashdecl_path_cache, ctx->hashdecl_path_cache_order, std::move(key), hd);
     }
     if (!disable_front_cache) {
+        HashDeclFrontCacheEntry* front_entry = qore_rt_front_cache_take(front_set, front_same);
         front_entry->generation = ctx->hashdecl_cache_generation;
         front_entry->epoch = epoch;
         front_entry->path_address = hd_path;
@@ -7197,21 +7255,34 @@ static const QoreTypeInfo* qore_rt_resolve_full_type_path_cached(QoreAOTContext*
         const QoreTypeInfo* receiver_type_info = nullptr;
         const QoreTypeInfo* type_info = nullptr;
     };
-    // large enough for the types that a request path uses, so that they do not evict each other (qore#7765)
-    static constexpr size_t TYPE_PATH_FRONT_CACHE_SIZE = 64;
+    // large enough for the types that a request path uses, so that they do not evict each other (qore#7765), in sets
+    // of QORE_RT_FRONT_CACHE_WAYS entries (qore#8150)
+    static constexpr size_t TYPE_PATH_FRONT_CACHE_SIZE = 32 * QORE_RT_FRONT_CACHE_WAYS;
     TypePathFrontCacheEntry* front_cache =
         qore_rt_thread_front_cache<TypePathFrontCacheEntry, TYPE_PATH_FRONT_CACHE_SIZE>();
     uintptr_t hash = reinterpret_cast<uintptr_t>(type_path) >> 4;
     hash ^= reinterpret_cast<uintptr_t>(receiver_type_info) >> 4;
     hash ^= ctx->hashdecl_cache_generation;
     // no front cache when it cannot be allocated
-    TypePathFrontCacheEntry* front_entry = front_cache
-        ? &front_cache[hash & (TYPE_PATH_FRONT_CACHE_SIZE - 1)] : nullptr;
-    if (front_entry && front_entry->generation == ctx->hashdecl_cache_generation
-            && front_entry->epoch == epoch
-            && front_entry->path_address == type_path
-            && front_entry->receiver_type_info == receiver_type_info) {
-        return front_entry->type_info;
+    TypePathFrontCacheEntry* front_set = front_cache
+        ? qore_rt_front_cache_set<TypePathFrontCacheEntry, TYPE_PATH_FRONT_CACHE_SIZE>(front_cache, hash) : nullptr;
+    // the entry of the same path and receiver that is out of date, which a new entry of the key replaces
+    int front_same = -1;
+    if (front_set) {
+        for (size_t i = 0; i < QORE_RT_FRONT_CACHE_WAYS; ++i) {
+            const TypePathFrontCacheEntry& e = front_set[i];
+            if (e.path_address != type_path || e.receiver_type_info != receiver_type_info) {
+                continue;
+            }
+            if (e.generation == ctx->hashdecl_cache_generation && e.epoch == epoch) {
+                return e.type_info;
+            }
+            front_same = static_cast<int>(i);
+            break;
+        }
+#ifdef DEBUG
+        ++qore_rt_dbg_front_cache_miss_count;
+#endif
     }
 
     // the type of a signature type parameter depends on the instantiation of the current call, so it is not cached:
@@ -7231,8 +7302,9 @@ static const QoreTypeInfo* qore_rt_resolve_full_type_path_cached(QoreAOTContext*
         std::lock_guard<std::mutex> lock(ctx->type_path_cache_mutex);
         auto i = ctx->type_path_cache.find(key);
         if (i != ctx->type_path_cache.end()) {
-            if (front_entry) {
-                *front_entry = {ctx->hashdecl_cache_generation, epoch, type_path, receiver_type_info, i->second};
+            if (front_set) {
+                *qore_rt_front_cache_take(front_set, front_same) = {ctx->hashdecl_cache_generation, epoch, type_path,
+                    receiver_type_info, i->second};
             }
             return i->second;
         }
@@ -7247,8 +7319,9 @@ static const QoreTypeInfo* qore_rt_resolve_full_type_path_cached(QoreAOTContext*
         std::lock_guard<std::mutex> lock(ctx->type_path_cache_mutex);
         qore_rt_aot_path_cache_add(ctx->type_path_cache, ctx->type_path_cache_order, std::move(key), type_info);
     }
-    if (front_entry) {
-        *front_entry = {ctx->hashdecl_cache_generation, epoch, type_path, receiver_type_info, type_info};
+    if (front_set) {
+        *qore_rt_front_cache_take(front_set, front_same) = {ctx->hashdecl_cache_generation, epoch, type_path,
+            receiver_type_info, type_info};
     }
     // a builtin-only path is kept at its address, in a slot that is empty (a slot that another path holds is left
     // as it is, and that path keeps the slower cache)
