@@ -21121,8 +21121,10 @@ static std::vector<QoreIRValue> qore_ir_fold_exit_values(const QoreIRFunction& f
     accumulator.
 
     Native code holds the value of such a Phi in the slots of its incoming values (see
-    qore_ir_create_value_releases()): a release finds no slot of the Phi when the block is lowered before the Phi,
-    as the loop's header is, and is left out (see QoreIRToLLVM's ReleaseOwnedTemp)
+    qore_ir_create_value_releases()), except a Phi that owns its value in a cleanup slot of its own, as a Phi that
+    gives the element takes over the slot of the element's IteratorNext: the release empties that slot, which the
+    loop's header, lowered before the Phi, makes for it (see QoreIRToLLVM::getPhiTempCleanupSlot()), so that the
+    element is released before the next one is taken there too
 */
 static void qore_ir_insert_fold_phi_releases(QoreIRFunction& func, QoreIRBasicBlock* block,
         const QoreIRInstruction* next, const std::vector<QoreIRValue>& accum_phis,

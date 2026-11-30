@@ -77,6 +77,12 @@
     before a raise, chains of Phis, Phis that can give either value, a <tt>?*</tt> operator, and Phis that are the
     next accumulator.
 
+    issue #8089: native code (the JIT and AOT executables) released an element read through a Phi
+    (<tt>($3 ?? $2).n</tt>) after the next element was taken, and the last element of a foldr after the source list:
+    the Phi takes the element's slot over and kept it to its next value.  The release of the Phis before the next
+    element now empties that slot in native code too.  The fn_foldr_* and fn_*_new cases run a foldr over a list and
+    folds over an iterator that logs the creation of each element.
+
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
     body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
     destructor, before a raise, in a foreach statement, in two and three operators (two and three maps with their
@@ -355,6 +361,12 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "fn_result: rel mu2; rel mu3; result mu1; rel mu1",
             "fn_result_elem: rel mv1; rel mv2; result mv3; rel mv3",
             "fn_result_chain: rel mw1; rel mw2; result mw3; rel mw3",
+            "fn_foldr_both: rel my3+my2; rel my1; rel my2; rel my3; result my3+my2+my1; rel my3+my2+my1",
+            "fn_foldr_elem: rel mz3+mz2; rel mz1; rel mz2; rel mz3; result mz3+mz2+mz1; rel mz3+mz2+mz1",
+            "fn_elem_new: new na1; new na2; rel na1; rel na2; new na3; rel na1+na2; rel na3; result na1+na2+na3;"
+                " rel na1+na2+na3",
+            "fn_both_new: new nb1; new nb2; rel nb1; rel nb2; new nb3; rel nb1+nb2; rel nb3; result nb1+nb2+nb3;"
+                " rel nb1+nb2+nb3",
         );
 
         #! the line of the case that the debugger dismisses with a debugger attached (the "debug" argument)

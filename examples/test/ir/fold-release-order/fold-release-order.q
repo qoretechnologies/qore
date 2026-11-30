@@ -881,6 +881,23 @@ sub fn_ternary() { auto r = foldl g(($3 ? $3 : $1).n, $2.n, "none"), new It("mt"
 sub fn_result() { auto r = foldl ($3 ?? $1), new It("mu"); log += "result " + r.n; }
 sub fn_result_elem() { auto r = foldl ($3 ?? $2), new It("mv"); log += "result " + r.n; }
 sub fn_result_chain() { auto r = foldl (($3 ?? $2) ?? $1), new It("mw"); log += "result " + r.n; }
+# foldr whose expression reads the element through a Phi, and the elements of an iterator that logs their creation:
+# each element is released before the next one is taken, also by native code, whose Phi of the element takes the
+# element's slot over (qore#8089)
+sub fn_foldr_both() { auto r = foldr g(($3 ?? $1).n, ($3 ?? $2).n, "none"), ahl("my"); log += "result " + r.n; }
+sub fn_foldr_elem() { auto r = foldr g($1.n, ($3 ?? $2).n, "none"), ahl("mz"); log += "result " + r.n; }
+#! an iterator that logs the creation of each element
+class NIt inherits It {
+    constructor(string pp, int m = 3) : It(pp, m) {
+    }
+
+    auto getValue() {
+        log += "new " + p + i;
+        return new H(p + i);
+    }
+}
+sub fn_elem_new() { auto r = foldl g($1.n, ($3 ?? $2).n, "none"), new NIt("na"); log += "result " + r.n; }
+sub fn_both_new() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "none"), new NIt("nb"); log += "result " + r.n; }
 # a raise in the fold's own frame, which the debugger dismisses
 sub foldl_dismiss() {
     int zero = 0;
@@ -922,7 +939,8 @@ const Cases = (
     "fn_it", "fn_both", "fn_chain", "fn_either", "fn_first", "fn_list", "fn_list_both",
     "fn_tlist", "fn_lit", "fn_inner", "fn_sel",
     "fn_pf", "fn_pf_elem", "fn_pf_sel", "fn_foldr", "fn_h", "fn_raise", "fn_raise_h", "fn_empty", "fn_ternary",
-    "fn_result", "fn_result_elem", "fn_result_chain",
+    "fn_result", "fn_result_elem", "fn_result_chain", "fn_foldr_both", "fn_foldr_elem", "fn_elem_new",
+    "fn_both_new",
     "foldl_dismiss",
 );
 
