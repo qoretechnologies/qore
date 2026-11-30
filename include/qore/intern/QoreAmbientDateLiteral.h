@@ -31,7 +31,8 @@
 #ifndef QORE_AMBIENT_DATE_LITERAL_H
 #define QORE_AMBIENT_DATE_LITERAL_H
 
-#include <qore/DateTimeNode.h>
+// DateTimeNode.h and the public headers it includes need the declarations that Qore.h includes before them
+#include <qore/Qore.h>
 
 // qcc keeps the civil fields as spelled, even when the compiler's zone has a DST gap at that time.
 struct QoreAmbientDateLiteral final : DateTimeNode {
