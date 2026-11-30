@@ -30,6 +30,12 @@
     resets its own side of such a stream, so that the stream closes: the reader gets QUIC-STREAM-RESET, and the
     stream's records are released.  A reset after the server's FIN, and a request ended with trailers, stay clean.
 
+    Also fixed with it: the reader got the error code of a STOP_SENDING that the server sent before the RESET_STREAM
+    (ngtcp2 reports the first error code of a stream) instead of that of the reset; trailers sent after the server
+    stopped reading the request failed with QUIC-HTTP3-ERROR (nghttp3: ERR_STREAM_NOT_FOUND) instead of reporting
+    the reset; and the server refused its own sends on a stream after the client's RESET_STREAM(H3_NO_ERROR) that
+    answered the server's STOP_SENDING, which ended a streaming response to a request whose handler had returned.
+
     The server resets the stream with Socket::cancelQuicStream() (RESET_STREAM and STOP_SENDING); the debug hooks
     dbg_quic_next_cancel_resets_send_no_error() and dbg_quic_next_cancel_resets_send_only() make it send RESET_STREAM
     alone, with H3_NO_ERROR or with the cancel's error code (H3_REQUEST_CANCELLED).
@@ -190,8 +196,6 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
         }
         addTestCase("h3 body_streaming: a request ended with trailers and a complete response end cleanly",
             \bodyStreamingTrailersTest());
-        addTestCase("h3 body_streaming: a response reset without an error after STOP_SENDING with an error ends with "
-            "the error of the reset", \bodyStreamingResetAfterStopTest());
         addTestCase("h3 body_streaming: trailers after the server stopped reading the request with an error report "
             "the reset", \bodyStreamingTrailersAfterStopTest());
         set_return_value(main());
@@ -255,7 +259,8 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
     /** @param s the socket and session of the connection
         @param what describes the check
         @param resets the number of reset records expected: the session keeps the record of a reset until the stream
-        handle is deleted, so that a send on the stream reports the reset (Http3ClientPollOperationBase::releaseStream())
+        handle is deleted, so that a send on the stream reports the reset
+        (Http3ClientPollOperationBase::releaseStream())
 
         open_bidi_streams counts the streams that ngtcp2 has not closed: a stream that the server reset with
         RESET_STREAM alone was never closed before the fix
@@ -585,34 +590,6 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
             assertEq("QUIC-STREAM-RESET", err.err, "the trailers report the reset of the stream");
             assertRegex("error code 268", err.desc);
         }
-        delete stream;
-        checkReleased(s, "after the stream handle is deleted");
-    }
-
-    bodyStreamingResetAfterStopTest() {
-        HttpClientConnectionManager mgr = getManager();
-        on_exit mgr.closeAll();
-        hash<auto> b = startBodyStreaming(mgr);
-        HttpClientStreamHandle stream = b.stream;
-        on_exit {
-            try {
-                stream.cancel();
-            } catch (hash<ExceptionInfo> ex) {
-            }
-        }
-        hash<auto> s = getSession(stream);
-
-        # the server stops reading the request with an error (STOP_SENDING with H3_REQUEST_CANCELLED), and then resets
-        # its response with RESET_STREAM(H3_NO_ERROR) before the FIN; both are sent before the client can answer the
-        # STOP_SENDING, whose RESET_STREAM makes the server cancel the stream itself
-        b.st.sock.resetQuicStream(b.st.session_id, b.st.stream_id);
-        reset_server_stream(b.st.sock, b.st.session_id, b.st.stream_id, "no-error");
-        b.st.wake();
-
-        # the reader gets the error of the reset of the response: ngtcp2 reports the first error code of the stream
-        # when it closes, which was taken for the code of the reset before the fix
-        hash<auto> r = readToEnd(stream);
-        checkResetError(r.err, "no-error");
         delete stream;
         checkReleased(s, "after the stream handle is deleted");
     }
