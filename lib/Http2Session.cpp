@@ -2311,6 +2311,35 @@ std::unique_ptr<Http2StreamInfo> Http2Session::takeStreamingHeadersReadyCopy() {
     return nullptr;
 }
 
+bool Http2Session::takeStreamingUndelivered(int32_t stream_id, std::unique_ptr<Http2StreamInfo>& headers,
+        std::vector<char>& body) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    auto it = streams.find(stream_id);
+    if (it == streams.end() || !it->second->streaming || it->second->is_connect) {
+        return false;
+    }
+    Http2StreamInfo& info = *it->second;
+    // the header precedes the data, as in the read pass (see takeStreamingHeadersReadyCopy())
+    if (info.headers_complete && !info.headers_streamed) {
+        // the body is not copied: it is taken below
+        std::vector<char> tmp;
+        tmp.swap(info.body);
+        try {
+            headers = std::make_unique<Http2StreamInfo>(info);
+        } catch (...) {
+            info.body.swap(tmp);
+            throw;
+        }
+        info.body.swap(tmp);
+        info.headers_streamed = true;
+        printd(5, "takeStreamingUndelivered(%d) header\n", stream_id);
+    }
+    body.clear();
+    body.swap(info.body);
+    printd(5, "takeStreamingUndelivered(%d) body: %zu bytes\n", stream_id, body.size());
+    return true;
+}
+
 bool Http2Session::isStreamClosed(int32_t stream_id) const {
     std::lock_guard<std::recursive_mutex> lg(m);
     auto it = streams.find(stream_id);
