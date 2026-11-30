@@ -3109,13 +3109,85 @@ QoreSandboxManagerHelper::QoreSandboxManagerHelper() {
     ptr = qore_find_thread_sandbox_manager_ref();
 }
 
+#ifdef DEBUG
+//! set by the debug hooks that drop the policy: the policy lookups of the thread find no policy (issues #6913, #6942)
+static thread_local bool qore_sandbox_dbg_drop_policy = false;
+
+bool qore_sandbox_dbg_set_drop_policy(bool drop) {
+    bool old = qore_sandbox_dbg_drop_policy;
+    qore_sandbox_dbg_drop_policy = drop;
+    return old;
+}
+#endif
+
+//! Returns a reference to a manager that denies every policy access, for code whose policy cannot be resolved
+static QoreSandboxManager* qore_ref_deny_all_sandbox_manager() {
+    // created once and kept for the life of the process: a manager with no rules and the default policy "deny"
+    static QoreSandboxManager* deny_all = new QoreSandboxManager();
+    deny_all->ref();
+    return deny_all;
+}
+
+#ifdef DEBUG
+//! Returns \a sm, or nullptr with its reference released while a debug hook drops the policy of the thread
+static QoreSandboxManager* qore_sandbox_dbg_filter_policy(QoreSandboxManager* sm) {
+    if (sm && qore_sandbox_dbg_drop_policy) {
+        sm->deref(nullptr);
+        return nullptr;
+    }
+    return sm;
+}
+#endif
+
+//! Returns the policy manager of code whose first policy lookup found none while sandboxed code exists in the process
+/** Fails closed in every build (issues #6913, #6942): the code of a Program governed by a policy (a sandbox manager
+    of its own, or the policy manager of the code that created it) is always governed by one; a policy barrier or an
+    applied sandbox context never lowers the sandbox of the Program that is running (see
+    find_thread_sandbox_stack_ref_intern()), so a lookup that resolves no policy for such code gives a manager that
+    denies every access instead of no manager, which would allow it; returns nullptr for code that no policy governs
+
+    Out of line and cold, so that the lookup of unrestricted code (QoreSandboxManagerHelper(Policy)) adds only the
+    test of the process-wide flag
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreSandboxManager* qore_find_thread_unresolved_policy_manager_ref() {
+    // the current Program, if any: a native thread has no thread data and no Program
+    QoreProgram* pgm = qore_thread_current_program_if_any();
+    // a sandbox manager of its own or the policy manager of the code that created it; not while library code is
+    // initialized: the policy walk does not look at the Program that loads it, whose sandbox does not govern the
+    // initialization (see QoreModuleInitSandboxBarrierHelper)
+    if (!pgm || !qore_program_has_policy_sandbox(pgm) || qore_module_init_library()) {
+        return nullptr;
+    }
+    // a manager set by another thread since the walk: the walk finds it now
+    QoreSandboxManager* sm = qore_find_thread_sandbox_policy_manager_ref();
+#ifdef DEBUG
+    sm = qore_sandbox_dbg_filter_policy(sm);
+#endif
+    if (sm) {
+        return sm;
+    }
+    // a governed Program whose policy cannot be resolved: every check is denied
+    printd(1, "qore_find_thread_unresolved_policy_manager_ref() pgm: %p policy unresolved; denying all\n", pgm);
+    return qore_ref_deny_all_sandbox_manager();
+}
+
 QoreSandboxManagerHelper::QoreSandboxManagerHelper(Purpose purpose) {
-    // a POLICY check honors an active policy barrier, so trusted infrastructure does not
-    // inherit a sandboxed caller's filesystem/network policy; every other purpose (notably
-    // interrupt/force-terminate) resolves unchanged
-    ptr = purpose == Policy
-        ? qore_find_thread_sandbox_policy_manager_ref()
-        : qore_find_thread_sandbox_manager_ref();
+    if (purpose != Policy) {
+        // every other purpose (notably interrupt/force-terminate) resolves the governing sandbox
+        ptr = qore_find_thread_sandbox_manager_ref();
+        return;
+    }
+    // a POLICY check honors an active policy barrier, so trusted infrastructure does not inherit a sandboxed caller's
+    // filesystem/network policy
+    ptr = qore_find_thread_sandbox_policy_manager_ref();
+#ifdef DEBUG
+    ptr = qore_sandbox_dbg_filter_policy(ptr);
+#endif
+    // and fails closed for the code of a Program that a policy governs (issue #6942); the common case of unrestricted
+    // code with no sandboxed code in the process costs one relaxed load
+    if (!ptr && qore_sandboxed_code_active()) {
+        ptr = qore_find_thread_unresolved_policy_manager_ref();
+    }
 }
 
 bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose purpose) {
