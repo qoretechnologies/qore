@@ -1508,6 +1508,31 @@ public:
     //! the number of lists in spare_implicit_argv
     unsigned spare_implicit_argv_count = 0;
 
+    //! returns true if a spare implicit argument list can be kept
+    DLLLOCAL bool canKeepSpareImplicitArgv() const {
+        return spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV;
+    }
+
+    //! keeps an empty implicit argument list for reuse; canKeepSpareImplicitArgv() must be true
+    DLLLOCAL void keepSpareImplicitArgv(QoreListNode* argv) {
+        assert(canKeepSpareImplicitArgv());
+        spare_implicit_argv[spare_implicit_argv_count++] = argv;
+#ifdef DEBUG
+        qore_dbg_spare_lists.fetch_add(1, std::memory_order_relaxed);
+#endif
+    }
+
+    //! takes a spare implicit argument list, or returns nullptr if the thread has none
+    DLLLOCAL QoreListNode* takeSpareImplicitArgv() {
+        if (!spare_implicit_argv_count) {
+            return nullptr;
+        }
+#ifdef DEBUG
+        qore_dbg_spare_lists.fetch_sub(1, std::memory_order_relaxed);
+#endif
+        return spare_implicit_argv[--spare_implicit_argv_count];
+    }
+
     // this data structure is stored in the current Program object on a per-thread basis
     ThreadLocalProgramData* tlpd = nullptr;
 
@@ -1843,9 +1868,9 @@ public:
         delete pcs;
         delete trlist;
         // the spare implicit argument lists are empty: their release runs no code
-        while (spare_implicit_argv_count) {
+        while (QoreListNode* argv = takeSpareImplicitArgv()) {
             ExceptionSink xsink;
-            spare_implicit_argv[--spare_implicit_argv_count]->deref(&xsink);
+            argv->deref(&xsink);
             assert(!xsink);
         }
         // the program call stack and the thread resource list hold no Qore code to run, and the members destroyed
@@ -6423,8 +6448,7 @@ void thread_set_implicit_args(QoreListNode* argv) {
 
 //! Returns an empty list for the implicit arguments of the thread: one of its spare lists, or a new one
 static QoreListNode* thread_take_implicit_argv(ThreadData* td) {
-    if (td->spare_implicit_argv_count) {
-        QoreListNode* argv = td->spare_implicit_argv[--td->spare_implicit_argv_count];
+    if (QoreListNode* argv = td->takeSpareImplicitArgv()) {
         qore_list_private::prepareReuse(*argv);
         return argv;
     }
@@ -6503,8 +6527,8 @@ void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
     if (qore_list_private::releaseForReuse(*argv, xsink)) {
         assert(argv->reference_count() == 1);
         assert(argv->empty());
-        if (td->spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV) {
-            td->spare_implicit_argv[td->spare_implicit_argv_count++] = argv;
+        if (td->canKeepSpareImplicitArgv()) {
+            td->keepSpareImplicitArgv(argv);
             return;
         }
         // the spare lists are full (code that the destructors ran can have filled them): the empty list is freed,
@@ -6516,8 +6540,7 @@ void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
 // documented in qore_thread_intern.h
 QoreListNode* thread_take_call_args() {
     ThreadData* td = thread_data.get();
-    if (td->spare_implicit_argv_count) {
-        QoreListNode* args = td->spare_implicit_argv[--td->spare_implicit_argv_count];
+    if (QoreListNode* args = td->takeSpareImplicitArgv()) {
         qore_list_private::prepareReuse(*args);
         return args;
     }
@@ -6541,8 +6564,8 @@ void thread_release_call_args(QoreListNode* args, ExceptionSink* xsink) {
         assert(args->reference_count() == 1);
         assert(args->empty());
         ThreadData* td = thread_data.get();
-        if (td->spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV) {
-            td->spare_implicit_argv[td->spare_implicit_argv_count++] = args;
+        if (td->canKeepSpareImplicitArgv()) {
+            td->keepSpareImplicitArgv(args);
             return;
         }
         // the spare lists are full: the empty list is freed, which runs no code
