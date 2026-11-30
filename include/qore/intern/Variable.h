@@ -1080,9 +1080,14 @@ private:
     typedef std::vector<AbstractQoreNode*> nvec_t;
     //! values released when the helper is destroyed, after the locks; getValue() adds the nodes that it creates
     mutable nvec_t tvec;
-    //! a value that the helper owns and could not save in tvec for lack of memory (saveTemp()), released after the
-    //! locks as the values of tvec are; set only when the operation fails with std::bad_alloc (qore#8081)
-    AbstractQoreNode* pending_release = nullptr;
+    //! values that the helper owns and could not save in tvec for lack of memory (saveTemp()), and those that an
+    //! assignment still held when it failed for lack of memory (keepFailedInput()), released after the locks as the
+    //! values of tvec are; set only when the operation fails with std::bad_alloc: the value of the save that failed or
+    //! the value of the assignment, and the source of a weak or opaque assignment (qore#8081)
+    AbstractQoreNode* pending_release[2] = {nullptr, nullptr};
+    //! the values of a merge's SafeDerefHelper that could not be saved in tvec for lack of memory, taken over without
+    //! an allocation and released after the locks (adoptPendingValues(), qore#8081)
+    arg_vec_t* pending_values = nullptr;
     lvid_set_t* lvid_set = nullptr;
     //! the Programs of the references that the lvalue was reached through, entered until the lvalue has been used
     /** see keepReferenceProgram() and adoptReferenceProgram()
@@ -1895,6 +1900,32 @@ public:
 
     //! Keeps a value of the helper that tvec could not take in pending_release (see saveTemp())
     DLLLOCAL void keepPendingRelease(AbstractQoreNode* n) noexcept;
+
+    //! Takes over a list of values to release after the locks, without an allocation (qore#8081): the values of a
+    //! merge's SafeDerefHelper when tvec cannot take them
+    DLLLOCAL void adoptPendingValues(arg_vec_t* values) noexcept;
+
+    //! Calls \a f with each value that the helper keeps for lack of memory (pending_release, pending_values)
+    template <typename F>
+    DLLLOCAL void forEachPending(F f) const {
+        for (AbstractQoreNode* n : pending_release) {
+            if (n) {
+                f(n);
+            }
+        }
+        if (pending_values) [[unlikely]] {
+            for (const QoreValue& v : *pending_values) {
+                if (v.hasNode()) {
+                    f(const_cast<AbstractQoreNode*>(v.getInternalNode()));
+                }
+            }
+        }
+    }
+
+    //! true if the helper keeps a value for lack of memory
+    DLLLOCAL bool hasPending() const {
+        return pending_release[0] || pending_values;
+    }
 
     //! Returns the list of the weak reference that the lvalue holds, with a reference that the helper holds until it
     //! is destroyed, or a new empty list that cannot be changed if the list was freed (qore#7198)

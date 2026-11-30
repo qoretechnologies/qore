@@ -1499,9 +1499,13 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         buffer_lvalue_value(o.buffer_lvalue_value), val(o.val), qv(o.qv), typeInfo(o.typeInfo),
         bind_retry(nullptr) {
     o.qv = nullptr;
-    // a value kept for lack of memory belongs to the new helper (qore#8081)
-    pending_release = o.pending_release;
-    o.pending_release = nullptr;
+    // the values kept for lack of memory belong to the new helper (qore#8081)
+    for (size_t i = 0; i < 2; ++i) {
+        pending_release[i] = o.pending_release[i];
+        o.pending_release[i] = nullptr;
+    }
+    pending_values = o.pending_values;
+    o.pending_values = nullptr;
     // the retry of the store belongs to the new helper (qore#7391)
     if (o.cold_flags & BindRetrySet) {
         bind_retry = o.bind_retry;
@@ -1841,7 +1845,7 @@ LValueHelper::~LValueHelper() {
     // of the root's set that has real references (RObject::deferScanToPinnedMember()).  Decided before the removed
     // values are released: a value that needs a scan qualifies only if it is an object in no recursive set.
     // (a value kept for lack of memory counts as a removed value, qore#8081)
-    bool insertion_only = removal_objects.empty() && !pending_release;
+    bool insertion_only = removal_objects.empty() && !hasPending();
     for (nvec_t::iterator i = tvec.begin(), e = tvec.end(); insertion_only && i != e; ++i) {
         if (needs_scan(*i) && ((*i)->getType() != NT_OBJECT
             || qore_object_private::get(*static_cast<QoreObject*>(*i))->rset.load(std::memory_order_acquire))) {
@@ -1906,11 +1910,9 @@ LValueHelper::~LValueHelper() {
                 }
                 // the values that an assignment replaced are not tracked as removed; the objects they hold are
                 // scanned the same way
-                for (size_t ti = 0, te = tvec.size() + (pending_release ? 1 : 0); ti < te; ++ti) {
-                    // a value kept for lack of memory is a replaced value as well (qore#8081)
-                    AbstractQoreNode* n = ti < tvec.size() ? tvec[ti] : pending_release;
+                auto scan_replaced = [this] (AbstractQoreNode* n) {
                     if (!n) {
-                        continue;
+                        return;
                     }
                     // a replaced object, the common case, is tested here; a list or hash is walked
                     if (n->getType() == NT_OBJECT) {
@@ -1924,6 +1926,13 @@ LValueHelper::~LValueHelper() {
                     } else if (needs_scan(n)) {
                         qore_scan_removed_value_objects(QoreValue(n), robj, vl.xsink);
                     }
+                };
+                for (AbstractQoreNode* n : tvec) {
+                    scan_replaced(n);
+                }
+                // the values kept for lack of memory are replaced values as well (qore#8081)
+                if (hasPending()) [[unlikely]] {
+                    forEachPending(scan_replaced);
                 }
             }
         }
@@ -1955,9 +1964,21 @@ LValueHelper::~LValueHelper() {
     for (nvec_t::iterator i = tvec.begin(), e = tvec.end(); i != e; ++i) {
         discard(*i, vl.xsink);
     }
-    // a value that tvec could not take for lack of memory (qore#8081)
-    if (pending_release) [[unlikely]] {
-        discard(pending_release, vl.xsink);
+    // the values that tvec could not take for lack of memory, in the order in which they were kept (qore#8081)
+    if (hasPending()) [[unlikely]] {
+        for (AbstractQoreNode*& n : pending_release) {
+            if (n) {
+                discard(n, vl.xsink);
+                n = nullptr;
+            }
+        }
+        if (pending_values) {
+            for (QoreValue& v : *pending_values) {
+                v.discard(vl.xsink);
+            }
+            delete pending_values;
+            pending_values = nullptr;
+        }
     }
 
     for (RObject* o : removal_objects) {
@@ -2134,6 +2155,14 @@ __attribute__((cold, noinline)) void LValueHelper::scanWeakContainerRemovals() {
         if (n && needs_scan(n)) {
             qore_scan_removed_value_objects(QoreValue(n), nullptr, vl.xsink);
         }
+    }
+    // and those kept for lack of memory (qore#8081)
+    if (hasPending()) [[unlikely]] {
+        forEachPending([this] (AbstractQoreNode* n) {
+            if (needs_scan(n)) {
+                qore_scan_removed_value_objects(QoreValue(n), nullptr, vl.xsink);
+            }
+        });
     }
 }
 
@@ -2554,8 +2583,12 @@ bool LValueHelper::releaseOwnWeakLocks(AbstractQoreNode* n) {
         }
     }
     // a value kept for lack of memory is a reference of the helper as well (qore#8081)
-    if (pending_release == n) [[unlikely]] {
-        ++held;
+    if (hasPending()) [[unlikely]] {
+        forEachPending([&held, n] (AbstractQoreNode* p) {
+            if (p == n) {
+                ++held;
+            }
+        });
     }
     // the lvalue holding the node holds one reference
     if (!held || n->reference_count() != held + 1) {
@@ -2573,9 +2606,26 @@ bool LValueHelper::releaseOwnWeakLocks(AbstractQoreNode* n) {
             n->deref(nullptr);
         }
     }
-    if (pending_release == n) [[unlikely]] {
-        pending_release = nullptr;
-        n->deref(nullptr);
+    if (hasPending()) [[unlikely]] {
+        for (AbstractQoreNode*& p : pending_release) {
+            if (p == n) {
+                p = nullptr;
+                n->deref(nullptr);
+            }
+        }
+        if (pending_values) {
+            for (QoreValue& v : *pending_values) {
+                if (v.hasNode() && v.getInternalNode() == n) {
+                    v = QoreValue();
+                    n->deref(nullptr);
+                }
+            }
+        }
+        // the slots are filled in order (see keepPendingRelease())
+        if (!pending_release[0] && pending_release[1]) {
+            pending_release[0] = pending_release[1];
+            pending_release[1] = nullptr;
+        }
     }
     return true;
 }
@@ -2621,14 +2671,30 @@ __attribute__((cold, noinline)) void LValueHelper::growTemps(size_t n) {
 }
 
 void LValueHelper::keepPendingRelease(AbstractQoreNode* n) noexcept {
-    // the exception that follows ends the operation, so the helper keeps at most one such value; another one is
+    // the exception that follows ends the operation, so the helper keeps at most two such values: the value of the
+    // save that failed or the value of the assignment, and the source of a weak or opaque assignment; another one is
     // released at once, as nothing else can hold it
-    assert(!pending_release);
-    if (pending_release) [[unlikely]] {
-        discard(n, vl.xsink);
+    for (AbstractQoreNode*& slot : pending_release) {
+        if (!slot) {
+            slot = n;
+            return;
+        }
+    }
+    assert(false);
+    discard(n, vl.xsink);
+}
+
+void LValueHelper::adoptPendingValues(arg_vec_t* values) noexcept {
+    // only a merge's helper gives its list, once
+    assert(!pending_values);
+    if (pending_values) [[unlikely]] {
+        for (QoreValue& v : *values) {
+            v.discard(vl.xsink);
+        }
+        delete values;
         return;
     }
-    pending_release = n;
+    pending_values = values;
 }
 
 void LValueHelper::saveTemp(QoreValue val) {
@@ -5105,6 +5171,26 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
     // it, as the conversion can release it; a weak reference assigned as it is (a store of the IR interpreter) is kept
     // to compare the container that it designates
     QoreValue weak_source;
+    // the source holds a reference of its own: one that a failure for lack of memory leaves held is kept by the
+    // helper until its locks are released (qore#8081); each save of the source takes it from weak_source
+    struct WeakSourceOwner {
+        LValueHelper& helper;
+        QoreValue& source;
+        WeakSourceOwner(LValueHelper& helper, QoreValue& source) : helper(helper), source(source) {
+        }
+        ~WeakSourceOwner() {
+            if (source.hasNode()) [[unlikely]] {
+                helper.keepFailedInput(source);
+            }
+        }
+    };
+    // nothing in the frame of an assignment that is neither weak nor opaque
+    struct NoWeakSourceOwner {
+        NoWeakSourceOwner(LValueHelper&, QoreValue&) {
+        }
+    };
+    [[maybe_unused]] std::conditional_t<WeakOrOpaque, WeakSourceOwner, NoWeakSourceOwner> weak_source_owner(*this,
+        weak_source);
     if constexpr (WeakOrOpaque) {
         switch (n.getType()) {
             case NT_LIST:
@@ -5137,7 +5223,7 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
                 // the reference of a weakly assigned container is released after the locks, as the value is
                 if constexpr (WeakOrOpaque) {
                     if (weak_source.hasNode()) {
-                        saveTemp(weak_source);
+                        saveTempRef(weak_source);
                     }
                 }
                 return -1;
@@ -5162,7 +5248,7 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
                 //    get_type_name(n));
                 if constexpr (WeakOrOpaque) {
                     if (weak_source.hasNode()) {
-                        saveTemp(weak_source);
+                        saveTempRef(weak_source);
                     }
                 }
                 saveTempRef(n);
@@ -5209,10 +5295,10 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
                 // if the save fails (qore#8081)
                 saveTempRef(n);
                 n = weak_source;
+                weak_source.clear();
             } else {
-                saveTemp(weak_source);
+                saveTempRef(weak_source);
             }
-            weak_source.clear();
             if (*vl.xsink) [[unlikely]] {
                 saveTempRef(n);
                 rollbackVivification();
@@ -5238,7 +5324,8 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
                 // the container that the weak reference designates: pinned, or a pinned copy of the container of an
                 // expression, which the helper holds until the caller has taken it as the value of the assignment
                 // (qore#7318)
-                saveTemp(old);
+                // n no longer holds the value once it is saved, so that a failure that follows does not keep it again
+                saveTempRef(n);
                 QoreValue target = qore_weak_source_container(old);
                 saveTemp(target);
                 n = target.getType() == NT_HASH
@@ -5262,8 +5349,11 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
         }
     }
 
-    // perform assignment; room for the save of the value replaced first, so that a failure changes nothing (qore#8081)
-    reserveTemp();
+    // perform assignment; room for the save of the value replaced first, if it holds a reference, so that a failure
+    // changes nothing (qore#8081); an immediate value needs none
+    if (val ? val->getInternalNode() != nullptr : qv->isReferenceCounted()) {
+        reserveTemp();
+    }
     if (val) {
         saveTemp(val->assignAssume(n));
         return 0;

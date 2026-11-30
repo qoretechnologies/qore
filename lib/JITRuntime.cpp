@@ -21094,7 +21094,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_self_member_compound_consume(
         ExceptionSink* xsink) {
     // owns the value from here on, whatever happens
     ValueHolder rhs_holder(fromBits(rhs_bits), xsink);
-    return qore_rt_self_member_compound_impl(member_name, compound_op, rhs_holder, xsink);
+    // a failure for lack of memory raises MEMORY-ALLOCATION-ERROR, as for qore_rt_self_member_compound() (qore#8081)
+    try {
+        return qore_rt_self_member_compound_impl(member_name, compound_op, rhs_holder, xsink);
+    } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 }
 
 // documented in JITRuntime.h

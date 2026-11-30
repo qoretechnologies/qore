@@ -11,7 +11,8 @@
 # one that it had already taken, is released after the lock.  Checked: an assignment, a list assignment, a member
 # assignment and number += (whose value is still installed in the member when it is saved) change nothing; hash -=
 # releases the member that it took after the lock; the value of a failed assignment is released after the lock (its
-# destructor reads the lvalue), in every execution mode and in qcc executables.
+# destructor reads the lvalue); a weak assignment, whose source and value are both owned, keeps both; a native compound
+# assignment of a member of self releases the member that it took; in every execution mode and in qcc executables.
 
 %modern
 %no-child-restrictions
@@ -29,6 +30,7 @@
     if any
 */
 const Code = "%modern
+%allow-weak-references
 our int dtors;
 our list<auto> gl;
 our hash<auto> gh;
@@ -98,6 +100,31 @@ hash<auto> sub number_plus() {
     return run(sub () { gh.f += 1n; }) + {\"f\": gh.f};
 }
 
+# a weak assignment holds two references, the source and the value, which both have an owner when it fails
+hash<auto> sub weak_assign() {
+    hash<auto> h = {\"a\": new Reader()};
+    hash<auto> r = run(sub () { g := h; });
+    remove h;
+    return r + {\"dtors_after\": dtors};
+}
+
+class Holder {
+    public {
+        hash<auto> h = {};
+    }
+
+    minusA() {
+        h -= \"a\";
+    }
+}
+
+# a compound assignment of a member of self, which native code makes with a helper that takes over the value
+hash<auto> sub self_member_minus() {
+    Holder o();
+    o.h = {\"a\": new Reader(), \"b\": 1};
+    return run(sub () { o.minusA(); }) + {\"keys\": keys o.h};
+}
+
 # the value assigned is released after the lock when the assignment fails: its destructor reads the lvalue
 hash<auto> sub input_released_after_lock() {
     gh = {\"sizes\": ()};
@@ -115,6 +142,10 @@ const Expected = {
     "member_assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "kept": True},
     "number_plus": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "f": 1.5n},
     "input_released_after_lock": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "sizes": (2,), "size": 2},
+    # the source and the value of the weak assignment are released after the lock; the container when it is removed
+    "weak_assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "dtors_after": 1},
+    # the member is taken from the hash before it is saved, also by native code: released after the lock
+    "self_member_minus": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "keys": ("b",)},
 };
 
 public class LvalueSaveAllocFailureTest inherits QUnit::Test {

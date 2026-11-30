@@ -7458,13 +7458,14 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
                 bool needs_nullable_copy = false;
                 ok = qore_complex_buffer_accepts_runtime(uTi(), *b, needs_nullable_copy);
                 if (needs_nullable_copy) {
+                    // room for the save first, before the copy is made: the copy replaces the value before it is
+                    // saved (qore#8081)
+                    if (lvhelper) {
+                        lvhelper->reserveTemp();
+                    }
                     QoreBufferNode* copy = qore_buffer_node_private(b).copy(true, xsink);
                     if (!copy) {
                         return true;
-                    }
-                    // room for the save first: the copy replaces the value before it is saved (qore#8081)
-                    if (lvhelper) {
-                        lvhelper->reserveTemp();
                     }
                     AbstractQoreNode* old = n.assign(copy);
                     if (lvhelper) {
