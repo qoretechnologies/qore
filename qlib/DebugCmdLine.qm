@@ -3140,8 +3140,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             bool paused;
             {
                 AutoLock al(stopLock);
-                # the stop stays expected when the time passes: a thread that pauses or ends before the program is
-                # requested to pause ends the wait, and no pause is requested (see pauseAfterTimeout())
+                # keep the stop pending across the timeout so pauseAfterTimeout() can check it under stopLock
                 paused = waitForStopIntern(waitTimeout, True);
             }
             if (!paused) {
@@ -3196,11 +3195,11 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         }
 
         #! Pauses the current program after no thread paused in time, and waits for the pause; see waitForStop()
-        /** The stop is still expected (see waitForStopIntern()): a thread that paused or ended after the time passed
-            ended the wait, and then no pause is requested and the command did not time out (qore#8040: the stop was
-            expected again only here, and a thread that paused in between was missed, so the command requested a
-            pause and waited for it as long as the pause timeout).  The wait for the pause keeps the thread that the
-            command waits for (stopTid): a pause of any thread ends it, and so does the end of that thread
+        /** After the first wait times out, this method checks under stopLock whether the stop is still pending.
+            If a matching event has already ended the wait, the method returns without a warning or a pause request.
+            A matching event after the check ends the wait for the pause immediately, even if the debugger then
+            prints the warning or sends the request. A pause of any thread matches, as does a detach of the thread
+            identified by stopTid (or any thread if stopTid was omitted).
         */
         private pauseAfterTimeout() {
             # the stop is no longer expected if this ends with an exception
