@@ -91,18 +91,13 @@ class ServerLog inherits LoggerAppenderWithLayout {
     }
 }
 
-#! Records the SSE connections registered with the handler and the end of their streams
+#! Records the end of the SSE streams of the handler
 class TestSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
     public {
-        Counter registered(1);
         Counter deregistered(1);
     }
 
     constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none"}) {
-    }
-
-    connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
-        registered.dec();
     }
 
     deregisterConnectionImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
@@ -188,7 +183,7 @@ class HttpRemovedConnectionUpdateTest inherits QUnit::Test {
     private setHook(UpdateHold hold) {
         # the hook only exists in a debug build of the library, so it's called dynamically: a direct call would not
         # parse in a release build, before the skip could run
-        call_static_method("HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook",
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook",
             sub (HttpAsyncSocketIoController c, string w, string uh) {
                 hold.hook(c, w, uh);
             });
@@ -196,7 +191,7 @@ class HttpRemovedConnectionUpdateTest inherits QUnit::Test {
 
     #! Removes the connection update hook
     private static clearHook() {
-        call_static_method("HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook");
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook");
     }
 
     #! Returns how the server ended the connection: \c "closed" if it closed it without sending anything more
