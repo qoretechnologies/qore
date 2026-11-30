@@ -15883,6 +15883,39 @@ void QoreIRToLLVM::emitPopNativeCallFrame(llvm::Module& module) {
             {native_call_frame_storage});
 }
 
+const BatchCalleeInfo* QoreIRToLLVM::jitStaticMethodFastEntry(const QoreIRInstruction* inst, int arg_start,
+        int nargs, const AbstractQoreFunctionVariant* variant, const QoreValue& expr, bool call_gives_args) const {
+    if (aot_mode || !batch_callees || !variant || !inst || arg_start < 0 || nargs < 0
+            || QORE_ENV_IS_SET("QORE_DISABLE_JIT_STATIC_METHOD_FAST_ENTRY")) {
+        return nullptr;
+    }
+    const auto* method_variant = dynamic_cast<const MethodVariantBase*>(variant);
+    if (!method_variant || !method_variant->method()->isStatic()) {
+        return nullptr;
+    }
+    const BatchCalleeInfo* info = getBatchCallee(variant);
+    if (!info || !info->approach_b_eligible || info->ref_fast_entry || info->generic_specialized_fast_entry
+            || nargs != static_cast<int>(info->num_params) || !isFastMethodCallEligible(variant)
+            || static_cast<size_t>(arg_start + nargs) > inst->operands.size()) {
+        return nullptr;
+    }
+    // no argument that the call checks for NOTHING (the guarded call has the runtime call as its fallback)
+    std::vector<uint32_t> arg_ids;
+    arg_ids.reserve(nargs);
+    for (int i = 0; i < nargs; ++i) {
+        arg_ids.push_back(inst->operands[arg_start + i].id);
+    }
+    if (fastEntryNativeArgsNeedNothingGuard(*info, arg_ids)) {
+        return nullptr;
+    }
+    // the arguments that the runtime would bind are the only ones the fast entry takes: the same rule as for the call
+    // of a function
+    if (!qore_ir_fast_entry_args_need_no_binding(call_gives_args, variant, expr, arg_start, nargs)) {
+        return nullptr;
+    }
+    return info;
+}
+
 bool QoreIRToLLVM::nativeCallNeedsFunctionContext(const AbstractQoreFunctionVariant* callee) const {
     assert(callee && callee->getUserVariantBase());
     // a closure runs in the context it was created in, the caller's
@@ -15891,8 +15924,13 @@ bool QoreIRToLLVM::nativeCallNeedsFunctionContext(const AbstractQoreFunctionVari
     }
     // AOT code calls the fast entries of methods with the context that they establish
     if (dynamic_cast<const MethodVariantBase*>(callee)) {
-        assert(aot_mode);
-        return false;
+        if (aot_mode) {
+            return false;
+        }
+        // JIT code calls the fast entry of a static method (qore#5697), which runs in the context of its class,
+        // unless its body does not observe the context
+        const BatchCalleeInfo* static_info = getBatchCallee(callee);
+        return !(static_info && static_info->context_free_body);
     }
     // a body that does not observe the context (only scalar operations on its own locals and calls of such callees:
     // qore_aot_fast_entry_is_context_independent()) runs alike in any context
@@ -15909,7 +15947,8 @@ bool QoreIRToLLVM::nativeCallNeedsFunctionContext(const AbstractQoreFunctionVari
     return dynamic_cast<const MethodVariantBase*>(caller) != nullptr;
 }
 
-llvm::CallInst* QoreIRToLLVM::emitPushNativeFunctionContext(llvm::Module& module, llvm::Function* llvm_func) {
+llvm::CallInst* QoreIRToLLVM::emitPushNativeFunctionContext(llvm::Module& module, llvm::Function* llvm_func,
+        const qore_class_private* cls) {
     if (!native_function_context_storage) {
         // the storage, in the function's entry block
         llvm::BasicBlock& entry = llvm_func->getEntryBlock();
@@ -15920,6 +15959,13 @@ llvm::CallInst* QoreIRToLLVM::emitPushNativeFunctionContext(llvm::Module& module
     }
     // the thread's data comes with the slots got when the function is entered
     assert(native_call_thread_data);
+    if (cls) {
+        // the context of a static method: its class
+        return builder->CreateCall(module.getOrInsertFunction("qore_rt_push_native_static_method_context_v1",
+                llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type}, false)),
+            {native_function_context_storage, native_call_thread_data,
+             builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(cls)), ptr_type)});
+    }
     return builder->CreateCall(module.getOrInsertFunction("qore_rt_push_native_function_context_v1",
             llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false)),
         {native_function_context_storage, native_call_thread_data});
@@ -15940,7 +15986,9 @@ llvm::CallInst* QoreIRToLLVM::emitNativeCall(llvm::FunctionCallee fn, llvm::Arra
     // the context is switched inside the frame and restored before the frame is popped
     bool function_context = nativeCallNeedsFunctionContext(callee);
     if (function_context) {
-        emitPushNativeFunctionContext(module, llvm_func);
+        // a static method runs in the context of its class, a plain function without one
+        const auto* method = dynamic_cast<const MethodVariantBase*>(callee);
+        emitPushNativeFunctionContext(module, llvm_func, method ? method->getClassPriv() : nullptr);
     }
     bool release_slots = arg_cleanups != nullptr;
     llvm::Function* owned = take_over ? ownedFastEntry(llvm::cast<llvm::Function>(fn.getCallee()), *take_over,
@@ -26266,6 +26314,18 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 uint64_t expr_bits;
                 std::memcpy(&expr_bits, &expr_val, sizeof(expr_bits));
 
+                // JIT: the fast entry of the static method that the call resolves to, if its arguments need no
+                // binding (qore#5697)
+                const BatchCalleeInfo* invoke_static_callee = nullptr;
+                if (!aot_mode && inv->invoke_opcode == QoreIROpcode::CallStaticDirect
+                        && qore_ir_static_call_node_method(inv->expr) && !inv->has_ref_args
+                        && !invoke_receiver_type_info && !invoke_explicit_inst) {
+                    const auto* static_fast_call = static_cast<const StaticMethodCallNode*>(
+                            inv->expr.getInternalNode());
+                    invoke_static_callee = jitStaticMethodFastEntry(inst, arg_start, nargs,
+                        static_fast_call->getVariant(), inv->expr, call_gives_args);
+                }
+
                 if (inv->invoke_opcode == QoreIROpcode::CallDirect && !aot_mode) {
                     // CallDirect: extract function/variant/pgm from the FunctionCallNode
                     const auto* call = qore_get_function_call_node(
@@ -26647,6 +26707,31 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                     module, llvm_func, inst);
                         }
                     }
+                } else if (invoke_static_callee) {
+                    // CallStaticDirect invoke: a direct call of the fast entry of the static method, in the context of
+                    // its class (qore#5697)
+                    const auto* static_fast_call = static_cast<const StaticMethodCallNode*>(
+                            inv->expr.getInternalNode());
+                    llvm::Function* fast_fn = module.getFunction(invoke_static_callee->fast_name);
+                    assert(fast_fn && "the fast entry of a static method must be in the module");
+                    if (!fast_fn) {
+                        error = "internal error: the fast entry of a static method is not in the module";
+                        return false;
+                    }
+                    std::vector<llvm::Value*> call_args;
+                    for (unsigned i = 0; i < invoke_static_callee->num_params; ++i) {
+                        if (i && !(i % 100)
+                                && qore_check_cancel(nullptr, "LLVM static method fast-entry argument lowering")) {
+                            error = "cancelled during LLVM static method fast-entry argument lowering";
+                            return false;
+                        }
+                        call_args.push_back(getFastEntryCallArgument(*invoke_static_callee, i, raw_args,
+                            raw_arg_ids, boxed_args, module));
+                    }
+                    call_args.push_back(xsink_arg);
+                    result = emitNativeCall(fast_fn, call_args, static_fast_call->getVariant(), module, llvm_func, "",
+                        has_arg_cleanups ? arg_cleanups : nullptr, nargs, nullptr);
+                    invoke_return_kind = invoke_static_callee->return_kind;
                 } else if (inv->invoke_opcode == QoreIROpcode::CallStaticDirect && !aot_mode
                         && qore_ir_static_call_node_method(inv->expr)) {
                     // CallStaticDirect invoke: call static method directly with embedded pointer; a call whose method
@@ -31258,15 +31343,25 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
             }
 
+            // JIT: the static method of the Program that the batch compiled with a fast entry is called through it
+            // when its arguments need no binding (qore#5697)
+            const BatchCalleeInfo* jit_static_batch_callee = nullptr;
+            if (!aot_mode && direct_inst->method && !direct_inst->has_ref_args && !fused_string_consumer
+                    && !receiver_type_info && !explicit_inst) {
+                jit_static_batch_callee = jitStaticMethodFastEntry(inst, 0, nargs, direct_inst->variant,
+                    direct_inst->expr, call_gives_args);
+            }
             bool aot_context_independent_fast_entry_call = aot_static_batch_callee
                     && aot_static_batch_callee->context_independent_fast_entry && !aot_take_over;
             llvm::Value* args_array = nullptr;
             std::vector<llvm::Value*> raw_args;
             std::vector<uint32_t> raw_arg_ids;
             std::vector<llvm::Value*> boxed_args;
-            if (aot_static_batch_callee) {
+            if (aot_static_batch_callee || jit_static_batch_callee) {
+                // the fast entry takes the arguments in its own ABI; the JIT call has no runtime fallback to box for
                 if (!buildAotFastEntryArgs(inst, 0, llvm_func,
-                        *aot_static_batch_callee, true, args_array, nargs,
+                        aot_static_batch_callee ? *aot_static_batch_callee : *jit_static_batch_callee,
+                        !jit_static_batch_callee, args_array, nargs,
                         raw_args, raw_arg_ids, boxed_args, error, nargs)) {
                     return false;
                 }
@@ -31395,6 +31490,28 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     call_may_modify_runtime_locals = false;
                     call_effect_info = aot_static_batch_callee;
                 }
+            } else if (jit_static_batch_callee) {
+                // JIT: a direct call of the fast entry of the static method, in the context of its class (qore#5697)
+                llvm::Function* fast_fn = module.getFunction(jit_static_batch_callee->fast_name);
+                assert(fast_fn && "the fast entry of a static method must be in the module");
+                if (!fast_fn) {
+                    error = "internal error: the fast entry of a static method is not in the module";
+                    return false;
+                }
+                std::vector<llvm::Value*> call_args;
+                for (unsigned i = 0; i < jit_static_batch_callee->num_params; ++i) {
+                    if (i && !(i % 100)
+                            && qore_check_cancel(nullptr, "LLVM static method fast-entry argument lowering")) {
+                        error = "cancelled during LLVM static method fast-entry argument lowering";
+                        return false;
+                    }
+                    call_args.push_back(getFastEntryCallArgument(*jit_static_batch_callee, i, raw_args,
+                        raw_arg_ids, boxed_args, module));
+                }
+                call_args.push_back(xsink_arg);
+                call_result = emitNativeCall(fast_fn, call_args, direct_inst->variant, module, llvm_func, "",
+                    has_arg_cleanups ? arg_cleanups : nullptr, nargs, nullptr);
+                call_return_kind = jit_static_batch_callee->return_kind;
             } else if (aot_mode) {
                 // AOT mode: always use expression slot — embedded pointer optimization is only valid
                 // in JIT mode (same process). In AOT, compile-time pointers are invalid at runtime.

@@ -85,6 +85,28 @@ JIT batch, `qore_ir_resolve_context_free_fast_entries()`; disabled with
 from another. The class context of the caller that AST frames record for reflection
 (`ThreadData::caller_class`) is not set on these paths.
 
+A JIT batch also takes the user static methods of its Program as callees (qore#5697).
+`collectBatchCallees()` collects the target of a `CallStaticDirect` (the instruction or
+an `Invoke` of it) whose method is static, of a class without type arguments, with a
+fast entry (approach B eligible: `isApproachBEligible()`) whose body has the Program's
+parse options (`isStaticMethodFastEntryBodyEligible()`), and the call is a direct call
+of that fast entry (`QoreIRToLLVM::jitStaticMethodFastEntry()`) only if its arguments
+need no binding (`qore_ir_fast_entry_args_need_no_binding()`, as for a function, not
+widened: the widening of a narrowed container, the real reference of an object and the
+conversions of the arguments are made by the runtime call) and none needs a check for
+NOTHING.  A static method runs in the context of its class: the call switches to it
+(`qore_rt_push_native_static_method_context_v1()`, `CalleeContextHelper(thread_data,
+cls)`, undone by `qore_rt_pop_native_function_context_v1()`) unless the body is
+context-free (`context_free_body`).  Every other call of a static method goes through
+`qore_rt_call_static_method_direct()`, which builds the whole call context for each call;
+with library debugging `dbg_get_static_method_runtime_call_count()` counts those calls
+in the current thread.  `JitStaticMethodFastEntry.qtest` checks that the calls whose
+arguments need no binding make none, `JitStaticMethodFastEntryBinding.qtest` that each
+call that needs binding makes one and that the results, the call stack, the context of
+the class, other threads, a sandboxed Program and the thread entry handler of a Program
+are those of the AST interpreter in every execution mode and in AOT code.  The call is
+disabled with `QORE_DISABLE_JIT_STATIC_METHOD_FAST_ENTRY`.
+
 `JITStaticMethodDirectCalls.qtest`, `AOTPlainFunctionClassContext.qtest` and
 `PlainFunctionCallerContexts.qtest` (constructors, destructors, copy methods, closures,
 map and select, background expressions and modules compiled with

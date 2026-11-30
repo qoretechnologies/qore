@@ -739,6 +739,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_pop_native_call_frame", reinterpret_cast<void*>(&qore_rt_pop_native_call_frame) },
     { "qore_rt_push_native_function_context_v1",
         reinterpret_cast<void*>(&qore_rt_push_native_function_context_v1) },
+    { "qore_rt_push_native_static_method_context_v1",
+        reinterpret_cast<void*>(&qore_rt_push_native_static_method_context_v1) },
     { "qore_rt_pop_native_function_context_v1", reinterpret_cast<void*>(&qore_rt_pop_native_function_context_v1) },
     { "qore_rt_call_fast_with_target", reinterpret_cast<void*>(&qore_rt_call_fast_with_target) },
     { "qore_rt_bind_fast_entry_ref_params", reinterpret_cast<void*>(&qore_rt_bind_fast_entry_ref_params) },
@@ -14889,7 +14891,9 @@ extern "C" DLLEXPORT void qore_rt_pop_native_call_frame(void* storage) {
 */
 class QoreNativeFunctionContext {
 public:
-    DLLLOCAL QoreNativeFunctionContext(void* thread_data) : context(thread_data) {
+    //! @param cls the class of a static method, or nullptr for a plain function
+    DLLLOCAL QoreNativeFunctionContext(void* thread_data, const qore_class_private* cls = nullptr)
+            : context(thread_data, cls) {
     }
 
 private:
@@ -14907,6 +14911,16 @@ size_t qore_rt_native_function_context_align() {
 extern "C" DLLEXPORT void qore_rt_push_native_function_context_v1(void* storage, void* thread_data) {
     assert(storage && thread_data);
     new (storage) QoreNativeFunctionContext(thread_data);
+}
+
+//! switches to the context of a static method for a direct call of its fast entry (qore#5697)
+/** the context is restored by qore_rt_pop_native_function_context_v1()
+    @param cls the class of the method (const qore_class_private*)
+*/
+extern "C" DLLEXPORT void qore_rt_push_native_static_method_context_v1(void* storage, void* thread_data,
+        const void* cls) {
+    assert(storage && thread_data && cls);
+    new (storage) QoreNativeFunctionContext(thread_data, static_cast<const qore_class_private*>(cls));
 }
 
 extern "C" DLLEXPORT void qore_rt_pop_native_function_context_v1(void* storage) {
