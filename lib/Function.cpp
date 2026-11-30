@@ -8416,6 +8416,10 @@ const QoreAOTCallRefEntry* UserVariantBase::lookupAOTCallRefEntry() const {
     return entry;
 }
 
+QoreAOTContext* UserVariantBase::materializeAOTContextForCall(ExceptionSink* xsink) const {
+    return materializeAOTContext(nullptr, xsink) ? cached_aot_ctx.load(std::memory_order_acquire) : nullptr;
+}
+
 bool UserVariantBase::materializeAOTContext(const char* name, ExceptionSink* xsink) const {
     std::lock_guard<std::mutex> lock(aot_lazy_function_ir_mutex);
     if (cached_aot_ctx.load(std::memory_order_relaxed)) {
