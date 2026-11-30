@@ -70,6 +70,8 @@
 #include <map>
 #include <memory>
 #include "qore/intern/QC_Counter.h"
+#include "qore/intern/QC_CancellationScope.h"
+#include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QC_LazySharedValue.h"
 #include "qore/intern/QC_Datasource.h"
 #include "qore/intern/QC_DatasourcePool.h"
@@ -2789,6 +2791,8 @@ static void ut_fork_nested_lock_ranks(UnitTestCounters& c) {
         // outer lock, the lock taken while it is held, where
         {"complex_types", "class_data_locks", "QoreTypeDeclRefs::addMortalDecls() -> qore_class_private::refClass()"},
         {"complex_types", "generic_cache_registry", "the registry of the generic caches by the types their keys name"},
+        {"program_registry", "jit_bg_queue", "qore_program_private::runWithRegisteredPrograms() -> a background compile "
+            "queued"},
         {nullptr, nullptr, nullptr},
     };
     for (size_t i = 0; nested[i][0]; ++i) {
@@ -8843,6 +8847,11 @@ private:
     //! the number of IPv4 ports that bindIpv4ThenIpv6OnlyHolder() tries before it gives up
     static constexpr int Ipv6OnlyPortAttempts = 16;
 
+    //! called by bindIpv4ThenIpv6OnlyHolder() between the bind of its IPv4 socket and that of the IPv6-only socket, with
+    //! the attempt (starting at 0) and the port: a test plays the other program that takes the port on IPv6 here
+    //! (qore#8057)
+    static inline void (*ipv6only_before_bind6)(int attempt, int port) = nullptr;
+
     //! binds the IPv4 socket to 127.0.0.1 on a port that the system assigns, then the IPv6-only socket to :: on it
     /** The IPv4 socket picks the port, so that the port is never free on IPv4 while the test runs: a port that the
         system assigns to an IPv6-only socket on :: is only free on IPv6, as another socket on an IPv4 address serves
@@ -8858,19 +8867,24 @@ private:
         @param v4 receives the bound IPv4 socket
         @param h the IPv6-only socket
         @param reuseport if true, the IPv4 socket also reuses the port
+        @param reuseaddr if false, the IPv4 socket does not reuse the address (SO_REUSEADDR): it is a plain holder of
+        the port on 127.0.0.1, as the test of runIpv6OnlyPortHeldOnIpv4() needs (qore#8057)
 
         @return the port, or -1
     */
-    static int bindIpv4ThenIpv6OnlyHolder(UnitTestCounters& c, Fd& v4, int h, bool reuseport) {
+    static int bindIpv4ThenIpv6OnlyHolder(UnitTestCounters& c, Fd& v4, int h, bool reuseport, bool reuseaddr = true) {
         std::vector<std::unique_ptr<Fd>> refused;
         for (int i = 0; i < Ipv6OnlyPortAttempts; ++i) {
-            Fd s{open(AF_INET, false, true, reuseport)};
+            Fd s{open(AF_INET, false, reuseaddr, reuseport)};
             int rc = s.fd >= 0 ? bindTo(s.fd, AF_INET, "127.0.0.1", 0) : -1;
             UT_ASSERT_EQ(c, 0, rc, "specific bind: the IPv4 socket is bound to a port on 127.0.0.1");
             if (rc) {
                 return -1;
             }
             int port = portOf(s.fd);
+            if (auto hook = ipv6only_before_bind6) {
+                hook(i, port);
+            }
             rc = bindTo(h, AF_INET6, "::", port);
             if (!rc) {
                 std::swap(v4.fd, s.fd);
@@ -8892,21 +8906,76 @@ private:
     /** This is how the bind of 127.0.0.1 to the port of an IPv6-only socket on :: that the system had assigned failed
         when another program held the port on 127.0.0.1, or was assigned it by a bind to port 0 before the bind of
         127.0.0.1; bindIpv4ThenIpv6OnlyHolder() therefore lets the IPv4 socket pick the port.
+
+        The socket on 127.0.0.1 that picks the port holds it without reusing the address, and the bind of the IPv6-only
+        socket on :: to that port is refused only if another socket holds the port on IPv6, as a listener of a test that
+        runs in parallel and was assigned the port by a bind to port 0 can (EADDRINUSE, seen in a CI job): the helper
+        then keeps the refused IPv4 socket open, so that the system assigns another port to the next one, and tries
+        again (qore#8057).  The checks are made on the port that the sockets end up with.
     */
     static void runIpv6OnlyPortHeldOnIpv4(UnitTestCounters& c) {
-        Fd other{open(AF_INET, false, false)};
-        UT_ASSERT_EQ(c, 0, other.fd >= 0 ? bindTo(other.fd, AF_INET, "127.0.0.1", 0) : -1,
-            "specific bind: another socket holds a port on 127.0.0.1");
-        int port = portOf(other.fd);
+        Fd h{open(AF_INET6, true, false)};
+        if (h.fd < 0) {
+            UT_ASSERT(c, false, "specific bind: the IPv6-only socket is created");
+            return;
+        }
+        Fd other;
+        int port = bindIpv4ThenIpv6OnlyHolder(c, other, h.fd, false, false);
+        // the helper asserts its own failures; the property is that the IPv6-only socket on :: was given a port that
+        // another socket holds on 127.0.0.1
+        UT_ASSERT(c, port > 0 && portOf(other.fd) == port && portOf(h.fd) == port,
+            "specific bind: an IPv6-only socket on :: is given a port held on 127.0.0.1");
         if (port <= 0) {
             return;
         }
-        Fd h{open(AF_INET6, true, false)};
-        UT_ASSERT_EQ(c, 0, h.fd >= 0 ? bindTo(h.fd, AF_INET6, "::", port) : -1,
-            "specific bind: an IPv6-only socket on :: is given a port held on 127.0.0.1");
         Fd v4{open(AF_INET, false, true)};
         UT_ASSERT_EQ(c, EADDRINUSE, bindTo(v4.fd, AF_INET, "127.0.0.1", port),
             "specific bind: 127.0.0.1 is refused the port of an IPv6-only socket that is held on 127.0.0.1");
+    }
+
+    //! the sockets of the other program that runIpv6OnlyPortHeldOnIpv4Raced() plays, and how many ports it takes
+    static inline std::vector<std::unique_ptr<Fd>>* ipv6only_race_holders = nullptr;
+    static inline int ipv6only_race_remaining = 0;
+    static inline int ipv6only_race_taken = 0;
+
+    //! takes the port on IPv6 with an IPv6-only socket of its own, for the first ipv6only_race_remaining attempts
+    static void takeIpv6OnlyRacePort(int attempt, int port) {
+        (void)attempt;
+        if (!ipv6only_race_holders || ipv6only_race_remaining <= 0) {
+            return;
+        }
+        auto other = std::make_unique<Fd>();
+        other->fd = open(AF_INET6, true, false);
+        if (other->fd >= 0 && !bindTo(other->fd, AF_INET6, "::", port)) {
+            --ipv6only_race_remaining;
+            ++ipv6only_race_taken;
+            ipv6only_race_holders->push_back(std::move(other));
+        }
+    }
+
+    //! another program that takes the port on IPv6 between the two binds of runIpv6OnlyPortHeldOnIpv4() is absorbed
+    /** The kernel never gives a bind to port 0 a port that another socket holds, so the test's IPv4 socket gets a free
+        port; but a socket of another program, as a listener of a test that runs in parallel and binds the port that it
+        was given on 127.0.0.1 to :: as well, can take the port on IPv6 before the test's IPv6-only socket does (EADDRINUSE,
+        seen in a CI job, qore#8057).  A hook between the binds plays that program for the first three ports: the test
+        must go on to another port each time, and make its checks on the port that it ends up with.
+    */
+    static void runIpv6OnlyPortHeldOnIpv4Raced(UnitTestCounters& c) {
+        std::vector<std::unique_ptr<Fd>> others;
+        struct Cleanup {
+            ~Cleanup() {
+                ipv6only_before_bind6 = nullptr;
+                ipv6only_race_holders = nullptr;
+            }
+        } cleanup;
+        ipv6only_race_holders = &others;
+        ipv6only_race_remaining = 3;
+        ipv6only_race_taken = 0;
+        ipv6only_before_bind6 = takeIpv6OnlyRacePort;
+        runIpv6OnlyPortHeldOnIpv4(c);
+        UT_ASSERT_EQ(c, 3, ipv6only_race_taken,
+            "specific bind: the port was taken on IPv6 by another socket three times, and the test bound again each time");
+        UT_ASSERT_EQ(c, 3, static_cast<int>(others.size()), "specific bind: the other program holds three ports");
     }
 
     //! an IPv6-only socket on :: serves no IPv4 address: 127.0.0.1 may share its port, ::1 may not
@@ -8932,6 +9001,7 @@ private:
                 "specific bind: ::1 with SO_REUSEADDR over a bound IPv6-only socket on :: that reuses the address");
         }
         runIpv6OnlyPortHeldOnIpv4(c);
+        runIpv6OnlyPortHeldOnIpv4Raced(c);
 #ifdef SO_REUSEPORT
         for (bool listening : {true, false}) {
             Fd h{open(AF_INET6, true, false)};
@@ -18426,6 +18496,78 @@ static void ut_scope_class_frames(UnitTestCounters& c, QoreProgram* parent) {
 
 //! Code compiled in a sandboxed Program that runs in another Program counts as the code of the sandboxed Program
 //! for the update scopes of shared objects (also while it runs the code that it called and after the scope opened),
+//! a cancellation scope that code compiled in a sandboxed Program creates where it runs in another Program (a foreign
+//! code entry, which enters no Program context) is released when the code's entry is removed, as at the return of a
+//! call into the sandboxed Program, and the Program that compiled the code is its creator (qore#7941 with qore#7202)
+static void ut_cancel_scope_foreign_code(UnitTestCounters& c, QoreProgram* parent) {
+    ExceptionSink xsink;
+    auto make_pgm = [parent]() -> QoreProgram* {
+        return parent ? new QoreProgram(parent, QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS))
+            : new QoreProgram(QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS));
+    };
+    QoreProgram* host = make_pgm();
+    QoreProgram* tenant = make_pgm();
+    QoreProgram* other = make_pgm();
+    QoreSandboxManager* sm = new QoreSandboxManager;
+    tenant->setSandboxManager(sm);
+    auto foreign_override = [](const QoreProgram* code_pgm) -> QoreCallParseOptionsOverride {
+        QoreCallParseOptionsOverride o;
+        o.code_pgm = code_pgm;
+        return o;
+    };
+    {
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        UT_ASSERT(c, !xsink, "foreign scope: the host is entered");
+        // a scope of the host's own code, which the foreign code's entry does not bound
+        qore_cancel_scope* own = qore_cancel_scope_enter(-1, "own", &xsink);
+        UT_ASSERT(c, own && !xsink, "foreign scope: the host's scope is created");
+        qore_cancel_scope* kept = nullptr;
+        qore_cancel_scope* not_sandboxed = nullptr;
+        {
+            // the tenant's code runs in the host, as a call of a user variant runs it (UserVariantExecHelper)
+            ProgramThreadCountContextHelper foreign_ctx(&xsink, host, true);
+            UT_ASSERT(c, !foreign_ctx.holdForeignCodeProgram(tenant, &xsink), "foreign scope: the tenant is held");
+            RuntimeParseOptionsOverrideHelper po(foreign_override(tenant));
+            kept = qore_cancel_scope_enter(-1, "kept", &xsink);
+            UT_ASSERT(c, kept && !xsink, "foreign scope: the tenant's code creates a scope");
+            if (kept) {
+                UT_ASSERT(c, kept->isCreatorProgram(tenant->getProgramId()),
+                    "foreign scope: the tenant is the creator of the scope");
+                UT_ASSERT(c, !kept->isCreatorProgram(host->getProgramId()),
+                    "foreign scope: the host is not the creator of the scope");
+                UT_ASSERT(c, kept->isActive(), "foreign scope: the scope is active in the call");
+            }
+        }
+        UT_ASSERT(c, kept && !kept->isActive(),
+            "foreign scope: the scope is released when the tenant's code has been left");
+        UT_ASSERT(c, kept && !qore_cancel_scope_cancel(kept, "later"),
+            "foreign scope: the released scope cannot be requested");
+        UT_ASSERT(c, own && own->isActive(), "foreign scope: the host's scope stays active");
+        {
+            // code of a Program that is not sandboxed sets no barrier: its scope bounds its caller's code as well
+            ProgramThreadCountContextHelper foreign_ctx(&xsink, host, true);
+            UT_ASSERT(c, !foreign_ctx.holdForeignCodeProgram(other, &xsink), "foreign scope: the other is held");
+            RuntimeParseOptionsOverrideHelper po(foreign_override(other));
+            not_sandboxed = qore_cancel_scope_enter(-1, "not sandboxed", &xsink);
+            UT_ASSERT(c, not_sandboxed && !xsink, "foreign scope: the other's code creates a scope");
+            UT_ASSERT(c, not_sandboxed && not_sandboxed->isCreatorProgram(other->getProgramId()),
+                "foreign scope: the other is the creator of its scope");
+        }
+        UT_ASSERT(c, not_sandboxed && not_sandboxed->isActive(),
+            "foreign scope: the scope of code that is not sandboxed stays active");
+        qore_cancel_scope_leave(not_sandboxed);
+        qore_cancel_scope_leave(kept);
+        qore_cancel_scope_leave(own);
+    }
+    UT_ASSERT(c, !xsink, "foreign scope: no exception");
+    xsink.clear();
+    sm->deref(nullptr);
+    other->waitForTerminationAndDeref(&xsink);
+    tenant->waitForTerminationAndDeref(&xsink);
+    host->waitForTerminationAndDeref(&xsink);
+    xsink.clear();
+}
+
 //! the per-Program cache, the check of a builtin's caller and the Program of the calling code (qore#7202)
 /** The code is entered as a call of a user variant enters it (a context that does not switch the Program, the hold
     of the Program that compiled the code and the override that records it), and as the options of a callback install
@@ -26426,6 +26568,26 @@ static QoreValue f_dbg_force_staged_write_failure(const QoreListNode* params, Ru
     return QoreValue();
 }
 
+//! Debug-only: the TLS writes of a socket wait for it to be readable without writing until a TLS read returns data
+/** As while the read of a partly received TLS record must be retried before any other TLS operation: a write then
+    writes nothing and waits for \c SOCK_POLLIN (qore#8065).  DEBUG builds only.
+*/
+static QoreValue f_dbg_tls_write_waits_read(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(obj
+        ? reinterpret_cast<QoreSocketObject*>(const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET,
+            xsink))
+        : nullptr, xsink);
+    if (*xsink || !sock) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_tls_write_waits_read() requires a Socket argument");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private(sock).dbgTlsWriteWaitsRead();
+    return QoreValue();
+}
+
 //! Debug-only: returns the number of TLS close_notify alerts sent so far (SSL_shutdown() calls on close)
 static QoreValue f_dbg_ssl_close_notify_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_dbg_ssl_close_notify_count.load(std::memory_order_relaxed);
@@ -33356,6 +33518,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_callback_caller_parse_options(c, rc.getProgram());
     ut_foreign_code_counts_for_scopes(c, rc.getProgram());
     ut_immediate_caller_foreign_code(c, rc.getProgram());
+    ut_cancel_scope_foreign_code(c, rc.getProgram());
     ut_restricted_contexts_count_for_scopes(c, rc.getProgram());
     ut_scope_class_frames(c, rc.getProgram());
 #ifdef DEBUG
@@ -35420,6 +35583,81 @@ static QoreValue f_dbg_get_cancel_check_count(const QoreListNode* params, Runtim
 /** A check looks up the manager only while an interrupt is requested of a sandbox manager, so a test uses this to
     verify that a check with no request pending makes no lookup.
 */
+//! returns the cancellation scope of a CancellationScope object (referenced private data), or nullptr with an
+//! exception raised
+static QoreCancellationScope* dbg_get_cancel_scope(const QoreListNode* params, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    QoreObject* obj = v.getType() == NT_OBJECT ? const_cast<QoreObject*>(v.get<const QoreObject>()) : nullptr;
+    QoreCancellationScope* cs = obj
+        ? static_cast<QoreCancellationScope*>(obj->getReferencedPrivateData(CID_CANCELLATIONSCOPE, xsink))
+        : nullptr;
+    if (!cs && !*xsink) {
+        xsink->raiseException("DBG-CANCEL-SCOPE-ERROR", "the argument is not a CancellationScope object");
+    }
+    return cs;
+}
+
+//! expires the deadline of a cancellation scope as the watchdog thread does at its deadline (issue #7941)
+/** Returns False if the scope has no scheduled deadline (it has none, it has been requested or released)
+*/
+static QoreValue f_dbg_cancel_scope_fire(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreCancellationScope* cs = dbg_get_cancel_scope(params, xsink);
+    if (!cs) {
+        return QoreValue();
+    }
+    bool rv = cs->get()->dbgFire();
+    cs->deref(xsink);
+    return rv;
+}
+
+//! returns the number of walks of the current thread's cancellation scopes made by its cancellation checks
+/** A check walks the scopes only when the scope bit of the thread is set, so a test uses this to verify that a check
+    with no request pending makes no walk
+*/
+static QoreValue f_dbg_get_cancel_scope_walk_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_cancel_scope_dbg_walk_count();
+}
+
+//! makes the next check of the current thread that finds no requested scope request the given scope between its
+//! walk and the clear of the thread's scope bit, as another thread could
+static QoreValue f_dbg_cancel_scope_clear_window(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreCancellationScope* cs = dbg_get_cancel_scope(params, xsink);
+    if (!cs) {
+        return QoreValue();
+    }
+    qore_cancel_scope* scope = cs->get();
+    scope->ref();
+    qore_cancel_scope_dbg_set_clear_window(scope);
+    cs->deref(xsink);
+    return QoreValue();
+}
+
+//! clears the cancellation scope bit of the current thread without walking its scopes, as if the request of one of
+//! them had not been published yet (as when the process forks right after the watchdog thread won the request)
+static QoreValue f_dbg_cancel_scope_drop_bit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_cancel_scope_dbg_drop_bit();
+    return QoreValue();
+}
+
+//! returns the release count of a TID (see ThreadEntry::release_count), which tells a thread from a later thread with
+//! the same TID; a TID that a child created with fork() abandons is released as well
+static QoreValue f_dbg_get_thread_release_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 tid = get_param_value(params, 0).getAsBigInt();
+    if (tid < 0 || tid >= MAX_QORE_THREADS) {
+        return xsink->raiseException("DBG-THREAD-ERROR", "TID " QLLD " is out of range", tid);
+    }
+    return static_cast<int64>(thread_list.getEntry(static_cast<int>(tid)).release_count);
+}
+
+//! returns the number of times the current thread reached the window of dbg_cancel_scope_clear_window()
+static QoreValue f_dbg_get_cancel_scope_clear_window_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_cancel_scope_dbg_clear_window_count();
+}
+
 static QoreValue f_dbg_get_cancel_sandbox_lookup_count(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return q_get_cancel_sandbox_lookup_count();
@@ -35707,6 +35945,48 @@ static QoreValue f_dbg_register_user_module_from_source(const QoreListNode* para
     QoreStringNodeValueHelper src(get_param_value(params, 1));
     MM.registerUserModuleFromSource(name->c_str(), src->c_str(), getProgram(), xsink);
     return QoreValue();
+}
+
+//! sets or disables parse options of the calling Program at run time, as Program::setParseOptions() and
+//! Program::disableParseOptions() do (qore#7860)
+/** No code has an object for the Program of a module that it runs in; tests use this to check the lock of the parse
+    options of such a Program at run time with the entry points of those methods.
+
+    @param set true to set the options, false to disable them
+    @param po the options
+*/
+static QoreValue f_dbg_change_own_parse_options(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    bool set = get_param_value(params, 0).getAsBool();
+    const QoreObject* obj = get_param_value(params, 1).get<const QoreObject>();
+    assert(obj);
+    PrivateDataRefHolder<QoreParseOptionsData> pod(obj, CID_PARSEOPTIONS, xsink);
+    if (!pod) {
+        if (!*xsink) {
+            xsink->raiseException("OBJECT-ALREADY-DELETED", "the ParseOptions object has already been deleted");
+        }
+        return QoreValue();
+    }
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    if (set) {
+        pgm->setParseOptions(pod->get(), xsink);
+    } else {
+        pgm->disableParseOptions(pod->get(), xsink);
+    }
+    return QoreValue();
+}
+
+//! returns the parse options of the calling Program, which dbg_change_own_parse_options() changes (qore#7860)
+/** Program::getFullParseOptions() returns the options that the running code was given, which a change of the
+    Program's options at run time does not change
+*/
+static QoreValue f_dbg_own_parse_options(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    ReferenceHolder<QoreObject> obj(new QoreObject(QC_PARSEOPTIONS, pgm), xsink);
+    obj->setPrivate(CID_PARSEOPTIONS, new QoreParseOptionsData(qore_program_private::readParseOptions(*pgm)));
+    return obj.release();
 }
 
 //! returns a hash of module name -> sorted list of names for a dependency record map
@@ -37764,6 +38044,26 @@ QoreDbgStreamCreditStats qore_dbg_stream_credit_stats;
 std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2] = {{0}, {0}};
 std::atomic<bool> qore_dbg_h2_default_connection_window{false};
 std::atomic<bool> qore_dbg_quic_small_client_stream_window{false};
+std::atomic<int> qore_dbg_h2_client_tls_write_waits_read{0};
+
+//! has the next TLS writes of HTTP/2 client sessions wait for SOCK_POLLIN without writing (qore#8058)
+/** As when the connection's TLS read is incomplete (a partial TLS record): OpenSSL then requires the read to be
+    retried before another operation, and the write waits for the socket to be readable
+
+    @param count the number of TLS writes to refuse; 0 refuses none
+
+    @return the number of writes that the previous setting had still to refuse
+*/
+static QoreValue f_dbg_http2_client_tls_write_waits_read(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 count = HARD_QORE_VALUE_INT(params, 0);
+    if (count < 0 || count > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http2_client_tls_write_waits_read(): invalid count %lld",
+            (long long)count);
+        return QoreValue();
+    }
+    return static_cast<int64>(qore_dbg_h2_client_tls_write_waits_read.exchange(static_cast<int>(count)));
+}
 
 static QoreValue f_dbg_quic_small_client_stream_window(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -40688,6 +40988,11 @@ static QoreValue f_dbg_release_thread_start(const QoreListNode* params, RuntimeC
 //! thread fail with std::bad_alloc; 0 disarms it (qore#7466)
 static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 min_size = get_param_value(params, 1).getAsBigInt();
+    // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
+    if (min_size == -2) {
+        qore_dbg_fail_lvalue_temp_save(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     // a negative size makes the creation of a hash member fail instead (qore#7466)
     if (min_size < 0) {
         qore_dbg_fail_hash_member(get_param_value(params, 0).getAsBigInt());
@@ -40697,9 +41002,24 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
     return QoreValue();
 }
 
+//! Records that AOT code compiled without debugging is registered into the current Program, as the registration of
+//! such a binary does (qore_aot_note_code_without_debugging(); qore#7789): for the tests of the debugger's warning
+static QoreValue f_dbg_note_aot_code_without_debugging(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the label can be an inline short string (issue #7038)
+    QoreStringNodeValueHelper label(get_param_value(params, 0));
+    qore_aot_note_code_without_debugging(getProgram(), label->c_str());
+    return QoreValue();
+}
+
 //! Returns the number of hashes that exist in the process (qore#7763)
 static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
+}
+
+//! Returns the number of lists that exist in the process (qore#7466)
+static QoreValue f_dbg_live_list_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return (int64)qore_dbg_live_lists.load(std::memory_order_relaxed);
 }
 
 static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, RuntimeConfig& rc,
@@ -40793,6 +41113,55 @@ static QoreValue f_dbg_sandbox_fail_next_owned_creations(const QoreListNode* par
         ExceptionSink* xsink) {
     qore_dbg_fail_next_owned_creation_contexts(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
+}
+
+//! Makes the next count resolutions of the restrictions that a new Program takes from the code on the call stack fail
+//! as if no memory could be allocated
+/** Tests that the creation of a Program fails closed (qore#7860)
+*/
+static QoreValue f_dbg_fail_next_program_creation_restrictions(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_program_creation_restrictions(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! Makes the next count resolutions of the restrictions that an object of a builtin class records for the Programs
+//! that its builtin methods create fail as if no memory could be allocated
+/** Tests that the object then counts the restrictions of its creator's code for them (fails closed; qore#7039)
+
+    @return the number of the failures injected before that were still pending, so that a test can tell that those
+    that it injected were taken (qore#8023)
+*/
+static QoreValue f_dbg_fail_next_program_creation_records(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_fail_next_program_creation_records(
+        static_cast<int>(get_param_value(params, 0).getAsBigInt())));
+}
+
+//! Makes the next count merges of the records of the restrictions for the creation of Programs fail as if no memory
+//! could be allocated
+/** Tests that a call reference then counts all that both records found (fails closed; qore#8023)
+
+    @return the number of the failures injected before that were still pending, so that a test can tell that those
+    that it injected were taken
+*/
+static QoreValue f_dbg_fail_next_program_creation_merges(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_fail_next_program_creation_merges(
+        static_cast<int>(get_param_value(params, 0).getAsBigInt())));
+}
+
+//! Makes the next count checks of the records of the restrictions for the creation of Programs that leave out the
+//! restrictions of a Program fail as if the Program could not be looked up
+/** Tests that the restrictions recorded with such a record then count (fails closed; qore#7039)
+
+    @return the number of the failures injected before that were still pending, so that a test can tell that those
+    that it injected were taken (qore#8023)
+*/
+static QoreValue f_dbg_fail_next_program_creation_checks(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_fail_next_program_creation_checks(
+        static_cast<int>(get_param_value(params, 0).getAsBigInt())));
 }
 #endif
 
@@ -41477,6 +41846,10 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");
     qns.addBuiltinVariant("dbg_live_hash_count", f_dbg_live_hash_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_live_list_count", f_dbg_live_list_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_note_aot_code_without_debugging", f_dbg_note_aot_code_without_debugging,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "label");
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site");
@@ -41511,8 +41884,20 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_restriction_check_count", f_dbg_restriction_check_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_restrictions",
+        f_dbg_fail_next_program_creation_restrictions, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_sandbox_fail_next_owned_creations", f_dbg_sandbox_fail_next_owned_creations,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_records",
+        f_dbg_fail_next_program_creation_records, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_merges",
+        f_dbg_fail_next_program_creation_merges, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_checks",
+        f_dbg_fail_next_program_creation_checks, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_fail_next_system_thread_starts", f_dbg_fail_next_system_thread_starts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
@@ -41799,6 +42184,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_force_staged_write_failure", f_dbg_force_staged_write_failure, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_tls_write_waits_read", f_dbg_tls_write_waits_read, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_ssl_close_notify_count", f_dbg_ssl_close_notify_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fail_http1_header_read_op", f_dbg_fail_http1_header_read_op, QCF_NO_FLAGS,
@@ -42069,6 +42456,18 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_cancel_check_count", f_dbg_get_cancel_check_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_cancel_scope_fire", f_dbg_cancel_scope_fire, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "scope");
+    qns.addBuiltinVariant("dbg_get_cancel_scope_walk_count", f_dbg_get_cancel_scope_walk_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_cancel_scope_clear_window", f_dbg_cancel_scope_clear_window, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "scope");
+    qns.addBuiltinVariant("dbg_cancel_scope_drop_bit", f_dbg_cancel_scope_drop_bit, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_get_thread_release_count", f_dbg_get_thread_release_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_get_cancel_scope_clear_window_count", f_dbg_get_cancel_scope_clear_window_count,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_cancel_sandbox_lookup_count", f_dbg_get_cancel_sandbox_lookup_count,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_interrupt_request_window", f_dbg_sandbox_interrupt_request_window,
@@ -42216,6 +42615,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http2_default_connection_window", f_dbg_http2_default_connection_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_http2_client_tls_write_waits_read", f_dbg_http2_client_tls_write_waits_read,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_http2_connection_window_updates", f_dbg_http2_connection_window_updates, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_quic_hold_stream_data", f_dbg_quic_hold_stream_data, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -42382,6 +42783,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_register_user_module_from_source", f_dbg_register_user_module_from_source,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         stringTypeInfo, QORE_PARAM_NO_ARG, "src");
+    qns.addBuiltinVariant("dbg_change_own_parse_options", f_dbg_change_own_parse_options, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, boolTypeInfo, QORE_PARAM_NO_ARG, "set", QC_PARSEOPTIONS->getTypeInfo(),
+        QORE_PARAM_NO_ARG, "po");
+    qns.addBuiltinVariant("dbg_own_parse_options", f_dbg_own_parse_options, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        QC_PARSEOPTIONS->getTypeInfo(), 0);
     qns.addBuiltinVariant("dbg_get_module_dependency_records", f_dbg_get_module_dependency_records, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_aot_compile_module", f_dbg_aot_compile_module, QCF_NO_FLAGS,

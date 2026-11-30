@@ -704,6 +704,20 @@ static int qore_socket_check_connect_ready(int fd) {
     return qore_socket_confirm_connect(fd);
 }
 
+//! returns true if the exception in \a xsink is the error of an access to a deleted object or its private data, which
+//! the submission of the operation of a socket that another thread deletes raises (Socket::poll(), qore#7779)
+static bool qore_socket_poll_is_deleted_object_error(ExceptionSink& xsink) {
+    if (!xsink.isException()) {
+        return false;
+    }
+    // the error can be an inline short string
+    QoreStringDataHelper err(xsink.getExceptionErr());
+    if (!err) {
+        return false;
+    }
+    return !strcmp(err.c_str(), "OBJECT-ALREADY-DELETED") || !strcmp(err.c_str(), "OBJECT-INCOMPATIBLE");
+}
+
 static void qore_socket_raise_poll_result_exception(const QoreHashNode* ex, ExceptionSink* xsink) {
     QoreValue err = ex->getKeyValue("err");
     QoreValue desc = ex->getKeyValue("desc");
@@ -2022,7 +2036,8 @@ private:
     DLLLOCAL QoreHashNode* getPollInfo(ExceptionSink* xsink) const {
         ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
         info->setKeyValue("events", events, xsink);
-        info->setKeyValue("socket", sock_obj->objectRefSelf(), xsink);
+        // a socket deleted while it is polled is kept as it is: it is closed for the poll (qore#7779)
+        qore_hash_private::setKeyValueAsStored(**info, "socket", sock_obj->objectRefSelf(), xsink);
         if (*xsink) {
             return nullptr;
         }
@@ -3879,8 +3894,9 @@ static QoreHashNode* qore_socket_exec_poll_operation(QoreObject* sock_obj, Abstr
     key += std::to_string(++qore_socket_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", sock_obj->objectRefSelf(), xsink);
-    info->setKeyValue("spop", op_obj->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", sock_obj->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", op_obj->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -5640,7 +5656,7 @@ static QoreHashNode* qore_socket_exec_read_http_chunked_body(QoreSocket* s, int 
             "expected hash output from async chunked body read operation, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 static bool qore_socket_exec_process_sse_char_intern(qore_socket_private* priv, QoreString& str, int& eol_count,
@@ -5711,7 +5727,7 @@ static QoreHashNode* qore_socket_exec_read_server_sent_event(QoreSocket* s, cons
             "expected hash output from async SSE read operation, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 static int64 qore_socket_exec_recv_integer(QoreSocket* s, const char* meth, int len, void* targ, int timeout_ms,
@@ -8844,7 +8860,7 @@ QoreListNode* qore_socket_resolve_addrinfo_asyncio(ExceptionSink* xsink, const c
             "expected a list from async address resolution, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreListNode>();
+    return rv.releaseAs<QoreListNode>();
 }
 
 QoreFuture* qore_socket_resolve_addrinfo_asyncio_future(ExceptionSink* xsink, const char* node, const char* service,
@@ -8904,8 +8920,9 @@ QoreFuture* qore_socket_resolve_addrinfo_asyncio_future(ExceptionSink* xsink, co
     key += std::to_string(++qore_socket_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", (*sock_obj)->objectRefSelf(), xsink);
-    info->setKeyValue("spop", (*op_obj)->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", (*sock_obj)->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", (*op_obj)->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -9302,7 +9319,7 @@ QoreHashNode* qore_socket_resolve_hostbyaddr_asyncio(ExceptionSink* xsink, const
             rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 class QoreSocketControllerResolveNameInfoPollOperation : public SocketPollOperationBase {
@@ -9506,8 +9523,9 @@ QoreFuture* qore_socket_resolve_nameinfo_asyncio_future(ExceptionSink* xsink, co
     key += std::to_string(++qore_socket_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", (*sock_obj)->objectRefSelf(), xsink);
-    info->setKeyValue("spop", (*op_obj)->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", (*sock_obj)->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", (*op_obj)->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -12054,6 +12072,13 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
             cancel_owner();
             return -1;
         }
+        // a socket deleted after its element was read (by the code of another element's object, or by another
+        // thread) is closed for the poll: it is reported with SOCK_POLLERR, as a socket deleted while it is polled, and
+        // is not submitted (qore#7779); one that is being deleted is closed too, as entry_closed() takes it
+        if (!poll_obj->isCurrent()) [[unlikely]] {
+            result_events[entry.index] |= SOCK_POLLERR;
+            return 0;
+        }
 
         ReferenceHolder<SocketPollOperationBase> poller(
             new QoreSocketPollListReadinessPollOperation(poll_obj, event, armed), xsink);
@@ -12080,7 +12105,9 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
         uint64_t target = target_seq++;
         QoreStringMaker key("Socket::poll:%" PRIu64 ":%zu:%" PRIu64 ":%d", seq, entry.index, target, event);
         ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-        info->setKeyValue("sock", poll_obj->objectRefSelf(), xsink);
+        // a socket deleted before its operation is submitted is kept as it is: the operation sees it closed, and the
+        // poll reports it with SOCK_POLLERR (qore#7779)
+        qore_hash_private::setKeyValueAsStored(**info, "sock", poll_obj->objectRefSelf(), xsink);
         info->setKeyValue("spop", (*op_obj)->objectRefSelf(), xsink);
         info->setKeyValue("owner", new QoreStringNode(owner.c_str()), xsink);
         info->setKeyValue("key", new QoreStringNode(key.c_str()), xsink);
@@ -12096,6 +12123,13 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
         ReferenceHolder<QoreObject> submit_rv(ctrl->submit(*ctl_obj, info.release(), false, xsink, &thread_idx),
             xsink);
         if (*xsink) {
+            // a socket deleted by another thread while its operation was submitted, which then cannot read it, is
+            // closed for the poll, as above (qore#7779): only the error of the read of the deleted socket is cleared
+            if (!poll_obj->isCurrent() && qore_socket_poll_is_deleted_object_error(*xsink)) {
+                xsink->clear();
+                result_events[entry.index] |= SOCK_POLLERR;
+                return 0;
+            }
             cancel_owner();
             return -1;
         }
@@ -12352,9 +12386,17 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
                 continue;
             }
             const QoreHashNode* orig = poll_list->retrieveEntry(idx).get<const QoreHashNode>();
+            QoreValue sock = orig->getKeyValue("socket");
+            // a socket deleted while it is polled has no entry in the result: a deleted object is no value for the
+            // type of the entry's socket member, which would refuse it (qore#7779); one that another thread is
+            // deleting has none either, as it is closed for the poll (entry_closed())
+            if (sock.getType() == NT_OBJECT && !sock.get<const QoreObject>()->isCurrent()) [[unlikely]] {
+                continue;
+            }
             ReferenceHolder<QoreHashNode> entry(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
             entry->setKeyValue("events", events, xsink);
-            entry->setKeyValue("socket", orig->getKeyValue("socket").refSelf(), xsink);
+            // stored as it is: another thread can delete it after the check above
+            qore_hash_private::setKeyValueAsStored(**entry, "socket", sock.refSelf(), xsink);
             rv->push(entry.release(), xsink);
             if (*xsink) {
                 return nullptr;
@@ -13155,6 +13197,12 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
 #ifdef DEBUG
     bool dbg_forced_error_ssl = false;
     bool dbg_forced_want_write = false;
+    // test hook: a write waits for the socket to be readable without writing, as while the read of a partly received
+    // TLS record must be retried first (resumePendingIo()), until a read returns data (dbg_tls_write_waits_read();
+    // qore#8065)
+    if (action == WRITE && qs.dbg_tls_write_waits_read.load(std::memory_order_acquire)) {
+        return SOCK_POLLIN;
+    }
 #endif
     if (retry_events || (awaiting_drain && (*awaiting_drain || staged || outer))) {
         int rc = resumePendingIo(xsink, mname, action, real_io, awaiting_drain);
@@ -13199,6 +13247,10 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         if (rc > 0) {
             int next_events = 0;
 #ifdef DEBUG
+            // the read has returned data: the writes held by dbg_tls_write_waits_read() go on (qore#8065)
+            if (action == READ && real_io) {
+                qs.dbg_tls_write_waits_read.store(false, std::memory_order_release);
+            }
             // Test-only hook to simulate SSL partial writes that require repeated polling.  The counts are shared by
             // every thread doing SSL I/O, so they are atomic, and they are only written while the hook is in use.
             static std::atomic<int> force_count{0};
@@ -17627,7 +17679,7 @@ QoreObject* SocketPollOperationBase::getReferencedSocketObject(ExceptionSink* xs
             v->getFullTypeName());
         return nullptr;
     }
-    return v.release().get<QoreObject>();
+    return v.releaseAs<QoreObject>();
 }
 
 //! returns the members of the operation of the object that it keeps with the operation, or nullptr (qore#6839)
@@ -23842,7 +23894,18 @@ static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink) {
         xsink->raiseException("HTTP2-ERROR", "connection closed with outstanding HTTP/2 output");
         return -1;
     }
-    return rv < 0 ? -1 : write_events | (read_events ? read_events : SOCK_POLLIN);
+    if (rv < 0) {
+        return -1;
+    }
+    // output whose TLS write waited for a TLS read is written again now that the read has run, as in
+    // SocketHttp2ClientMultiplexPollOperation::continuePoll() (qore#8058)
+    if (write_events == SOCK_POLLIN) {
+        write_events = session.sendPendingData(0, xsink);
+        if (write_events <= 0) {
+            return write_events;
+        }
+    }
+    return write_events | (read_events ? read_events : SOCK_POLLIN);
 }
 
 QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(ExceptionSink* xsink) {
@@ -24612,6 +24675,16 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                     h2_state = H2C_CLOSED;
                     clear_non_block();
                     return nullptr;
+                }
+                // output whose TLS write waited for a TLS read (SOCK_POLLIN: the read of a partial TLS record had to
+                // be retried first) is written again now that the read has run: the pass waits only for the socket
+                // to be readable otherwise, and nothing may come, as when the output is the window update that the
+                // peer waits for (qore#8058)
+                if (write_events == SOCK_POLLIN) {
+                    write_events = h2_session->sendPendingData(0, xsink);
+                    if (*xsink) {
+                        return nullptr;
+                    }
                 }
                 // Check for CONNECT streams that received response headers
                 // but no END_STREAM (RFC 8441: server accepts the tunnel with

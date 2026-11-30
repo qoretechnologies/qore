@@ -373,7 +373,8 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::LoadImplicitArgv, {G::Base}},
     {O::LoadImplicitElement, {G::Base}},
     {O::PushImplicitArg, {G::Base}},
-    {O::SetImplicitArgv, {G::Base}},
+    // with two operands, the values of the implicit argument list of a fold (qore#5809)
+    {O::SetImplicitArgv, {G::Base}, false, -1, 1, 2},
     {O::PopImplicitArg, {G::Base}},
     {O::PushImplicitElement, {G::Base}},
     // with a second operand, the set of a foreach statement's next element (qore#7379)
@@ -393,7 +394,9 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::NewComplexList, {G::NewComplexList}, true},
     {O::VrnConstruct, {G::VrnConstruct}, true},
     {O::HashSetKeyValue, {G::Base, G::TypedBase}},
-    {O::IteratorCreateReverse, {G::Base}},
+    // an iterator-create instruction, with the exit releases of a fold; its iterable is its operand (see
+    // QORE_AOT_FOLDR_EXIT_RELEASE_VERSION, qore#8076)
+    {O::IteratorCreateReverse, {G::IteratorCreate}},
     {O::Call, {G::Expr}, true},
     {O::CallDirect, {G::CallDirect}, true},
     {O::CallIndirect, {}},
@@ -565,6 +568,10 @@ constexpr bool aotOpcodeLayoutsIndexed() {
 static_assert(sizeof(aot_opcode_layouts) / sizeof(aot_opcode_layouts[0]) == QORE_IR_MAX_OPCODE + 1,
     "every opcode needs an explicit AOT layout contract");
 static_assert(aotOpcodeLayoutsIndexed(), "AOT opcode layout rows must be in opcode ID order");
+// the reader takes the reverse iterator of a foldr only in the IteratorCreate group, which the writer has used since
+// that version (qore#8076)
+static_assert(QORE_AOT_BINARY_MIN_VERSION >= QORE_AOT_FOLDR_EXIT_RELEASE_VERSION,
+    "the reader requires IteratorCreateReverse in the IteratorCreate group");
 
 std::string aotOpcodeDescription(uint16_t opcode) {
     const auto* info = getOpcodeInfo(opcode);
@@ -1182,7 +1189,14 @@ static bool writeThrow(AOTInstWriteCtx& ctx) {
         ctx.writer.writeU16(0xFFFF);
     }
     ctx.writer.writeU16(static_cast<uint16_t>(ti->catch_depth));
-    ctx.writer.writeU8(ti->synthetic ? 1 : 0);
+    ctx.writer.writeU8((ti->synthetic ? 1 : 0) | (ti->dismiss_target ? 2 : 0));
+    if (ti->dismiss_target) {
+        auto it = ctx.block_idx.find(ti->dismiss_target);
+        if (it == ctx.block_idx.end()) {
+            return false;
+        }
+        ctx.writer.writeU16(it->second);
+    }
     return true;
 }
 
@@ -1194,7 +1208,26 @@ static std::unique_ptr<QoreIRInstruction> readThrow(
     uint16_t throw_exc_idx = QoreAOTBinaryReader::readU16(ctx.ptr);
     ti->exception_target = ctx.resolveBlock(throw_exc_idx);
     ti->catch_depth = static_cast<int>(QoreAOTBinaryReader::readU16(ctx.ptr));
-    ti->synthetic = QoreAOTBinaryReader::readU8(ctx.ptr) != 0;
+    uint8_t flags = QoreAOTBinaryReader::readU8(ctx.ptr);
+    ti->synthetic = flags & 1;
+    if (flags & ~3u) {
+        delete ti;
+        ctx.error = "invalid throw flags";
+        return nullptr;
+    }
+    if (flags & 2) {
+        if (ctx.end - ctx.ptr < 2) {
+            delete ti;
+            ctx.error = "missing throw dismissal target";
+            return nullptr;
+        }
+        ti->dismiss_target = ctx.resolveBlock(QoreAOTBinaryReader::readU16(ctx.ptr));
+        if (!ti->dismiss_target) {
+            delete ti;
+            ctx.error = "invalid throw dismissal block";
+            return nullptr;
+        }
+    }
     ti->result = QoreIRValue(result_id);
     ti->operands = std::move(operands);
     // Do not overwrite ti->exception_target: Throw serializes its catch target
@@ -3299,6 +3332,9 @@ static bool writeDebugStatement(AOTInstWriteCtx& ctx) {
     auto* dbg = qore_ir_inst_cast<const QoreIRDebugStatementInstruction*>(ctx.inst);
     ctx.writer.writeU16(dbg ? dbg->nest_depth : 0);
     ctx.writer.writeU8(dbg ? dbg->nest_flags : 0);
+    if (dbg && (dbg->nest_flags & QORE_IR_DEBUG_DISMISS_CONTINUATION)) {
+        ctx.writer.writeU32(dbg->dismiss_id);
+    }
     // from format version 31, the locals of the block of a DebugBlock, by name and slot (#5921)
     if (ctx.inst->opcode == QoreIROpcode::DebugBlock) {
         const QoreIRDebugBlockLocals* bl = dbg ? dbg->block_locals.get() : nullptr;
@@ -3333,6 +3369,17 @@ static std::unique_ptr<QoreIRInstruction> readDebugStatement(
     if (ctx.reader.getHeader().version >= QORE_AOT_SOURCE_LOCATIONS_VERSION) {
         inst->nest_depth = QoreAOTBinaryReader::readU16(ctx.ptr);
         inst->nest_flags = QoreAOTBinaryReader::readU8(ctx.ptr);
+        if (inst->nest_flags & QORE_IR_DEBUG_DISMISS_CONTINUATION) {
+            if (opcode != QoreIROpcode::DebugStatement || ctx.end - ctx.ptr < 4) {
+                ctx.error = "invalid statement dismissal continuation";
+                return nullptr;
+            }
+            inst->dismiss_id = QoreAOTBinaryReader::readU32(ctx.ptr);
+            if (!inst->dismiss_id) {
+                ctx.error = "missing statement dismissal identifier";
+                return nullptr;
+            }
+        }
     }
     // the locals of the block of a DebugBlock (see writeDebugStatement()); a local that the function does not have is
     // not released

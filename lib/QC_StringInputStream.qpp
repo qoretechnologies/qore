@@ -57,7 +57,7 @@
 
     @see @ref Qore::StreamReader "StreamReader" for a class that can be used to read various kinds of data from an @ref Qore::InputStream "InputStream"
  */
-qclass StringInputStream [arg=StringInputStream* is; ns=Qore; vparent=InputStream; flags=final];
+qclass StringInputStream [arg=StringInputStream* is; ns=Qore; vparent=InputStream; flags=final,noQoreValues];
 
 //! Creates the StringInputStream based on the \ref string given
 /**

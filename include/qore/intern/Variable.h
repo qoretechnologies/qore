@@ -132,6 +132,7 @@ class QoreVarInfo;
 class qore_hash_private;
 struct qore_list_private;
 class LValueRemoveHelper;
+class LocalVar;
 class RSetHelper;
 class QoreVarInfo;
 struct LVPathStep;
@@ -2782,6 +2783,8 @@ protected:
 public:
     DLLLOCAL LValueRemoveHelper(const ReferenceNode& ref, ExceptionSink* n_xsink, bool fd);
     DLLLOCAL LValueRemoveHelper(const QoreValue& exp, ExceptionSink* n_xsink, bool fd);
+    //! Removes the value of a local variable itself, as a variable reference to it does (VarRefNode::remove())
+    DLLLOCAL LValueRemoveHelper(LocalVar& var, ExceptionSink* n_xsink, bool fd);
 
     //! Releases what a removal that an exception ended removed
     /** A list of selectors (l[a, b..c]) whose later selector raises an exception still removes what the earlier

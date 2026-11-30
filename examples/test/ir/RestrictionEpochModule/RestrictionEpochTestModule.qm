@@ -1,0 +1,47 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# the user module of RestrictionEpochModule.qr (qore#7856): library code that reads the restriction epoch
+%modern
+
+module RestrictionEpochTestModule {
+    version = "1.0";
+    desc = "the user module of RestrictionEpochModule.qr";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace RestrictionEpochTestModule {
+public int sub mod_epoch() {
+    return SandboxManager::getRestrictionEpoch();
+}
+
+public int sub mod_epoch_try() {
+    try {
+        return SandboxManager::getRestrictionEpoch();
+    } catch (hash<ExceptionInfo> ex) {
+        return -1;
+    }
+}
+
+public int sub mod_call(code c) {
+    return c();
+}
+
+public class EpHolder {
+    private:internal {
+        *hash<auto> trust;
+    }
+
+    int check() {
+        *hash<auto> t = trust;
+        if (t && t.epoch == SandboxManager::getRestrictionEpoch()) {
+            return 1;
+        }
+        trust = {"epoch": SandboxManager::getRestrictionEpoch()};
+        return 0;
+    }
+}
+}

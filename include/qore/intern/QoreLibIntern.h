@@ -603,6 +603,12 @@ DLLLOCAL bool needs_scan(const AbstractQoreNode* n);
 DLLLOCAL bool needs_scan(const QoreValue& v);
 //! returns true if the list or hash \a n gives a new holder a copy (out of line; see qore_weak_shared())
 DLLLOCAL bool qore_weak_shared_container(const AbstractQoreNode* n);
+//! Fills the layout of the fields that JIT and AOT code test inline (qore_rt_value_layout, JITRuntime.h); called once
+//! by qore_init(), before any code runs (qore#7850)
+/** In a debug build of the library, the environment variable \c QORE_DEBUG_VALUE_LAYOUT_UNKNOWN leaves it unknown, so
+    that the tests can check the code that takes the runtime helpers then.
+*/
+DLLLOCAL void qore_init_value_layout();
 //! returns true if the list or hash \a n gives a local variable that it is stored in a copy (out of line; see
 //! qore_weak_shared_local())
 DLLLOCAL bool qore_weak_shared_local_container(const AbstractQoreNode* n);
@@ -1252,6 +1258,12 @@ DLLLOCAL QoreValue qore_value_with_copy(const QoreValue& v, AbstractQoreNode* co
     @return the value replaced, or NOTHING if the node was unique
 */
 DLLLOCAL QoreValue qore_value_copy_on_write(QoreValue& v);
+
+//! Returns a borrowed RHS for an ordinary hash key or list element assignment
+/** The source keeps its reference and registration. The store takes its own reference to the target. */
+inline QoreValue qore_ordinary_assignment_source(QoreValue value) {
+    return value.isOpaque() ? QoreValue(value.getInternalNode()) : value;
+}
 
 //! Returns the value that a weak assignment holds of its source while it resolves its target (qore#7405)
 /** A list or a hash, which an lvalue holds, is held through a weak reference: a strong reference of the assignment's
@@ -3189,5 +3201,9 @@ public:
 private:
     bool old;
 };
+
+// the inline check of the state of a list or hash that the fast path of parameters makes (QoreTypeInfo.h): the
+// private data of lists and hashes is complete here (qore#7760)
+#include "qore/intern/QoreContainerFreed.h"
 
 #endif

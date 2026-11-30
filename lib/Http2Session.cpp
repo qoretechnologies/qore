@@ -222,8 +222,9 @@ static QoreHashNode* http2_exec_poll_operation(qore_socket_private* sock, QoreOb
     key += std::to_string(++http2_session_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", sock_obj->objectRefSelf(), xsink);
-    info->setKeyValue("spop", op_obj->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", sock_obj->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", op_obj->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -1735,6 +1736,17 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
                     // Returns: SOCK_POLLIN/SOCK_POLLOUT if need to poll, 0 if done, < 0 on error
                     size_t real_io = 0;
                     printd(5, "sendPendingData() calling doNonBlockingIo to_send=%zu\n", to_send);
+#ifdef DEBUG
+                    // dbg_http2_client_tls_write_waits_read(): the write waits for the socket to be readable without
+                    // writing, as when a TLS read retry is pending (qore#8058)
+                    int dbg_waits = is_server ? 0 : qore_dbg_h2_client_tls_write_waits_read.load();
+                    while (dbg_waits > 0 && !qore_dbg_h2_client_tls_write_waits_read.compare_exchange_weak(dbg_waits,
+                            dbg_waits - 1)) {
+                    }
+                    if (dbg_waits > 0) {
+                        rc = SOCK_POLLIN;
+                    } else
+#endif
                     rc = ssl->sendNonBlocking(xsink, "sendPendingData",
                         const_cast<char*>(reinterpret_cast<const char*>(send_buffer.data() + send_offset)),
                         to_send, real_io, tls_awaiting_drain);

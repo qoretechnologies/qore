@@ -111,6 +111,7 @@ class IrLoweringStackTest inherits QUnit::Test {
             \unwindTest());
         addTestCase("threads without stack for lowering", \tinyTest());
         addTestCase("code nested as deeply as the parser accepts in threads with small stacks", \deepTest());
+        addTestCase("the JIT split of functions whose lowering stops for lack of stack", \splitTest());
         addTestCase("the AST execution mode lowers nothing", \astTest());
         set_return_value(main());
     }
@@ -245,6 +246,54 @@ class IrLoweringStackTest inherits QUnit::Test {
         }
     }
 
+    #! the JIT split of every function (qore#6379, qore#7994) with lowerings that stop for lack of stack
+    /** With \c QORE_JIT_SPLIT_MIN_INSTS=1, the JIT compiles every function split, from a private copy of its IR that
+        it lowers when the function is promoted, in the thread that promotes it: a lowering of the copy that stops
+        for lack of stack is made again by a later call with more stack, as the lowering of the function is
+        (qore#8033); the results are those of the other runs, and nothing crashes
+    */
+    splitTest() {
+        # tiered: f() is lowered in the main thread, and the functions are promoted to native code after 3 calls, which
+        # the recursion of the unwind case makes at its deepest levels: the lowering of the split copy of unwind()
+        # stops for lack of stack there, and is made again as the recursion returns
+        {
+            *hash<auto> r = runWorker("tiered", ("splitretry", UnwindStackKb), NOTHING,
+                "QORE_JIT_SPLIT_MIN_INSTS=1 QORE_JIT_THRESHOLD=3");
+            if (r) {
+                string label = "tiered split retry";
+                assertEq(MainF2, r.out.MAIN1, label);
+                assertRegex("^ok: \"STACK-LIMIT-EXCEEDED\" [0-9]+$", r.out.THREAD, label);
+                assertEq(MainF4, r.out.MAIN, label);
+                # the split of unwind() stopped for lack of stack in the thread, a few times, and was then made
+                assertGe(1, r.stops.thread, label + ": lowerings stopped for lack of stack in the thread");
+                assertLe(UnwindMaxStops, r.stops.thread, label + ": lowerings stopped for lack of stack in the thread");
+                assertEq(True, r.split.unwind ?? False, label + ": unwind() split; trace: " + r.trace);
+            }
+        }
+        foreach list<auto> args in ((("unwind", UnwindStackKb), ("deep", 192), ("small", 160))) {
+            *hash<auto> r = runWorker("jit", args, NOTHING, "QORE_JIT_SPLIT_MIN_INSTS=1");
+            if (!r) {
+                continue;
+            }
+            string label = sprintf("jit split, %y", args);
+            switch (args[0]) {
+                case "unwind":
+                    assertRegex("^ok: \"STACK-LIMIT-EXCEEDED\" [0-9]+$", r.out.THREAD, label);
+                    assertEq(MainF4, r.out.MAIN, label);
+                    checkLowered("jit", r, "f", "thread", label);
+                    break;
+                case "deep":
+                    foreach hash<auto> i in (DeepResults.pairIterator()) {
+                        assertEq(i.value, r.out{"MAIN-" + i.key}, sprintf("%s: %s in the main thread", label, i.key));
+                    }
+                    break;
+                case "small":
+                    assertEq("ok: 3 5 5 14", r.out.THREAD, label);
+                    break;
+            }
+        }
+    }
+
     #! with the AST execution mode, nothing is lowered and nothing stops
     astTest() {
         foreach list<auto> args in ((("small", 128), ("unwind", UnwindStackKb), ("tiny", 96))) {
@@ -319,7 +368,7 @@ class IrLoweringStackTest inherits QUnit::Test {
         which each function was lowered (\c "thread" or \c "main"); \c stops: the number of lowerings stopped for lack
         of stack in each step and in total (\c "total"); \c stderr_other: the other lines on stderr
     */
-    private *hash<auto> runWorker(string mode, list<auto> args, *bool tiny) {
+    private *hash<auto> runWorker(string mode, list<auto> args, *bool tiny, *string extra_env) {
         string label = sprintf("%s %y", mode, args);
         # the worker's own code runs on the AST interpreter, so that only the functions of its Program, which runs in the
         # mode given, are lowered (its closures would be lowered in its threads with small stacks)
@@ -328,7 +377,8 @@ class IrLoweringStackTest inherits QUnit::Test {
         # stderr is read in its order: the lowerings, the stopped lowerings (trace lines) and the marks of the steps
         FsUtil::TmpFile err("ir-lowering-stack-", ".err");
         int rc;
-        string stdout_text = backquote(sprintf("(export %s; %s) 2>%s", Env, cmd, quote(err.path)), \rc);
+        string stdout_text = backquote(sprintf("(export %s%s; %s) 2>%s", Env, extra_env ? " " + extra_env : "", cmd,
+            quote(err.path)), \rc);
         list<string> err_lines = (ReadOnlyFile::readTextFile(err.path) ?? "").split("\n");
         # the text after the last newline is an empty element
         if (err_lines && err_lines.last() == "") {
@@ -355,6 +405,9 @@ class IrLoweringStackTest inherits QUnit::Test {
         hash<string, int> lowered = {};
         hash<string, string> lowered_in = {};
         hash<string, int> stops = {"total": 0, "thread": 0, "main": 0};
+        # the functions that the JIT split
+        hash<string, bool> split = {};
+        list<string> trace = ();
         list<string> other = ();
         string step = "start";
         foreach string line in (err_lines) {
@@ -381,6 +434,11 @@ class IrLoweringStackTest inherits QUnit::Test {
                 continue;
             }
             if (ExecModeHarness::is_trace_line(line) || ExecModeHarness::is_loader_warning(line)) {
+                *list<*string> sm = (line =~ x/^\[BG-JIT\] splitting '([^@']+)@/);
+                if (sm) {
+                    split{sm[0]} = True;
+                }
+                trace += line;
                 continue;
             }
             other += line;
@@ -393,6 +451,8 @@ class IrLoweringStackTest inherits QUnit::Test {
             "lowered": lowered,
             "lowered_in": lowered_in,
             "stops": stops,
+            "split": split,
+            "trace": trace.join("\n"),
             "stderr_other": other.join("\n"),
         };
     }

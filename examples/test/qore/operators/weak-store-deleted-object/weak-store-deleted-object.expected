@@ -10,7 +10,7 @@ weak int, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no v
 weak int, live: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got an object of class 'WsdObj' instead); value: integer 0; copy: integer 0; after delete: integer 0
 weak int, NOTHING: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value instead); value: integer 0; copy: integer 0; after delete: integer 0
 weak int, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-weak *int, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+weak *int, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak *int, live: RUNTIME-TYPE-ERROR (<lvalue> expects type '*int', but got an object of class 'WsdObj' instead); value: nothing null; copy: nothing null; after delete: nothing null
 weak *int, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak *int, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
@@ -22,7 +22,7 @@ weak object, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'object', but go
 weak object, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 weak object, NOTHING: RUNTIME-TYPE-ERROR (<lvalue> expects type 'object', but got no value instead); value: object a=0; copy: object a=0; after delete: object a=0
 weak object, int: RUNTIME-TYPE-ERROR (<lvalue> expects type 'object', but got type 'integer' instead); value: object a=0; copy: object a=0; after delete: object a=0
-weak *object, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+weak *object, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak *object, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 weak *object, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak *object, int: RUNTIME-TYPE-ERROR (<lvalue> expects type '*object', but got type 'integer' instead); value: nothing null; copy: nothing null; after delete: nothing null
@@ -38,11 +38,11 @@ weak int member, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but g
 weak int member, live: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got an object of class 'WsdObj' instead); value: integer 0; copy: integer 0; after delete: integer 0
 weak int member, NOTHING: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value instead); value: integer 0; copy: integer 0; after delete: integer 0
 weak int member, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-weak *int member, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+weak *int member, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak *int member, live: RUNTIME-TYPE-ERROR (<lvalue> expects type '*int', but got an object of class 'WsdObj' instead); value: nothing null; copy: nothing null; after delete: nothing null
 weak *int member, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak *int member, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-weak *object member, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+weak *object member, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak *object member, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 weak *object member, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak *object member, int: RUNTIME-TYPE-ERROR (<lvalue> expects type '*object', but got type 'integer' instead); value: nothing null; copy: nothing null; after delete: nothing null
@@ -54,11 +54,11 @@ weak hash<auto> key, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-AL
 weak hash<auto> key, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 weak hash<auto> key, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak hash<auto> key, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-weak hash<string, int> key, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value (deleted object of class 'WsdObj') instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
+weak hash<string, int> key, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value (deleted object of class 'WsdObj') instead); value: nothing null; copy: nothing null; after delete: nothing null
 weak hash<string, int> key, live: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got an object of class 'WsdObj' instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
 weak hash<string, int> key, NOTHING: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
 weak hash<string, int> key, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-weak hash<string, *object> key, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+weak hash<string, *object> key, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak hash<string, *object> key, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 weak hash<string, *object> key, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak hash<string, *object> key, int: RUNTIME-TYPE-ERROR (<lvalue> expects type '*object', but got type 'integer' instead); value: nothing null; copy: nothing null; after delete: nothing null
@@ -66,11 +66,11 @@ weak list<auto> element, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJEC
 weak list<auto> element, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 weak list<auto> element, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak list<auto> element, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-weak list<int> element, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value (deleted object of class 'WsdObj') instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
+weak list<int> element, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value (deleted object of class 'WsdObj') instead); value: nothing null; copy: nothing null; after delete: nothing null
 weak list<int> element, live: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got an object of class 'WsdObj' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
 weak list<int> element, NOTHING: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
 weak list<int> element, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-weak list<*int> element, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+weak list<*int> element, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak list<*int> element, live: RUNTIME-TYPE-ERROR (<lvalue> expects type '*int', but got an object of class 'WsdObj' instead); value: nothing null; copy: nothing null; after delete: nothing null
 weak list<*int> element, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 weak list<*int> element, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
@@ -78,7 +78,7 @@ opaque int, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no
 opaque int, live: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got an object of class 'WsdObj' instead); value: integer 0; copy: integer 0; after delete: integer 0
 opaque int, NOTHING: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value instead); value: integer 0; copy: integer 0; after delete: integer 0
 opaque int, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-opaque *int, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+opaque *int, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque *int, live: RUNTIME-TYPE-ERROR (<lvalue> expects type '*int', but got an object of class 'WsdObj' instead); value: nothing null; copy: nothing null; after delete: nothing null
 opaque *int, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque *int, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
@@ -90,7 +90,7 @@ opaque object, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'object', but 
 opaque object, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 opaque object, NOTHING: RUNTIME-TYPE-ERROR (<lvalue> expects type 'object', but got no value instead); value: object a=0; copy: object a=0; after delete: object a=0
 opaque object, int: RUNTIME-TYPE-ERROR (<lvalue> expects type 'object', but got type 'integer' instead); value: object a=0; copy: object a=0; after delete: object a=0
-opaque *object, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+opaque *object, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque *object, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 opaque *object, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque *object, int: RUNTIME-TYPE-ERROR (<lvalue> expects type '*object', but got type 'integer' instead); value: nothing null; copy: nothing null; after delete: nothing null
@@ -106,11 +106,11 @@ opaque int member, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but
 opaque int member, live: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got an object of class 'WsdObj' instead); value: integer 0; copy: integer 0; after delete: integer 0
 opaque int member, NOTHING: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value instead); value: integer 0; copy: integer 0; after delete: integer 0
 opaque int member, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-opaque *int member, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+opaque *int member, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque *int member, live: RUNTIME-TYPE-ERROR (<lvalue> expects type '*int', but got an object of class 'WsdObj' instead); value: nothing null; copy: nothing null; after delete: nothing null
 opaque *int member, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque *int member, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-opaque *object member, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+opaque *object member, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque *object member, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 opaque *object member, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque *object member, int: RUNTIME-TYPE-ERROR (<lvalue> expects type '*object', but got type 'integer' instead); value: nothing null; copy: nothing null; after delete: nothing null
@@ -122,11 +122,11 @@ opaque hash<auto> key, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-
 opaque hash<auto> key, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 opaque hash<auto> key, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque hash<auto> key, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-opaque hash<string, int> key, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value (deleted object of class 'WsdObj') instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
+opaque hash<string, int> key, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value (deleted object of class 'WsdObj') instead); value: nothing null; copy: nothing null; after delete: nothing null
 opaque hash<string, int> key, live: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got an object of class 'WsdObj' instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
 opaque hash<string, int> key, NOTHING: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
 opaque hash<string, int> key, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-opaque hash<string, *object> key, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+opaque hash<string, *object> key, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque hash<string, *object> key, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 opaque hash<string, *object> key, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque hash<string, *object> key, int: RUNTIME-TYPE-ERROR (<lvalue> expects type '*object', but got type 'integer' instead); value: nothing null; copy: nothing null; after delete: nothing null
@@ -134,11 +134,11 @@ opaque list<auto> element, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJ
 opaque list<auto> element, live: ok; value: object a=2; copy: object a=2; after delete: OBJECT-ALREADY-DELETED
 opaque list<auto> element, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque list<auto> element, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-opaque list<int> element, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value (deleted object of class 'WsdObj') instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
+opaque list<int> element, deleted: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value (deleted object of class 'WsdObj') instead); value: nothing null; copy: nothing null; after delete: nothing null
 opaque list<int> element, live: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got an object of class 'WsdObj' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
 opaque list<int> element, NOTHING: RUNTIME-TYPE-ERROR (<lvalue> expects type 'int', but got no value instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned); value: nothing null; copy: nothing null; after delete: nothing null
 opaque list<int> element, int: ok; value: integer 5; copy: integer 5; after delete: integer 5
-opaque list<*int> element, deleted: ok; value: OBJECT-ALREADY-DELETED; copy: OBJECT-ALREADY-DELETED; after delete: OBJECT-ALREADY-DELETED
+opaque list<*int> element, deleted: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque list<*int> element, live: RUNTIME-TYPE-ERROR (<lvalue> expects type '*int', but got an object of class 'WsdObj' instead); value: nothing null; copy: nothing null; after delete: nothing null
 opaque list<*int> element, NOTHING: ok; value: nothing null; copy: nothing null; after delete: nothing null
 opaque list<*int> element, int: ok; value: integer 5; copy: integer 5; after delete: integer 5

@@ -272,6 +272,11 @@ public:
         return typespec == QTS_TYPE && u.t == t;
     }
 
+    //! returns the base type of a plain type spec (QTS_TYPE), or -1 for any other spec (see isRuntimeBaseType())
+    DLLLOCAL qore_type_t getRuntimeBaseType() const {
+        return typespec == QTS_TYPE ? u.t : static_cast<qore_type_t>(-1);
+    }
+
     DLLLOCAL const char* getName() const;
 
     DLLLOCAL const char* getTypeName() const;
@@ -690,13 +695,29 @@ struct QoreAcceptSpec {
     const QoreTypeSpec spec;
     const q_type_map_t map;
     bool exact = false;
+    //! the base type of a plain type spec without a map (QoreTypeSpec::getRuntimeBaseType()), whose values the fast
+    //! path of parameters accepts as they are, or -1 (QoreTypeInfo::acceptsRuntimeValueWithoutFilter())
+    qore_type_t fast_t = -1;
+    //! true if a value of the type fast_t is accepted without a check of its state: any but a list or a hash, which
+    //! is checked for being freed under a weak reference, as it is then no value (qore#7760)
+    bool fast_accept = false;
     //! Optional explicit-policy conversion; the shared type never stores a particular invocation's policy.
     const q_type_lexical_map_t lexical_map;
 
     DLLLOCAL QoreAcceptSpec(const QoreTypeSpec&& spec, const q_type_map_t&& map, bool exact = false,
             const q_type_lexical_map_t&& lexical_map = {})
-            : spec(spec), map(map), exact(exact), lexical_map(lexical_map) {
+            : spec(spec), map(map), exact(exact),
+            fast_t(this->map ? static_cast<qore_type_t>(-1) : getFastType(this->spec)),
+            fast_accept(fast_t != NT_LIST && fast_t != NT_HASH),
+            lexical_map(lexical_map) {
     }
+
+    //! Returns the base type of the values that a spec without a map accepts as they are, or -1
+    /** The base type of a plain type, and the container type of a hash or list type of \c auto values
+        (\c hash<auto>, \c list<auto>), which accepts every hash or list that was not freed under a weak reference as it
+        is (QoreTypeSpec::acceptInputImpl()), so that the fast path of parameters takes them too (qore#7936)
+    */
+    DLLLOCAL static qore_type_t getFastType(const QoreTypeSpec& spec);
 };
 typedef std::vector<QoreAcceptSpec> q_accept_vec_t;
 

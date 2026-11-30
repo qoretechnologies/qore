@@ -109,12 +109,10 @@ int sub arg(string label) {
     return 1;
 }
 
-#! returns a deleted object of the class given
-auto sub deleted(string cls) {
-    object o = create_object(cls);
-    object h = o;
-    delete h;
-    return o;
+#! deletes the object; the caller's variable keeps it, deleted: a deleted object is no value for a class type, so it is
+#! deleted where a variable of its type holds it (qore#7760)
+sub delete_object(object o) {
+    delete o;
 }
 
 #! returns the arguments evaluated and the exception raised or the value returned by the call
@@ -146,9 +144,9 @@ hash<string, string> sub checks() {
         "pseudo-method": check(auto sub () { object o = new Priv(); return o.hasCallableMethod(arg("a") ? "pub" : ""); }),
         "copy": check(auto sub () { object o = new Priv(); return o.copy().className(); }),
         # an overloaded method called on a deleted object
-        "overloaded-deleted": check(sub () { Over o = deleted("Over"); o.m(1); }),
-        "overloaded-deleted-string": check(sub () { Over o = deleted("Over"); o.m("x"); }),
-        "overloaded-deleted-argument": check(sub () { Over o = deleted("Over"); o.m(arg("a")); }),
+        "overloaded-deleted": check(sub () { Over o(); delete_object(o); o.m(1); }),
+        "overloaded-deleted-string": check(sub () { Over o(); delete_object(o); o.m("x"); }),
+        "overloaded-deleted-argument": check(sub () { Over o(); delete_object(o); o.m(arg("a")); }),
         # an argument that deletes the object
         "argument-deletes-subclass": check(sub () {
             Base2 o = new Gone();
@@ -214,7 +212,7 @@ for (int i = 0; i < 2; ++i) {
     }
 }
 {
-    Over o = deleted("Over");
+    Over o(); delete_object(o);
     try {
         o.m(1);
         first."top-level-overloaded-deleted" = "no exception";

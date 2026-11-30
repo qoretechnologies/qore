@@ -60,6 +60,14 @@ DLLLOCAL void qore_dbg_fail_hash_member(int64 n);
 
 //! true if the debug hook armed with qore_dbg_fail_hash_member() makes this creation of a hash member fail
 DLLLOCAL bool qore_dbg_hash_member_fails();
+
+//! Makes the \a n th value that an lvalue helper saves to release after its lock (LValueHelper::saveTemp()) that
+//! follows in the current thread fail as if the vector that holds them could not grow (debug builds only; qore#8034);
+//! 0 disarms it
+DLLLOCAL void qore_dbg_fail_lvalue_temp_save(int64 n);
+
+//! true if the debug hook armed with qore_dbg_fail_lvalue_temp_save() makes this save fail
+DLLLOCAL bool qore_dbg_lvalue_temp_save_fails();
 #endif
 
 //! Throws std::bad_alloc; out of line, so that the allocation functions below add only a test to the code that calls

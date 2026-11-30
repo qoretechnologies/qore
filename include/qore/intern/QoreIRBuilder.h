@@ -36,7 +36,6 @@
 
 //! true if an instruction with the opcode builds a container (see QoreIRRegionRecord)
 DLLLOCAL bool qore_ir_takes_region_exception_target(QoreIROpcode opcode);
-
 //! the instructions appended in the body of a functional loop (a map, select or fold expression)
 /** The body keeps the values of an element until the next element replaces them: the instruction whose result
     replaces one releases it, and a destructor can raise an exception there.  When the body is lowered, the lowering
@@ -63,6 +62,14 @@ struct QoreIRRegionRecord {
     //! the other instructions with a result
     std::vector<QoreIRInstruction*> values;
 };
+
+//! Returns true if an assignment to an lvalue of the type leaves every value of an lvalue of the identical declared
+//! type unchanged, with no conversion and no check that depends on the context of the assignment (qore#7856)
+/** The or-nothing forms of \c object, of a hashdecl type and of a complex hash or list type (not a soft list),
+    without a type parameter; NOTHING passes such a type unchanged.  A store to a local of such a type of the value of
+    a member of self of the identical type needs no conversion (QoreIRValueFacts::exact_lvalue_type).
+*/
+DLLLOCAL bool qore_ir_store_type_is_exact(const QoreTypeInfo* ti);
 
 class QoreIRBuilder {
 public:
@@ -297,8 +304,9 @@ public:
     // Hash building (for hash map loops)
     QoreIRInstruction* createHashSetKeyValue(QoreIRValue hash, QoreIRValue key, QoreIRValue value,
         const QoreProgramLocation* loc = nullptr);
-    // Reverse iterator creation (for foldr)
-    QoreIRInstruction* createIteratorCreateReverse(QoreIRValue iterable,
+    //! Creates the reverse iterator of a foldr, whose iterable is its operand (see
+    //! QoreIRIteratorCreateInstruction, qore#8076)
+    QoreIRIteratorCreateInstruction* createIteratorCreateReverse(QoreIRValue iterable,
         const QoreProgramLocation* loc = nullptr);
     // Implicit argument opcodes
     QoreIRInstruction* createLoadImplicitArg(int offset, const QoreProgramLocation* loc = nullptr);
@@ -307,6 +315,11 @@ public:
     // Context setup/teardown for functional operators
     QoreIRInstruction* createPushImplicitArg(QoreIRValue value, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createSetImplicitArgv(QoreIRValue argv_list, const QoreProgramLocation* loc = nullptr);
+    //! A SetImplicitArgv with two operands: sets (\a value0, \a value1) as the implicit argument list of a foldl or
+    //! foldr expression in one of the thread's spare lists (thread_push_two_implicit_args()); its result, the old
+    //! arguments, is borrowed, as that of PushImplicitArg (qore#5809)
+    QoreIRInstruction* createSetImplicitArgs(QoreIRValue value0, QoreIRValue value1,
+        const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPopImplicitArg(QoreIRValue old_context, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPushImplicitElement(QoreIRValue index, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPopImplicitElement(QoreIRValue old_element, const QoreProgramLocation* loc = nullptr);
@@ -365,8 +378,17 @@ public:
     //! Marks exact boolean call results as unable to own reference-counted nodes.
     //! @param value SSA result value to annotate
     //! @param variant resolved call variant providing the declared return type
+    //! @param method the method of a method call, whose declared return type does not bind an override that the call
+    //! can run: the value then has no type (qore#8037)
     void setCallResultOwnership(QoreIRValue value,
-        const AbstractQoreFunctionVariant* variant);
+        const AbstractQoreFunctionVariant* variant, const QoreMethod* method = nullptr);
+    //! Gives the value of a member of self the facts of the member's declared type (qore#7856)
+    /** The value is boxed and owned; \c exact_lvalue_type is set if the type is one that an assignment leaves a value
+        of the type unchanged with (qore_ir_store_type_is_exact())
+        @param value SSA result value of a LoadSelfMember instruction or invoke
+        @param member_type the declared type of the member, as the parser resolved it, or nullptr
+    */
+    void setSelfMemberFacts(QoreIRValue value, const QoreTypeInfo* member_type);
     QoreIRPhiInstruction* createPhi(const std::vector<QoreIRPhiIncoming>& incoming,
         const QoreProgramLocation* loc = nullptr,
         QoreIRPhiValueKind value_kind = QoreIRPhiValueKind::QoreValue);

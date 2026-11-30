@@ -84,20 +84,53 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
     // only a reference whose code runs where the creating code is not on the stack records anything, and then only
     // for restricted creating code
     QoreParseOptions origin = qore_creation_origin_for(code_pgm);
-    if (!origin) {
+    // or code without restrictions of its own on a thread that carries restrictions for the creation of Programs, which
+    // count for the Programs that that code creates, and so for those that the reference's calls create (qore#8023):
+    // for a reference whose origin is looked up (to builtin code or to module code)
+    // (the process flag first: nothing more is looked up while no Program ever had a restriction)
+    if (!origin && !(qore_program_restrictions_seen.load(std::memory_order_relaxed)
+            && (!code_pgm || qore_program_is_module_inline(code_pgm)) && qore_thread_carries_program_creation_seen())) {
         return;
     }
+    // and the restrictions that a Program that the creating code would create takes, which the creation of a Program
+    // and the parsing of code in the reference's calls count instead while the record holds: code that may lift the
+    // restrictions of its children keeps that in the call references that it creates (qore#7039); a reference to
+    // module code is module code for the record (see qore_resolve_program_creation_record()); resolved before the
+    // registry is locked, as it walks the thread's stack; not resolved: the origin restrictions count (fails closed)
+    QoreProgramCreationRecord creation;
+    qore_resolve_program_creation_record(creation, code_pgm != nullptr);
     auto& registry = call_reference_provenance_registry();
-    std::unique_lock<std::shared_mutex> lock(registry.mutex);
-    auto i = registry.contexts.find(ref);
-    if (i != registry.contexts.end()) {
-        // the sandbox provenance that the reference's construction captured; not yet applied by any call
-        i->second->origin_restrictions |= origin;
+    // the context that the reference's construction captured, if any (under a sandbox, the sandbox provenance, see
+    // qore_capture_call_reference_provenance()); only the thread that constructs the reference adds or changes its
+    // entry, so it is still there, unchanged, when the registry is locked again below
+    QoreSandboxContext* existing = nullptr;
+    if (call_reference_provenance_count.load(std::memory_order_relaxed)) {
+        std::shared_lock<std::shared_mutex> lock(registry.mutex);
+        auto i = registry.contexts.find(ref);
+        if (i != registry.contexts.end()) {
+            existing = i->second;
+        }
+    }
+    if (existing) {
+        // the restrictions for the creation of Programs that it counts, with those of the creating code: if they
+        // could not be resolved, the origin restrictions that it adds count (fails closed); as merged for a copy of
+        // an object (see qore_object_private::setCopyProvenance()); merged before the registry is locked, as it can
+        // allocate (the context is not yet applied by any call)
+        // (if the lists of exemptions cannot be merged, no record is kept: all of the origin restrictions count, with
+        // no exemption, and all that both records found, which the origin restrictions need not include; fails
+        // closed; qore#8023)
+        QoreProgramCreationRecord merged = QoreProgramCreationRecord::mergeOrNone(existing->program_creation,
+            existing->origin_restrictions, creation, origin);
+        std::unique_lock<std::shared_mutex> lock(registry.mutex);
+        existing->program_creation = std::move(merged);
+        existing->origin_restrictions |= origin;
         return;
     }
     std::unique_ptr<QoreSandboxContext> context(new QoreSandboxContext(false));
     context->origin_restrictions = origin;
+    context->program_creation = std::move(creation);
     context->reference = true;
+    std::unique_lock<std::shared_mutex> lock(registry.mutex);
     registry.contexts.emplace(ref, context.get());
     context.release();
     call_reference_provenance_count.fetch_add(1, std::memory_order_relaxed);
@@ -197,8 +230,13 @@ static QoreParseOptions qore_callable_restrictions_po(const QoreValue v, bool re
             if (recorded_origin && priv->sandbox_provenance) {
                 rv = priv->sandbox_provenance->origin_restrictions;
             }
-            // the Program that created it, which the object keeps alive: also for an object of a builtin class or of
-            // a class that the host imported into it, which records nothing; an object is authored by the code of its
+            // and those recorded for the calls of the builtin methods that its class inherits (qore#7039)
+            if (recorded_origin && priv->builtin_origin) {
+                rv |= priv->builtin_origin->origin_restrictions;
+            }
+            // the Program that created it, which the object keeps alive: also for an object of a class that the host
+            // imported into it, which records nothing (an object of a builtin class records the restrictions of the
+            // code that created it, qore#7039); an object is authored by the code of its
             // class, whichever code creates it: the Program that is current when it is created can be that of a
             // restricted caller for which module code creates it (in a method of an object of a restricted subclass,
             // for example), and an object of a module or builtin class runs only that code (qore#7056)
@@ -1116,6 +1154,25 @@ RunTimeResolvedMethodReferenceNode::~RunTimeResolvedMethodReferenceNode() {
     obj->tDeref();
 }
 
+// inline in the calls of the reference (defined before them); the exceptions are raised out of line
+QORE_INTERN_ALWAYS_INLINE int RunTimeResolvedMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
+    if (!obj) {
+        return 0;
+    }
+    const qore_object_private* opriv = qore_object_private::get(*obj);
+    // the status is read inline, without the exported call of QoreObject::isValid() (#5692)
+    if (opriv->status == OS_DELETED) {
+        // the method of the reference, as the call names it (qore_object_private::startCall())
+        opriv->raiseDeletedCall(qore_class_private::get(*method->getClass()), method->getName(), xsink);
+        return -1;
+    }
+    // the call is decided as a direct call through the object, which looks the method up in the object's class
+    // (qore_class_private::getMethodForEval()): refused once the Program that owns that class has been deleted
+    // (qore#8098)
+    const qore_class_private* cls = qore_class_private::get(*opriv->theclass);
+    return cls->runtimeObjectCallOwnerLive() ? 0 : cls->runtimeCheckObjectCallOwner(*method, xsink);
+}
+
 QoreValue RunTimeResolvedMethodReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
     if (check_background_creator(this, xsink)) {
         return QoreValue();
@@ -1591,17 +1648,6 @@ QoreProgram* RunTimeObjectMethodReferenceNode::getProgram() const {
 
 const QoreMethod* RunTimeObjectMethodReferenceNode::findMethod() const {
     return obj ? obj->getClass()->findMethod(method.c_str()) : nullptr;
-}
-
-int RunTimeResolvedMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
-    // the status is read inline, without the exported call of QoreObject::isValid() (#5692)
-    if (obj && qore_object_private::get(*obj)->status == OS_DELETED) {
-        // the method of the reference, as the call names it (qore_object_private::startCall())
-        qore_object_private::get(*obj)->raiseDeletedCall(qore_class_private::get(*method->getClass()),
-            method->getName(), xsink);
-        return -1;
-    }
-    return 0;
 }
 
 int RunTimeObjectMethodReferenceNode::checkObject(ExceptionSink* xsink) const {

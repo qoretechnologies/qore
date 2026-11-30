@@ -1,0 +1,426 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%exec-class NamespaceVarClassTypeTest
+
+#! A namespace-scoped reference to a global variable declared with a class type, in every execution mode (qore#8047)
+/** A reference to a global variable of a namespace that is resolved as a namespace-scoped reference (\c P::v,
+    \c ::P::v, \c P::Q::v) can be parse-initialized before the variables of the namespace are, while the declared
+    type of a variable of a class type is still unresolved; the reference must resolve the type instead of reading
+    the variable's unresolved type, which aborted a debug build.  Each case is a script of its own, run with
+    \c --enable-debug in every execution mode, that reads its variables with \c exists and plainly before and after
+    assigning them, and passes them to a function that takes their type.
+*/
+class NamespaceVarClassTypeTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        TmpDir tmp("qore-ns-var-class-type-");
+
+        #! the cases: the declaration, the type, the expression that creates a value and the expression that checks it
+        const Cases = {
+            "our-nullable-builtin": {
+                "decl": "our", "type": "*Counter", "new": "new Counter(%d)",
+                "check": "%s.getCount()",
+            },
+            "thread-local-nullable-builtin": {
+                "decl": "thread_local", "type": "*Counter", "new": "new Counter(%d)",
+                "check": "%s.getCount()",
+            },
+            "our-builtin": {
+                "decl": "our", "type": "Counter", "new": "new Counter(%d)",
+                "check": "%s.getCount()",
+            },
+            "thread-local-builtin": {
+                "decl": "thread_local", "type": "Counter", "new": "new Counter(%d)",
+                "check": "%s.getCount()",
+            },
+            "our-nullable-user": {
+                "decl": "our", "type": "*UC", "new": "new UC(%d)", "check": "%s.v",
+            },
+            "thread-local-nullable-user": {
+                "decl": "thread_local", "type": "*UC", "new": "new UC(%d)", "check": "%s.v",
+            },
+            "our-user": {
+                "decl": "our", "type": "UC", "new": "new UC(%d)", "check": "%s.v",
+            },
+            "thread-local-user": {
+                "decl": "thread_local", "type": "UC", "new": "new UC(%d)", "check": "%s.v",
+            },
+            "our-list-of-user": {
+                "decl": "our", "type": "*list<UC>", "new": "(new UC(%d),)", "check": "%s[0].v",
+            },
+            "thread-local-hash-of-user": {
+                "decl": "thread_local", "type": "*hash<string, UC>", "new": "{\"a\": new UC(%d)}",
+                "check": "%s.a.v",
+            },
+            "our-hashdecl": {
+                "decl": "our", "type": "*hash<HD>", "new": "<HD>{\"v\": %d}", "check": "%s.v",
+            },
+            "thread-local-typedef": {
+                "decl": "thread_local", "type": "*UCT", "new": "new UC(%d)", "check": "%s.v",
+            },
+        };
+
+        #! the output of every case
+        const Expected = "exists before: False
+root exists before: False
+nested exists before: False
+read before: null
+exists after: True
+root exists after: True
+nested exists after: True
+read after: 2
+nested read after: 3
+arg: 2
+unqualified exists: True
+unqualified read: 2
+";
+    }
+
+    constructor() : QUnit::Test("namespace variable class type test", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        # the scripts call no function often enough to compile it with tiered execution
+        ExecModeHarness::set_default_check(ExecModeHarness::NativeCheck::Jit);
+        foreach hash<auto> i in (Cases.pairIterator()) {
+            addTestCase(i.key, \testCase(), (i.key, i.value));
+        }
+        addTestCase("root namespace", \testRootNamespace());
+        addTestCase("function body", \testFunctionBody());
+        addTestCase("unqualified first", \testUnqualifiedFirst());
+        addTestCase("operators", \testOperators());
+        addTestCase("declaring namespace", \testDeclaringNamespace());
+        addTestCase("unknown class", \testUnknownClass());
+        addTestCase("out-of-line declaration", \testOutOfLine());
+        addTestCase("failed declarations", \testFailedDeclarations());
+        addTestCase("later parse", \testLaterParse());
+        addTestCase("class and hashdecl members", \testMembers());
+        set_return_value(main());
+    }
+
+    #! returns the script of a case
+    static string getScript(hash<auto> c) {
+        string t = c.type;
+        string v2 = sprintf(c.new, 2);
+        string v3 = sprintf(c.new, 3);
+        return sprintf("%%modern
+class UC {
+    public { int v; }
+    constructor(int v) { self.v = v; }
+}
+hashdecl HD {
+    int v;
+}
+typedef UCT = UC;
+
+namespace P {
+    %s %s rd;
+    namespace Q {
+        %s %s rd2;
+    }
+    list<auto> sub f() {
+        # an unqualified reference from the variable's own namespace
+        return (exists rd, %s);
+    }
+}
+
+auto sub g(%s a) {
+    return %s;
+}
+
+printf(\"exists before: %%y\\n\", exists P::rd);
+printf(\"root exists before: %%y\\n\", exists ::P::rd);
+printf(\"nested exists before: %%y\\n\", exists P::Q::rd2);
+printf(\"read before: %%y\\n\", P::rd);
+P::rd = %s;
+P::Q::rd2 = %s;
+printf(\"exists after: %%y\\n\", exists P::rd);
+printf(\"root exists after: %%y\\n\", exists ::P::rd);
+printf(\"nested exists after: %%y\\n\", exists P::Q::rd2);
+printf(\"read after: %%d\\n\", %s);
+printf(\"nested read after: %%d\\n\", %s);
+printf(\"arg: %%d\\n\", g(P::rd));
+list<auto> l = P::f();
+printf(\"unqualified exists: %%y\\n\", l[0]);
+printf(\"unqualified read: %%d\\n\", l[1]);
+", c.decl, t, c.decl, t, sprintf(c.check, "rd"), t, sprintf(c.check, "a"), v2, v3,
+            sprintf(c.check, "P::rd"), sprintf(c.check, "P::Q::rd2"));
+    }
+
+    private string writeScript(string name, string script) {
+        string path = tmp.path + DirSep + name + ".q";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(script);
+        f.close();
+        return path;
+    }
+
+    private string getEnv() {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+    }
+
+    private string runMode(string path, string mode) {
+        return ExecModeHarness::run_stdout(sprintf("%s %s --enable-debug --exec-mode=%s %s", getEnv(), qore_bin, mode,
+            path));
+    }
+
+    #! runs a script in every execution mode and checks that each run gives the output expected
+    /** The output of every mode is compared at once, so that a failure shows the result of each mode
+    */
+    private checkModes(string name, string path, string expected) {
+        hash<string, string> results;
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            try {
+                results{mode} = runMode(path, mode);
+            } catch (hash<ExceptionInfo> ex) {
+                results{mode} = sprintf("%s: %s", ex.err, ex.desc);
+            }
+        }
+        try {
+            results{ExecModeHarness::IRTierName} = ExecModeHarness::run_ir_tier(sprintf("%s %s --enable-debug "
+                "--exec-mode=tiered %s", getEnv(), qore_bin, path));
+        } catch (hash<ExceptionInfo> ex) {
+            results{ExecModeHarness::IRTierName} = sprintf("%s: %s", ex.err, ex.desc);
+        }
+        hash<string, string> exp = map {$1: expected}, ExecModeHarness::ExecModes;
+        exp{ExecModeHarness::IRTierName} = expected;
+        assertEq(exp, results, name);
+    }
+
+    testCase(string name, hash<auto> c) {
+        string path = writeScript(name, getScript(c));
+        checkModes(name, path, Expected);
+    }
+
+    #! global variables of the root namespace, referenced with the root namespace path first
+    testRootNamespace() {
+        string path = writeScript("root-namespace", "%modern
+our *Counter rc;
+thread_local Counter tc;
+printf(\"before: %y %y %y %y\\n\", exists ::rc, exists ::tc, exists rc, exists tc);
+::rc = new Counter(1);
+::tc = new Counter(2);
+printf(\"after: %y %y %d %d %d %d\\n\", exists ::rc, exists ::tc, ::rc.getCount(), ::tc.getCount(), rc.getCount(),
+    tc.getCount());
+");
+        checkModes("root namespace", path, "before: False False False False\nafter: True True 1 2 1 2\n");
+    }
+
+    #! global variables of a namespace, referenced with a namespace path in a function first
+    /** The function is parse-initialized when the top-level call to it is, so before the global variables are
+    */
+    testFunctionBody() {
+        string path = writeScript("function-body", "%modern
+class UC {
+}
+namespace P {
+    our *Counter pc;
+    thread_local UC uc;
+    list<auto> sub f() {
+        return (exists P::pc, exists ::P::uc, exists pc, exists uc);
+    }
+    sub set() {
+        P::pc = new Counter(3);
+        ::P::uc = new UC();
+    }
+}
+printf(\"before: %y\\n\", P::f());
+P::set();
+printf(\"after: %y %d\\n\", P::f(), P::pc.getCount());
+");
+        checkModes("function body", path,
+            "before: [False, False, False, False]\nafter: [True, True, True, True] 3\n");
+    }
+
+    #! global variables referenced without a namespace path before they are referenced with one
+    /** The reference without a namespace path resolves the type of the variable, so this case also passed before
+        qore#8047 was fixed; it checks that both references give the same variable
+    */
+    testUnqualifiedFirst() {
+        string path = writeScript("unqualified-first", "%modern
+our *Counter rc;
+namespace P {
+    our *Counter pc;
+    list<auto> sub f() {
+        return (exists pc, exists P::pc);
+    }
+}
+printf(\"before: %y %y %y\\n\", exists rc, exists ::rc, P::f());
+rc = new Counter(1);
+P::pc = new Counter(3);
+printf(\"after: %y %y %y %d %d\\n\", exists rc, exists ::rc, P::f(), ::rc.getCount(), P::pc.getCount());
+");
+        checkModes("unqualified first", path,
+            "before: False False [False, False]\nafter: True True [True, True] 1 3\n");
+    }
+
+    #! operators that take a global variable of a namespace as an lvalue or a reference, in top-level code
+    testOperators() {
+        string path = writeScript("operators", "%modern
+class UC {
+    public { int v = 1; }
+}
+namespace P {
+    our *UC a;
+    thread_local *UC b;
+    our *UC c;
+}
+sub set(reference<*UC> r) {
+    r = new UC();
+}
+set(\\P::a);
+P::b = new UC();
+P::c = new UC();
+printf(\"set: %y %y %y\\n\", exists P::a, exists P::b, exists P::c);
+*UC x = remove P::b;
+delete P::c;
+printf(\"after: %y %y %y %y %d\\n\", exists P::a, exists P::b, exists P::c, exists x, P::a.v);
+");
+        checkModes("operators", path, "set: True True True\nafter: True False False True 1\n");
+    }
+
+    #! the type of a variable is resolved in the namespace that declares it, wherever the variable is referenced first
+    /** Classes of the same name in the root namespace and in other namespaces must not be taken for the class that
+        the declaration names
+    */
+    testDeclaringNamespace() {
+        string path = writeScript("declaring-namespace", "%modern
+class C {
+    public { int r = 1; }
+}
+namespace P {
+    class C {
+        public { int p = 2; }
+    }
+    our *C v;
+    thread_local *C t;
+}
+namespace Q {
+    class C {
+        public { int q = 3; }
+    }
+    list<auto> sub f() {
+        return (exists P::v, exists P::t);
+    }
+}
+printf(\"before: %y %y\\n\", Q::f(), exists P::v);
+P::v = new P::C();
+P::t = new P::C();
+printf(\"after: %y %d %d\\n\", Q::f(), P::v.p, P::t.p);
+");
+        checkModes("declaring namespace", path, "before: [False, False] False\nafter: [True, True] 2 2\n");
+    }
+
+    #! a variable declared with a class that does not exist and referenced with its namespace path raises one error
+    testUnknownClass() {
+        string path = writeScript("unknown-class", "%modern
+namespace P {
+    our *NoSuchClass8047 v;
+}
+printf(\"%y\\n\", exists P::v);
+");
+        string cmd = sprintf("%s %s --enable-debug --exec-mode=ast %s", getEnv(), qore_bin, path);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+        assertNeq(0, r.rc, "exit status");
+        assertEq("", r.stdout);
+        assertEq(1, (r.stderr =~ x/(NoSuchClass8047)/g).size(), r.stderr);
+        assertRegex("PARSE-EXCEPTION", r.stderr);
+        assertFalse(r.stderr =~ /Assertion/, r.stderr);
+    }
+
+    #! a variable declared out of line in a namespace, and one declared with a typedef of the namespace
+    /** An out-of-line global variable declaration is illegal with \c %modern, which the execution modes other than
+        AST require, so the script runs with the AST interpreter only
+    */
+    testOutOfLine() {
+        string path = writeScript("out-of-line", "%new-style
+%require-types
+%strict-args
+class C {
+    public { int r = 1; }
+}
+namespace P {
+    class C {
+        public { int p = 2; }
+    }
+    typedef CT = *C;
+    our CT t;
+}
+our *C P::v;
+printf(\"before: %y %y\\n\", exists P::v, exists P::t);
+P::v = new P::C();
+P::t = new P::C();
+printf(\"after: %d %d\\n\", P::v.p, P::t.p);
+");
+        assertEq("before: False False\nafter: 2 2\n", runMode(path, "ast"));
+    }
+
+    #! a parse that fails when its global variables are declared still resolves their types before the code that
+    #! refers to them is parse-initialized
+    testFailedDeclarations() {
+        string path = writeScript("failed-declarations", "%new-style
+namespace P {
+    thread_local *Counter rd;
+    our int x;
+}
+our int P::x;
+bool sub f() { return exists P::rd; }
+printf(\"%y\\n\", f());
+");
+        string cmd = sprintf("%s %s --enable-debug --exec-mode=ast %s", getEnv(), qore_bin, path);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+        assertNeq(0, r.rc, "exit status");
+        assertEq("", r.stdout);
+        assertRegex("global variable 'P::x' has been declared in this Program object multiple times", r.stderr);
+        assertFalse(r.stderr =~ /Assertion/, r.stderr);
+    }
+
+    #! a variable declared in a later parse of a Program, in a namespace of an earlier parse
+    testLaterParse() {
+        string path = writeScript("later-parse", "%modern
+%no-child-restrictions
+Program p(PO_ALLOW_REPARSE);
+p.parse(\"%modern\\nclass C { public { int r = 1; } } namespace P { class C { public { int p = 2; } } }\",
+    \"first\");
+p.parse(\"%modern\\nnamespace P { our *C w; } list<auto> sub get() { bool e = exists P::w; P::w = new P::C(); \"
+    \"return (e, P::w.p); }\", \"second\");
+printf(\"%y\\n\", p.callFunction(\"get\"));
+");
+        checkModes("later parse", path, "[False, 2]\n");
+    }
+
+    #! a member initializer of a class and of a generic hashdecl and a method refer to a variable with its namespace
+    #! path before any other code
+    testMembers() {
+        string path = writeScript("members", "%modern
+hashdecl HD<T> {
+    T x;
+    bool seen = exists P::a;
+}
+class K {
+    public {
+        bool m = exists P::a;
+    }
+    bool get() { return exists P::a; }
+}
+namespace P {
+    our *Counter a;
+    our *hash<HD<int>> h;
+}
+printf(\"%y %y %y\\n\", exists P::h, new K().m, new K().get());
+P::a = new Counter();
+printf(\"%y %y %y\\n\", exists P::h, new K().m, new K().get());
+");
+        checkModes("class and hashdecl members", path, "False False False\nFalse True True\n");
+    }
+}

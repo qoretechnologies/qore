@@ -1,0 +1,69 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of program-creator-restrictions-aot.qtest that restricted code loads from a trusted module directory
+# (library code), under a module parse option mask, as source or compiled with qcc
+
+%modern
+
+module PcrMaskedLib {
+    version = "1.0";
+    desc = "reports its restrictions and those of the Programs that it creates";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        PcrMaskedLib::init_result = PcrMaskedLib::compile();
+    };
+}
+
+public namespace PcrMaskedLib {
+#! the result of the compilation made when the module was initialized
+our *string init_result;
+
+#! the code compiled: it parses only where external information may be read
+const Source = "string sub f() { if (False) { gethostname(); } return 'parsed'; }";
+
+#! compiles the code in a new child Program of the module's Program; returns \c "parsed" or the error of the parse
+string sub compile() {
+    try {
+        Program p(PO_NEW_STYLE);
+        p.parse(Source, "pcr-masked-lib");
+        return p.callFunction("f");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns the effective options of the module's Program
+public string sub module_options() {
+    return sort(Program::getFullParseOptions().toStringList()).join(",");
+}
+
+#! returns the restrictions of the module's Program that the test checks
+public string sub module_restrictions() {
+    ParseOptions o = Program::getFullParseOptions();
+    return sprintf("no-external-info: %y, no-external-process: %y", o.hasAll("no-external-info"),
+        o.hasAll("no-external-process"));
+}
+
+#! returns what the module's own code gets when it calls a function of a domain at run time
+public string sub runtime_call(string func, *softlist<auto> args) {
+    try {
+        call_function_args(func, args);
+        return "allowed";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns the result of the compilation made when the module was initialized
+public *string sub get_init_result() {
+    return init_result;
+}
+
+#! compiles the code in a new Program for the caller
+public string sub compile_now() {
+    return compile();
+}
+}

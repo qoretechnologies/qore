@@ -1,0 +1,44 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# library code of program-creator-restrictions-modules.qtest (PcrBarrierChild.q): it keeps a callback of its
+# caller and compiles code in Programs that it creates
+
+%modern
+
+module PcrRegistry {
+    version = "1.0";
+    desc = "keeps a callback of its caller";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrRegistry {
+#! the callback kept
+our *code cb;
+
+#! the code compiled: it parses only where external information may be read
+const Source = "string sub f() { if (False) { gethostname(); } return 'parsed'; }";
+
+#! keeps the callback
+public nothing sub set(code c) {
+    cb = c;
+}
+
+#! calls the callback kept, if any
+public *string sub run() {
+    return cb ? cb() : NOTHING;
+}
+
+#! compiles the code in a new Program; returns \c "parsed" or the error of the parse
+public string sub compile() {
+    try {
+        Program p(PO_NEW_STYLE);
+        p.parse(Source, "pcr-registry");
+        return p.callFunction("f");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+}

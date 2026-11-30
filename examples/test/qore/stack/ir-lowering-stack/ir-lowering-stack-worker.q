@@ -16,6 +16,8 @@
 #   unwind <KB>          a recursion until the stack limit in a thread with the stack size given calls f() 20 times at
 #                        the deepest level that catches the exception and once at each level as it returns
 #   tiny <KB>            calls f() 20 times in a thread with the stack size given, then twice in the main thread
+#   splitretry <KB>      calls f() once in the main thread, then runs the unwind case in a thread with the stack size
+#                        given, then calls f() in the main thread again
 #   deep <KB>            calls functions nested as deeply as the parser accepts in a thread with the stack size given,
 #                        then in the main thread
 
@@ -142,6 +144,21 @@ switch (case_name) {
     }
 
     case "unwind": {
+        set_stack(ARGV[2].toInt());
+        mark("thread");
+        h.THREAD = in_thread(string sub () {
+            p.callFunction("unwind", 0);
+            return sprintf("%y %d", p.getGlobalVariable("bottom_err"), p.getGlobalVariable("levels"));
+        });
+        mark("main");
+        h.MAIN = call("f", 4);
+        mark("end");
+        break;
+    }
+
+    case "splitretry": {
+        mark("main1");
+        h.MAIN1 = call("f", 2);
         set_stack(ARGV[2].toInt());
         mark("thread");
         h.THREAD = in_thread(string sub () {

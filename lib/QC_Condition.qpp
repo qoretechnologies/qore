@@ -71,7 +71,8 @@ static int condition_wait_impl(Condition* c, AbstractSmartLock* lock, int64 time
 qclass Condition [
     dom=THREAD_CLASS;
     arg=Condition* c;
-    ns=Qore::Thread
+    ns=Qore::Thread;
+    flags=noQoreValues
 ];
 
 //! Creates the Condition object

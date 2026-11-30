@@ -45,6 +45,10 @@ class StatementBlock;
 class QoreBreakpoint;
 class qore_program_private;
 class qore_debug_program_private;
+class QoreHashNode;
+
+//! defined when QoreDebugProgram::onWarning() exists (Qore 3.0, qore#7789)
+#define QORE_HAS_DEBUG_PROGRAM_ON_WARNING 1
 
 enum DebugRunStateEnum : unsigned char {
    DBG_RS_DETACH = 0,
@@ -133,6 +137,33 @@ public:
     * Executed when a thread/program is exited.
     */
    DLLEXPORT virtual void onExit(QoreProgram *pgm, const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink);
+
+   //! Executed when the runtime has a warning for the debugger about a Program that it debugs
+   /** The warning that a debugger is attached while AOT code compiled without debugging (\c qcc \c -g) is
+       registered into the Program (\c AOT-CODE-WITHOUT-DEBUGGING; \a info: \c label, the binary's label) is given
+       once for the Program: when the Program is added to a debugger (in the thread that adds it, after
+       the debugger's and the Program's locks are released), or, for code that is registered while the debugger is
+       attached, at the next debugger event of the Program (step, function entry or exit, exception, exit or the
+       attach of a thread), in the thread of that event; a warning that is pending when the Program is removed from the
+       debugger, or is deleted, is not given then, and the next debugger that the Program is added to gets it.
+
+       The default implementation writes \c "warning: " and \a desc to stderr; a debugger that has a protocol of its
+       own reimplements it to report the warning to its clients.
+
+       @param pgm the Program
+       @param err the warning code
+       @param desc the description of the warning
+       @param info more information about the warning; may be null
+       @param xsink an exception raised here is raised to the code that adds the Program to the debugger when the
+       warning is given then, and is discarded when it is given at a debugger event of the Program, where it would be
+       raised to the debugged code; may be null
+
+       @note This virtual method is the last one of the class (appended in %Qore 3.0)
+
+       @since %Qore 3.0
+   */
+   DLLEXPORT virtual void onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
+      ExceptionSink* xsink);
 
    /**
     * Break specific program thread
