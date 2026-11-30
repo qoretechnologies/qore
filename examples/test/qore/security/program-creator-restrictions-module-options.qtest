@@ -64,6 +64,16 @@ class ProgramCreatorRestrictionsModuleOptionsTest inherits QUnit::Test {
             "%allow-opaque-references",
         );
 
+        #! the names of the options of the directives that give capabilities
+        const CapabilityOptionNames = (
+            "no-child-restrictions",
+            "allow-injection",
+            "allow-debugger",
+            "enable-debug",
+            "allow-reparse",
+            "allow-opaque-references",
+        );
+
         #! directives that change the options of a module without giving it a capability; none removes a
         #! restriction
         const OtherDirectives = (
@@ -281,6 +291,19 @@ public string sub use() { %s return 'ran'; }
             name = sprintf("PcrOptSrc%d", ++n);
             expected{"source: " + dir} = "PARSE-EXCEPTION";
             actual{"source: " + dir} = restricted.callFunction("load_source", name, moduleText(name, dir, ""));
+        }
+        # the module's code is refused each capability at run time, also one that its Program could have from the
+        # code that loads it, and is allowed the option that changes only syntax
+        foreach string opt in (CapabilityOptionNames + ("allow-weak-references",)) {
+            name = sprintf("PcrOptMod%d", ++n);
+            string path = tmp.path + DirSep + name + ".qm";
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(replace(moduleText(name, "", ""), "license = 'MIT';", sprintf("license = 'MIT';
+    init = sub () { call_function('dbg_change_own_parse_options', True, new ParseOptions('%s')); };", opt)));
+            f.close();
+            expected{"run time: " + opt} = opt == "allow-weak-references" ? "loaded" : "OPTIONS-LOCKED";
+            actual{"run time: " + opt} = restricted.callFunction("load_path", path);
         }
 %endif
         assertEq(expected, actual);

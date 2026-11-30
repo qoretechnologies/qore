@@ -2209,7 +2209,22 @@ public:
     DLLLOCAL bool lockRefuses(const QoreParseOptions& po, bool set, const QoreParseOptions& current,
             const QoreParseOptions& reset = QoreParseOptions()) {
         return (set ? checkSetParseOptions(po) : checkDisableParseOptions(po))
-            && !isNoOptionChange(current, po, set, reset);
+            && lockRefusesChange(po, set, current, reset);
+    }
+
+    //! returns true if the lock of the parse options refuses a change that checkSetParseOptions() or
+    //! checkDisableParseOptions() refused, given the options in effect, \a current; po_mutex must be held
+    /** A change that leaves the options in effect as they are is accepted (qore#8070), except that the module whose
+        Program has the lock of the restrictions of the code that loads it (po_module_caller_lock) may not set a
+        positive option that gives a capability (one not in moduleLockMaySet()), also when its Program has it already
+        from the Program that loads the module (qore#7860)
+    */
+    DLLLOCAL bool lockRefusesChange(const QoreParseOptions& po, bool set, const QoreParseOptions& current,
+            const QoreParseOptions& reset) {
+        if (set && po_module_caller_lock && !!(po & QoreParseOptions::POSITIVE_OPTIONS & ~moduleLockMaySet())) {
+            return true;
+        }
+        return !isNoOptionChange(current, po, set, reset);
     }
 
     DLLLOCAL static const QoreParseOptions& lockedMayDisable() {
@@ -5966,10 +5981,11 @@ public:
         if (set ? checkSetParseOptions(po) : checkDisableParseOptions(po)) {
             // the options in effect: a change that leaves them as they are is accepted, but nothing is recorded for
             // it, neither in the frame (its overlay would keep the options in the frame if the Program's own options
-            // change while it is in effect) nor as options that the code set itself (qore#8070)
+            // change while it is in effect) nor as options that the code set itself (qore#8070); a module of
+            // restricted code is refused a capability also then (qore#7860)
             QoreParseOptions current = frame ? frame->view(pwo.parse_options.loadShared())
                 : pwo.parse_options.loadShared();
-            return !isNoOptionChange(current, po, set, reset);
+            return lockRefusesChange(po, set, current, reset);
         }
         if (frame) {
             QoreParseOptions before = frame->view(pwo.parse_options.loadShared());
