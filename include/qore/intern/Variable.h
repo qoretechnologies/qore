@@ -2807,6 +2807,13 @@ public:
 
     DLLLOCAL void doRemove(QoreValue exp);
 
+    //! removes the lvalue that a reference refers to, in the context of the reference (qore#8094)
+    /** The reference is resolved as for its other uses (RuntimeReferenceHelper): in its Program, with its object and
+        class as the context of its lvalue expression (a reference to a member of \c self names the member of the
+        object that created it), with the stack and circular references checked
+    */
+    DLLLOCAL void doRemoveReference(const ReferenceNode& ref);
+
     DLLLOCAL operator bool() const {
         return !*xsink;
     }
