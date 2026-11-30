@@ -2582,33 +2582,32 @@ private:
     std::unique_ptr<uint64_t[]> heap;
 };
 
-//! The NaN-boxed arguments of a call: in a buffer on the stack for up to eight arguments, otherwise in an array
-//! allocated for them, which is freed when the call fails with an exception as well (qore#8071)
+//! Frees the array of the NaN-boxed arguments of a call with more than eight arguments (which are otherwise in a buffer
+//! on the stack) when it goes out of scope, also when the call fails with an exception (qore#8071)
 /** The array was held by a raw pointer and freed after the call, so a call that failed with an exception (a failed
-    allocation: std::bad_alloc) lost it
+    allocation: std::bad_alloc) lost it.  The guard keeps copies of the pointer and of the number of the arguments,
+    which the compiler keeps in registers: its destructor is the test and the delete[] that the call made before
 */
-class IRCallArgArray {
+class IRCallArgArrayGuard {
 public:
-    DLLLOCAL explicit IRCallArgArray(int nargs) : args(nargs <= SmallBufSize ? buf : new uint64_t[nargs]) {
+    //! the number of arguments up to which a call's arguments are in a buffer on the stack
+    static constexpr int SmallBufSize = 8;
+
+    DLLLOCAL IRCallArgArrayGuard(uint64_t* args, int nargs) : args(args), nargs(nargs) {
     }
 
-    DLLLOCAL ~IRCallArgArray() {
-        if (args != buf) {
+    DLLLOCAL ~IRCallArgArrayGuard() {
+        if (nargs > SmallBufSize) {
             delete[] args;
         }
     }
 
-    IRCallArgArray(const IRCallArgArray&) = delete;
-    IRCallArgArray& operator=(const IRCallArgArray&) = delete;
-
-    DLLLOCAL uint64_t* get() {
-        return args;
-    }
+    IRCallArgArrayGuard(const IRCallArgArrayGuard&) = delete;
+    IRCallArgArrayGuard& operator=(const IRCallArgArrayGuard&) = delete;
 
 private:
-    static constexpr int SmallBufSize = 8;
-    uint64_t buf[SmallBufSize];
     uint64_t* args;
+    int nargs;
 };
 
 //! Returns the node as a CallReferenceCallNode if it is a named call through a call reference, otherwise nullptr
@@ -9272,8 +9271,10 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
             object_type_info = qore_substitute_type_params_if_needed(object_type_info);
             // Build NaN-boxed arg array from pre-computed IR operands
             int nargs = static_cast<int>(inv->operands.size());
-            IRCallArgArray nb_args_array(nargs);
-            uint64_t* nb_args = nb_args_array.get();
+            constexpr int SMALL_BUF = IRCallArgArrayGuard::SmallBufSize;
+            uint64_t nb_buf[SMALL_BUF];
+            uint64_t* nb_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+            IRCallArgArrayGuard nb_args_guard(nb_args, nargs);
             for (int i = 0; i < nargs; ++i) {
                 nb_args[i] = toBits(getIRValue(values, inv->operands[i]));
             }
@@ -9580,8 +9581,10 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                         : qore_rt_call_closure_1(ref_bits, arg0, xsink));
                 }
                 // N-arg path: use stack buffer for small arg counts
-                IRCallArgArray args_array(nargs);
-                uint64_t* args = args_array.get();
+                constexpr int SMALL_BUF = IRCallArgArrayGuard::SmallBufSize;
+                uint64_t small_buf[SMALL_BUF];
+                uint64_t* args = nargs <= SMALL_BUF ? small_buf : new uint64_t[nargs];
+                IRCallArgArrayGuard args_guard(args, nargs);
                 for (int i = 0; i < nargs; ++i) {
                     args[i] = toBits(getIRValue(values, inv->operands[i + 1]));
                 }
@@ -11079,8 +11082,10 @@ static QORE_IR_INLINE_SITE void irCallClosure(Given& given, IRValueSlots& values
                 : qore_rt_call_closure_1(ref_bits, arg0, xsink));
         }
     } else {
-        IRCallArgArray args_array(nargs);
-        uint64_t* args = args_array.get();
+        constexpr int SMALL_BUF = IRCallArgArrayGuard::SmallBufSize;
+        uint64_t small_buf[SMALL_BUF];
+        uint64_t* args = nargs <= SMALL_BUF ? small_buf : new uint64_t[nargs];
+        IRCallArgArrayGuard args_guard(args, nargs);
         for (int i = 0; i < nargs; ++i) {
             args[i] = toBits(getIRValue(values, inst->operands[i + 1]));
         }
@@ -17712,8 +17717,10 @@ load_local_done:
                     qore_substitute_type_params_if_needed(no_inst->object_type_info);
                 // Build NaN-boxed arg array from pre-computed IR operand values
                 int nargs = static_cast<int>(no_inst->operands.size());
-                IRCallArgArray nb_args_array(nargs);
-                uint64_t* nb_args = nb_args_array.get();
+                constexpr int SMALL_BUF = IRCallArgArrayGuard::SmallBufSize;
+                uint64_t nb_buf[SMALL_BUF];
+                uint64_t* nb_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                IRCallArgArrayGuard nb_args_guard(nb_args, nargs);
                 for (int i = 0; i < nargs; ++i) {
                     nb_args[i] = toBits(getIRValue(values, no_inst->operands[i]));
                 }
@@ -23152,8 +23159,10 @@ load_local_done:
                     }
 
                     // Build NaN-boxed args array from operands
-                    IRCallArgArray nanboxed_args_array(nargs);
-                    uint64_t* nanboxed_args = nanboxed_args_array.get();
+                    constexpr int SMALL_BUF = IRCallArgArrayGuard::SmallBufSize;
+                    uint64_t nb_buf[SMALL_BUF];
+                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    IRCallArgArrayGuard nanboxed_args_guard(nanboxed_args, nargs);
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i]));
                     }
@@ -23245,8 +23254,10 @@ load_local_done:
                         ++ip;
                         break;
                     }
-                    IRCallArgArray nanboxed_args_array(nargs);
-                    uint64_t* nanboxed_args = nanboxed_args_array.get();
+                    constexpr int SMALL_BUF = IRCallArgArrayGuard::SmallBufSize;
+                    uint64_t nb_buf[SMALL_BUF];
+                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    IRCallArgArrayGuard nanboxed_args_guard(nanboxed_args, nargs);
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, static_inst->operands[i]));
                     }
@@ -23598,8 +23609,10 @@ load_local_done:
                 // Fast path: bypass QoreListNode when variant is resolved
                 if (direct_inst->variant) {
                     int nargs = static_cast<int>(direct_inst->operands.size());
-                    IRCallArgArray nanboxed_args_array(nargs);
-                    uint64_t* nanboxed_args = nanboxed_args_array.get();
+                    constexpr int SMALL_BUF = IRCallArgArrayGuard::SmallBufSize;
+                    uint64_t nb_buf[SMALL_BUF];
+                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    IRCallArgArrayGuard nanboxed_args_guard(nanboxed_args, nargs);
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i]));
                     }
@@ -23726,8 +23739,10 @@ load_local_done:
                 // Fast path: bypass QoreListNode when variant is resolved
                 if (invoke_inst->variant) {
                     int nargs = static_cast<int>(invoke_inst->operands.size());
-                    IRCallArgArray nanboxed_args_array(nargs);
-                    uint64_t* nanboxed_args = nanboxed_args_array.get();
+                    constexpr int SMALL_BUF = IRCallArgArrayGuard::SmallBufSize;
+                    uint64_t nb_buf[SMALL_BUF];
+                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    IRCallArgArrayGuard nanboxed_args_guard(nanboxed_args, nargs);
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, invoke_inst->operands[i]));
                     }
@@ -23893,8 +23908,10 @@ load_local_done:
 
                 // Build NaN-boxed args array from operands[1..n-1]
                 int nargs = static_cast<int>(direct_inst->operands.size()) - 1;
-                IRCallArgArray nanboxed_args_array(nargs);
-                uint64_t* nanboxed_args = nanboxed_args_array.get();
+                constexpr int SMALL_BUF = IRCallArgArrayGuard::SmallBufSize;
+                uint64_t nb_buf[SMALL_BUF];
+                uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                IRCallArgArrayGuard nanboxed_args_guard(nanboxed_args, nargs);
                 for (int i = 0; i < nargs; ++i) {
                     nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i + 1]));
                 }
@@ -23964,8 +23981,10 @@ load_local_done:
 
                 // Build NaN-boxed args array from operands[1..n-1]
                 int nargs = static_cast<int>(de_invoke_inst->operands.size()) - 1;
-                IRCallArgArray nanboxed_args_array(nargs);
-                uint64_t* nanboxed_args = nanboxed_args_array.get();
+                constexpr int SMALL_BUF = IRCallArgArrayGuard::SmallBufSize;
+                uint64_t nb_buf[SMALL_BUF];
+                uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                IRCallArgArrayGuard nanboxed_args_guard(nanboxed_args, nargs);
                 for (int i = 0; i < nargs; ++i) {
                     nanboxed_args[i] = toBits(getIRValue(values, de_invoke_inst->operands[i + 1]));
                 }

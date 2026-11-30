@@ -11370,6 +11370,9 @@ void QoreClass::setSystemConstructor(q_system_constructor_t m) {
 static QoreListNode* qore_get_method_name_list(const hm_method_t& hm) {
     std::vector<QoreMethod*> methods = qore_methods_in_declaration_order(hm);
     ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
+    if (methods.empty()) {
+        return l.release();
+    }
     qore_list_private* lp = qore_list_private::get(**l);
     lp->reserve(methods.size());
     for (QoreMethod* m : methods) {
