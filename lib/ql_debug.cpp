@@ -39025,29 +39025,32 @@ int64_t qore_dbg_quic_simulated_stream_progress(int64_t stream_id) {
 }
 
 namespace {
-//! the rate in bytes per second, the length of a step in ms and the start (monotonic ms) of the progress that
+//! the rate in bytes per second and the length of a step in ms of the progress that
 //! dbg_http_ws_simulate_send_progress() simulates
 std::atomic<int64_t> dbg_ws_sim_rate{0};
 std::atomic<int64_t> dbg_ws_sim_step_ms{0};
-std::atomic<int64_t> dbg_ws_sim_start_ms{0};
 }
 
-int64_t qore_dbg_ws_simulated_send_progress(int64_t now_ms) {
+int64_t qore_dbg_ws_simulated_send_progress(int64_t waited_ms) {
     int64_t rate = dbg_ws_sim_rate.load(std::memory_order_acquire);
     if (rate <= 0) {
         return -1;
     }
     int64_t step_ms = dbg_ws_sim_step_ms.load(std::memory_order_acquire);
-    int64_t steps = (now_ms - dbg_ws_sim_start_ms.load(std::memory_order_acquire)) / step_ms;
+    assert(step_ms > 0);
+    int64_t steps = waited_ms / step_ms;
     return steps > 0 ? steps * (rate * step_ms / 1000) : 0;
 }
 
 //! simulates a peer of the HTTP/1.1 WebSocket server connections that takes their data steadily, seen in steps
-/** While it is set, the progress that the send of an HTTP/1.1 WebSocket server connection measures while it waits
-    (the bytes that the peer acknowledged; see HttpWebSocketPollOperationPriv::checkSendProgress()) is the progress of
-    a peer that takes \a rate bytes per second since this call, seen once per \a step_ms: one step of
-    rate * step_ms / 1000 bytes at the end of each step.  The progress is derived from the monotonic clock that the
-    checks read, so that it does not depend on when the threads of the process run.
+/** While it is set, the progress that the sends of an HTTP/1.1 WebSocket server connection measure for the minimum
+    rate and the send timeout (the bytes that the peer acknowledged; see
+    HttpWebSocketPollOperationPriv::measureDelivered()) is the progress of a peer that takes \a rate bytes per second
+    of the time that the connection's minimum rate window has charged to it as waiting, seen once per \a step_ms of
+    that time: one step of rate * step_ms / 1000 bytes at the end of each step.  It replaces the real peer's progress
+    in every measurement, also when a send ends, so that the data that the real peer's socket buffers take never
+    counts.  As the progress is derived from the waiting time that the window charges, and not from the clock, the
+    simulated peer's rate relative to the minimum rate does not depend on when the threads of the process run.
 
     @param rate the rate of the simulated peer in bytes per second; zero or less ends the simulation
     @param step_ms the length of a step in milliseconds; must be positive when \a rate is
@@ -39067,8 +39070,6 @@ static QoreValue f_dbg_http_ws_simulate_send_progress(const QoreListNode* params
     }
     dbg_ws_sim_rate.store(0, std::memory_order_release);
     dbg_ws_sim_step_ms.store(step_ms, std::memory_order_release);
-    int64_t now_ms = q_clock_getmicros_monotonic() / 1000;
-    dbg_ws_sim_start_ms.store(now_ms > 0 ? now_ms : 1, std::memory_order_release);
     dbg_ws_sim_rate.store(rate, std::memory_order_release);
     return QoreValue();
 }
