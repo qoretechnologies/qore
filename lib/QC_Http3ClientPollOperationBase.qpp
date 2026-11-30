@@ -2597,10 +2597,10 @@ int Http3ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     frame state.  No caller-side pre-swap residual is needed.
 
     The end of the stream is pushed to @a message_queue once, after the messages received before it: \c NOTHING
-    alone for a stream that the server ended with its \c FIN; for a stream that ended otherwise, an untyped hash with
-    the keys \c err and \c desc (\c QUIC-STREAM-RESET: the server reset the stream, whatever the error code, before
-    its \c FIN; \c HTTP3-REQUEST-REJECTED: the server reset it with \c H3_REQUEST_REJECTED; or an error of the
-    connection) and then \c NOTHING.
+    alone for a stream that the server ended with its \c FIN; for a stream that failed, an untyped hash with the keys
+    \c err and \c desc (\c QUIC-STREAM-RESET when the server reset the stream, or an error of the connection) and
+    then \c NOTHING.  A tunnel whose client side is still open is not ended by a \c RESET_STREAM of the server alone
+    (without \c STOP_SENDING): its end is reported only when both sides of the stream are closed.
 
     @param stream_id the QUIC stream ID returned by submitRequestStreamingWithChannel()
     @param message_queue the Queue that will receive typed frame hashes
