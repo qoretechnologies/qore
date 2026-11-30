@@ -27427,7 +27427,12 @@ static QoreValue f_dbg_async_io_pause_wait_registration(const QoreListNode* para
         return AsyncIoControllerPriv::dbgPauseWaitRegistration(nullptr);
     }
     QoreStringDataHelper key_part(v);
-    AsyncIoControllerPriv::dbgPauseWaitRegistration(key_part ? key_part.c_str() : "");
+    // an empty string would match every operation
+    if (!key_part || !*key_part.c_str()) {
+        xsink->raiseException("DBG-ERROR", "dbg_async_io_pause_wait_registration(): the key part is empty");
+        return QoreValue();
+    }
+    AsyncIoControllerPriv::dbgPauseWaitRegistration(key_part.c_str());
     return QoreValue();
 }
 

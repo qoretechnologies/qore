@@ -3254,15 +3254,16 @@ public:
 
     //! Debug-only: pauses the calling I/O thread if a pause was requested by dbgPauseWaitRegistration() for an
     //! operation whose key contains its key part, until the pause is ended
-    DLLLOCAL static void dbgTakeWaitRegistrationPause(const std::string& key);
+    DLLLOCAL static void dbgTakeWaitRegistrationPause(const std::string& key, int thread_idx);
 
-    //! Debug-only: waits until a close of a socket waits for an I/O thread while the pause requested by
-    //! dbgPauseWaitRegistration() is taken (the close of a socket that is deleted, whose private data is gone then);
-    //! returns false if none did when \a timeout_ms elapsed
+    //! Debug-only: waits until a close of a socket waits for the I/O thread that took the pause requested by
+    //! dbgPauseWaitRegistration() (the close of a socket that is deleted, whose private data is gone then); returns
+    //! false if none did when \a timeout_ms elapsed
     DLLLOCAL static bool dbgWaitWaitRegistrationCloseWaits(int timeout_ms);
 
-    //! Debug-only: records that a close of a socket waits for an I/O thread (see dbgWaitWaitRegistrationCloseWaits())
-    DLLLOCAL static void dbgNoteCloseWaitsForIoThread();
+    //! Debug-only: records that a close of a socket waits for the given I/O thread (see
+    //! dbgWaitWaitRegistrationCloseWaits())
+    DLLLOCAL static void dbgNoteCloseWaitsForIoThread(int thread_idx);
 
     //! Debug-only: sets the idle period before an I/O thread stops, in microseconds; negative for the default
     DLLLOCAL static void dbgSetAutostopGrace(int64 us);
