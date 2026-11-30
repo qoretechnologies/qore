@@ -41,7 +41,8 @@ class ProgramTakeoverTwiceTest inherits QUnit::Test {
     }
 
     #! takes over the Program object with the given call; returns "ok" or the exception code
-    static string take(string form, Program p) {
+    #! (the object is given as auto: a deleted Program object is no value for the class type, qore#7779)
+    static string take(string form, auto p) {
         try {
             switch (form) {
                 case "load_user_module_with_program":
@@ -78,8 +79,18 @@ class ProgramTakeoverTwiceTest inherits QUnit::Test {
         }
     }
 
+    #! returns the exception code of a call with a deleted Program object: a call on the object raises
+    #! OBJECT-ALREADY-DELETED, while a function or method that takes it as an argument does not take a deleted object,
+    #! which is no value for the parameter's class type (qore#7779)
+    static string deletedResult(string form) {
+        return form =~ /^load(_user_module_with_program|UserModuleWithProgram)/
+            ? "RUNTIME-OVERLOAD-ERROR"
+            : "OBJECT-ALREADY-DELETED";
+    }
+
     #! returns "ok" or the exception code of a call on the Program object
-    static string use(Program p) {
+    #! (given as auto, as the object can be deleted)
+    static string use(auto p) {
         try {
             p.getProgramId();
             return "ok";
@@ -97,7 +108,7 @@ class ProgramTakeoverTwiceTest inherits QUnit::Test {
                 assertEq("LOAD-MODULE-ERROR", take(first, p), label + ": first call");
                 assertEq("OBJECT-ALREADY-DELETED", use(p), label + ": object deleted");
                 # the second call finds the object deleted
-                assertEq("OBJECT-ALREADY-DELETED", take(second, p), label + ": second call");
+                assertEq(deletedResult(second), take(second, p), label + ": second call");
                 assertEq("OBJECT-ALREADY-DELETED", use(p), label + ": object still deleted");
             }
         }
@@ -109,7 +120,7 @@ class ProgramTakeoverTwiceTest inherits QUnit::Test {
             # the other reference keeps the deleted object
             Program q = p;
             delete p;
-            assertEq("OBJECT-ALREADY-DELETED", take(form, q), form);
+            assertEq(deletedResult(form), take(form, q), form);
         }
     }
 }

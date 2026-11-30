@@ -133,12 +133,22 @@ public class HttpPersistentRequestEnd {
         # the notification does not refer to this object, which the caller can release before the notification runs;
         # work of the module cleanup that makes it hands itself over to the thread that runs it, also if the runner
         # fails (qore#7339)
-        code<nothing()> c = AsyncIoController::wrapModuleCleanupWork(getNotification(t, i));
+        # the notification is handed over to the thread that runs it, so that it, and the target and the information
+        # when only it keeps them (a request that ended after it returned; when requestReturned() notifies, its
+        # caller still has them), are released there, not in this thread (qore#7986): the runner gets a closure
+        # that takes it from a work item, which gives it back here only if the runner fails before a thread took it
+        Priv::HttpHandlerWorkItem item(AsyncIoController::wrapModuleCleanupWork(getNotification(remove t,
+            remove i)));
         try {
-            r(c);
+            r(Priv::HttpHandlerWorkItem::getRunner(item));
         } catch (hash<ExceptionInfo> ex) {
             # the runner failed (the async I/O controller has been deleted): the notification is still made, on a
             # thread of its own, or, if no thread can be started, in this thread
+            *code<nothing()> c = item.take();
+            if (!c) {
+                # a thread took the notification: it is made there
+                return;
+            }
             try {
                 background c();
             } catch () {

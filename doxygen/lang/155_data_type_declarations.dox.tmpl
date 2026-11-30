@@ -88,6 +88,36 @@
     |@ref any_type "any"|any|same as received|Provides no restrictions on the type of value it receives and returns the same value, however complex type information is stripped on assignment for backwards compatibility; note that the \c any type restriction is the same as using no type restriction; to assign any type without stripping complex types, use the @ref auto_type "auto" type restriction instead
     |@ref auto_type "auto"|all data types|all data types|Provides no restrictions on the type of value it receives and returns the same value; does not strip complex types on assignment like @ref any_type "any"
 
+    @anchor type_deleted_values
+    @par Deleted Objects and Freed Containers
+    An object that has been deleted, held by a strong or a @ref weak_assignment_operator "weak reference", and a list
+    or a hash freed under a weak reference, as read through it (a value made from it with another type, such as its
+    copy without its type for a parameter of type @ref any_type "any", is a new list or hash), are no value for a type
+    restriction when they are assigned to a variable, a member, a list element or a hash value, passed to a parameter
+    or returned, whatever the declared type of the expression that gives them (the elements of a list that is made
+    with its element type, as a list literal, @ref push "push", <tt>+=</tt> or @ref map "map" of elements of the
+    element type makes it, are not checked one by one, as the list's element type is): a type that accepts
+    @ref nothing takes them as @ref nothing and converts them as it converts @ref nothing (ex: <tt>*int</tt>,
+    <tt>*hash</tt> and <tt>*Obj</tt> give @ref nothing, and @ref softlist_type "softlist" and
+    <tt>softlist&lt;int&gt;</tt> give an empty list, as an optional soft list type such as
+    <tt>*softlist&lt;int&gt;</tt> does for them), and any other type (ex: a class type, @ref object_type "object",
+    @ref list_type "list" or <tt>list&lt;auto&gt;</tt>) raises \c RUNTIME-TYPE-ERROR, or
+    \c RUNTIME-OVERLOAD-ERROR for a call whose variant is selected at run time; a variant is selected as for
+    @ref nothing.  A @ref cast "cast<>" to a scalar type and the @ref instanceof "instanceof" operator take them as
+    @ref nothing too (ex: <tt>cast&lt;*int&gt;</tt> gives @ref nothing, <tt>cast&lt;int&gt;</tt> gives \c 0,
+    <tt>instanceof object</tt> gives @ref False and <tt>instanceof *int</tt> gives @ref True), while a cast of a freed
+    list or hash to a list or hash type makes a new one (see @ref weak_assignment_operator), and a cast of a deleted
+    object to an object type gives the deleted object (which a variable of a type then takes as above).
+    @ref auto_type "auto" and @ref any_type "any" keep these values as they are, and so does a variable that held an
+    object or a container before it was deleted or freed.  A runtime API keeps an object that it took before the
+    object was deleted: @ref Qore::Thread::Queue::tryGet() "Queue::tryGet()" and
+    @ref Qore::Thread::Queue::tryPop() "Queue::tryPop()" give the object as the queue held it, and the result and the
+    state events of an @ref Qore::AsyncIoController "AsyncIoController" operation keep the operation and the socket
+    that it was submitted with (ex: an operation canceled by its deletion); a poll operation and
+    @ref Qore::Socket::poll() "Socket::poll()" take a deleted socket as a closed one, and a socket deleted while it is
+    polled has no element in the result of @ref Qore::Socket::poll() "Socket::poll()" and of
+    @ref Qore::EventLoop::poll() "EventLoop::poll()".
+
     <hr>
     @section int_type int
 
@@ -777,6 +807,10 @@ int value = child.echo(42);
     more than one instantiation. Source-defined generic classes do not provide
     raw compatibility by default; use explicit type arguments such as
     <tt>Box&lt;int&gt;</tt> or <tt>Box&lt;auto&gt;</tt>.
+
+    All specializations of a generic class share its static variables and constants.
+    Their declared types and initializer expressions therefore cannot use the class's type parameters.
+    Methods can declare and use their own type parameters.
 
     Static methods on source-defined generic classes can use class type
     parameters when the call target supplies concrete type arguments:
@@ -2146,7 +2180,11 @@ union<int, string> sub getValue(bool useInt) {
     an @ref enums "enum" value (also of an enum that a module declares) for a union of the enum, and a list or a hash
     whose type is the type of a member, or for a list or hash member with no element type (ex: a hash for
     <tt>union\<softlist\<auto\>, hash\<auto\>\></tt>, a \c list<int> for
-    <tt>union\<list\<float\>, list\<int\>\></tt>).  A value whose type is not the type of a member is converted
+    <tt>union\<list\<float\>, list\<int\>\></tt>).  An object is accepted as it is by an \c object member and
+    by a member of its class or of a parent class, a closure or a call reference by a \c code member, and a value of
+    one of the types of a member with several types by that member, also an or-nothing one (ex: an object for
+    <tt>union\<softlist, object\></tt>, a closure for <tt>union\<softlist, *code\></tt>, a string for
+    <tt>union\<softlist, data\></tt>, which \c softlist would otherwise wrap in a list).  A value whose type is not the type of a member is converted
     by the first member in the source declaration that accepts it (ex: an \c int for
     <tt>union\<float, number\></tt> becomes a \c float, a \c list<int> for
     <tt>union\<list\<float\>, list\<number\>\></tt> becomes a \c list<float>, and a value of a type that a soft

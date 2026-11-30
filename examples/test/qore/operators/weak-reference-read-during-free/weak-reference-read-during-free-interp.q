@@ -41,7 +41,7 @@ sub foreach_var() {
     c.l = mklist(5);
     list<auto!> holder = (1,);
     holder[0] := c.l;
-    list<auto> x;
+    auto x;
     int before;
     Counter done(1);
     Counter release = start_free(sub () { c.l = (); }, done);

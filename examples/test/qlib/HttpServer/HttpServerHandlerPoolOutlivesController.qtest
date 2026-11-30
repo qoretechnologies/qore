@@ -29,6 +29,9 @@
     the stop, and the controller.  A task of that pool that it cancels (when it is deleted) left its request counted,
     and so did a task that ran after the controller was deleted.  Every such count now ends.
 
+    qore#7996: the dispatch of a request whose socket was deleted with its controller ends too, and the preparation of
+    a request that cannot run is canceled once when the controller is deleted in the cancel.
+
     Request A, on a second listener, stops the controller in its handler while no thread can be created (the default
     stack size is too large to allocate, as in qore/threads/background-self-call-failure.qtest); request B, on the
     listener, is queued in the pool, whose dispatch is held (debug builds of the library).  The tests synchronize on
@@ -97,6 +100,17 @@ class ListenerTarget inherits HttpAsyncTarget {
         Queue req_listener();
         #! receives the listener of the request on /stopctl when it is prepared
         Queue stopctl_listener();
+        #! receives the socket of the request on /req when it is prepared, if set
+        *Queue req_sock;
+        #! receives "cancel" for each cancel of the preparation of the request on /abortreq
+        Queue abort_cancels();
+        #! called in each cancel of the preparation of the request on /abortreq
+        *code abort_cancel_hook;
+    }
+
+    private {
+        #! set when the request on /abortreq is prepared: the next dispatch context cannot be saved
+        bool abort_next;
     }
 
     constructor(HttpAsyncTarget d) {
@@ -116,8 +130,14 @@ class ListenerTarget inherits HttpAsyncTarget {
     }
 
     *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
-        if (info.hdr.path == "/req" || info.hdr.path == "/failreq") {
+        if (info.hdr.path == "/req" || info.hdr.path == "/failreq" || info.hdr.path == "/abortreq") {
             req_listener.push(info.listener);
+            if (info.hdr.path == "/req" && req_sock) {
+                req_sock.push(info.sock);
+            }
+            if (info.hdr.path == "/abortreq") {
+                abort_next = True;
+            }
         } else if (info.hdr.path == "/stopctl") {
             stopctl_listener.push(info.listener);
         }
@@ -125,6 +145,12 @@ class ListenerTarget inherits HttpAsyncTarget {
     }
 
     cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
+        if (info.hdr.path == "/abortreq") {
+            abort_cancels.push("cancel");
+            if (abort_cancel_hook) {
+                abort_cancel_hook();
+            }
+        }
         d.cancelPreparedHttpRequest(info);
     }
 
@@ -151,6 +177,11 @@ class ListenerTarget inherits HttpAsyncTarget {
     }
 
     auto saveDispatchContext() {
+        # the dispatch context of the request on /abortreq cannot be saved: its task ends the dispatch without it
+        if (abort_next) {
+            abort_next = False;
+            throw "TEST-ERROR", "the dispatch context cannot be saved";
+        }
         return d.saveDispatchContext();
     }
 
@@ -237,7 +268,11 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         addTestCase("a task that is not a runner of the controller is not run when the pool cancels it",
             \foreignTaskCancelTest());
         addTestCase("h1: a request whose controller is deleted after its result was handled ends its count",
-            \deletedAfterResultTest());
+            \deletedAfterResultTest(), False);
+        addTestCase("h1: a request whose controller and socket are deleted after its result was handled ends its "
+            "count", \deletedAfterResultTest(), True);
+        addTestCase("h1: a request that cannot run, whose controller is deleted in the cancel of its preparation, is "
+            "canceled once", \deletedInAbortCancelTest());
         addTestCase("h1: a failed request whose controller is deleted while its dispatch ends ends its count",
             \deletedWhileFailedTest());
         set_return_value(main());
@@ -505,7 +540,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq(0, h.handled.size(), "the handler of request B does not run");
     }
 
-    deletedAfterResultTest() {
+    deletedAfterResultTest(bool del_sock) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("needs a debug build of the library for the test hooks of the controller");
         }
@@ -518,9 +553,14 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         srv.setDefaultHandler("stop", h);
         hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
         srv.waitForAsyncIo();
+        # the connection's socket, which is deleted with the controller (qore#7996)
+        Queue req_sock();
+        if (del_sock) {
+            srv.lt.req_sock = req_sock;
+        }
 
         # the request's result has been handled: once its connection is closed, and no callback of the controller
-        # runs any more, the controller is deleted, before the request's dispatch ends
+        # runs any more, the controller (and the connection's socket) is deleted, before the request's dispatch ends
         Queue closed();
         Queue deleted();
         call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook",
@@ -536,6 +576,10 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
                     }
                     # no callback of the controller runs any more
                     AsyncIoController::flushCallbacks();
+                    if (del_sock) {
+                        Socket s = req_sock.get(HangTimeout);
+                        delete s;
+                    }
                     delete c;
                     deleted.push(uh);
                 } catch (hash<ExceptionInfo> ex) {
@@ -606,6 +650,55 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         HttpServer::HttpListenerInterface bl = s.listener;
         assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
         assertEq("SOCKET-CLOSED", readToEnd(s.b), "the connection of request B is closed");
+        assertEq(0, h.handled.size(), "the handler of request B does not run");
+    }
+    deletedInAbortCancelTest() {
+        StopHandler h();
+        *hash<ExceptionInfo> stop_err;
+        *Counter stop_done;
+        # request B cannot run (its dispatch context cannot be saved); the controller is stopped, and its pool
+        # outlives the stop
+        hash<auto> s = startScenario(h, \stop_err, \stop_done, NOTHING, False, "/abortreq");
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        on_exit {
+            s.a.close();
+            s.b.close();
+        }
+        ThreadPool pool = s.pool;
+        # the pool is stopped at the end, as nothing else stops it; stopWait() runs its queued tasks
+        on_exit pool.stopWait();
+
+        # the preparation of request B is canceled when its task cannot run: the controller is deleted then, in this
+        # thread, while B's task waits in the cancel
+        Queue in_cancel();
+        Counter go_on(1);
+        srv.lt.abort_cancel_hook = sub () {
+            if (go_on.getCount()) {
+                # no callback of the controller runs any more
+                AsyncIoController::flushCallbacks();
+                in_cancel.push("cancel");
+                go_on.waitForZero(HangTimeout);
+            }
+        };
+        on_exit {
+            if (go_on.getCount()) {
+                go_on.dec();
+            }
+        }
+        # request A's dispatch, which uses the controller, has ended before the controller is deleted below
+        HttpServer::HttpListenerInterface al = s.a_listener;
+        assertEq(0, al.dispatch_counter.waitForZero(HangTimeout), "the count of request A ends");
+        qore_test_thread_pool_hold_dispatch(pool, False);
+        assertEq("cancel", in_cancel.get(HangTimeout), "the preparation of request B is canceled");
+        HttpAsyncSocketIoController ctl = srv.getHttpAsyncIo();
+        delete ctl;
+        go_on.dec();
+
+        HttpServer::HttpListenerInterface bl = s.listener;
+        assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
+        assertEq("SOCKET-CLOSED", readToEnd(s.b), "the connection of request B is closed");
+        assertEq(1, srv.lt.abort_cancels.size(), "the preparation of request B is canceled once");
         assertEq(0, h.handled.size(), "the handler of request B does not run");
     }
 }

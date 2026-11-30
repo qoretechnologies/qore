@@ -377,11 +377,7 @@ QoreListNode* QoreValue::getOpaqueList() const {
 }
 
 QoreValue QoreValue::resolveIndirect() const {
-    // An opaque reference reports its target's type through getType(), but it is not a plain
-    // pointer value.  A caller doing what this accessor is for -- dispatch on getType(), then read
-    // the node with get<T>() -- would get the type of a list and a null QoreListNode* back, and
-    // dereference it.  Hand back the target as an ordinary value instead, so that no caller has to
-    // know that opaque references exist at all.
+    // The result of resolving an opaque reference is an ordinary borrowed value.
     if (isOpaqueObject()) {
         return QoreValue(getOpaqueObject());
     }
@@ -1503,9 +1499,7 @@ QoreValue ValueHolder::getReferencedValue() {
 }
 
 QoreValue ValueHolder::release() {
-    if (v.isPointer()) {
-        return QoreValue(v.takeNodeIntern());
-    }
+    // Transfer the ownership of the whole value, including an opaque target's registration.
     QoreValue rv = v;
     v.clear();
     return rv;
@@ -1533,23 +1527,11 @@ QoreValue ValueOptionalRefHolder::getReferencedValue() {
 }
 
 QoreValue ValueOptionalRefHolder::takeReferencedValue() {
+    QoreValue rv = getReferencedValue();
     if (v.isPointer()) {
-        if (needs_deref) {
-            needs_deref = false;
-            return QoreValue(v.takeNodeIntern());
-        }
-        AbstractQoreNode* n = v.getPointerUnsafe();
-        if (n) {
-            n->ref();
-        }
-        return QoreValue(v.takeNodeIntern());
+        v.clear();
     }
-    if (needs_deref) {
-        needs_deref = false;
-    } else {
-        v.ref();
-    }
-    return v;
+    return rv;
 }
 
 ValueEvalRefHolder::ValueEvalRefHolder(ExceptionSink* xs)

@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of capture-program-creation.qtest: an object of its class that unrestricted code creates is lent to other
+# code, and captures the sandbox of the code that calls it
+
+%modern
+%requires cppapiuser
+
+module CaptureLender {
+    version = "1.0";
+    desc = "captures the sandbox of its borrowers (capture-program-creation.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace CaptureLender {
+#! captures the sandbox of the code that calls its method
+public class CaptureLender {
+    #! returns the handle of a QoreSandboxCapture made now (sb_capture())
+    int capture() {
+        return sb_capture();
+    }
+}
+}

@@ -202,6 +202,23 @@ QoreHashNode* QoreLoggerAppenderQueue::getEvent(int64 ms, ExceptionSink* xsink) 
     return rv;
 }
 
+QoreListNode* QoreLoggerAppenderQueue::getValuesForCheck() {
+    // the queue object is set when the object is created and is the q internal member too (qore#7848)
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        if (qobj) {
+            rv->push(qobj->objectRefSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_logger_appender_queue_check_values(AbstractPrivateData* pd) {
+    return static_cast<QoreLoggerAppenderQueue*>(pd)->getValuesForCheck();
+}
+
 void QoreLoggerAppenderQueue::destructor(ExceptionSink* xsink) {
     // the Queue is the q internal member, which is released after the destructor: the reference is taken over first
     // (qore#7881)
