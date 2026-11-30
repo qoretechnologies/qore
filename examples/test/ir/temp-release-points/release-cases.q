@@ -24,6 +24,10 @@ class E {
         return "m";
     }
 
+    E me() {
+        return self;
+    }
+
     static string sm(auto v) {
         return "sm";
     }
@@ -362,6 +366,26 @@ sub main() {
     t("map exception", \case_map_exception());
     t("map loop", \case_map_loop());
     # an exception after the release
+    # the receiver of a method call that is a plain read of a local: the call keeps no reference of the read's own, and
+    # the write destroys the value, as in the AST interpreter, which borrows it from the variable (qore#8126)
+    t("receiver", auto sub () { auto o = new E("rcv"); string s = o.m(1) + (o = NOTHING) + mark("rcv"); });
+    t("typed receiver", auto sub () { *E o = new E("rty"); string s = o.m(1) + (o = NOTHING) + mark("rty"); });
+    t("receiver and argument", auto sub () {
+        auto o = new E("rca"); string s = o.m(o) + (o = NOTHING) + mark("rca");
+    });
+    t("receiver not written", auto sub () { auto o = new E("rnw"); string s = o.m(1) + mark("rnw"); });
+    t("receiver twice", auto sub () {
+        auto o = new E("rtw"); string s = o.m(1) + o.m(2) + (o = NOTHING) + mark("rtw");
+    });
+    t("receiver in try", auto sub () {
+        try { auto o = new E("rtr"); string s = o.m(1) + (o = NOTHING) + mark("rtr"); } catch () {}
+    });
+    t("receiver returns itself", auto sub () {
+        auto o = new E("rse"); string s = o.me().n + (o = NOTHING) + mark("rse");
+    });
+    t("receiver loop", auto sub () {
+        for (int k = 0; k < 2; ++k) { auto o = new E("rl" + k); string s = o.m(1) + (o = NOTHING) + mark("rl" + k); }
+    });
     t("exception", auto sub () {
         auto o = new E("ex");
         string s = f1((o,)) + (o = NOTHING) + mark("ex") + raise();
