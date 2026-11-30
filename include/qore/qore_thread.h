@@ -197,33 +197,63 @@ DLLEXPORT bool check_thread_resource_id(q_trid_t trid);
 //! get a thread resource ID
 DLLEXPORT q_trid_t qore_get_trid();
 
+//! defined if ThreadCleanupList::remove() is available
+/** @since %Qore 3.0 (qore#8090)
+*/
+#define QORE_HAS_THREAD_CLEANUP_REMOVE 1
+
 //! list of functions to be run when a thread ends; required for some external libraries that require explicit cleanup when a thread terminates
-/** this list is not locked and therefore the ThreadCleanupList::push() and
-    ThreadCleanupList::pop() functions must only be called in module initialization
-    and module deletion.  However this list is implemented in such a way that thread
-    cleanup list execution may be safely called interally while push() is being
-    executed in a module initialization function, for example.
+/** A binary module adds its function with push() in its initialization function and removes it with remove() in its
+    deletion function.
+
+    The list can be changed while threads end and run its functions, also threads that q_deregister_foreign_thread()
+    detaches, which can end at any time, also while qore_cleanup() deletes modules: a thread that ends runs the
+    functions in the list when it starts to run them, and never waits for a change of the list, nor does a change
+    wait for the threads that run the functions.  So a function that is removed while a thread ends can still run on
+    that thread, once, after remove() has returned (binary modules are never unloaded, so the function itself stays
+    valid); it must therefore tolerate running after the deletion function of its module has removed it.
+
+    The functions run in the reverse order of their addition.  A function must not throw.
+
     @note this is a global object and not an attribute of a thread
  */
 class ThreadCleanupList {
     friend class qore_thread_cleanup_list_ops;
-private:
-   static ThreadCleanupNode *head;
-
 public:
-   DLLLOCAL ThreadCleanupList();
-   DLLLOCAL ~ThreadCleanupList();
+    DLLLOCAL ThreadCleanupList();
+    DLLLOCAL ~ThreadCleanupList();
 
-   //! must only be called in the module initialization function
-   /** @param func the cleanup function to be run whenever a thread ends
-       @param arg the argument to the function (can be 0)
-   */
-   DLLEXPORT void push(qtdest_t func, void *arg);
+    //! adds a function to be run whenever a thread ends; must only be called in the module initialization function
+    /** @param func the cleanup function to be run whenever a thread ends
+        @param arg the argument to the function (can be 0)
 
-   //! must only be called in the module destructor/deletion function
-   /** @param exec if true the cleanup function will be executed immediately, if false it will not
+        @see remove()
     */
-   DLLEXPORT void pop(bool exec = true);
+    DLLEXPORT void push(qtdest_t func, void* arg);
+
+    //! removes the function and argument that push() added; must only be called in the module deletion function
+    /** Removes the most recently added entry with the given function and argument, without running the function.
+
+        A thread that is ending while the entry is removed can still run the function, once, after this call has
+        returned; see ThreadCleanupList.
+
+        @param func the cleanup function given to push()
+        @param arg the argument given to push()
+
+        @return true if the entry was found and removed, false if not
+
+        @since %Qore 3.0 (qore#8090); check for #QORE_HAS_THREAD_CLEANUP_REMOVE
+    */
+    DLLEXPORT bool remove(qtdest_t func, void* arg);
+
+    //! removes the most recently added entry, whichever module added it; only in a module deletion function
+    /** @param exec if true the cleanup function of the entry is run after it has been removed, if false it is not
+
+        @deprecated use remove(), which removes the caller's own entry: binary modules are not deleted in the reverse
+        order of their initialization, so the most recently added entry can belong to another module (qore#8090);
+        does nothing if the list is empty
+    */
+    DLLEXPORT void pop(bool exec = true);
 };
 
 //! the interface to the thread cleanup list
