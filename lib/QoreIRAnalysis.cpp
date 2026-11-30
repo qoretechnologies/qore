@@ -13563,13 +13563,14 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
     const bool enable_query_licm =
         !QORE_ENV_IS_SET("QORE_DISABLE_IR_QUERY_LICM");
 
-    for (const QoreIRNaturalLoop& loop : loops) {
-        if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
-            break;
-        }
-        std::unordered_set<size_t> loop_blocks(loop.blocks.begin(), loop.blocks.end());
-        std::unordered_map<uint32_t, size_t> definition_blocks;
-        std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
+    // the block and the instruction defining each value, built once for all loops (qore#8141): the
+    // only change that the loops below make to the instructions is the hoisting of instructions
+    // into a preheader, which keeps their objects and their result values, and which updates the
+    // blocks of the values it moves; a result value is defined once (the IR verifier rejects a
+    // duplicate result value id)
+    std::unordered_map<uint32_t, size_t> definition_blocks;
+    std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
+    if (!loops.empty()) {
         for (size_t block_id = 0; block_id < cfg.blocks.size(); ++block_id) {
             for (const auto& inst : cfg.blocks[block_id]->instructions) {
                 if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
@@ -13584,6 +13585,13 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                 }
             }
         }
+    }
+
+    for (const QoreIRNaturalLoop& loop : loops) {
+        if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
+            break;
+        }
+        std::unordered_set<size_t> loop_blocks(loop.blocks.begin(), loop.blocks.end());
 
         std::unordered_set<const LocalVar*> mutated;
         if (!qore_ir_collect_mutated_locals(loop, cfg, mutated, check_count)) {
@@ -13731,6 +13739,10 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
             }
             insert_at = preheader_instructions.insert(insert_at, std::move(moved_it->second));
             ++insert_at;
+            // the value is now defined in the preheader; its instruction object is the same
+            assert(definitions.find(inst->result.id) != definitions.end()
+                && definitions.find(inst->result.id)->second == inst);
+            definition_blocks[inst->result.id] = loop.preheader;
             ++local_stats.instructions_hoisted;
         }
     }
