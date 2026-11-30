@@ -3205,6 +3205,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the @ref remove "remove" and @ref delete "delete" operators on a variable that holds a reference to a member of
+      an object remove the member of the object that the reference names; in the AST interpreter, code with no object
+      of its own crashed (<a href="https://github.com/qoretechnologies/qore/issues/8094">issue 8094</a>)
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again
