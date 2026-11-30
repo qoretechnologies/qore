@@ -7950,6 +7950,9 @@ public:
     const QoreClass* parent_class;
     MethodFunctionBase* func;
     bool static_flag, all_user;
+    //! true if the method is copy(), which a call runs as the copy of the object (QoreClass::execCopy()), decided
+    //! from its name when the method is created, so that a call does not compare the name (issue #8060)
+    bool copy_flag;
     //! the order in which the method was declared; the methods of a class are enumerated in this order (issue #7169)
     /** The method maps of a class are hash maps, whose iteration order depends on the number of times that the
         class was copied (a copy inserts the methods in the order of the map that it copies), so the order of a
@@ -7960,8 +7963,13 @@ public:
 
     DLLLOCAL qore_method_private(const QoreClass* n_parent_class, MethodFunctionBase* n_func, bool n_static)
             : parent_class(n_parent_class), func(n_func), static_flag(n_static), all_user(true),
-            decl_seq(nextDeclSeq()) {
+            copy_flag(!strcmp(n_func->getName(), "copy")), decl_seq(nextDeclSeq()) {
         assert(parent_class == n_func->getClass());
+    }
+
+    //! returns true if the method is copy(), which a call runs as the copy of the object (see copy_flag)
+    DLLLOCAL static bool isCopy(const QoreMethod& m) {
+        return m.priv->copy_flag;
     }
 
     //! returns the next declaration sequence number

@@ -15887,7 +15887,7 @@ extern "C" DLLEXPORT int qore_rt_try_enter_native_method_v1(void* storage, QoreA
         // the error
         if (qore_object_private::checkFastCallEntry(obj) || obj->getClass() != target.qc
                 || qore_object_private::get(*obj)->sandbox_provenance
-                || target.method->getNameStr() == "copy") {
+                || qore_method_private::isCopy(*target.method)) {
             return 0;
         }
         receiver_ti = qore_get_object_receiver_type_info(obj);
@@ -25655,7 +25655,7 @@ DLLLOCAL bool qore_rt_try_dispatch_method_given_by_name(QoreObject* o, const Qor
     // the calls that dispatch_method_on_object() makes by name: of a method that is not static and not copy(), of an
     // object of another class than the one resolved and than the method's
     if (method->isStatic() || qore_rt_same_class(o->getClass(), qc)
-            || qore_rt_same_class(o->getClass(), method->getClass()) || !strcmp(method->getName(), "copy")) {
+            || qore_rt_same_class(o->getClass(), method->getClass()) || qore_method_private::isCopy(*method)) {
         return false;
     }
     // as the slow path of qore_rt_dot_eval_method_direct_impl() and dispatch_method_on_object() make it, but with the
@@ -25684,8 +25684,9 @@ static uint64_t dispatch_method_on_object(QoreObject* o, const QoreMethod* metho
         QoreListNode* arg_list, ExceptionSink* xsink,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr) {
     // copy() is a special operation that creates a new object — must use execCopy,
-    // not regular method dispatch which would call the copy variant as a normal method
-    if (!strcmp(method->getName(), "copy")) {
+    // not regular method dispatch which would call the copy variant as a normal method; decided when the method was
+    // created, so that each call does not compare the name (issue #8060)
+    if (qore_method_private::isCopy(*method)) {
         return toBits(o->getClass()->execCopy(o, xsink));
     }
     // a static method called through an object is bound to the receiver's declared class, whatever the class of the
