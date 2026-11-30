@@ -1904,6 +1904,8 @@ struct AsyncIoDebugWaitRegistrationPause {
     QoreCondition cond;
     //! The part of the key of the operation whose registration pauses
     std::string key_part;
+    //! The I/O thread that took the pause
+    int thread_idx = -1;
     //! True from the time a thread takes the pause until it is ended
     bool paused = false;
     //! True if a thread took the pause since it was requested
@@ -1926,6 +1928,7 @@ bool AsyncIoControllerPriv::dbgPauseWaitRegistration(const char* key_part) {
     state.taken = false;
     state.paused = false;
     state.close_waits = false;
+    state.thread_idx = -1;
     state.key_part = key_part ? key_part : "";
     state.requested.store(key_part != nullptr, std::memory_order_release);
     state.cond.broadcast();
@@ -1962,16 +1965,16 @@ bool AsyncIoControllerPriv::dbgWaitWaitRegistrationCloseWaits(int timeout_ms) {
     return true;
 }
 
-void AsyncIoControllerPriv::dbgNoteCloseWaitsForIoThread() {
+void AsyncIoControllerPriv::dbgNoteCloseWaitsForIoThread(int thread_idx) {
     AsyncIoDebugWaitRegistrationPause& state = AsyncIoDebugWaitRegistrationPause::get();
     AutoLocker al(state.lock);
-    if (state.paused) {
+    if (state.paused && state.thread_idx == thread_idx) {
         state.close_waits = true;
         state.cond.broadcast();
     }
 }
 
-void AsyncIoControllerPriv::dbgTakeWaitRegistrationPause(const std::string& key) {
+void AsyncIoControllerPriv::dbgTakeWaitRegistrationPause(const std::string& key, int thread_idx) {
     AsyncIoDebugWaitRegistrationPause& state = AsyncIoDebugWaitRegistrationPause::get();
     if (!state.requested.load(std::memory_order_acquire)) {
         return;
@@ -1983,6 +1986,7 @@ void AsyncIoControllerPriv::dbgTakeWaitRegistrationPause(const std::string& key)
     state.requested.store(false, std::memory_order_relaxed);
     state.paused = true;
     state.taken = true;
+    state.thread_idx = thread_idx;
     state.cond.broadcast();
     while (state.paused) {
         state.cond.wait(state.lock);
@@ -6463,7 +6467,7 @@ bool AsyncIoControllerPriv::cancelAndCloseOnThread(AbstractPollableIoObjectBase*
 #ifdef DEBUG
     // a test that paused the I/O thread before the registration of an operation's wait learns that the close waits
     // for it (qore#8092)
-    dbgNoteCloseWaitsForIoThread();
+    dbgNoteCloseWaitsForIoThread(thread_idx);
 #endif
 
     {
@@ -10241,7 +10245,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                         if (needs_full_update) {
 #ifdef DEBUG
                             // a test can delete the object waited for here (qore#8092)
-                            dbgTakeWaitRegistrationPause(key);
+                            dbgTakeWaitRegistrationPause(key, t.thread_idx);
 #endif
                             QoreObject* poll_sock = getSocketFromPollInfo(result.new_poll_info,
                                 sock_hash, events, xsink);
@@ -12374,7 +12378,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                 int events = 0;
 #ifdef DEBUG
                                 // a test can delete the object waited for here (qore#8092)
-                                dbgTakeWaitRegistrationPause(it->first);
+                                dbgTakeWaitRegistrationPause(it->first, t.thread_idx);
 #endif
                                 QoreObject* poll_sock = getSocketFromPollInfo(
                                     cmd.continue_poll_result, sock_hash, events, xsink);
