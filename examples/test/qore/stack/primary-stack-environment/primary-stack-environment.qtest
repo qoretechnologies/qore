@@ -288,12 +288,26 @@ class PrimaryStackEnvironmentTest inherits QUnit::Test {
             return;
         }
         assertEq("1", results.TID, label + ": the recursion ran in the primary thread");
-        assertEq("", rv.stderr, label + ": stderr");
+        string err = rv.stderr;
+        if (hide_proc) {
+            err = filterNoProcNotes(err);
+        }
+        assertEq("", err, label + ": stderr");
         ExecModeHarness::check_native(rv, ExecModeHarness::NativeCheck::Jit);
         return <WorkerResult>{
             "err": results.ERROR,
             "depth": results.DEPTH.toInt(),
         };
+    }
+
+    #! returns the standard error output without the notes that a run without \c /proc gives by design
+    /** LLVM's host CPU detection reads \c /proc/cpuinfo on some platforms (aarch64) and reports
+        \c "Can't read /proc/cpuinfo: ..." when it cannot; the JIT then uses the generic CPU.  The run hides
+        \c /proc itself, so these lines are expected; any other output is still an error.
+    */
+    static string filterNoProcNotes(string err) {
+        list<string> lines = map $1, err.split("\n"), $1 !~ /^Can't read \/proc\/cpuinfo: /;
+        return lines.join("\n");
     }
 
     #! returns the string quoted for the shell
