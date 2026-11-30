@@ -4130,7 +4130,9 @@ public class HttpAsyncSocketIoController {
     #! the socket is closed; the lock must be held; only called while #have_removed_listeners is set, so that the
     #! request path pays only that test
     /** The entry's key is the socket's unique hash, which is computed here, so that the request path passes nothing
-        more than before
+        more than before: only the requests of TCP connections are dispatched with handleHeaderComplete() and
+        handleBodyComplete(), the callers; the entry of an HTTP/3 listener, whose socket (the listener's shared UDP
+        socket) this would close, has another key, and its requests are dispatched by handleHttp3Request()
     */
     private bool dispatchRefusedUnlocked(*HttpServer::HttpListenerInterface listener, Socket sock) {
         string uh = sock.uniqueHash();
@@ -6168,12 +6170,14 @@ public class HttpAsyncSocketIoController {
         @param linfo the connection (hash<HttpActiveConnectionInfo>)
         @param cx the connection's context
         @param result the request's result, with its InputStream body
-        @param target the connection's async target
+        @param target the connection's async target; nullable, so that a target that another thread deleted before
+        this call is no value here (qore#7760) instead of an exception of the call, and the response is sent as when
+        the stream deletes it
         @param after_send the holder of the result's after_send callback, if it has one
         @param close_delimited @ref True if the body is delimited by the close of the connection
     */
     private:internal sendStreamedResponse(string uh, Socket sock, auto linfo, hash<auto> cx,
-            hash<HttpRequestResultInfo> result, HttpAsyncTarget target, *Priv::HttpAfterSendHolder after_send,
+            hash<HttpRequestResultInfo> result, *HttpAsyncTarget target, *Priv::HttpAfterSendHolder after_send,
             bool close_delimited) {
         string status_msg = result.status_message ?? "Unknown";
         timeout send_timeout = result.send_timeout ?? 30s;
@@ -7724,10 +7728,13 @@ public class HttpAsyncSocketIoController {
     */
     private:internal endStreamedResponseOfDeletedTarget(string uh, Socket sock, auto linfo, hash<auto> cx,
             *Priv::HttpAfterSendHolder after_send, bool sent) {
-        *HttpAsyncTarget target;
         try {
             log(LoggerLevel::DEBUG, "the async target of %y was deleted while its response was sent: the connection "
                 "is closed", uh);
+        } catch () {
+        }
+        *HttpAsyncTarget target;
+        try {
             target = new Priv::DeletedTargetRefusal(self);
             notifyResponseSent(target, after_send, sent);
         } catch (hash<ExceptionInfo> ex) {
