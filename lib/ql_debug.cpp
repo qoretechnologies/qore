@@ -28010,8 +28010,9 @@ static QoreValue f_dbg_h2_client_wait_drain_read_pass(const QoreListNode* params
 
 //! Debug-only: arms or disarms the failure of an HTTP/2 server connection's stream queue drain at its read of a stream
 /** When armed, the stream queue drain of the next read pass of an HTTP/2 server connection whose step returned a poll
-    info fails its first read of a stream's data, as when the connection's HTTP/2 session is gone (issue #7846).  A
-    test must disarm it (also when it fails).
+    info fails its first read that has a stream's data, as when the connection's HTTP/2 session is gone (issue #7846);
+    a pass that reads no data for a stream leaves the hook armed (issue #8112).  A test must disarm it (also when it
+    fails).
  */
 static QoreValue f_dbg_h2_server_fail_drain_read(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
