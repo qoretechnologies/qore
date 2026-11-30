@@ -114,6 +114,8 @@ enum QoreRegisteredMarkReason : int {
     QRMR_CHANGED,
     //! another walk marked the object again while the thread read it on demand (qore#7882)
     QRMR_CONCURRENT,
+    //! the object was registered after the lvalue that holds it took its lock, which the thread cannot release here
+    QRMR_LVALUE_LOCKED,
 };
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
@@ -673,9 +675,10 @@ public:
     DLLLOCAL const QoreHashNode* registeredSlotHash(const char* key, const QoreValue* slot) const;
 
     //! Returns the value of the member \a key in the member hash \a h of the object, which is created if it was
-    //! removed, or nullptr if \a h is not a member hash of the object (anymore); called with the object's write lock
-    //! held, for a plain assignment of the member that waited with the lock released (qore#7882)
-    DLLLOCAL QoreValue* registeredSlotRebind(const char* key, const QoreHashNode* h);
+    //! removed, or nullptr if \a h is not a member hash of the object (anymore) or an allocation failed (then
+    //! \a no_memory is set); called with the object's write lock held, for a plain assignment of the member that
+    //! waited with the lock released (qore#7882)
+    DLLLOCAL QoreValue* registeredSlotRebind(const char* key, const QoreHashNode* h, bool& no_memory);
 
     //! Returns true if the object is registered with what it holds still to be read; see ShareRegisteredPending
     DLLLOCAL bool isRegisteredContentsPending() const {
@@ -738,6 +741,10 @@ public:
     /** \a may_walk: no lock of an lvalue is held, so that the contents of an object that are still to be read can be
         read first (completePendingForGoverned())
     */
+    //! Returns true if the values of \a h pass the check of a governed merge against the members that they replace;
+    //! \a desc says why not otherwise; called with the object's lock held (qore#7882)
+    DLLLOCAL bool registeredMergeValuesPass(const QoreHashNode* h, std::string& desc) const;
+
     DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink,
             bool may_walk = false) const;
     //! Returns 0 if the calling code can merge the members of another object into the object, 1 if it can and is code

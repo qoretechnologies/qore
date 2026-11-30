@@ -3541,6 +3541,18 @@ LValueHelper::RegisteredMemberWrite::~RegisteredMemberWrite() {
         delete walk;
         xs.clear();
     }
+    if (held) {
+        ExceptionSink xs;
+        held->deref(&xs);
+        xs.clear();
+    }
+}
+
+void LValueHelper::RegisteredMemberWrite::holdObject() {
+    if (!held) {
+        obj->obj->ref();
+        held = obj->obj;
+    }
 }
 
 void LValueHelper::releaseRegisteredWrite() {
@@ -3559,6 +3571,12 @@ void LValueHelper::releaseRegisteredWrite() {
     rw->temp = QoreValue();
     rw->orig.discard(vl.xsink);
     rw->orig = QoreValue();
+    // the reference that kept the object while its lock was released during the write, released last
+    if (rw->held) {
+        QoreObject* o = rw->held;
+        rw->held = nullptr;
+        o->deref(vl.xsink);
+    }
 }
 
 void LValueHelper::bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti) {
@@ -3592,6 +3610,13 @@ void LValueHelper::dropRegisteredWriteIntern() {
         }
     }
     registered_write->orig = QoreValue();
+    // the reference that kept the object while its lock was released, released after the lvalue's locks too; the
+    // entry first, so that an allocation failure leaves it to the destructor
+    if (registered_write->held) {
+        tvec.reserve(tvec.size() + 1);
+        tvec.push_back(registered_write->held);
+        registered_write->held = nullptr;
+    }
     delete registered_write;
     registered_write = nullptr;
     cold_flags &= ~ColdRegisteredWrite;
@@ -3727,9 +3752,9 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
             qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
             return -1;
         }
-        // the object stays referenced while its lock is released
-        ReferenceHolder<QoreObject> self(rw.obj->obj, vl.xsink);
-        rw.obj->obj->ref();
+        // the object stays referenced while its lock is released; the reference is released with no lock of the lvalue
+        // held
+        rw.holdObject();
         l->unlock();
         rw.walk->waitBlocked();
 #ifdef DEBUG
@@ -3753,7 +3778,13 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
         // value that it held, is made whatever it holds now; a change computed from the value that it held is refused
         // (changed meanwhile), as it is not computed again
         if (assignment_only && qv == &rw.temp) {
-            QoreValue* slot = rw.obj->registeredSlotRebind(rw.member.c_str(), rw.slot_hash);
+            bool no_memory;
+            QoreValue* slot = rw.obj->registeredSlotRebind(rw.member.c_str(), rw.slot_hash, no_memory);
+            if (no_memory) {
+                fail.reason = QRMR_OUT_OF_MEMORY;
+                qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
+                return -1;
+            }
             if (slot) {
                 rw.slot = slot;
                 // the member's value that the assignment replaces now
@@ -3787,9 +3818,9 @@ int LValueHelper::completeRegisteredWriteTarget(RegisteredMemberWrite& rw) {
         rw.obj->raiseRegisteredPendingError(what.c_str(), vl.xsink);
         return -1;
     }
-    // the object stays referenced while its lock is released, and no walk runs with it held
-    ReferenceHolder<QoreObject> self(rw.obj->obj, vl.xsink);
-    rw.obj->obj->ref();
+    // the object stays referenced while its lock is released, and no walk runs with it held; the reference is released
+    // with no lock of the lvalue held
+    rw.holdObject();
     l->unlock();
     int rc = rw.obj->completePendingForGoverned(rw.obj->obj, what.c_str(), vl.xsink);
     qore_var_rwlock_ops(l).wrlock();
@@ -3806,14 +3837,20 @@ int LValueHelper::completeRegisteredWriteTarget(RegisteredMemberWrite& rw) {
     }
     // the member was changed meanwhile: a plain assignment is checked against the value that the member holds now; a
     // change computed from the value that it held is refused (as in markRegisteredWrite())
+    QoreRegisteredMarkFailure fail;
     if (assignment_only && qv == &rw.temp) {
-        if (QoreValue* slot = rw.obj->registeredSlotRebind(rw.member.c_str(), rw.slot_hash)) {
+        bool no_memory;
+        if (QoreValue* slot = rw.obj->registeredSlotRebind(rw.member.c_str(), rw.slot_hash, no_memory)) {
             rw.slot = slot;
             before = needs_scan(*slot);
             return 0;
         }
+        if (no_memory) {
+            fail.reason = QRMR_OUT_OF_MEMORY;
+            qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
+            return -1;
+        }
     }
-    QoreRegisteredMarkFailure fail;
     fail.reason = QRMR_CHANGED;
     fail.class_name = "the object (its contents were read on demand)";
     qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);

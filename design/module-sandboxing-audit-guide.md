@@ -581,9 +581,16 @@ which decides them for every file (`check_system_object_only()`).
 
 The order of a change: the check first (`qore_check_registered_object_change()`), then the member write that holds
 the reference to what is attached, then the C++ state that uses it, so that a refused write leaves nothing behind;
-what host code attaches is marked by that member write, once it has succeeded, so a change that fails
-(`Appender already exists`, `Appender is opened`) marks nothing, and the appender of a `LoggerAppenderQueue` event,
-which is not graph state, is never marked.  A method that keeps an attached object only in its private data
+what host code attaches is marked by that member write, and the appender of a `LoggerAppenderQueue` event, which is
+not graph state, is never marked.  The setters of the logger classes make that member write with their own
+lock held, which no walk may run with (a destructor that a walk runs can log to the same logger): they mark what
+they store with `qore_registered_object_mark_store()` before they take the lock (the new value, and for the appender
+and filter lists the objects that the list holds already), test `qore_object_is_registered()` again with the lock
+held and start again if the object was registered meanwhile, so that the walk of the member write finds only objects
+that are marked and read already.  They decide the refusals that they can (`Appender already exists`, `Appender is
+opened`) before the mark, so that a refused change marks nothing; only a change that another thread makes between
+the mark and the lock (adding the same appender, opening the appender) leaves the value marked (over-marking, which
+fails closed).  A method that keeps an attached object only in its private data
 (`ReadOnlyFile::setEventQueue()`, for the event queue and its argument) marks it with
 `qore_registered_object_mark_store()` before it stores it, and again if the object was registered meanwhile.  The
 builtin classes whose methods store values given by their caller in private data with no member write: `File` and
@@ -656,7 +663,11 @@ Further rules of the generic path:
   bounded by the graph that the tenant allocated, and paid per walk.  Everything that can refuse the change
   is decided before the walk (the shared and registered rules, the type of the member, the routing to a setter);
   what can still over-mark is a change that fails after the walk (an exception of the store itself, as tested with
-  the debug hook `dbg_registration_store_fails()`, or a deletion of the object meanwhile).  The walk runs under a
+  the debug hook `dbg_registration_store_fails()`, or a deletion of the object meanwhile) and a merge of host code
+  that the merge refuses after the walk, which marks the values merged first, before the object's lock is taken:
+  a member's type that rejects a merged value, an access check of a member, or a cancellation of the thread while
+  the merge runs (each refuses the merge with the members merged before it changed, as for any merge; the objects of
+  the values that it did not store stay marked).  The walk runs under a
   barrier of the sandbox limits for code that no sandbox governs: it is library work, not the caller's, so the
   sandbox call budget and memory limit of the governed code that called the host code do not stop it
   (`qore_check_cancel_no_limits()`); a cancellation or an interrupt of the thread still stops it, and its memory is
@@ -708,8 +719,10 @@ Further rules of the generic path:
   stores it only if that returns 0; as a registration can accept the object between the call and the store (and its
   visitor read the storage before the value is in it), the class reads `qore_object_is_registered()` before the call
   and again with the lock of its storage held, and if the object was registered meanwhile, releases the lock and
-  calls it again (see the contract in `qore/QoreSharedObject.h`: a governed store is not checked again then, which is
-  the same as a store made before the registration; with no lock shared with a foreign runtime, a second mark that
+  calls it again (see the contract in `qore/QoreSharedObject.h`: for trusted (governed) code, the call checks the
+  value with the rule for the data of a registered object instead of marking it, so a value stored in an object
+  registered meanwhile is checked as any governed change of a registered object; with no lock shared with a foreign
+  runtime, a second mark that
   fails makes the class remove the value again, or every getter hand values out through
   `qore_registered_object_hand_out()`); one that hands a stored value out marks it with
   `qore_registered_object_hand_out()`, with no lock of its storage held, and does not hand it out if that returns

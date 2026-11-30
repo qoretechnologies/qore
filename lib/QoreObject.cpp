@@ -1025,9 +1025,17 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
                     makeAccessDeletedObjectException(xsink, theclass->getName());
                     return;
                 }
+                // never with a lock of the lvalue held (see the merge of a hash)
+                if (qore_auto_vlock_ops(&vl).getRWL()) {
+                    bound.release(xsink);
+                    QoreRegisteredMarkFailure fail;
+                    fail.reason = QRMR_LVALUE_LOCKED;
+                    qore_registered_raise_mark_error(fail, "merge members into", theclass->getName(), xsink);
+                    return;
+                }
                 QoreValue vals[2] = {QoreValue(*new_data), QoreValue(*new_internal_data)};
                 if (qore_registered_mark_before_store(vals, 2, false, "merge members into", theclass->getName(),
-                        xsink, qore_auto_vlock_ops(&vl).getRWL() != nullptr)) {
+                        xsink)) {
                     bound.release(xsink);
                     return;
                 }
@@ -1158,6 +1166,11 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
             return;
         }
 
+        // trusted (governed) code merging into a registered object: the values were checked against the members that
+        // they replace with the object's read lock held (checkSharedMergeChange()); they are checked again with the
+        // write lock under which the merge is made, as another thread can change a member in between (qore#7882)
+        bool governed_recheck = !walk && (checked_state & ShareRegistered) && registeredCallerDecision() == 1;
+
         // host code merging into a registered object: the whole graph of what it merges is marked before the
         // object's lock is taken (qore#7882); the values for members held in external storage are marked by their
         // setters; a merge into an object that a registration accepted since the test before the lock is walked once
@@ -1170,9 +1183,21 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
                     makeAccessDeletedObjectException(xsink, theclass->getName());
                     return;
                 }
+                // the walk keeps and releases the values that it reads, and a release can run a destructor: it never
+                // runs with a lock of the lvalue held.  The lvalue paths release their locks before they merge into a
+                // registered object (see plusEqualsWeakObject() and doPlusEqualsOnLValueImpl()), so this is reached
+                // only by an object that a registration accepted after that test and before the merge's own:
+                // refused, and the merge can be made again (fails closed; not an assertion, as a registration in
+                // another thread reaches it)
+                if (qore_auto_vlock_ops(&vl).getRWL()) {
+                    bound.release(xsink);
+                    QoreRegisteredMarkFailure fail;
+                    fail.reason = QRMR_LVALUE_LOCKED;
+                    qore_registered_raise_mark_error(fail, "merge members into", theclass->getName(), xsink);
+                    return;
+                }
                 QoreValue v(const_cast<QoreHashNode*>(h));
-                if (qore_registered_mark_before_store(&v, 1, false, "merge members into", theclass->getName(), xsink,
-                        qore_auto_vlock_ops(&vl).getRWL() != nullptr)) {
+                if (qore_registered_mark_before_store(&v, 1, false, "merge members into", theclass->getName(), xsink)) {
                     bound.release(xsink);
                     return;
                 }
@@ -1204,6 +1229,13 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
                     // walked with the lock released
                     walk = true;
                     continue;
+                }
+            }
+            if (governed_recheck) [[unlikely]] {
+                std::string desc;
+                if (!registeredMergeValuesPass(h, desc)) {
+                    raiseRegisteredChangeError("merge members into", desc.c_str(), xsink);
+                    return;
                 }
             }
 
@@ -1285,9 +1317,20 @@ int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, Exception
         }
     }
     // trusted (governed) code: each value replaces the current value of its member, which it must not detach an
-    // object or code from
+    // object or code from; checked again with the object's write lock held, under which the merge is made (see
+    // mergeImpl())
     std::string desc;
-    QoreSafeVarRWReadLocker sl(rml);
+    {
+        QoreSafeVarRWReadLocker sl(rml);
+        if (registeredMergeValuesPass(h, desc)) {
+            return 0;
+        }
+    }
+    raiseRegisteredChangeError("merge members into", desc.c_str(), xsink);
+    return -1;
+}
+
+bool qore_object_private::registeredMergeValuesPass(const QoreHashNode* h, std::string& desc) const {
     ConstHashIterator hi(h);
     while (hi.next()) {
         QoreValue old_value;
@@ -1305,12 +1348,10 @@ int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, Exception
             }
         }
         if (!qore_registered_change_passes(old_value, hi.get(), &desc)) {
-            sl.unlock();
-            raiseRegisteredChangeError("merge members into", desc.c_str(), xsink);
-            return -1;
+            return false;
         }
     }
-    return 0;
+    return true;
 }
 
 void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink) {
@@ -2029,7 +2070,8 @@ const QoreHashNode* qore_object_private::registeredSlotHash(const char* key, con
     return nullptr;
 }
 
-QoreValue* qore_object_private::registeredSlotRebind(const char* key, const QoreHashNode* h) {
+QoreValue* qore_object_private::registeredSlotRebind(const char* key, const QoreHashNode* h, bool& no_memory) {
+    no_memory = false;
     if (!h) {
         return nullptr;
     }
@@ -2049,8 +2091,13 @@ QoreValue* qore_object_private::registeredSlotRebind(const char* key, const Qore
     }
     try {
         HashMember* m = qore_hash_private::get(*mh)->findCreateMember(key);
-        return m ? &m->val : nullptr;
+        if (!m) {
+            no_memory = true;
+            return nullptr;
+        }
+        return &m->val;
     } catch (std::bad_alloc&) {
+        no_memory = true;
         return nullptr;
     }
 }
@@ -2060,11 +2107,41 @@ int qore_registered_object_mark_store(const QoreObject* parent, const QoreValue 
     if (!parent || !qore_object_private::get(*parent)->isRegistered()) [[likely]] {
         return 0;
     }
-    // the whole graph of the value is marked before the caller stores it, each object before what it holds is read;
-    // for code that a sandbox governs, the walk stops at the limits of its sandbox (qore#7882)
-    int decision = qore_object_private::get(*parent)->registeredCallerDecision();
-    return qore_registered_mark_before_store(&value, 1, decision != 0 && decision != 2, "store a value in",
-        parent->getClassName(), xsink);
+    const qore_object_private* ppriv = qore_object_private::get(*parent);
+    int decision = ppriv->registeredCallerDecision();
+    if (!decision || decision == 2) {
+        // code that no sandbox governs, or the object's own class code in an update scope for it: the whole graph of
+        // the value is marked before the caller stores it, each object before what it holds is read (qore#7882)
+        return qore_registered_mark_before_store(&value, 1, false, "store a value in", parent->getClassName(), xsink);
+    }
+    if (decision < 0) {
+        ppriv->raiseRegisteredChangeError("store a value in", nullptr, xsink);
+        return -1;
+    }
+    // trusted (governed) code: the value is checked with the rule for the data of a registered object, not marked.
+    // The caller checked it before (with qore_check_registered_object_change(), or the core before it called a gate)
+    // while the object was not registered, if it was registered meanwhile (see the contract in QoreSharedObject.h):
+    // a value marked then would be registered with no check, while the second walk of a governed registration is
+    // final only because every governed change of the objects that it marked is checked (qore#7882).  An object value
+    // whose contents are still to be read is read first, with the limits of the governed caller
+    if (value.getType() == NT_OBJECT) {
+        ExceptionSink vxs;
+        // the value check refuses an object that is still pending
+        qore_object_private::get(*value.get<const QoreObject>())->completePendingForGoverned(
+            value.get<const QoreObject>(), nullptr, &vxs);
+        vxs.clear();
+    }
+    try {
+        std::string desc;
+        if (!qore_registered_value_passes(value, false, &desc)) {
+            ppriv->raiseRegisteredChangeError("store a value in", desc.c_str(), xsink);
+            return -1;
+        }
+    } catch (const std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
+    return 0;
 }
 
 int qore_registered_object_hand_out(const QoreObject* parent, const QoreValue child, ExceptionSink* xsink) {

@@ -3739,6 +3739,8 @@ public:
             v.discard(xsink);
         }
         keep.clear();
+        retry_kept.clear();
+        captured_log.clear();
         for (AbstractPrivateData* pd : keep_pd) {
             pd->deref(xsink);
         }
@@ -3772,6 +3774,13 @@ private:
     std::vector<const void*>* seen_log = nullptr;
     //! the storage of the log of walkContents(), reused
     std::vector<const void*> log_storage;
+    //! the values that a closure captured which walkContents() kept since it was last called (with no_wait), so
+    //! that a walk that it makes again keeps none of them twice (see retry_kept)
+    std::vector<const void*> captured_log;
+    //! the nodes kept by an attempt of walkContents() that stopped for a captured variable's lock (and so visited
+    //! again when the values are walked again), which are kept once only: a retry does not keep them again, so that
+    //! the memory of the walk does not grow with each retry
+    std::unordered_set<const void*> retry_kept;
     //! the object whose write lock the thread holds while the walk runs, or nullptr; see run()
     const qore_object_private* locked = nullptr;
     //! true if the thread holds a lock while the walk runs, so that it waits for no lock; see run()
@@ -3821,10 +3830,41 @@ private:
             }
             return true;
         }
+        // kept already by an attempt that stopped for a lock (see retry_kept)
+        if (!retry_kept.empty() && retry_kept.count(p)) {
+            return false;
+        }
         // the entry first, so that a failed allocation leaves no reference behind
         keep.push_back(QoreValue());
         keep.back() = v.refSelf();
         return false;
+    }
+
+    //! moves a value that a closure captured to the visited nodes, unless an attempt that stopped for a lock kept it
+    //! already (see retry_kept), and returns the value kept
+    QoreValue keepCaptured(QoreValue& c) {
+        if (!c.hasNode()) {
+            QoreValue rv = c;
+            c = QoreValue();
+            return rv;
+        }
+        const void* p = c.getInternalNode();
+        if (!retry_kept.empty() && retry_kept.count(p)) {
+            // the walk keeps another reference to it: this one is not the last
+            QoreValue rv = c;
+            ExceptionSink xs;
+            c.discard(&xs);
+            c = QoreValue();
+            xs.clear();
+            return rv;
+        }
+        if (seen_log) {
+            captured_log.push_back(p);
+        }
+        keep.push_back(QoreValue());
+        keep.back() = c;
+        c = QoreValue();
+        return keep.back();
     }
 
     //! a value read that is released when the walk is released if the thread holds a lock (\a no_wait), as its
@@ -3868,6 +3908,11 @@ private:
         if (!qore_dbg_registration_contents_hook)
 #endif
         if (opriv->markRegisteredIfNothingToRead(private_data_needs_read)) {
+            // kept referenced with the visited nodes, as every node visited is, so that its address is not reused for
+            // another object while the walk runs; the entry first, so that a failed allocation leaves no reference
+            keep.push_back(QoreValue());
+            obj->ref();
+            keep.back() = QoreValue(obj);
             return;
         }
         // queued before it is referenced, so that a failed allocation leaves no reference behind
@@ -3888,6 +3933,7 @@ private:
         std::vector<const void*>* log = nullptr;
         if (no_wait) {
             log_storage.clear();
+            captured_log.clear();
             log = &log_storage;
         }
         seen_log = log;
@@ -3944,8 +3990,13 @@ private:
                     }
                     if (rc > 0) {
                         assert(log);
+                        // the nodes are visited again when the values are walked again; they stay kept, once
                         for (const void* p : *log) {
                             visited.erase(p);
+                            retry_kept.insert(p);
+                        }
+                        for (const void* p : captured_log) {
+                            retry_kept.insert(p);
                         }
                         return 1;
                     }
@@ -3982,22 +4033,15 @@ private:
             if (rc == -2) {
                 // the values read before the variable whose lock another thread holds are kept with the visited
                 // nodes, so that none of them is released with the lock that the thread holds (one of them can be the
-                // last reference to a value that another thread replaced meanwhile)
+                // last reference to a value that another thread replaced meanwhile); once only over the retries
                 for (QoreValue& c : captured.values) {
-                    if (c.hasNode()) {
-                        keep.push_back(QoreValue());
-                        keep.back() = c;
-                        c = QoreValue();
-                    }
+                    keepCaptured(c);
                 }
                 blocked_cvv = busy;
                 return 1;
             }
             for (QoreValue& c : captured.values) {
-                keep.push_back(QoreValue());
-                keep.back() = c;
-                c = QoreValue();
-                work.push_back(keep.back());
+                work.push_back(keepCaptured(c));
             }
             if (rc) {
                 setFailure(QRMR_CLOSURE_LOCKED, nullptr);
@@ -4270,9 +4314,21 @@ void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
     xs.clear();
 }
 
-void QoreRegisteredObjectList::mark() {
+void QoreRegisteredObjectList::markPending() {
     for (QoreObject* o : objects) {
-        qore_object_private::get(*o)->setRegistered();
+        qore_object_private* opriv = qore_object_private::get(*o);
+        // an object that is registered already keeps its state: one that is done holds only objects that are done
+        if (!opriv->isRegistered()) {
+            opriv->setRegisteredContentsPending();
+        }
+    }
+}
+
+void QoreRegisteredObjectList::markDone() {
+    for (QoreObject* o : objects) {
+        qore_object_private* opriv = qore_object_private::get(*o);
+        opriv->setRegistered();
+        opriv->clearRegisteredContentsPending();
     }
 }
 
@@ -4528,8 +4584,10 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
         case QRMR_PRIVATE_DATA:
             return "the private data of an object of class '" + fail.class_name + "' cannot be read now";
         case QRMR_PRIVATE_DATA_BUSY:
-            return "busy: another thread holds the lock of the private data of an object of class '" + fail.class_name
-                + "'";
+            // the visitor cannot tell which thread holds the lock: the thread itself holds it while it runs code with
+            // it held (a logger's appender, for one), and then cannot make the change until it releases it
+            return "busy: the lock of the private data of an object of class '" + fail.class_name + "' is held, by "
+                "another thread, or by this thread while it runs code with that lock held";
         case QRMR_CLOSURE_LOCKED:
             return "the thread holds the lock of a variable that a closure of the value captured";
         case QRMR_CANCELLED:
@@ -4541,6 +4599,9 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
             return "changed meanwhile";
         case QRMR_CONCURRENT:
             return "busy: another walk marks the object now; the change can be made again";
+        case QRMR_LVALUE_LOCKED:
+            return "the object was registered while the change was set up, with the lock of the lvalue that holds it "
+                "taken, which the walk cannot run with; the change can be made again";
         case QRMR_OUT_OF_MEMORY:
         default:
             return "out of memory";
@@ -4561,8 +4622,11 @@ void qore_registered_raise_mark_error(const QoreRegisteredMarkFailure& fail, con
         }
         std::string desc = qore_registered_mark_failure_desc(fail);
         // a lock that another thread holds: the change can be made again once it is released
-        if (fail.reason == QRMR_BUSY || fail.reason == QRMR_PRIVATE_DATA_BUSY) {
+        if (fail.reason == QRMR_BUSY) {
             desc += "; the change was not made and can be made again";
+        } else if (fail.reason == QRMR_PRIVATE_DATA_BUSY) {
+            desc += "; the change was not made and can be made again once that lock is released, which a thread "
+                "that holds it itself must do first";
         }
         if (class_name) {
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s an object of class '%s': the change was "
@@ -4640,15 +4704,17 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
             }
         }
 #endif
-        // the objects are marked first, and then the values are checked again: an object that governed code changed
-        // after the first walk read it and before the mark was set is seen by the second walk, and once the mark is
-        // set every change by governed code is checked, so the second walk is final.  A registration refused by the
-        // second walk leaves the objects marked (fails closed)
-        walked.mark();
+        // the objects are marked first, with their contents still to be read (ShareRegisteredPending), and then the
+        // values are checked again: an object that governed code changed after the first walk read it and before the
+        // mark was set is seen by the second walk, and once the mark is set every change by governed code is checked,
+        // so the second walk is final.  Only the objects that the second walk read and accepted are then done; the
+        // others, and all of them if the second walk refuses the registration, stay pending (fails closed): governed
+        // code cannot attach a pending object elsewhere, and the next walk that reaches one reads it (qore#7882)
+        walked.markPending();
         QoreRegisteredObjectList again;
         rc = qore_process_wide_registration_decision(values, count, &desc, &again.objects);
         if (!rc) {
-            again.mark();
+            again.markDone();
         }
         again.release(xsink);
         walked.release(xsink);

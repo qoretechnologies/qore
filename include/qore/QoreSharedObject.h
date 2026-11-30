@@ -314,9 +314,9 @@ DLLEXPORT int qore_registered_object_hand_out(const QoreObject* parent, const Qo
     each object before what it holds is read, so that every object that the storage holds once the value is stored is
     marked; the class stores the value only if this returns 0.  If the graph cannot be marked in full (the thread holds
     the lock of an object of the value itself, the private data of an object cannot be read now, an allocation
-    failure, a cancellation or an interrupt of the thread, or for code that a sandbox governs, a limit of its sandbox),
-    \c SANDBOX-REGISTRATION-ERROR is raised and -1 returned: the class must not store the value (the objects marked
-    stay marked).  Nothing is done if \a parent is not registered.
+    failure, a cancellation or an interrupt of the thread), \c SANDBOX-REGISTRATION-ERROR is raised and -1 returned:
+    the class must not store the value (the objects marked stay marked).  For code that a sandbox governs, the value is
+    checked instead of marked (see below).  Nothing is done if \a parent is not registered.
 
     The walk waits for the locks of the objects that it reads, calls the private-data visitors of their classes, and
     can release the last reference of an object (which runs its destructor): call it with no lock held that such code
@@ -342,10 +342,12 @@ for (;;) {
 }
     @endcode
     Once \a parent is registered, it stays registered, so the loop runs at most twice.  For code that a sandbox
-    governs, the value was checked (by the core before it called a gate, or by qore_check_registered_object_change())
-    while \a parent was not registered; the second call marks it without checking it again: the result is the same as
-    a store made before the registration, which then registered the value with \a parent, as a registration of code
-    that no sandbox governs registers what it holds (it is serializable).
+    governs (trusted code; other governed code is refused), the value is not marked: once \a parent is registered, it
+    is checked with the rule for the data of a registered object (plain data, or objects that are registered too; see
+    qore_check_registered_object_change() with \c QRCK_DATA), and \c SANDBOX-REGISTRATION-ERROR is raised if it does
+    not pass.  So a value that governed code stores in an object registered meanwhile is checked as any change of a
+    registered object is, also when it was checked while \a parent was not registered yet: a registration that governed
+    code makes is final only because every change of governed code to what it registered is checked.
 
     The scope of the contract, for modules that keep Qore values in a foreign runtime (such as \c jni):
     - it covers only the values that the module itself stores (through its gates, accessors and methods) or hands out

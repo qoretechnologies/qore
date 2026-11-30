@@ -879,8 +879,13 @@ struct QoreRegisteredObjectList {
         release(nullptr);
     }
 
-    //! Marks the objects as registered and done; takes no lock (for objects whose graphs were walked already)
-    DLLLOCAL void mark();
+    //! Marks the objects that are not registered yet as registered with their contents still to be read
+    //! (ShareRegisteredPending); takes no lock
+    DLLLOCAL void markPending();
+
+    //! Marks the objects as registered and done (clears ShareRegisteredPending); takes no lock (for objects whose
+    //! graphs a walk has read in full and accepted)
+    DLLLOCAL void markDone();
 
     //! Releases the objects; the exceptions of their destructors go to \a xsink, or are discarded if it is nullptr
     DLLLOCAL void release(ExceptionSink* xsink);
@@ -1266,12 +1271,20 @@ public:
         bool target_pending = false;
         //! true if completeRegisteredWriteTarget() raised the exception of the write
         bool governed_raised = false;
+        //! a reference to the object, taken the first time that its lock is released during the write and released
+        //! with no lock of the lvalue held, or nullptr: its release can take the object's lock (an object in a
+        //! recursive set) or run its destructor, so it is never released while the lvalue holds the object's lock
+        //! (qore#7882)
+        QoreObject* held = nullptr;
 
         DLLLOCAL RegisteredMemberWrite(qore_object_private* obj, const char* mem, bool governed)
                 : obj(obj), member(mem ? mem : ""), governed(governed) {
         }
 
         DLLLOCAL ~RegisteredMemberWrite();
+
+        //! takes the reference in held, once
+        DLLLOCAL void holdObject();
     };
     //! the write of a member of a registered object, or nullptr; see RegisteredMemberWrite
     /** Owned by the helper, which deletes it in its destructor; set only with ColdRegisteredWrite, so that the normal
