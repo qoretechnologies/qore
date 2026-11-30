@@ -345,7 +345,7 @@ class WebSocketClientInvalidFramesTest inherits QUnit::Test {
                 assertTrue(wsc.isHttp3());
             }
             wsc.send("fragmented");
-            assertEq("fragmented café", events.get(HangGuard));
+            assertEq("fragmented café", events.get(HangGuard), "a fragmented compressed message is taken");
         }
         assertEq(WSCC_GoingAway, deflate.closed.get(HangGuard), "the client disconnected (going away)");
     }
