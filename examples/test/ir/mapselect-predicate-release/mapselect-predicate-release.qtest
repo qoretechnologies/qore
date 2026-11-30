@@ -25,7 +25,9 @@
     whose predicate is the element as a Phi (<tt>($2 ?? $1)</tt>), a Phi of a local or a new object and such a Phi, a
     value given by a method of such a Phi or a Phi of the element and a new object, with exceptions in the predicate and
     in the map expression, with and without a handler, over iterators, typed lists and map stages, in a hash map-select
-    and in a fold check it.
+    and in a fold check it.  Native code lost the release of the predicate's value on the normal path when the
+    predicate created blocks of its own (a ternary, the continuation of a call in a try block), which were laid out
+    after the block that releases it (qore#8093).
 
     mapselect-predicate-release.q runs each case three times and logs the releases of its objects.  Its output with the
     AST interpreter is checked, and it must be the same in every other execution mode, on the IR tier and as AOT
@@ -100,6 +102,12 @@ class MapSelectPredicateReleaseTest inherits QUnit::Test {
                 " catch MAP-ERROR \"pp2\"",
             "fold_phi_map_raises_nh: rel obj pt1; rel obj pt2; rel it pt; catch MAP-ERROR \"pt2\"",
             "fold_expr_raises: rel obj pu1; rel obj pu2; rel it pu; catch PRED-ERROR \"pu2\"",
+            "ternary_pred: rel obj ra1; rel obj pred-ra2; rel obj ra2; rel it ra; value [\"ra1\", \"ra2\"]",
+            "typed_list_ternary_pred: rel obj pred-rb2; value [\"rb1\", \"rb2\"]; after; rel obj rb1; rel obj rb2",
+            "handler_pred: rel obj pred-rc1; rel obj rc1; rel obj pred-rc2; rel obj rc2; rel it rc;"
+                " value [\"rc1\", \"rc2\"]",
+            "int_list_map_raises: rel obj pred-rd1; rel obj pred-rd2; catch MAP-ERROR \"rd2\"",
+            "int_list_map_raises_arg: rel obj pred-re1; rel obj pred-re2; rel obj arg-re; catch MAP-ERROR \"re2\"",
         );
     }
 

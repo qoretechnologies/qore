@@ -580,6 +580,58 @@ sub fold_expr_raises() {
     }
 }
 
+#! the predicate is a ternary of the element and a new object, on the normal path: its value is released in the
+#! continue block, which native code lays out after the ternary's blocks (qore#8093)
+sub ternary_pred() {
+    list r = map $1.str(), new OIt("ra"), ($1.str() =~ /1$/ ? $1 : new Obj("pred-" + $1.str()));
+    Log += sprintf("value %y", r);
+}
+
+#! the same over a typed list of objects
+sub typed_list_ternary_pred() {
+    list<Obj> l = (new Obj("rb1"), new Obj("rb2"));
+    list r = map $1.str(), l, ($1.str() =~ /1$/ ? $1 : new Obj("pred-" + $1.str()));
+    Log += sprintf("value %y", r);
+    Log += "after";
+}
+
+#! a predicate that gives an object, in a try block that raises no exception: the calls of the predicate continue in
+#! blocks of their own (qore#8093)
+sub handler_pred() {
+    try {
+        list r = map $1.str(), new OIt("rc"), new Obj("pred-" + $1.str());
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! the map expression raises over a typed list of ints with the predicate's object live (qore#8093)
+sub int_list_map_raises() {
+    try {
+        list<int> l = (1, 2);
+        list r = map raise_on_2("rd" + $1), l, new Obj("pred-rd" + $1);
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! takes an object and a value, which are released when it returns
+sub take2(Obj a, auto b) {
+}
+
+#! the same in an argument of a call whose earlier argument is an object: the predicate's value is released before it
+#! (qore#8093)
+sub int_list_map_raises_arg() {
+    try {
+        list<int> l = (1, 2);
+        take2(new Obj("arg-re"), map raise_on_2("re" + $1), l, new Obj("pred-re" + $1));
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
 const Cases = (
     "issue": \issue(),
     "pred_false": \pred_false(),
@@ -632,6 +684,11 @@ const Cases = (
     "fold_nested_phi_map_raises": \fold_nested_phi_map_raises(),
     "fold_phi_map_raises_nh": \fold_phi_map_raises_nh(),
     "fold_expr_raises": \fold_expr_raises(),
+    "ternary_pred": \ternary_pred(),
+    "typed_list_ternary_pred": \typed_list_ternary_pred(),
+    "handler_pred": \handler_pred(),
+    "int_list_map_raises": \int_list_map_raises(),
+    "int_list_map_raises_arg": \int_list_map_raises_arg(),
 );
 
 # more than once, so that tiered execution compiles the functions
