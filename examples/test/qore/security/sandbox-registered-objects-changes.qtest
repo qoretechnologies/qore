@@ -950,7 +950,7 @@ public namespace %s {
         HostHolder parent = p.getGlobalVariable("kept"){c};
         # once the walk before the store has marked the first object of the value, and before it reads it, the tenant
         # attaches an object of its own to the last object of the value, which is not marked yet; the first object is
-        # marked with its contents pending, so the tenant cannot change even its data until the walk has read it
+        # marked with its contents pending, so the tenant's change of its data reads it on demand first
         string attached;
         string parent_data;
         host_set_contents_hook(bool sub (object o) {
@@ -964,8 +964,9 @@ public namespace %s {
         h.v = parent;
         host_set_contents_hook();
         assertEq("\"changed\"", attached, "the last object is not marked when the tenant attaches to it");
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", parent_data, "the first object is pending in the window");
-        assertEq(0, parent.n);
+        # the first object is pending in the window: the tenant's change of its data reads it on demand first
+        assertEq("\"changed\"", parent_data, "the first object is read on demand in the window");
+        assertEq(5, parent.n);
         assertEq("\"changed\"", p.callFunction("set_n", c, 6), "the first object is done after the walk");
         HostHolder grand = p.getGlobalVariable("kept"){c + "-g"};
         assertTrue(SandboxManager::isRegisteredObject(grand));
