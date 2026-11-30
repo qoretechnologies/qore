@@ -153,7 +153,9 @@ printf(\"%d\\n\", ModA6157::a());
 
     #! ModA compiled with ModB's qmod, which records the failed %try-module directive
     qmodDependencyTest() {
-        string module_dir = make_tmp_dir();
+        # the destructor removes the directory, also when an assertion fails
+        TmpDir tmp("qore-aot-optdep-qmod-");
+        string module_dir = tmp.path;
         writeFile(module_dir + "/ModB6157.qm", ModBSource);
         writeFile(module_dir + "/ModA6157.qm", ModASource);
         compileModule(module_dir, "ModB6157");
@@ -163,7 +165,9 @@ printf(\"%d\\n\", ModA6157::a());
 
     #! ModA compiled with ModB's source, whose Program has the failed %try-module directive
     sourceDependencyTest() {
-        string module_dir = make_tmp_dir();
+        # the destructor removes the directory, also when an assertion fails
+        TmpDir tmp("qore-aot-optdep-source-");
+        string module_dir = tmp.path;
         writeFile(module_dir + "/ModB6157.qm", ModBSource);
         writeFile(module_dir + "/ModA6157.qm", ModASource);
         compileModule(module_dir, "ModA6157");
