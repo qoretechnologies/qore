@@ -3237,6 +3237,10 @@
     - the @ref remove "remove" and @ref delete "delete" operators on a variable that holds a reference to a member of
       an object remove the member of the object that the reference names; in the AST interpreter, code with no object
       of its own crashed (<a href="https://github.com/qoretechnologies/qore/issues/8094">issue 8094</a>)
+    - the thread cleanup list of the binary modules can be changed while threads that end run it, and a module can
+      remove its own function with the new \c tclist.remove() (\c tclist.pop() removed the most recently added
+      function, also of another module); see "Thread Cleanup Functions" in the module development guide of the C++ API
+      documentation (<a href="https://github.com/qoretechnologies/qore/issues/8090">issue 8090</a>)
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again
