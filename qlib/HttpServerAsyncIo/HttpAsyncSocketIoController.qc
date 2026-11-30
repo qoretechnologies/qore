@@ -627,10 +627,8 @@ public class HttpAsyncSocketIoController {
             if (has_been_stopped) {
                 drain_conns = new Counter();
                 dispatch_count = new Counter();
-            }
-            # the entries that the stop removed are gone, and its completions have run (see stopIntern()): the
-            # removal checks are needed again only for the listeners removed before (qore#8128)
-            if (has_been_stopped) {
+                # the entries that the stop removed are gone, and its completions have run (see stopIntern()): the
+                # removal checks are needed again only for the listeners removed before (qore#8128)
                 have_removed_listeners = boolean(removed_listeners);
             }
             has_been_stopped = False;
