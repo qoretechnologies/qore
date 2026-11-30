@@ -377,13 +377,17 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   waits too). A stop that a submission runs in its own thread (from code that the submission calls), of any
   controller, releases the counts of the thread's submissions while it runs (the thread-local list
   `submitting_conn_counts`, which `stop()` decrements on entry and increments again when it returns): the thread makes
-  no submission until its stop has returned, so no stop waits for a thread whose own stop waits, whether for a
-  submission (two stops in submissions of each other's controllers), for the controller's handler pool (a stop in a
-  pool task waits for the pool's other active tasks, `peers.waitForZero()`) or for the callbacks of the async I/O
-  controller (a stop in a callback); such a submission can be made after the stop's cancellation. A wait that is interrupted (the stopping thread is cancelled) is logged, and the stop goes
-  on with its other steps, each of which handles its own error (in a cancelled thread these are interrupted too, as
-  before). Other submissions of the controller (accepts, TLS handshakes) are
-  covered by the stop's cancellation by listener and its second pass, as before.
+  no submission until its stop has returned, so no stop's wait for submissions waits for a thread whose own stop
+  waits, whether for a submission (two stops in submissions of each other's controllers) or for the controller's
+  handler pool (a stop in a pool task waits for the pool's other active tasks, `peers.waitForZero()`); such a
+  submission can be made after the stop's cancellation, or after the controller's deletion (it then fails with
+  `OBJECT-ALREADY-DELETED` in the submitting thread). The release removes only the wait for submissions from a cycle
+  of waits: two concurrent first stops of a controller, one in a callback of the async I/O controller (whose
+  `stopWait()` waits for the handler pool's tasks) and one in a pool task (whose `flushCallbacks()` waits for every
+  callback), wait for each other with or without it. A wait that is interrupted (the stopping thread is cancelled)
+  is logged, and the stop goes on with its other steps, each of which handles its own error (in a cancelled thread
+  these are interrupted too, as before). Other submissions of the controller (accepts, TLS handshakes) are covered by
+  the stop's cancellation by listener and its second pass, as before.
 - a task that is still queued when the controller stops is run: the controller stops its pool with `stopWait()`,
   whose manager gives every queued task to a worker and, when no worker can be started (a thread limit), waits and
   retries instead of cancelling (`ThreadPool::worker()` leaves its loop on a failed start only with `stopflag`, which

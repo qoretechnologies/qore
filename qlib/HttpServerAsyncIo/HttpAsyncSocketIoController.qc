@@ -4935,9 +4935,9 @@ public class HttpAsyncSocketIoController {
     #! after it set its flag, with no lock held
     /** A stop that a submission runs in its own thread (from code that the submission calls, of this or another
         controller) released the counts of the thread's submissions (see stop()), so that it does not wait for
-        itself, and that no stop waits for a thread whose own stop waits (for a submission, for the controller's
-        handler pool or for the callbacks of the async I/O controller); such a submission can be made after the
-        cancellation.  A wait that is interrupted (the stopping thread is cancelled) is logged, and the stop goes on with its other
+        itself, and that no stop waits for a thread whose own stop waits (for a submission or for the controller's
+        handler pool); such a submission can be made after the cancellation, or after the controller's deletion.  A
+        wait that is interrupted (the stopping thread is cancelled) is logged, and the stop goes on with its other
         steps, each of which handles its own error (a submission that is still pending can then be made after the
         cancellation).  Raises no exception
     */
