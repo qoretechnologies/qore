@@ -3256,4 +3256,20 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
+#! Refuses the directories of native catalog discovery options that the calling code gives (qore#6980)
+/** The presentation catalogs are read with the module's access: a search path that the options name (\c search_path
+    or \c override_path) is refused for code restricted from the file system; the default search path is not.  The
+    code that gives the options is judged as their creator (see @ref Util::check_creator_file_access()
+    "check_creator_file_access()"): a catalog object that the host created with its options and lent to such code
+    discovers its catalogs with them, also when it builds them later, for the code that it is lent to
+
+    @param opts the discovery options
+*/
+sub check_catalog_search_path(*hash<auto> opts) {
+    if (!exists opts.search_path && !exists opts.override_path) {
+        return;
+    }
+    check_creator_file_access(sprintf("the catalog search path %y", opts.search_path ?? opts.override_path));
+}
+
 }
